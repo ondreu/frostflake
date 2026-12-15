@@ -119,10 +119,10 @@ try {
     JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" }));
   const before = await files(obsidian);
 
-  // 1. Create a vault: its name, where, and how notes are organized.
+  // 1. Create a notebook: its name, where, and how notes are organized.
   let window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
   const name = await window.css("form.welcome-card input:not([type])");
   await window.clear(name);
   await window.type(name, "Field notes");
@@ -198,7 +198,7 @@ try {
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
   await snap(window, "desktop-welcome");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
   const again = await window.css("form.welcome-card input:not([type])");
   await window.clear(again);
   await window.type(again, "Obsidian vault");
@@ -220,7 +220,7 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder of notes…"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
   await window.until("return document.querySelector('.brand small')?.textContent === 'Read-only'");
   assert.deepEqual(await files(obsidian), before);
@@ -336,6 +336,9 @@ try {
   // Restart: the decision survived, and the vault opens writable with no
   // confirmation. Revoking makes it read-only again, byte for byte.
   window = await launch(obsidian);
+  // The plain "Open a folder of notes…" label is asserted in the welcome
+  // flow above; after a restart this vault opens directly, so use the
+  // Settings → Switch vault path.
   await window.until("return document.querySelector('header .subtitle') !== null");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
@@ -371,7 +374,7 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
   const localName = await window.css("form.welcome-card input:not([type])");
   await window.clear(localName);
   await window.type(localName, "Paired notes");

@@ -982,6 +982,27 @@ mod unit_tests {
     }
 
     #[test]
+    fn a_comma_before_a_soft_break_keeps_its_space() {
+        let source = "New objects start from the templates in `Templates/`: Note, Person,\nProject, Meeting, Book, Idea, and Task.";
+        let tree = parse(source);
+        let data = unit_data(source, &tree, 0..source.len());
+        let text: String = data
+            .inline
+            .iter()
+            .map(|node| match node {
+                Inline::Text { text, .. } | Inline::Code { text, .. } => text.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(
+            text,
+            "New objects start from the templates in Templates/: Note, Person, Project, Meeting, Book, Idea, and Task.",
+            "{:?}",
+            data.inline
+        );
+    }
+
+    #[test]
     fn soft_break_spans_never_cover_container_prefixes() {
         // A break between words adds a space. That space may cover the line
         // ending, but never the '>' or indentation that starts the next line;

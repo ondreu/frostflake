@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The user's create-vault path: create a vault from inside an already open
-// vault (Settings → Vault → Switch vault… → Create a vault) with the
+// vault (Settings → Vault → Switch vault… → Create a notebook) with the
 // organization customized to para/1/2, both with starter content on and off,
 // plus the same create from the welcome screen. Extra parents cover a
 // symlinked path, a non-ASCII folder and an already synced open vault.
@@ -114,7 +114,7 @@ async function create(window, { name, starter, preset = "para", nesting = 1, str
     await window.click(await window.button("Switch vault…"));
   }
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
   const input = await window.css("form.welcome-card input:not([type])");
   await window.clear(input);
   await window.type(input, name);

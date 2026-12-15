@@ -1,3 +1,4 @@
+import * as copyModule from "../src/display-copy.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { t } from "../src/i18n.ts";
@@ -67,4 +68,15 @@ test("web setup offers a phone path without a desktop app or a 64-character key"
   const guidance = lostPhoneGuidance(t);
   assert.match(guidance, /recovery kit/i);
   assert.match(guidance, /phone/i);
+});
+test("a stale tab explains a deleted note in plain words", () => {
+  assert.equal(typeof copyModule.missingNoteCopy, "function");
+  assert.equal(copyModule.missingNoteCopy(t, true), "This note was moved to Trash.");
+  assert.equal(copyModule.missingNoteCopy(t, false), "This note no longer exists.");
+  assert.doesNotMatch(copyModule.missingNoteCopy(t, false), /NotFoundError|not_found/);
+});
+
+test("an Explorer delete shows the same Trash and Undo notice", () => {
+  assert.equal(typeof copyModule.explorerDeleteNotice, "function");
+  assert.equal(copyModule.explorerDeleteNotice(t), "Moved to Trash · Undo");
 });

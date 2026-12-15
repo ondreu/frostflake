@@ -360,6 +360,11 @@ try {
       await library.locator("article").filter({ hasText: title }).first()
         .getByRole("button", { name: "Add", exact: true }).click();
       await vhearth.getByRole("article", { name: title, exact: true }).waitFor();
+      // Artifacts now ask in the app instead of with a native confirm.
+      const prompt = vpage.locator("dialog.artifact-permission-dialog");
+      await prompt.waitFor();
+      prompts.push(await prompt.innerText());
+      await prompt.getByRole("button", { name: "Allow", exact: true }).click();
     }
     await addTemplate("Habit tracker · Daily notes");
     await addTemplate("Habit tracker · CSV file");
@@ -491,8 +496,9 @@ try {
     await runSafetyCard(looping, "Loop");
     await runSafetyCard(flooding, "Flood");
     await runSafetyCard(hanging, "Hang");
-    await spage.waitForFunction(() => document.querySelector(".hearth")?.textContent?.includes("Stopped:"), null, { timeout: 20_000 });
-    assert.ok((await shearth.innerText()).includes("Stopped:"), "a stopped card shows its stopped state");
+    await spage.waitForFunction(() => /stopped/i.test(document.querySelector(".hearth")?.textContent ?? ""), null, { timeout: 20_000 });
+    const safetyText = await shearth.innerText();
+    assert.match(safetyText, /stopped/i, `a hung card must report that it stopped: ${safetyText.slice(-500)}`);
     await spage.getByRole("button", { name: "Quick access", exact: true }).click();
     await spage.waitForFunction(() => !document.querySelector(".hearth-card"));
     assert.ok(true, "leaving Hearth unmounts every card worker");

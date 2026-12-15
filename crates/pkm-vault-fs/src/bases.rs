@@ -34,6 +34,19 @@ fn is_note(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+/// Files directly in the configured templates folder are shapes, not
+/// objects: a template must not appear as a row in a Bases view.
+fn is_template_file(path: &str, templates_folder: &str) -> bool {
+    let folder = templates_folder.trim().trim_matches('/');
+    if folder.is_empty() {
+        return false;
+    }
+    let Some((parent, _)) = path.rsplit_once('/') else {
+        return false;
+    };
+    parent.eq_ignore_ascii_case(folder)
+}
+
 /// Facts collected for one note during the walk: the cached parse plus
 /// the live file facts the evaluator row reads.
 struct NoteFact {
@@ -58,6 +71,11 @@ impl Vault {
         utc_offset_minutes: i32,
     ) -> Result<QueryResult, VaultError> {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
+        let templates_folder = Some(
+            self.detect_conventions()
+                .templates_folder
+                .unwrap_or_else(|| "Templates".to_owned()),
+        );
         let source = base_path.map(|path| self.read_base(path)).transpose()?;
         // Notes borrow their parsed data from the stamp-keyed parse cache;
         // other files contribute file facts only (empty derived data, as
@@ -74,6 +92,12 @@ impl Vault {
             &self.access,
             false,
             &mut |directory, name, path| {
+                if templates_folder
+                    .as_deref()
+                    .is_some_and(|folder| is_template_file(path, folder))
+                {
+                    return Ok(());
+                }
                 if !is_note(name) {
                     // Other files are rows too, with file facts only.
                     let metadata = match directory.symlink_metadata(name) {

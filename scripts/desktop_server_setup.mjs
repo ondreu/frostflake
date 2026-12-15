@@ -172,7 +172,7 @@ exec '${desktopBinary}' 2>>'${join(config + ".log")}'
 
 async function createVault(window, name) {
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
   await window.fill("form.welcome-card input:not([type])", name);
   await window.click(await window.button("Choose a folder…"));
   await window.until("return document.querySelector('.welcome-location') !== null");

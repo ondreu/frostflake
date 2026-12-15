@@ -24,6 +24,9 @@ export type MermaidParts = Omit<MermaidEditorApi, "index" | "apply" | "applySour
   apply: (index: number, operations: MermaidOperation[]) => Promise<void>;
   applySource: (index: number, body: string) => Promise<void>;
   openSource: (start: number) => void;
+  /** One-shot signal from the Insert block: open the visual editor right away. */
+  visualRequest?: number;
+  clearVisualRequest?: () => void;
 };
 
 type Selection = { kind: "node"; id: string } | { kind: "edge"; from: string; to: string } | null;

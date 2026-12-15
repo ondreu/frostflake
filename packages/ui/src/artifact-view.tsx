@@ -1,5 +1,5 @@
 import { newId } from "./id.ts";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import { ArtifactRunner } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
@@ -82,11 +82,10 @@ function deviceId() {
   }
 }
 
-function writeAllowed(artifactId: string, title: string, capability: ArtifactCapability, summary?: string) {
-  const text = summary
-    ? t("artifact.permissionAction", "{artifact} requests the following permission.\n{summary}", { artifact: title || artifactId, summary })
+function permissionText(artifactId: string, title: string, capability: ArtifactCapability, summary?: string): string {
+  return summary
+    ? t("artifact.permissionAction", "{artifact} asks: {summary}", { artifact: title || artifactId, summary })
     : t("artifact.permissionGrant", "Allow {artifact} to use {capability}?", { artifact: title || artifactId, capability });
-  return window.confirm(text);
 }
 
 async function hashSource(source: string): Promise<string> {
@@ -155,6 +154,12 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const [message, setMessage] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [permissionVersion, setPermissionVersion] = useState(0);
+  // Cards ask in the app, not with a native confirm dialog: the question is
+  // readable, stays with the card, and can be answered with a plain Allow.
+  const [permissionPrompt, setPermissionPrompt] = useState<{ text: string; answer: (allowed: boolean) => void } | null>(null);
+  const askPermission = useCallback((text: string) => new Promise<boolean>((resolve) => {
+    setPermissionPrompt({ text, answer: resolve });
+  }), []);
   const [vaultApi, setVaultApi] = useState<VaultBinding | null>(null);
   const vaultReady = useRef<Promise<void> | null>(null);
   const vaultApiRef = useRef<VaultBinding | null>(null);
@@ -256,7 +261,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     const text = t("artifact.vaultPermissionPrompt",
       "{artifact} wants to use {target}.\n• Read {read} for dates you choose, up to {days} days back.\n• Set {write} on that date; for daily notes a missing note is created from your daily template, for CSV one keyed row is added.\nIt cannot open other files, change other text, columns or properties, or choose paths. If a file changes after it was read, the write is refused. You will be asked again if this card's code changes.\nAllow?",
       { artifact: title || instance, target, read: info.read.join(", ") || "—", write: info.write.join(", ") || "—", days: String(info.maxDays) });
-    if (!window.confirm(text)) return false;
+    if (!await askPermission(text)) return false;
     for (const capability of binding.manifest.capabilities.map((item) => item.name)) {
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability as ArtifactCapability, hash, binding.digest, binding.label);
       else sessionPermissions.current.add(permissionKey(capability));
@@ -294,7 +299,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     approveAction: async (capability, summary) => {
       const binding = vaultApiRef.current ?? vaultApi;
       if (binding && binding.module.isVaultCapability(capability)) return approveVault();
-      if (!hash || !permitted("run") || !writeAllowed(instance, title, capability, summary)) return false;
+      if (!hash || !permitted("run") || !await askPermission(permissionText(instance, title, capability, summary))) return false;
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
       else sessionPermissions.current.add(capability);
       return permitted(capability);
@@ -460,7 +465,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     if (!permissionVaultKey || !hash || !permitted("run")) return false;
     const capabilities = hosts.map((name): ArtifactCapability => `network:${name}`);
     const missing = capabilities.filter((capability) => !permitted(capability));
-    if (missing.length && !writeAllowed(instance, title, missing[0], t("artifact.networkHosts", "Connect to {hosts}?", { hosts: hosts.join(", ") }))) return false;
+    if (missing.length && !await askPermission(permissionText(instance, title, missing[0],
+      t("artifact.networkHosts", "Connect to {hosts}?", { hosts: hosts.join(", ") })))) return false;
     for (const capability of missing) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
     return capabilities.every(permitted);
   }
@@ -502,6 +508,15 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     }}
     onRequest={onRequest}
   />;
+  const permissionDialog = permissionPrompt && <dialog open className="artifact-permission-dialog"
+    aria-label={t("artifact.permissionTitle", "Allow this card?")}>
+    <h3>{t("artifact.permissionTitle", "Allow this card?")}</h3>
+    <p>{permissionPrompt.text}</p>
+    <button type="button" className="primary" onClick={() => { permissionPrompt.answer(true); setPermissionPrompt(null); }}>
+      {t("artifact.allow", "Allow")}</button>
+    <button type="button" onClick={() => { permissionPrompt.answer(false); setPermissionPrompt(null); }}>
+      {t("common.cancel", "Cancel")}</button>
+  </dialog>;
   if (embedded) return <div className="artifact-view-embedded">
     {message && snapshot && <p role="status">{message}</p>}
     {guardMessage && <p className="hearth-card-status" role="alert">{guardMessage}</p>}
@@ -510,6 +525,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       void undo().catch((error) => setMessage(errorMessage(error)));
     }}>{t("artifact.undo", "Undo artifact action")}</button>}
     {runner}
+    {permissionDialog}
   </div>;
   return <figure className="u-code artefact" data-artifact={instance}>
     <figcaption>{title}</figcaption>
@@ -522,5 +538,6 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     </div>
     {message && snapshot && <p role="status">{message}</p>}
     {full ? <FullScreen title={title} onClose={() => setFull(false)}>{runner}</FullScreen> : runner}
+    {permissionDialog}
   </figure>;
 }

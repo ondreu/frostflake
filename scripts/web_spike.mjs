@@ -1381,9 +1381,9 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
     [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Drawings/Agent.excalidraw.md", "Inbox/Already handled.md",
       "Research/Café sources.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
-      "Archive/Old survey.md", "Templates/Person.md", "Drawings/Pump.excalidraw.md", TASKS]);
+      "Archive/Old survey.md", "Drawings/Pump.excalidraw.md", TASKS]);
   assert.deepEqual(await grid.locator("thead th").allTextContents(),
-    ["Name", "type", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "active", "company"]);
+    ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
   await grid.getByLabel(`Edit status of ${OLD}`).focus();
@@ -2644,8 +2644,8 @@ async function seeded(kind, url) {
     const page = await context.newPage();
     page.on("pageerror", (error) => { throw error; });
     await page.goto(url);
-    await page.getByRole("button", { name: "Create a vault" }).waitFor();
-    await page.getByRole("button", { name: "Create a vault" }).click();
+    await page.getByRole("button", { name: "Create a notebook" }).waitFor();
+    await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill("Seeded vault");
     await page.getByRole("button", { name: "Create vault" }).click();
     await page.waitForFunction(() => window.pkmSpike?.store);

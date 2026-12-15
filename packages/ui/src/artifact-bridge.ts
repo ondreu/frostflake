@@ -289,7 +289,9 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const createdAt = new Date().toISOString();
       const randomSuffix = randomToken().slice(0, 8);
       const title = `Capture ${createdAt.slice(0, 19).replace(/[T:]/g, "-")}-${randomSuffix}`;
-      const receipt = await options.host.createNote({ title, body: text });
+      // The Inbox view groups by property, but the file also belongs in
+      // Inbox: a note captured from a card must be easy to find on disk.
+      const receipt = await options.host.createNote({ title, folder: "Inbox", body: text });
       const initial = await options.host.readNote(receipt.path);
       const token = rememberNote(receipt.path, capability);
       if (receipt.revision && initial.revision !== receipt.revision) {

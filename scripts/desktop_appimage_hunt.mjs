@@ -314,7 +314,7 @@ async function conventionsScenario(space) {
   const before = await files(vault);
   const window = await launch(space, { extraEnv: [["PKM_TEST_PICK_FOLDER", vault]] });
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder of notes…"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
   const initial = await window.invoke("current_vault");
   assert.equal(initial.ok?.writable, false, JSON.stringify(initial));
