@@ -197,8 +197,12 @@ jobs:
           workspaces: |
             .
             apps/desktop/src-tauri
-      - name: Install tauri-driver
+      - name: Install WebKitGTK and tauri-driver
+        # The desktop app links GTK/WebKit at build time; glib-2.0.pc must be
+        # present before cargo compiles glib-sys or tauri-driver.
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
           cargo install tauri-driver --locked
           cp "$(command -v tauri-driver)" tauri-driver-bin
       - name: Build the desktop app and its helper binaries
