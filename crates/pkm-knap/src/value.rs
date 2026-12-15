@@ -73,12 +73,7 @@ impl Value {
             Self::Bool(value) => value.to_string(),
             Self::Number(number) => number.clone(),
             Self::Str(text) => text.clone(),
-            Self::Array(items) => match items.as_slice() {
-                [] => String::new(),
-                [one] => one.text(),
-                many => many.iter().map(Self::text).collect::<Vec<_>>().join(","),
-            },
-            Self::Object(_) => String::new(),
+            Self::Array(_) | Self::Object(_) => json_text(self),
         }
     }
 }
@@ -155,5 +150,43 @@ impl<'de> Visitor<'de> for ValueVisitor {
             entries.push((key, value));
         }
         Ok(Value::Object(entries))
+    }
+}
+
+/// Knap renders collections as JSON text: `["a","b"]`, `{"key":1}`.
+fn json_text(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_owned(),
+        Value::Bool(boolean) => boolean.to_string(),
+        Value::Number(number) => number.clone(),
+        Value::Str(text) => {
+            let mut out = String::from("\"");
+            for character in text.chars() {
+                match character {
+                    '\\' => out.push_str("\\\\"),
+                    '"' => out.push_str("\\\""),
+                    '\n' => out.push_str("\\n"),
+                    other => out.push(other),
+                }
+            }
+            out.push('"');
+            out
+        }
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(json_text).collect::<Vec<_>>().join(",")
+        ),
+        Value::Object(entries) => format!(
+            "{{{}}}",
+            entries
+                .iter()
+                .map(|(key, value)| format!(
+                    "{}:{}",
+                    json_text(&Value::Str(key.clone())),
+                    json_text(value)
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
     }
 }

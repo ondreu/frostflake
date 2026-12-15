@@ -1,10 +1,12 @@
 # Knap adoption plan for the Frostflake Rust core
 
-Status: **Slice 1 implemented and under test** (decision of December 14, 2026;
-slice 1 landed on `iris/knap-slice1`). The plan below stays the source of
-truth for the remaining slices; slice 2 (daily-note compatibility and `for`)
-and slice 3 (full façade removal) are still open. The `pkm_web.wasm` cap is
-unchanged and all rendering code ships in the lazily loaded template module.
+Status: **Slice 1 merged; slice 2 implemented on `iris/knap-slice2`**
+(December 15, 2026). Slice 2 pins the `for` / `endfor`, `loop.*`, filter and
+diagnostic cases that daily notes, object types and meeting notes need: 185
+of 188 vendored fixtures pass, 3 stay skipped with a named reason, none fail
+silently. Slice 3 (full façade removal) is still open. The `pkm_web.wasm` cap
+is unchanged, no cap was raised, and all rendering code ships in the lazily
+loaded template module.
 
 Frostflake will use Knap as its template language so a template written in
 Frostflake stays usable in Obsidian, the same reasoning already applied to
@@ -13,6 +15,26 @@ Bases (`.base` files in the vault). Upstream was read at pinned commit
 claim about behaviour below refers to that commit, not to a later release.
 Nothing here proposes running JavaScript in the core: the plan is a Rust port
 with a host-controlled filter registry.
+
+## Slice 2 status (implemented)
+
+`pkm-knap` now parses and renders `for ... in ...` / `endfor` with `loop.index`,
+`loop.index0`, `loop.length`, `loop.first`, `loop.last` and the legacy
+`<name>_index`; iterations are separate strings joined by a line break, empty
+iterations never leave blank lines, and nested loops restore the outer loop
+metadata. Filter arguments stop at the next pipe, so chained filters with
+arguments work; negative numeric arguments and Knap's `2n` shorthand parse as
+single values. Collection interpolation renders as JSON text, matching the
+pinned fixture contract.
+
+The portable runner's host registry is a Rust implementation of the slice-2
+filters (dates, durations, numbers, text, collections, Markdown and the
+non-DOM HTML cleanup filters). It is test-only: `pkm-template` still registers
+only our own small host set, so the lazy WASM does not carry the full Knap
+catalogue. Three cases remain skipped with explicit reasons: two `map` lambdas
+(`person => ...`, JS-style closure syntax) and one regex `split`; regex and
+lambda execution stay outside the Rust core by design. Error messages are
+plain and carry no template source.
 
 ## Slice 1 status (implemented)
 

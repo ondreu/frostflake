@@ -124,3 +124,57 @@ fn an_escape_hook_applies_to_interpolated_values_only() {
     let rendered = render("Hello {{title}}", &vars(), &registry, &options);
     assert_eq!(rendered.output, "Hello HELLO WORLD");
 }
+
+// -------------------------------------------------------- slice-2 engine cases
+
+#[test]
+fn a_list_valued_property_renders_as_one_line_per_item() {
+    let registry = pkm_knap::slice1();
+    let template = "{% for tag in tags %}- #{{ tag | kebab }}{% endfor %}";
+    let source = Value::object([(
+        "tags".to_owned(),
+        Value::Array(vec![
+            Value::Str("science fiction".to_owned()),
+            Value::Str("space opera".to_owned()),
+        ]),
+    )]);
+    let rendered = render(template, &source, &registry, &options(UnknownPolicy::Empty));
+    assert!(rendered.errors.is_empty(), "{:?}", rendered.errors);
+    assert_eq!(rendered.output, "- #science-fiction\n- #space-opera");
+}
+
+#[test]
+fn nested_loops_restore_their_loop_metadata() {
+    let registry = pkm_knap::slice1();
+    let template = "{% for item in items %}{{loop.index}}:{% for tag in item.tags %}{{tag}}{% endfor %};{{loop.index}}/{% endfor %}";
+    let source = Value::object([(
+        "items".to_owned(),
+        Value::Array(vec![
+            Value::object([(
+                "tags".to_owned(),
+                Value::Array(vec![Value::Str("a".to_owned()), Value::Str("b".to_owned())]),
+            )]),
+            Value::object([(
+                "tags".to_owned(),
+                Value::Array(vec![Value::Str("c".to_owned())]),
+            )]),
+        ]),
+    )]);
+    let rendered = render(template, &source, &registry, &options(UnknownPolicy::Empty));
+    assert!(rendered.errors.is_empty(), "{:?}", rendered.errors);
+    assert_eq!(rendered.output, "1:a\nb;1/\n2:c;2/");
+}
+
+#[test]
+fn a_missing_loop_closer_reports_a_plain_parse_error() {
+    let registry = pkm_knap::slice1();
+    let rendered = render(
+        "{% for tag in tags %}{{tag}}",
+        &vars(),
+        &registry,
+        &options(UnknownPolicy::Empty),
+    );
+    assert_eq!(rendered.errors[0].kind, Kind::Parse);
+    assert_eq!(rendered.errors[0].message, "for without endfor");
+    assert!(!rendered.errors[0].message.contains("tag in tags"));
+}

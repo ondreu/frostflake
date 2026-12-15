@@ -79,7 +79,9 @@ Progress, percentages and evidence live in the README status table; the lines be
 
 Only actionable, not-yet-done items are listed; completed work is in the history files.
 
-Running Iris tasks (December 15, morning): `iris/ui-refine-integrate` (integrate the user's UI branch onto main), `iris/grid-parity` (full-tab Markdown grid parity), `iris/safety-net-3` (daily ZIP backup, restore into a new folder, Settings → Safety), `iris/knap-slice2` (more Knap fixtures). Each merges after six green jobs on a SHA containing main.
+Running Iris tasks (December 15, morning): `iris/ui-refine-integrate` (integrate the user's UI branch onto main), `iris/grid-parity` (full-tab Markdown grid parity), `iris/safety-net-3` (daily ZIP backup, restore into a new folder, Settings → Safety), `iris/dev-dana2` (Dev for the Dana run 2 FIX items; user go, December 15 ~05:40 UTC; a Dana run 3 follows if it lands quickly), `iris/import-preview` (Plainva item 4). Each merges after six green jobs on a SHA containing main.
+
+- Knap slice 2 merged December 15 (185/188 fixtures). Open: Knap slice 3 (remove the old template façade).
 
 Dana run 2 (`docs/testing/novice-2026-12-15.md`, tested `aa7fa917`, before the editor fixes landed in `fa074ab3`): 28 of 38 re-checks fixed. Proposed triage, shown to the user before Dev starts:
 - FIX: F24 every Hearth card shows "stopped responding" about 5 s after load (watchdog fires because a 2 s heartbeat effect churns under unstable callbacks; blocks F6 Quick capture and F10 habit tracker); F25 raw `NotFoundError` in a tab whose note was deleted (plain Trash wording); F26 the Person template note appears as a card with raw `{{title}} Notes` (template files must not be objects); F22 "Moved to Trash · Undo" missing in the Explorer delete flow; welcome/setup wording ("notebook" first, "vault" in the hint; plain one-line descriptions for Kepano, PARA and Johnny Decimal presets).
@@ -90,6 +92,7 @@ Then:
 - Write the handover note and switch to the swarm architecture by December 15 18:00–19:00 CET, when the user asks (user, December 14 evening; orchestrator, architect, reviewers, Dev workers and Dana, every result a branch plus SHA behind the six CI jobs). The coding session rewrites AGENTS.md for it.
 - Decide the remaining 25 unmerged branches in `docs/handover/branches-2026-12-15.md`.
 - Conflict resolver: verify touch on Android.
+- Plainva top 10 (`docs/design/plainva-comparison.md` section 9): done 1 (format contract), 5 (conflict resolver); safety net slices 1–2 merged, 3 running; objects model merged; Bases views via the UI branch integration; 4 (import) running. Open: 2 (searchable grouped Settings, after the UI integration lands), 3 (relations and rollups in Bases, after the UI integration), 6 (one capture field and Today), 7 (agent access scopes and propose-only writes), 8 (tour vault and release highlights), 9 (provenance fields), 10 (Glacier UI kit), and the agreed cleanup tools.
 - After the known gaps and bugs, design the opt-in encrypted-vault mode with idle lock and hardware-enforced PIN limits (user, December 14).
 - When the Blood compiler is released and the app is stable, start the experimental separate migration branch (user, December 14).
 - Run the dm-flakey power-cut checks on the NAS's own storage and real power cuts on the Bazzite desktop; `scripts/power_cut.py` is ready and the X13 runs passed (December 6 and December 11).
