@@ -59,11 +59,11 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
             }
         } else {
             let full = target.join(destination);
-            if let Some(parent) = full.parent() {
-                if let Err(error) = fs::create_dir_all(parent) {
-                    record_rejection(&mut skipped, destination, &error.to_string());
-                    continue;
-                }
+            if let Some(parent) = full.parent()
+                && let Err(error) = fs::create_dir_all(parent)
+            {
+                record_rejection(&mut skipped, destination, &error.to_string());
+                continue;
             }
             match fs::write(&full, &item.bytes) {
                 Ok(()) => {

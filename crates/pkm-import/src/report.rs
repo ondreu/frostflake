@@ -25,9 +25,7 @@ pub fn render(plan: &ImportPlan, skipped: &[Skip], notes: usize, attachments: us
         serde_json::to_string(&plan.kind).unwrap_or_default()
     ));
     out.push_str("## Counts\n\n");
-    out.push_str(&format!(
-        "| Item | Planned | Written |\n| --- | --- | --- |\n"
-    ));
+    out.push_str("| Item | Planned | Written |\n| --- | --- | --- |\n");
     out.push_str(&format!("| Notes | {} | {} |\n", plan.counts.notes, notes));
     out.push_str(&format!(
         "| Attachments | {} | {} |\n",

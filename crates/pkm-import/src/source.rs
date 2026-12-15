@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Counts, ImportError, Skip, SourceKind, zip};
+use crate::{ImportError, Skip, SourceKind, zip};
 
 /// Per-file ceiling. A file above it is skipped, never truncated.
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
@@ -237,34 +237,36 @@ pub fn links(source: &str) -> Vec<String> {
     let bytes = source.as_bytes();
     let mut at = 0;
     while at < bytes.len() {
-        if bytes[at] == b'[' && bytes.get(at + 1) == Some(&b'[') {
-            if let Some(end) = source[at + 2..].find("]]") {
-                let raw = &source[at + 2..at + 2 + end];
-                let target = raw
-                    .split('|')
-                    .next()
-                    .unwrap_or(raw)
-                    .split('#')
-                    .next()
-                    .unwrap_or(raw)
-                    .trim();
-                if !target.is_empty() && !target.starts_with("http") {
-                    out.push(stem_of(target));
-                }
-                at += end + 4;
-                continue;
+        if bytes[at] == b'['
+            && bytes.get(at + 1) == Some(&b'[')
+            && let Some(end) = source[at + 2..].find("]]")
+        {
+            let raw = &source[at + 2..at + 2 + end];
+            let target = raw
+                .split('|')
+                .next()
+                .unwrap_or(raw)
+                .split('#')
+                .next()
+                .unwrap_or(raw)
+                .trim();
+            if !target.is_empty() && !target.starts_with("http") {
+                out.push(stem_of(target));
             }
+            at += end + 4;
+            continue;
         }
-        if bytes[at] == b']' && bytes.get(at + 1) == Some(&b'(') {
-            if let Some(end) = source[at + 2..].find(')') {
-                let raw = &source[at + 2..at + 2 + end];
-                let target = raw.split_whitespace().next().unwrap_or(raw);
-                if target.to_ascii_lowercase().ends_with(".md") && !target.starts_with("http") {
-                    out.push(stem_of(&target[..target.len() - 3]));
-                }
-                at += end + 3;
-                continue;
+        if bytes[at] == b']'
+            && bytes.get(at + 1) == Some(&b'(')
+            && let Some(end) = source[at + 2..].find(')')
+        {
+            let raw = &source[at + 2..at + 2 + end];
+            let target = raw.split_whitespace().next().unwrap_or(raw);
+            if target.to_ascii_lowercase().ends_with(".md") && !target.starts_with("http") {
+                out.push(stem_of(&target[..target.len() - 3]));
             }
+            at += end + 3;
+            continue;
         }
         at += 1;
     }
@@ -274,8 +276,4 @@ pub fn links(source: &str) -> Vec<String> {
 fn stem_of(target: &str) -> String {
     let clean = target.rsplit('/').next().unwrap_or(target);
     clean.strip_prefix("./").unwrap_or(clean).to_owned()
-}
-
-pub fn counts_empty() -> Counts {
-    Counts::default()
 }
