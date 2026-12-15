@@ -77,7 +77,7 @@ try {
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await page.getByRole("button", { name: "Settings" }).first().click();
-    await page.getByRole("button", { name: "Safety" }).click();
+    await page.getByRole("button", { name: "Safety", exact: true }).click();
     await page.getByRole("button", { name: "Back up now" }).waitFor();
     assert.match(await page.locator(".safety-settings").innerText(), /Keep backups/);
     assert.match(await page.locator(".safety-settings").innerText(), /Recently deleted/);
