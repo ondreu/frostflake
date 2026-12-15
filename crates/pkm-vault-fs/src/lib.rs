@@ -50,6 +50,7 @@ mod pinned;
 mod recovery;
 mod recovery_report;
 mod rename;
+mod backup;
 mod sealed;
 mod search;
 mod seed;
@@ -72,6 +73,11 @@ mod versions;
 #[cfg(windows)]
 mod windows;
 pub use access::FolderScope;
+pub use backup::{
+    BACKUP_PREFIX, BACKUP_SCHEMA, MANIFEST_NAME, BackupFile, BackupManifest, BackupOptions,
+    BackupReport, ManifestEntry, RestorePreview, create_backup, list_backups, preview_backup,
+    prune_backups, restore_backup,
+};
 pub use app_vaults::{
     VaultLocation, batch_state_dir, default_folder, load_vault_location, open_app_vault,
     remove_vault, save_vault_location, snapshot_root, validate_vault_folder, vault_location,
