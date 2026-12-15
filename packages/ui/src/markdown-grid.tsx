@@ -17,6 +17,8 @@ type Props = {
   canWrite: boolean;
   render: (at: GridPosition) => ReactNode;
   edit: (at: GridPosition, value: string) => void;
+  /** Writes a whole pasted block as one undoable edit. */
+  editCells: (cells: { at: GridPosition; value: string }[]) => void;
   plan?: (edit: TableEdit) => void;
   undo?: () => void;
   redo?: () => void;
@@ -27,7 +29,7 @@ type Props = {
 };
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, undo, redo, onFormula, exportXlsx }: Props) {
+export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells, plan, undo, redo, onFormula, exportXlsx }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
@@ -66,10 +68,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, und
       if (mode === "paste") {
         const pasted = parseTsv(await navigator.clipboard.readText());
         const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
-        for (const at of cells) {
-          const value = pasted[at.row - selection.top]?.[at.column - selection.left] ?? "";
-          edit(at, escapeCell(value));
-        }
+        editCells(cells.map((at) => ({
+          at,
+          value: escapeCell(pasted[at.row - selection.top]?.[at.column - selection.left] ?? ""),
+        })));
         setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));
         return;
       }

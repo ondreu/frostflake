@@ -462,6 +462,7 @@ type ViewState = {
   parts: PartsContext;
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
+  editCells: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
   /** Table→CSV writes go through the controller so the open note follows the file. */
@@ -495,7 +496,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
     if (kind === "table") {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
-          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
+          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell} onCellsEdit={view.editCells}
           onStructure={view.canWrite ? view.structure : undefined}
           onPlanEdit={view.canWrite ? view.planTable : undefined}
           onUndo={view.undo} onRedo={view.redo} />
@@ -2665,6 +2666,32 @@ class NoteController {
     }).then(() => undefined);
   }
 
+  /** Writes a pasted block of cells as one undoable revision-checked edit. */
+  editCells(unit: Unit, cells: { row: number; column: number; value: string }[]): Promise<void> {
+    if (!this.env.canWrite || cells.length === 0) return Promise.resolve();
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base) return;
+      const current = this.tableAt(base.units, unit);
+      if (!current) {
+        this.env.onStatus(CONFLICT_CELL);
+        return;
+      }
+      const steps: Step[] = [];
+      for (const cell of cells) {
+        const found = current.cells[cell.row]?.[cell.column];
+        if (!found) {
+          this.env.onStatus(CONFLICT_CELL);
+          return;
+        }
+        if (decoder.decode(base.bytes.subarray(found.start, found.end)) === cell.value) continue;
+        steps.push(cellStep(base.bytes, current, found, cell.value));
+      }
+      if (steps.length > 0 && await this.commit(steps, CONFLICT_CELL)) this.env.onStatus("Saved.");
+    }).then(() => undefined);
+  }
+
   /**
    * The table a queued edit meant: the same bytes (hash), else the table at
    * the same start. A cell's own earlier save in this queue changed the
@@ -3942,6 +3969,7 @@ export default function RichEditor(props: PreviewProps) {
     unitAt: (pos) => controller.unitAt(pos),
     onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
+    editCells: (unit, cells) => controller.editCells(unit, cells),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
     mermaid: undefined,

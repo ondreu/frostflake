@@ -634,9 +634,10 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, onPlanEdit, onUndo, onRedo }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, onStructure, onPlanEdit, onUndo, onRedo }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
+  onCellsEdit: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
   /** Table structure edits (add or remove a row or column); shown only when given. */
   onStructure?: (unit: Unit, op: TableOp) => void;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
@@ -914,6 +915,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
             if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
             else void onCellEdit(unit, row, column, value);
           }}
+          editCells={(cells) => void onCellsEdit(unit, cells.map(({ at, value }) => ({ ...at, value })))}
           plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
           undo={onUndo} redo={onRedo}
           exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
