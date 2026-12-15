@@ -379,9 +379,12 @@ try {
   assert.equal(previewAnswer.ok.probe.counts.notes, 2);
   assert.equal(await stat(importDestination).then(() => true, () => false), false, "a preview never writes");
   window = await launch(places);
-  // A restored workspace may reopen the last vault; close it so the import
-  // wizard is reached from the welcome screen either way.
-  await window.invoke("close_vault");
+  // The most recent vault opens at launch; use the same Switch vault path as
+  // the other welcome steps before opening the import wizard.
+  await window.until("return document.querySelector('header .subtitle') !== null");
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
   await window.until("return document.querySelector('[data-import-wizard]') !== null");
