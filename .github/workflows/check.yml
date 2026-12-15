@@ -5,6 +5,8 @@ name: check
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 # A running check finishes even when a newer push lands; GitHub keeps one
