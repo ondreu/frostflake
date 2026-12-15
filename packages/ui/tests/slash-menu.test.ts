@@ -9,7 +9,7 @@ const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
   assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Templates"]);
-  assert.equal(SLASH_ITEMS.length, 14);
+  assert.equal(SLASH_ITEMS.length, 15);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
