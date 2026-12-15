@@ -107,7 +107,7 @@ try {
   assert.equal(configured.ok.enabled, true);
   assert.equal(configured.ok.keep, 7);
   const refused = await window.invoke("backup_configure", {
-    settings: { enabled: true, folder: join(vault, "backups"), keep: 7, includeTrash: false },
+    settings: { enabled: true, folder: join(vault, "backups"), keep: 7, includeTrash: false, lastAt: "", lastResult: "" },
   });
   assert.equal(refused.error?.code, "invalid_backup_folder", "a backup inside the vault is refused");
 

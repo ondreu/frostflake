@@ -20,7 +20,9 @@ pub struct BackupSettings {
     pub folder: String,
     pub keep: usize,
     pub include_trash: bool,
+    #[serde(default)]
     pub last_at: String,
+    #[serde(default)]
     pub last_result: String,
 }
 
@@ -108,6 +110,17 @@ pub fn now_text(now_ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_settings_keep_outcome_defaults() {
+        let saved: BackupSettings = serde_json::from_str(
+            r#"{"enabled":true,"folder":"/tmp/backups","keep":7,"includeTrash":false}"#,
+        )
+        .unwrap();
+        assert_eq!(saved.last_at, "");
+        assert_eq!(saved.last_result, "");
+        assert_eq!(saved.keep, 7);
+    }
 
     #[test]
     fn default_backup_folder_is_app_data() {
