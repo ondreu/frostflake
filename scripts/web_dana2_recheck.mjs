@@ -170,8 +170,8 @@ try {
       await openNote(page, start);
       await page.locator(".preview").first().waitFor();
       const text = await page.locator("body").innerText();
-      assert.doesNotMatch(text, /edit\s*or\s*delete\b/);
-      assert.doesNotMatch(text, /Person\s*,\s*Project/);
+      assert.doesNotMatch(text, /edit\s*ordelete/i, "the words must not run together");
+      assert.doesNotMatch(text, /Person\s*,\s*Project/i, "the list must have a space after the comma");
       assert.match(text, /edit or delete/);
       assert.match(text, /Person, Project/);
       await capture(page, "F12_starter_words");
@@ -184,7 +184,7 @@ try {
       const page = await openApp(context);
       await createNotebook(page);
       await page.evaluate(async () => {
-        await window.pkmSpike.store.put("Dana2/Slash.md", new TextEncoder().encode("Slash probe paragraph.\n"));
+        await window.pkmSpike.store.put("Slash.md", new TextEncoder().encode("Slash probe paragraph.\n"));
       });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike);
@@ -221,13 +221,11 @@ try {
     try {
       const page = await openApp(context);
       await createNotebook(page);
-      await page.evaluate(async () => { await window.pkmSpike.store.put("Dana2/Deleted probe.md", new TextEncoder().encode("# Deleted probe\n")); });
+      await page.evaluate(async () => { await window.pkmSpike.store.put("Deleted probe.md", new TextEncoder().encode("# Deleted probe\n")); });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike);
       await openNote(page, "Dana2/Deleted probe.md");
       const files = page.locator('nav[aria-label="Files"]');
-      const folder = files.locator('button[title="Dana2"]').first();
-      if (await folder.count()) await folder.click();
       await files.getByRole("button", { name: "Delete Deleted probe.md" }).click();
       const notice = page.locator(".explorer-trash-notice");
       await notice.waitFor();
@@ -260,7 +258,8 @@ try {
       });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike);
-      await openNote(page, "People.base");
+      await page.locator('nav[aria-label="Files"] button[data-open-path="People.base"]').click();
+      await page.getByRole("tab", { name: "Cards", exact: true }).waitFor();
       await page.getByRole("tab", { name: "Cards", exact: true }).click();
       const cardsText = await page.locator(".base-cards").innerText();
       assert.doesNotMatch(cardsText, /\{\{title\}\}/);
