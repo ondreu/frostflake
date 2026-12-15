@@ -15,8 +15,8 @@ const playwright = createRequire(new URL("../apps/web/package.json", import.meta
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
 const evidence = join(root, "test-results", "grid-parity");
-const notePath = "Data/Grid parity.md";
-const csvPath = "Data/Grid formulas.csv";
+const notePath = "Grid parity.md";
+const csvPath = "Grid formulas.csv";
 const note = [
   "# Grid parity", "",
   "| Item | Qty | Price |", "| ---- | --- | ----- |",
@@ -58,6 +58,12 @@ async function seed(page, path, text) {
   await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
 }
 async function openNote(page, path, wanted = "Preview") {
+  const files = page.locator('nav[aria-label="Files"]');
+  const parts = path.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
+    if (await folder.count() && (await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+  }
   await page.locator(`nav[aria-label="Files"] button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || document.querySelector(".sheet-grid") !== null);
