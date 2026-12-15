@@ -22,13 +22,13 @@ Each role's duties, inputs, outputs and report format are in [`docs/roles/`](doc
 
 | Role | Who | Owns | Never |
 | --- | --- | --- | --- |
-| Orchestrator | Hermes | Talking to the user; `plan.md`, `AGENTS.md`, the kanban; writing briefs from the architect's designs; fast-forwarding `main` | Writes product code; merges without the gate evidence below; changes these rules without the user |
+| Orchestrator | Hermes | Talking to the user; `plan.md`, `AGENTS.md`, the kanban; writing briefs from the architect's designs; merging machine PRs to `main` | Writes product code; merges without the six-job gate and Reviewer GO; changes these rules without the user |
 | Architect | Claude Code on the build desktop (Haiku subagents allowed); Codex temporarily in the same role | Designs, large briefs, root-cause analysis, conflict resolution between branches | Two architects owning the same brief at once |
 | Dev 1–3 | Coding workers | One brief each, one branch each, `iris/…` or `dev/…` | Editing files another running brief owns; pushing to `main` |
 | Reviewer | Review worker | GO / NO-GO with evidence on a branch + SHA | Rewriting the work under review; asking for rework on a GO |
 | Dana | Tester persona | Non-technical walkthroughs and visual style checks, reports under `docs/testing/` | Changing product code |
 
-**Authority.** The gate decides merges, not a role. The orchestrator may fast-forward `main` only to a SHA that (1) contains current `main`, (2) has all six CI jobs green on that exact SHA, and (3) has a Reviewer GO that names that SHA. Anything a rule here forbids needs the user, whoever asks.
+**Authority.** The gate decides merges, not a role. The orchestrator may merge the machine PR to `main` only when (1) the PR head contains current `main`, (2) all six CI jobs are green on that exact PR head SHA, and (3) a Reviewer GO names that SHA. Anything a rule here forbids needs the user, whoever asks.
 
 **When the orchestrator must call the architect** (not optional):
 - a change to a data format, protocol, sync, mesh, crypto, recovery or permission path;
@@ -74,8 +74,8 @@ Follow `docs/design/WORKFLOW.md`: define the user experience first, then shape f
 
 ## Git and gates
 
-- `main` is the only long-lived branch. Work branches are short-lived and deleted once merged or abandoned. No pull requests. The coding sessions cannot delete remote branches; the orchestrator's worker does.
-- The gate: push the exact commit to a work branch, run `check.yml` on it, and fast-forward `main` only when all six jobs (check, web, desktop, docker, windows, supply-chain) pass on that exact SHA and it contains current `main`. Rebase or merge `main` before gating; gate again if `main` moved in a file that code, tests or CI use (docs-only moves under `docs/` and Markdown do not need a new gate).
+- `main` is the only long-lived branch. Work branches are short-lived and deleted once merged or abandoned. No human PR review; the orchestrator opens a machine PR for the merge gate. The coding sessions cannot delete remote branches; the orchestrator's worker does.
+- The gate: push the exact commit to a work branch, run `check.yml` on it (the workflow also runs on pull requests), and merge the machine PR only when all six jobs pass on that exact PR head SHA and it contains current `main`. Rebase or merge `main` before gating; gate again if `main` moved in a file that code, tests or CI use (docs-only moves under `docs/` and Markdown do not need a new gate).
 - Windows-only code (`cfg(windows)`) needs a green `windows` job on its branch before merging.
 - A rerun is acceptable only for a failure shown to be unrelated to the change (for example a known harness race with its own fix branch). A timing test that fails just over its bound after a change to the measured path is a real regression until shown otherwise (December 15: a "flake" rerun let a per-query vault walk onto `main`).
 - When merging two branches that both changed a test harness, keep the side whose harness matches the merged UI (December 15: a merge silently took a stale UI branch's version-history steps).

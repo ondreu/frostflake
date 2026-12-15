@@ -43,6 +43,7 @@ Each line states the decision, its source date and who made it. Superseded or ea
 - Iris may delete her own leftover Frostflake worktrees once their branches are merged; clearing of unmerged branches has started (user, December 15, 04:10 UTC; 25 remain in `docs/handover/branches-2026-12-15.md`).
 - Iris tasks of 10–12 hours may run (user, December 15, 04:10 UTC).
 - Swarm operation: the kanban board `frostflake` is the live state of current and short-term work; `plan.md` is the dated decision log and long-term plan (user, December 15, evening).
+- Swarm merges use a machine PR (no human PR review): GitHub branch protection requires six green checks on the exact PR head SHA and a Reviewer GO naming it; the merge preserves linear history (user, December 15, evening).
 
 ## Architecture in one screen
 
