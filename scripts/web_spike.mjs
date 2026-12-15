@@ -4532,8 +4532,9 @@ async function csvConvertRoundTrip(kind, url) {
     }
     assert.equal((await exportStore(page))[block].toString("utf8"), fence, "only the table bytes changed");
     // The note's own undo restores the exact original bytes.
-    await page.locator(".preview .ProseMirror").click();
-    await page.keyboard.press("Control+z");
+    // The converted CSV fence keeps its cell bar focused; use the app's Undo
+    // control so the note's own undo history is exercised, not the input's.
+    await page.locator('button[aria-label="Undo"]').first().click();
     await waitForBytes(page, block, encode(table("\n")));
 
     // 2. The file choice: an attachment plus an embed, nothing else in the note.
