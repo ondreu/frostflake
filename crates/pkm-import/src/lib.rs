@@ -1,48 +1,47 @@
-//! Import planning and execution for Frostflake.
+//! Import preview and execution for Frostflake.
 //!
-//! Inspired by Plainva's import *behaviour* (preview first, honest report,
-//! undo by deleting one folder). No Plainva code or text is used here.
-//! Planning is native-only: it never enters `pkm_web.wasm`.
+//! The behaviour is inspired by Plainva's import flow — detect, preview,
+//! run into a fresh destination, report honestly — but no Plainva code or
+//! text is used. Planning is native-only: it never enters `pkm_web.wasm`.
+//! MCP gets a read-only preview tool and never runs an import.
 
 mod model;
+mod plan;
+mod report;
+mod run;
+mod source;
+mod zip;
+
+pub mod planning {
+    pub use crate::plan::{Prepared, create_note_batch, open_destination, plan_import, rebuild};
+    pub use crate::source::{Snapshot, SourceEntry, read_source};
+}
 
 pub use model::*;
 
 use std::path::Path;
 
-/// Read-only source detection and counts.
-pub fn probe(source: &Path) -> Result<Probe, ImportError> {
+/// Read-only source detection and counts; repeated calls produce the same
+/// JSON bytes for the same source tree.
+pub fn probe(path: &Path) -> Result<Probe, ImportError> {
+    let snapshot = source::read_source(path)?;
+    let (plan, _) = plan::build(path, Path::new(""), &snapshot)?;
     Ok(Probe {
-        source: source.to_string_lossy().into_owned(),
-        kind: SourceKind::Empty,
-        counts: Counts::default(),
-        skipped: Vec::new(),
-        limits: Vec::new(),
+        source: plan.source,
+        kind: plan.kind,
+        counts: plan.counts,
+        skipped: plan.skipped,
+        limits: plan.limits,
     })
 }
 
-/// Build a complete plan; refuses an existing or inside-source destination.
+/// Build a complete plan. Nothing is written; an existing or inside-source
+/// destination is refused.
 pub fn plan_import(source: &Path, target: &Path) -> Result<ImportPlan, ImportError> {
-    Ok(ImportPlan {
-        source: source.to_string_lossy().into_owned(),
-        destination: target.to_string_lossy().into_owned(),
-        kind: SourceKind::Empty,
-        counts: Counts::default(),
-        skipped: Vec::new(),
-        limits: Vec::new(),
-        files: Vec::new(),
-        report_path: "_Import report.md".to_owned(),
-    })
+    plan::plan_import(source, target).map(|(plan, _)| plan)
 }
 
 /// Write the plan into its one new destination folder.
 pub fn run_import(plan: &ImportPlan) -> Result<RunResult, ImportError> {
-    Ok(RunResult {
-        destination: plan.destination.clone(),
-        notes_written: 0,
-        attachments_written: 0,
-        skipped: Vec::new(),
-        report_path: plan.report_path.clone(),
-        report_text: String::new(),
-    })
+    run::run_import(plan)
 }

@@ -76,6 +76,9 @@ pub struct ImportPlan {
     pub skipped: Vec<Skip>,
     pub limits: Vec<String>,
     pub files: Vec<PlannedFile>,
+    /// Link targets that will not resolve in the destination, named in the
+    /// report. They stay as written; an import never invents a note.
+    pub broken_links: Vec<String>,
     pub report_path: String,
 }
 

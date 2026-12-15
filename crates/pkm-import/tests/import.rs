@@ -45,10 +45,17 @@ impl Drop for Fixture {
 
 fn tree_hash(root: &Path) -> Vec<(String, Vec<u8>)> {
     fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) {
-        let mut entries: Vec<_> = fs::read_dir(at).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut entries: Vec<_> = fs::read_dir(at)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         entries.sort();
         for entry in entries {
-            let name = entry.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let name = entry
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
             if entry.is_dir() {
                 walk(root, &entry, out);
             } else {
@@ -138,8 +145,14 @@ fn detects_a_plain_markdown_folder_without_configuration() {
 #[test]
 fn detects_a_notion_folder_by_its_id_suffixes() {
     let fixture = Fixture::new();
-    fixture.write("Project 0123456789abcdef0123456789abcdef.md", b"# Project\n");
-    fixture.write("Tasks 0123456789abcdef0123456789abcdef.csv", b"Name,Status\n");
+    fixture.write(
+        "Project 0123456789abcdef0123456789abcdef.md",
+        b"# Project\n",
+    );
+    fixture.write(
+        "Tasks 0123456789abcdef0123456789abcdef.csv",
+        b"Name,Status\n",
+    );
     let result = probe(fixture.path()).unwrap();
     assert_eq!(result.kind, SourceKind::NotionFolder);
     assert_eq!(result.counts.notes, 2);
@@ -148,7 +161,10 @@ fn detects_a_notion_folder_by_its_id_suffixes() {
 #[test]
 fn detects_a_notion_zip_archive() {
     let fixture = Fixture::new();
-    let zip = stored_zip(&[("Export/Page 0123456789abcdef0123456789abcdef.md", b"# Page\n")]);
+    let zip = stored_zip(&[(
+        "Export/Page 0123456789abcdef0123456789abcdef.md",
+        b"# Page\n",
+    )]);
     fixture.write("export.zip", &zip);
     let result = probe(&fixture.path().join("export.zip")).unwrap();
     assert_eq!(result.kind, SourceKind::NotionZip);
@@ -214,10 +230,19 @@ fn round_trip_preserves_bytes_and_names_every_change() {
     let run = run_import(&plan).unwrap();
 
     assert_eq!(run.notes_written, 5); // four notes plus the report
-    assert_eq!(fs::read(destination.join("Poznámka.md")).unwrap(), b"---\ntitle: A\n---\r\n# A\r\n");
-    let names: Vec<_> = fs::read_dir(destination.join("Docs")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(
+        fs::read(destination.join("Poznámka.md")).unwrap(),
+        b"---\ntitle: A\n---\r\n# A\r\n"
+    );
+    let names: Vec<_> = fs::read_dir(destination.join("Docs"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
     assert!(names.contains(&"Same.md".to_owned()));
-    let nested: Vec<_> = fs::read_dir(destination.join("Notes")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let nested: Vec<_> = fs::read_dir(destination.join("Notes"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
     assert!(nested.iter().any(|name| name == "Same 1.md"), "{nested:?}");
 
     let report = fs::read_to_string(destination.join(&plan.report_path)).unwrap();
@@ -237,7 +262,11 @@ fn notion_id_suffixes_are_stripped_and_links_rewritten() {
     let destination = target.path().join("Imported");
 
     let plan = plan_import(source.path(), &destination).unwrap();
-    assert!(plan.files.iter().any(|file| file.destination == "Page.md" && file.changed));
+    assert!(
+        plan.files
+            .iter()
+            .any(|file| file.destination == "Page.md" && file.changed)
+    );
     assert!(plan.counts.links_resolved >= 1);
     let run = run_import(&plan).unwrap();
     assert_eq!(run.notes_written, 3);
@@ -257,12 +286,23 @@ fn a_partial_run_names_every_skipped_item() {
     let destination = target.path().join("Imported");
 
     let plan = plan_import(source.path(), &destination).unwrap();
-    assert!(plan.skipped.iter().any(|skip| skip.path == "Bad.md"), "{:?}", plan.skipped);
-    assert!(plan.skipped.iter().any(|skip| skip.path == ".DS_Store"), "{:?}", plan.skipped);
+    assert!(
+        plan.skipped.iter().any(|skip| skip.path == "Bad.md"),
+        "{:?}",
+        plan.skipped
+    );
+    assert!(
+        plan.skipped.iter().any(|skip| skip.path == ".DS_Store"),
+        "{:?}",
+        plan.skipped
+    );
     let run = run_import(&plan).unwrap();
     assert_eq!(run.notes_written, 2);
     let report = fs::read_to_string(destination.join(&plan.report_path)).unwrap();
-    assert!(report.contains("Bad.md") && report.contains(".DS_Store"), "{report}");
+    assert!(
+        report.contains("Bad.md") && report.contains(".DS_Store"),
+        "{report}"
+    );
 }
 
 #[test]
