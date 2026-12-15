@@ -773,6 +773,10 @@ summary.tag-row { list-style: none; cursor: pointer; }
   border-radius: var(--radius-pill); background: var(--color-surface); }
 .tool-divider { width: 1px; align-self: stretch; background: var(--color-border); }
 .grid-filter input { min-height: calc(var(--control-height) - 8px); max-width: 180px; }
+.grid-filter { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.grid-filter select { min-height: calc(var(--control-height) - 8px); max-width: 88px; }
+.grid-status { color: var(--color-text-secondary); font-size: var(--type-meta); padding-inline: var(--space-2); }
+.markdown-grid .sheet-grid td[aria-selected="true"] { background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px var(--color-focus); }
 .markdown-grid.sheet-freeze .sheet-grid td:nth-child(2),
 .markdown-grid.sheet-freeze .sheet-grid th:nth-child(2) { position: sticky; left: 3em; z-index: 2; background: var(--color-surface); }
 .grid-view .formula { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3);
