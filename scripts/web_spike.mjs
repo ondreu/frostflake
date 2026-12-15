@@ -4814,7 +4814,6 @@ async function tasksWorkspace(kind, url) {
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
     const add = page.getByRole("dialog", { name: "New task" });
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
-    await add.getByRole("button", { name: "Dates and details", exact: true }).click();
     await add.getByLabel("Due date", { exact: true }).fill("2026-12-24");
     await add.getByLabel("Priority", { exact: true }).selectOption("high");
     // Seed today's daily note so the byte comparison has a known prefix.
@@ -4837,7 +4836,6 @@ async function tasksWorkspace(kind, url) {
     assert.deepEqual(stored[path], encode(expected));
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Chosen note task");
-    await add.getByRole("button", { name: "Dates and details", exact: true }).click();
     await add.getByLabel("Note", { exact: true }).fill(path);
     const beforeChosen = (await exportStore(page))[path];
     const chosenEol = beforeChosen.toString("utf8").includes("\r\n") ? "\r\n" : "\n";
