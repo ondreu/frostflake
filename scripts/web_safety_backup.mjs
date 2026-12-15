@@ -54,7 +54,7 @@ try {
     assert.ok(result, "module page loaded");
     assert.equal(result.name, "frostflake-backup-2026-12-15.zip");
     assert.deepEqual(result.magic, [0x50, 0x4b]);
-    assert.deepEqual(result.entries, ["Přílohy/obrázek 🔒.png", "Poznámka — červenec.md"]);
+    assert.deepEqual(result.entries, ["Poznámka — červenec.md", "Přílohy/obrázek 🔒.png"]);
     assert.equal(result.verified, true);
     assert.equal(result.refused, true, "a damaged ZIP is refused");
     assert.equal(result.unchanged, true, "the vault store was not modified");
