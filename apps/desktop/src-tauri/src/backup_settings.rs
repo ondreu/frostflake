@@ -66,6 +66,12 @@ pub fn save(dir: &Path, settings: &BackupSettings) -> io::Result<()> {
     fs::rename(&tmp, config_path(dir))
 }
 
+/// The folder used when the user has not chosen one: private app data.
+pub fn effective_folder(configured: &str, data: &Path) -> PathBuf {
+    let _ = (configured, data);
+    PathBuf::new()
+}
+
 /// A backup folder must be a real destination outside the open vault.
 pub fn safe_folder(folder: &Path, vault: Option<&Path>) -> bool {
     !folder.as_os_str().is_empty()
@@ -99,6 +105,13 @@ pub fn now_text(now_ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_backup_folder_is_app_data() {
+        let data = Path::new("/tmp/synthetic-app-data");
+        assert_eq!(effective_folder("", data), data.join("backups"));
+        assert_eq!(effective_folder("/tmp/chosen", data), PathBuf::from("/tmp/chosen"));
+    }
 
     #[test]
     fn backup_folder_must_be_outside_the_vault() {
