@@ -171,7 +171,12 @@ try {
       await page.locator(".preview").first().waitFor();
       const text = await page.locator("body").innerText();
       assert.doesNotMatch(text, /edit\s*ordelete/i, "the words must not run together");
-      assert.doesNotMatch(text, /Person\s*,\s*Project/i, "the list must have a space after the comma");
+      const html = await page.evaluate(() => {
+        const markup = document.body.innerHTML;
+        const at = markup.indexOf("Person");
+        return markup.slice(Math.max(0, at - 180), at + 260);
+      });
+      assert.doesNotMatch(text, /Person\s*,\s*Project/i, `the list must have a space after the comma; DOM ${html}`);
       assert.match(text, /edit or delete/);
       assert.match(text, /Person, Project/);
       await capture(page, "F12_starter_words");
