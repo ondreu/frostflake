@@ -62,6 +62,8 @@ type MobileShellProps = {
   title: string;
   docPath?: string | null;
   home?: MobileDockItem["render"];
+  /** Which home surface the header icon opens; only one is shown at a time. */
+  homeView?: "hearth" | "quick";
   /** Home's explorer. */
   sidebar: ReactNode;
   vault?: ReactNode;
@@ -86,7 +88,7 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
   const { open: openSettings } = useSettings();
   const [nav, setNav] = useState<Nav>(HOME);
   // The latest nav, readable in the same tick as a change (opening a note
@@ -184,10 +186,11 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
             <header className="phone-home">
               <div className="phone-vault"><h1>{t("workspace.explorer", "Explorer")}</h1>{vault}</div>
               <div className="phone-actions">
-                {panels.some(({ id }) => id === "hearth") && <button type="button" className="phone-icon"
-                  aria-label={t("workspace.hearth", "Hearth")} onClick={() => showPanel("hearth")}><Icon name="home" /></button>}
-                {panels.some(({ id }) => id === "quick") && <button type="button" className="phone-icon"
-                  aria-label={t("workspace.quick", "Quick access")} onClick={() => showPanel("quick")}><Icon name="spark" /></button>}
+                {homeView === "hearth" && panels.some(({ id }) => id === "hearth")
+                  ? <button type="button" className="phone-icon"
+                    aria-label={t("workspace.hearth", "Hearth")} onClick={() => showPanel("hearth")}><Icon name="home" /></button>
+                  : panels.some(({ id }) => id === "quick") && <button type="button" className="phone-icon"
+                    aria-label={t("workspace.quick", "Quick access")} onClick={() => showPanel("quick")}><Icon name="spark" /></button>}
                 <button type="button" className="phone-icon" aria-label={t("search.submit", "Search")} onClick={() => showPanel("search")}>
                   <Icon name="search" />
                 </button>

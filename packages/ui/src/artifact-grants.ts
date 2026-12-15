@@ -1,0 +1,68 @@
+/**
+ * Grant options for artifact-vault-API capabilities. Host-only: the browser
+ * guest never supplies a capability or scope. The vault API stays a lazy
+ * import so cards without a manifest do not pull it into the main bundle.
+ */
+import type { ArtifactCapability } from "./artifact-permissions.ts";
+import type { NoteHost } from "./host.ts";
+import { t } from "./i18n.ts";
+
+export type GrantOption = {
+  artifactId: string;
+  title: string;
+  capability: ArtifactCapability;
+  contentHash: string;
+  scopeDigest?: string;
+  scopeLabel?: string;
+  label: string;
+  description: string;
+};
+
+/** The fixed-capability starter cards that have no manifest block. */
+function fixedCapability(source: string): { capability: ArtifactCapability; label: string; description: string } | null {
+  if (!source.includes("captureInbox")) return null;
+  return {
+    capability: "vault:action:capture-inbox",
+    label: t("artifactGrant.captureInbox", "Save notes to Inbox"),
+    description: t("artifactGrant.captureInboxHint", "Let this card add the note you write to your Inbox."),
+  };
+}
+
+/** Read the user's Hearth cards and describe the access each one asks for. */
+export async function findGrantOptions(host?: NoteHost): Promise<GrantOption[]> {
+  if (!host?.hearthRead || !host.hearthArtifactRead) return [];
+  const snapshot = await host.hearthRead();
+  const options: GrantOption[] = [];
+  for (const card of snapshot?.layout.cards ?? []) {
+    const artifact = await host.hearthArtifactRead(card.id).catch(() => null);
+    if (!artifact) continue;
+    const instance = `hearth:${card.id}`;
+    if (artifact.source.includes("application/frostflake-manifest+json")) {
+      const api = await import("./artifact-vault-api.ts");
+      const manifest = api.parseVaultManifest(artifact.source);
+      if (!manifest) continue;
+      const digest = await api.scopeDigest(manifest);
+      const info = api.describeVaultManifest(manifest);
+      for (const declared of manifest.capabilities) {
+        const label = info.kind === "csv"
+          ? t("artifactGrant.csv", "Use {path}", { path: info.path })
+          : t("artifactGrant.dailyNotes", "Use your daily notes");
+        const description = info.kind === "csv"
+          ? t("artifactGrant.csvHint", "Read the {columns} columns of {path} and add one dated row when you tick a day.",
+            { columns: info.read.join(", "), path: info.path })
+          : t("artifactGrant.dailyHint", "Read {keys} from your daily notes and save a tick to the note for that day.",
+            { keys: info.read.join(", ") });
+        options.push({ artifactId: instance, title: card.title, capability: declared.name,
+          contentHash: artifact.trustRevision, scopeDigest: digest,
+          scopeLabel: info.kind === "csv"
+            ? `${info.path} · columns ${info.read.join(", ")} (key ${info.keyColumn}, last ${info.maxDays} days)`
+            : `Daily notes · read: ${info.read.join(", ")} (last ${info.maxDays} days); write: ${info.write.join(", ")}`,
+          label, description });
+      }
+    } else {
+      const fixed = fixedCapability(artifact.source);
+      if (fixed) options.push({ artifactId: instance, title: card.title, contentHash: artifact.trustRevision, ...fixed });
+    }
+  }
+  return options;
+}

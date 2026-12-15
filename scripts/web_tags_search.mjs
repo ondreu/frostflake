@@ -55,6 +55,10 @@ async function seedPage(target) {
   }, files);
   await target.reload();
   await target.waitForFunction(() => window.pkmSpike);
+  if ((target.viewportSize()?.width ?? 1440) < 820) {
+    // Hearth is the phone home; the explorer is a dock tab.
+    await target.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+  }
   await target.getByRole("navigation", { name: "Files", exact: true }).getByRole("button", { name: "Start here", exact: true }).waitFor();
 
 }
