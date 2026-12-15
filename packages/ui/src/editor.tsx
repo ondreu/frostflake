@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteDraft, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
@@ -36,6 +37,7 @@ import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, AI, closeTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings } from "./settings";
+import { resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen, startsInHearth } from "./hearth-history";
 import type { VaultHost } from "./welcome";
@@ -168,7 +170,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
   if (hearthSession.current.key !== vaultKey) hearthSession.current = { key: vaultKey, state: { cards: new Map() } };
   const hearthAvailable = Boolean(vaultKey && host.hearthRead);
-  const [phoneHome, setPhoneHome] = useState<"hearth" | "quick" | null>(null);
+  const [homePreferences, setHomePreferences] = useState(() => ({ desktop: readHomeStart(false), phone: readHomeStart(true) }));
+  useEffect(() => {
+    const changed = () => setHomePreferences({ desktop: readHomeStart(false), phone: readHomeStart(true) });
+    window.addEventListener("pkm-settings-changed", changed);
+    window.addEventListener("storage", changed);
+    return () => { window.removeEventListener("pkm-settings-changed", changed); window.removeEventListener("storage", changed); };
+  }, []);
+  const desktopView = resolveHomeView(homePreferences.desktop, hearthAvailable);
+  const phoneView = resolveHomeView(homePreferences.phone, hearthAvailable);
   useEffect(() => () => clearArtifactSession(vaultKey), [vaultKey]);
   const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? readWorkspace(workspaceKey(vaultKey))
     : { tabs: [QUICK], active: QUICK.id });
@@ -408,13 +418,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => {
     if (!hearthAvailable) return;
     let live = true;
-    const preference = readHomeStart(mobile);
+    const preference = mobile ? homePreferences.phone : homePreferences.desktop;
     async function chooseStart() {
       let mode = preference;
       if (mode === "auto" && ((vaultKey && startsInHearth(vaultKey)) || await host.hearthRead?.())) mode = "hearth";
       if (!live) return;
-      if (mobile) { setPhoneHome(mode === "auto" ? null : mode); return; }
-      if (mode === "auto") return;
+      if (mobile || mode === "auto") return;
       setWorkspace((previous) => {
         if (previous.tabs.length > 1 || ![QUICK.id, HEARTH.id].includes(previous.active)) return previous;
         const tab = mode === "hearth" ? HEARTH : QUICK;
@@ -423,7 +432,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     void chooseStart().catch(() => { /* Keep the restored workspace if Hearth cannot be read. */ });
     return () => { live = false; };
-  }, [hearthAvailable, host, mobile, vaultKey]);
+  }, [hearthAvailable, host, homePreferences.desktop, homePreferences.phone, mobile, vaultKey]);
 
   async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor }) {
     const id = options?.request ?? ++request.current;
@@ -845,7 +854,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <Shell
       mobileDock={phoneDock}
-      mobileHome={phoneHome ? ({ showNote }) => phoneHome === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote) : undefined}
+      mobileHome={({ showNote }) => phoneView === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote)}
+      mobileHomeView={phoneView}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
       mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
@@ -860,7 +870,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabPanelId={panelId}
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
-      contextHidden={quickOn || searchOn || aiOn}
+      contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
         workspace={settingsOpen ? activateTab(workspace, SETTINGS_TAB) : workspace} panelId={panelId} settingsOpen={settingsOpen}
@@ -871,7 +881,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }}
         onNew={() => {
           if (settingsOpen) closeSettings();
-          selectView({ ...QUICK, id: `${QUICK.id}:${crypto.randomUUID()}` });
+          selectView({ ...QUICK, id: `${QUICK.id}:${newId()}` });
         }}
         onClose={(id) => id === SETTINGS_TAB.id ? closeSettings() : void removeTab(id)}
         onMove={(from, to) => setWorkspace((current) => {
@@ -884,10 +894,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
         current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />}
       railActions={<>
-        {hearthAvailable && <button type="button" className="icobtn" aria-label={HEARTH.label} title={HEARTH.label}
-          onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
-            style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>}
-        <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label} onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
+        {desktopView === "hearth" && hearthAvailable
+          ? <button type="button" className="icobtn" aria-label={HEARTH.label} title={HEARTH.label}
+            onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
+              style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
+          : <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label}
+            onClick={() => selectView(QUICK)}><Icon name="spark" /></button>}
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
       </>}
@@ -1116,7 +1128,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       settingsSections={[
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
-          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} />,
+          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={canWrite} />,
         }] : []),
         ...(tasks.enabled ? [{
           id: "tasks", name: t("tasks.title", "Tasks"), icon: "tasks" as const,

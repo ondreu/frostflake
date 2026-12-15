@@ -4181,6 +4181,8 @@ async function mermaidEditor(kind, url) {
     await phone.setViewportSize({ width: 390, height: 844 });
     await phone.goto(`${url}?store=${kind}`);
     await phone.waitForFunction(() => window.pkmSpike);
+    // Hearth is the default phone home; the explorer is a dock entry.
+    await phone.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
     const phoneFiles = phone.locator('nav[aria-label="Files"]');
     const dataFolder = phoneFiles.locator('button[title="Data"]');
     if ((await dataFolder.getAttribute("aria-expanded")) !== "true") await dataFolder.click();
