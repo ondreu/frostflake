@@ -75,6 +75,33 @@ Progress, percentages and evidence live in the README status table; the lines be
 - Replace the `SECURITY-CONTACT-TODO` placeholder and enable GitHub private vulnerability reporting (December 11).
 - A router port forward is needed to reach the relay from a second real network, and a public share path for Hearth cards needs design with the relay and sync server (December 6 and December 12 — (check)).
 
+## Handover to the swarm (December 15, 2026)
+
+From this point the swarm in `AGENTS.md` (Roles) runs the project: Hermes orchestrates and keeps this file, `AGENTS.md` and the kanban; Claude Code on the build desktop (and Codex for now) is the architect on call; Dev 1–3, a Reviewer and Dana work from briefs. Every result is a branch plus SHA behind six green CI jobs and a Reviewer GO.
+
+State at handover:
+- `main` is `d7793618` plus the handover docs commit, all six jobs green. Merged December 15: safety net slice 3 (daily ZIP backup, Settings → Safety), the user's UI branch integration, Markdown grid parity, Knap slice 2, Dana run 2 fixes, import preview, Dana run 3 fixes (`190f8518`), handover cleanup (bugs index `docs/bugs/README.md`, README states, 121 merged branches deleted).
+- Running: nothing. Nothing is half-merged; the 13 unmerged work branches, 87 `archive/*` and 2 `backup/*` branches are listed in `docs/handover/branches-2026-12-15-final.md`.
+- Disks (15:45 UTC): build desktop home 60 GB free, data disk 74 GB free, NAS about 92 GB free. No pause marker.
+- Machines: the user's live UI server on the build desktop serves `main` `d7793618`; leave it running and update it only when the user asks. Details in the local operations file.
+- The GitHub CLI login on the build desktop is invalid (401). The architect there needs a working GitHub login before it can push; until then Iris pushes from the NAS.
+- Open bugs: 6 open and 2 unknown in `docs/bugs/README.md` (top: `to_sql(u64::MAX)` panic via `?after=` on the sync server; double conflict-copy suffix on mesh; three artifact-runtime design questions for the user).
+
+First briefs for the swarm, in order:
+1. Dana run 3 open items (see Next work): N1 web import picker and preview, N2 Create a notebook form wording, N10 Bases "Add a column…", User 22/23 Bases cards and clickable links, User 9 column widths while typing, "Create task" control, N8 backup confirmation. Triage with the user first (FIX / KEEP / LATER).
+2. Branch decisions from the inventory: the four NEEDS DECISION branches, the five "worth a human look", `claude/gate-fc` and `claude/gate-hb` (patch-equivalent to main), and which of the 24 `archive/*` branches with unmerged content are worth keeping.
+3. Re-check by hand in Dana run 4: N11 CSV conversion newline and N9 Quick capture clearing (did not reproduce in tests); the sync server `?after=` panic is the first open bug to fix (data path, failing test first).
+4. Plainva-inspired items still open: 2 searchable grouped Settings, 3 relations and rollups in Bases, 6 one capture field and Today, 7 agent access scopes and propose-only writes, 8 tour vault and release highlights, 9 provenance fields, 10 Glacier UI kit; Knap slice 3.
+5. Dana run 4 on Linux desktop, Firefox and Android (not run in run 3).
+
+Watch points for the first week (from the architecture review, December 14):
+- The orchestrator holds merge authority but runs on the smallest model: merges stay mechanical (gate evidence + Reviewer GO on the same SHA); anything judgement-heavy goes to the architect by the triggers in `AGENTS.md`.
+- Architect calls need a clear trigger and a single owner; record which architect owns which brief on the kanban.
+- File ownership per brief prevents two Devs colliding; the orchestrator checks before starting a brief.
+- Every brief carries the absolute-limits block verbatim.
+- Build desktop load: at most two heavy jobs; one when a browser or Android job runs.
+- Lessons from December 15: no private lock directories; a timing test failing after a change to the measured path is real; when merging test harnesses, keep the side that matches the merged UI.
+
 ## Next work
 
 Only actionable, not-yet-done items are listed; completed work is in the history files.
@@ -96,7 +123,7 @@ Dana run 3 (`docs/testing/novice-2026-12-15-run3.md`, tested `81fe2c6e`): 35 of 
 - Not run in Dana run 3: Linux desktop, Firefox, Android, OS clipboard between native apps, plain-HTTP LAN origin.
 
 Then:
-- Write the handover note and switch to the swarm architecture by December 15 18:00–19:00 CET, when the user asks (user, December 14 evening; orchestrator, architect, reviewers, Dev workers and Dana, every result a branch plus SHA behind the six CI jobs). The coding session rewrites AGENTS.md for it.
+- Swarm handover done December 15 (see Handover to the swarm above).
 - Decide the unmerged branches in `docs/handover/branches-2026-12-15-final.md`.
 - Conflict resolver: verify touch on Android.
 - Plainva top 10 (`docs/design/plainva-comparison.md` section 9): done 1 (format contract), 5 (conflict resolver); safety net slices 1–3 merged; objects model merged; Bases views merged with the UI branch integration (`0fcfc1c9`); 4 (import) running. Open: 2 (searchable grouped Settings, after the UI integration lands), 3 (relations and rollups in Bases, after the UI integration), 6 (one capture field and Today), 7 (agent access scopes and propose-only writes), 8 (tour vault and release highlights), 9 (provenance fields), 10 (Glacier UI kit), and the agreed cleanup tools.

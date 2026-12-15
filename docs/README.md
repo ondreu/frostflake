@@ -36,7 +36,7 @@ if you are an agent, a script or a tool working on vault files.
 - [Dana reports and test walkthroughs](testing/) — novice walkthroughs and dated UI test reports.
 - [Bug reports index — status on `origin/main`](bugs/README.md) — one table per report with severity and status.
 - [Latest verification results](verification.md) — the dated log for every check.
-- Roles: docs/roles/ (added at the handover)
+- [Roles](roles/README.md) — orchestrator, architect, Dev, Reviewer and Dana: duties, hand-offs and report formats.
 
 ## Apps
 

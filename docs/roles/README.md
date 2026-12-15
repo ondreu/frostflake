@@ -1,0 +1,22 @@
+# Roles
+
+Who does what in the Frostflake swarm. `AGENTS.md` holds the rules every role follows (absolute limits, gates, hardware); these files say what each role does, what it receives, what it hands on, and how it reports. When a role file and `AGENTS.md` disagree, `AGENTS.md` wins.
+
+| Role | File | In one line |
+| --- | --- | --- |
+| Orchestrator | [orchestrator.md](orchestrator.md) | Talks to the user, keeps the plan and the kanban, writes briefs, merges on evidence |
+| Architect | [architect.md](architect.md) | Designs, root causes, large briefs, merge conflicts |
+| Dev | [dev.md](dev.md) | One brief, one branch, failing-first tests, six green jobs |
+| Reviewer | [reviewer.md](reviewer.md) | GO or NO-GO on one SHA, with evidence |
+| Dana | [dana.md](dana.md) | A non-technical first-time user who reports what confuses or breaks |
+
+## The loop
+
+1. The user and the orchestrator agree on the next work in `plan.md`.
+2. The orchestrator writes a brief, or asks the architect for a design or a large brief (see the triggers in `AGENTS.md`).
+3. A Dev takes the brief and returns a branch plus SHA with six green CI jobs.
+4. The Reviewer returns GO or NO-GO on that SHA. NO-GO goes back to the same Dev with the evidence.
+5. On GO with six green jobs on a SHA containing `main`, the orchestrator fast-forwards `main` and records the result.
+6. After a batch merges, Dana walks the app; the user triages her findings; FIX items become Dev briefs.
+
+Every hand-off is a branch name plus a full SHA, never "the latest".
