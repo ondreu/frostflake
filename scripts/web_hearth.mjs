@@ -498,6 +498,51 @@ try {
     assert.ok(true, "leaving Hearth unmounts every card worker");
   } finally { await safety.close(); }
 
+  // A failed bring-back must not discard the parked snapshot: the card file
+  // write can succeed while the layout write conflicts, and the recovery
+  // copy is then the only place that still holds the previous dashboard.
+  // The recovery key below names the OPFS spike vault, so run this on that pass.
+  if (values.store === "opfs") {
+  const failedBringBack = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  try {
+    const fpage = await failedBringBack.newPage();
+    fpage.setDefaultTimeout(18_000);
+    fpage.on("pageerror", (error) => errors.push(error.message));
+    fpage.on("dialog", (dialog) => void dialog.accept());
+    await fpage.goto(url);
+    await fpage.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+    const recoveryKey = "frostflake-hearth-recovery:v1:spike-opfs";
+    await fpage.evaluate((key) => {
+      localStorage.setItem(key, JSON.stringify([{
+        id: "hunt-1", savedAt: 1, scrollable: false,
+        cards: [{
+          card: { id: "hunt-custom", title: "Hunt custom", phoneOrder: 0, grid: { wide: { x: 0, y: 0, w: 6, h: 4 } } },
+          source: "<p>kept source</p>",
+        }],
+      }]));
+    }, recoveryKey);
+    await fpage.reload();
+    await fpage.getByRole("button", { name: "Hearth", exact: true }).click();
+    const fhearth = fpage.locator(".hearth");
+    await fhearth.waitFor();
+    await fhearth.getByLabel("Hearth settings", { exact: true }).click();
+    await fhearth.getByRole("button", { name: "Edit layout", exact: true }).click();
+    const bringBack = fhearth.getByRole("button", { name: /Bring back previous cards/ }).first();
+    await bringBack.waitFor();
+    await fpage.evaluate(() => {
+      const host = window.pkmSpike.host;
+      host.__huntWrite = host.hearthWrite;
+      host.hearthWrite = async () => { throw new Error("synthetic layout write failure"); };
+    });
+    await bringBack.click();
+    await fhearth.getByRole("alert").filter({ hasText: /synthetic layout write failure/ }).waitFor();
+    const kept = await fpage.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]"), recoveryKey);
+    assert.ok(kept.length && kept[0].cards.some((entry) => entry.card.id === "hunt-custom"),
+      "a failed bring-back keeps the parked card recoverable");
+    await fpage.evaluate(() => { window.pkmSpike.host.hearthWrite = window.pkmSpike.host.__huntWrite; });
+  } finally { await failedBringBack.close(); }
+  }
+
   console.log(`Hearth web checks passed (${values.store}): empty and populated layouts, anchored search, import gate, stale source refusal, keyboard layout controls, undo, independent phone order, read-only session, reload, vault habits in daily notes and CSV, and responsive containment.`);
 } finally {
   await context.close();

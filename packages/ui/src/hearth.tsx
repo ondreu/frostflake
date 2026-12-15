@@ -452,12 +452,13 @@ export function Hearth(props: Props) {
       }
       missing.set(id, source);
     }
-    void save({ ...layout, cards, scrollable: Boolean(layout.scrollable ?? parked.scrollable) }, missing).catch((failure: unknown) => {
-      setError(errorMessage(failure) || uiError());
-    });
-    clearHearthRecovery(vaultKey, parked.id);
-    setRecoveryTick((tick) => tick + 1);
-    setStatus(t("hearth.recoveryRestored", "Your previous cards were brought back."));
+    void save({ ...layout, cards, scrollable: Boolean(layout.scrollable ?? parked.scrollable) }, missing).then(() => {
+      // Only a successful layout write means the cards are back. A failed
+      // write leaves the parked snapshot as the user's way back.
+      clearHearthRecovery(vaultKey, parked.id);
+      setRecoveryTick((tick: number) => tick + 1);
+      setStatus(t("hearth.recoveryRestored", "Your previous cards were brought back."));
+    }, () => { /* save() already surfaced the error; keep the snapshot. */ });
   }
 
   async function configureNote() {

@@ -17,16 +17,25 @@ export function csvFromTableFence(fenced: string): string {
 
 /** Which `csv`/`tsv` fence contains `byte` in a note. Mirrors pkm-core's block scan. */
 export function csvFenceIndex(source: string, byte: number): number | undefined {
-  const lines: { start: number; end: number; next: number }[] = [];
+  const encoder = new TextEncoder();
+  // `byte` comes from the core's block scan. Index lines by their UTF-8
+  // byte offsets, not their JavaScript string indices: one emoji before a
+  // fence moves the byte offset by four per character.
+  const lines: { start: number; end: number; next: number; byteStart: number; byteNext: number }[] = [];
   let at = 0;
+  let byteAt = 0;
   while (at < source.length) {
     let end = source.indexOf("\n", at);
     if (end < 0) end = source.length;
     const textEnd = end > at && source[end - 1] === "\r" ? end - 1 : end;
-    lines.push({ start: at, end: textEnd, next: Math.min(end + 1, source.length) });
+    const bytes = encoder.encode(source.slice(at, end)).length;
+    const advance = bytes + (end < source.length ? 1 : 0);
+    lines.push({ start: at, end: textEnd, next: Math.min(end + 1, source.length), byteStart: byteAt, byteNext: byteAt + advance });
+    byteAt += advance;
     at = end + 1;
   }
   let index = 0;
+  let byteEnd = byteAt;
   let i = 0;
   while (i < lines.length) {
     const text = source.slice(lines[i].start, lines[i].end).replace(/[ \t]+$/, "");
@@ -39,17 +48,17 @@ export function csvFenceIndex(source: string, byte: number): number | undefined 
     }
     const info = length >= 3 ? rest.slice(length).trim().toLowerCase() : "";
     if (info !== "csv" && info !== "tsv") { i += 1; continue; }
-    let end = source.length;
+    let end = byteEnd;
     let closeLine = lines.length - 1;
     for (let j = i + 1; j < lines.length; j += 1) {
       const closer = source.slice(lines[j].start, lines[j].end).trim();
       if ([...closer].every((c) => c === marker) && closer.length >= length) {
-        end = lines[j].next;
+        end = lines[j].byteNext;
         closeLine = j;
         break;
       }
     }
-    if (byte >= lines[i].start && byte < end) return index;
+    if (byte >= lines[i].byteStart && byte < end) return index;
     index += 1;
     i = closeLine + 1;
   }
