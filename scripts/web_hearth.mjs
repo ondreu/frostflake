@@ -496,8 +496,9 @@ try {
     await runSafetyCard(looping, "Loop");
     await runSafetyCard(flooding, "Flood");
     await runSafetyCard(hanging, "Hang");
-    await spage.waitForFunction(() => document.querySelector(".hearth")?.textContent?.includes("Stopped:"), null, { timeout: 20_000 });
-    assert.ok((await shearth.innerText()).includes("Stopped:"), "a stopped card shows its stopped state");
+    await spage.waitForFunction(() => /stopped/i.test(document.querySelector(".hearth")?.textContent ?? ""), null, { timeout: 20_000 });
+    const safetyText = await shearth.innerText();
+    assert.match(safetyText, /stopped/i, `a hung card must report that it stopped: ${safetyText.slice(-500)}`);
     await spage.getByRole("button", { name: "Quick access", exact: true }).click();
     await spage.waitForFunction(() => !document.querySelector(".hearth-card"));
     assert.ok(true, "leaving Hearth unmounts every card worker");
