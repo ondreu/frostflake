@@ -3,10 +3,11 @@
 // on fresh vaults: type in the live preview, wait for the draft store, kill
 // the app, relaunch, and require the typed text in the vault and the preview.
 //
-//   node scripts/desktop_draft_restart_loop.mjs PKM_DESKTOP [--runs 30] [--mode old|fixed] [--gap-ms 0]
+//   node scripts/desktop_draft_restart_loop.mjs PKM_DESKTOP [--runs 30] [--mode old|fixed] [--gap 0]
 // `old` samples the file once right after the units render (the pre-fix
-// harness); `fixed` waits for the saved bytes. --gap-ms injects latency
-// before that sample to widen the race for the control arm.
+// harness); `fixed` waits for the saved bytes. --gap injects latency
+// before that sample to widen the race for the control arm (milliseconds;
+// parseArgs does not map kebab-case flags to camelCase option keys).
 // Needs tauri-driver on TAURI_DRIVER_URL (default 127.0.0.1:4444) and DISPLAY.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
