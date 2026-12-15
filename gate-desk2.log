@@ -1,0 +1,664 @@
+
+== build
+
+> pkm-desktop@0.1.0 build
+> tsc && vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+node_modules/@radix-ui/react-popover/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popover/dist/index.mjs" was ignored.
+node_modules/@tiptap/react/dist/index.js (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@tiptap/react/dist/index.js" was ignored.
+node_modules/@radix-ui/react-focus-guards/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-guards/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-portal/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-portal/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-focus-scope/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-scope/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-presence/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-presence/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-popper/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popper/dist/index.mjs" was ignored.
+✓ 2268 modules transformed.
+rendering chunks...
+[plugin vite:reporter] 
+(!) /repo/packages/ui/src/inbox-model.ts is dynamically imported by /repo/packages/ui/src/inbox-view.tsx, /repo/packages/ui/src/inbox-view.tsx but also statically imported by /repo/packages/ui/src/inbox-view.tsx, /repo/packages/ui/src/settings.tsx, dynamic import will not move module into another chunk.
+
+computing gzip size...
+dist/index.html                                           0.40 kB │ gzip:   0.26 kB
+dist/assets/frostflake-DQDJYMwJ.svg                       1.26 kB │ gzip:   0.26 kB
+dist/assets/KaTeX_Size3-Regular-gV2CO0n9.woff2            3.62 kB
+dist/assets/KaTeX_Size3-Regular-CTq5MqoE.woff             4.42 kB
+dist/assets/KaTeX_Size4-Regular-Dl5lxZxV.woff2            4.93 kB
+dist/assets/KaTeX_Size2-Regular-Dy4dx90m.woff2            5.21 kB
+dist/assets/KaTeX_Size1-Regular-mCD8mA8B.woff2            5.47 kB
+dist/assets/KaTeX_Size4-Regular-BF-4gkZK.woff             5.98 kB
+dist/assets/KaTeX_Size2-Regular-oD1tc_U0.woff             6.19 kB
+dist/assets/KaTeX_Size1-Regular-C195tn64.woff             6.50 kB
+dist/assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2      6.91 kB
+dist/assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2         6.91 kB
+dist/assets/KaTeX_Size3-Regular-DgpXs0kz.ttf              7.59 kB
+dist/assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff       7.66 kB
+dist/assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff          7.72 kB
+dist/assets/KaTeX_Script-Regular-D3wIWfF6.woff2           9.64 kB
+dist/assets/KaTeX_SansSerif-Regular-DDBCnlJ7.woff2       10.34 kB
+dist/assets/KaTeX_Size4-Regular-DWFBv043.ttf             10.36 kB
+dist/assets/KaTeX_Script-Regular-D5yQViql.woff           10.59 kB
+dist/assets/KaTeX_Fraktur-Regular-CTYiF6lA.woff2         11.32 kB
+dist/assets/KaTeX_Fraktur-Bold-CL6g_b3V.woff2            11.35 kB
+dist/assets/KaTeX_Size2-Regular-B7gKUWhC.ttf             11.51 kB
+dist/assets/KaTeX_SansSerif-Italic-C3H0VqGB.woff2        12.03 kB
+dist/assets/KaTeX_SansSerif-Bold-D1sUS0GD.woff2          12.22 kB
+dist/assets/KaTeX_Size1-Regular-Dbsnue_I.ttf             12.23 kB
+dist/assets/KaTeX_SansSerif-Regular-CS6fqUqJ.woff        12.32 kB
+dist/assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf       12.34 kB
+dist/assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf          12.37 kB
+dist/assets/KaTeX_Fraktur-Regular-Dxdc4cR9.woff          13.21 kB
+dist/assets/KaTeX_Fraktur-Bold-BsDP51OF.woff             13.30 kB
+dist/assets/KaTeX_Typewriter-Regular-CO6r4hn1.woff2      13.57 kB
+dist/assets/KaTeX_SansSerif-Italic-DN2j7dab.woff         14.11 kB
+dist/assets/KaTeX_SansSerif-Bold-DbIhKOiC.woff           14.41 kB
+dist/assets/KaTeX_Typewriter-Regular-C0xS9mPB.woff       16.03 kB
+dist/assets/KaTeX_Math-BoldItalic-CZnvNsCZ.woff2         16.40 kB
+dist/assets/KaTeX_Math-Italic-t53AETM-.woff2             16.44 kB
+dist/assets/KaTeX_Script-Regular-C5JkGWo-.ttf            16.65 kB
+dist/assets/KaTeX_Main-BoldItalic-DxDJ3AOS.woff2         16.78 kB
+dist/assets/KaTeX_Main-Italic-NWA7e6Wa.woff2             16.99 kB
+dist/assets/KaTeX_Math-BoldItalic-iY-2wyZ7.woff          18.67 kB
+dist/assets/KaTeX_Math-Italic-DA0__PXp.woff              18.75 kB
+dist/assets/KaTeX_Main-BoldItalic-SpSLRI95.woff          19.41 kB
+dist/assets/KaTeX_SansSerif-Regular-BNo7hRIc.ttf         19.44 kB
+dist/assets/KaTeX_Fraktur-Regular-CB_wures.ttf           19.57 kB
+dist/assets/KaTeX_Fraktur-Bold-BdnERNNW.ttf              19.58 kB
+dist/assets/KaTeX_Main-Italic-BMLOBm91.woff              19.68 kB
+dist/assets/Assistant-SemiBold-SCI4bEL9.woff2            20.21 kB
+dist/assets/Assistant-Regular-DVxZuzxb.woff2             20.23 kB
+dist/assets/Assistant-Medium-DrcxCXg3.woff2              20.32 kB
+dist/assets/Assistant-Bold-gm-uSS1B.woff2                20.38 kB
+dist/assets/KaTeX_SansSerif-Italic-YYjJ1zSn.ttf          22.36 kB
+dist/assets/KaTeX_SansSerif-Bold-CFMepnvq.ttf            24.50 kB
+dist/assets/KaTeX_Main-Bold-Cx986IdX.woff2               25.32 kB
+dist/assets/KaTeX_Main-Regular-B22Nviop.woff2            26.27 kB
+dist/assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf        27.56 kB
+dist/assets/KaTeX_AMS-Regular-BQhdFMY1.woff2             28.08 kB
+dist/assets/KaTeX_Main-Bold-Jm3AIy58.woff                29.91 kB
+dist/assets/KaTeX_Main-Regular-Dr94JaBh.woff             30.77 kB
+dist/assets/KaTeX_Math-BoldItalic-B3XSjfu4.ttf           31.20 kB
+dist/assets/KaTeX_Math-Italic-flOr_0UB.ttf               31.31 kB
+dist/assets/KaTeX_Main-BoldItalic-DzxPMmG6.ttf           32.97 kB
+dist/assets/KaTeX_AMS-Regular-DMm9YOAa.woff              33.52 kB
+dist/assets/KaTeX_Main-Italic-3WenGoN9.ttf               33.58 kB
+dist/assets/KaTeX_Main-Bold-waoOVXN0.ttf                 51.34 kB
+dist/assets/KaTeX_Main-Regular-ypZvNtVU.ttf              53.58 kB
+dist/assets/KaTeX_AMS-Regular-DRggAlZN.ttf               63.63 kB
+dist/assets/JetBrainsMono-Regular-CA-Os4ii.woff2         92.38 kB
+dist/assets/InterVariable-DiVDrmQJ.woff2                352.24 kB
+dist/assets/artifact-vm.worker-CzCcOOwc.js            2,067.40 kB
+dist/assets/index-Dk0rj6up.css                          138.77 kB │ gzip:  26.28 kB
+dist/assets/percentages-BXMCSKIN-OdNREpkL.css           145.06 kB │ gzip:  22.95 kB
+dist/assets/channel-D6MOGFya.js                           0.11 kB │ gzip:   0.12 kB
+dist/assets/RVARI57O-CXmrUIiS.js                          0.16 kB │ gzip:   0.15 kB
+dist/assets/chunk-2Q5K7J3B-CwooxhZc.js                    0.19 kB │ gzip:   0.16 kB
+dist/assets/chunk-JWPE2WC7-BX9Bp3ns.js                    0.22 kB │ gzip:   0.17 kB
+dist/assets/chunk-XXDRQBXY-CVkxe8ln.js                    0.22 kB │ gzip:   0.20 kB
+dist/assets/chunk-5VM5RSS4-Bqcb6KLD.js                    0.36 kB │ gzip:   0.27 kB
+dist/assets/V44WA6U7-BgTTIIAs.js                          0.38 kB │ gzip:   0.29 kB
+dist/assets/stateDiagram-v2-MP3YSRHH-oKrKnMbk.js          0.42 kB │ gzip:   0.30 kB
+dist/assets/subset-worker.chunk-CPhvdS38.js               0.45 kB │ gzip:   0.33 kB
+dist/assets/file-open-7c801643-684qeFg4.js                0.45 kB │ gzip:   0.32 kB
+dist/assets/classDiagram-ZZMXUADV-vKlHKhCP.js             0.46 kB │ gzip:   0.31 kB
+dist/assets/classDiagram-v2-VYDZK3BY-Dtk-n965.js          0.46 kB │ gzip:   0.31 kB
+dist/assets/5THPTBWS-D57irc_4.js                          0.48 kB │ gzip:   0.30 kB
+dist/assets/chunk-POPQ4Y6H-napC7y4Q.js                    0.50 kB │ gzip:   0.36 kB
+dist/assets/NT5JY5WP-DyPKI8w3.js                          0.50 kB │ gzip:   0.35 kB
+dist/assets/file-open-002ab408-DIuFHtCF.js                0.54 kB │ gzip:   0.33 kB
+dist/assets/swimlanesDiagram-VR7AAH4N-CSsZvWI9.js         0.54 kB │ gzip:   0.36 kB
+dist/assets/G3MDBVQH-EkdejvdW.js                          0.56 kB │ gzip:   0.34 kB
+dist/assets/infoDiagram-27XIBGKW-LpRAb7nT.js              0.58 kB │ gzip:   0.40 kB
+dist/assets/directory-open-01563666-DWU9wJ6I.js           0.59 kB │ gzip:   0.36 kB
+dist/assets/G6GPDDNC-Cg1s6Fsb.js                          0.60 kB │ gzip:   0.43 kB
+dist/assets/file-save-3189631c-C1wFhQhH.js                0.71 kB │ gzip:   0.46 kB
+dist/assets/DKTLEL5E-B7ILCVTH.js                          0.83 kB │ gzip:   0.40 kB
+dist/assets/file-save-745eba88-Bb9F9Kg7.js                0.87 kB │ gzip:   0.50 kB
+dist/assets/sizeCapture-INFHLROL-BjnOfeAO.js              0.93 kB │ gzip:   0.52 kB
+dist/assets/7XWI72E6-CC7MTWFo.js                          0.95 kB │ gzip:   0.50 kB
+dist/assets/4LWW3ZNH-NLyN_Vqv.js                          0.98 kB │ gzip:   0.58 kB
+dist/assets/YIK6JTN6-BUKO3Ky8.js                          1.48 kB │ gzip:   0.82 kB
+dist/assets/directory-open-4ed118d0-CunoC1EB.js           1.55 kB │ gzip:   0.79 kB
+dist/assets/railroadDiagram-O6MQD6OU-CNg2cg0S.js          1.60 kB │ gzip:   0.75 kB
+dist/assets/abnfDiagram-VCTEODGH-DfgRi7tI.js              1.80 kB │ gzip:   0.88 kB
+dist/assets/chunk-F27PBJKO-Bc7BV71G.js                    1.87 kB │ gzip:   0.82 kB
+dist/assets/with-selector-pH9puAb8.js                     1.87 kB │ gzip:   0.87 kB
+dist/assets/pegDiagram-XKGWAZYB-SIM5KhsX.js               1.95 kB │ gzip:   0.91 kB
+dist/assets/7WLXJQOR-DQODvV5U.js                          1.95 kB │ gzip:   0.94 kB
+dist/assets/QQW2P742-lF558iMG.js                          1.97 kB │ gzip:   1.08 kB
+dist/assets/ebnfDiagram-PWID7BFC-CGb1tY9L.js              2.00 kB │ gzip:   0.87 kB
+dist/assets/75JW6PN6-CL9E7TBK.js                          2.17 kB │ gzip:   1.08 kB
+dist/assets/FTXIJQGB-nrHdCfp7.js                          2.58 kB │ gzip:   1.09 kB
+dist/assets/roundRect-mAH3dD0p.js                         2.90 kB │ gzip:   1.04 kB
+dist/assets/EXE5EH6O-C4FzPYPy.js                          3.71 kB │ gzip:   1.75 kB
+dist/assets/S63OEDPG-CeX3QDZz.js                          4.08 kB │ gzip:   1.91 kB
+dist/assets/diagram-Z3DM3KII-BpoUEZs2.js                  4.20 kB │ gzip:   1.83 kB
+dist/assets/drawing-editor-BqOLiQQj.js                    4.40 kB │ gzip:   1.76 kB
+dist/assets/pieDiagram-E7YTZNPT-DDhKq47t.js               5.08 kB │ gzip:   2.15 kB
+dist/assets/Y5LQLG3M-CliPMUWa.js                          5.26 kB │ gzip:   2.57 kB
+dist/assets/CGIZI67J-C6jOBnyh.js                          5.50 kB │ gzip:   2.77 kB
+dist/assets/HPNUA7RO-B617ShFw.js                          5.91 kB │ gzip:   2.96 kB
+dist/assets/diagram-UQ7AKVKN-BqMMfxAO.js                  6.07 kB │ gzip:   2.61 kB
+dist/assets/UGRSUGA2-DQcKFQkA.js                          6.58 kB │ gzip:   3.14 kB
+dist/assets/SG5TVYLW-B35CK_rN.js                          7.23 kB │ gzip:   3.32 kB
+dist/assets/6BEWHPQE-1dHuc6-k.js                          7.66 kB │ gzip:   3.47 kB
+dist/assets/GH6G3TJC-Dt6tFXzz.js                          7.78 kB │ gzip:   3.57 kB
+dist/assets/diagram-S7CK7UJ4-CJlGOl-a.js                  8.21 kB │ gzip:   3.66 kB
+dist/assets/24BXRY42--kpjQdlw.js                          8.59 kB │ gzip:   3.89 kB
+dist/assets/si-LK-N5RQ5JYF-DlsmbTPG.js                    8.66 kB │ gzip:   3.38 kB
+dist/assets/az-AZ-76LH7QW2-cR5VRzY4.js                    8.68 kB │ gzip:   3.61 kB
+dist/assets/zh-HK-E62DVLB3-B2JoLqC0.js                    9.16 kB │ gzip:   4.11 kB
+dist/assets/4FHPYW2L-W8J4BYga.js                          9.20 kB │ gzip:   4.28 kB
+dist/assets/LF3NJQAX-WH-xHBb5.js                          9.52 kB │ gzip:   4.34 kB
+dist/assets/BGW36YJW-clBFMGId.js                         10.07 kB │ gzip:   4.96 kB
+dist/assets/cynefinDiagram-5FMLGOSQ-CBcMOVJe.js          10.09 kB │ gzip:   3.62 kB
+dist/assets/kk-KZ-P5N5QNE5-BGYTdskk.js                   10.20 kB │ gzip:   4.22 kB
+dist/assets/kaa-6HZHGXH3-Cl0hxasN.js                     10.24 kB │ gzip:   4.20 kB
+dist/assets/stateDiagram-D77RDMKH-Cv5cNecZ.js            10.35 kB │ gzip:   3.62 kB
+dist/assets/dagre-GXQ25YYZ-6aGNWJGZ.js                   10.67 kB │ gzip:   4.02 kB
+dist/assets/diagram-VSXAHHWV-COzlUwF0.js                 10.71 kB │ gzip:   4.12 kB
+dist/assets/VINGRCPA-DNFg9D68.js                         11.33 kB │ gzip:   4.95 kB
+dist/assets/P67P66DB-BV3YrOda.js                         11.95 kB │ gzip:   5.30 kB
+dist/assets/6PIGVMFT-XXFOdFbs.js                         12.30 kB │ gzip:   3.19 kB
+dist/assets/WQ63CJYP-CPhNb0WT.js                         12.31 kB │ gzip:   5.69 kB
+dist/assets/lt-LT-XHIRWOB4-BDT042WM.js                   12.58 kB │ gzip:   5.38 kB
+dist/assets/G76NGGFM-ByMVoBQX.js                         12.90 kB │ gzip:   5.65 kB
+dist/assets/VBUCM3YD-DOXvuyGd.js                         13.72 kB │ gzip:   5.99 kB
+dist/assets/PFLLLM7K-Dx32NDIc.js                         13.72 kB │ gzip:   5.70 kB
+dist/assets/vi-VN-M7AON7JQ-Wn8Os_jS.js                   13.93 kB │ gzip:   5.81 kB
+dist/assets/da-DK-5WZEPLOC--oQ2xv8q.js                   14.49 kB │ gzip:   6.08 kB
+dist/assets/JAD36DTZ-fPGf1Z-N.js                         14.84 kB │ gzip:   6.46 kB
+dist/assets/N7OWWQHY-ChlL5nqQ.js                         14.94 kB │ gzip:   6.36 kB
+dist/assets/LRZCOFJZ-Hp3bAPJQ.js                         15.44 kB │ gzip:   6.21 kB
+dist/assets/th-TH-HPSO5L25-HrEMOcIN.js                   15.60 kB │ gzip:   5.22 kB
+dist/assets/chunk-SVP7TREG-DKHxwoPy.js                   15.72 kB │ gzip:   4.41 kB
+dist/assets/nn-NO-6E72VCQL-B9V46yao.js                   16.03 kB │ gzip:   6.73 kB
+dist/assets/diagram-VX7I27RA-B5nA7kZN.js                 16.30 kB │ gzip:   5.80 kB
+dist/assets/nl-NL-IS3SIHDZ-BqWIkowT.js                   16.80 kB │ gzip:   6.94 kB
+dist/assets/5XYWFMKW-DoEwkc8a.js                         16.93 kB │ gzip:   7.28 kB
+dist/assets/ishikawaDiagram-5VMMS53U-BhpLLuev.js         17.46 kB │ gzip:   6.63 kB
+dist/assets/my-MM-5M5IBNSE-CMPxudoQ.js                   17.65 kB │ gzip:   5.35 kB
+dist/assets/hu-HU-A5ZG7DT2-PBHjO8ST.js                   18.16 kB │ gzip:   7.61 kB
+dist/assets/fi-FI-Z5N7JZ37-BIEarSIt.js                   18.48 kB │ gzip:   7.55 kB
+dist/assets/kab-KAB-ZGHBKWFO-FIAAFQjO.js                 18.86 kB │ gzip:   7.55 kB
+dist/assets/zh-TW-RAJ6MFWO-Ayrr76cf.js                   19.07 kB │ gzip:   8.89 kB
+dist/assets/zh-CN-LNUGB5OW-BKnh7Xpb.js                   19.13 kB │ gzip:   8.92 kB
+dist/assets/lv-LV-5QDEKY6T-D3E8d3KY.js                   19.21 kB │ gzip:   7.80 kB
+dist/assets/N5NF2FGY-gzQNPkZE.js                         19.35 kB │ gzip:   7.60 kB
+dist/assets/gl-ES-HMX3MZ6V-Bo_MPl4H.js                   19.46 kB │ gzip:   7.76 kB
+dist/assets/tr-TR-DEFEU3FU-ChbtVIh8.js                   19.58 kB │ gzip:   7.99 kB
+dist/assets/cs-CZ-2BRQDIVT-Ltn5X2_w.js                   19.60 kB │ gzip:   8.41 kB
+dist/assets/pt-PT-UZXXM6DQ-C_9G1Rtu.js                   19.73 kB │ gzip:   7.81 kB
+dist/assets/id-ID-SAP4L64H-Cbwh6tVW.js                   19.75 kB │ gzip:   7.71 kB
+dist/assets/ca-ES-6MX7JW3Y-UhUhsWY6.js                   19.86 kB │ gzip:   7.92 kB
+dist/assets/oc-FR-POXYY2M6-eYq2vMcS.js                   19.91 kB │ gzip:   7.84 kB
+dist/assets/nb-NO-T6EIAALU-DGZfACn5.js                   20.18 kB │ gzip:   8.23 kB
+dist/assets/kanban-definition-UXKFOSKX-D5R_LUMX.js       20.29 kB │ gzip:   7.20 kB
+dist/assets/he-IL-6SHJWFNN-DdP-mPMj.js                   20.40 kB │ gzip:   7.59 kB
+dist/assets/DNNCRC2E-D2qordTo.js                         20.80 kB │ gzip:   7.89 kB
+dist/assets/bg-BG-XCXSNQG7-BnHm6MMM.js                   20.84 kB │ gzip:   7.41 kB
+dist/assets/pt-BR-5N22H2LF-mLtDWbw5.js                   21.11 kB │ gzip:   8.22 kB
+dist/assets/eu-ES-A7QVB2H4-B2BvVxLi.js                   21.28 kB │ gzip:   8.24 kB
+dist/assets/WL6DNKX4-DeNDFbFw.js                         21.34 kB │ gzip:   9.05 kB
+dist/assets/es-ES-U4NZUMDT-B9RWE6qe.js                   21.43 kB │ gzip:   8.49 kB
+dist/assets/sl-SI-NN7IZMDC-DDCYbn4h.js                   21.44 kB │ gzip:   8.58 kB
+dist/assets/sv-SE-XGPEYMSR-BZz7kh1Q.js                   21.59 kB │ gzip:   8.58 kB
+dist/assets/it-IT-JPQ66NNP-oJPo1cvn.js                   22.14 kB │ gzip:   8.60 kB
+dist/assets/sk-SK-C5VTKIMK-B206Dequ.js                   22.39 kB │ gzip:   9.11 kB
+dist/assets/pl-PL-T2D74RX3-lVsjxC0x.js                   22.55 kB │ gzip:   9.24 kB
+dist/assets/mindmap-definition-YA3MSWOX-CnChhYXY.js      23.17 kB │ gzip:   7.82 kB
+dist/assets/ro-RO-JPDTUUEW-BfidNOOb.js                   23.22 kB │ gzip:   8.95 kB
+dist/assets/de-DE-XR44H4JA-CufHW1bW.js                   23.42 kB │ gzip:   9.00 kB
+dist/assets/ja-JP-DBVTYXUO-Dg8zs7a2.js                   23.48 kB │ gzip:   8.85 kB
+dist/assets/fr-FR-RHASNOE6-BZHT2SjX.js                   23.52 kB │ gzip:   8.90 kB
+dist/assets/journeyDiagram-3NMN7TZE-X1T87D2c.js          23.53 kB │ gzip:   8.33 kB
+dist/assets/bn-BD-2XOGV67Q-CEFNveLT.js                   23.68 kB │ gzip:   6.73 kB
+dist/assets/ko-KR-MTYHY66A-rUInk7yL.js                   23.96 kB │ gzip:   9.20 kB
+dist/assets/J77NQRCJ-Da0TlcEr.js                         24.26 kB │ gzip:  10.03 kB
+dist/assets/fa-IR-HGAKTJCU-DnIKAcXA.js                   24.32 kB │ gzip:   8.49 kB
+dist/assets/wardleyDiagram-VM6X3IG4-BdTVR9nY.js          25.50 kB │ gzip:   6.78 kB
+dist/assets/ar-SA-G6X2FPQ2-Dv5AIWer.js                   25.74 kB │ gzip:   9.16 kB
+dist/assets/OT7W3RNY--dsplqTS.js                         27.98 kB │ gzip:  11.64 kB
+dist/assets/pa-IN-N4M65BXN-D0oFYxNp.js                   28.05 kB │ gzip:   8.01 kB
+dist/assets/PVFCHRLY-CiCZz8R1.js                         28.10 kB │ gzip:  11.85 kB
+dist/assets/IX6Z2TVR-C7i-7uzC.js                         29.00 kB │ gzip:  11.49 kB
+dist/assets/ku-TR-6OUDTVRD-CVzqKLgE.js                   29.40 kB │ gzip:   9.30 kB
+dist/assets/gitGraphDiagram-WWUBYQGX-CZf-FE7M.js         29.41 kB │ gzip:   8.69 kB
+dist/assets/el-GR-BZB4AONW-DCIu4rOe.js                   29.75 kB │ gzip:   9.65 kB
+dist/assets/E67EBMDD-C-hL7eAB.js                         30.48 kB │ gzip:  11.73 kB
+dist/assets/erDiagram-RLTQ6QDP-DnFIu3wH.js               30.78 kB │ gzip:  10.58 kB
+dist/assets/timeline-definition-24CTP7MA-BBlXI5Gf.js     30.80 kB │ gzip:  10.13 kB
+dist/assets/ru-RU-B4JR7IUQ-C2Hc1CG1.js                   30.82 kB │ gzip:   9.93 kB
+dist/assets/requirementDiagram-BXWQKSXE-BxFxBEo2.js      30.99 kB │ gzip:   9.72 kB
+dist/assets/uk-UA-QMV73CPH-CwjXKNUT.js                   31.72 kB │ gzip:  10.16 kB
+dist/assets/HQRGC5D7-CePlxmrL.js                         32.22 kB │ gzip:  12.71 kB
+dist/assets/hi-IN-IWLTKZ5I-tpWrt6Qm.js                   32.43 kB │ gzip:   9.19 kB
+dist/assets/pica-BX-YkE49.js                             32.59 kB │ gzip:  12.96 kB
+dist/assets/quadrantDiagram-AXDQQJYC-C8SYHQQx.js         33.94 kB │ gzip:   9.94 kB
+dist/assets/V67O4WWV-CK5_DPzS.js                         35.09 kB │ gzip:  13.22 kB
+dist/assets/ta-IN-2NMHFXQM-DzwZSGhE.js                   35.34 kB │ gzip:   8.60 kB
+dist/assets/layout-CRsk0b5X.js                           35.43 kB │ gzip:  12.74 kB
+dist/assets/km-KH-HSX4SM5Z-BLQ5EZgt.js                   36.72 kB │ gzip:   9.33 kB
+dist/assets/chunk-IMKFNOWR-Drb38Vf_.js                   38.07 kB │ gzip:  12.51 kB
+dist/assets/EFYWJBJK-DuYrF0Zh.js                         38.43 kB │ gzip:  16.77 kB
+dist/assets/sankeyDiagram-P5KCCOFB-CYcvxf33.js           39.91 kB │ gzip:  15.11 kB
+dist/assets/d3-scale-4DPf7zan.js                         41.33 kB │ gzip:  15.15 kB
+dist/assets/blockDiagram-I7D4REHJ-Bln-_eX8.js            41.73 kB │ gzip:  13.57 kB
+dist/assets/vennDiagram-4TSXK5OY-D3n1lMLv.js             41.96 kB │ gzip:  15.69 kB
+dist/assets/PUAMC4MJ-CXHJnT4x.js                         41.99 kB │ gzip:  16.05 kB
+dist/assets/mr-IN-CRQNXWMA-BykTzQCo.js                   42.32 kB │ gzip:  10.73 kB
+dist/assets/XOYAOB3S-BFUWb4Us.js                         42.59 kB │ gzip:  16.30 kB
+dist/assets/xychartDiagram-S5SC5T6Z-B1p5cgHQ.js          43.15 kB │ gzip:  12.07 kB
+dist/assets/64PMEAB3-CQQgQKeG.js                         44.96 kB │ gzip:  16.76 kB
+dist/assets/image-blob-reduce.esm-BZtWH-rr.js            45.80 kB │ gzip:  16.70 kB
+dist/assets/chunk-TICWLB2K-BZdRbEsr.js                   49.17 kB │ gzip:  15.74 kB
+dist/assets/ganttDiagram-EL5Y4UJY-Dxsef__5.js            52.45 kB │ gzip:  17.99 kB
+dist/assets/flowDiagram-HODETNUW-DU015LPy.js             61.84 kB │ gzip:  19.87 kB
+dist/assets/c4Diagram-7LVT6UL2-DQMkkhNv.js               65.47 kB │ gzip:  18.78 kB
+dist/assets/cose-bilkent-JH36ORCC-DsWJqiON.js            81.69 kB │ gzip:  22.46 kB
+dist/assets/swimlanes-42K2YHIH-BKMPpZpo.js              115.78 kB │ gzip:  42.50 kB
+dist/assets/sequenceDiagram-WJ2MYXX4-CbHGVifM.js        116.95 kB │ gzip:  31.12 kB
+dist/assets/architectureDiagram-5GKGNRK7-BvkxZrWq.js    151.82 kB │ gzip:  43.13 kB
+dist/assets/katex-HP8lGamR.js                           261.31 kB │ gzip:  77.57 kB
+dist/assets/cytoscape.esm-J3f8DYfy.js                   451.14 kB │ gzip: 144.37 kB
+dist/assets/rich-editor-X3h4-a2P.js                     505.53 kB │ gzip: 160.53 kB
+dist/assets/index-DQwiORqG.js                           641.46 kB │ gzip: 198.43 kB
+dist/assets/cynefin-OW5HDTMX-mM_ClMae.js                687.91 kB │ gzip: 154.14 kB
+dist/assets/index-DrSPL8Rq.js                           718.57 kB │ gzip: 180.86 kB
+dist/assets/lowlight-NwMyVQI8.js                        956.73 kB │ gzip: 301.52 kB
+dist/assets/percentages-BXMCSKIN-Csj41Q6O.js          1,125.26 kB │ gzip: 367.88 kB
+dist/assets/subset-shared.chunk-DAYaTVXY.js           1,820.58 kB │ gzip: 735.75 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 10.99s
+   Compiling target-lexicon v0.13.5
+   Compiling pkm-inbox v0.1.0 (/repo/crates/pkm-inbox)
+   Compiling pkm-daily v0.1.0 (/repo/crates/pkm-daily)
+   Compiling pkm-vault-fs v0.1.0 (/repo/crates/pkm-vault-fs)
+   Compiling cfg-expr v0.20.11
+   Compiling system-deps v9.0.1
+   Compiling system-deps v7.0.8
+   Compiling soup3-sys v0.9.0
+   Compiling glib-sys v0.22.11
+   Compiling gobject-sys v0.22.9
+   Compiling gio-sys v0.22.11
+   Compiling gdk-sys v0.19.0
+   Compiling pango-sys v0.22.11
+   Compiling cairo-sys-rs v0.22.9
+   Compiling gdk-pixbuf-sys v0.22.9
+   Compiling atk-sys v0.19.0
+   Compiling gtk-sys v0.19.0
+   Compiling javascriptcore-rs-sys v2.1.0
+   Compiling webkit2gtk-sys v3.1.0
+   Compiling gdkx11-sys v0.19.0
+   Compiling gtk v0.19.0
+   Compiling rfd v0.18.0
+   Compiling wry v0.58.2
+   Compiling glib v0.22.11
+   Compiling gdkwayland-sys v0.19.0
+   Compiling pkm-sync-native v0.1.0 (/repo/crates/pkm-sync-native)
+   Compiling pkm-mesh-native v0.1.0 (/repo/crates/pkm-mesh-native)
+   Compiling gio v0.22.11
+   Compiling cairo-rs v0.22.11
+   Compiling atk v0.19.0
+   Compiling javascriptcore-rs v2.1.0
+   Compiling gdk-pixbuf v0.22.11
+   Compiling pango v0.22.9
+   Compiling soup3 v0.9.0
+   Compiling gdk v0.19.0
+   Compiling gdkx11 v0.19.0
+   Compiling webkit2gtk v3.1.0
+   Compiling tao v0.38.0
+   Compiling muda v0.22.2
+   Compiling tauri-runtime v2.13.0
+   Compiling tauri-runtime-wry v2.13.0
+   Compiling tauri v2.13.0
+   Compiling tauri-plugin-fs v2.8.0
+   Compiling tauri-plugin-opener v2.7.3
+   Compiling tauri-plugin-dialog v2.9.0
+   Compiling pkm-desktop v0.1.0 (/repo/apps/desktop/src-tauri)
+warning: unused variable: `error`
+   --> src/sync_setup.rs:277:68
+    |
+277 |     let store = FileStateStore::open_owned(&config.state).map_err(|error| {
+    |                                                                    ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:380:43
+    |
+380 |     store.save_wrapping_key(key).map_err(|error| {
+    |                                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:374:76
+    |
+374 |     let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+    |                                                                            ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:524:43
+    |
+524 |         files.save_server(&meta).map_err(|error| {
+    |                                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:630:43
+    |
+630 |         files.save_server(&meta).map_err(|error| {
+    |                                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:917:31
+    |
+917 | ...   .map_err(|error| "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string(...
+    |                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1171:69
+     |
+1171 |         let state = kit.create_group(&config.state, &name).map_err(|error| {
+     |                                                                     ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1163:49
+     |
+1163 |         config.save(&files.settings()).map_err(|error| {
+     |                                                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1264:19
+     |
+1264 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1326:19
+     |
+1326 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1386:49
+     |
+1386 |         config.save(&files.settings()).map_err(|error| {
+     |                                                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1112:58
+     |
+1112 |             let data = std::fs::read(&absolute).map_err(|error| VaultError::Attachment {
+     |                                                          ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1092:63
+     |
+1092 |                 std::fs::symlink_metadata(&absolute).map_err(|error| VaultError::Attachment {
+     |                                                               ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1406:15
+     |
+1406 |     .map_err(|error| {
+     |               ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1390:19
+     |
+1390 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1513:27
+     |
+1513 | ...   .map_err(|error| failed("open_failed", "The vault could not be opened. Check that the folder exists and is readable, then tr...
+     |                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1499:20
+     |
+1499 |     saved.map_err(|error| {
+     |                    ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1547:19
+     |
+1547 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: method `set_allow_write` is never used
+   --> src/lib.rs:179:8
+    |
+132 | impl Open {
+    | --------- method in this implementation
+...
+179 |     fn set_allow_write(&self, writable: bool) {
+    |        ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pkm-desktop` (lib) generated 19 warnings (run `cargo fix --lib -p pkm-desktop` to apply 18 suggestions)
+    Finished `dev` profile [unoptimized] target(s) in 43.07s
+   Compiling tauri v2.13.0
+   Compiling tauri-plugin-fs v2.8.0
+   Compiling tauri-plugin-opener v2.7.3
+   Compiling tauri-plugin-dialog v2.9.0
+   Compiling pkm-desktop v0.1.0 (/repo/apps/desktop/src-tauri)
+warning: unused variable: `error`
+   --> src/sync_setup.rs:277:68
+    |
+277 |     let store = FileStateStore::open_owned(&config.state).map_err(|error| {
+    |                                                                    ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:380:43
+    |
+380 |     store.save_wrapping_key(key).map_err(|error| {
+    |                                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:374:76
+    |
+374 |     let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+    |                                                                            ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:524:43
+    |
+524 |         files.save_server(&meta).map_err(|error| {
+    |                                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:630:43
+    |
+630 |         files.save_server(&meta).map_err(|error| {
+    |                                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+   --> src/sync_setup.rs:917:31
+    |
+917 | ...   .map_err(|error| "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string(...
+    |                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1171:69
+     |
+1171 |         let state = kit.create_group(&config.state, &name).map_err(|error| {
+     |                                                                     ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1163:49
+     |
+1163 |         config.save(&files.settings()).map_err(|error| {
+     |                                                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1264:19
+     |
+1264 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1326:19
+     |
+1326 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/sync_setup.rs:1386:49
+     |
+1386 |         config.save(&files.settings()).map_err(|error| {
+     |                                                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1112:58
+     |
+1112 |             let data = std::fs::read(&absolute).map_err(|error| VaultError::Attachment {
+     |                                                          ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1092:63
+     |
+1092 |                 std::fs::symlink_metadata(&absolute).map_err(|error| VaultError::Attachment {
+     |                                                               ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1406:15
+     |
+1406 |     .map_err(|error| {
+     |               ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1390:19
+     |
+1390 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1513:27
+     |
+1513 | ...   .map_err(|error| failed("open_failed", "The vault could not be opened. Check that the folder exists and is readable, then tr...
+     |                 ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1499:20
+     |
+1499 |     saved.map_err(|error| {
+     |                    ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: unused variable: `error`
+    --> src/lib.rs:1547:19
+     |
+1547 |         .map_err(|error| {
+     |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_error`
+
+warning: method `set_allow_write` is never used
+   --> src/lib.rs:179:8
+    |
+132 | impl Open {
+    | --------- method in this implementation
+...
+179 |     fn set_allow_write(&self, writable: bool) {
+    |        ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pkm-desktop` (lib test) generated 19 warnings (19 duplicates)
+warning: `pkm-desktop` (lib) generated 19 warnings (run `cargo fix --lib -p pkm-desktop` to apply 18 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 14.48s
+     Running unittests src/lib.rs (target/debug/build/pkm-desktop/cdff743a6bf07650/out/pkm_desktop_lib-cdff743a6bf07650)
+
+running 35 tests
+test closed_stderr_tests::open_with_closed_stderr_child ... ignored, run as a child by opening_a_vault_survives_a_closed_stderr
+test attachments::tests::mime_follows_the_kind ... ok
+test open_url_tests::accepts_web_addresses ... ok
+test open_url_tests::refuses_other_schemes_and_hosts ... ok
+test panic_log::tests::timestamps_are_utc_and_wrap_into_real_dates ... ok
+test panic_log::tests::sanitize_keeps_one_bounded_physical_line ... ok
+test export_override_tests::export_override_writes_the_exact_bytes_outside_the_vault ... ok
+test attachments::tests::resolution_refuses_a_link_to_outside_the_vault ... ok
+test attachments::tests::an_embedded_attachment_resolves_among_visible_files ... ok
+test plugin_tests::desktop_and_mobile_register_the_same_plugins ... ok
+test secret_store::tests::a_secret_can_be_set_read_overwritten_and_deleted ... ok
+test comment_plan_tests::planned_comment_edits_round_trip_and_keep_every_other_byte ... ok
+test sync_setup::tests::a_vaults_sync_files_live_in_app_config_by_id ... ok
+test secret_store::tests::accounts_are_scoped_by_vault ... ok
+test sync_setup::tests::the_listen_host_is_the_part_before_the_port ... ok
+test secret_store::tests::the_helper_class_is_named_for_the_class_loader ... ok
+test sync_setup::tests::device_names_are_checked ... ok
+test syntax_tests::the_command_exports_versioned_json_and_validates_the_range ... ok
+test attachments::tests::resolution_accepts_a_file_inside_and_refuses_escapes ... ok
+test durable_file::tests::the_mode_is_applied_to_a_new_file ... ok
+test durable_file::tests::a_failed_rename_removes_the_temporary_file ... ok
+test transaction_tests::a_stale_unit_is_refused_with_its_code ... ok
+test syntax_tests::the_command_refuses_an_export_over_its_byte_budget ... ok
+test durable_file::tests::writes_replaces_and_leaves_no_temporary_file ... ok
+test closed_stderr_tests::the_desktop_crate_never_uses_the_panicking_print_macros ... ok
+test syntax_tests::the_command_parses_on_a_blocking_thread ... ok
+test recalc_tests::recalculation_writes_only_values_through_the_revision_check ... ok
+test transaction_tests::a_stale_revision_writes_nothing_and_reports_a_conflict ... ok
+test vaults::tests::a_new_vault_needs_an_empty_or_missing_folder ... ok
+test vaults::tests::a_failed_save_leaves_no_staged_file_behind ... ok
+test transaction_tests::a_planned_transaction_writes_the_fixture_bytes_through_the_revision_check ... ok
+test vaults::tests::one_folder_through_two_path_spellings_keeps_one_entry ... ok
+test vaults::tests::editing_permission_is_per_vault_and_survives_a_reload ... ok
+test closed_stderr_tests::opening_a_vault_survives_a_closed_stderr ... ok
+test vaults::tests::vaults_are_remembered_with_their_kind_and_order ... ok
+
+test result: ok. 34 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.11s
+
+     Running unittests src/main.rs (target/debug/build/pkm-desktop/ed0b6a040dea2b39/out/pkm_desktop-ed0b6a040dea2b39)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/panic_log_hook.rs (target/debug/build/pkm-desktop/4d87913792bcc537/out/panic_log_hook-4d87913792bcc537)
+
+running 1 test
+pkm-desktop: worker step create_seed failed: synthetic join error
+test panic_hook_and_worker_failure_write_a_bounded_private_log ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_desktop_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling pkm-inbox v0.1.0 (/repo/crates/pkm-inbox)
+   Compiling pkm-daily v0.1.0 (/repo/crates/pkm-daily)
+   Compiling pkm-vault-fs v0.1.0 (/repo/crates/pkm-vault-fs)
+   Compiling pkm-mesh-native v0.1.0 (/repo/crates/pkm-mesh-native)
+   Compiling pkm-sync-native v0.1.0 (/repo/crates/pkm-sync-native)
+   Compiling pkm-mcp v0.1.0 (/repo/crates/pkm-mcp)
+    Finished `dev` profile [unoptimized] target(s) in 8.90s
+
+== desktop window
+slice5 desktop keystroke->rendered p50 1.00 ms p95 3.00 ms (n=30)
+pkm-mcp: no embedding model, search uses BM25: model file is missing: /repo/.cache/rust-pkm-models/Snowflake--snowflake-arctic-embed-xs/d8c86521100d3556476a063fc2342036d45c106f/onnx/model_quantized.onnx
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+wex02 desktop restart: draft restored and saved
+node:internal/fs/promises:639
+  return new FileHandle(await PromisePrototypeThen(
+                        ^
+
+Error: ENOENT: no such file or directory, open '/tmp/pkm-desktop-window-8Hdtd6/daily-vault/Daily/2026-12-13.md'
+    at async open (node:internal/fs/promises:639:25)
+    at async readFile (node:internal/fs/promises:1252:14)
+    at async file:///repo/scripts/desktop_window.mjs:1025:16 {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '/tmp/pkm-desktop-window-8Hdtd6/daily-vault/Daily/2026-12-13.md'
+}
+
+Node.js v22.23.1

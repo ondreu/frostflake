@@ -1022,6 +1022,14 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await calendar.until("return document.querySelector('button.daily-open') !== null");
   await calendar.click(await calendar.css("button.daily-open"));
   await calendar.until(dailyDay(today));
+  // DIAG2: direct invoke probe (remove after diagnosis).
+  console.log("DIAG2 probe:", await calendar.run(`(async () => {
+    const out = {};
+    try { out.invocation = await window.__TAURI_INTERNALS__.invoke("daily_note", { date: "2026-12-13", settings: null }); } catch (e) { out.invocationErr = String(e); }
+    try { out.read = await window.__TAURI_INTERNALS__.invoke("read_note", { path: "Daily/2026-12-13.md" }); } catch (e) { out.readErr = String(e); }
+    return JSON.stringify(out).slice(0, 1200);
+  })()`));
+  await calendar.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('p.status')?.textContent?.length > 0");
   assert.equal(await readFile(join(dailyVault, `Daily/${today}.md`), "utf8"), "", "today's note is created empty");
   assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "today's note is one new file");
   const afterToday = await files(dailyVault);

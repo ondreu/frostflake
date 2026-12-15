@@ -3821,16 +3821,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pkm-inbox"
-version = "0.1.0"
-dependencies = [
- "pkm-profile",
- "pkm-template",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "pkm-excalidraw"
 version = "0.1.0"
 dependencies = [
@@ -3853,6 +3843,16 @@ name = "pkm-image"
 version = "0.1.0"
 dependencies = [
  "image",
+]
+
+[[package]]
+name = "pkm-inbox"
+version = "0.1.0"
+dependencies = [
+ "pkm-profile",
+ "pkm-template",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

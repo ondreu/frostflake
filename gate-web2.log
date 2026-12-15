@@ -1,0 +1,1296 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+> pkm-web-spike@0.1.0 build
+> npm run wasm && tsc && vite build
+
+
+> pkm-web-spike@0.1.0 wasm
+> cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-web -p pkm-mermaid-web -p pkm-sheets-web -p pkm-tasks-web && mkdir -p public && cp ../../target/wasm32-unknown-unknown/wasm/pkm_web.wasm public/ && cp ../../target/wasm32-unknown-unknown/wasm/pkm_mermaid_web.wasm public/pkm_mermaid.wasm && cp ../../target/wasm32-unknown-unknown/wasm/pkm_sheets_web.wasm public/pkm_sheets.wasm && cp ../../target/wasm32-unknown-unknown/wasm/pkm_tasks_web.wasm public/pkm_tasks.wasm && npm run sync-wasm
+
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.10
+   Compiling serde v1.0.229
+   Compiling typenum v1.20.1
+   Compiling generic-array v0.14.7
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling serde_json v1.0.157
+   Compiling serde_derive v1.0.229
+   Compiling fearless_simd_macros v0.1.0
+   Compiling memchr-n v0.1.10
+   Compiling comrak v1.3.0 (/var/home/ondreu/iris-refine-tasks-3/repo/third_party/comrak)
+   Compiling pkm-template v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-template)
+   Compiling pkm-mermaid v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-mermaid)
+   Compiling pkm-objects v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-objects)
+   Compiling pkm-syntax v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-syntax)
+   Compiling pkm-core v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-core)
+   Compiling pkm-profile v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-profile)
+   Compiling pkm-retrieval v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-retrieval)
+   Compiling pkm-excalidraw v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-excalidraw)
+   Compiling pkm-mermaid-web v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-mermaid-web)
+   Compiling pkm-daily v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-daily)
+   Compiling pkm-tasks-web v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-tasks-web)
+   Compiling pkm-web v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-web)
+   Compiling pkm-sheets-web v0.1.0 (/var/home/ondreu/iris-refine-tasks-3/repo/crates/pkm-sheets-web)
+    Finished `wasm` profile [optimized] target(s) in 13.80s
+
+> pkm-web-spike@0.1.0 sync-wasm
+> cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-sync-web && wasm-bindgen --target web --out-dir src/generated ../../target/wasm32-unknown-unknown/wasm/pkm_sync_web.wasm
+
+    Finished `wasm` profile [optimized] target(s) in 0.13s
+warning: the `target_features` custom section is missing, likely due to `strip = true`, so wasm-bindgen cannot detect which Wasm features are enabled. Avoid `strip = true` and run `wasm-opt` on the wasm-bindgen output instead.
+vite v7.3.8 building client environment for production...
+transforming...
+node_modules/@radix-ui/react-popover/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popover/dist/index.mjs" was ignored.
+node_modules/@tiptap/react/dist/index.js (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@tiptap/react/dist/index.js" was ignored.
+node_modules/@radix-ui/react-focus-guards/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-guards/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-portal/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-portal/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-focus-scope/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-scope/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-popper/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popper/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-presence/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-presence/dist/index.mjs" was ignored.
+✓ 2276 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                           1.14 kB │ gzip:   0.54 kB
+dist/assets/frostflake-DQDJYMwJ.svg                       1.26 kB │ gzip:   0.26 kB
+dist/assets/KaTeX_Size3-Regular-gV2CO0n9.woff2            3.62 kB
+dist/assets/KaTeX_Size3-Regular-CTq5MqoE.woff             4.42 kB
+dist/assets/KaTeX_Size4-Regular-Dl5lxZxV.woff2            4.93 kB
+dist/assets/KaTeX_Size2-Regular-Dy4dx90m.woff2            5.21 kB
+dist/assets/KaTeX_Size1-Regular-mCD8mA8B.woff2            5.47 kB
+dist/assets/KaTeX_Size4-Regular-BF-4gkZK.woff             5.98 kB
+dist/assets/KaTeX_Size2-Regular-oD1tc_U0.woff             6.19 kB
+dist/assets/KaTeX_Size1-Regular-C195tn64.woff             6.50 kB
+dist/assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2      6.91 kB
+dist/assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2         6.91 kB
+dist/assets/KaTeX_Size3-Regular-DgpXs0kz.ttf              7.59 kB
+dist/assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff       7.66 kB
+dist/assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff          7.72 kB
+dist/assets/KaTeX_Script-Regular-D3wIWfF6.woff2           9.64 kB
+dist/assets/KaTeX_SansSerif-Regular-DDBCnlJ7.woff2       10.34 kB
+dist/assets/KaTeX_Size4-Regular-DWFBv043.ttf             10.36 kB
+dist/assets/KaTeX_Script-Regular-D5yQViql.woff           10.59 kB
+dist/assets/KaTeX_Fraktur-Regular-CTYiF6lA.woff2         11.32 kB
+dist/assets/KaTeX_Fraktur-Bold-CL6g_b3V.woff2            11.35 kB
+dist/assets/KaTeX_Size2-Regular-B7gKUWhC.ttf             11.51 kB
+dist/assets/KaTeX_SansSerif-Italic-C3H0VqGB.woff2        12.03 kB
+dist/assets/KaTeX_SansSerif-Bold-D1sUS0GD.woff2          12.22 kB
+dist/assets/KaTeX_Size1-Regular-Dbsnue_I.ttf             12.23 kB
+dist/assets/KaTeX_SansSerif-Regular-CS6fqUqJ.woff        12.32 kB
+dist/assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf       12.34 kB
+dist/assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf          12.37 kB
+dist/assets/KaTeX_Fraktur-Regular-Dxdc4cR9.woff          13.21 kB
+dist/assets/KaTeX_Fraktur-Bold-BsDP51OF.woff             13.30 kB
+dist/assets/KaTeX_Typewriter-Regular-CO6r4hn1.woff2      13.57 kB
+dist/assets/KaTeX_SansSerif-Italic-DN2j7dab.woff         14.11 kB
+dist/assets/KaTeX_SansSerif-Bold-DbIhKOiC.woff           14.41 kB
+dist/assets/KaTeX_Typewriter-Regular-C0xS9mPB.woff       16.03 kB
+dist/assets/KaTeX_Math-BoldItalic-CZnvNsCZ.woff2         16.40 kB
+dist/assets/KaTeX_Math-Italic-t53AETM-.woff2             16.44 kB
+dist/assets/KaTeX_Script-Regular-C5JkGWo-.ttf            16.65 kB
+dist/assets/KaTeX_Main-BoldItalic-DxDJ3AOS.woff2         16.78 kB
+dist/assets/KaTeX_Main-Italic-NWA7e6Wa.woff2             16.99 kB
+dist/assets/KaTeX_Math-BoldItalic-iY-2wyZ7.woff          18.67 kB
+dist/assets/KaTeX_Math-Italic-DA0__PXp.woff              18.75 kB
+dist/assets/KaTeX_Main-BoldItalic-SpSLRI95.woff          19.41 kB
+dist/assets/KaTeX_SansSerif-Regular-BNo7hRIc.ttf         19.44 kB
+dist/assets/KaTeX_Fraktur-Regular-CB_wures.ttf           19.57 kB
+dist/assets/KaTeX_Fraktur-Bold-BdnERNNW.ttf              19.58 kB
+dist/assets/KaTeX_Main-Italic-BMLOBm91.woff              19.68 kB
+dist/assets/Assistant-SemiBold-SCI4bEL9.woff2            20.21 kB
+dist/assets/Assistant-Regular-DVxZuzxb.woff2             20.23 kB
+dist/assets/Assistant-Medium-DrcxCXg3.woff2              20.32 kB
+dist/assets/Assistant-Bold-gm-uSS1B.woff2                20.38 kB
+dist/assets/syntax-worker-nPbMlVsV.js                    21.73 kB
+dist/assets/search-worker-CYaS8PMH.js                    21.86 kB
+dist/assets/KaTeX_SansSerif-Italic-YYjJ1zSn.ttf          22.36 kB
+dist/assets/KaTeX_SansSerif-Bold-CFMepnvq.ttf            24.50 kB
+dist/assets/KaTeX_Main-Bold-Cx986IdX.woff2               25.32 kB
+dist/assets/KaTeX_Main-Regular-B22Nviop.woff2            26.27 kB
+dist/assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf        27.56 kB
+dist/assets/KaTeX_AMS-Regular-BQhdFMY1.woff2             28.08 kB
+dist/assets/sync-worker-DMYPSgJM.js                      29.85 kB
+dist/assets/KaTeX_Main-Bold-Jm3AIy58.woff                29.91 kB
+dist/assets/KaTeX_Main-Regular-Dr94JaBh.woff             30.77 kB
+dist/assets/KaTeX_Math-BoldItalic-B3XSjfu4.ttf           31.20 kB
+dist/assets/KaTeX_Math-Italic-flOr_0UB.ttf               31.31 kB
+dist/assets/setup-worker-U-K320lB.js                     32.30 kB
+dist/assets/KaTeX_Main-BoldItalic-DzxPMmG6.ttf           32.97 kB
+dist/assets/KaTeX_AMS-Regular-DMm9YOAa.woff              33.52 kB
+dist/assets/KaTeX_Main-Italic-3WenGoN9.ttf               33.58 kB
+dist/assets/server-worker-g4kFx0C5.js                    35.30 kB
+dist/assets/KaTeX_Main-Bold-waoOVXN0.ttf                 51.34 kB
+dist/assets/KaTeX_Main-Regular-ypZvNtVU.ttf              53.58 kB
+dist/assets/KaTeX_AMS-Regular-DRggAlZN.ttf               63.63 kB
+dist/assets/JetBrainsMono-Regular-CA-Os4ii.woff2         92.38 kB
+dist/assets/InterVariable-DiVDrmQJ.woff2                352.24 kB
+dist/assets/pkm_sync_web_bg-D9X8iVkU.wasm             1,896.82 kB │ gzip: 665.57 kB
+dist/assets/artifact-vm.worker-CzCcOOwc.js            2,067.40 kB
+dist/assets/sync-nkirloY9.css                           138.67 kB │ gzip:  26.27 kB
+dist/assets/percentages-BXMCSKIN-LGMIhlcU.css           144.64 kB │ gzip:  22.92 kB
+dist/assets/channel-D68rJ5k2.js                           0.11 kB │ gzip:   0.12 kB
+dist/assets/RVARI57O-CXmrUIiS.js                          0.16 kB │ gzip:   0.15 kB
+dist/assets/chunk-2Q5K7J3B-BTswTCa5.js                    0.19 kB │ gzip:   0.16 kB
+dist/assets/chunk-JWPE2WC7-DqYd-2OH.js                    0.22 kB │ gzip:   0.17 kB
+dist/assets/chunk-XXDRQBXY-EDiG6Xxe.js                    0.22 kB │ gzip:   0.20 kB
+dist/assets/chunk-5VM5RSS4-BtUk6_Gs.js                    0.36 kB │ gzip:   0.27 kB
+dist/assets/V44WA6U7-B550AHNV.js                          0.38 kB │ gzip:   0.29 kB
+dist/assets/file-open-7c801643-684qeFg4.js                0.45 kB │ gzip:   0.32 kB
+dist/assets/5THPTBWS-D57irc_4.js                          0.48 kB │ gzip:   0.30 kB
+dist/assets/chunk-POPQ4Y6H-9vQOr-Iy.js                    0.50 kB │ gzip:   0.35 kB
+dist/assets/stateDiagram-v2-MP3YSRHH-DK6Nuva6.js          0.50 kB │ gzip:   0.34 kB
+dist/assets/NT5JY5WP-BtPQvnpF.js                          0.50 kB │ gzip:   0.35 kB
+dist/assets/file-open-002ab408-DIuFHtCF.js                0.54 kB │ gzip:   0.33 kB
+dist/assets/classDiagram-ZZMXUADV-DNbzgpqm.js             0.54 kB │ gzip:   0.35 kB
+dist/assets/classDiagram-v2-VYDZK3BY-BXizrDCc.js          0.54 kB │ gzip:   0.35 kB
+dist/assets/subset-worker.chunk-1TrQY-hv.js               0.56 kB │ gzip:   0.39 kB
+dist/assets/G3MDBVQH-EkdejvdW.js                          0.56 kB │ gzip:   0.34 kB
+dist/assets/directory-open-01563666-DWU9wJ6I.js           0.59 kB │ gzip:   0.36 kB
+dist/assets/G6GPDDNC-9G0h6ttQ.js                          0.60 kB │ gzip:   0.43 kB
+dist/assets/swimlanesDiagram-VR7AAH4N-FwlcrC7J.js         0.62 kB │ gzip:   0.41 kB
+dist/assets/infoDiagram-27XIBGKW-B4WVObWl.js              0.65 kB │ gzip:   0.44 kB
+dist/assets/file-save-3189631c-C1wFhQhH.js                0.71 kB │ gzip:   0.46 kB
+dist/assets/DKTLEL5E-B7ILCVTH.js                          0.83 kB │ gzip:   0.40 kB
+dist/assets/file-save-745eba88-Bb9F9Kg7.js                0.87 kB │ gzip:   0.50 kB
+dist/assets/7XWI72E6-CuP9zcKF.js                          0.95 kB │ gzip:   0.50 kB
+dist/assets/4LWW3ZNH-BW7Y8Bqn.js                          0.98 kB │ gzip:   0.58 kB
+dist/assets/sizeCapture-INFHLROL-07_Ea5_S.js              1.01 kB │ gzip:   0.57 kB
+dist/assets/preload-helper-BXl3LOEh.js                    1.11 kB │ gzip:   0.65 kB
+dist/assets/index-D2wd5T-u.js                             1.49 kB │ gzip:   0.78 kB
+dist/assets/storage-guard-Iid95fnm.js                     1.54 kB │ gzip:   0.76 kB
+dist/assets/directory-open-4ed118d0-CunoC1EB.js           1.55 kB │ gzip:   0.79 kB
+dist/assets/YIK6JTN6-ClwzZFrs.js                          1.59 kB │ gzip:   0.88 kB
+dist/assets/railroadDiagram-O6MQD6OU-B40cmQIQ.js          1.68 kB │ gzip:   0.79 kB
+dist/assets/chunk-F27PBJKO-BqLX40ct.js                    1.87 kB │ gzip:   0.82 kB
+dist/assets/abnfDiagram-VCTEODGH-ZtPcuoKj.js              1.88 kB │ gzip:   0.93 kB
+dist/assets/with-selector-CKdP0b9Q.js                     1.92 kB │ gzip:   0.90 kB
+dist/assets/7WLXJQOR-DQODvV5U.js                          1.95 kB │ gzip:   0.94 kB
+dist/assets/QQW2P742-CbelaaOw.js                          1.97 kB │ gzip:   1.07 kB
+dist/assets/pegDiagram-XKGWAZYB-CdKSIrKZ.js               2.03 kB │ gzip:   0.96 kB
+dist/assets/ebnfDiagram-PWID7BFC-C80sh8I1.js              2.08 kB │ gzip:   0.92 kB
+dist/assets/75JW6PN6-CgAhni8_.js                          2.17 kB │ gzip:   1.08 kB
+dist/assets/FTXIJQGB-nrHdCfp7.js                          2.58 kB │ gzip:   1.09 kB
+dist/assets/roundRect-mAH3dD0p.js                         2.90 kB │ gzip:   1.04 kB
+dist/assets/EXE5EH6O-B7lwOygX.js                          3.71 kB │ gzip:   1.75 kB
+dist/assets/inbox-model-jZPs0GC7.js                       3.89 kB │ gzip:   1.76 kB
+dist/assets/S63OEDPG-BQb3xNUz.js                          4.08 kB │ gzip:   1.91 kB
+dist/assets/diagram-Z3DM3KII-D-reXdHa.js                  4.28 kB │ gzip:   1.88 kB
+dist/assets/drawing-editor-DpfjAXwa.js                    4.57 kB │ gzip:   1.83 kB
+dist/assets/pieDiagram-E7YTZNPT-CVNGjL0v.js               5.16 kB │ gzip:   2.20 kB
+dist/assets/Y5LQLG3M-D33U45B8.js                          5.37 kB │ gzip:   2.63 kB
+dist/assets/CGIZI67J-gl76anin.js                          5.61 kB │ gzip:   2.83 kB
+dist/assets/HPNUA7RO-D7gxsnWV.js                          6.02 kB │ gzip:   3.02 kB
+dist/assets/diagram-UQ7AKVKN-DvpT_ZuY.js                  6.15 kB │ gzip:   2.66 kB
+dist/assets/UGRSUGA2-CPXfBRUS.js                          6.69 kB │ gzip:   3.20 kB
+dist/assets/storage-CG-QMinO.js                           6.96 kB │ gzip:   2.21 kB
+dist/assets/SG5TVYLW-Ds5FVGj6.js                          7.35 kB │ gzip:   3.37 kB
+dist/assets/6BEWHPQE-DpPUyKW7.js                          7.77 kB │ gzip:   3.53 kB
+dist/assets/GH6G3TJC-r3W77QtG.js                          7.89 kB │ gzip:   3.63 kB
+dist/assets/diagram-S7CK7UJ4-tI11Lq8j.js                  8.29 kB │ gzip:   3.71 kB
+dist/assets/24BXRY42-DhL9zsBA.js                          8.70 kB │ gzip:   3.95 kB
+dist/assets/si-LK-N5RQ5JYF-CxCeDJFU.js                    8.77 kB │ gzip:   3.44 kB
+dist/assets/az-AZ-76LH7QW2-D7at4-dh.js                    8.79 kB │ gzip:   3.67 kB
+dist/assets/zh-HK-E62DVLB3-wQMnLpwI.js                    9.27 kB │ gzip:   4.17 kB
+dist/assets/4FHPYW2L-2kHsOEcB.js                          9.31 kB │ gzip:   4.34 kB
+dist/assets/LF3NJQAX-DsPiCJyp.js                          9.63 kB │ gzip:   4.39 kB
+dist/assets/BGW36YJW-BhdTz6mI.js                         10.07 kB │ gzip:   4.95 kB
+dist/assets/cynefinDiagram-5FMLGOSQ-BmC0DjTe.js          10.17 kB │ gzip:   3.67 kB
+dist/assets/kk-KZ-P5N5QNE5-BolOzOf8.js                   10.31 kB │ gzip:   4.28 kB
+dist/assets/kaa-6HZHGXH3-CVqRZBjQ.js                     10.35 kB │ gzip:   4.26 kB
+dist/assets/stateDiagram-D77RDMKH-DKbs2RWu.js            10.43 kB │ gzip:   3.66 kB
+dist/assets/dagre-GXQ25YYZ-Car1WM27.js                   10.75 kB │ gzip:   4.07 kB
+dist/assets/diagram-VSXAHHWV-6cKrzNg3.js                 10.79 kB │ gzip:   4.17 kB
+dist/assets/VINGRCPA-DE4_Muw9.js                         11.44 kB │ gzip:   5.01 kB
+dist/assets/P67P66DB-21vuQFuO.js                         12.06 kB │ gzip:   5.36 kB
+dist/assets/6PIGVMFT-DRkCUoBM.js                         12.30 kB │ gzip:   3.19 kB
+dist/assets/WQ63CJYP-yqreL3Cd.js                         12.42 kB │ gzip:   5.76 kB
+dist/assets/lt-LT-XHIRWOB4--501mbkV.js                   12.69 kB │ gzip:   5.44 kB
+dist/assets/G76NGGFM-BPvYvtvm.js                         13.02 kB │ gzip:   5.71 kB
+dist/assets/VBUCM3YD-miJd-qP_.js                         13.72 kB │ gzip:   5.99 kB
+dist/assets/PFLLLM7K-BxBAhWI0.js                         13.84 kB │ gzip:   5.77 kB
+dist/assets/vi-VN-M7AON7JQ-igdrmCwk.js                   14.05 kB │ gzip:   5.87 kB
+dist/assets/da-DK-5WZEPLOC-hPBuiWf3.js                   14.60 kB │ gzip:   6.14 kB
+dist/assets/JAD36DTZ-BGUoI-DZ.js                         14.95 kB │ gzip:   6.52 kB
+dist/assets/N7OWWQHY-BqG3KCCh.js                         15.05 kB │ gzip:   6.42 kB
+dist/assets/LRZCOFJZ-CjvQhJp9.js                         15.55 kB │ gzip:   6.27 kB
+dist/assets/th-TH-HPSO5L25-DvF7__2k.js                   15.71 kB │ gzip:   5.28 kB
+dist/assets/chunk-SVP7TREG-BtfhJDuE.js                   15.73 kB │ gzip:   4.39 kB
+dist/assets/nn-NO-6E72VCQL-DJ1IwLxO.js                   16.14 kB │ gzip:   6.79 kB
+dist/assets/diagram-VX7I27RA-D3TaK8Ph.js                 16.37 kB │ gzip:   5.85 kB
+dist/assets/nl-NL-IS3SIHDZ-B5-D5ZUJ.js                   16.91 kB │ gzip:   7.00 kB
+dist/assets/5XYWFMKW-CkxWZ-S9.js                         17.04 kB │ gzip:   7.35 kB
+dist/assets/ishikawaDiagram-5VMMS53U-DNXo8pca.js         17.54 kB │ gzip:   6.69 kB
+dist/assets/my-MM-5M5IBNSE-YQM_aQKx.js                   17.76 kB │ gzip:   5.41 kB
+dist/assets/hu-HU-A5ZG7DT2-VvVaQLS6.js                   18.27 kB │ gzip:   7.67 kB
+dist/assets/fi-FI-Z5N7JZ37-xRQOoYBH.js                   18.59 kB │ gzip:   7.60 kB
+dist/assets/kab-KAB-ZGHBKWFO-HTWtr6Ny.js                 18.97 kB │ gzip:   7.60 kB
+dist/assets/zh-TW-RAJ6MFWO-DpjZB7SE.js                   19.18 kB │ gzip:   8.96 kB
+dist/assets/zh-CN-LNUGB5OW-BfUFDatC.js                   19.24 kB │ gzip:   8.98 kB
+dist/assets/lv-LV-5QDEKY6T-PagzmXkd.js                   19.33 kB │ gzip:   7.86 kB
+dist/assets/N5NF2FGY-CK2dWpGt.js                         19.46 kB │ gzip:   7.66 kB
+dist/assets/gl-ES-HMX3MZ6V-CrWBXLfg.js                   19.57 kB │ gzip:   7.83 kB
+dist/assets/tr-TR-DEFEU3FU-BB0WPoeE.js                   19.69 kB │ gzip:   8.04 kB
+dist/assets/cs-CZ-2BRQDIVT-BHENqWCp.js                   19.71 kB │ gzip:   8.47 kB
+dist/assets/pt-PT-UZXXM6DQ-DGoCsWFl.js                   19.84 kB │ gzip:   7.87 kB
+dist/assets/id-ID-SAP4L64H-D_xw9aoO.js                   19.87 kB │ gzip:   7.77 kB
+dist/assets/ca-ES-6MX7JW3Y-CkHEm4-e.js                   19.98 kB │ gzip:   7.98 kB
+dist/assets/oc-FR-POXYY2M6-C3gN5o2J.js                   20.03 kB │ gzip:   7.90 kB
+dist/assets/nb-NO-T6EIAALU-BRLD8jHw.js                   20.29 kB │ gzip:   8.29 kB
+dist/assets/kanban-definition-UXKFOSKX-DdtDhmys.js       20.37 kB │ gzip:   7.25 kB
+dist/assets/he-IL-6SHJWFNN-CszXl-7-.js                   20.51 kB │ gzip:   7.66 kB
+dist/assets/DNNCRC2E-CEp81ax4.js                         20.91 kB │ gzip:   7.95 kB
+dist/assets/server-main-Cte3BST1.js                      20.93 kB │ gzip:   7.14 kB
+dist/assets/bg-BG-XCXSNQG7-lC6TcJYa.js                   20.95 kB │ gzip:   7.47 kB
+dist/assets/pt-BR-5N22H2LF-P5eUHfEo.js                   21.23 kB │ gzip:   8.28 kB
+dist/assets/eu-ES-A7QVB2H4-CR8-_pyF.js                   21.39 kB │ gzip:   8.30 kB
+dist/assets/WL6DNKX4-ZikCiTF_.js                         21.45 kB │ gzip:   9.12 kB
+dist/assets/es-ES-U4NZUMDT-DPZiCZ9p.js                   21.54 kB │ gzip:   8.55 kB
+dist/assets/sl-SI-NN7IZMDC-DLV74nWX.js                   21.55 kB │ gzip:   8.64 kB
+dist/assets/sv-SE-XGPEYMSR-jQPZ6PZm.js                   21.70 kB │ gzip:   8.63 kB
+dist/assets/it-IT-JPQ66NNP-UtbSXrfd.js                   22.25 kB │ gzip:   8.66 kB
+dist/assets/sk-SK-C5VTKIMK-B2F8GrbG.js                   22.50 kB │ gzip:   9.17 kB
+dist/assets/pl-PL-T2D74RX3-DSN1dE_j.js                   22.66 kB │ gzip:   9.30 kB
+dist/assets/mindmap-definition-YA3MSWOX-CWPBkZZK.js      23.25 kB │ gzip:   7.85 kB
+dist/assets/ro-RO-JPDTUUEW-DO4OYu1d.js                   23.33 kB │ gzip:   9.01 kB
+dist/assets/de-DE-XR44H4JA-Cxo6hQV7.js                   23.53 kB │ gzip:   9.06 kB
+dist/assets/ja-JP-DBVTYXUO-B5z1dprX.js                   23.59 kB │ gzip:   8.91 kB
+dist/assets/journeyDiagram-3NMN7TZE-kg5gz1ce.js          23.61 kB │ gzip:   8.38 kB
+dist/assets/fr-FR-RHASNOE6-1OOS1nEo.js                   23.63 kB │ gzip:   8.96 kB
+dist/assets/bn-BD-2XOGV67Q-DLSP44eB.js                   23.79 kB │ gzip:   6.79 kB
+dist/assets/ko-KR-MTYHY66A-B7m3jopl.js                   24.07 kB │ gzip:   9.27 kB
+dist/assets/J77NQRCJ-D4xfF9-U.js                         24.37 kB │ gzip:  10.09 kB
+dist/assets/fa-IR-HGAKTJCU-D6wk6J2h.js                   24.43 kB │ gzip:   8.55 kB
+dist/assets/wardleyDiagram-VM6X3IG4-BHERrT7W.js          25.57 kB │ gzip:   6.84 kB
+dist/assets/ar-SA-G6X2FPQ2-DDUtsmlo.js                   25.86 kB │ gzip:   9.22 kB
+dist/assets/OT7W3RNY-BGxd_ngF.js                         28.10 kB │ gzip:  11.70 kB
+dist/assets/pa-IN-N4M65BXN-CT92uevd.js                   28.16 kB │ gzip:   8.07 kB
+dist/assets/PVFCHRLY-DTk0KDza.js                         28.21 kB │ gzip:  11.91 kB
+dist/assets/IX6Z2TVR-CRM7Cn_8.js                         29.11 kB │ gzip:  11.55 kB
+dist/assets/gitGraphDiagram-WWUBYQGX-HxyPQda2.js         29.49 kB │ gzip:   8.74 kB
+dist/assets/ku-TR-6OUDTVRD-BMoiIVGY.js                   29.51 kB │ gzip:   9.37 kB
+dist/assets/el-GR-BZB4AONW-jf9U39aj.js                   29.86 kB │ gzip:   9.71 kB
+dist/assets/E67EBMDD-CoF4OqHW.js                         30.59 kB │ gzip:  11.80 kB
+dist/assets/erDiagram-RLTQ6QDP-C7hecpmF.js               30.86 kB │ gzip:  10.63 kB
+dist/assets/timeline-definition-24CTP7MA-J_G5LBah.js     30.88 kB │ gzip:  10.18 kB
+dist/assets/ru-RU-B4JR7IUQ-xLtvxtmO.js                   30.93 kB │ gzip:   9.99 kB
+dist/assets/requirementDiagram-BXWQKSXE-CHepnPwL.js      31.07 kB │ gzip:   9.78 kB
+dist/assets/uk-UA-QMV73CPH-C43oIU86.js                   31.83 kB │ gzip:  10.22 kB
+dist/assets/HQRGC5D7-7mepqPyH.js                         32.33 kB │ gzip:  12.78 kB
+dist/assets/hi-IN-IWLTKZ5I-CcMu92lS.js                   32.54 kB │ gzip:   9.25 kB
+dist/assets/pica-BuqZvFAN.js                             32.60 kB │ gzip:  12.97 kB
+dist/assets/quadrantDiagram-AXDQQJYC-CJrBrCqg.js         34.02 kB │ gzip:   9.98 kB
+dist/assets/V67O4WWV-CAHijaND.js                         35.09 kB │ gzip:  13.22 kB
+dist/assets/layout-BGGLRTsb.js                           35.43 kB │ gzip:  12.74 kB
+dist/assets/ta-IN-2NMHFXQM-DpLN5b_X.js                   35.45 kB │ gzip:   8.66 kB
+dist/assets/km-KH-HSX4SM5Z-LQdIfoYK.js                   36.83 kB │ gzip:   9.40 kB
+dist/assets/chunk-IMKFNOWR-Dt1mOMV8.js                   38.08 kB │ gzip:  12.48 kB
+dist/assets/EFYWJBJK-B01l-jSp.js                         38.43 kB │ gzip:  16.77 kB
+dist/assets/sankeyDiagram-P5KCCOFB-DLfCDaAg.js           39.99 kB │ gzip:  15.14 kB
+dist/assets/drawing-model-BpVzgu0E.js                    40.78 kB │ gzip:  15.16 kB
+dist/assets/d3-scale-4DPf7zan.js                         41.33 kB │ gzip:  15.15 kB
+dist/assets/blockDiagram-I7D4REHJ-BCTDbyJB.js            41.81 kB │ gzip:  13.62 kB
+dist/assets/vennDiagram-4TSXK5OY-BaCvkBK2.js             42.04 kB │ gzip:  15.74 kB
+dist/assets/PUAMC4MJ-C-oDSSuX.js                         42.10 kB │ gzip:  16.11 kB
+dist/assets/mr-IN-CRQNXWMA-Df5sZ26P.js                   42.43 kB │ gzip:  10.80 kB
+dist/assets/XOYAOB3S-3cmE073b.js                         42.70 kB │ gzip:  16.36 kB
+dist/assets/xychartDiagram-S5SC5T6Z-BrVUdue2.js          43.20 kB │ gzip:  12.01 kB
+dist/assets/64PMEAB3-BkAHWvbY.js                         45.07 kB │ gzip:  16.82 kB
+dist/assets/image-blob-reduce.esm-BZtWH-rr.js            45.80 kB │ gzip:  16.70 kB
+dist/assets/chunk-TICWLB2K-CcUWxlPf.js                   49.17 kB │ gzip:  15.74 kB
+dist/assets/ganttDiagram-EL5Y4UJY-fh_xLJ4j.js            52.53 kB │ gzip:  18.04 kB
+dist/assets/flowDiagram-HODETNUW-CfinflkJ.js             61.83 kB │ gzip:  19.87 kB
+dist/assets/c4Diagram-7LVT6UL2-CxIog7Vv.js               65.54 kB │ gzip:  18.83 kB
+dist/assets/cose-bilkent-JH36ORCC-Dy69WF-q.js            81.77 kB │ gzip:  22.52 kB
+dist/assets/main-CiqN30n7.js                             92.37 kB │ gzip:  28.78 kB
+dist/assets/swimlanes-42K2YHIH-ClNaV9Y2.js              115.86 kB │ gzip:  42.55 kB
+dist/assets/sequenceDiagram-WJ2MYXX4-CPZ0ub2p.js        117.03 kB │ gzip:  31.15 kB
+dist/assets/tasks-view-CAk_5TWE.js                      120.06 kB │ gzip:  40.60 kB
+dist/assets/architectureDiagram-5GKGNRK7-6WiqwnPn.js    151.90 kB │ gzip:  43.17 kB
+dist/assets/katex-HP8lGamR.js                           261.31 kB │ gzip:  77.57 kB
+dist/assets/sync-D97lWrJQ.js                            445.26 kB │ gzip: 135.65 kB
+dist/assets/cytoscape.esm-J3f8DYfy.js                   451.14 kB │ gzip: 144.37 kB
+dist/assets/rich-editor-DN5Fnlfo.js                     505.89 kB │ gzip: 160.58 kB
+dist/assets/cynefin-OW5HDTMX-OYSAOI8G.js                687.50 kB │ gzip: 151.78 kB
+dist/assets/index-Drmg1YVw.js                           718.73 kB │ gzip: 180.78 kB
+dist/assets/lowlight-BsTUpUkV.js                        956.75 kB │ gzip: 301.53 kB
+dist/assets/percentages-BXMCSKIN-B_s1Tw8p.js          1,125.56 kB │ gzip: 367.95 kB
+dist/assets/subset-shared.chunk-Db7C-Dv8.js           1,820.69 kB │ gzip: 735.82 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 10.19s
+| Release module | Raw bytes | Brotli bytes (quality 11) | WASM imports |
+| --- | ---: | ---: | ---: |
+| pkm_web.wasm | 2486571 | 567661 | 0 |
+| Release module | Raw bytes | Brotli bytes (quality 11) | WASM imports |
+| --- | ---: | ---: | ---: |
+| pkm_mermaid.wasm | 559599 | 119092 | 0 |
+| Release module | Raw bytes | Brotli bytes (quality 11) | WASM imports |
+| --- | ---: | ---: | ---: |
+| pkm_tasks.wasm | 656095 | 180979 | 0 |
+web_mermaid_abi: mermaid model and edit OK
+web_tasks_abi: task completion and natural dates OK
+Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.
+Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports
+Web core daily notes passed: path formatting, template and carry-over from a BOM/CRLF note, daily dates, and a typed invalid_date.
+Web core conventions passed: configured daily notes, task counts and a typed invalid_request over host-read files.
+Web core pinned notes passed: pin at a position, duplicate refused, unknown fields kept, unpin and move.
+Web core tasks query passed: filter, sort, limit and a typed invalid_task_query.
+Web core merge passed: disjoint edits merge, overlapping edits refuse.
+preview payload checks passed: 6 fixed expectations
+pkm-mcp: no embedding model, search uses BM25: model file is missing: /var/home/ondreu/.cache/rust-pkm-models/Snowflake--snowflake-arctic-embed-xs/d8c86521100d3556476a063fc2342036d45c106f/onnx/model_quantized.onnx
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+slice5 keystroke->rendered p50 52.00 ms p95 214.60 ms (n=30)
+slice5 save burst 9994 ms
+pkm-mcp: no embedding model, search uses BM25: model file is missing: /var/home/ondreu/.cache/rust-pkm-models/Snowflake--snowflake-arctic-embed-xs/d8c86521100d3556476a063fc2342036d45c106f/onnx/model_quantized.onnx
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+slice5 keystroke->rendered p50 49.50 ms p95 90.30 ms (n=30)
+slice5 save burst 9509 ms
+{
+  "browser": "chromium",
+  "stores": [
+    {
+      "requested": "opfs",
+      "store": "opfs",
+      "fallback_reason": null,
+      "surrogate_selection": "refused by the editor",
+      "keyboard_graphemes": [
+        {
+          "text": "é with",
+          "keyboard": "selected the whole cluster"
+        },
+        {
+          "text": "👨‍👩‍👧",
+          "keyboard": "selected the whole cluster"
+        },
+        {
+          "text": "👋🏽",
+          "keyboard": "selected the whole cluster"
+        }
+      ],
+      "persist_granted": false,
+      "persisted_after_restart": false,
+      "usage_bytes": 2658239,
+      "quota_bytes": 10740076479,
+      "files": 24
+    },
+    {
+      "requested": "indexeddb",
+      "store": "indexeddb",
+      "fallback_reason": null,
+      "surrogate_selection": "refused by the editor",
+      "keyboard_graphemes": [
+        {
+          "text": "é with",
+          "keyboard": "selected the whole cluster"
+        },
+        {
+          "text": "👨‍👩‍👧",
+          "keyboard": "selected the whole cluster"
+        },
+        {
+          "text": "👋🏽",
+          "keyboard": "selected the whole cluster"
+        }
+      ],
+      "persist_granted": false,
+      "persisted_after_restart": false,
+      "usage_bytes": 1988472,
+      "quota_bytes": 10739406712,
+      "files": 24
+    }
+  ],
+  "ephemeral": [
+    {
+      "requested": "opfs",
+      "store": "opfs",
+      "quota": "a 2.6 MB save under a 512 KB quota failed (QuotaExceededError or AbortError), the note and draft were kept, and a small save then succeeded",
+      "cleared_with_context": true
+    },
+    {
+      "requested": "indexeddb",
+      "store": "indexeddb",
+      "quota": "a 2.6 MB save under a 512 KB quota failed (QuotaExceededError or AbortError), the note and draft were kept, and a small save then succeeded",
+      "cleared_with_context": true
+    }
+  ],
+  "objects": [
+    {
+      "requested": "opfs",
+      "store": "opfs"
+    },
+    {
+      "requested": "indexeddb",
+      "store": "indexeddb"
+    }
+  ],
+  "structure": [
+    {
+      "case": "heading3",
+      "position": "existing",
+      "bytes": "### Base paragraph.\n",
+      "kinds": [
+        "heading"
+      ],
+      "kind": "heading",
+      "heading": "h3",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "bullet",
+      "position": "existing",
+      "bytes": "- Base paragraph.\n",
+      "kinds": [
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "•",
+      "task": false
+    },
+    {
+      "case": "ordered",
+      "position": "existing",
+      "bytes": "1. Base paragraph.\n",
+      "kinds": [
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "1.",
+      "task": false
+    },
+    {
+      "case": "quote",
+      "position": "existing",
+      "bytes": "> Base paragraph.\n",
+      "kinds": [
+        "quote"
+      ],
+      "kind": "quote",
+      "heading": "",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "task",
+      "position": "existing",
+      "bytes": "- [ ] Base paragraph.\n",
+      "kinds": [
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "",
+      "task": true
+    },
+    {
+      "case": "fence",
+      "position": "existing",
+      "bytes": "```\n\nBase paragraph.\n",
+      "kinds": [
+        "fence"
+      ],
+      "kind": "fence",
+      "heading": "",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "heading3",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n### \n",
+      "kinds": [
+        "paragraph",
+        "heading"
+      ],
+      "kind": "heading",
+      "heading": "h3",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "bullet",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n- \n",
+      "kinds": [
+        "paragraph",
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "•",
+      "task": false
+    },
+    {
+      "case": "ordered",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n1. \n",
+      "kinds": [
+        "paragraph",
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "1.",
+      "task": false
+    },
+    {
+      "case": "quote",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n> \n",
+      "kinds": [
+        "paragraph",
+        "quote"
+      ],
+      "kind": "quote",
+      "heading": "",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "task",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n- [ ] \n",
+      "kinds": [
+        "paragraph",
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "",
+      "task": true
+    },
+    {
+      "case": "fence",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n```\n",
+      "kinds": [
+        "paragraph",
+        "fence"
+      ],
+      "kind": "fence",
+      "heading": "",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "heading3",
+      "position": "existing",
+      "bytes": "### Base paragraph.\n",
+      "kinds": [
+        "heading"
+      ],
+      "kind": "heading",
+      "heading": "h3",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "bullet",
+      "position": "existing",
+      "bytes": "- Base paragraph.\n",
+      "kinds": [
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "•",
+      "task": false
+    },
+    {
+      "case": "ordered",
+      "position": "existing",
+      "bytes": "1. Base paragraph.\n",
+      "kinds": [
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "1.",
+      "task": false
+    },
+    {
+      "case": "quote",
+      "position": "existing",
+      "bytes": "> Base paragraph.\n",
+      "kinds": [
+        "quote"
+      ],
+      "kind": "quote",
+      "heading": "",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "task",
+      "position": "existing",
+      "bytes": "- [ ] Base paragraph.\n",
+      "kinds": [
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "",
+      "task": true
+    },
+    {
+      "case": "fence",
+      "position": "existing",
+      "bytes": "```\n\nBase paragraph.\n",
+      "kinds": [
+        "fence"
+      ],
+      "kind": "fence",
+      "heading": "",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "heading3",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n### \n",
+      "kinds": [
+        "paragraph",
+        "heading"
+      ],
+      "kind": "heading",
+      "heading": "h3",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "bullet",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n- \n",
+      "kinds": [
+        "paragraph",
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "•",
+      "task": false
+    },
+    {
+      "case": "ordered",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n1. \n",
+      "kinds": [
+        "paragraph",
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "1.",
+      "task": false
+    },
+    {
+      "case": "quote",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n> \n",
+      "kinds": [
+        "paragraph",
+        "quote"
+      ],
+      "kind": "quote",
+      "heading": "",
+      "marker": "",
+      "task": false
+    },
+    {
+      "case": "task",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n- [ ] \n",
+      "kinds": [
+        "paragraph",
+        "list_item"
+      ],
+      "kind": "list_item",
+      "heading": "",
+      "marker": "",
+      "task": true
+    },
+    {
+      "case": "fence",
+      "position": "new",
+      "bytes": "Base paragraph.\n\n```\n",
+      "kinds": [
+        "paragraph",
+        "fence"
+      ],
+      "kind": "fence",
+      "heading": "",
+      "marker": "",
+      "task": false
+    }
+  ],
+  "slash": [
+    {
+      "query": "/task",
+      "language": null,
+      "offered": [
+        "task"
+      ],
+      "bytes": "- [ ] #task \n"
+    },
+    {
+      "query": "/code",
+      "language": "rust",
+      "offered": [
+        "code"
+      ],
+      "bytes": "```rust\n\n```\n"
+    },
+    {
+      "query": "/draft",
+      "escape": true,
+      "bytes": "/draft\n"
+    },
+    {
+      "query": "/task",
+      "language": null,
+      "offered": [
+        "task"
+      ],
+      "bytes": "- [ ] #task \n"
+    },
+    {
+      "query": "/code",
+      "language": "rust",
+      "offered": [
+        "code"
+      ],
+      "bytes": "```rust\n\n```\n"
+    },
+    {
+      "query": "/draft",
+      "escape": true,
+      "bytes": "/draft\n"
+    }
+  ],
+  "render": [
+    {
+      "item": 10,
+      "store": "opfs",
+      "embeds": 3,
+      "cycle_depth": 2
+    },
+    {
+      "item": 13,
+      "store": "opfs",
+      "sizes": [
+        {
+          "width": "300",
+          "height": null,
+          "rendered": 300,
+          "column": 574
+        },
+        {
+          "width": "300",
+          "height": "200",
+          "rendered": 300,
+          "column": 574
+        },
+        {
+          "width": "300",
+          "height": null,
+          "rendered": 300,
+          "column": 574
+        },
+        {
+          "width": "2000",
+          "height": null,
+          "rendered": 540,
+          "column": 574
+        }
+      ]
+    },
+    {
+      "item": 17,
+      "store": "opfs",
+      "html": "sanitized"
+    },
+    {
+      "item": 50,
+      "store": "opfs",
+      "framed": true
+    },
+    {
+      "item": 51,
+      "store": "opfs",
+      "bases": 2
+    },
+    {
+      "item": 29,
+      "store": "opfs",
+      "background": "rgba(0, 0, 0, 0)",
+      "padding": "0px",
+      "radius": "0px",
+      "width": 500,
+      "column": 574
+    },
+    {
+      "item": 10,
+      "store": "indexeddb",
+      "embeds": 3,
+      "cycle_depth": 4
+    },
+    {
+      "item": 13,
+      "store": "indexeddb",
+      "sizes": [
+        {
+          "width": "300",
+          "height": null,
+          "rendered": 300,
+          "column": 574
+        },
+        {
+          "width": "300",
+          "height": "200",
+          "rendered": 300,
+          "column": 574
+        },
+        {
+          "width": "300",
+          "height": null,
+          "rendered": 300,
+          "column": 574
+        },
+        {
+          "width": "2000",
+          "height": null,
+          "rendered": 540,
+          "column": 574
+        }
+      ]
+    },
+    {
+      "item": 17,
+      "store": "indexeddb",
+      "html": "sanitized"
+    },
+    {
+      "item": 50,
+      "store": "indexeddb",
+      "framed": true
+    },
+    {
+      "item": 51,
+      "store": "indexeddb",
+      "bases": 2
+    },
+    {
+      "item": 29,
+      "store": "indexeddb",
+      "background": "rgba(0, 0, 0, 0)",
+      "padding": "0px",
+      "radius": "0px",
+      "width": 500,
+      "column": 574
+    }
+  ],
+  "rendering": [
+    {
+      "seeded": "opfs",
+      "files": 25
+    },
+    {
+      "store": "opfs",
+      "lists": true,
+      "links": true,
+      "footnotes": true,
+      "math": true,
+      "highlight": true,
+      "comments_hidden": true,
+      "callout": true
+    },
+    {
+      "seeded": "indexeddb",
+      "files": 25
+    },
+    {
+      "store": "indexeddb",
+      "lists": true,
+      "links": true,
+      "footnotes": true,
+      "math": true,
+      "highlight": true,
+      "comments_hidden": true,
+      "callout": true
+    }
+  ],
+  "slice5": [
+    {
+      "case": "undo-redo-grouped-typing"
+    },
+    {
+      "case": "undo-refused-outside-change",
+      "bytes": "Alpha?\n\nBeta\n"
+    },
+    {
+      "case": "ime-composition-no-intermediate",
+      "after": "Alphaあい\n"
+    },
+    {
+      "case": "cross-unit-delete"
+    },
+    {
+      "case": "cross-unit-undo"
+    },
+    {
+      "case": "keystroke-latency-dom",
+      "p50": 52,
+      "p95": 214.6,
+      "samples": 30
+    },
+    {
+      "case": "keystroke-latency-save",
+      "saveMs": 9994
+    },
+    {
+      "case": "undo-redo-grouped-typing"
+    },
+    {
+      "case": "undo-refused-outside-change",
+      "bytes": "Alpha?\n\nBeta\n"
+    },
+    {
+      "case": "ime-composition-no-intermediate",
+      "after": "Alphaあい\n"
+    },
+    {
+      "case": "cross-unit-delete"
+    },
+    {
+      "case": "cross-unit-undo"
+    },
+    {
+      "case": "keystroke-latency-dom",
+      "p50": 49.5,
+      "p95": 90.3,
+      "samples": 30
+    },
+    {
+      "case": "keystroke-latency-save",
+      "saveMs": 9509
+    }
+  ],
+  "pendingLoss": [
+    {
+      "case": "bullet-list",
+      "bytes": "# B2\n\nBase.\n\n- typed item one\ntyped item two\n"
+    },
+    {
+      "case": "fence",
+      "bytes": "# B2\n\nBase.\n\n```js\nconst typed = 2;\n"
+    },
+    {
+      "case": "math",
+      "bytes": "# B2\n\nBase.\n\n$$\ny2typed\n"
+    },
+    {
+      "case": "ordered",
+      "bytes": "# B2\n\nBase.\n\n1. typed first\ntyped second\n"
+    },
+    {
+      "case": "created-empty",
+      "bytes": "# Second fresh note\n\nfresh first line\n",
+      "iterations": 1
+    },
+    {
+      "case": "empty-document",
+      "bytes": "first line\n",
+      "iterations": 20
+    },
+    {
+      "case": "bullet-list",
+      "bytes": "# B2\n\nBase.\n\n- typed item one\ntyped item two\n"
+    },
+    {
+      "case": "fence",
+      "bytes": "# B2\n\nBase.\n\n```js\nconst typed = 2;\n"
+    },
+    {
+      "case": "math",
+      "bytes": "# B2\n\nBase.\n\n$$\ny2typed\n"
+    },
+    {
+      "case": "ordered",
+      "bytes": "# B2\n\nBase.\n\n1. typed first\ntyped second\n"
+    },
+    {
+      "case": "created-empty",
+      "bytes": "# Second fresh note\n\nfresh first line\n",
+      "iterations": 1
+    },
+    {
+      "case": "empty-document",
+      "bytes": "first line\n",
+      "iterations": 20
+    }
+  ],
+  "renameDelete": [
+    {
+      "store": "opfs",
+      "moved": true,
+      "renamed": true,
+      "deleted": true,
+      "broken": 5
+    },
+    {
+      "store": "indexeddb",
+      "moved": true,
+      "renamed": true,
+      "deleted": true,
+      "broken": 5
+    }
+  ],
+  "sync_config": {
+    "path": ".frostflake/sync.json",
+    "text": "{\n  \"sync_trash\": false\n}\n",
+    "bytes": [
+      123,
+      10,
+      32,
+      32,
+      34,
+      115,
+      121,
+      110,
+      99,
+      95,
+      116,
+      114,
+      97,
+      115,
+      104,
+      34,
+      58,
+      32,
+      102,
+      97,
+      108,
+      115,
+      101,
+      10,
+      125,
+      10
+    ]
+  },
+  "daily": [
+    {
+      "requested": "opfs",
+      "store": "opfs",
+      "today": "2026-12-13",
+      "outliner_days": 26
+    },
+    {
+      "requested": "indexeddb",
+      "store": "indexeddb",
+      "today": "2026-12-13",
+      "outliner_days": 26
+    }
+  ],
+  "comments": [
+    {
+      "requested": "opfs",
+      "store": "opfs"
+    },
+    {
+      "requested": "indexeddb",
+      "store": "indexeddb"
+    }
+  ],
+  "createImport": [
+    {
+      "requested": "opfs",
+      "store": "opfs"
+    },
+    {
+      "requested": "indexeddb",
+      "store": "indexeddb"
+    }
+  ],
+  "tasksQuery": [
+    {
+      "requested": "opfs",
+      "store": "opfs"
+    },
+    {
+      "requested": "indexeddb",
+      "store": "indexeddb"
+    }
+  ],
+  "browser_version": "159.0.8154.6"
+}
+Web spike checks passed.
+TYP-01 t=0ms: editorLines=24/24 diskLines=0/24 status=Note loaded. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=500ms: editorLines=24/24 diskLines=0/24 status=Note loaded. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=1000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=1500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=2000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=2500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=3000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=3500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=4000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=4500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=5000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+{
+  "browser": "chromium",
+  "store": "opfs",
+  "checks": [
+    {
+      "case": "reload-without-escape",
+      "stored": "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"
+    },
+    {
+      "case": "two-tabs-non-overlapping",
+      "stored": "First paragraph. TABONE\n\nSecond paragraph. TABTWO\n"
+    },
+    {
+      "case": "two-tabs-overlapping-keep-mine",
+      "stored": "Shared sentence here. TABTWO\n"
+    },
+    {
+      "case": "two-tabs-overlapping-keep-theirs",
+      "stored": "Shared sentence here. TABONE\n"
+    },
+    {
+      "case": "bom-crlf-autosave",
+      "stored": "﻿Title line\r\n\r\nBody stays exact. XF\r\n"
+    },
+    {
+      "case": "typing-burst",
+      "lines": 24,
+      "throttle": false
+    }
+  ]
+}
+TYP-01 t=0ms: editorLines=24/24 diskLines=0/24 status=Note loaded. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=500ms: editorLines=24/24 diskLines=0/24 status=Note loaded. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=1000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=1500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=2000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=2500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=3000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=3500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=4000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=4500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=5000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+{
+  "browser": "chromium",
+  "store": "indexeddb",
+  "checks": [
+    {
+      "case": "reload-without-escape",
+      "stored": "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"
+    },
+    {
+      "case": "two-tabs-non-overlapping",
+      "stored": "First paragraph. TABONE\n\nSecond paragraph. TABTWO\n"
+    },
+    {
+      "case": "two-tabs-overlapping-keep-mine",
+      "stored": "Shared sentence here. TABTWO\n"
+    },
+    {
+      "case": "two-tabs-overlapping-keep-theirs",
+      "stored": "Shared sentence here. TABONE\n"
+    },
+    {
+      "case": "bom-crlf-autosave",
+      "stored": "﻿Title line\r\n\r\nBody stays exact. XF\r\n"
+    },
+    {
+      "case": "typing-burst",
+      "lines": 24,
+      "throttle": false
+    }
+  ]
+}
+TYP-01 t=0ms: editorLines=24/24 diskLines=0/24 status=Note loaded. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=500ms: editorLines=24/24 diskLines=0/24 status=Note loaded. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=1000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=1500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=2000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=2500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=3000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=3500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=4000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=4500ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+TYP-01 t=5000ms: editorLines=24/24 diskLines=24/24 status=Saved. tail="ed listTaskQuoteline00line01line02line03line04line05line06line07line08line09line10line11line12line13line14line15line16line17line18line19line20line21line22line23"
+{
+  "browser": "chromium",
+  "store": "indexeddb",
+  "checks": [
+    {
+      "case": "typing-burst",
+      "lines": 24,
+      "throttle": true
+    }
+  ]
+}
+opfs: 20/20 runs kept every keystroke
+indexeddb: 20/20 runs kept every keystroke
+web_fresh_note: ok
+Web sync passed (chromium, opfs): first pull with exact bytes (BOM note, 70 KB attachment), engine in a worker, idle round without reads, browser edit to laptop, laptop edit to browser in 302 ms (long poll), one syncing tab with handover, offline retry keeping the edit, pending conflict resolved in the browser with no copy file, rename-vs-edit clean at the new name, no CSP violations, no secrets in status or page
+Web sync passed (chromium, indexeddb): first pull with exact bytes (BOM note, 70 KB attachment), engine in a worker, IndexedDB state and notes, browser edit to laptop, laptop edit to browser in 287 ms (long poll), one syncing tab with handover, offline retry keeping the edit, pending conflict resolved in the browser with no copy file, rename-vs-edit clean at the new name, no CSP violations, no secrets in status or page
+web welcome: 10 scenarios passed (chromium)
+{"passed":true,"notePath":"Daily/2026-12-05.md","bytes":239,"sha256":"110aa3ed7ebfcd5083c4a53eab9aa912f491ff313049e4d98aabb7b254fd7916","screenshots":["/var/home/ondreu/iris-refine-tasks-3/repo/test-results/web-mobile/phone-light.png","/var/home/ondreu/iris-refine-tasks-3/repo/test-results/web-mobile/phone-dark.png"]}
+Snowbox workspace checks passed.
+web tags/search scenarios passed
+web attachments: embeds, remote image element, SVG, image, text, sheet, download, and URL release passed
+web embeds: raw iframe sandbox and isolation, YouTube and image embeds, javascript: refused, canvas link card, remote-off placeholders, artifact state writes, offline profile and watchdog passed
+web headers: frame-ancestors 'none' served by vite preview
+Web server-key checks passed: wrapped secret round trip, non-extractable key, no plaintext, clear removes access.
+claim: passphrase kit downloaded and key derived from a 0600 file
+add: pairing window open
+join: native client has credentials
+sync: first native round
+sync: native output {"conflicts":[],"converged":true,"merged":[],"pulled":2,"pushed":1,"renamed":[],"rewound":false,"skipped":[]}
+
+sync: first native round done
+sync: second native output {"conflicts":[],"converged":true,"merged":[],"pulled":0,"pushed":0,"renamed":[],"rewound":false,"skipped":[]}
+
+check: browser BOM on laptop
+check: browser attachment on laptop
+rotate: native laptop moved the heads to 1f4c5477d61fc0ff3a7af29e5ad32a98
+rotate: browser read old and new bytes and wrote under the new epoch
+reload: before
+remove: done
+reload: a damaged saved key is reported, not silent
+restore: a fresh browser vault restored the passphrase kit without showing its secrets
+Web server setup passed: browser claim through the kit download, native join, exact bytes both ways, reload, Remove, no plaintext secrets.
+open: session ready in 857 ms
+sync: exact bytes both ways, search follows changes
+rotate: the session read and wrote under epoch 39907d2ff609611d464b4164cef46bc0
+logout: device removed on the server, signed-out page cleared the origin, no storage left
+expiry: 5-minute warning, countdown, expiry, wipe
+remove: the tab wiped after removal from another device
+offline: Not saved while disconnected, logout asked first, reconnect flushed the edit
+extend: new approval, same vault and edit, edit reached the laptop, old token refused (404 not_found), no conflict copy
+extend from expired: the held edit reached the laptop after a new approval
+Web server mode passed: 6 sessions; open, search, edit, exact bytes both ways, rotation, logout with no storage left and the device removed, expiry, remote removal, connection loss, extension from ready and from expired with unsent edits.
+setup: the browser claimed the vault, the laptop joined and synced, the browser pulled every file
+session: ended a web session; rotation is due (epoch before: null)
+rotate: the browser published epoch b11d0b7d; 3 heads under it; the laptop's one-shot sync read them ({"conflicts":[],"converged":true,"merged":[],"pulled":3,"pushed":0,"renamed":[],"rewound":false,"skipped":[]})
+ended session: no wrap for the new epoch; the session tab never published an epoch
+rate limit: refused with 429, retry in 299 s, epoch unchanged
+Web server rotation passed: a durable browser rotated the key after a web session ended; every head and a fresh laptop sync read under the new epoch; the ended session has no wrap; the session never published an epoch; a second rotation was refused with 429 and retried.
+generate: 2000 notes plus one 70 KB attachment, 3.6 MiB
+upload: first round: {"conflicts":[],"converged":true,"merged":[],"pulled":0,"pushed":2001,"renamed":[],"rewound":false,"skipped":[]}
+upload: second round: {"conflicts":[],"converged":true,"merged":[],"pulled":0,"pushed":0,"renamed":[],"rewound":false,"skipped":[]}
+baseline: a fresh native device pulled the vault in 45913 ms
+refusal: starting a session with a 1 MB budget
+refusal: estimate {"attachment_bytes":0,"attachments":1,"files":2001,"largest":70000,"note_bytes":3738086,"notes":2000}, peak 111091122 bytes, budget 1000000 bytes
+refusal: 19 requests to the sync server, none for note bodies
+bootstrap: starting a session with the default budget
+Web server large vault: 2000 notes, 3.6 MiB on disk, native baseline 45913 ms, ready in 8418 ms, search ready in 8430 ms, peak browser RSS 715.8 MiB (+252.9 over baseline), JS heap 12.8 MiB, refused at budget 1 MB before downloading bodies.
