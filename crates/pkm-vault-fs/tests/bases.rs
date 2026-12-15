@@ -336,9 +336,15 @@ fn template_notes_are_not_objects_in_bases() {
     let vault = Vault::open(root.path()).unwrap();
     let auto = vault.query_base(None, 0, NOW, 0).unwrap();
     assert_eq!(auto.total, 3, "a template is a shape, not an object row");
-    let saved = vault.query_base(Some("Bases/Projects.base"), 0, NOW, 60).unwrap();
+    let saved = vault
+        .query_base(Some("Bases/Projects.base"), 0, NOW, 60)
+        .unwrap();
     assert!(
-        !saved.groups.iter().flat_map(|group| group.rows.iter()).any(|row| row.path == "Templates/Note.md"),
+        !saved
+            .groups
+            .iter()
+            .flat_map(|group| group.rows.iter())
+            .any(|row| row.path == "Templates/Note.md"),
         "a saved base must not list the template note either"
     );
 }
