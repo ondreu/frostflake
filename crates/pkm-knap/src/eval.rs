@@ -222,6 +222,59 @@ impl<'a> Engine<'a> {
         }
     }
 
+    fn render_for(&mut self, name: &str, iterable: &Expr, body: &[Node]) {
+        let value = match self.evaluate(iterable) {
+            Ok(value) => value,
+            Err(error) => {
+                self.result.errors.push(error);
+                return;
+            }
+        };
+        let items: Vec<Value> = match value {
+            Value::Array(items) => items,
+            Value::Object(entries) => entries.into_iter().map(|(_, value)| value).collect(),
+            Value::Str(text) => text.chars().map(|c| Value::Str(c.to_string())).collect(),
+            _ => Vec::new(),
+        };
+        let length = items.len();
+        let index_name = format!("{name}_index");
+        let saved_loop = self.locals.remove("loop");
+        let saved_index = self.locals.remove(&index_name);
+        let start = self.result.output.len();
+        let mut iterations = Vec::new();
+        for (index, item) in items.into_iter().enumerate() {
+            self.locals.insert(name.to_owned(), item);
+            self.locals
+                .insert(index_name.clone(), Value::Number(index.to_string()));
+            self.locals.insert(
+                "loop".to_owned(),
+                Value::object([
+                    ("index".to_owned(), Value::Number((index + 1).to_string())),
+                    ("index0".to_owned(), Value::Number(index.to_string())),
+                    ("length".to_owned(), Value::Number(length.to_string())),
+                    ("first".to_owned(), Value::Bool(index == 0)),
+                    ("last".to_owned(), Value::Bool(index + 1 == length)),
+                ]),
+            );
+            let before = self.result.output.len();
+            self.depth += 1;
+            self.render_nodes(body);
+            self.depth -= 1;
+            let rendered = self.result.output[before..].to_owned();
+            self.result.output.truncate(before);
+            if !rendered.trim().is_empty() {
+                iterations.push(rendered);
+            }
+            if self.aborted {
+                break;
+            }
+        }
+        self.result.output.truncate(start);
+        self.push(&iterations.join("\n"));
+        restore_local(&mut self.locals, "loop", saved_loop);
+        restore_local(&mut self.locals, &index_name, saved_index);
+    }
+
     fn render_nodes(&mut self, nodes: &[Node]) {
         if self.depth > self.options.limits.max_depth {
             self.limit(0, 0);
@@ -307,6 +360,11 @@ impl<'a> Engine<'a> {
                     }
                     Err(error) => self.result.errors.push(error),
                 },
+                Node::For {
+                    name,
+                    iterable,
+                    body,
+                } => self.render_for(name, iterable, body),
                 Node::If {
                     condition,
                     body,
@@ -343,11 +401,11 @@ impl<'a> Engine<'a> {
                         self.depth -= 1;
                     }
                 }
-                Node::Unsupported { raw } => {
+                Node::Unsupported { .. } => {
                     self.result.errors.push(
                         Diagnostic::new(
                             Kind::UnsupportedConstruct,
-                            format!("construct is not in this slice: {raw}"),
+                            "construct is not in this slice",
                             0,
                             0,
                         )
@@ -355,6 +413,17 @@ impl<'a> Engine<'a> {
                     );
                 }
             }
+        }
+    }
+}
+
+fn restore_local(locals: &mut BTreeMap<String, Value>, name: &str, saved: Option<Value>) {
+    match saved {
+        Some(value) => {
+            locals.insert(name.to_owned(), value);
+        }
+        None => {
+            locals.remove(name);
         }
     }
 }

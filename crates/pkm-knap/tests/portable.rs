@@ -3,6 +3,8 @@
 
 use std::collections::BTreeSet;
 
+mod conformance_filters;
+
 use pkm_knap::{Diagnostic, Kind, Options, Registry, RenderResult, UnknownPolicy, Value};
 use serde::Deserialize;
 
@@ -192,6 +194,7 @@ fn conformance_registry() -> Registry {
         }
         Some(Value::Str(output))
     });
+    conformance_filters::register(&mut registry);
     registry
 }
 
@@ -275,8 +278,11 @@ fn skip_reason(case: &Case) -> Option<String> {
     if case.id == "diagnostics/unknown-filter" {
         return None;
     }
-    if case.id.starts_with("filters/wikilink/") {
-        return Some("wikilink alias and object forms are slice 2".to_owned());
+    if case.id == "filters/split/regular-expression" {
+        return Some("regular-expression split needs a regex engine".to_owned());
+    }
+    if template.contains("=>") {
+        return Some("lambda filter arguments (=>) are outside the Rust subset".to_owned());
     }
     if let Some(tag) = template
         .split("{%")
@@ -286,7 +292,7 @@ fn skip_reason(case: &Case) -> Option<String> {
         .find(|tag| {
             !matches!(
                 tag.split_whitespace().next(),
-                Some("if" | "elseif" | "else" | "endif" | "set")
+                Some("if" | "elseif" | "else" | "endif" | "set" | "for" | "endfor")
             )
         })
     {
@@ -317,6 +323,64 @@ fn skip_reason(case: &Case) -> Option<String> {
         "first",
         "last",
         "length",
+        "date_modify",
+        "duration",
+        "decode_uri",
+        "encode_uri",
+        "truncate",
+        "truncatewords",
+        "unescape",
+        "calc",
+        "number_format",
+        "round",
+        "compact",
+        "map",
+        "merge",
+        "nth",
+        "object",
+        "parse_json",
+        "reverse",
+        "slice",
+        "sort",
+        "split",
+        "sum",
+        "template",
+        "unique",
+        "where",
+        "blockquote",
+        "bold",
+        "callout",
+        "code",
+        "code_block",
+        "comment",
+        "embed",
+        "escape_md",
+        "footnote",
+        "fragment_link",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "hard_break",
+        "highlight",
+        "hr",
+        "image",
+        "italic",
+        "link",
+        "math",
+        "math_block",
+        "strike",
+        "table",
+        "table_pretty",
+        "list",
+        "remove_attr",
+        "remove_tags",
+        "replace_tags",
+        "strip_attr",
+        "strip_md",
+        "strip_tags",
     ];
     for filter in template.split('|').skip(1).filter_map(|part| {
         part.trim_start()
@@ -326,18 +390,6 @@ fn skip_reason(case: &Case) -> Option<String> {
         if !supported.contains(&filter) {
             return Some(format!("filter {filter:?} is outside slice 1"));
         }
-    }
-    if template.contains("\"/") || template.contains("[") && template.contains("replace:") {
-        return Some("regular-expression replace is outside the core".to_owned());
-    }
-    if case.id == "filters/date/specify-the-data-format" {
-        return Some("alternate date input formats are outside our token table".to_owned());
-    }
-    if case.id == "filters/date/iso-week-and-literal-text" {
-        return Some("ISO-week and bracketed date literals are outside our token table".to_owned());
-    }
-    if case.id == "diagnostics/pass-through-warnings" {
-        return Some("regex replace warning is outside the core".to_owned());
     }
     None
 }
@@ -405,6 +457,15 @@ const SLICE1: &[&str] = &[
     "typed-values/first-nested-collection",
     "typed-values/last-nested-collection",
     "typed-values/length-singleton-array",
+];
+
+/// Slice-2 loop cases must pass; a regression is a test failure, not a skip.
+const SLICE2: &[&str] = &[
+    "logic/for/list-tags",
+    "clipper-logic/nested-loops",
+    "clipper-logic/combined-logic",
+    "clipper-logic/empty-iterations-before-and-after-content",
+    "clipper-logic/loop-metadata",
 ];
 
 #[test]
@@ -478,5 +539,13 @@ fn portable_fixtures_pass_or_are_skipped_by_construct() {
     assert!(
         missing.is_empty(),
         "slice-1 cases did not pass: {missing:?}"
+    );
+    let missing = SLICE2
+        .iter()
+        .filter(|id| !passed.contains(**id))
+        .collect::<Vec<_>>();
+    assert!(
+        missing.is_empty(),
+        "slice-2 cases did not pass: {missing:?}"
     );
 }

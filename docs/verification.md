@@ -4,6 +4,7 @@ One short entry per check, taken from that check's section in the full record. E
 
 ## Check results
 
+- **Knap slice 2 (December 15, 2026, `iris/knap-slice2`)**: 185/188 vendored fixtures pass, 3 skipped with named reasons (two `map` lambdas, one regex `split`), 0 fail; `pkm-knap` engine 9/9, `pkm-template` 14/14 on Bazzite through `scripts/run_heavy.sh`. Local release wasm: `pkm_template_web.wasm` 115,002 Brotli bytes (120,000 cap unchanged), `pkm_web.wasm` 449,274 Brotli (no source change). CI run 49467501332 green on all six jobs at `b9cf44e5` before the docs-only main move; re-gated on the final SHA.
 - **Local safety net, slice 2 (December 14, 2026, `iris/safety-net-2`)**: Branch `iris/safety-net-2` from `origin/main` `561400deca` (slice 1 merged). The shared UI now owns one per-note timeline (local snapshots plus sync versions, source labels, diff against current, revision-checked restore that is itself snapshotted) and a vault-level Recently deleted view (snapshot…
 - **Local safety net, slice 1 (December 14, 2026, `iris/safety-net`)**: Branch `iris/safety-net` from `origin/main` `39b6fa4302`. Private content-addressed snapshots before core writes, merged local/sync timeline, deleted-file recovery, web store and MCP tools.
 - **Encryption at rest, OS level (December 14, 2026, iris/at-rest)**: `pkm-core::at_rest` parses `/proc/self/mountinfo` and sysfs dm data; 9 tests (LUKS, plain, btrfs on dm-crypt, overlay, tmpfs, fuse, fscrypt).
