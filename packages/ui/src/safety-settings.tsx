@@ -8,7 +8,8 @@ import { t } from "./i18n";
 import { Row, Toggle } from "./settings";
 import {
   backupSummary, downloadName, previewNote, retentionChoices, shouldRemind,
-  type BackupPreview, type BackupReportRow, type BackupStatus, type SafetySettings,
+  type BackupPreview, type BackupReportRow, type BackupStatus,
+  type SafetySettings as SafetySettingsValues,
 } from "./safety-backup-model";
 import type { NoteHost } from "./host";
 
@@ -36,7 +37,7 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
 
   useEffect(() => { void refresh(); }, [host]);
 
-  const configure = async (change: Partial<SafetySettings>) => {
+  const configure = async (change: Partial<SafetySettingsValues>) => {
     if (!host.backupConfigure || !status) return;
     const next = {
       enabled: status.enabled, folder: status.folder, keep: status.keep,
@@ -124,9 +125,12 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
         <button type="button" onClick={() => setReminded(true)}>{t("safety.dismiss", "Dismiss")}</button>
       </p>}
       <Row title={t("safety.dailyBackup", "Daily backup")}
-        hint={t("safety.dailyHint", "A verified ZIP of this vault, written outside it. Off until you choose a folder.")}>
-        <Toggle label={t("safety.dailyBackup", "Daily backup")} on={status?.enabled ?? false}
-          onChange={(enabled) => void configure({ enabled })} />
+        hint={native ? t("safety.dailyHint", "A verified ZIP of this vault, written outside it. Off until you choose a folder.")
+          : t("safety.webDailyHint", "A browser cannot schedule a file outside its storage; use Back up now and the weekly reminder.")}>
+        {native
+          ? <Toggle label={t("safety.dailyBackup", "Daily backup")} on={status?.enabled ?? false}
+            onChange={(enabled) => void configure({ enabled })} />
+          : <span>{t("safety.onDemand", "On demand")}</span>}
       </Row>
       <Row title={t("safety.folder", "Backup folder")}
         hint={t("safety.folderHint", "Frostflake's own ZIPs only. Your other files are never deleted.")}>
