@@ -517,8 +517,9 @@ async function pendingStructureLoss(page) {
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
+    const warning = await page.locator(".preview .banner").allTextContents();
     assert.equal(await page.getByText("Your text was not saved:").count(), 0,
-      `${c.name}: nothing typed may be reported lost`);
+      `${c.name}: nothing typed may be reported lost (banner: ${JSON.stringify(warning)})`);
     report.pendingLoss.push({ case: c.name, bytes: c.expected });
   }
   // A newly created note, typed into at once: the first keystroke must land.
