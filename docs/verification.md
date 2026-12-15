@@ -2554,3 +2554,6 @@ Contents: `iris/safety-net-2` (timeline, Recently deleted, write hooks), `iris/o
 
 ## Bug hunt 1214b (`claude/gate-bh2`, `a3cf6ebc`, December 15, 2026)
 Run 49420295947: all six jobs green after one rerun. First desktop attempt failed `scripts/desktop_window.mjs:867` (draft lost across an app restart: file held only the base text); the rerun on the same SHA passed. Intermittent data-safety check failure under investigation (`frostflake-draft-restart-flake`).
+
+## Fix task F, misc (`claude/gate-mi`, `8ffa2bc9`, December 15, 2026)
+Run 49431312439: check, web, desktop, docker, windows, supply-chain all green. Harness coverage: web/desktop tags search (rename absent in Tags view, present in Settings), web_spike (Cards title, Trash label, recovery-kit entry), web_shell (New folder), web_server_setup (phone join link); unit tests for cardTitle, plainSnippet, cellParts, planNewFolder, formatTimestamp, phoneSetupHint, lostPhoneGuidance, movedToTrashUndo.
