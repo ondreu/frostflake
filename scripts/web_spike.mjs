@@ -1503,7 +1503,17 @@ async function scenario(kind, url, workspace) {
   await page.keyboard.type("9");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Delete");
-  await waitForBytes(page, SHEET, encode(afterCell.replace("Valve;2;", "Valve;;") + "Gasket\r\n"));
+  const beforeUndo = afterCell.replace("Valve;2;", "Valve;;") + "Gasket\r\n";
+  await waitForBytes(page, SHEET, encode(beforeUndo));
+  // A committed grid edit must be reversible: Ctrl+Z restores the exact
+  // bytes the cell held before the save, with no other byte changed (BOM,
+  // semicolon delimiter and CRLF stay as they were).
+  await sheet.locator('[data-row="1"][data-column="1"]').click();
+  await page.keyboard.type("7");
+  await page.keyboard.press("Enter");
+  await waitForBytes(page, SHEET, encode(beforeUndo.replace("Valve;;", "Valve;7;")));
+  await page.keyboard.press("Control+z");
+  await waitForBytes(page, SHEET, encode(beforeUndo));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), SHEET);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
