@@ -88,6 +88,7 @@ async function checkDesktop() {
   const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
   assert.equal(await navigation.locator('[aria-label="Dark theme"], [aria-label="Light theme"]').count(), 0);
   await page.getByRole("tabpanel", { name: "Quick access" }).getByText("Recent", { exact: true }).waitFor();
+  await page.getByRole("tabpanel", { name: "Quick access" }).getByRole("heading", { name: "Quick access", exact: true }).waitFor();
   const quick = page.getByRole("combobox", { name: "Find a note or command" });
   const results = page.locator(".quick-access .switcher-results");
   const original = await results.boundingBox();
@@ -219,6 +220,17 @@ async function checkDesktop() {
   assert.equal(await page.getByRole("separator", { name: "Resize sidebar" }).getAttribute("aria-valuenow"), "300");
   assert.equal(await page.getByRole("separator", { name: "Resize context panel" }).getAttribute("aria-valuenow"), "310");
   assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+  // A novice creates a folder from the Files view: the folder exists with
+  // its first note, appears in the tree, and the note opens.
+  const files = page.getByRole("navigation", { name: "Files", exact: true });
+  await page.locator(".explorer-actions").getByRole("button", { name: "New folder", exact: true }).click();
+  const form = page.locator("form.explorer-new-folder");
+  await form.getByLabel("Folder name", { exact: true }).fill("Class 6.A");
+  await form.getByRole("button", { name: "Create folder" }).click();
+  await page.locator('.note-header[data-path="Class 6.A/New note.md"]').waitFor();
+  await files.getByRole("button", { name: "Class 6.A", exact: true }).waitFor();
+  assert.equal(await page.evaluate(async () =>
+    Array.from(new Uint8Array(await (await window.pkmSpike.store.read("Class 6.A/New note.md")).bytes)).length > 0), true);
   assert.deepEqual(errors, []);
   await page.close();
 }

@@ -27,6 +27,8 @@ import {
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel.tsx";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location.tsx";
 import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
+import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool.tsx";
+import { BackupGuidance } from "../../../packages/ui/src/backup-guidance.tsx";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
 import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
@@ -137,11 +139,14 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
   vault: BrowserVault | null; detail: string; host: NoteHost;
   directory: PickedDirectory | null; canWrite: boolean;
 }) {
+  const { open } = useSettings();
   return (
     <section className="vault-settings-view" aria-label="Vault">
       <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
       <p className="instruction">{detail}</p>
       <AtRestSection status={webAtRest()} vaultKey={vault?.id ?? directory?.id ?? "browser"} />
+      <TagRenameTool host={host} />
+      <BackupGuidance onOpenKit={() => open("sync")} />
       {directory && (
         <>
           <p className="instruction">{canWrite ? "Frostflake can edit files in this folder."

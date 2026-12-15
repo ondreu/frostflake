@@ -21,7 +21,7 @@ export function webAtRest(): AtRestStatus {
   return {
     state: "unknown",
     method: "web_browser_profile",
-    reason: t("atRest.webReason", "A browser cannot inspect the disk behind its profile. Anyone who can log in to this OS account can open the browser profile and its stored vault."),
+    reason: t("atRest.webReason", "This browser keeps your notes in its own private storage. If this device is lost, someone who can sign in here may open them; a browser cannot check the disk underneath. Keep the screen locked and save a recovery kit."),
   };
 }
 

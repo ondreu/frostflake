@@ -606,7 +606,7 @@ export function ServerAddDevice({ host, onAdded }: { host: SyncSetupHost; onAdde
         return (
           <>
             <p className="instruction">On the new device, choose Join a server vault and open this link, or type the server address.</p>
-            <code className="server-join-link">{status.join_url}</code>
+            <a className="server-join-link" href={status.join_url} rel="noreferrer">{status.join_url}</a>
             <div className="sync-setup-actions">
               <button type="button" className="secondary" onClick={copy}>Copy link</button>
             </div>
@@ -769,7 +769,8 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
         <p className="sync-setup-note" role="status">{labels.webNote}</p>
       )}
       <div className="sync-setup-actions">
-        <button type="button" className="secondary" onClick={() => setStep("server-create")}>Set up this server</button>
+        <button type="button" className="secondary" aria-label={t("sync.setupServer", "Set up this server")}
+          onClick={() => setStep("server-create")}>{t("sync.phoneSetup", "Set up sync for my phone")}</button>
         <button type="button" className="secondary" onClick={() => setStep("server-join")}>Join a server vault</button>
         <button type="button" className="secondary" onClick={() => setStep("restore")}>
           {t("sync.restore.heading", "Restore from recovery kit")}

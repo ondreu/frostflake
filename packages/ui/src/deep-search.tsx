@@ -69,6 +69,7 @@ export function DeepSearch({ host, open, initialQuery }: { host: NoteHost; open:
   return (
     <section className="deep-search" aria-label={title}>
       <h1>{title}</h1>
+      <p className="instruction">{t("search.deepPlain", "Search everywhere in your notes (deep search)." )}</p>
       <form onSubmit={submit}>
         <div className="deep-search-field">
           <input name="text" type="search" aria-label={t("search.notes", "Search notes")} defaultValue={initialQuery}
