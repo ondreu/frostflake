@@ -2599,3 +2599,6 @@ Run 49445139989: check, web, desktop, docker, windows, supply-chain all green. G
   assertion with no return value, a hidden phone-only tab selector and a
   journey HTTP server that kept Node alive past the end of the suite; each was
   fixed with a failing-first check and re-gated.
+
+## Combined gate c7 (`claude/gate-c7`, `6af05b88`, December 15, 2026)
+Run 49458193008: check, web, desktop, docker, windows, supply-chain all green. Contents: `iris/fix-editor-1214`, `iris/conflict-resolver`, `iris/draft-restart-flake`, `iris/twotabs-reload`. Draft-restart: `scripts/desktop_window.mjs` waits for the restored bytes (`scripts/draft_restart_wait.mjs`, unit-tested with an injected clock). Two tabs: the web drafts harness accepts `beforeunload`; `scripts/web_drafts_twotabs_loop.sh` 60/60.
