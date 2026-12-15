@@ -1,0 +1,42 @@
+-rwxr-xr-x. 2 ondreu ondreu 219640848 Dec 10 11:49 /work/target/debug/pkm-desktop
+=== status ===
+{"value":{"ready":true,"message":"No sessions"}}=== session ===
+=== driver log ===
+pkm-desktop: no embedding model, search uses BM25: model file is missing: /.cache/rust-pkm-models/Snowflake--snowflake-arctic-embed-xs/d8c86521100d3556476a063fc2342036d45c106f/onnx/model_quantized.onnx
+pkm-desktop: search ranking bm25-title-bm25-k1.2-b0.75-t1
+
+Fontconfig error: No writable cache directories
+	/usr/lib/fontconfig/cache
+	/.cache/fontconfig
+	/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/usr/lib/fontconfig/cache
+	/.cache/fontconfig
+	/.fontconfig
+
+thread 'main' (22) panicked at /cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tauri-2.13.0/src/app.rs:1534:11:
+Failed to setup app: Permission denied (os error 13)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+(process:18): dconf-CRITICAL **: 11:58:16.730: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.730: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.730: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.730: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.730: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.731: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.732: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.732: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.732: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+
+(process:18): dconf-CRITICAL **: 11:58:16.732: unable to create directory '/.cache/dconf': Permission denied.  dconf will not work properly.
+Error serving connection: hyper::Error(IncompleteMessage)
+exit=0

@@ -1,0 +1,1309 @@
+=== ui-tests commit=2e34dc2f768d3c25471ce3f6cb8d901942ee1886 ===
+✔ utf16At and byteAt map ASCII, Zoë, emoji, BOM and CRLF (1.441126ms)
+✔ utf16At and byteAt refuse offsets inside a pair, a sequence, a CRLF or past the end (0.833847ms)
+✔ utf16At and byteAt round-trip every valid offset of a mixed note (0.226568ms)
+✔ markKey sorts by type and writes links with their href (0.167901ms)
+✔ buildUnit maps a plain paragraph one character per byte (0.955023ms)
+✔ buildUnit records strong and em containers and the gaps around their delimiters (0.314221ms)
+✔ buildUnit maps an escaped character to its raw span with the backslash (0.144434ms)
+✔ buildUnit treats a CRLF soft break as one space covering both bytes (0.222308ms)
+✔ buildUnit skips the quote marker after a soft break, so typing lands after it (0.279579ms)
+✔ buildUnit maps a code span with its backticks as gaps and records a code container (0.296202ms)
+✔ buildUnit gives a link its href mark and a container over its text (0.149672ms)
+✔ buildUnit makes wikilinks and tags single read-only atoms (0.173628ms)
+✔ buildUnit turns a text node that cannot be aligned into one atom piece (0.133608ms)
+✔ fenceBody reads the info string and a closed body without the break before the closing fence (0.352145ms)
+✔ fenceBody without a closing line runs to the end of the content (0.100154ms)
+✔ fenceBody of an empty closed fence is empty (0.088699ms)
+✔ fenceBody without any line ending has an empty body (0.085278ms)
+✔ buildPlain maps CRLF to one newline and a surrogate pair to two units (0.197514ms)
+✔ insertByte: plain text after a bold run goes after its closing delimiters (0.126275ms)
+✔ insertByte at position 0 goes before a bold run, or inside it with the same key (0.104833ms)
+✔ insertByte at the edge of a container with another key goes past the closing delimiters (0.089188ms)
+✔ insertByte throws invalid_offset past the end of the map (0.133329ms)
+✔ deleteBytes removes the delimiters of a bold run whose text is all deleted (0.209597ms)
+✔ deleteBytes keeps the delimiters when only part of a bold run is deleted (0.133888ms)
+✔ deleteBytes does not extend across a boundary between two links with the same href (0.143945ms)
+✔ deleteBytes does not extend across a boundary between two adjacent strong nodes (0.799834ms)
+✔ deleteBytes of a soft-break space in a quote also removes the next line's marker (0.134656ms)
+✔ deleteBytes throws invalid_offset when a deletion splits a surrogate pair (0.142549ms)
+✔ changes reports insertions, deletions and replacements in order (0.567538ms)
+✔ changes keeps a surrogate pair whole inside one hunk (0.187736ms)
+✔ planUnit types at the end of a CRLF paragraph before its line break (0.425828ms)
+✔ planUnit replaces a word as one step over its bytes (0.175444ms)
+✔ planUnit deletes a whole wikilink when its atom is removed (0.178308ms)
+✔ planUnit refuses an inserted atom (0.143177ms)
+✔ planUnit merges two insertions at one byte into one step (0.176701ms)
+✔ rebaseMap after typing into a bold run equals the map of the new unit (0.508173ms)
+✔ rebaseMap writes a CRLF line break as two bytes (0.228245ms)
+✔ shiftMap moves every byte, including container bounds (0.196606ms)
+✔ continuation keeps indentation and bullets and advances numbers and tasks (0.214137ms)
+✔ enterStep splits a paragraph with a blank line at the right utf16 offset of a CRLF note with a BOM (0.178098ms)
+✔ enterStep on a checked list item continues it with an unchecked box (0.109652ms)
+✔ enterStep on a quote and on a heading (0.120199ms)
+✔ enterStep closes and reopens a strong mark around the break (0.291941ms)
+✔ enterStep closes and reopens an em mark around the break (0.139335ms)
+✔ enterStep closes and reopens a link around the break, keeping its href (0.15498ms)
+✔ enterStep closes and reopens a code span around the break (0.1906ms)
+✔ planUnit writes an unmarked break inside a bold run as one close/reopen patch (0.195907ms)
+✔ planUnit then rebaseMap put the caret after the reopened mark, so the next key lands in the split run (0.281464ms)
+✔ joinSteps joins a paragraph to the paragraph before it across a blank line (0.285864ms)
+✔ joinSteps turns a heading after a paragraph into one join and one prefix step (0.112306ms)
+✔ joinSteps joins a list item to the item before it (0.095405ms)
+✔ joinSteps after a table gives only the prefix step, or null without a prefix (0.100433ms)
+✔ joinNextSteps joins the next text unit into this one, and is null for a non-text next unit (0.247032ms)
+✔ appendEdit after the last paragraph of a CRLF note gives the closing text with LF (0.219095ms)
+✔ appendEdit after a middle paragraph keeps the blank line that follows it (0.151907ms)
+✔ appendEdit in an empty note is a patch at the start (0.138847ms)
+✔ appendEdit in a frontmatter-only CRLF note is a patch with CRLF line endings (0.130465ms)
+✔ cellStep writes into an empty cell after its one space (0.109234ms)
+✔ tableStep applies each operation to the whole table text (0.957259ms)
+✔ matchSavedPending prefers the text typed during a save, but keeps the part that was written (0.239559ms)
+✔ matchPending matches the raw markdown a new paragraph typed into (0.133329ms)
+✔ tableStep refuses to remove the only column (0.0887ms)
+✔ tableStep adds a row after a last line without a line ending, without adding one to the new row (0.159799ms)
+✔ every item belongs to a declared group and carries an icon and description (1.438263ms)
+✔ items are ordered by group, then by their place in the group (0.141221ms)
+✔ filtering is case-insensitive and keeps the menu order (0.285306ms)
+✔ filtering matches the label, the id and the keywords of an item (0.252829ms)
+✔ every item inserts exactly its Markdown, and code takes its language (0.229153ms)
+✔ languages are a common, filterable list with a stable order (0.154352ms)
+✔ slashQuery opens at the start or after whitespace, and follows the typed filter (0.287192ms)
+✔ moveIndex wraps and keeps the selection inside the list (0.112586ms)
+ℹ tests 71
+ℹ suites 0
+ℹ pass 71
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 192.582087
+EXIT ui-tests 0
+=== tsc-web commit=2e34dc2f768d3c25471ce3f6cb8d901942ee1886 ===
+src/server-worker.ts(10,8): error TS2307: Cannot find module './generated/pkm_sync_web.js' or its corresponding type declarations.
+src/setup-worker.ts(4,93): error TS2307: Cannot find module './generated/pkm_sync_web.js' or its corresponding type declarations.
+src/setup-worker.ts(35,3): error TS2322: Type 'Promise<unknown> | null' is not assignable to type 'Promise<unknown>'.
+  Type 'null' is not assignable to type 'Promise<unknown>'.
+src/sync.ts(6,91): error TS2307: Cannot find module './generated/pkm_sync_web.js' or its corresponding type declarations.
+src/sync.ts(263,16): error TS7006: Parameter 'path' implicitly has an 'any' type.
+src/sync.ts(268,13): error TS7006: Parameter 'path' implicitly has an 'any' type.
+src/sync.ts(268,19): error TS7006: Parameter 'bytes' implicitly has an 'any' type.
+src/sync.ts(268,26): error TS7006: Parameter 'expected' implicitly has an 'any' type.
+src/sync.ts(269,14): error TS7006: Parameter 'from' implicitly has an 'any' type.
+src/sync.ts(269,20): error TS7006: Parameter 'to' implicitly has an 'any' type.
+src/sync.ts(269,24): error TS7006: Parameter 'expected' implicitly has an 'any' type.
+src/sync.ts(270,14): error TS7006: Parameter 'path' implicitly has an 'any' type.
+src/sync.ts(270,20): error TS7006: Parameter 'expected' implicitly has an 'any' type.
+src/sync.ts(275,17): error TS7006: Parameter 'json' implicitly has an 'any' type.
+src/sync.ts(280,24): error TS7006: Parameter 'bytes' implicitly has an 'any' type.
+src/sync.ts(284,16): error TS7006: Parameter 'revision' implicitly has an 'any' type.
+src/sync.ts(284,26): error TS7006: Parameter 'bytes' implicitly has an 'any' type.
+src/sync.ts(285,16): error TS7006: Parameter 'revision' implicitly has an 'any' type.
+src/sync.ts(286,20): error TS7006: Parameter 'blob' implicitly has an 'any' type.
+src/sync.ts(286,26): error TS7006: Parameter 'bytes' implicitly has an 'any' type.
+src/sync.ts(287,24): error TS7006: Parameter 'blob' implicitly has an 'any' type.
+src/sync.ts(293,19): error TS7006: Parameter 'method' implicitly has an 'any' type.
+src/sync.ts(293,27): error TS7006: Parameter 'url' implicitly has an 'any' type.
+src/sync.ts(293,32): error TS7006: Parameter 'headers' implicitly has an 'any' type.
+src/sync.ts(293,41): error TS7006: Parameter 'body' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(2,47): error TS2307: Cannot find module '@tiptap/core' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(3,96): error TS2307: Cannot find module '@tiptap/react' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(4,50): error TS2307: Cannot find module '@tiptap/pm/state' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(5,29): error TS2307: Cannot find module '@tiptap/pm/transform' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(6,33): error TS2307: Cannot find module '@tiptap/pm/view' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(7,53): error TS2307: Cannot find module '@tiptap/pm/model' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(8,51): error TS2307: Cannot find module '@tiptap/pm/view' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(109,17): error TS7006: Parameter 'child' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(389,18): error TS7031: Binding element 'mark' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(424,23): error TS7006: Parameter 'view' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(424,29): error TS7006: Parameter 'event' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(431,20): error TS7031: Binding element 'transaction' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(460,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(462,19): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(462,25): error TS7031: Binding element 'getPos' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(476,19): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(486,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(499,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(500,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,27): error TS7006: Parameter '_view' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,34): error TS7006: Parameter 'from' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,40): error TS7006: Parameter 'to' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,44): error TS7006: Parameter 'text' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(542,27): error TS7006: Parameter 'tr' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(544,41): error TS7006: Parameter 'step' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(544,47): error TS7006: Parameter 'i' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(554,39): error TS7006: Parameter 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(677,36): error TS7006: Parameter 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(677,42): error TS7006: Parameter '_offset' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(677,51): error TS7006: Parameter 'index' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(731,21): error TS7006: Parameter 'node' implicitly has an 'any' type.
+EXIT tsc-web 2
+=== tsc-desktop commit=2e34dc2f768d3c25471ce3f6cb8d901942ee1886 ===
+../../packages/ui/src/rich-editor.tsx(2,47): error TS2307: Cannot find module '@tiptap/core' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(3,96): error TS2307: Cannot find module '@tiptap/react' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(4,50): error TS2307: Cannot find module '@tiptap/pm/state' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(5,29): error TS2307: Cannot find module '@tiptap/pm/transform' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(6,33): error TS2307: Cannot find module '@tiptap/pm/view' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(7,53): error TS2307: Cannot find module '@tiptap/pm/model' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(8,51): error TS2307: Cannot find module '@tiptap/pm/view' or its corresponding type declarations.
+../../packages/ui/src/rich-editor.tsx(109,17): error TS7006: Parameter 'child' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(389,18): error TS7031: Binding element 'mark' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(424,23): error TS7006: Parameter 'view' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(424,29): error TS7006: Parameter 'event' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(431,20): error TS7031: Binding element 'transaction' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(460,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(462,19): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(462,25): error TS7031: Binding element 'getPos' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(476,19): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(486,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(499,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(500,22): error TS7031: Binding element 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,27): error TS7006: Parameter '_view' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,34): error TS7006: Parameter 'from' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,40): error TS7006: Parameter 'to' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(535,44): error TS7006: Parameter 'text' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(542,27): error TS7006: Parameter 'tr' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(544,41): error TS7006: Parameter 'step' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(544,47): error TS7006: Parameter 'i' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(554,39): error TS7006: Parameter 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(677,36): error TS7006: Parameter 'node' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(677,42): error TS7006: Parameter '_offset' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(677,51): error TS7006: Parameter 'index' implicitly has an 'any' type.
+../../packages/ui/src/rich-editor.tsx(731,21): error TS7006: Parameter 'node' implicitly has an 'any' type.
+EXIT tsc-desktop 2
+=== check-sh commit=2e34dc2f768d3c25471ce3f6cb8d901942ee1886 ===
+
+== lock files
+
+== syntax fixture catalogs
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+
+== check-script asserts
+assert lint: no deepEqual on plain byte arrays
+android open intent fixture passed
+
+== format
+
+== clippy
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+    Checking cfg-if v1.0.5
+    Checking memchr v2.8.3
+   Compiling serde_core v1.0.229
+    Checking typenum v1.20.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling serde v1.0.229
+    Checking itoa v1.0.19
+   Compiling libm v0.2.16
+    Checking getrandom v0.2.17
+   Compiling version_check v0.9.5
+    Checking smallvec v1.16.6
+    Checking subtle v2.6.1
+   Compiling zmij v1.0.23
+    Checking foldhash v0.2.0
+   Compiling serde_json v1.0.154
+   Compiling generic-array v0.14.7
+    Checking rand_core v0.6.4
+    Checking crypto-common v0.1.7
+    Checking hashbrown v0.17.2
+    Checking cpufeatures v0.2.17
+    Checking rand_core v0.10.1
+    Checking once_cell v1.21.4
+    Checking tinyvec v1.13.3
+    Checking block-buffer v0.10.4
+    Checking dyn-clone v1.0.20
+    Checking digest v0.10.7
+    Checking rustc-hash v2.1.4
+   Compiling siphasher v1.0.4
+   Compiling phf_shared v0.14.0
+    Checking hashlink v0.12.2
+   Compiling fastrand v2.5.0
+    Checking bitflags v2.13.2
+   Compiling phf_generator v0.14.0
+    Checking unicode-normalization v0.1.26
+    Checking arraydeque v0.5.1
+   Compiling phf_codegen v0.14.0
+    Checking yaml-rust2 v0.13.2
+   Compiling zeroize_derive v1.5.0
+   Compiling entities v1.0.1
+   Compiling serde_derive v1.0.229
+   Compiling comrak v1.3.0 (/var/home/ondreu/frostflake-slash-menu/third_party/comrak)
+    Checking zeroize v1.9.2
+   Compiling fearless_simd_macros v0.1.0
+    Checking sha2 v0.10.9
+    Checking fearless_simd v1.3.0
+    Checking phf v0.14.0
+    Checking caseless v0.2.2
+   Compiling ref-cast v1.0.27
+    Checking typed-arena v2.0.2
+    Checking finl_unicode v1.5.1
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+    Checking unicode-properties v0.1.5
+    Checking pkm-formula v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-formula)
+    Checking similar v2.7.0
+   Compiling getrandom v0.4.3
+   Compiling rustix v1.1.6
+   Compiling schemars_derive v1.2.3
+    Checking linux-raw-sys v0.12.1
+    Checking inout v0.1.4
+   Compiling getrandom v0.3.4
+    Checking cipher v0.4.4
+    Checking universal-hash v0.5.1
+    Checking opaque-debug v0.3.1
+    Checking aead v0.5.2
+    Checking base64 v0.23.1
+    Checking poly1305 v0.8.0
+    Checking chacha20 v0.9.1
+    Checking schemars v1.2.3
+    Checking chacha20poly1305 v0.10.1
+    Checking ipnet v2.12.3
+    Checking pin-project-lite v0.2.19
+   Compiling find-msvc-tools v0.1.17
+   Compiling shlex v2.0.1
+    Checking bytes v1.12.2
+   Compiling jobserver v0.1.35
+    Checking tempfile v3.27.0
+    Checking log v0.4.35
+   Compiling semver v1.0.28
+   Compiling cc v1.13.0
+    Checking futures-core v0.3.34
+   Compiling rustc_version v0.4.1
+    Checking hybrid-array v0.4.15
+    Checking socket2 v0.6.5
+   Compiling autocfg v1.5.1
+    Checking memchr-n v0.1.10
+    Checking crypto-common v0.2.2
+    Checking pkm-template v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-template)
+   Compiling curve25519-dalek-derive v0.1.1
+    Checking slab v0.4.12
+    Checking futures-sink v0.3.34
+    Checking futures-io v0.3.34
+    Checking futures-channel v0.3.34
+   Compiling futures-macro v0.3.34
+    Checking futures-task v0.3.34
+   Compiling io-lifetimes v2.0.4
+   Compiling io-lifetimes v3.0.2
+    Checking block-buffer v0.12.1
+    Checking futures-util v0.3.34
+    Checking cpufeatures v0.3.1
+   Compiling io-extras v0.19.1
+   Compiling cap-primitives v4.0.3
+    Checking fs-set-times v0.20.4
+   Compiling curve25519-dalek v4.1.3
+    Checking rustix-linux-procfs v0.1.1
+    Checking ambient-authority v0.0.2
+    Checking maybe-owned v0.3.4
+   Compiling cap-std v4.0.3
+    Checking pkm-objects v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-objects)
+    Checking pkm-profile v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-profile)
+   Compiling num-traits v0.2.19
+    Checking uuid v1.29.3
+    Checking errno v0.3.15
+    Checking jiff-core v1.1.0
+   Compiling cap-fs-ext v4.0.3
+    Checking signal-hook-registry v1.4.9
+    Checking inout v0.2.6
+   Compiling tokio-macros v2.7.2
+    Checking hmac v0.12.1
+    Checking mio v1.2.5
+    Checking hkdf v0.12.4
+    Checking jiff v1.1.0
+    Checking pkm-syntax v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-syntax)
+    Checking tokio v1.54.1
+    Checking pkm-core v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-core)
+    Checking cap-tempfile v4.0.3
+    Checking spake2 v0.4.0
+    Checking cipher v0.5.2
+   Compiling pkg-config v0.3.34
+    Checking pkm-sync v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync)
+    Checking pkm-retrieval v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-retrieval)
+    Checking pkm-pairing v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-pairing)
+    Checking fnv v1.0.7
+    Checking pkm-daily v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-daily)
+    Checking chacha20 v0.10.2
+   Compiling cmake v0.1.58
+    Checking http v1.6.0
+    Checking pkm-vault-fs v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-vault-fs)
+    Checking rustls-pki-types v1.16.0
+   Compiling dunce v1.0.5
+   Compiling fs_extra v1.3.0
+   Compiling ring v0.17.14
+   Compiling aws-lc-sys v0.47.0
+    Checking tracing-core v0.1.36
+    Checking arrayvec v0.7.9
+   Compiling tracing-attributes v0.1.31
+   Compiling aws-lc-rs v1.19.0
+    Checking tracing v0.1.44
+    Checking tokio-util v0.7.20
+    Checking percent-encoding v2.3.2
+    Checking untrusted v0.9.0
+   Compiling httparse v1.10.1
+    Checking hex-conservative v0.2.3
+   Compiling rustls v0.23.48
+    Checking signature v2.2.0
+   Compiling rustversion v1.0.23
+    Checking ed25519 v2.2.3
+    Checking bitcoin_hashes v0.14.101
+    Checking http-body v1.1.0
+    Checking ed25519-dalek v2.2.0
+    Checking bip39 v2.2.2
+    Checking x25519-dalek v2.0.1
+    Checking equivalent v1.0.3
+   Compiling zerocopy v0.8.66
+    Checking tower-service v0.3.3
+    Checking indexmap v2.14.2
+    Checking pkm-mesh v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mesh)
+   Compiling zerocopy-derive v0.8.66
+    Checking atomic-waker v1.1.2
+    Checking form_urlencoded v1.2.3
+    Checking try-lock v0.2.5
+    Checking simd-adler32 v0.3.10
+    Checking want v0.3.2
+    Checking h2 v0.4.21
+    Checking http-body-util v0.1.5
+    Checking rand v0.10.4
+    Checking sync_wrapper v1.0.3
+    Checking httpdate v1.0.3
+    Checking tower-layer v0.3.3
+    Checking ryu v1.0.23
+    Checking cmov v0.5.4
+    Checking tower v0.5.3
+    Checking ctutils v0.4.9
+    Checking const-oid v0.10.3
+    Checking regex-syntax v0.8.12
+    Checking webpki-roots v1.0.12
+    Checking num-integer v0.1.47
+   Compiling synstructure v0.14.0
+    Checking hyper v1.13.0
+   Compiling thiserror v2.0.21
+    Checking digest v0.11.3
+   Compiling thiserror-impl v2.0.21
+    Checking hyper-util v0.1.21
+   Compiling cfg_aliases v0.2.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling displaydoc v0.2.7
+    Checking adler2 v2.0.1
+   Compiling crc32fast v1.5.6
+    Checking zerofrom v0.1.8
+   Compiling yoke-derive v0.8.4
+    Checking stable_deref_trait v1.2.1
+    Checking miniz_oxide v0.9.1
+   Compiling curve25519-dalek v5.1.0
+    Checking scopeguard v1.2.0
+    Checking bit-vec v0.10.2
+    Checking lazy_static v1.5.1
+    Checking flate2 v1.1.11
+    Checking bit-set v0.11.1
+    Checking yoke v0.8.4
+    Checking sha2 v0.11.3
+   Compiling zerovec-derive v0.11.7
+    Checking universal-hash v0.6.1
+    Checking futures-executor v0.3.34
+   Compiling time-core v0.1.9
+   Compiling num-conv v0.2.2
+   Compiling crossbeam-utils v0.8.23
+   Compiling time-macros v0.2.32
+    Checking zerovec v0.11.9
+    Checking cpubits v0.1.1
+    Checking powerfmt v0.2.1
+    Checking deranged v0.5.9
+    Checking minimal-lexical v0.2.1
+    Checking tinystr v0.8.5
+    Checking nom v7.1.3
+    Checking polyval v0.7.3
+    Checking aead v0.6.1
+    Checking litemap v0.8.3
+   Compiling vcpkg v0.2.15
+    Checking time v0.3.55
+    Checking writeable v0.6.4
+    Checking utf_types v1.0.0
+    Checking mime v0.3.18
+    Checking utf8_iter v1.1.0
+    Checking axum-core v0.5.6
+    Checking icu_locale_core v2.4.0
+   Compiling libsqlite3-sys v0.40.0
+    Checking ghash v0.6.0
+    Checking potential_utf v0.1.6
+    Checking aes v0.9.4
+    Checking poly1305 v0.9.1
+    Checking zerotrie v0.2.5
+    Checking serde_urlencoded v0.7.1
+    Checking ureq-proto v0.7.2
+    Checking ctr v0.10.1
+   Compiling snow v0.10.3
+    Checking serde_path_to_error v0.1.20
+    Checking utf8-zero v0.8.1
+   Compiling icu_normalizer_data v2.4.0
+    Checking matchit v0.8.4
+   Compiling icu_properties_data v2.4.0
+    Checking aes-gcm v0.11.1
+    Checking axum v0.8.9
+    Checking icu_provider v2.4.0
+    Checking chacha20poly1305 v0.11.0
+    Checking icu_collections v2.4.0
+    Checking blake2 v0.11.0
+    Checking aho-corasick v1.1.5
+   Compiling unicode-segmentation v1.13.3
+   Compiling convert_case v0.10.0
+    Checking regex-automata v0.4.19
+    Checking num-bigint v0.4.8
+    Checking fallible-iterator v0.3.0
+    Checking fallible-streaming-iterator v0.1.9
+   Compiling anyhow v1.0.105
+    Checking either v1.19.0
+   Compiling unicode-xid v0.2.6
+   Compiling derive_more-impl v2.1.1
+    Checking icu_normalizer v2.4.0
+    Checking icu_properties v2.4.0
+    Checking yasna v0.6.0
+    Checking half v2.7.1
+    Checking pem v4.0.0
+    Checking rusqlite v0.43.0
+    Checking rcgen v0.14.11
+    Checking derive_more v2.1.1
+    Checking idna_adapter v1.2.2
+    Checking pkm-mesh-native v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mesh-native)
+   Compiling matrixmultiply v0.3.11
+   Compiling ident_case v1.0.1
+    Checking openssl-probe v0.2.2
+   Compiling strsim v0.11.1
+    Checking rustls-native-certs v0.8.5
+    Checking idna v1.1.0
+    Checking pkm-sync-server v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-server)
+    Checking num-complex v0.4.6
+   Compiling same-file v1.0.6
+    Checking base64ct v1.8.3
+   Compiling pastey v0.2.3
+    Checking rawpointer v0.2.1
+    Checking pem-rfc7468 v1.0.0
+   Compiling walkdir v2.5.1
+   Compiling minijinja v3.1.0
+    Checking url v2.5.9
+    Checking lock_api v0.5.0
+   Compiling n0-future v0.3.2
+   Compiling pin-project-internal v1.2.0
+   Compiling spez v0.1.2
+   Compiling n0-error-macros v1.0.3
+    Checking hashbrown v0.16.1
+    Checking parking_lot_core v0.10.0
+    Checking nom v8.0.0
+    Checking parking v2.2.1
+    Checking cordyceps v0.3.5
+   Compiling heck v0.5.0
+   Compiling typeid v1.0.3
+    Checking spin v0.10.1
+    Checking diatomic-waker v0.2.3
+    Checking fixedbitset v0.5.9
+    Checking futures-buffered v0.2.14
+    Checking futures-lite v2.7.0
+    Checking parking_lot v0.13.0
+    Checking nom-language v0.1.0
+    Checking string-interner v0.20.0
+    Checking n0-error v1.0.3
+    Checking pin-project v1.2.0
+    Checking der v0.8.3
+    Checking ndarray v0.17.2
+   Compiling tract-linalg v0.23.11
+    Checking itertools v0.15.0
+   Compiling synstructure v0.13.2
+    Checking wait-timeout v0.2.1
+    Checking strength_reduce v0.2.4
+   Compiling erased-serde v0.4.11
+   Compiling crossbeam-epoch v0.9.21
+    Checking inventory v0.3.25
+    Checking dyn-hash v1.0.0
+    Checking downcast-rs v2.0.2
+    Checking quick-error v1.2.3
+    Checking maplit v1.0.2
+    Checking rusty-fork v0.3.1
+    Checking tract-data v0.23.11
+    Checking transpose v0.2.3
+   Compiling asn1-rs-derive v0.6.0
+    Checking spki v0.8.1
+    Checking tower-http v0.6.11
+    Checking rusticata-macros v4.1.0
+    Checking primal-check v0.3.4
+    Checking pkm-sync-keys v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-keys)
+    Checking rapidhash v4.5.1
+    Checking pkm-sync-setup v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-setup)
+   Compiling asn1-rs-impl v0.2.0
+   Compiling derive-new v0.7.0
+    Checking rand_xorshift v0.5.0
+    Checking unarray v0.1.4
+    Checking core_detect v1.0.0
+   Compiling filetime v0.2.30
+   Compiling winnow v1.0.5
+    Checking base16ct v1.0.0
+    Checking rustls-webpki v0.103.17
+   Compiling crossbeam-deque v0.8.8
+    Checking data-encoding v2.11.1
+    Checking byteorder v1.5.1
+   Compiling toml_parser v1.1.7+spec-1.1.0
+    Checking serdect v0.4.3
+    Checking proptest v1.12.0
+    Checking asn1-rs v0.7.2
+    Checking metrics v0.24.6
+    Checking rustfft v6.4.1
+    Checking pkcs8 v0.11.0
+   Compiling noq-udp v1.6.0
+    Checking tokio-stream v0.1.19
+    Checking polyval v0.6.2
+   Compiling async-trait v0.1.92
+    Checking tokio-rustls v0.26.6
+    Checking ureq v3.6.0
+    Checking rustls-platform-verifier v0.7.1
+    Checking hyper-rustls v0.27.10
+    Checking reqwest v0.13.5
+    Checking signature v3.0.0
+    Checking anymap3 v1.1.0
+    Checking utf8parse v0.2.2
+   Compiling rayon-core v1.13.0
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling oid-registry v0.8.1
+   Compiling portable-atomic v1.15.0
+   Compiling darling_core v0.20.11
+   Compiling toml_edit v0.25.21+spec-1.1.0
+   Compiling data-encoding-macro-internal v0.1.19
+    Checking anstyle-parse v1.0.1
+    Checking ed25519 v3.0.0
+    Checking ghash v0.5.1
+    Checking tract-core v0.23.11
+    Checking arc-swap v1.9.5
+   Compiling constant_time_eq v0.6.2
+    Checking webpki-root-certs v1.0.12
+    Checking xattr v1.7.0
+    Checking aes v0.8.4
+    Checking ctr v0.9.2
+   Compiling slotmap v1.1.1
+    Checking anstyle v1.0.15
+    Checking anstyle-query v1.1.6
+    Checking colorchoice v1.0.6
+    Checking netlink-packet-core v0.9.0
+   Compiling parking_lot_core v0.9.12
+   Compiling n0-dns-resolver v0.1.2
+    Checking is_terminal_polyfill v1.70.2
+    Checking anstream v1.0.1
+   Compiling darling_macro v0.20.11
+    Checking aes-gcm v0.10.3
+    Checking tar v0.4.46
+    Checking ed25519-dalek v3.0.0
+   Compiling proc-macro-crate v3.5.0
+    Checking data-encoding-macro v0.1.21
+    Checking der-parser v10.0.0
+   Compiling strum_macros v0.28.0
+   Compiling noq v1.6.0
+   Compiling iroh-dns v1.6.0
+    Checking rustls-cert-read v0.3.0
+    Checking netlink-sys v0.9.0
+   Compiling blake3 v1.8.9
+   Compiling enum-assoc v1.4.2
+    Checking simple-dns v0.13.1
+    Checking rand_pcg v0.10.3
+    Checking lru v0.18.5
+    Checking clap_lex v1.1.2
+   Compiling wasm-bindgen-shared v0.2.130
+   Compiling netdev v0.48.1
+    Checking reloadable-core v0.1.0
+    Checking identity-hash v0.1.0
+    Checking lru-slab v0.1.3
+    Checking noq-proto v1.6.0
+    Checking strum v0.28.0
+    Checking reloadable-state v0.1.0
+    Checking clap_builder v4.6.10
+    Checking x509-parser v0.18.1
+   Compiling num_enum_derive v0.7.6
+    Checking iroh-base v1.6.0
+    Checking rayon v1.12.0
+   Compiling darling v0.20.11
+    Checking netlink-packet-route v0.33.0
+    Checking pkm-sync-native v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-native)
+   Compiling iroh-metrics-derive v1.0.1
+   Compiling clap_derive v4.6.9
+    Checking matchers v0.2.0
+    Checking sharded-slab v0.1.7
+    Checking lock_api v0.4.14
+    Checking cobs v0.3.0
+   Compiling iroh-relay v1.6.0
+   Compiling netwatch v0.20.3
+    Checking tracing-log v0.2.0
+   Compiling postcard-derive v0.2.3
+    Checking serde_spanned v1.1.3
+    Checking thread_local v1.1.10
+    Checking simdutf8 v0.1.5
+    Checking hashbrown v0.14.5
+    Checking mac-addr v0.3.0
+    Checking base64 v0.22.1
+    Checking nu-ansi-term v0.50.3
+    Checking sha1_smol v1.0.1
+    Checking toml_writer v1.2.0+spec-1.1.0
+    Checking tokio-websockets v0.13.3
+    Checking toml v1.2.3+spec-1.1.0
+    Checking dashmap v6.2.1
+    Checking tracing-subscriber v0.3.23
+    Checking clap v4.6.10
+    Checking postcard v1.2.0
+    Checking iroh-metrics v1.0.3
+    Checking n0-watcher v1.0.1
+   Compiling derive_builder_core v0.20.2
+    Checking tokio-rustls-acme v0.11.0
+    Checking num_enum v0.7.6
+    Checking rustls-cert-reloadable-resolver v0.7.1
+    Checking netlink-proto v0.13.0
+    Checking rustls-cert-file-reader v0.4.2
+   Compiling iroh v1.6.0
+    Checking ppv-lite86 v0.2.21
+    Checking sha1 v0.11.0
+    Checking pkm-web v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-web)
+    Checking rand_core v0.9.5
+    Checking lru v0.19.2
+    Checking serde_bytes v0.11.19
+   Compiling ahash v0.8.16
+    Checking seize v0.5.1
+    Checking tract-nnef v0.23.11
+   Compiling esaxx-rs v0.1.10
+   Compiling paste v1.0.15
+    Checking bit-vec v0.8.0
+    Checking papaya v0.2.5
+    Checking bit-set v0.8.0
+    Checking rand_chacha v0.9.0
+   Compiling prost-derive v0.14.6
+   Compiling derive_builder_macro v0.20.2
+    Checking itertools v0.14.0
+    Checking rand_distr v0.6.0
+    Checking tract-extra v0.23.11
+    Checking castaway v0.2.4
+    Checking backon v1.7.0
+   Compiling monostate-impl v0.1.18
+    Checking float-ord v0.3.2
+    Checking static_assertions v1.1.0
+    Checking base64 v0.13.1
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+    Checking rayon-cond v0.4.0
+    Checking spm_precompiled v0.1.4
+    Checking compact_str v0.9.1
+    Checking monostate v0.1.18
+    Checking macro_rules_attribute v0.2.3
+    Checking tract-transformers v0.23.11
+    Checking tract-onnx-opl v0.23.11
+    Checking prost v0.14.6
+    Checking derive_builder v0.20.2
+    Checking rand v0.9.5
+    Checking fancy-regex v0.14.0
+    Checking tract-hir v0.23.11
+    Checking regex v1.13.2
+    Checking num-rational v0.4.2
+    Checking dary_heap v0.3.9
+    Checking unicode-normalization-alignments v0.1.12
+    Checking memmap2 v0.9.12
+   Compiling bumpalo v3.20.4
+    Checking unicode_categories v0.1.1
+   Compiling wasm-bindgen-macro-support v0.2.130
+    Checking tokenizers v0.22.2
+    Checking tract-onnx v0.23.11
+   Compiling darling_core v0.24.1
+   Compiling wasm-bindgen v0.2.130
+    Checking pkm-mesh-iroh v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mesh-iroh)
+    Checking quick-error v2.0.1
+   Compiling unicode-general-category v1.1.0
+    Checking weezl v0.1.12
+    Checking zune-core v0.5.4
+   Compiling wasm-bindgen-macro v0.2.130
+    Checking zune-jpeg v0.5.15
+   Compiling darling_macro v0.24.1
+    Checking pkm-embed v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-embed)
+   Compiling darling v0.24.1
+    Checking miniz_oxide v0.8.9
+    Checking fdeflate v0.3.7
+    Checking fax v0.2.7
+    Checking byteorder-lite v0.1.0
+    Checking color_quant v1.1.0
+   Compiling rmcp v3.12.1
+    Checking pxfm v0.1.30
+    Checking gif v0.14.2
+    Checking image-webp v0.2.5
+    Checking tiff v0.11.3
+    Checking png v0.18.1
+    Checking js-sys v0.3.107
+   Compiling rmcp-macros v3.12.1
+    Checking futures v0.3.34
+    Checking sse-stream v0.2.6
+    Checking bytemuck v1.25.2
+    Checking moxcms v0.8.1
+    Checking image v0.25.10
+    Checking pkm-image v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-image)
+    Checking wasm-bindgen-futures v0.4.80
+    Checking pkm-sync-web v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-web)
+    Checking pkm-mcp v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mcp)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 36s
+
+== tests
+   Compiling unicode-ident v1.0.27
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling memchr v2.8.3
+   Compiling serde_core v1.0.229
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling typenum v1.20.1
+   Compiling itoa v1.0.19
+   Compiling libm v0.2.16
+   Compiling getrandom v0.2.17
+   Compiling zmij v1.0.23
+   Compiling smallvec v1.16.6
+   Compiling foldhash v0.2.0
+   Compiling subtle v2.6.1
+   Compiling serde_json v1.0.154
+   Compiling generic-array v0.14.7
+   Compiling rand_core v0.6.4
+   Compiling crypto-common v0.1.7
+   Compiling hashbrown v0.17.2
+   Compiling cpufeatures v0.2.17
+   Compiling tinyvec v1.13.3
+   Compiling block-buffer v0.10.4
+   Compiling rand_core v0.10.1
+   Compiling siphasher v1.0.4
+   Compiling digest v0.10.7
+   Compiling rustc-hash v2.1.4
+   Compiling dyn-clone v1.0.20
+   Compiling hashlink v0.12.2
+   Compiling phf_shared v0.14.0
+   Compiling arraydeque v0.5.1
+   Compiling phf_generator v0.14.0
+   Compiling yaml-rust2 v0.13.2
+   Compiling unicode-normalization v0.1.26
+   Compiling once_cell v1.21.4
+   Compiling zeroize_derive v1.5.0
+   Compiling phf_codegen v0.14.0
+   Compiling serde_derive v1.0.229
+   Compiling comrak v1.3.0 (/var/home/ondreu/frostflake-slash-menu/third_party/comrak)
+   Compiling zeroize v1.9.2
+   Compiling fearless_simd_macros v0.1.0
+   Compiling sha2 v0.10.9
+   Compiling fearless_simd v1.3.0
+   Compiling phf v0.14.0
+   Compiling caseless v0.2.2
+   Compiling finl_unicode v1.5.1
+   Compiling typed-arena v2.0.2
+   Compiling unicode-properties v0.1.5
+   Compiling bitflags v2.13.2
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling ref-cast v1.0.27
+   Compiling pkm-formula v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-formula)
+   Compiling serde v1.0.229
+   Compiling schemars_derive v1.2.3
+   Compiling similar v2.7.0
+   Compiling getrandom v0.4.3
+   Compiling linux-raw-sys v0.12.1
+   Compiling inout v0.1.4
+   Compiling rustix v1.1.6
+   Compiling cipher v0.4.4
+   Compiling getrandom v0.3.4
+   Compiling universal-hash v0.5.1
+   Compiling opaque-debug v0.3.1
+   Compiling aead v0.5.2
+   Compiling schemars v1.2.3
+   Compiling poly1305 v0.8.0
+   Compiling chacha20 v0.9.1
+   Compiling base64 v0.23.1
+   Compiling chacha20poly1305 v0.10.1
+   Compiling fastrand v2.5.0
+   Compiling ipnet v2.12.3
+   Compiling tempfile v3.27.0
+   Compiling pin-project-lite v0.2.19
+   Compiling jobserver v0.1.35
+   Compiling cc v1.13.0
+   Compiling futures-core v0.3.34
+   Compiling log v0.4.35
+   Compiling bytes v1.12.2
+   Compiling hybrid-array v0.4.15
+   Compiling pkm-template v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-template)
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling memchr-n v0.1.10
+   Compiling crypto-common v0.2.2
+   Compiling socket2 v0.6.5
+   Compiling futures-io v0.3.34
+   Compiling slab v0.4.12
+   Compiling futures-sink v0.3.34
+   Compiling futures-channel v0.3.34
+   Compiling futures-macro v0.3.34
+   Compiling fnv v1.0.7
+   Compiling futures-task v0.3.34
+   Compiling block-buffer v0.12.1
+   Compiling cpufeatures v0.3.1
+   Compiling curve25519-dalek v4.1.3
+   Compiling futures-util v0.3.34
+   Compiling pkm-syntax v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-syntax)
+   Compiling pkm-core v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-core)
+   Compiling io-lifetimes v3.0.2
+   Compiling io-lifetimes v2.0.4
+   Compiling hmac v0.12.1
+   Compiling hkdf v0.12.4
+   Compiling fs-set-times v0.20.4
+   Compiling io-extras v0.19.1
+   Compiling rustix-linux-procfs v0.1.1
+   Compiling ambient-authority v0.0.2
+   Compiling maybe-owned v0.3.4
+   Compiling spake2 v0.4.0
+   Compiling cap-primitives v4.0.3
+   Compiling pkm-objects v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-objects)
+   Compiling pkm-profile v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-profile)
+   Compiling pkm-sync v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync)
+   Compiling pkm-retrieval v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-retrieval)
+   Compiling cap-std v4.0.3
+   Compiling inout v0.2.6
+   Compiling uuid v1.29.3
+   Compiling pkm-daily v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-daily)
+   Compiling jiff-core v1.1.0
+   Compiling jiff v1.1.0
+   Compiling num-traits v0.2.19
+   Compiling pkm-pairing v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-pairing)
+   Compiling cap-fs-ext v4.0.3
+   Compiling cap-tempfile v4.0.3
+   Compiling cipher v0.5.2
+   Compiling errno v0.3.15
+   Compiling signal-hook-registry v1.4.9
+   Compiling tokio-macros v2.7.2
+   Compiling mio v1.2.5
+   Compiling pkm-vault-fs v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-vault-fs)
+   Compiling chacha20 v0.10.2
+   Compiling tokio v1.54.1
+   Compiling arrayvec v0.7.9
+   Compiling cmake v0.1.58
+   Compiling http v1.6.0
+   Compiling rustls-pki-types v1.16.0
+   Compiling aws-lc-sys v0.47.0
+   Compiling ring v0.17.14
+   Compiling tracing-core v0.1.36
+   Compiling hex-conservative v0.2.3
+   Compiling tracing-attributes v0.1.31
+   Compiling signature v2.2.0
+   Compiling equivalent v1.0.3
+   Compiling ed25519 v2.2.3
+   Compiling bitcoin_hashes v0.14.101
+   Compiling tracing v0.1.44
+   Compiling tokio-util v0.7.20
+   Compiling percent-encoding v2.3.2
+   Compiling untrusted v0.9.0
+   Compiling bip39 v2.2.2
+   Compiling ed25519-dalek v2.2.0
+   Compiling x25519-dalek v2.0.1
+   Compiling httparse v1.10.1
+   Compiling pkm-mesh v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mesh)
+   Compiling http-body v1.1.0
+   Compiling tower-service v0.3.3
+   Compiling indexmap v2.14.2
+   Compiling rand v0.10.4
+   Compiling atomic-waker v1.1.2
+   Compiling simd-adler32 v0.3.10
+   Compiling form_urlencoded v1.2.3
+   Compiling zerocopy-derive v0.8.66
+   Compiling ryu v1.0.23
+   Compiling try-lock v0.2.5
+   Compiling want v0.3.2
+   Compiling h2 v0.4.21
+   Compiling http-body-util v0.1.5
+   Compiling zerocopy v0.8.66
+   Compiling sync_wrapper v1.0.3
+   Compiling httpdate v1.0.3
+   Compiling tower-layer v0.3.3
+   Compiling cmov v0.5.4
+   Compiling ctutils v0.4.9
+   Compiling tower v0.5.3
+   Compiling regex-syntax v0.8.12
+   Compiling hyper v1.13.0
+   Compiling const-oid v0.10.3
+   Compiling webpki-roots v1.0.12
+   Compiling num-integer v0.1.47
+   Compiling synstructure v0.14.0
+   Compiling digest v0.11.3
+   Compiling thiserror-impl v2.0.21
+   Compiling adler2 v2.0.1
+   Compiling zerofrom-derive v0.1.8
+   Compiling hyper-util v0.1.21
+   Compiling thiserror v2.0.21
+   Compiling displaydoc v0.2.7
+   Compiling bit-vec v0.10.2
+   Compiling bit-set v0.11.1
+   Compiling zerofrom v0.1.8
+   Compiling crc32fast v1.5.6
+   Compiling miniz_oxide v0.9.1
+   Compiling yoke-derive v0.8.4
+   Compiling unicode-segmentation v1.13.3
+   Compiling strsim v0.11.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling yoke v0.8.4
+   Compiling flate2 v1.1.11
+   Compiling futures-executor v0.3.34
+   Compiling scopeguard v1.2.0
+   Compiling lazy_static v1.5.1
+   Compiling sha2 v0.11.3
+   Compiling zerovec-derive v0.11.7
+   Compiling num-conv v0.2.2
+   Compiling time-core v0.1.9
+   Compiling time-macros v0.2.32
+   Compiling zerovec v0.11.9
+   Compiling curve25519-dalek v5.1.0
+   Compiling universal-hash v0.6.1
+   Compiling deranged v0.5.9
+   Compiling powerfmt v0.2.1
+   Compiling cpubits v0.1.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling time v0.3.55
+   Compiling minimal-lexical v0.2.1
+   Compiling nom v7.1.3
+   Compiling libsqlite3-sys v0.40.0
+   Compiling polyval v0.7.3
+   Compiling tinystr v0.8.5
+   Compiling aead v0.6.1
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling mime v0.3.18
+   Compiling litemap v0.8.3
+   Compiling icu_locale_core v2.4.0
+   Compiling axum-core v0.5.6
+   Compiling utf8_iter v1.1.0
+   Compiling ghash v0.6.0
+   Compiling aes v0.9.4
+   Compiling potential_utf v0.1.6
+   Compiling poly1305 v0.9.1
+   Compiling zerotrie v0.2.5
+   Compiling serde_urlencoded v0.7.1
+   Compiling ureq-proto v0.7.2
+   Compiling ctr v0.10.1
+   Compiling serde_path_to_error v0.1.20
+   Compiling matchit v0.8.4
+   Compiling utf8-zero v0.8.1
+   Compiling axum v0.8.9
+   Compiling aes-gcm v0.11.1
+   Compiling icu_provider v2.4.0
+   Compiling chacha20poly1305 v0.11.0
+   Compiling icu_collections v2.4.0
+   Compiling blake2 v0.11.0
+   Compiling aho-corasick v1.1.5
+   Compiling fallible-iterator v0.3.0
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling rusqlite v0.43.0
+   Compiling regex-automata v0.4.19
+   Compiling snow v0.10.3
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_properties_data v2.4.0
+   Compiling yasna v0.6.0
+   Compiling convert_case v0.10.0
+   Compiling num-bigint v0.4.8
+   Compiling pem v4.0.0
+   Compiling derive_more-impl v2.1.1
+   Compiling rcgen v0.14.11
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling half v2.7.1
+   Compiling either v1.19.0
+   Compiling idna_adapter v1.2.2
+   Compiling derive_more v2.1.1
+   Compiling pkm-mesh-native v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mesh-native)
+   Compiling pkm-sync-server v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-server)
+   Compiling openssl-probe v0.2.2
+   Compiling rustls-native-certs v0.8.5
+   Compiling idna v1.1.0
+   Compiling wait-timeout v0.2.1
+   Compiling quick-error v1.2.3
+   Compiling base64ct v1.8.3
+   Compiling aws-lc-rs v1.19.0
+   Compiling rustls v0.23.48
+   Compiling pem-rfc7468 v1.0.0
+   Compiling rusty-fork v0.3.1
+   Compiling url v2.5.9
+   Compiling anyhow v1.0.105
+   Compiling num-complex v0.4.6
+   Compiling rustls-webpki v0.103.17
+   Compiling pin-project-internal v1.2.0
+   Compiling spez v0.1.2
+   Compiling n0-error-macros v1.0.3
+   Compiling rand_xorshift v0.5.0
+   Compiling rawpointer v0.2.1
+   Compiling spin v0.10.1
+   Compiling diatomic-waker v0.2.3
+   Compiling fixedbitset v0.5.9
+   Compiling parking v2.2.1
+   Compiling cordyceps v0.3.5
+   Compiling same-file v1.0.6
+   Compiling unarray v0.1.4
+   Compiling core_detect v1.0.0
+   Compiling futures-buffered v0.2.14
+   Compiling proptest v1.12.0
+   Compiling walkdir v2.5.1
+   Compiling futures-lite v2.7.0
+   Compiling n0-error v1.0.3
+   Compiling matrixmultiply v0.3.11
+   Compiling pin-project v1.2.0
+   Compiling der v0.8.3
+   Compiling lock_api v0.5.0
+   Compiling pkm-sync-keys v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-keys)
+   Compiling tokio-rustls v0.26.6
+   Compiling ureq v3.6.0
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling pkm-sync-setup v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-setup)
+   Compiling synstructure v0.13.2
+   Compiling hashbrown v0.16.1
+   Compiling parking_lot_core v0.10.0
+   Compiling nom v8.0.0
+   Compiling asn1-rs-derive v0.6.0
+   Compiling parking_lot v0.13.0
+   Compiling string-interner v0.20.0
+   Compiling hyper-rustls v0.27.10
+   Compiling nom-language v0.1.0
+   Compiling spki v0.8.1
+   Compiling tract-linalg v0.23.11
+   Compiling ndarray v0.17.2
+   Compiling n0-future v0.3.2
+   Compiling tower-http v0.6.11
+   Compiling itertools v0.15.0
+   Compiling rusticata-macros v4.1.0
+   Compiling asn1-rs-impl v0.2.0
+   Compiling base16ct v1.0.0
+   Compiling dyn-hash v1.0.0
+   Compiling inventory v0.3.25
+   Compiling downcast-rs v2.0.2
+   Compiling strength_reduce v0.2.4
+   Compiling data-encoding v2.11.1
+   Compiling maplit v1.0.2
+   Compiling tract-data v0.23.11
+   Compiling asn1-rs v0.7.2
+   Compiling transpose v0.2.3
+   Compiling serdect v0.4.3
+   Compiling reqwest v0.13.5
+   Compiling pkcs8 v0.11.0
+   Compiling typeid v1.0.3
+   Compiling primal-check v0.3.4
+   Compiling rapidhash v4.5.1
+   Compiling polyval v0.6.2
+   Compiling derive-new v0.7.0
+   Compiling signature v3.0.0
+   Compiling byteorder v1.5.1
+   Compiling utf8parse v0.2.2
+   Compiling toml_edit v0.25.21+spec-1.1.0
+   Compiling anstyle-parse v1.0.1
+   Compiling data-encoding-macro-internal v0.1.19
+   Compiling ed25519 v3.0.0
+   Compiling ghash v0.5.1
+   Compiling metrics v0.24.6
+   Compiling rustfft v6.4.1
+   Compiling erased-serde v0.4.11
+   Compiling crossbeam-epoch v0.9.21
+   Compiling arc-swap v1.9.5
+   Compiling tokio-stream v0.1.19
+   Compiling aes v0.8.4
+   Compiling ctr v0.9.2
+   Compiling async-trait v0.1.92
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.15
+   Compiling anstyle-query v1.1.6
+   Compiling anymap3 v1.1.0
+   Compiling colorchoice v1.0.6
+   Compiling netlink-packet-core v0.9.0
+   Compiling anstream v1.0.1
+   Compiling aes-gcm v0.10.3
+   Compiling crossbeam-deque v0.8.8
+   Compiling noq-udp v1.6.0
+   Compiling data-encoding-macro v0.1.21
+   Compiling ed25519-dalek v3.0.0
+   Compiling filetime v0.2.30
+   Compiling portable-atomic v1.15.0
+   Compiling oid-registry v0.8.1
+   Compiling proc-macro-crate v3.5.0
+   Compiling der-parser v10.0.0
+   Compiling tract-core v0.23.11
+   Compiling strum_macros v0.28.0
+   Compiling darling_core v0.20.11
+   Compiling netlink-sys v0.9.0
+   Compiling rustls-cert-read v0.3.0
+   Compiling webpki-root-certs v1.0.12
+   Compiling blake3 v1.8.9
+   Compiling xattr v1.7.0
+   Compiling simple-dns v0.13.1
+   Compiling enum-assoc v1.4.2
+   Compiling rand_pcg v0.10.3
+   Compiling lru v0.18.5
+   Compiling reloadable-core v0.1.0
+   Compiling winnow v1.0.5
+   Compiling identity-hash v0.1.0
+   Compiling lru-slab v0.1.3
+   Compiling clap_lex v1.1.2
+   Compiling noq-proto v1.6.0
+   Compiling clap_builder v4.6.10
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling reloadable-state v0.1.0
+   Compiling n0-dns-resolver v0.1.2
+   Compiling tar v0.4.46
+   Compiling darling_macro v0.20.11
+   Compiling strum v0.28.0
+   Compiling num_enum_derive v0.7.6
+   Compiling x509-parser v0.18.1
+   Compiling iroh-base v1.6.0
+   Compiling rayon-core v1.13.0
+   Compiling constant_time_eq v0.6.2
+   Compiling slotmap v1.1.1
+   Compiling parking_lot_core v0.9.12
+   Compiling netlink-packet-route v0.33.0
+   Compiling clap_derive v4.6.9
+   Compiling iroh-metrics-derive v1.0.1
+   Compiling matchers v0.2.0
+   Compiling sharded-slab v0.1.7
+   Compiling lock_api v0.4.14
+   Compiling cobs v0.3.0
+   Compiling tracing-log v0.2.0
+   Compiling postcard-derive v0.2.3
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling thread_local v1.1.10
+   Compiling mac-addr v0.3.0
+   Compiling hashbrown v0.14.5
+   Compiling base64 v0.22.1
+   Compiling nu-ansi-term v0.50.3
+   Compiling sha1_smol v1.0.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling simdutf8 v0.1.5
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling tokio-websockets v0.13.3
+   Compiling tracing-subscriber v0.3.23
+   Compiling dashmap v6.2.1
+   Compiling postcard v1.2.0
+   Compiling netdev v0.48.1
+   Compiling clap v4.6.10
+   Compiling iroh-metrics v1.0.3
+   Compiling n0-watcher v1.0.1
+   Compiling rayon v1.12.0
+   Compiling num_enum v0.7.6
+   Compiling iroh-dns v1.6.0
+   Compiling darling v0.20.11
+   Compiling tokio-rustls-acme v0.11.0
+   Compiling tract-nnef v0.23.11
+   Compiling noq v1.6.0
+   Compiling rustls-cert-reloadable-resolver v0.7.1
+   Compiling pkm-sync-native v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-native)
+   Compiling netlink-proto v0.13.0
+   Compiling rustls-cert-file-reader v0.4.2
+   Compiling sha1 v0.11.0
+   Compiling pkm-web v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-web)
+   Compiling lru v0.19.2
+   Compiling serde_bytes v0.11.19
+   Compiling seize v0.5.1
+   Compiling papaya v0.2.5
+   Compiling iroh-relay v1.6.0
+   Compiling netwatch v0.20.3
+   Compiling derive_builder_core v0.20.2
+   Compiling ppv-lite86 v0.2.21
+   Compiling backon v1.7.0
+   Compiling rand_core v0.9.5
+   Compiling bit-vec v0.8.0
+   Compiling derive_builder_macro v0.20.2
+   Compiling rand_chacha v0.9.0
+   Compiling bit-set v0.8.0
+   Compiling prost-derive v0.14.6
+   Compiling tract-extra v0.23.11
+   Compiling wasm-bindgen-shared v0.2.130
+   Compiling iroh v1.6.0
+   Compiling itertools v0.14.0
+   Compiling rand_distr v0.6.0
+   Compiling castaway v0.2.4
+   Compiling monostate-impl v0.1.18
+   Compiling base64 v0.13.1
+   Compiling float-ord v0.3.2
+   Compiling static_assertions v1.1.0
+   Compiling wasm-bindgen-macro-support v0.2.130
+   Compiling compact_str v0.9.1
+   Compiling rayon-cond v0.4.0
+   Compiling macro_rules_attribute v0.2.3
+   Compiling tract-transformers v0.23.11
+   Compiling spm_precompiled v0.1.4
+   Compiling monostate v0.1.18
+   Compiling prost v0.14.6
+   Compiling tract-onnx-opl v0.23.11
+   Compiling fancy-regex v0.14.0
+   Compiling ahash v0.8.16
+   Compiling derive_builder v0.20.2
+   Compiling rand v0.9.5
+   Compiling esaxx-rs v0.1.10
+   Compiling tract-hir v0.23.11
+   Compiling regex v1.13.2
+   Compiling num-rational v0.4.2
+   Compiling dary_heap v0.3.9
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling memmap2 v0.9.12
+   Compiling unicode_categories v0.1.1
+   Compiling tract-onnx v0.23.11
+   Compiling tokenizers v0.22.2
+   Compiling pkm-mesh-iroh v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mesh-iroh)
+   Compiling wasm-bindgen-macro v0.2.130
+   Compiling weezl v0.1.12
+   Compiling zune-core v0.5.4
+   Compiling quick-error v2.0.1
+   Compiling zune-jpeg v0.5.15
+   Compiling wasm-bindgen v0.2.130
+   Compiling darling_core v0.24.1
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling pxfm v0.1.30
+   Compiling fax v0.2.7
+   Compiling byteorder-lite v0.1.0
+   Compiling color_quant v1.1.0
+   Compiling gif v0.14.2
+   Compiling image-webp v0.2.5
+   Compiling tiff v0.11.3
+   Compiling moxcms v0.8.1
+   Compiling png v0.18.1
+   Compiling darling_macro v0.24.1
+   Compiling js-sys v0.3.107
+   Compiling pkm-embed v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-embed)
+   Compiling bytemuck v1.25.2
+   Compiling image v0.25.10
+   Compiling wasm-bindgen-futures v0.4.80
+   Compiling darling v0.24.1
+   Compiling unicode-general-category v1.1.0
+   Compiling rmcp-macros v3.12.1
+   Compiling futures v0.3.34
+   Compiling sse-stream v0.2.6
+   Compiling pkm-sync-web v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-sync-web)
+   Compiling rmcp v3.12.1
+   Compiling pkm-image v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-image)
+   Compiling pkm-mcp v0.1.0 (/var/home/ondreu/frostflake-slash-menu/crates/pkm-mcp)
+error: No space left on device (os error 28)
+warning: build failed, waiting for other jobs to finish...
+rustc-LLVM ERROR: IO failure on output stream: No space left on device
+rustc-LLVM ERROR: IO failure on output stream: No space left on device
+error: could not compile `pkm-core` (test "reparse_bench")
+
+Caused by:
+  No space left on device (os error 28)
+
+Caused by:
+  failed to parse process output: `/var/home/ondreu/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin/rustc --crate-name reparse_bench --edition=2024 crates/pkm-core/tests/reparse_bench.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --cfg 'feature="schemars"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values("schemars"))' -C metadata=3222c61a4ece310c -C extra-filename=-fd7a60f7fb7e5fd2 --out-dir /var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/fd7a60f7fb7e5fd2/out -C incremental=/var/home/ondreu/frostflake-slash-menu/target/debug/incremental -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/arraydeque/b32c1f022b02339e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bit-set/a0589c3908651291/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bit-vec/6b150c1c619c623c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bitflags/43949f3feabfb1f4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/block-buffer/8e1d987ea96ea01c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/block-buffer/a51964a8b8127937/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/caseless/1c61bb665f62ed46/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/chacha20/064ca6ff6ca023b1/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cipher/a41923de476ecc68/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/comrak/f019692aaf22d777/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/core_detect/7d1d8b9bff4e7ecf/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cpufeatures/b389aa8dfd6f41ac/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/crypto-common/e6514eb0d3afbfb4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/crypto-common/f73c9be1e381e087/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/digest/bd350035a8db4119/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fastrand/2e2eca99b0eb01e2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fearless_simd/5755ab9ee64ec0fa/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fearless_simd_macros/208e386fa45e15b5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/finl_unicode/644c03fa1c930de8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fnv/b4f440791d932504/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/foldhash/b1472f7720fd3009/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/generic-array/9119d811b9c6fff8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/145a94b07b40287f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/6277f79a812e7f64/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashbrown/096189dcf420cf07/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashlink/833ce0e3110cc5b5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hybrid-array/1f8bca8137a9326b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/inout/3d07a6da5c10974f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/itoa/d6748eaf721749b4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libc/e435725de5327f27/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/linux-raw-sys/e4c53cb156786b89/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr-n/840c68f7a8dd0b4f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf/3cadfa9829482726/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf_shared/ec0aa267dfd9dd81/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-formula/c1b173d8d8a056fd/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-syntax/7f0b9f399e23c278/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/quick-error/24e7d71fe698a913/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand/f65f02b679a93701/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_core/27bdbce9b5466a66/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_xorshift/acc4c639d65536c0/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ref-cast-impl/cb575b7b45e0d5e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ref-cast/fcbe77c883e30ca9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/regex-syntax/0487cdf7c8d6fbcc/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustc-hash/8d468b1d8ca599ce/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustix/93ed1175699c83e2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rusty-fork/1ef440b13ca445b1/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars/1602123378e66f40/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars_derive/0b3e403a49c4ce50/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde/5182f58e5159d28b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_core/87d282c4d5221a3e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_derive/06cd55e0c2d4c2dc/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_json/421d2c105358a343/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/sha2/fc083fcc808bd39c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/similar/3ff5846781307290/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/siphasher/d2aa46026a2e3fe4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/smallvec/88e40c3326a66d2a/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/subtle/9f2bb5eec21dbcd3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tempfile/2628f5fa9f0fb808/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tinyvec/b46f8c1babb8e0e3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/typed-arena/25e37b19810473c2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unarray/b60e5d55a858268b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-normalization/3ecba993ff617a3e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-properties/ee86ad28e436bd5d/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/wait-timeout/5fb170123ab36847/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/yaml-rust2/d7a87aab27fe70a9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/zmij/8e64979b3470eebe/out --extern pkm_core=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/e8332352e5134690/out/libpkm_core-e8332352e5134690.rlib --extern pkm_formula=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-formula/c1b173d8d8a056fd/out/libpkm_formula-c1b173d8d8a056fd.rlib --extern pkm_syntax=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-syntax/7f0b9f399e23c278/out/libpkm_syntax-7f0b9f399e23c278.rlib --extern proptest=/var/home/ondreu/frostflake-slash-menu/target/debug/build/proptest/cee1e610028acc17/out/libproptest-cee1e610028acc17.rlib --extern schemars=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars/1602123378e66f40/out/libschemars-1602123378e66f40.rlib --extern serde=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde/5182f58e5159d28b/out/libserde-5182f58e5159d28b.rlib --extern serde_json=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_json/421d2c105358a343/out/libserde_json-421d2c105358a343.rlib --extern sha2=/var/home/ondreu/frostflake-slash-menu/target/debug/build/sha2/fc083fcc808bd39c/out/libsha2-fc083fcc808bd39c.rlib --extern similar=/var/home/ondreu/frostflake-slash-menu/target/debug/build/similar/3ff5846781307290/out/libsimilar-3ff5846781307290.rlib --extern unicode_normalization=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-normalization/3ecba993ff617a3e/out/libunicode_normalization-3ecba993ff617a3e.rlib --force-warn=unused_crate_dependencies` (exit status: 101)
+error: could not compile `pkm-core` (test "blocks")
+
+Caused by:
+  process didn't exit successfully: `/var/home/ondreu/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin/rustc --crate-name blocks --edition=2024 crates/pkm-core/tests/blocks.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --cfg 'feature="schemars"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values("schemars"))' -C metadata=c7f919dbea05f7a9 -C extra-filename=-d0a921a4cbe09222 --out-dir /var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/d0a921a4cbe09222/out -C incremental=/var/home/ondreu/frostflake-slash-menu/target/debug/incremental -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/arraydeque/b32c1f022b02339e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bit-set/a0589c3908651291/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bit-vec/6b150c1c619c623c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bitflags/43949f3feabfb1f4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/block-buffer/8e1d987ea96ea01c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/block-buffer/a51964a8b8127937/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/caseless/1c61bb665f62ed46/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/chacha20/064ca6ff6ca023b1/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cipher/a41923de476ecc68/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/comrak/f019692aaf22d777/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/core_detect/7d1d8b9bff4e7ecf/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cpufeatures/b389aa8dfd6f41ac/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/crypto-common/e6514eb0d3afbfb4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/crypto-common/f73c9be1e381e087/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/digest/bd350035a8db4119/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fastrand/2e2eca99b0eb01e2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fearless_simd/5755ab9ee64ec0fa/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fearless_simd_macros/208e386fa45e15b5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/finl_unicode/644c03fa1c930de8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fnv/b4f440791d932504/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/foldhash/b1472f7720fd3009/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/generic-array/9119d811b9c6fff8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/145a94b07b40287f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/6277f79a812e7f64/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashbrown/096189dcf420cf07/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashlink/833ce0e3110cc5b5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hybrid-array/1f8bca8137a9326b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/inout/3d07a6da5c10974f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/itoa/d6748eaf721749b4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libc/e435725de5327f27/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/linux-raw-sys/e4c53cb156786b89/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr-n/840c68f7a8dd0b4f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf/3cadfa9829482726/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf_shared/ec0aa267dfd9dd81/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-formula/c1b173d8d8a056fd/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-syntax/7f0b9f399e23c278/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/quick-error/24e7d71fe698a913/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand/f65f02b679a93701/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_core/27bdbce9b5466a66/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_xorshift/acc4c639d65536c0/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ref-cast-impl/cb575b7b45e0d5e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ref-cast/fcbe77c883e30ca9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/regex-syntax/0487cdf7c8d6fbcc/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustc-hash/8d468b1d8ca599ce/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustix/93ed1175699c83e2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rusty-fork/1ef440b13ca445b1/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars/1602123378e66f40/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars_derive/0b3e403a49c4ce50/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde/5182f58e5159d28b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_core/87d282c4d5221a3e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_derive/06cd55e0c2d4c2dc/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_json/421d2c105358a343/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/sha2/fc083fcc808bd39c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/similar/3ff5846781307290/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/siphasher/d2aa46026a2e3fe4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/smallvec/88e40c3326a66d2a/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/subtle/9f2bb5eec21dbcd3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tempfile/2628f5fa9f0fb808/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tinyvec/b46f8c1babb8e0e3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/typed-arena/25e37b19810473c2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unarray/b60e5d55a858268b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-normalization/3ecba993ff617a3e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-properties/ee86ad28e436bd5d/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/wait-timeout/5fb170123ab36847/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/yaml-rust2/d7a87aab27fe70a9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/zmij/8e64979b3470eebe/out --extern pkm_core=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/e8332352e5134690/out/libpkm_core-e8332352e5134690.rlib --extern pkm_formula=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-formula/c1b173d8d8a056fd/out/libpkm_formula-c1b173d8d8a056fd.rlib --extern pkm_syntax=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-syntax/7f0b9f399e23c278/out/libpkm_syntax-7f0b9f399e23c278.rlib --extern proptest=/var/home/ondreu/frostflake-slash-menu/target/debug/build/proptest/cee1e610028acc17/out/libproptest-cee1e610028acc17.rlib --extern schemars=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars/1602123378e66f40/out/libschemars-1602123378e66f40.rlib --extern serde=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde/5182f58e5159d28b/out/libserde-5182f58e5159d28b.rlib --extern serde_json=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_json/421d2c105358a343/out/libserde_json-421d2c105358a343.rlib --extern sha2=/var/home/ondreu/frostflake-slash-menu/target/debug/build/sha2/fc083fcc808bd39c/out/libsha2-fc083fcc808bd39c.rlib --extern similar=/var/home/ondreu/frostflake-slash-menu/target/debug/build/similar/3ff5846781307290/out/libsimilar-3ff5846781307290.rlib --extern unicode_normalization=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-normalization/3ecba993ff617a3e/out/libunicode_normalization-3ecba993ff617a3e.rlib --force-warn=unused_crate_dependencies` (exit status: 101)
+error: could not compile `pkm-sync-server` (test "pairing")
+
+Caused by:
+  process didn't exit successfully: `/var/home/ondreu/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin/rustc --crate-name pairing --edition=2024 crates/pkm-sync-server/tests/pairing.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=fe8fea71d33b7cb6 -C extra-filename=-77652981846a930c --out-dir /var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-sync-server/77652981846a930c/out -C incremental=/var/home/ondreu/frostflake-slash-menu/target/debug/incremental -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/adler2/25d70d95df2b25b0/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/aead/8577e72c0d49a6e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/arraydeque/b32c1f022b02339e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/atomic-waker/b447be1a6e47fe90/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/aws-lc-rs/d2516e82ffb238e5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/aws-lc-sys/f3835f96cac66fbe/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/axum-core/5205f9f7c6919c7d/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/axum/56286c48eab2d9ce/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/base64/95aba107975d96f1/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bitflags/43949f3feabfb1f4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/block-buffer/a51964a8b8127937/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/bytes/4bd6a6fb9985dce1/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/caseless/1c61bb665f62ed46/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/chacha20/b649bb3aa276c4e6/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/chacha20poly1305/d8dc1274e67d561a/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cipher/14d4379545399b76/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/comrak/f019692aaf22d777/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/cpufeatures/b389aa8dfd6f41ac/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/crc32fast/c879a1323013f3d3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/crypto-common/e6514eb0d3afbfb4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/curve25519-dalek-derive/3917b6e6f6794cbf/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/curve25519-dalek/a5db0c04257ad1e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/digest/bd350035a8db4119/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/equivalent/a8faa1fcf8d63108/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/errno/e6140cdb5bce0401/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fallible-iterator/e0d6c9a0b60811ca/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fallible-streaming-iterator/3bdea784d740f6e1/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fastrand/2e2eca99b0eb01e2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fearless_simd/5755ab9ee64ec0fa/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fearless_simd_macros/208e386fa45e15b5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/finl_unicode/644c03fa1c930de8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/flate2/32d0f1ffb4a35892/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/fnv/b4f440791d932504/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/foldhash/b1472f7720fd3009/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/form_urlencoded/53137a985a7b5716/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-channel/ee46f65fa7515a80/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-core/580910cbca9274ea/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-io/b4cb4fe25289deeb/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-macro/9aebd694494555e4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-sink/571351eaac618bcb/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-task/037e1bdbad80ac57/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-util/b648c5c08fe008c6/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/generic-array/9119d811b9c6fff8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/145a94b07b40287f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/6277f79a812e7f64/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/df19452e964b92c7/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/h2/2fa9a337da3d469d/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashbrown/096189dcf420cf07/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashlink/833ce0e3110cc5b5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hkdf/a6e801164730f975/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hmac/c45038a96dfd6f59/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/http-body-util/8eb4a23aeb3e91fa/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/http-body/6581d05ec4391647/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/http/33b196369dff743e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/httparse/c904d0d786c7eae8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/httpdate/b384b2fb07e00fd5/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hyper-util/beee77261331884b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/hyper/74da543305c4bb1a/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/indexmap/9f17f9569dac16ca/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/inout/ad949d11634e463e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ipnet/4efd233d40fd7ff6/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/itoa/d6748eaf721749b4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libc/e435725de5327f27/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libsqlite3-sys/38fa4ee642c93e44/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/linux-raw-sys/e4c53cb156786b89/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/log/e14f6a66aa22eb66/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/matchit/5fe00b0e7d89ec89/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr-n/840c68f7a8dd0b4f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/mime/e2c036245bbcfdf3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/miniz_oxide/ec6747fe7ec6291c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/mio/96af0fb25da3543f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/opaque-debug/be7cf6a0a53471b4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/percent-encoding/daeb8555d65aea2f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf/3cadfa9829482726/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf_shared/ec0aa267dfd9dd81/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pin-project-lite/a0cfca567e31d990/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/e8332352e5134690/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-formula/c1b173d8d8a056fd/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-sync-server/5c27ca35926e34d2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-sync/f528a2fad5eef08e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-syntax/7f0b9f399e23c278/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/poly1305/ba76b93de37574b9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_core/27bdbce9b5466a66/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ref-cast-impl/cb575b7b45e0d5e9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ref-cast/fcbe77c883e30ca9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ring/766e742e8c8eefc3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rusqlite/7688bf5baa6e57f3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustc-hash/8d468b1d8ca599ce/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustix/93ed1175699c83e2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustls-pki-types/b47563121225a7f3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustls-webpki/322ecb30d4f99d4f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustls/5a5d1c7fc2f2a69e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ryu/146ac767b7d6a200/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars/1602123378e66f40/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars_derive/0b3e403a49c4ce50/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde/5182f58e5159d28b/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_core/87d282c4d5221a3e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_derive/06cd55e0c2d4c2dc/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_json/421d2c105358a343/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_path_to_error/0696c841a645fa5f/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_urlencoded/6b7f182728e53dd6/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/sha2/fc083fcc808bd39c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/signal-hook-registry/fce0853ed9931bcf/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/simd-adler32/923b488b0eb38577/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/similar/3ff5846781307290/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/siphasher/d2aa46026a2e3fe4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/slab/6b82e80ff3873a51/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/smallvec/88e40c3326a66d2a/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/socket2/c4cb585d51f28f7e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/spake2/62ab1386f00d2029/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/subtle/9f2bb5eec21dbcd3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/sync_wrapper/72ffd8a0234a1276/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tinyvec/b46f8c1babb8e0e3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tokio-macros/826f6609570448fe/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tokio-util/7123418ac15b2bcb/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tokio/4ab3fbd0cf09fae8/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tower-layer/c35b0c5309bdafc7/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tower-service/6ca126af999dfd53/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tower/ba93bd4c8a66434a/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tracing-attributes/2128ea55ba506666/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tracing-core/ad3191029210d84e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tracing/82a51f217efd9e5c/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/try-lock/d1f08966dbc2906d/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/typed-arena/25e37b19810473c2/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-normalization/3ecba993ff617a3e/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-properties/ee86ad28e436bd5d/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/universal-hash/15070f34ecba6b1a/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/untrusted/2530b7e2d4a02d71/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ureq-proto/2aeae0d3674e0c5d/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/utf8-zero/6f436a2f7b00c4f7/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/want/140a9b47c605d609/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/webpki-roots/b2fbc772a20c74f4/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/yaml-rust2/d7a87aab27fe70a9/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/zeroize/61a32bf876868d13/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/zeroize_derive/298a28fef371e960/out -L dependency=/var/home/ondreu/frostflake-slash-menu/target/debug/build/zmij/8e64979b3470eebe/out --extern axum=/var/home/ondreu/frostflake-slash-menu/target/debug/build/axum/56286c48eab2d9ce/out/libaxum-56286c48eab2d9ce.rlib --extern base64=/var/home/ondreu/frostflake-slash-menu/target/debug/build/base64/95aba107975d96f1/out/libbase64-95aba107975d96f1.rlib --extern futures_executor=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-executor/513ddfe801f91632/out/libfutures_executor-513ddfe801f91632.rlib --extern futures_util=/var/home/ondreu/frostflake-slash-menu/target/debug/build/futures-util/b648c5c08fe008c6/out/libfutures_util-b648c5c08fe008c6.rlib --extern getrandom=/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/df19452e964b92c7/out/libgetrandom-df19452e964b92c7.rlib --extern pkm_pairing=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-pairing/30f6b773e3eec255/out/libpkm_pairing-30f6b773e3eec255.rlib --extern pkm_sync=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-sync/f528a2fad5eef08e/out/libpkm_sync-f528a2fad5eef08e.rlib --extern pkm_sync_server=/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-sync-server/5c27ca35926e34d2/out/libpkm_sync_server-5c27ca35926e34d2.rlib --extern rusqlite=/var/home/ondreu/frostflake-slash-menu/target/debug/build/rusqlite/7688bf5baa6e57f3/out/librusqlite-7688bf5baa6e57f3.rlib --extern serde=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde/5182f58e5159d28b/out/libserde-5182f58e5159d28b.rlib --extern serde_json=/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_json/421d2c105358a343/out/libserde_json-421d2c105358a343.rlib --extern sha2=/var/home/ondreu/frostflake-slash-menu/target/debug/build/sha2/fc083fcc808bd39c/out/libsha2-fc083fcc808bd39c.rlib --extern tempfile=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tempfile/2628f5fa9f0fb808/out/libtempfile-2628f5fa9f0fb808.rlib --extern tokio=/var/home/ondreu/frostflake-slash-menu/target/debug/build/tokio/4ab3fbd0cf09fae8/out/libtokio-4ab3fbd0cf09fae8.rlib --extern ureq=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ureq/e07ab2fe2ede4b9c/out/libureq-e07ab2fe2ede4b9c.rlib --force-warn=unused_crate_dependencies -L native=/var/home/ondreu/frostflake-slash-menu/target/debug/build/libsqlite3-sys/d67bc52cd3b54cc9/out -L native=/var/home/ondreu/frostflake-slash-menu/target/debug/build/aws-lc-sys/2aac660cadcd4ec5/out -L native=/var/home/ondreu/frostflake-slash-menu/target/debug/build/ring/514015b1b8bf4aed/out` (exit status: 101)
+error: linking with `cc` failed: exit status: 1
+  |
+  = note:  "cc" "-m64" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/181d718fdea4515e/out/rustcwJ9f9M/symbols.o" "<33 object files omitted>" "-Wl,--as-needed" "-Wl,-Bstatic" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib/{libtest-*,libgetopts-*,librustc_std_workspace_std-*}.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/e8332352e5134690/out/libpkm_core-e8332352e5134690.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/schemars/1602123378e66f40/out/libschemars-1602123378e66f40.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/dyn-clone/325da505637fcb82/out/libdyn_clone-325da505637fcb82.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/ref-cast/fcbe77c883e30ca9/out/libref_cast-fcbe77c883e30ca9.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-formula/c1b173d8d8a056fd/out/libpkm_formula-c1b173d8d8a056fd.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/libm/693e58ad33cd04e9/out/liblibm-693e58ad33cd04e9.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-syntax/7f0b9f399e23c278/out/libpkm_syntax-7f0b9f399e23c278.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_json/421d2c105358a343/out/libserde_json-421d2c105358a343.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr/81c78713de1a1340/out/libmemchr-81c78713de1a1340.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/itoa/d6748eaf721749b4/out/libitoa-d6748eaf721749b4.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/zmij/8e64979b3470eebe/out/libzmij-8e64979b3470eebe.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-properties/ee86ad28e436bd5d/out/libunicode_properties-ee86ad28e436bd5d.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/yaml-rust2/d7a87aab27fe70a9/out/libyaml_rust2-d7a87aab27fe70a9.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/arraydeque/b32c1f022b02339e/out/libarraydeque-b32c1f022b02339e.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashlink/833ce0e3110cc5b5/out/libhashlink-833ce0e3110cc5b5.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/hashbrown/096189dcf420cf07/out/libhashbrown-096189dcf420cf07.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/foldhash/b1472f7720fd3009/out/libfoldhash-b1472f7720fd3009.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/comrak/f019692aaf22d777/out/libcomrak-f019692aaf22d777.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/caseless/1c61bb665f62ed46/out/libcaseless-1c61bb665f62ed46.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/unicode-normalization/3ecba993ff617a3e/out/libunicode_normalization-3ecba993ff617a3e.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/tinyvec/b46f8c1babb8e0e3/out/libtinyvec-b46f8c1babb8e0e3.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf/3cadfa9829482726/out/libphf-3cadfa9829482726.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/phf_shared/ec0aa267dfd9dd81/out/libphf_shared-ec0aa267dfd9dd81.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/siphasher/d2aa46026a2e3fe4/out/libsiphasher-d2aa46026a2e3fe4.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/typed-arena/25e37b19810473c2/out/libtyped_arena-25e37b19810473c2.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/smallvec/88e40c3326a66d2a/out/libsmallvec-88e40c3326a66d2a.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/rustc-hash/8d468b1d8ca599ce/out/librustc_hash-8d468b1d8ca599ce.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/memchr-n/840c68f7a8dd0b4f/out/libmemchr_n-840c68f7a8dd0b4f.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/fearless_simd/5755ab9ee64ec0fa/out/libfearless_simd-5755ab9ee64ec0fa.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/finl_unicode/644c03fa1c930de8/out/libfinl_unicode-644c03fa1c930de8.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/similar/3ff5846781307290/out/libsimilar-3ff5846781307290.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde/5182f58e5159d28b/out/libserde-5182f58e5159d28b.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/serde_core/87d282c4d5221a3e/out/libserde_core-87d282c4d5221a3e.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/sha2/fc083fcc808bd39c/out/libsha2-fc083fcc808bd39c.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/cpufeatures/b389aa8dfd6f41ac/out/libcpufeatures-b389aa8dfd6f41ac.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/digest/bd350035a8db4119/out/libdigest-bd350035a8db4119.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/subtle/9f2bb5eec21dbcd3/out/libsubtle-9f2bb5eec21dbcd3.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/block-buffer/a51964a8b8127937/out/libblock_buffer-a51964a8b8127937.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/crypto-common/e6514eb0d3afbfb4/out/libcrypto_common-e6514eb0d3afbfb4.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/generic-array/9119d811b9c6fff8/out/libgeneric_array-9119d811b9c6fff8.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/typenum/5f67eb81727e6ec3/out/libtypenum-5f67eb81727e6ec3.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/rand_core/27bdbce9b5466a66/out/librand_core-27bdbce9b5466a66.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/getrandom/145a94b07b40287f/out/libgetrandom-145a94b07b40287f.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/libc/e435725de5327f27/out/liblibc-e435725de5327f27.rlib" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/cfg-if/fdb13b20e83ccd50/out/libcfg_if-fdb13b20e83ccd50.rlib" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib/{libstd-*,libpanic_unwind-*,libobject-*,libmemchr-*,libaddr2line-*,libgimli-*,libcfg_if-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libminiz_oxide-*,libadler2-*,libunwind-*,liblibc-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "-Wl,-Bdynamic" "-lgcc_s" "-lutil" "-lrt" "-lpthread" "-lm" "-ldl" "-lc" "-L" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/181d718fdea4515e/out/rustcwJ9f9M/raw-dylibs" "-B<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld" "-fuse-ld=lld" "-Wl,--eh-frame-hdr" "-Wl,-z,noexecstack" "-L" "<sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib" "-o" "/var/home/ondreu/frostflake-slash-menu/target/debug/build/pkm-core/181d718fdea4515e/out/transaction_fixture-181d718fdea4515e" "-Wl,--gc-sections" "-pie" "-Wl,-z,relro,-z,now" "-nodefaultlibs"
+  = note: some arguments are omitted. use `--verbose` to show all linker arguments
+  = note: collect2: fatal error: ld terminated with signal 7 [Bus error], core dumped
+          compilation terminated.
+          
+
+error: could not compile `pkm-core` (test "transaction_fixture") due to 1 previous error
+EXIT check-sh 101
+DONE part1
