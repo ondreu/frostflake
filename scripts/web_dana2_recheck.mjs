@@ -64,8 +64,14 @@ async function createNotebook(page) {
 }
 async function openNote(page, path) {
   const files = page.locator('nav[aria-label="Files"]');
-  await files.locator(`button[title="${path}"]`).first().click();
-  await page.locator(`.note-header[data-path="${path}"]`).waitFor();
+  const parts = path.split("/");
+  for (let index = 1; index < parts.length; index += 1) {
+    const folder = parts.slice(0, index).join("/");
+    const trigger = files.locator(`button[title="${folder}"]`).first();
+    if (await trigger.count()) await trigger.click();
+  }
+  await files.locator(`button[data-open-path="${path}"]`).first().click();
+  await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
 }
 
 try {
@@ -103,7 +109,10 @@ try {
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
       await captureCard.getByText("Saved to Inbox.", { exact: true }).waitFor({ timeout: 15_000 });
       const paths = await page.evaluate(async () => await window.pkmSpike.host.listPaths());
-      assert.ok(paths.some((path) => /^Inbox\/.*art project ideas/.test(path)), `Inbox must hold the note: ${JSON.stringify(paths)}`);
+      const captured = paths.find((path) => /^Inbox\/Capture /.test(path));
+      assert.ok(captured, `Inbox must hold the note: ${JSON.stringify(paths)}`);
+      const source = await page.evaluate(async (path) => (await window.pkmSpike.host.readNote(path)).source, captured);
+      assert.match(source, /art project ideas for class/);
       await capture(page, "F6_saved_to_inbox");
     } finally { await context.close(); }
   });
@@ -159,7 +168,8 @@ try {
       const start = paths.find((path) => /Start here\.md$/i.test(path));
       assert.ok(start, `starter note exists: ${JSON.stringify(paths)}`);
       await openNote(page, start);
-      const text = await page.locator(".doc-scroll").innerText();
+      await page.locator(".preview").first().waitFor();
+      const text = await page.locator("body").innerText();
       assert.doesNotMatch(text, /edit\s*or\s*delete\b/);
       assert.doesNotMatch(text, /Person\s*,\s*Project/);
       assert.match(text, /edit or delete/);
@@ -216,7 +226,8 @@ try {
       await page.waitForFunction(() => window.pkmSpike);
       await openNote(page, "Dana2/Deleted probe.md");
       const files = page.locator('nav[aria-label="Files"]');
-      await files.locator('button[title="Dana2"]').click();
+      const folder = files.locator('button[title="Dana2"]').first();
+      if (await folder.count()) await folder.click();
       await files.getByRole("button", { name: "Delete Deleted probe.md" }).click();
       const notice = page.locator(".explorer-trash-notice");
       await notice.waitFor();
@@ -263,7 +274,7 @@ try {
     try {
       const page = await openApp(context);
       await createNotebook(page);
-      await page.getByRole("button", { name: "Tasks", exact: true }).click();
+      await page.locator("button.tasks-open").click();
       await page.getByRole("button", { name: "Add task", exact: true }).click();
       const first = page.locator("dialog.new-object.task-dialog");
       await first.waitFor();
