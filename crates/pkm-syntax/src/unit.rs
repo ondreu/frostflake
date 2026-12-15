@@ -567,6 +567,19 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
         }
         line_start += segment.len();
     }
+    // `split_inclusive` has no trailing empty item, but a final line break is
+    // still a word separator when nothing follows it in this gap.
+    if text.ends_with('\n') {
+        let after_space = cleaned.ends_with(char::is_whitespace);
+        let before_space = cleaned.is_empty()
+            && out.last().is_some_and(|node| match node {
+                Inline::Text { text, .. } => text.ends_with(char::is_whitespace),
+                _ => false,
+            });
+        if !after_space && !before_space && !next_is_space(source, end) {
+            cleaned.push(' ');
+        }
+    }
     if cleaned.is_empty() {
         return;
     }
@@ -1099,4 +1112,3 @@ mod unit_tests {
         }
     }
 }
-
