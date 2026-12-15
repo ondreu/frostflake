@@ -204,6 +204,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, und
         {canWrite && plan && sort !== null && <button type="button" className="secondary" data-keep-sort
           onClick={() => {
             plan({ op: "sort", column, direction: sort ? "descending" : "ascending" });
+            setSort(null);
             setStatus(t("grid.keepSaved", "Writing this order to the note."));
           }}>{t("grid.keepOrder", "Keep this order")}</button>}
         {tool("freeze", undefined, () => setFreeze(!freeze), freeze)}
