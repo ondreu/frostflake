@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,12 +58,13 @@ class Window {
   }
 }
 
-async function files(folder) {
+async function files(folder, prefix = "") {
   const result = {};
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const path = join(folder, entry.name);
-    if (entry.isDirectory()) Object.assign(result, await files(path));
-    else result[relative(folder, path)] = createHash("sha256").update(await readFile(path)).digest("hex");
+    const name = prefix + entry.name;
+    if (entry.isDirectory()) Object.assign(result, await files(path, `${name}/`));
+    else result[name] = createHash("sha256").update(await readFile(path)).digest("hex");
   }
   return result;
 }
