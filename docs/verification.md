@@ -2560,3 +2560,6 @@ Run 49431312439: check, web, desktop, docker, windows, supply-chain all green. H
 
 ## Fix task C, Hearth/Quick access/artifacts (`claude/gate-he2`, `323dc6f4`, December 15, 2026)
 Run 49436195960: all six jobs green after one web rerun (first attempt: `web_drafts.mjs` twoTabsMerge `page.reload` timeout, second occurrence since gate c4). Branch harness `web_fix_hearth_1214` 9/9; unit suite 474/474 on the branch.
+
+## Fix task B, tables and grid (`claude/gate-gr`, `496b111a`, December 15, 2026)
+Run 49445139989: check, web, desktop, docker, windows, supply-chain all green. Grid contract tests RED at `0bdef9a6` then green; unit suite 486/486 on the branch; Chromium measurements of row heights, column widths and toolbar width in both themes and densities, desktop and phone.
