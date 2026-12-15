@@ -1,6 +1,6 @@
 # Frostflake plan
 
-Current plan, as of December 15, 2026 (after the merge of `origin/main`). Dated status history and every superseded verification result are preserved verbatim under `docs/history/`; read this file for current decisions and work, and the README table for per-area progress. Continue with **Next work** and update this file after verifying changes.
+Dated decision log and long-term plan, as of December 15, 2026 (after the merge of `origin/main`). Live current and short-term work is on the kanban board `frostflake`; this file holds durable decisions, long-term plans and dated history. Every superseded verification result is preserved verbatim under `docs/history/`; read the README table for per-area progress and update this file when a durable decision lands.
 
 ## Goal
 
@@ -42,6 +42,7 @@ Each line states the decision, its source date and who made it. Superseded or ea
 - UI visual patterns stay with the user's own session; other tasks change flows and behaviour, not visuals, and `iris/ui-refine-foundations` is integrated onto `main` through the normal gate (user, December 13 and December 15, 04:10 UTC).
 - Iris may delete her own leftover Frostflake worktrees once their branches are merged; clearing of unmerged branches has started (user, December 15, 04:10 UTC; 25 remain in `docs/handover/branches-2026-12-15.md`).
 - Iris tasks of 10–12 hours may run (user, December 15, 04:10 UTC).
+- Swarm operation: the kanban board `frostflake` is the live state of current and short-term work; `plan.md` is the dated decision log and long-term plan (user, December 15, evening).
 
 ## Architecture in one screen
 

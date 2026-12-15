@@ -1,6 +1,6 @@
 # Working on Frostflake
 
-This file is the standing rulebook for every agent on the project. `plan.md` holds the current plan (decisions in force, next work, risks). Dated history lives under `docs/history/`. When this file and a brief disagree, this file wins; when this file and the user disagree, the user wins.
+This file is the standing rulebook for every agent on the project. `plan.md` is the dated decision log and long-term plan; the kanban board `frostflake` is the live state of current and short-term work. Dated history lives under `docs/history/`. When this file and a brief disagree, this file wins; when this file and the user disagree, the user wins.
 
 ## Absolute limits (every role, every brief)
 
@@ -26,7 +26,7 @@ Each role's duties, inputs, outputs and report format are in [`docs/roles/`](doc
 | Architect | Claude Code on the build desktop (Haiku subagents allowed); Codex temporarily in the same role | Designs, large briefs, root-cause analysis, conflict resolution between branches | Two architects owning the same brief at once |
 | Dev 1–3 | Coding workers | One brief each, one branch each, `iris/…` or `dev/…` | Editing files another running brief owns; pushing to `main` |
 | Reviewer | Review worker | GO / NO-GO with evidence on a branch + SHA | Rewriting the work under review; asking for rework on a GO |
-| Dana | Tester persona | Non-technical walkthroughs, reports under `docs/testing/` | Changing product code |
+| Dana | Tester persona | Non-technical walkthroughs and visual style checks, reports under `docs/testing/` | Changing product code |
 
 **Authority.** The gate decides merges, not a role. The orchestrator may fast-forward `main` only to a SHA that (1) contains current `main`, (2) has all six CI jobs green on that exact SHA, and (3) has a Reviewer GO that names that SHA. Anything a rule here forbids needs the user, whoever asks.
 
@@ -38,11 +38,11 @@ Each role's duties, inputs, outputs and report format are in [`docs/roles/`](doc
 - a red CI job nobody can explain from its log, or a timing test failing after a change to the measured path;
 - conflicting merges between running branches.
 
-**Single source of truth.** `plan.md` on `main` is the plan; the kanban mirrors it and never overrides it. A decision exists once it is in `plan.md` (or this file) on `main`.
+**Single source of truth.** The kanban board `frostflake` is the live state of current and short-term work; `plan.md` on `main` is the dated decision log and long-term plan. A durable decision exists once it is in `plan.md` (or this file) on `main`; kanban status does not wait for it. The orchestrator records merges and decisions in `plan.md` as they land.
 
-**File ownership.** Every brief names its files. The orchestrator does not start a brief whose files overlap a running brief; if overlap is unavoidable, the second brief waits or the architect splits the work.
+**File ownership.** Every brief names its files. Record the card's file/area claim before dispatch. The orchestrator does not start a brief whose files overlap a running brief; if overlap is unavoidable, the second brief waits or the architect splits the work.
 
-**User triage.** Dana's findings and Reviewer suggestions that change behaviour go to the user for FIX / KEEP / LATER before a Dev brief starts. Bugs with data-integrity impact are fixed without waiting.
+**User triage.** Dana's findings (including VISUAL) and Reviewer suggestions that change behaviour go to the user for FIX / KEEP / LATER before a Dev brief starts. Bugs with data-integrity impact are fixed without waiting.
 
 **Every result** is a branch plus SHA, with a report: what changed, tests (RED before the fix, GREEN after), scenarios run, CI run id and six job results, cleanup done.
 
@@ -85,7 +85,7 @@ Follow `docs/design/WORKFLOW.md`: define the user experience first, then shape f
 
 ## Records
 
-- `plan.md`: compact current plan, under 40 KB. Update it as milestones land; record blockers and the next actionable step before ending a session.
+- `plan.md`: dated decision log and long-term plan. Record durable decisions, merges and blockers as they land; live short-term state is the kanban board `frostflake`.
 - `docs/verification.md`: one short latest-result line per check; the dated entry goes to `docs/history/plan-2026-12.md` (monthly file).
 - README status table: each part of the app and its state; update it whenever a part changes state.
 - `docs/handover/`: branch inventories and handover notes.
