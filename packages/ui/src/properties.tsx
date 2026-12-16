@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Json, ObjectType, Properties, PropertyEdit } from "./host";
-import { declaredRows, linkSuggestions, type DeclaredRow } from "./objects-model";
+import { declaredRows, linkSuggestions, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { dateLink, relativeDate } from "./units";
@@ -200,7 +200,8 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
     }
     if (declared.kind === "link") {
       const listId = `${name}-links`;
-      const broken = typeof value === "string" && value.trim() !== "" && suggestions !== undefined && !suggestions.includes(value.trim());
+      const broken = typeof value === "string" && value.trim() !== "" && suggestions !== undefined
+        && !suggestions.includes(linkValueTitle(value));
       return (
         <span>
           <TextField label={name} value={value === null ? "" : String(value)} onCommit={(next) => set(next)} />

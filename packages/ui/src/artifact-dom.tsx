@@ -130,7 +130,7 @@ export function artifactDomElements(
     }
     if (tag === "option") props.value = get("value")?.slice(0, 512);
     if (["button", "input", "select", "textarea"].includes(tag)) props.disabled = get("disabled") !== null;
-    if (["input", "select", "textarea"].includes(tag)) props.defaultValue = get("value")?.slice(0, 4096);
+    if (["input", "select", "textarea"].includes(tag)) props.value = get("value")?.slice(0, 4096) ?? "";
     const forward = (type: ArtifactDomEvent["type"], event: SyntheticEvent<HTMLElement>) => {
       if (!event.nativeEvent.isTrusted) return;
       event.stopPropagation();

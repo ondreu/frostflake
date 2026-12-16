@@ -16,7 +16,7 @@ import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard, conflictLines } from "./properties";
 import { createDrawing } from "./drawing-model";
 import { decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText } from "./draft-store";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, stripDuplicateTaskMarker, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
@@ -505,7 +505,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
       body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
-        onStatus={() => {}} />;
+        onStatus={() => {}} onConverted={view.onConverted} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -1689,6 +1689,15 @@ class NoteController {
         this.env.lost(text);
         return;
       }
+      const unit = units[span.first];
+      const prefix = unit ? visibleRaw(bytes, unit.start, unit.content_start) : "";
+      // The save's strip changed only the captured text, not the ProseMirror
+      // node. Rebuild from the clean bytes so the last checkbox shows "B",
+      // not "- [ ] B", before the next reload (R1).
+      if (rebuildFromBytes({
+        rebased: Boolean(options.rebased?.has(entry)), liveText: text, baseText: entry.baseText,
+        taskPrefix: taskMarkerOf(prefix),
+      })) return;
       kept.set(span.first, { node, entry, last: span.last });
     });
     const absorbed = new Set<number>();

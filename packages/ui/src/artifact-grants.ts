@@ -18,6 +18,19 @@ export type GrantOption = {
   description: string;
 };
 
+/**
+ * Plain words for a card description shown in the library. Capability keys
+ * such as `run:read` are internal property names; they belong in a manifest,
+ * never in copy a person has to read (N13 wording rule).
+ */
+export function plainArtifactDescription(description: string): string {
+  return description
+    .replace(/create the file with a date\s*,\s*run:read header first/gi,
+      t("hearth.library.csvSetupPlain", "create the file first with a date column and a tick column"))
+    .replace(/\brun:read\b/gi, t("hearth.library.tickColumnPlain", "the tick column"))
+    .replace(/\brun:write\b/gi, t("hearth.library.tickWritePlain", "a tick on that day"));
+}
+
 /** The fixed-capability starter cards that have no manifest block. */
 function fixedCapability(source: string): { capability: ArtifactCapability; label: string; description: string } | null {
   if (!source.includes("captureInbox")) return null;

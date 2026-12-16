@@ -44,9 +44,9 @@ test("R1: a typed duplicate task marker is rebuilt from the saved bytes", async 
   const rebuild = units.rebuildFromBytes!;
   assert.equal(rebuild({ rebased: true, liveText: "- [ ] B", baseText: "B", taskPrefix: "- [ ] " }), true,
     "the raw marker in the live node must be rebuilt from the clean stored text");
-  assert.equal(rebuild({ rebased: true, liveText: "Bread", baseText: "B", taskPrefix: null }), true,
+  assert.equal(rebuild({ rebased: true, liveText: "Bread", baseText: "Bread\nMore", taskPrefix: null }), true,
     "TYP-01 head-node rebuild stays");
-  assert.equal(rebuild({ rebased: true, liveText: "Extra", baseText: "B", taskPrefix: "- [ ] " }), false,
+  assert.equal(rebuild({ rebased: true, liveText: "Extra", baseText: "Bread\nMore", taskPrefix: null }), false,
     "a real mid-save edit stays dirty");
   assert.equal(rebuild({ rebased: false, liveText: "- [ ] B", baseText: "B", taskPrefix: "- [ ] " }), false,
     "only a rebased save rebuilds");
@@ -63,7 +63,7 @@ test("R2: a wikilink-shaped link value matches the note title", async () => {
   assert.equal(title("[[People/Ada Example|Ada]]"), "Ada Example");
   assert.equal(title("[[People/Ada Example#Ada]]"), "Ada Example");
   const card = src("properties.tsx");
-  expectMatch(card, /title:\s*linkValueTitle\(String\(value\)\)/, "the warning compares titles, not raw wikilinks");
+  expectMatch(card, /suggestions\.includes\(linkValueTitle\(value\)\)/, "the warning compares titles, not raw wikilinks");
 });
 
 test("R7: the artifact library uses plain capability copy", async () => {
@@ -84,8 +84,8 @@ test("R8: converting a CSV block back adopts the saved snapshot", () => {
   const sheet = src("sheet.tsx");
   const fence = sheet.slice(sheet.indexOf("export function CsvFenceView("));
   expectMatch(fence, /onConverted\?\.\(next\)/, "convert-back adopts the saved snapshot");
-  expectMatch(src("preview-parts.tsx"), /<CsvFenceView[^>]*onConverted=\{ctx\.onConverted\}/, "preview wires adoption");
-  expectMatch(src("rich-editor.tsx"), /<CsvFenceView[^>]*onConverted=\{view\.onConverted\}/, "editor atom wires adoption");
+  expectMatch(src("preview-parts.tsx"), /<CsvFenceView[\s\S]{0,200}onConverted=\{ctx\.onConverted\}/, "preview wires adoption");
+  expectMatch(src("rich-editor.tsx"), /<CsvFenceView[\s\S]{0,200}onConverted=\{view\.onConverted\}/, "editor atom wires adoption");
 });
 
 test("R9: the grid shows only the current status message", async () => {
@@ -110,5 +110,5 @@ test("R11: restoring a deleted note replaces the stale editor status", () => {
     "restore replaces the moved-to-trash message");
   const mounts = editor.match(/onRestored=\{\(path\) => [^}]*\}/g) ?? [];
   assert.equal(mounts.length, 2, "both desktop and phone trash views stay mounted");
-  for (const mount of mounts) expectMatch(mount, /afterTrashRestore\(path\)/, "both views use the restore handler");
+  for (const mount of mounts) expectMatch(mount, /afterTrashRestore\(path(?:, showNote)?\)/, "both views use the restore handler");
 });

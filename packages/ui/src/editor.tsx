@@ -322,7 +322,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshFiles, host]);
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
-  const { close: closeSettingsPanel, settings: settingsState } = useSettings();
+  const { settings: settingsState } = useSettings();
+  /** Shell publishes the live Settings close callback here (N7). */
+  const settingsBridge = useRef<{ close?: () => void }>({});
   const objects = useObjectTypes(host, filesVersion);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
@@ -737,6 +739,22 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
+  /**
+   * TrashView restored the file and updated its list. openPath clears the
+   * status on every open, so announce the restore only after it settles and
+   * drop the now-useless "Moved to Trash · Undo" (R11).
+   */
+  function afterTrashRestore(path: string, showNote?: () => void) {
+    setTrashUndo(null);
+    void openPath(path).then(
+      () => {
+        setStatus(t("trash.restored", "Restored {path}.", { path }));
+        showNote?.();
+      },
+      (error: unknown) => setStatus(errorMessage(error)),
+    );
+  }
+
   async function openBeside(path: string, fromGraph = false) {
     if (mobile || (!nativeDesktop && !fromGraph) || !/\.md$/i.test(path) || isDrawingPath(path)) { await openPath(path); return; }
     const id = ++besideRequest.current;
@@ -856,7 +874,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
-    refreshFiles, openTrash: () => { closeSettingsPanel(); selectView(TRASH); },
+    refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
   };
   function renderHearth(showNote?: () => void) {
     if (capabilityHost !== host) return <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>;
@@ -880,7 +898,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
     ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: () => void) => (
         <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
-          onRestored={(path) => { void openPath(path); showNote(); }}
+          onRestored={(path) => afterTrashRestore(path, showNote)}
           onStatus={setStatus} />) }] : []),
     { id: "quick", label: QUICK.label, render: (showNote) => <QuickSwitcher host={host} recent={recent}
       refresh={filesVersion} onOpen={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
@@ -975,6 +993,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       titleBar={titleBar}
       initialSettings={initialSettings}
       vaultKey={vaultKey}
+      settingsBridge={settingsBridge}
       activeTab={activeTab.id}
       tabPanelId={panelId}
       tabLabel={activeTab.label}
@@ -1008,7 +1027,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
               style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
           : <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label}
-            onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>}
+            onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
       </>}
@@ -1017,7 +1036,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {newButton()}
           {creationAvailable && <span className="grow" />}
           <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
-            aria-keyshortcuts="Control+K Meta+K" onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>
+            aria-keyshortcuts="Control+K Meta+K" onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>
           <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
             onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         </div>
@@ -1334,7 +1353,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       {trashOn && !graphOn && (
         <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
-          onRestored={(path) => { void openPath(path); }}
+          onRestored={(path) => afterTrashRestore(path)}
           onStatus={setStatus} />
       )}
       {workspace.tabs.some((tab) => tab.id === GRAPH.id) && <div hidden={!graphOn}>
