@@ -121,13 +121,12 @@ local revision equals the state revision.
 - Clear the marker when the push is accepted, like `revive` is cleared in
   `send` (`FileState { revive: false, .. }`).
 
-Validated minimal patch: setting `revive` when
-`!deleted && final_path != metadata.path` in `apply_once` (no new field).
-With that change the eight-operation regression and the pinned seed pass;
-the full `no_lost_edit_props` suite is green (7 passed, 1 ignored). A
-dedicated `repath`/`path_pending` boolean on `FileState` is cleaner than
-overloading `revive`; see the Dev brief
-`docs/briefs/2026-12-16-sync-rename-edit-path.md`.
+The validated minimal patch reuses the existing `revive` re-assert flag:
+setting it in `apply_once` when `!deleted && final_path != metadata.path`
+needs no new persisted field and `scan` already emits the needed `Edit`;
+`revive`'s doc comment should record both meanings (tombstone survivor
+and unpushed local winning path). No schema change is needed. See the Dev
+brief `docs/briefs/2026-12-16-sync-rename-edit-path.md`.
 
 ## Failing-first test
 
