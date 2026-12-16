@@ -5,7 +5,7 @@ Who does what in the Frostflake swarm. `AGENTS.md` holds the rules every role fo
 | Role | File | In one line |
 | --- | --- | --- |
 | Orchestrator | [orchestrator.md](orchestrator.md) | Talks to the user, keeps the kanban live and `plan.md` as decision log, writes briefs, merges on evidence |
-| Architect | [architect.md](architect.md) | Designs, root causes, large briefs, merge conflicts |
+| Architect | [architect.md](architect.md) | Designs, root causes, large briefs, merge conflicts (Claude Code / Codex; Hermes `ff-architect` fallback) |
 | Dev | [dev.md](dev.md) | One brief, one branch, failing-first tests, six green jobs |
 | Reviewer | [reviewer.md](reviewer.md) | GO or NO-GO on one SHA, with evidence |
 | Dana | [dana.md](dana.md) | A non-technical first-time user who reports what confuses or breaks, and checks the look and style |
