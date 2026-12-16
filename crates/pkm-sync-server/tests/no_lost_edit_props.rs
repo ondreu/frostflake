@@ -988,6 +988,47 @@ fn shrunk_recreate_after_delete_keeps_bytes() {
     );
 }
 
+/// Convergence regression from CI run 49750331428 (seed cc 05b4b4ee…,
+/// 2026-12-16): device 1 renames and edits Note-0 to Note-1 without pushing,
+/// another device edits the old path and a third creates a file at the new
+/// path. The local winning path must be re-asserted on the server so every
+/// device agrees on the filename; see
+/// docs/bugs/2026-12-16-sync-rename-edit-convergence.md.
+#[test]
+fn three_device_rename_edit_collision_converges() {
+    let ops = [
+        Op::Edit {
+            device: 0,
+            slot: 1,
+            token: 0,
+        },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 0,
+        },
+        Op::Sync { device: 1 },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 0,
+        },
+        Op::Rename {
+            device: 1,
+            from: 0,
+            to: 1,
+        },
+        Op::Sync { device: 2 },
+        Op::Edit {
+            device: 2,
+            slot: 0,
+            token: 1,
+        },
+        Op::Sync { device: 2 },
+    ];
+    let _ = run(&ops, 3);
+}
+
 /// Longer seed sweep for nightly / heavy hosts.
 #[test]
 #[ignore = "long sweep: run with PKM_SERVER_PROP_SEEDS on a heavy host"]
