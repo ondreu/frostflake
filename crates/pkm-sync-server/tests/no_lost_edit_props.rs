@@ -1048,3 +1048,67 @@ fn long_no_lost_edit_sweep() {
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
     }
 }
+
+/// Residual regression on c9033f98d7: the collision-winner branch of
+/// `settle` pends the local merged bytes (edit token [27328]) and overwrites
+/// the replica with the winner's synced bytes, but no version carrying the
+/// merged bytes reaches server history. Once the pending record is pruned the
+/// edit exists only as an orphaned local base. Shrunk from a generated
+/// three-device failure on c9033f98d7; see
+/// docs/bugs/2026-12-16-sync-collision-winner-merged-bytes.md.
+#[test]
+fn collision_winner_merged_edit_is_kept() {
+    let ops = [
+        Op::Rename {
+            device: 0,
+            from: 2,
+            to: 1,
+        },
+        Op::Edit {
+            device: 0,
+            slot: 1,
+            token: 28442,
+        },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 33799,
+        },
+        Op::Sync { device: 1 },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 27328,
+        },
+        Op::Rename {
+            device: 1,
+            from: 0,
+            to: 1,
+        },
+        Op::Edit {
+            device: 2,
+            slot: 1,
+            token: 60802,
+        },
+        Op::DropReply { device: 2 },
+        Op::Sync { device: 2 },
+        Op::Sync { device: 2 },
+        Op::Edit {
+            device: 2,
+            slot: 0,
+            token: 49132,
+        },
+        Op::Crash { device: 2 },
+        Op::Sync { device: 2 },
+    ];
+    // File ids are random per run, so the id order can change which of two
+    // files created in one round wins a path; repeat so the collision-winner
+    // branch (where the local merged bytes are overwritten) is exercised.
+    for round in 0..32 {
+        let kept = run(&ops, 3);
+        assert!(
+            kept.contains(&"[27328]\n".to_owned()),
+            "round {round}: merged collision-winner edit must be kept: {kept:?}"
+        );
+    }
+}
