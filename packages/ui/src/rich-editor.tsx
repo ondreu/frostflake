@@ -4025,6 +4025,14 @@ export default function RichEditor(props: PreviewProps) {
         onEdit={(edit) => controller.editProperties(edit)} />}
     </div>
   );
+  // On a phone the note must read first: the properties stay reachable, but
+  // behind a single control below the document instead of a wall of selects.
+  const phonePropertyCard = phone && propertyCard ? (
+    <details className="phone-properties">
+      <summary>{t("properties.summary", "Properties")} ({properties?.properties?.length ?? 0})</summary>
+      {propertyCard}
+    </details>
+  ) : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
   const commentPanel = host.listComments && <Comments items={comments?.revision === note.revision ? comments.items : null}
     selection={commentSelection} revision={note.revision} error={commentError} canWrite={canComment}
@@ -4157,11 +4165,12 @@ export default function RichEditor(props: PreviewProps) {
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
       {!phone && formatting}
-      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : propertyCard}
+      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : phone ? null : propertyCard}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
       </ViewContext.Provider>
+      {phonePropertyCard}
       {canWrite && blocks.map(({ element, unit, source }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>

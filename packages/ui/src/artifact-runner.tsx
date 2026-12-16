@@ -63,7 +63,7 @@ export function ArtifactRunner({
       if (!entry?.isIntersecting) return;
       observer.disconnect();
       setNear(true);
-    }, { rootMargin: "200px" });
+    }, { rootMargin: "800px" });
     observer.observe(container.current);
     return () => observer.disconnect();
   }, []);
@@ -158,7 +158,7 @@ export function ArtifactRunner({
       });
     }}>{t("artifact.run", "Run artifact")}</button>}
     {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto" }}>
-      {snapshot ? artifactDomElements(snapshot, send) : <p role="status">{t("artifact.starting", "Starting artifact…")}</p>}
+      {snapshot ? artifactDomElements(snapshot, send) : <p role="status">{t("artifact.starting", "Loading card…")}</p>}
     </div>}
     <details>
       <summary title={t("artifact.sourcePrecise", "Show source (Markdown)")}>{t("artifact.source", "See raw text")}</summary>

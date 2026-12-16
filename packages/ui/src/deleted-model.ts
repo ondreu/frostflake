@@ -5,12 +5,32 @@ import type { DeletedEntry, TrashEntry } from "./host";
 
 const fold = (path: string) => path.normalize("NFC").toLocaleLowerCase();
 
+// Internal vault bookkeeping is never a user-facing "deleted note": the
+// snapshot tombstone of a `.trash-meta` sidecar (for example
+// `.trash-meta/Start here.md.json`) outlives the note it describes.
+function internalPath(path: string): boolean {
+  return path.split("/").some((part) => /^\.(?:trash|trash-meta)$/i.test(part) || /\.json$/i.test(part));
+}
+
+/** Name and folder for a trash row, never a raw internal path or sidecar name. */
+export function displayDeletedRow(row: DeletedEntry): { name: string; folder: string } {
+  const parts = row.path.split("/");
+  const file = parts.pop() ?? row.path;
+  const name = file.replace(/\.json$/i, "").replace(/\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
+  const folder = parts.join("/");
+  return { name, folder: internalPath(row.path) || internalPath(folder) ? "" : folder };
+}
+
 export function mergeDeleted(snapshots: DeletedEntry[], trash: TrashEntry[]): DeletedEntry[] {
   const byPath = new Map<string, DeletedEntry>();
-  for (const row of snapshots) byPath.set(fold(row.path), row);
+  for (const row of snapshots) {
+    if (internalPath(row.path)) continue;
+    byPath.set(fold(row.path), row);
+  }
   // A trash entry is the more precise record when both sources name one
   // file: it carries the trash path the host can restore from.
   for (const entry of trash) {
+    if (internalPath(entry.originalPath)) continue;
     byPath.set(fold(entry.originalPath), {
       id: entry.trashPath,
       path: entry.originalPath,

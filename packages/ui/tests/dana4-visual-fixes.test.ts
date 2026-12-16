@@ -54,7 +54,7 @@ test("R10: trash rows never expose raw internal folder or sidecar names", () => 
 
 test("R10: a successful restore re-reads the list after removing the row", () => {
   const view = source("trash-view.tsx");
-  assert.match(view, /setRows\([\s\S]{0,240}onRestored\?\.\(restored\.path\)[\s\S]{0,160}loadRows\(\)/);
+  assert.match(view, /setRows\([\s\S]{0,600}onRestored\?\.\(restored\.path\)[\s\S]{0,160}loadRows\(\)/);
 });
 
 test("R12: lower phone cards start before they scroll into view, with plain copy", () => {

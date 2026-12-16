@@ -234,7 +234,8 @@ textarea { min-height: 120px; resize: vertical; }
 
 .cap {
   margin: 0; padding: 14px 9px 5px;
-  font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); font-weight: 600;
+  font-size: var(--type-label); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--color-text-muted); font-weight: 600;
 }
 .row {
   display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%;

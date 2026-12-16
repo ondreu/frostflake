@@ -3,19 +3,17 @@ import { errorMessage, type DeletedEntry, type NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { formatTimestamp } from "./display-copy";
-import { mergeDeleted } from "./deleted-model";
+import { displayDeletedRow, mergeDeleted } from "./deleted-model";
 
 // Vault-level Recently deleted: `.trash/` entries plus private snapshot
-// tombstones, including files removed outside the app. Restore is additive:
-// nothing here removes a trash entry or a snapshot.
+// tombstones, including files removed outside the app. Internal bookkeeping
+// paths are hidden and a restore re-reads the list so nothing is left over.
 
 function when(ms: number): string {
   if (!ms) return "";
   // The app's language is English; the machine's locale must not leak in.
   return formatTimestamp(ms);
 }
-const nameOf = (path: string) => path.split("/").pop()?.replace(/\.(md|csv|tsv|base|canvas|excalidraw)$/i, "") ?? path;
-const folderOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 
 export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
   host: NoteHost;
@@ -47,6 +45,16 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
     return () => { live = false; };
   }, [host, refresh]);
 
+  // After a restore the snapshot sidecar tombstone can still be listed by the
+  // host, so read the authoritative lists again instead of trusting the old row.
+  async function loadRows() {
+    const [deleted, trash] = await Promise.all([
+      host.listRecentlyDeleted?.() ?? Promise.resolve([]),
+      host.listTrash?.() ?? Promise.resolve([]),
+    ]);
+    setRows(mergeDeleted(deleted, trash));
+  }
+
   async function restore(row: DeletedEntry) {
     if (!canWrite || busyId) return;
     setBusyId(row.id);
@@ -62,6 +70,7 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
           : t("trash.restored", "Restored {path}.", { path: restored.path }),
       );
       onRestored?.(restored.path);
+      void loadRows().catch(() => { /* The optimistic removal above still holds. */ });
     } catch (cause) {
       onStatus?.(errorMessage(cause));
     } finally {
@@ -102,13 +111,15 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
       {error && <p className="notice" role="alert">{error}</p>}
       {rows.length === 0 && <p className="notice">{t("trash.empty", "No recently deleted files.")}</p>}
       <ul className="trash-list">
-        {rows.map((row) => (
+        {rows.map((row) => {
+          const shown = displayDeletedRow(row);
+          return (
           <li key={row.id} className="trash-row" data-trash-path={row.id} data-deleted-source={row.source}>
             <Icon name="trash" />
             <span className="trash-main">
-              <span className="trash-name">{nameOf(row.path)}</span>
+              <span className="trash-name">{shown.name}</span>
               <span className="trash-meta">
-                <span title={t("trash.rootFolderPrecise", "Vault root")}>{folderOf(row.path) || t("trash.rootFolder", "Main notebook")}</span>
+                <span title={t("trash.rootFolderPrecise", "Vault root")}>{shown.folder || t("trash.rootFolder", "Main notebook")}</span>
                 {row.time ? ` · ${when(Date.parse(row.time)) || row.time}` : ""}
                 {" · "}{row.source === "trash"
                   ? t("trash.sourceTrash", "Vault trash")
@@ -142,7 +153,8 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
               </>
             )}
           </li>
-        ))}
+          );
+        })}
       </ul>
     </section>
   );
