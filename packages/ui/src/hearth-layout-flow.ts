@@ -12,9 +12,9 @@ export type AddedCard = {
 };
 
 /**
- * Append a card to a Hearth layout. The current shell refuses an append when
- * the new rectangle exceeds the fixed dashboard's row limit; this helper is
- * that rule in executable form so the remove/re-add regression can be pinned.
+ * Append a card to a Hearth layout. A fixed dashboard that has run out of
+ * visible rows becomes scrollable so the card is reachable; the "full" error
+ * is reserved for the absolute grid cap, never for a viewport-sized count.
  */
 export function placeAddedCard(
   layout: HearthLayout,
@@ -23,12 +23,17 @@ export function placeAddedCard(
   viewportRows: number,
 ): AddedCard | null {
   const card = addCardGeometry(layout, definition);
-  const rectangles = [...projectCards(layout.cards, medium).values()];
+  const cards = [...layout.cards, card];
+  const rectangles = [...projectCards(cards, medium).values()];
   const requiredRows = Math.max(0, ...rectangles.map((rect) => rect.y + rect.h));
-  const rowLimit = !layout.scrollable ? Math.max(requiredRows, viewportRows) : undefined;
   const rect = medium ? card.grid.medium! : card.grid.wide;
-  if (rowLimit !== undefined && layout.cards.length && rectangles.length && rect.y + rect.h > rowLimit) return null;
-  return { layout: { ...layout, cards: [...layout.cards, card] }, card, scrollableEnabled: false };
+  if (rect.y + rect.h > HEARTH_MAX_ROWS || requiredRows > HEARTH_MAX_ROWS) return null;
+  const scrollableEnabled = !layout.scrollable && requiredRows > viewportRows;
+  return {
+    layout: { ...layout, cards, ...(scrollableEnabled ? { scrollable: true } : {}) },
+    card,
+    scrollableEnabled,
+  };
 }
 
 /** Removal is the inverse append: the entry leaves the layout, the saved source does not. */
