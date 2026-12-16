@@ -61,6 +61,7 @@ export function Shell(props: ShellProps) {
   const mobile = useIsMobile();
   return (
     <SettingsProvider sections={props.settingsSections} workspace={!mobile} initialSection={props.initialSettings} vaultKey={props.vaultKey}>
+      <SettingsBridgePublisher settingsBridge={props.settingsBridge} />
       {props.titleBar}
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
@@ -75,6 +76,15 @@ export function Shell(props: ShellProps) {
   );
 }
 
+/** Inside the provider: publish the real close callback for an ancestor. */
+function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: { close?: () => void } } }) {
+  const { close: closeSettings } = useSettings();
+  useEffect(() => {
+    if (settingsBridge) settingsBridge.current.close = closeSettings;
+  }, [settingsBridge, closeSettings]);
+  return null;
+}
+
 function ShellButton({ icon, label, onClick, expanded }: {
   icon: IconName; label: string; onClick: () => void; expanded?: boolean;
 }) {
@@ -83,13 +93,8 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  onOpenAi, settingsSections = [], settingsBridge }: ShellProps) {
+  onOpenAi, settingsSections = [] }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
-  useEffect(() => {
-    // Editor lives above the provider, so its own useSettings() sees only the
-    // default no-op. Publish the live close callback for its view changes.
-    if (settingsBridge) settingsBridge.current.close = closeSettings;
-  }, [settingsBridge, closeSettings]);
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
   const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | null>(null);
