@@ -1,6 +1,6 @@
 # Architect
 
-**Who:** Claude Code on the build desktop (may use Haiku subagents); Codex temporarily in the same role. When neither is available, the Hermes fallback profile `ff-architect` (`deepseek-v4.1-flash`) takes the Architect role. One architect owns a brief at a time.
+**Who:** Claude Code on the build desktop (may use Haiku subagents); Codex temporarily in the same role. When neither is available, the Hermes fallback profile `ff-architect` takes the Architect role. One architect owns a brief at a time.
 
 **Purpose:** decide how things should work before anyone builds them, and untangle what the others cannot.
 
