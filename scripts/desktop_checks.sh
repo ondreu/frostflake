@@ -113,32 +113,6 @@ window() {
   window_scripts "$desktop"
 }
 
-window_main_scripts() {
-  local desktop=$1
-  step "desktop window"
-  node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
-}
-
-window_main() {
-  local desktop
-  desktop="$(desktop_path)"
-  start_display
-  window_main_scripts "$desktop"
-}
-
-tags_search_scripts() {
-  local desktop=$1
-  step "desktop tags/search"
-  node scripts/desktop_tags_search.mjs "$desktop"
-}
-
-tags_search() {
-  local desktop
-  desktop="$(desktop_path)"
-  start_display
-  tags_search_scripts "$desktop"
-}
-
 rest() {
   local desktop
   desktop="$(desktop_path)"
@@ -173,8 +147,6 @@ case "$part" in
   all)    build; window "$@"; rest "$@" ;;
   build)  build ;;
   window) window "$@" ;;
-  window-main) window_main "$@" ;;
-  tags-search) tags_search "$@" ;;
   rest)   rest "$@" ;;
   rest1)  rest1 "$@" ;;
   rest2)  rest2 "$@" ;;
@@ -182,6 +154,6 @@ case "$part" in
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
 
-if [[ "$part" == all || "$part" == window-main || "$part" == tags-search || "$part" == rest || "$part" == rest1 || "$part" == rest2 || "$part" == rest3 ]]; then
+if [[ "$part" == all || "$part" == rest || "$part" == rest1 || "$part" == rest2 || "$part" == rest3 ]]; then
   printf '\nDesktop checks passed.\n'
 fi

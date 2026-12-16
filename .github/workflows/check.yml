@@ -304,6 +304,11 @@ jobs:
   desktop-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # DWARF dominates both the CI compile and the stored artifact that every
+      # downstream desktop job downloads. Debug assertions and the panic
+      # text the harnesses assert on are unchanged.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -371,12 +376,6 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-      - name: Run the desktop window checks
-        # Runs here, after the upload, so the window harness overlaps the
-        # rest1/rest2/rest3 fan-out instead of sitting behind another copy of
-        # the build artifact and apt setup on the critical path.
-        run: scripts/desktop_checks.sh --ci-part=window-main
-
   desktop-window:
     needs: desktop-build
     runs-on: ubuntu-24.04
@@ -402,8 +401,8 @@ jobs:
           cp tauri-driver-bin "$RUNNER_TEMP/bin/tauri-driver"
           chmod +x "$RUNNER_TEMP/bin/tauri-driver"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Run the desktop tags/search checks
-        run: scripts/desktop_checks.sh --ci-part=tags-search
+      - name: Run the desktop window and tags/search checks
+        run: scripts/desktop_checks.sh --ci-part=window
 
   # The remaining harnesses ran serially in one job (~15 min). Each group
   # starts its own display/driver against the same downloaded binaries, so all
