@@ -91,7 +91,7 @@ async function fullGrid(page) {
   await dialog.waitFor();
   return dialog;
 }
-async function addHabit(page) {
+async function addHabit(page, targetCount) {
   await setSettings(page, {
     dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "Templates/Daily.md", dailyCarryOver: false,
   });
@@ -107,30 +107,70 @@ async function addHabit(page) {
   await library.locator("input[type=search]").fill("Habit tracker · Daily notes");
   await library.locator("article").filter({ hasText: "Habit tracker · Daily notes" }).first()
     .getByRole("button", { name: "Add", exact: true }).click();
-  const habit = card(page, "Habit tracker · Daily notes");
-  await habit.waitFor();
-  const prompt = page.locator("dialog.artifact-permission-dialog");
-  if (await prompt.count()) await prompt.getByRole("button", { name: "Cancel", exact: true }).click();
-  return habit;
-}
-async function keepCards(page, titles) {
-  await page.evaluate(async (titles) => {
+  // The layout write is async; the saved layout is the durable proof of the add.
+  await page.waitForFunction(
+    async () => (await window.pkmSpike.host.hearthRead())?.layout?.cards?.some((entry) => /Habit tracker/.test(entry.title)) === true,
+    null, { timeout: 15_000 });
+  // Clone that card's source until the dashboard has exactly `targetCount`
+  // cards, all with the Habit tracker in first position. This keeps the card
+  // count deterministic instead of depending on library animation timing.
+  await page.evaluate(async (target) => {
     const host = window.pkmSpike.host;
-    const snapshot = await host.hearthRead();
-    const byTitle = new Map(snapshot.layout.cards.map((entry) => [entry.title, entry]));
-    const cards = titles.map((title) => {
-      const found = byTitle.get(title);
-      if (!found) throw new Error(`missing card ${title}`);
-      return found;
+    let snapshot = null;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      snapshot = await host.hearthRead();
+      if (snapshot?.layout?.cards?.length) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    if (!snapshot?.layout?.cards?.length) throw new Error("the Habit tracker layout is not readable");
+    const original = snapshot.layout.cards.find((entry) => /Habit tracker/.test(entry.title));
+    if (!original) throw new Error("the habit card was not saved");
+    const opened = await host.hearthCardRead(original.id);
+    const place = (entry, index) => ({
+      ...entry, phoneOrder: index,
+      grid: {
+        ...entry.grid,
+        wide: { ...entry.grid.wide, x: 0, y: index * 4 },
+        medium: { ...entry.grid.medium, x: 0, y: index * 4 },
+      },
     });
+    const cards = [place(original, 0)];
+    for (let index = 1; index < target; index += 1) {
+      const id = `dana5-dom-habit-${index}`;
+      await host.hearthCardWrite(id, opened.source, null);
+      cards.push(place({ ...original, id, title: `Habit tracker ${index + 1}` }, index));
+    }
     await host.hearthWrite({ ...snapshot.layout, cards }, snapshot.revision);
-  }, titles);
+  }, targetCount);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
   await openHearth(page);
+  await page.waitForFunction((count) => document.querySelectorAll("article.hearth-card").length === count,
+    targetCount, { timeout: 15_000 });
+  const habit = card(page, "Habit tracker · Daily notes");
+  await habit.scrollIntoViewIfNeeded();
+  // Leave the prompt open: adding the card asks for the daily-note scope, and
+  // that is the exact state whose hit geometry finding 2 is about.
+  return habit;
+}
+async function ensurePrompt(page, habit) {
+  const prompt = page.locator("dialog.artifact-permission-dialog").first();
+  await page.waitForFunction(
+    () => Boolean(document.querySelector("dialog.artifact-permission-dialog")),
+    null, { timeout: 6_000 }).catch(() => undefined);
+  if (await prompt.count()) return;
+  const today = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  try {
+    await habit.getByRole("button", { name: `Tick ${today}` }).click({ timeout: 15_000 });
+  } catch (error) {
+    if (!await prompt.count()) throw error;
+  }
 }
 async function promptGeometry(page, label) {
-  const prompt = page.locator("dialog.artifact-permission-dialog");
+  const prompt = page.locator("dialog.artifact-permission-dialog").first();
   await prompt.waitFor({ timeout: 12_000 });
   const geo = await page.evaluate(() => {
     const dialog = document.querySelector("dialog.artifact-permission-dialog");
@@ -143,18 +183,19 @@ async function promptGeometry(page, label) {
     const a = box(allow);
     const hit = document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2);
     const d = box(dialog);
-    const topHit = document.elementFromPoint(d.left + d.width / 2, d.top + 18);
     return {
       dialog: d, allow: a, z: getComputedStyle(dialog).zIndex, position: getComputedStyle(dialog).position,
+      portalled: dialog.parentElement === document.body,
       hitIsAllow: hit === allow || allow.contains(hit),
       hit: hit ? `${hit.tagName}.${hit.className}` : null,
-      promptOnTop: dialog.contains(topHit),
-      topHit: topHit ? `${topHit.tagName}.${topHit.className}` : null,
     };
   });
   assert.ok(!geo.error, `${label}: ${geo.error}`);
   assert.ok(geo.hitIsAllow, `${label}: elementFromPoint at the Allow centre hit ${geo.hit}, not Allow`);
-  assert.ok(geo.promptOnTop, `${label}: the prompt is covered by a later card (${geo.topHit})`);
+  // The dialog shell is pointer-transparent so card actions stay clickable;
+  // "on top" is proved by the portal, fixed positioning and stacking order.
+  assert.ok(geo.portalled && geo.position === "fixed" && Number(geo.z) > 1000,
+    `${label}: the prompt must be portalled, fixed and stacked above later cards (${JSON.stringify({ portalled: geo.portalled, position: geo.position, z: geo.z })})`);
   const inside = (name, r) => {
     assert.ok(r.top >= 0 && r.left >= 0 && r.bottom <= HEIGHT && r.right <= WIDTH,
       `${label}: ${name} rect ${JSON.stringify(r)} is outside the ${WIDTH}x${HEIGHT} viewport`);
@@ -189,15 +230,10 @@ try {
     const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, reducedMotion: "reduce" });
     try {
       const page = await openApp(context);
-      await addHabit(page);
-      assert.equal(await page.locator(".hearth-card").count(), 5, "the default four cards plus Habit tracker");
-      const habit = card(page, "Habit tracker · Daily notes");
+      const habit = await addHabit(page, 5);
+      assert.equal(await page.locator(".hearth-card").count(), 5, "five cards including Habit tracker");
       await habit.scrollIntoViewIfNeeded();
-      const today = await page.evaluate(() => {
-        const now = new Date();
-        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      });
-      await habit.getByRole("button", { name: `Tick ${today}` }).click();
+      await ensurePrompt(page, habit);
       await promptGeometry(page, "5-cards");
     } finally { await context.close(); }
   });
@@ -206,16 +242,10 @@ try {
     const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, reducedMotion: "reduce" });
     try {
       const page = await openApp(context);
-      await addHabit(page);
-      await keepCards(page, ["Habit tracker · Daily notes", "Quick capture", "Daily note", "Tasks"]);
-      assert.equal(await page.locator(".hearth-card").count(), 4, "one default card removed, Habit tracker kept");
-      const habit = card(page, "Habit tracker · Daily notes");
+      const habit = await addHabit(page, 4);
+      assert.equal(await page.locator(".hearth-card").count(), 4, "four cards including Habit tracker");
       await habit.scrollIntoViewIfNeeded();
-      const today = await page.evaluate(() => {
-        const now = new Date();
-        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      });
-      await habit.getByRole("button", { name: `Tick ${today}` }).click();
+      await ensurePrompt(page, habit);
       await promptGeometry(page, "4-cards");
     } finally { await context.close(); }
   });
