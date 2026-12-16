@@ -26,7 +26,7 @@ Legend: **Operational** (built, checked, usable on synthetic vaults),
 Nothing is used on a real vault yet; everything runs on synthetic vaults
 until the prototype is complete.
 
-Last updated: December 15, 2026.
+Last updated: December 16, 2026.
 
 ### Core
 
