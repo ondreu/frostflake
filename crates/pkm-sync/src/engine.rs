@@ -329,11 +329,14 @@ pub struct FileState {
     /// The head's content reference, kept for [`Engine::materialize`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<LazyContent>,
-    /// A local file survived an incoming tombstone (an edit or an
-    /// unpushed rename beat the delete, SSS-02/SSS-10): the next scan
-    /// re-asserts it under the tombstone head even when its revision
-    /// already matches the recorded one. Cleared when the re-assert
-    /// push lands.
+    /// A path still needs re-asserting on the server: either a local file
+    /// survived an incoming tombstone (an edit or an unpushed rename beat
+    /// the delete, SSS-02/SSS-10), or `apply_once` recorded a local winning
+    /// path that differs from the incoming metadata path (an unpushed
+    /// rename+edit whose bytes a later collision reset to the recorded
+    /// revision). In both cases the next scan re-asserts the file under the
+    /// recorded head even when its revision already matches. Cleared when
+    /// the re-assert push lands.
     #[serde(default)]
     pub revive: bool,
 }
@@ -1308,6 +1311,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         // then keeps the file alive under the tombstone head so the next
         // scan re-asserts it (rename or edit) instead of dropping it.
         let mut delete_survived = false;
+        // Set by the known-file branch when a local winning path differs
+        // from the incoming metadata path and still has to be pushed.
+        let mut path_reassert = false;
         // Web server mode does not download attachments until they are opened.
         // Keep the head's content reference in the state, and leave the replica
         // without a file; `scan` knows that is not a delete.
@@ -1817,6 +1823,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         }
                     }
                 }
+                // A local name that beat the incoming path must still reach
+                // the server: a later collision can reset the replica to the
+                // recorded revision before scan runs. Compute the flag here,
+                // before `final_path` moves into the state tail below.
+                path_reassert = !deleted && final_path != metadata.path;
                 // Record the winning path for the state tail below. A
                 // collision handled above already recorded the sibling.
                 if state_path_override.is_none() {
@@ -1831,6 +1842,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         // beat the delete), the state keeps it alive at its recorded path
         // so the next scan re-asserts it under the tombstone head (SSS-02).
         let survived_delete = deleted && delete_survived;
+        let revive = survived_delete || path_reassert;
         state.files.insert(
             version.file_id,
             FileState {
@@ -1845,7 +1857,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 materialized: true,
                 size: metadata.size,
                 content: None,
-                revive: survived_delete,
+                revive,
             },
         );
         Ok(())
