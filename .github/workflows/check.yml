@@ -92,12 +92,15 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check-tests
-      - name: Regenerate lockfiles temporarily
-        run: |
-          cargo generate-lockfile
-          (cd apps/desktop/src-tauri && cargo generate-lockfile)
-          (cd fuzz && cargo generate-lockfile)
+          # New key: the old entry holds artifacts built from a regenerated
+          # lockfile and cannot be reused. This job now builds from the
+          # committed Cargo.lock, the same input the cache key hashes.
+          shared-key: check-tests-locked
+      # Do not regenerate the lockfiles here. The cache key hashes the
+      # committed Cargo.lock (700 packages) while generate-lockfile resolves a
+      # different graph (668); every run restored a warm cache and then
+      # recompiled all 571 crates against the regenerated graph. The tracked
+      # locks are current and check.sh already verifies them with --locked.
       - name: Run the workspace tests and host asserts
         run: scripts/check.sh --ci-part=tests
 
