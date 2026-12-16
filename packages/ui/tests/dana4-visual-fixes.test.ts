@@ -9,6 +9,8 @@ test("R3: hearth cards fit their body content and show a visible scroll affordan
   const css = source("hearth.css");
   assert.match(css, /\.hearth-card-body\s*\{[^}]*scrollbar-width:\s*thin/s, "card body must show its scrollbar");
   assert.match(css, /\.hearth-card-body \.artefact-frame\s*\{[^}]*height:\s*auto/s, "card frame must not reserve a fixed 320px");
+  assert.match(css, /\.hearth-card-body \.artefact-frame textarea\s*\{[^}]*height:\s*60px/s, "capture textarea must fit a short card");
+  assert.match(source("hearth-grid.ts"), /HEARTH_ROW = 52/);
   const view = source("artifact-view.tsx");
   assert.match(view, /embedded\s*\?\s*undefined\s*:\s*fence\?\.height/, "embedded cards must not get an inline 360px max height");
 });
@@ -70,4 +72,6 @@ test("R13: section caps use the semantic label type token", () => {
   const cap = /\.cap\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
   assert.match(cap, /font-size:\s*var\(--type-label\)/, "cap must scale from the design token");
   assert.doesNotMatch(cap, /font-size:\s*9\.5px/);
+  const sectionTitle = /\.ctx section h2, \.side section h2 \{[^}]*\}/.exec(css)?.[0] ?? "";
+  assert.match(sectionTitle, /font-size:\s*var\(--type-label\)/, "specific section-title rule also overrides .cap");
 });
