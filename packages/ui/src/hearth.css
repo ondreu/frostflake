@@ -222,9 +222,18 @@
 }
 .hearth-card-head { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
 .hearth-card .hearth-card-head h2 { margin: 0; overflow-wrap: anywhere; color: var(--hearth-ink); font-size: 14px; font-weight: 650; }
-.hearth-card-body { min-height: 0; min-width: 0; overflow: auto; }
+.hearth-card-body { min-height: 0; min-width: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--hearth-boundary) transparent; }
+.hearth-card-body::-webkit-scrollbar { width: 8px; height: 8px; }
+.hearth-card-body::-webkit-scrollbar-thumb { background: var(--hearth-boundary); border-radius: 999px; }
+/* A card body is short; the fixed-height embed frame must not push its
+   buttons a third of a screen below the fold. */
+.hearth-card-body .artefact-frame { height: auto; max-height: none; }
 .hearth-card-body :is(.artifact-view,.artifact-runner) { margin: 0; border: 0; background: transparent; }
 .hearth-card-body .artifact-view > header { display: none; }
+.hearth-card-body .artifact-view-embedded main { display: flex; flex-direction: column; gap: 4px; }
+.hearth-card-body .artifact-view-embedded main > * { margin-block: 0; }
+/* The card header already names the card; the template's own heading is a duplicate. */
+.hearth-card-body .artefact-frame > main > h2:first-child { display: none; }
 .hearth-card-status { margin-block: 8px; color: var(--hearth-muted); }
 .hearth-text-button, .hearth-add { background: var(--hearth-surface); color: var(--hearth-ink); border: 1px solid var(--hearth-boundary); border-radius: 8px; }
 .hearth-add { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; min-height: 36px; }

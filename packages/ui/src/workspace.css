@@ -1336,3 +1336,23 @@ th:hover > .table-col-handle .table-handle-trigger,
   .base-calendar-grid .base-calendar-day { min-height: 64px; }
   .base-timeline-row { grid-template-columns: 110px minmax(0, 1fr); }
 }
+
+/* Phone notes read first: properties are one control below the document. */
+.phone-shell .preview .phone-properties {
+  margin-block: var(--space-6) var(--space-3);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--color-border);
+}
+.phone-shell .preview .phone-properties > summary {
+  min-height: var(--target-touch);
+  display: flex; align-items: center;
+  color: var(--color-text-secondary); font-size: var(--type-ui); cursor: pointer;
+}
+.phone-shell .preview .phone-properties .u-props { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.phone-shell .preview .phone-properties .prop-row {
+  display: grid; grid-template-columns: minmax(88px, 35%) minmax(0, 1fr) auto;
+  align-items: center; gap: var(--space-2);
+}
+.phone-shell .preview .phone-properties .u-props dd { min-width: 0; overflow-wrap: anywhere; }
+.phone-shell .preview .phone-properties .prop-input { width: 100%; min-width: 0; }
+.phone-shell .preview .phone-properties .prop-remove { opacity: 1; }
