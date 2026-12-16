@@ -124,6 +124,12 @@ jobs:
           (cd fuzz && cargo generate-lockfile)
       - name: Check the wasm target
         run: scripts/check.sh --ci-part=wasm
+      - name: Fetch syntax specs for the parity check
+        # wasm-parity.mjs reads crates/pkm-syntax/harness/specs by default.
+        # check-specs fetches its own copy in a separate job, so fetch it here
+        # instead of depending on a cross-job artifact; the parity command
+        # itself stays exactly as it was in the original check job.
+        run: bash crates/pkm-syntax/harness/fetch-specs.sh
       - name: Verify the syntax ABI and record release WASM size
         env:
           CARGO_INCREMENTAL: "0"
