@@ -231,6 +231,25 @@ async function replace(window, text, replacement) {
   }
 }
 
+// Polls for the durable conflict record with a bounded wait. A bare timeout
+// cannot say whether the app never published the record or published it on
+// the other device, so include the state that distinguishes the two.
+async function waitForPendingRecord(window, path, message) {
+  let records = [];
+  for (let tries = 0; tries < 300; tries += 1) {
+    records = await window.pendingConflicts().catch(() => []);
+    if (records.length === 1 && records[0].path === path) return records[0];
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const evidence = await window.run(`return JSON.stringify({
+    sync: document.querySelector('.sync-state')?.textContent ?? null,
+    status: document.querySelector('p.status')?.textContent ?? null,
+    note: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 160) ?? null,
+    calls: window.__pkmCalls ?? null,
+  })`).catch(() => "(unreadable)");
+  throw new Error(`${message}; last records: ${JSON.stringify(records)}; evidence: ${evidence}`);
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-sync-"));
 let session;
 let server;
@@ -379,13 +398,7 @@ try {
   await writeFile(join(laptop, DAILY), encode(daily));
   ({ server } = await startServer(serverState, port));
   assert.equal(syncLaptop().pushed, 1);
-  for (let tries = 0; ; tries += 1) {
-    const records = await window.pendingConflicts().catch(() => []);
-    if (records.length === 1 && records[0].path === DAILY) break;
-    assert.ok(tries < 300, "the pending-conflict record never appeared");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  const [record] = await window.pendingConflicts();
+  const record = await waitForPendingRecord(window, DAILY, "the pending-conflict record never appeared");
   assert.equal(record.binary, false, JSON.stringify(record));
   // The Daily line carries task/link syntax, so the kind may be
   // syntax_touch rather than same_words; either is the prompt case.
@@ -422,17 +435,20 @@ try {
   await openNote(window, DAILY);
   await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
     + ".includes('Draft the outline today')");
+  // Keep the window's edit unpublished until the laptop has landed, exactly
+  // as step 5 does. With the server up the window's background sync can win
+  // the race: the record then pends on the laptop and never appears here
+  // (scripts/desktop_sync_pending_race.py old mode: 0/12 desktop records).
+  server.kill("SIGKILL");
   await replace(window, "Draft the outline today", "Draft the outline tonight");
+  await window.until("return document.querySelector('.sync-state')?.textContent.startsWith('Offline, retrying')");
+  await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').textContent)");
   const desktopBoth = encode(bothBase.replace("Draft the outline today", "Draft the outline tonight"));
   const laptopBoth = bothBase.replace("Draft the outline today", "Draft the outline this morning");
   await writeFile(join(laptop, DAILY), encode(laptopBoth));
-  syncLaptop();
-  for (let tries = 0; ; tries += 1) {
-    const records = await window.pendingConflicts().catch(() => []);
-    if (records.length === 1 && records[0].path === DAILY) break;
-    assert.ok(tries < 300, "the second pending-conflict record never appeared");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
+  ({ server } = await startServer(serverState, port));
+  assert.equal(syncLaptop().pushed, 1);
+  await waitForPendingRecord(window, DAILY, "the second pending-conflict record never appeared");
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(laptopBoth));
   assert.equal(await window.resolvePending(DAILY, "keep_both"), true);
   assert.deepEqual(await readFile(join(desktop, DAILY)), desktopBoth);
