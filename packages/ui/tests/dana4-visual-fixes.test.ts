@@ -67,6 +67,12 @@ test("R12: lower phone cards start before they scroll into view, with plain copy
   assert.match(runner, /t\("artifact\.starting",\s*"Loading card…"\)/);
 });
 
+test("F20 harness scrolls the phone card list fully before measuring the dock", () => {
+  const harness = readFileSync(new URL("../../scripts/web_fix_hearth_1214.mjs", import.meta.url), "utf8");
+  const block = harness.slice(harness.indexOf("item 6/F20"), harness.indexOf("item 6/F3"));
+  assert.match(block, /\.hearth-scroll/, "must scroll the card container to its end, not rely on scrollIntoViewIfNeeded");
+});
+
 test("R13: section caps use the semantic label type token", () => {
   const css = source("ui.css");
   const cap = /\.cap\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
