@@ -392,6 +392,14 @@ export function matchPending<T extends UnitLike>(
   minByte: number,
 ): ({ unit: T; map: CharMap } | { units: T[]; map: CharMap }) | null {
   const typedLines = text.split(/\n+/).filter((line) => line.length > 0);
+  // A typed line carries its Markdown syntax (e.g. "- [ ] A") while the saved
+  // unit's map holds only the visible text ("A"). Fast typing captures several
+  // Enter-separated lines in one append, so every continuation must be matched
+  // by its raw bytes too or the whole append is discarded and written again.
+  const matchesTypedLine = (candidate: T, line: string): boolean => {
+    if (buildUnit(bytes, candidate).map.text === line) return true;
+    return decode(bytes, candidate.start, candidate.end).replace(/\r\n/g, "\n") === line;
+  };
   // A pending paragraph that grew a second line by Enter ("- one" then
   // "two") was saved as two units; the first one starts the text and is not
   // the whole of it. Match it by its first line as raw bytes, so the node
@@ -462,12 +470,27 @@ export function matchPending<T extends UnitLike>(
         // One list item plus its continuation keeps the extra lines in a
         // single unit's text; plain paragraphs after Enter became their own
         // units, so every remaining line must match one, in order.
-        const matched = following.length > 0 && (
+        const matched = following.length > 0 && rest.length === following.length && (
           nextText === rest.join("\n")
-          || rest.every((line, index) => following[index]
-            && buildUnit(bytes, following[index]).map.text === line)
+          || rest.every((line, index) => matchesTypedLine(following[index], line))
         );
-        if (matched) return { units: [unit, ...following], map: built.map };
+        if (matched) {
+          // Span every saved unit with one map: a map of only the first unit
+          // leaves the later ones to be built again while this node still holds
+          // their text, which is how fast typing produced duplicate lines.
+          const all = [unit, ...following];
+          const maps = all.map((candidate) => buildUnit(bytes, candidate).map);
+          return {
+            units: all,
+            map: {
+              text: maps.map((map) => map.text).join("\n"),
+              marks: maps.flatMap((map, index) => index === 0 ? map.marks : [map.marks[0] ?? "", ...map.marks]),
+              left: maps.flatMap((map) => map.left),
+              right: maps.flatMap((map) => map.right),
+              containers: maps.flatMap((map) => map.containers),
+            },
+          };
+        }
       }
       continue;
     }
