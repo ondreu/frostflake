@@ -4,6 +4,7 @@ import type { ArtifactRecord } from "./artifact-types";
 import type { HearthLibraryTemplate } from "./hearth-templates";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { plainArtifactDescription } from "./artifact-grants.ts";
 import { artifactStateSnapshot as parseArtifactStateSnapshot } from "./hearth-state";
 import "./hearth-library.css";
 
@@ -272,7 +273,7 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
           ? t("hearth.library.hosts", "Potential network hosts found in source: {hosts}. The artifact will request host permissions when run.", { hosts: imported.hosts.join(", ") })
           : t("hearth.library.permissionsDeferred", "No permissions are granted by import. The artifact will ask for any required access when run.")}</p>
         {imported.bridgeCalls.length > 0 && <p className="hearth-library__permission-note">{t("hearth.library.bridgeCalls", "Potential bridge calls found in source: {calls}. Permission checks still apply when run.", { calls: imported.bridgeCalls.join(", ") })}</p>}
-        <details className="hearth-library__source"><summary>{t("hearth.library.showSource", "View source (not executed)")}</summary><pre><code>{imported.item.source.slice(0, 40_000)}</code></pre></details>
+        <details className="hearth-library__source"><summary>{t("hearth.library.previewSource", "Show the card's code (not run)")}</summary><pre><code>{imported.item.source.slice(0, 40_000)}</code></pre></details>
         <div className="hearth-library__actions">
           {imported.stateSnapshot?.length ? <label className="hearth-library__restore"><input type="checkbox" checked={!!restore[imported.item.id]} onChange={(event) => setRestore((v) => ({ ...v, [imported!.item.id]: event.currentTarget.checked }))} />{t("hearth.library.restoreState", "Restore saved state snapshot")}</label> : null}
           <button type="button" className="hearth-library__secondary" disabled={pending} onClick={saveImported}>{t("hearth.library.saveToMine", "Save to My artifacts")}</button>
@@ -291,8 +292,8 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
         return <article className="hearth-library__item" key={`${tab}:${item.id}`}
           data-hearth-library-entry={definition ? "true" : undefined} data-hearth-library-id={definition?.id}>
           <div className="hearth-library__item-icon"><Icon name={tab === "templates" ? "spark" : "file"} /></div>
-          <div className="hearth-library__item-content"><h3>{item.title}</h3><p>{item.description}</p>
-            <details className="hearth-library__source"><summary>{t("hearth.library.previewSource", "Preview source · not executed")}</summary><pre><code>{item.source.slice(0, 40_000)}</code></pre></details>
+          <div className="hearth-library__item-content"><h3>{item.title}</h3><p>{plainArtifactDescription(item.description)}</p>
+            <details className="hearth-library__source"><summary>{t("hearth.library.previewSource", "Show the card's code (not run)")}</summary><pre><code>{item.source.slice(0, 40_000)}</code></pre></details>
             {definition?.stateSnapshot?.length ? <label className="hearth-library__restore"><input type="checkbox" checked={!!restore[definition.id]} onChange={(event) => setRestore((v) => ({ ...v, [definition.id]: event.currentTarget.checked }))} />{t("hearth.library.restoreState", "Restore saved state snapshot")}</label> : null}
             {definition && renaming === definition.id && <form className="hearth-library__rename" onSubmit={(event) => { event.preventDefault(); saveRename(definition); }}>
               <label>{t("hearth.library.renameLabel", "Artifact name")}
