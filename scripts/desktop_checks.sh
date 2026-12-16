@@ -8,8 +8,22 @@
 # Needs WebKitGTK 4.1 (libwebkit2gtk-4.1-dev), WebKitWebDriver
 # (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
 # tauri-driver --locked). CI runs it in the `desktop` job.
+#
+# CI splits the stages over parallel jobs with --ci-part=build|window|rest.
+# Every stage still runs, exactly once; without --ci-part the whole script runs
+# in sequence (the local gate and the default CI invocation stay unchanged).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+part=all
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --ci-part=*) part="${arg#--ci-part=}" ;;
+    *) args+=("$arg") ;;
+  esac
+done
+if ((${#args[@]} > 0)); then set -- "${args[@]}"; else set --; fi
 
 step() { printf '\n== %s\n' "$*"; }
 cleanup() {
@@ -18,55 +32,80 @@ cleanup() {
 }
 trap cleanup EXIT
 
-step "build"
-[[ -d apps/desktop/node_modules ]] || npm --prefix apps/desktop ci --no-audit --no-fund
-npm --prefix apps/desktop run build
-cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
-# The desktop crate is its own workspace, so the root checks never ran its
-# unit tests (December 12: the closed-stderr regression test lives there).
-cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
-cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
-# The desktop crate is its own workspace; CARGO_TARGET_DIR moves its output.
-desktop="${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/debug/pkm-desktop"
+desktop_path() { printf '%s\n' "${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/debug/pkm-desktop"; }
 
-if [[ -z "${DISPLAY:-}" ]]; then
-  Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 &
-  xvfb=$!
-  export DISPLAY=:97
-  sleep 1
+start_display() {
+  if [[ -z "${DISPLAY:-}" ]]; then
+    Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 &
+    xvfb=$!
+    export DISPLAY=:97
+    sleep 1
+  fi
+  tauri-driver >/dev/null 2>&1 &
+  driver=$!
+  sleep 2
+}
+
+build() {
+  step "build"
+  [[ -d apps/desktop/node_modules ]] || npm --prefix apps/desktop ci --no-audit --no-fund
+  npm --prefix apps/desktop run build
+  cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+  # The desktop crate is its own workspace, so the root checks never ran its
+  # unit tests (December 12: the closed-stderr regression test lives there).
+  cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+  cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
+}
+
+window() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  step "desktop window"
+  node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
+  node scripts/desktop_tags_search.mjs "$desktop"
+}
+
+rest() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  step "desktop safety backup"
+  node scripts/desktop_safety_backup.mjs "$desktop"
+  step "desktop attachments"
+  node scripts/desktop_attachments.mjs "$desktop"
+  step "desktop embeds"
+  node scripts/desktop_embeds.mjs "$desktop"
+  step "desktop csv conversion"
+  node scripts/desktop_csv_convert.mjs "$desktop"
+  step "desktop full-grid parity"
+  node scripts/desktop_grid_parity.mjs "$desktop"
+  step "desktop sync"
+  node scripts/desktop_sync.mjs "$desktop" target/debug
+  step "desktop welcome"
+  node scripts/desktop_welcome.mjs "$desktop"
+  step "desktop panic log"
+  node scripts/desktop_panic_log.mjs "$desktop"
+  step "desktop create vault"
+  node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
+  step "desktop mesh"
+  node scripts/desktop_mesh.mjs "$desktop" target/debug
+  step "desktop mesh setup"
+  node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
+  step "desktop mesh, two app instances"
+  node scripts/desktop_mesh_two_apps.mjs "$desktop"
+  step "desktop server setup"
+  node scripts/desktop_server_setup.mjs "$desktop" target/debug
+}
+
+case "$part" in
+  all)    build; window "$@"; rest "$@" ;;
+  build)  build ;;
+  window) window "$@" ;;
+  rest)   rest "$@" ;;
+  *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
+esac
+
+if [[ "$part" == all || "$part" == rest ]]; then
+  printf '\nDesktop checks passed.\n'
 fi
-tauri-driver >/dev/null 2>&1 &
-driver=$!
-sleep 2
-
-step "desktop window"
-node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
-node scripts/desktop_tags_search.mjs "$desktop"
-step "desktop safety backup"
-node scripts/desktop_safety_backup.mjs "$desktop"
-step "desktop attachments"
-node scripts/desktop_attachments.mjs "$desktop"
-step "desktop embeds"
-node scripts/desktop_embeds.mjs "$desktop"
-step "desktop csv conversion"
-node scripts/desktop_csv_convert.mjs "$desktop"
-step "desktop full-grid parity"
-node scripts/desktop_grid_parity.mjs "$desktop"
-step "desktop sync"
-node scripts/desktop_sync.mjs "$desktop" target/debug
-step "desktop welcome"
-node scripts/desktop_welcome.mjs "$desktop"
-step "desktop panic log"
-node scripts/desktop_panic_log.mjs "$desktop"
-step "desktop create vault"
-node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
-step "desktop mesh"
-node scripts/desktop_mesh.mjs "$desktop" target/debug
-step "desktop mesh setup"
-node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
-step "desktop mesh, two app instances"
-node scripts/desktop_mesh_two_apps.mjs "$desktop"
-step "desktop server setup"
-node scripts/desktop_server_setup.mjs "$desktop" target/debug
-
-printf '\nDesktop checks passed.\n'
