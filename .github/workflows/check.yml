@@ -63,7 +63,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check-lint
+          shared-key: check
       - name: Regenerate lockfiles temporarily
         run: |
           cargo generate-lockfile
@@ -115,7 +115,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check-wasm
+          shared-key: check
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
@@ -168,7 +168,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check-specs
+          shared-key: check
       - name: Check the syntax harness
         env:
           CARGO_INCREMENTAL: "0"
@@ -192,7 +192,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check-smoke
+          shared-key: check
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
