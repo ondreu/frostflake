@@ -1369,8 +1369,21 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
-  await objectsWindow.until(`return /^A note with this name already exists/.test(
-    document.querySelector("dialog.new-object [role=alert]")?.textContent ?? "")`);
+  try {
+    await objectsWindow.until(`return /^A note with this name already exists/.test(
+      document.querySelector("dialog.new-object [role=alert]")?.textContent ?? "")`);
+  } catch (error) {
+    // The dialog state at the timeout tells a product refusal from a harness race.
+    const evidence = await objectsWindow.run(`return JSON.stringify({
+      dialogs: [...document.querySelectorAll('dialog')].map((node) => ({
+        open: node.open, className: node.className, text: (node.textContent ?? '').slice(0, 400)
+      })),
+      title: document.querySelector("dialog.new-object input[placeholder='Ada Example']")?.value ?? null,
+      alerts: [...document.querySelectorAll('[role=alert]')].map((node) => node.textContent),
+      status: document.querySelector('p.status')?.textContent ?? null
+    })`);
+    throw new Error(`duplicate-title alert: ${evidence}\n${error}`);
+  }
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Cancel")));
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
   await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='People/Person.base']"));

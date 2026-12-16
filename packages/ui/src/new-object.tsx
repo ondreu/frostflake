@@ -208,6 +208,10 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   onCreated: (receipt: ObjectReceipt, status: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  // `close()` queues a `close` event. When this dialog unmounts after a
+  // successful create, that event can arrive after the next dialog mounts;
+  // it must not close the replacement before its refusal is rendered.
+  const closing = useRef(false);
   const [typeName, setTypeName] = useState(() => startingTypeName(types, initialType, ""));
   const type = types.find((candidate) => candidate.name === typeName);
   const [title, setTitle] = useState("");
@@ -220,7 +224,7 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   useEffect(() => {
     const element = dialog.current;
     if (element && !element.open) element.showModal?.();
-    return () => element?.close?.();
+    return () => { closing.current = true; element?.close?.(); };
   }, []);
   useEffect(() => {
     let live = true;
@@ -256,7 +260,8 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   }
 
   return (
-    <dialog ref={dialog} className="new-object" aria-label="New object" onClose={onClose}
+    <dialog ref={dialog} className="new-object" aria-label="New object"
+      onClose={() => { if (!closing.current) onClose(); }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <form className="new-object-box" onSubmit={(event) => { event.preventDefault(); void create(); }}>
         <header>
