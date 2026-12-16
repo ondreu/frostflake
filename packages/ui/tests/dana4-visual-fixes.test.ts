@@ -71,6 +71,7 @@ test("F20 harness scrolls the phone card list fully before measuring the dock", 
   const harness = readFileSync(new URL("../../../scripts/web_fix_hearth_1214.mjs", import.meta.url), "utf8");
   const block = harness.slice(harness.indexOf("item 6/F20"), harness.indexOf("item 6/F3"));
   assert.match(block, /\.hearth-scroll/, "must scroll the card container to its end, not rely on scrollIntoViewIfNeeded");
+  assert.match(block, /waitForFunction/, "must wait for card frames before measuring");
 });
 
 test("R13: section caps use the semantic label type token", () => {

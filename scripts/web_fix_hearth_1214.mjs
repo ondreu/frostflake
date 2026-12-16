@@ -246,11 +246,20 @@ try {
       // Cards now load as soon as the view mounts, so the list can grow after
       // scrollIntoViewIfNeeded; scroll to the container's real end, where its
       // bottom padding keeps the last card clear of the fixed phone dock.
+      await page.waitForFunction(() => {
+        const frames = [...document.querySelectorAll(".hearth-card .artefact-frame")];
+        return frames.length > 0 && frames.every((frame) => frame.getBoundingClientRect().height > 0);
+      }, null, { timeout: 10_000 });
       await page.evaluate(() => {
         const scroll = document.querySelector(".hearth-scroll");
         if (scroll) scroll.scrollTop = scroll.scrollHeight;
       });
       await page.waitForTimeout(300);
+      // A late snapshot can still grow the list; pin to its real end again.
+      await page.evaluate(() => {
+        const scroll = document.querySelector(".hearth-scroll");
+        if (scroll) scroll.scrollTop = scroll.scrollHeight;
+      });
       const boxes = await page.locator(".hearth-card input[type=checkbox]").evaluateAll((items) =>
         items.map((item) => ({ width: item.getBoundingClientRect().width, height: item.getBoundingClientRect().height })));
       for (const box of boxes) assert.ok(box.width <= 24 && box.height <= 24, `stray checkbox box ${JSON.stringify(box)}`);
