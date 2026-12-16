@@ -104,6 +104,17 @@ Watch points for the first week (from the architecture review, December 14):
 - Build desktop load: at most two heavy jobs; one when a browser or Android job runs.
 - Lessons from December 15: no private lock directories; a timing test failing after a change to the measured path is real; when merging test harnesses, keep the side that matches the merged UI.
 
+## Swarm night, December 15–16, 2026
+
+- User triage (December 15, 22:19 CET): Dana run 3 open items N1, N2, N10, N8, User 16b, User 9, User 22/23 and F26 are LATER — no Dev briefs until the user says otherwise.
+- User permission (December 15, 22:19 CET): the orchestrator may clean refused leftovers of its own tasks on the build desktop (own checkout, target, /tmp files). Done: the `web-spike-pauses` checkout (475 MB), its 2.7 GB target, `/tmp/web-spike.bundle`, `/tmp/launch_web_checks.sh` and `/tmp/ff-web-spike-logs` removed (data disk 70 → 73 GB free).
+- `frostflake-ops.local.md` lives at `/opt/data/frostflake-ops.local.md` (symlinked into every `ff-*` profile) with a copy on the build desktop at `/var/home/ondreu/frostflake-ops.local.md`.
+- Merged `230c0705ae` (PR #16, December 15, 20:00 UTC): swarm migration — kanban as live state, plan.md decision log, Dana VISUAL pass, orchestrator AREA field, machine PR gate, check.yml on pull requests.
+- Merged `20ed18aa06` (PR #18, rebased, December 16, 03:54 UTC): web_spike stall fix `399bedf597` — the two ~6-minute silent gaps in `createImport` came from removed UI controls called with `.catch(() => {})` burning the 30 s action timeout; web log 19m36s vs 27m39s before; 6/6 and Reviewer GO.
+- Integration PR #20 (this PR) brings three branches on top of `20ed18aa06`: CI split `a610ea4e33` (check.yml builds each app once and fans web/desktop tests out to parallel jobs with fail-closed aggregators; six contexts preserved; wall time 27m43s vs 28m22s baseline — the 10–12 min goal was NOT reached: critical path desktop-build 11m52s + desktop-rest 15m29s, check 20m51s, web-spike 17m49s); `dev/web-shell-knowledge-tab` `241ac267c` (the `web_shell.mjs` Knowledge-tab race: wait for the filtered quick-access option before Enter; probe mode is opt-in and off in CI); `iris/novice-run4` `dff56f8bab` (Dana run 4 report and 76 screenshots).
+- Dana run 4 (`docs/testing/novice-2026-12-15-run4.md`, tested `230c0705ae`): re-check FIXED N4, N5, N6, N11, N12, N13; PARTLY N3 (Escape on a selected cell still closes the full-screen grid) and N7 (the link opens Trash but Settings stays on top); STILL BROKEN N9 (Quick capture keeps the text after saving). 13 new findings (2 BUG: R1 a freshly typed checklist item shows `- [ ]` inside its checkbox, R2 a false "No such Person note yet." warning; 5 CONFUSING R7–R11; 6 VISUAL R3–R6, R12, R13 — Hearth cards clip once a fifth card exists, phone property wall, tiny section labels, duplicated card titles). Awaiting user triage. Not run: Firefox, Linux desktop, Android, OS clipboard, plain-HTTP LAN origin.
+- `main` is branch-protected (six required contexts, strict up-to-date, linear history, enforce admins): direct pushes are declined. Merges go through the machine PR (`gh pr merge --rebase`); after one PR merges, other open PRs must merge current main and re-gate. Orchestrator records (plan.md, verification.md, history) also travel through a machine PR.
+
 ## Next work
 
 Only actionable, not-yet-done items are listed; completed work is in the history files.
@@ -125,6 +136,9 @@ Dana run 3 (`docs/testing/novice-2026-12-15-run3.md`, tested `81fe2c6e`): 35 of 
 - Not run in Dana run 3: Linux desktop, Firefox, Android, OS clipboard between native apps, plain-HTTP LAN origin.
 
 Then:
+- Dana run 4 triage with the user: R1–R13, N9 STILL BROKEN, N3 and N7 PARTLY — the top findings are the two BUGs (R1 checklist ghost `- [ ]`, R2 false "No such Person note yet.") and the Hearth card clipping (R3).
+- CI wall-time follow-up brief: after the split the gate is still ~27.5 min; the critical path is desktop-build + desktop-rest (15m29s), and check (20m51s) / web-spike (17m49s) dominate.
+- Open PRs waiting for a decision: #15 (dev/dry-run-20261215, docs-only verification bullet from the dry run) and #17 (Swarm: Hermes fallback architect role, docs).
 - Swarm handover done December 15 (see Handover to the swarm above).
 - Decide the unmerged branches in `docs/handover/branches-2026-12-15-final.md`.
 - Conflict resolver: verify touch on Android.
