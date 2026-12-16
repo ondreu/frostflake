@@ -465,6 +465,19 @@ export function missingDeclared(type: ObjectType, properties: [string, Json][]):
 }
 
 /**
+ * The note title a link property's value names, whether the value is a plain
+ * title or an Obsidian wikilink (`[[Folder/Name|Label#Heading]]`). Suggestions
+ * are titles, so comparing the raw frontmatter string would always look broken.
+ */
+export function linkValueTitle(value: string): string {
+  let text = value.trim();
+  if (text.startsWith("[[") && text.endsWith("]]")) text = text.slice(2, -2).trim();
+  text = text.split("|")[0].split("#")[0].trim();
+  const last = text.split("/").pop() ?? text;
+  return last.replace(/\.md$/i, "").trim();
+}
+
+/**
  * Titles a link property can point at: the top-level notes of the target
  * type's folder when it has no variables (the create dialog's rule).
  */

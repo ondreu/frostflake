@@ -50,6 +50,8 @@ export type ShellProps = {
   mobileStatus?: string;
   mobileFab?: ReactNode;
   settingsSections?: SettingsSection[];
+  /** Lets an ancestor use the real close callback from inside SettingsProvider. */
+  settingsBridge?: { current: { close?: () => void } };
   initialSettings?: string;
   vaultKey?: string;
   probe?: ReactNode;
@@ -81,8 +83,13 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  onOpenAi, settingsSections = [] }: ShellProps) {
+  onOpenAi, settingsSections = [], settingsBridge }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
+  useEffect(() => {
+    // Editor lives above the provider, so its own useSettings() sees only the
+    // default no-op. Publish the live close callback for its view changes.
+    if (settingsBridge) settingsBridge.current.close = closeSettings;
+  }, [settingsBridge, closeSettings]);
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
   const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | null>(null);

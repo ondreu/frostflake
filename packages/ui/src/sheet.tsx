@@ -351,8 +351,10 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
 }
 
 /** A CSV/TSV code block in a note: the same grid as a CSV attachment. */
-export function CsvFenceView({ host, notePath, unitStart, onStatus }: {
+export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted }: {
   host: NoteHost; notePath: string; unitStart: number; onStatus: (status: string) => void;
+  /** Adopts the saved snapshot so the converted table shows without a reload. */
+  onConverted?: (saved: Snapshot) => void;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
   const [index, setIndex] = useState<number | undefined>(undefined);
@@ -377,6 +379,9 @@ export function CsvFenceView({ host, notePath, unitStart, onStatus }: {
       const next = await host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
       setNote(next);
       onStatus("Saved.");
+      // Only convert-back uses apply(): adopt the saved bytes into the live
+      // editor unit, or the note changes while the fence keeps rendering (R8).
+      onConverted?.(next);
     } catch (error) {
       onStatus(errorMessage(error));
     }

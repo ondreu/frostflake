@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { columnName } from "./grid";
-import { GRID_TOOLS, inferColumnType } from "./grid-tools";
+import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import {
   calculate, columnValues, displayedOrder, escapeCell, gridCommand, inRange, jumpFocus,
@@ -57,6 +57,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   function write(value: string) {
     if (canWrite) edit(active, escapeCell(value));
   }
+  // An undo/redo changes the order again, so a message from the earlier action
+  // (such as "Writing this order to the note.") must not linger (R9).
+  function actUndo() { setStatus(""); undo?.(); }
+  function actRedo() { setStatus(""); redo?.(); }
   function select(next: GridPosition, extend = false) {
     setAt(next);
     if (!extend) setAnchor(next);
@@ -97,7 +101,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
     }) : null;
     if (command) {
       event.preventDefault();
-      if (command === "undo") undo?.(); else redo?.();
+      if (command === "undo") actUndo(); else actRedo();
       return;
     }
     if (ctrl && ["c", "x", "v"].includes(event.key.toLowerCase())) {
@@ -108,6 +112,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      // The cell bar protects its own Escape. A focused cell must do the same,
+      // or the key reaches FullScreen and closes the whole table (N3).
+      event.stopPropagation();
       select(position);
       return;
     }
@@ -162,12 +169,16 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
       disabled: row === 0 || row + 1 >= rows.length },
   ];
   const typeHint = inferColumnType(rows, column);
+  const statusMessage = gridStatusMessage({
+    query, count: Math.max(0, shownRows.length - 1), total: Math.max(0, rows.length - 1), status,
+    label: (count, total) => t("grid.filteredCount", "Showing {count} of {total} rows.", { count, total }),
+  });
 
   return <div className={`markdown-grid${freeze ? " sheet-freeze" : ""}`}>
     <div className="grid-toolbar" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
       <div className="toolgroup">
-        {canWrite && tool("undo", undefined, undo, undefined, !undo)}
-        {canWrite && tool("redo", undefined, redo, undefined, !redo)}
+        {canWrite && tool("undo", undefined, actUndo, undefined, !undo)}
+        {canWrite && tool("redo", undefined, actRedo, undefined, !redo)}
       </div>
       <span className="tool-divider" aria-hidden="true" />
       <div className="toolgroup">
@@ -288,11 +299,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
           }}>{t("grid.exportXlsx", "Export XLSX")}</button>}
         </div>
       </details>
-      {(status || query) && <span className="grid-status" role="status">
-        {query && t("grid.filteredCount", "Showing {count} of {total} rows.", {
-          count: Math.max(0, shownRows.length - 1), total: Math.max(0, rows.length - 1),
-        })}{query && status ? " " : ""}{status}
-      </span>}
+      {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
     </div>
     <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} onCommit={write} />
     <div className="base-scroll fullscreen-table">

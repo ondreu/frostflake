@@ -62,6 +62,22 @@ export function stripDuplicateTaskMarker(rawPrefix: string, text: string): strin
   return typed ? text.slice(typed.length) : text;
 }
 
+/**
+ * Whether a dirty node must be rebuilt from the saved bytes after a save.
+ * TYP-01: several Enter-separated paragraphs are captured as one append, so
+ * the head node can hold only its first line while the note holds them all.
+ * R1: the live node can still show a task marker the save stripped, so the
+ * raw text disagrees with the clean bytes while the file itself is correct.
+ * A real edit typed during the save stays dirty either way.
+ */
+export function rebuildFromBytes(o: {
+  rebased: boolean; liveText: string; baseText: string; taskPrefix: string | null;
+}): boolean {
+  if (!o.rebased || !o.liveText || o.liveText === o.baseText) return false;
+  if (o.baseText.startsWith(o.liveText)) return true;
+  return o.taskPrefix !== null && stripDuplicateTaskMarker(o.taskPrefix, o.liveText) === o.baseText;
+}
+
 /** The line ending new lines in this text get: its first one, else `fallback`. */
 export function lineEnding(raw: string, fallback = "\n"): "\n" | "\r\n" {
   const match = /\r\n|\n/.exec(raw);
