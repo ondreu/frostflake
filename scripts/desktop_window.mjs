@@ -17,6 +17,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { waitForSavedDraft } from "./draft_restart_wait.mjs";
+import { openSwitcher, reloadDocument } from "./desktop_goto.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [desktopBinary, mcpBinary] = process.argv.slice(2).map((path) => resolve(path));
@@ -112,10 +113,10 @@ class Window {
   }
   /** Opens a file through the quick switcher (the exact path ranks first). */
   async goTo(path) {
-    // React listens at the document root: the event must bubble, and newer
-    // shells no longer attach the shortcut directly to window.
-    await this.run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }));");
-    await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
+    // React attaches the shortcut listener on window in an effect after the
+    // first paint; the button can exist before that. Retry until the dialog
+    // is really open instead of dispatching once into a not-yet-ready page.
+    await openSwitcher(this);
     await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   }
   async until(script, ...args) {
@@ -1069,8 +1070,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     return { editor: editor.length, disk: disk.length };
   };
   const settled = await assertAllLines("after settling");
-  await emptyWindow.run("window.location.reload()");
-  await emptyWindow.until("return document.querySelector('button.quick-open') !== null");
+  await reloadDocument(emptyWindow);
   await emptyWindow.goTo(BURST_DESKTOP);
   await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   const restarted = await assertAllLines("after restart");
