@@ -2129,6 +2129,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // the winner's synced bytes are shown.
                     let bytes = self.replica.read(&winner.path).await?;
                     self.store.save_base(&current, &bytes).await?;
+                    // The pending record below is pruned once the shown head
+                    // moves; the local side must reach server history now, or
+                    // its bytes survive only as an orphaned local base.
+                    self.retain_in_history(winner_file, &winner.path, &current, &bytes)
+                        .await?;
                     let binary = pkm_core::is_binary_content(&winner.path, &bytes);
                     state.conflicts.insert(
                         winner_file,
@@ -2164,6 +2169,60 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             }
             report.renamed.push((lost.path, to));
         }
+        Ok(())
+    }
+
+    /// Keeps local bytes as a retained server-history version of an
+    /// existing file without moving its head. The version deliberately names
+    /// no parent, so against an existing head the server answers `Conflict`
+    /// and stores it at seq 0 (retained history, no sequence bump) where
+    /// every device can fetch the bytes. Best effort like the loser push in
+    /// [`Self::merge_into`]: without a head, or if the transport refuses, the
+    /// caller's local base and pending record still hold the bytes.
+    async fn retain_in_history(
+        &self,
+        file_id: FileId,
+        path: &str,
+        revision: &str,
+        bytes: &[u8],
+    ) -> Result<(), SyncError> {
+        let Ok(heads) = self.transport.heads().await else {
+            return Ok(());
+        };
+        if !heads
+            .heads
+            .iter()
+            .any(|head| head.version.file_id == file_id)
+        {
+            return Ok(());
+        }
+        let version_id =
+            VersionId::random().map_err(|error| SyncError::State(error.to_string()))?;
+        let key_epoch = self.keys.current_epoch();
+        let blobs = seal_content(self.keys, self.vault, file_id, version_id, key_epoch, bytes)?;
+        for (blob, sealed) in &blobs {
+            let _ = self.transport.put_blob(*blob, key_epoch, sealed).await;
+        }
+        let mut version = Version {
+            version_id,
+            file_id,
+            key_epoch,
+            parent: None,
+            group: None,
+            content: Content::Chunks {
+                blobs: blobs.into_iter().map(|(blob, _)| blob).collect(),
+            },
+            metadata: String::new(),
+        };
+        let metadata = Metadata {
+            path: path.to_owned(),
+            revision: revision.to_owned(),
+            size: bytes.len() as u64,
+            device: self.device.clone(),
+            display_time_ms: self.now_ms,
+        };
+        version.metadata = seal_metadata(self.keys, self.vault, &version, &metadata)?;
+        let _ = self.transport.push(&Push::new(vec![version])).await;
         Ok(())
     }
 
