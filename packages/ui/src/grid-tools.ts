@@ -26,6 +26,18 @@ export const GRID_TOOLS: readonly GridTool[] = [
   { id: "export", key: "grid.export", english: "Export", icon: "file" },
 ];
 
+/**
+ * One status line only: an active filter's count replaces an earlier action
+ * message instead of being appended to it. The label is supplied by the view
+ * so this helper stays free of i18n and node-testable.
+ */
+export function gridStatusMessage(o: {
+  query: string; count: number; total: number; status: string;
+  label: (count: number, total: number) => string;
+}): string {
+  return o.query.trim() ? o.label(o.count, o.total) : o.status;
+}
+
 /** Editing happens on the cell itself; replacing it with an input changes column widths. */
 export function inPlaceCellEditable(editing: boolean, canWrite: boolean) {
   return {

@@ -45,8 +45,13 @@ test("N4 a multi-cell paste is one undoable write", () => {
 });
 
 test("N7 Recently deleted closes Settings and activates the Trash tab", () => {
-  has(src("editor.tsx"), /openTrash: \(\) => \{ closeSettingsPanel\(\); selectView\(TRASH\); \}/,
-    "the Trash link closes the settings panel before selecting the tab");
+  // The close call must reach the provider inside Shell: Editor sits above it,
+  // where useSettings() only has the default no-op. The bridge is the fix.
+  has(src("shell.tsx"), /settingsBridge\.current\.close\s*=\s*closeSettings/,
+    "Shell publishes the live close callback");
+  const handler = section(src("editor.tsx"), "openTrash: () => {", "},\n  };");
+  has(handler, /settingsBridge\.current\.close\?\.\(\); selectView\(TRASH\);/,
+    "the Trash link closes the live settings panel before selecting the tab");
 });
 
 test("N13 the vault permission prompt uses plain words, never capability ids", async () => {

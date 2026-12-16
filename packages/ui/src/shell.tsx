@@ -50,6 +50,8 @@ export type ShellProps = {
   mobileStatus?: string;
   mobileFab?: ReactNode;
   settingsSections?: SettingsSection[];
+  /** Lets an ancestor use the real close callback from inside SettingsProvider. */
+  settingsBridge?: { current: { close?: () => void } };
   initialSettings?: string;
   vaultKey?: string;
   probe?: ReactNode;
@@ -59,6 +61,7 @@ export function Shell(props: ShellProps) {
   const mobile = useIsMobile();
   return (
     <SettingsProvider sections={props.settingsSections} workspace={!mobile} initialSection={props.initialSettings} vaultKey={props.vaultKey}>
+      <SettingsBridgePublisher settingsBridge={props.settingsBridge} />
       {props.titleBar}
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
@@ -71,6 +74,15 @@ export function Shell(props: ShellProps) {
       {props.probe}
     </SettingsProvider>
   );
+}
+
+/** Inside the provider: publish the real close callback for an ancestor. */
+function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: { close?: () => void } } }) {
+  const { close: closeSettings } = useSettings();
+  useEffect(() => {
+    if (settingsBridge) settingsBridge.current.close = closeSettings;
+  }, [settingsBridge, closeSettings]);
+  return null;
 }
 
 function ShellButton({ icon, label, onClick, expanded }: {

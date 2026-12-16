@@ -119,6 +119,9 @@ Watch points for the first week (from the architecture review, December 14):
 
 - December 16, 05:40 UTC, merged PR #22 (rebase to `11422dcf91`, six green jobs on exact head `33cad214af`, Reviewer GO naming `33cad214af`): orchestrator records for the PR #21 merge — the dated entries in `plan.md` and `docs/history/plan-2026-12.md`, the verification line, and removal of the stale "Open PRs waiting for a decision" bullet. Docs only, 3 files / 4 insertions / 1 deletion; branch `docs/records-20261216` deleted.
 
+- December 16, 06:14 UTC, merged PR #24 (rebase to `aa95ed90ef`, six green jobs on exact head `3e035096f4`, Reviewer GO naming `3e035096f4`): integration of the reviewed PR #23 head `4b849124a5` (`dev/desktop-window-goto-race`, `desktop_window` goTo Ctrl+K race fix in `scripts/desktop_goto.mjs`, `scripts/desktop_goto_probe.mjs`, `scripts/desktop_goto_race.test.mjs`, `scripts/desktop_window.mjs`) onto main `11422dcf91`, plus the orchestrator records for PR #22. PR #23 went BEHIND on the docs-only main move; closed as superseded, branches `dev/desktop-window-goto-race` and `iris/pr23-integration` deleted.
+- Integration PR (this PR) on top of `aa95ed90ef` brings `dev/dana4-obvious-bugs` `7fdf3e6812` (Dana run 4 nine obvious bugs N3, N7, N9, R1, R2, R7, R8, R9, R11; branch CI run 49725616920 six green) and `dev/fuzz-mesh-roster-checkpoint` `fad4338fe9` (mesh_roster fuzz target handles `Record::Checkpoint`; branch CI run 49724199746 six green), in one gated PR because `main` moved past both branches with PR #24 and each merge moves `main` again.
+
 ## Next work
 
 Only actionable, not-yet-done items are listed; completed work is in the history files.

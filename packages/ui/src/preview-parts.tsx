@@ -957,7 +957,8 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
         if (fence?.type === "svg") return <ArtefactFrame html={code} id={String(unit.start)} />;
       }
       if (info.trim().toLowerCase() === "csv" || info.trim().toLowerCase() === "tsv") {
-        return <CsvFenceView host={ctx.host} notePath={ctx.notePath} unitStart={unit.start} onStatus={() => {}} />;
+        return <CsvFenceView host={ctx.host} notePath={ctx.notePath} unitStart={unit.start} onStatus={() => {}}
+          onConverted={ctx.onConverted} />;
       }
       if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} refresh={ctx.taskRefresh}
         open={(task) => ctx.openPath(task.path, { byte: task.start_byte })} />;
