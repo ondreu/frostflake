@@ -1,5 +1,6 @@
 import { newId } from "./id.ts";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import { ArtifactRunner } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
@@ -518,6 +519,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     <button type="button" onClick={() => { permissionPrompt.answer(false); setPermissionPrompt(null); }}>
       {t("common.cancel", "Cancel")}</button>
   </dialog>;
+  // A card's own stacking context is not enough: a later Hearth card paints
+  // over this prompt. Port it to the body, where the fixed-positioned dialog
+  // stacks above every card and stays inside the viewport.
+  const permissionOverlay = permissionDialog ? createPortal(permissionDialog, document.body) : null;
   if (embedded) return <div className="artifact-view-embedded">
     {message && snapshot && <p role="status">{message}</p>}
     {guardMessage && <p className="hearth-card-status" role="alert">{guardMessage}</p>}
@@ -526,7 +531,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       void undo().catch((error) => setMessage(errorMessage(error)));
     }}>{t("artifact.undo", "Undo artifact action")}</button>}
     {runner}
-    {permissionDialog}
+    {permissionOverlay}
   </div>;
   return <figure className="u-code artefact" data-artifact={instance}>
     <figcaption>{title}</figcaption>
@@ -539,6 +544,6 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     </div>
     {message && snapshot && <p role="status">{message}</p>}
     {full ? <FullScreen title={title} onClose={() => setFull(false)}>{runner}</FullScreen> : runner}
-    {permissionDialog}
+    {permissionOverlay}
   </figure>;
 }
