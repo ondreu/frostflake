@@ -9,9 +9,11 @@
 # (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
 # tauri-driver --locked). CI runs it in the `desktop` job.
 #
-# CI splits the stages over parallel jobs with --ci-part=build|window|rest.
-# Every stage still runs, exactly once; without --ci-part the whole script runs
-# in sequence (the local gate and the default CI invocation stay unchanged).
+# CI splits the stages over parallel jobs with
+# --ci-part=build|window|rest1|rest2|rest3 (rest is all three rest parts in
+# sequence). Every stage still runs, exactly once; without --ci-part the whole
+# script runs in sequence (the local gate and the default invocation stay
+# unchanged).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -57,19 +59,15 @@ build() {
   cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
 }
 
-window() {
-  local desktop
-  desktop="$(desktop_path)"
-  start_display
+window_scripts() {
+  local desktop=$1
   step "desktop window"
   node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
   node scripts/desktop_tags_search.mjs "$desktop"
 }
 
-rest() {
-  local desktop
-  desktop="$(desktop_path)"
-  start_display
+rest1_scripts() {
+  local desktop=$1
   step "desktop safety backup"
   node scripts/desktop_safety_backup.mjs "$desktop"
   step "desktop attachments"
@@ -80,6 +78,10 @@ rest() {
   node scripts/desktop_csv_convert.mjs "$desktop"
   step "desktop full-grid parity"
   node scripts/desktop_grid_parity.mjs "$desktop"
+}
+
+rest2_scripts() {
+  local desktop=$1
   step "desktop sync"
   node scripts/desktop_sync.mjs "$desktop" target/debug
   step "desktop welcome"
@@ -88,6 +90,10 @@ rest() {
   node scripts/desktop_panic_log.mjs "$desktop"
   step "desktop create vault"
   node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
+}
+
+rest3_scripts() {
+  local desktop=$1
   step "desktop mesh"
   node scripts/desktop_mesh.mjs "$desktop" target/debug
   step "desktop mesh setup"
@@ -98,14 +104,56 @@ rest() {
   node scripts/desktop_server_setup.mjs "$desktop" target/debug
 }
 
+# Each entry point starts one display/driver, then runs its scripts in order.
+# `rest` keeps the original sequence for the local gate and default invocation.
+window() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  window_scripts "$desktop"
+}
+
+rest() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  rest1_scripts "$desktop"
+  rest2_scripts "$desktop"
+  rest3_scripts "$desktop"
+}
+
+rest1() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  rest1_scripts "$desktop"
+}
+
+rest2() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  rest2_scripts "$desktop"
+}
+
+rest3() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  rest3_scripts "$desktop"
+}
+
 case "$part" in
   all)    build; window "$@"; rest "$@" ;;
   build)  build ;;
   window) window "$@" ;;
   rest)   rest "$@" ;;
+  rest1)  rest1 "$@" ;;
+  rest2)  rest2 "$@" ;;
+  rest3)  rest3 "$@" ;;
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
 
-if [[ "$part" == all || "$part" == rest ]]; then
+if [[ "$part" == all || "$part" == rest || "$part" == rest1 || "$part" == rest2 || "$part" == rest3 ]]; then
   printf '\nDesktop checks passed.\n'
 fi
