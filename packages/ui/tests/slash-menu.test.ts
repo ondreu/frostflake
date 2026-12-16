@@ -47,7 +47,7 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
     ["h1", "# "], ["h2", "## "], ["h3", "### "],
     ["quote", "> "], ["divider", "---"],
     ["bulleted", "- "], ["numbered", "1. "], ["task", "- [ ] #task "], ["checkbox", "- [ ] "], ["new-task", ""],
-    ["table", "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |"],
+    ["table", "|  |  |  |\n| --- | --- | --- |\n|  |  |  |"],
     ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n\n$$" ],
   ]);
   for (const item of SLASH_ITEMS) {

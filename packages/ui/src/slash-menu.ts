@@ -45,7 +45,7 @@ export const SLASH_ITEMS: SlashItem[] = [
     insert: "```\n\n```" },
   { id: "table", label: "Table", group: "Blocks", icon: "table",
     description: "A three-column, two-row table", keywords: ["grid", "columns"],
-    insert: "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |" },
+    insert: "|  |  |  |\n| --- | --- | --- |\n|  |  |  |" },
   { id: "mermaid", label: "Mermaid block", group: "Blocks", icon: "graph",
     description: "A diagram drawn from Mermaid text", keywords: ["diagram", "flowchart"],
     insert: "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```" },
