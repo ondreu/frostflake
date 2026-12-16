@@ -55,7 +55,9 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-pc-windows-gnu, aarch64-linux-android
       - name: Install mingw for the Windows check
-        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+        run: |
+          sudo bash scripts/ci_apt_prepare.sh
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -319,6 +321,7 @@ jobs:
         # The desktop app links GTK/WebKit at build time; glib-2.0.pc must be
         # present before cargo compiles glib-sys or tauri-driver.
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
           cargo install tauri-driver --locked
@@ -371,6 +374,7 @@ jobs:
           node-version: 22
       - name: Install WebKitGTK, its WebDriver, and Xvfb
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
       - uses: actions/download-artifact@v4
@@ -401,6 +405,7 @@ jobs:
           node-version: 22
       - name: Install WebKitGTK, its WebDriver, and Xvfb
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
       - uses: actions/download-artifact@v4
@@ -428,6 +433,7 @@ jobs:
           node-version: 22
       - name: Install WebKitGTK, its WebDriver, and Xvfb
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
       - uses: actions/download-artifact@v4
@@ -455,6 +461,7 @@ jobs:
           node-version: 22
       - name: Install WebKitGTK, its WebDriver, and Xvfb
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
       - uses: actions/download-artifact@v4
@@ -516,6 +523,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Chromium
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           npm install --global playwright@1
           playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
@@ -537,6 +545,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Chromium
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           npm install --global playwright@1
           playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
@@ -558,6 +567,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Chromium
         run: |
+          sudo bash scripts/ci_apt_prepare.sh
           npm install --global playwright@1
           playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
