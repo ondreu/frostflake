@@ -1365,9 +1365,18 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, its base, and the property registry are the only changes");
   // A second one with the same title is refused in words; the explorer's Objects list opens the base.
+  // The first dialog's close event and React's unmount are queued separately:
+  // wait for the old dialog to be gone before opening the replacement.
+  await objectsWindow.until("return !document.querySelector('dialog.new-object[open]')");
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
+  await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
+  await objectsWindow.until("return document.querySelector(\"dialog.new-object[open] input[placeholder='Ada Example']\") !== null");
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
+  // A controlled input only reaches the dialog's state after React commits the
+  // input event. Clicking Create before then submits an empty title, whose
+  // "Give the object a title." alert never matches the refusal below.
+  await objectsWindow.until("return document.querySelector(\"dialog.new-object input[placeholder='Ada Example']\")?.value === 'Ada Example'");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
   try {
     await objectsWindow.until(`return /^A note with this name already exists/.test(
