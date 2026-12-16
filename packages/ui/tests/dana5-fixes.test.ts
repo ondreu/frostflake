@@ -58,6 +58,64 @@ test("finding 1: slow typing still matches each line on its own", () => {
   }
 });
 
+/**
+ * A unit as core `blocks_json` emits it: `end` includes the unit's last line
+ * ending, while `content_end` stops at the last content byte. Fixtures whose
+ * `end` equals `content_end` hide the trailing newline from the matcher.
+ */
+function coreUnit(kind: string, text: string, start: number, prefix: string, hash: string): UnitLike {
+  const contentStart = start + prefix.length;
+  const contentEnd = contentStart + text.length;
+  return {
+    kind, start, end: contentEnd + 1, content_start: contentStart, content_end: contentEnd,
+    hash, ordered: false, task: kind === "list_item" ? { offset: start + 2, checked: false } : null,
+    inline: [{ t: "text", text, start: contentStart, end: contentEnd }],
+  } as UnitLike;
+}
+
+function blankUnit(start: number, hash: string): UnitLike {
+  return { kind: "blank", start, end: start + 1, content_start: start, content_end: start, hash, inline: [] } as UnitLike;
+}
+
+function fastTypedChecklistCore() {
+  const saved = "Intro line\n\n- [ ] A\n\n- [ ] B\n";
+  const units = [
+    coreUnit("paragraph", "Intro line", 0, "", "intro"),
+    blankUnit(11, "b1"),
+    coreUnit("list_item", "A", 12, "- [ ] ", "a"),
+    blankUnit(20, "b2"),
+    coreUnit("list_item", "B", 21, "- [ ] ", "b"),
+  ];
+  return { saved, units, typed: "Intro line\n\n- [ ] A\n\n- [ ] B" };
+}
+
+test("finding 1 (core ranges): a fast-typed checklist rebases onto units that include their line endings", () => {
+  const { saved, units, typed } = fastTypedChecklistCore();
+  const match = matchPending(bytesOf(saved), units, typed, 0);
+  if (!match) assert.fail("real core-style ranges must match the fast-typed checklist, not return null");
+  assert.ok("units" in match, "the three lines became three shown saved units");
+  assert.deepEqual(match.units.map((unit) => unit.hash), ["intro", "a", "b"]);
+  assert.equal(match.map.text, "Intro line\nA\nB", "the rebased map must cover every saved unit");
+});
+
+function singleFollowingCore() {
+  const saved = "- one\n- two\n";
+  const units = [
+    coreUnit("list_item", "one", 0, "- ", "one"),
+    coreUnit("list_item", "two", 6, "- ", "two"),
+  ];
+  return { saved, units, typed: "- one\n- two" };
+}
+
+test("finding 1 (core ranges): a single following unit with raw markdown stays in a multi-line match", () => {
+  const { saved, units, typed } = singleFollowingCore();
+  const match = matchPending(bytesOf(saved), units, typed, 0);
+  if (!match) assert.fail("one list item plus its single following unit must match with real ranges");
+  assert.ok("units" in match);
+  assert.deepEqual(match.units.map((unit) => unit.hash), ["one", "two"]);
+  assert.equal(match.map.text, "one\ntwo", "both units must be covered by one map");
+});
+
 test("finding 2: the artifact permission prompt overlays every Hearth card in the viewport", () => {
   const view = source("artifact-view.tsx");
   assert.match(view, /createPortal\(permissionDialog, document\.body\)/,
