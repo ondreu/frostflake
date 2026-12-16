@@ -63,7 +63,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check
+          shared-key: check-lint
       - name: Regenerate lockfiles temporarily
         run: |
           cargo generate-lockfile
@@ -92,7 +92,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check
+          shared-key: check-tests
       - name: Regenerate lockfiles temporarily
         run: |
           cargo generate-lockfile
@@ -115,7 +115,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check
+          shared-key: check-wasm
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
@@ -168,7 +168,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check
+          shared-key: check-specs
       - name: Check the syntax harness
         env:
           CARGO_INCREMENTAL: "0"
@@ -192,7 +192,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check
+          shared-key: check-smoke
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
@@ -346,6 +346,14 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ndk_bin/llvm-ar"
           export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
           cargo check --locked --lib --target aarch64-linux-android
+      - name: Strip debug sections from the shared binaries
+        # The stored 2.1 GB artifact is downloaded on the critical path of
+        # every downstream desktop job. The harnesses only execute these
+        # binaries; DWARF sections are not needed to run them.
+        run: |
+          strip --strip-debug apps/desktop/src-tauri/target/debug/pkm-desktop
+          strip --strip-debug target/debug/pkm-mcp target/debug/pkm-sync-server \
+            target/debug/pkm-sync-client target/debug/pkm-mesh tauri-driver-bin
       - name: Pack the shared build
         run: |
           tar -cf desktop-build.tar \
@@ -362,6 +370,12 @@ jobs:
           path: desktop-build.tar
           retention-days: 1
           compression-level: 0
+
+      - name: Run the desktop window checks
+        # Runs here, after the upload, so the window harness overlaps the
+        # rest1/rest2/rest3 fan-out instead of sitting behind another copy of
+        # the build artifact and apt setup on the critical path.
+        run: scripts/desktop_checks.sh --ci-part=window-main
 
   desktop-window:
     needs: desktop-build
@@ -388,8 +402,8 @@ jobs:
           cp tauri-driver-bin "$RUNNER_TEMP/bin/tauri-driver"
           chmod +x "$RUNNER_TEMP/bin/tauri-driver"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Run the desktop window and tags/search checks
-        run: scripts/desktop_checks.sh --ci-part=window
+      - name: Run the desktop tags/search checks
+        run: scripts/desktop_checks.sh --ci-part=tags-search
 
   # The remaining harnesses ran serially in one job (~15 min). Each group
   # starts its own display/driver against the same downloaded binaries, so all
