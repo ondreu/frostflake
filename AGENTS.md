@@ -23,7 +23,7 @@ Each role's duties, inputs, outputs and report format are in [`docs/roles/`](doc
 | Role | Who | Owns | Never |
 | --- | --- | --- | --- |
 | Orchestrator | Hermes | Talking to the user; `plan.md`, `AGENTS.md`, the kanban; writing briefs from the architect's designs; merging machine PRs to `main` | Writes product code; merges without the six-job gate and Reviewer GO; changes these rules without the user |
-| Architect | Claude Code on the build desktop (Haiku subagents allowed); Codex temporarily in the same role | Designs, large briefs, root-cause analysis, conflict resolution between branches | Two architects owning the same brief at once |
+| Architect | Claude Code on the build desktop (Haiku subagents allowed); Codex temporarily in the same role; Hermes fallback `ff-architect` when neither is available | Designs, large briefs, root-cause analysis, conflict resolution between branches | Two architects owning the same brief at once |
 | Dev 1–3 | Coding workers | One brief each, one branch each, `iris/…` or `dev/…` | Editing files another running brief owns; pushing to `main` |
 | Reviewer | Review worker | GO / NO-GO with evidence on a branch + SHA | Rewriting the work under review; asking for rework on a GO |
 | Dana | Tester persona | Non-technical walkthroughs and visual style checks, reports under `docs/testing/` | Changing product code |
