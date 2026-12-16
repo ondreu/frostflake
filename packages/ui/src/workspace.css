@@ -1139,6 +1139,9 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 
 /* Grid ribbon: the note toolbar's grouped, divided language. */
 .grid-toolbar { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-1); min-height: calc(var(--control-height) + 12px); padding: 6px 8px; scrollbar-width: thin; }
+/* In full screen the toolbar must not become a scroll container: the Calculate
+   popup and its status output have to stay on screen after a click. */
+.fullscreen .grid-toolbar { flex-wrap: wrap; overflow: visible; row-gap: var(--space-1); }
 .grid-toolbar .toolgroup { display: flex; gap: 2px; padding: 2px; background: var(--color-surface-2); border-radius: var(--radius-pill); flex: 0 0 auto; }
 .grid-toolbar .toolgroup button, .grid-toolbar .toolgroup summary {
   width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0;
