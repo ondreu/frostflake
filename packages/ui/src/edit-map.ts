@@ -385,6 +385,16 @@ export function isEmptyDocumentUnits(units: readonly { kind: string }[]): boolea
   return units.every((unit) => unit.kind === "blank" || unit.kind === "bom");
 }
 
+/**
+ * A unit's raw bytes as typed text: CRLF normalised and the unit's own final
+ * line ending removed. Core `blocks_json` includes that line ending in `end`,
+ * while the pending editor text never carries it, so every raw comparison
+ * must strip it before matching.
+ */
+function rawUnitText(bytes: Uint8Array, unit: UnitLike): string {
+  return decode(bytes, unit.start, unit.end).replace(/\r\n/g, "\n").replace(/\n$/, "");
+}
+
 export function matchPending<T extends UnitLike>(
   bytes: Uint8Array,
   units: T[],
@@ -398,7 +408,7 @@ export function matchPending<T extends UnitLike>(
   // by its raw bytes too or the whole append is discarded and written again.
   const matchesTypedLine = (candidate: T, line: string): boolean => {
     if (buildUnit(bytes, candidate).map.text === line) return true;
-    return decode(bytes, candidate.start, candidate.end).replace(/\r\n/g, "\n") === line;
+    return rawUnitText(bytes, candidate) === line;
   };
   // A pending paragraph that grew a second line by Enter ("- one" then
   // "two") was saved as two units; the first one starts the text and is not
@@ -407,7 +417,7 @@ export function matchPending<T extends UnitLike>(
   // unit; without this the save wrote the bytes but the rebase discarded the
   // node and the text vanished on the next render (WEB-02).
   const firstLineOf = (unit: T) => {
-    const raw = decode(bytes, unit.start, unit.end).replace(/\r\n/g, "\n");
+    const raw = rawUnitText(bytes, unit);
     const nl = raw.indexOf("\n");
     return nl < 0 ? raw : raw.slice(0, nl);
   };
@@ -427,7 +437,7 @@ export function matchPending<T extends UnitLike>(
     if (first.end <= minByte || HIDDEN_KINDS.has(first.kind) || HIDDEN_KINDS.has(second.kind)) continue;
     if (!SHOWN_TEXT_KINDS.has(first.kind) || !SHOWN_TEXT_KINDS.has(second.kind)) continue;
     const joined = buildUnit(bytes, first).map.text + "\n" + buildUnit(bytes, second).map.text;
-    const rawJoined = decode(bytes, first.start, first.end) + "\n" + decode(bytes, second.start, second.end);
+    const rawJoined = rawUnitText(bytes, first) + "\n" + rawUnitText(bytes, second);
     if (joined === text || rawJoined === text) {
       const a = buildUnit(bytes, first).map;
       const b = buildUnit(bytes, second).map;
@@ -446,7 +456,7 @@ export function matchPending<T extends UnitLike>(
   for (const unit of units) {
     if (unit.end <= minByte || HIDDEN_KINDS.has(unit.kind)) continue;
     const shown = SHOWN_TEXT_KINDS.has(unit.kind);
-    const raw = decode(bytes, unit.start, unit.end);
+    const raw = rawUnitText(bytes, unit);
     if (shown) {
       const built = buildUnit(bytes, unit);
       // Typed markdown ("# Title", "1. item") becomes a prefix and visible text;
