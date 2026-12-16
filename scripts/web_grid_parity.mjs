@@ -141,8 +141,8 @@ try {
       await dialog.getByRole("button", { name: "Redo", exact: true }).click();
       await waitSource(page, notePath, (text) => text === pasted);
 
-      // Escape while the cell bar is editing cancels the edit but keeps the
-      // full grid open; Escape with no edit closes it.
+      // Escape keeps the full grid open, whether the cell bar is editing or
+      // a cell is merely focused (N3). Close with the dialog's own button.
       await grid.locator('[data-grid-cell="B2"]').click();
       await page.keyboard.press("Enter");
       await dialog.locator(".cell-bar input").fill("99");
@@ -151,6 +151,8 @@ try {
       assert.equal(await dialog.count(), 1, "Escape in a cell keeps the grid open");
       await grid.locator('[data-grid-cell="B2"]').click();
       await page.keyboard.press("Escape");
+      assert.equal(await dialog.count(), 1, "Escape on a focused cell keeps the grid open");
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
       await dialog.waitFor({ state: "detached" });
       await capture(page, "full-grid-desktop-light-comfortable");
     } finally { await context.close(); }
