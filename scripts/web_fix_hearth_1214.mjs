@@ -243,6 +243,13 @@ try {
       // the card list grows with the saved layout, so a fixed scrollTop is
       // not a reliable way to reach the bottom.
       await page.locator(".hearth-card").last().scrollIntoViewIfNeeded();
+      // Cards now load as soon as the view mounts, so the list can grow after
+      // scrollIntoViewIfNeeded; scroll to the container's real end, where its
+      // bottom padding keeps the last card clear of the fixed phone dock.
+      await page.evaluate(() => {
+        const scroll = document.querySelector(".hearth-scroll");
+        if (scroll) scroll.scrollTop = scroll.scrollHeight;
+      });
       await page.waitForTimeout(300);
       const boxes = await page.locator(".hearth-card input[type=checkbox]").evaluateAll((items) =>
         items.map((item) => ({ width: item.getBoundingClientRect().width, height: item.getBoundingClientRect().height })));
