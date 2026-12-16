@@ -78,6 +78,10 @@ rest1_scripts() {
   node scripts/desktop_csv_convert.mjs "$desktop"
   step "desktop full-grid parity"
   node scripts/desktop_grid_parity.mjs "$desktop"
+  # Moved here from rest2: rest2 (sync + welcome) was the long pole on the
+  # desktop critical path while rest1 had the shortest harness list.
+  step "desktop create vault"
+  node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
 }
 
 rest2_scripts() {
@@ -88,8 +92,6 @@ rest2_scripts() {
   node scripts/desktop_welcome.mjs "$desktop"
   step "desktop panic log"
   node scripts/desktop_panic_log.mjs "$desktop"
-  step "desktop create vault"
-  node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
 }
 
 rest3_scripts() {

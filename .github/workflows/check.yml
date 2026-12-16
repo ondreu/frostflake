@@ -92,12 +92,15 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check
-      - name: Regenerate lockfiles temporarily
-        run: |
-          cargo generate-lockfile
-          (cd apps/desktop/src-tauri && cargo generate-lockfile)
-          (cd fuzz && cargo generate-lockfile)
+          # New key: the old entry holds artifacts built from a regenerated
+          # lockfile and cannot be reused. This job now builds from the
+          # committed Cargo.lock, the same input the cache key hashes.
+          shared-key: check-tests-locked
+      # Do not regenerate the lockfiles here. The cache key hashes the
+      # committed Cargo.lock (700 packages) while generate-lockfile resolves a
+      # different graph (668); every run restored a warm cache and then
+      # recompiled all 571 crates against the regenerated graph. The tracked
+      # locks are current and check.sh already verifies them with --locked.
       - name: Run the workspace tests and host asserts
         run: scripts/check.sh --ci-part=tests
 
@@ -304,6 +307,11 @@ jobs:
   desktop-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # DWARF dominates both the CI compile and the stored artifact that every
+      # downstream desktop job downloads. Debug assertions and the panic
+      # text the harnesses assert on are unchanged.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -346,6 +354,15 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ndk_bin/llvm-ar"
           export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
           cargo check --locked --lib --target aarch64-linux-android
+      - name: Strip debug sections from the shared binaries
+        # The stored artifact is downloaded on the critical path of every
+        # downstream desktop job. The harnesses only execute these binaries;
+        # DWARF sections are not needed to run them. Guards against a stale
+        # cached binary that predates CARGO_PROFILE_DEV_DEBUG=0.
+        run: |
+          strip --strip-debug apps/desktop/src-tauri/target/debug/pkm-desktop
+          strip --strip-debug target/debug/pkm-mcp target/debug/pkm-sync-server \
+            target/debug/pkm-sync-client target/debug/pkm-mesh tauri-driver-bin
       - name: Pack the shared build
         run: |
           tar -cf desktop-build.tar \
@@ -419,7 +436,7 @@ jobs:
           cp tauri-driver-bin "$RUNNER_TEMP/bin/tauri-driver"
           chmod +x "$RUNNER_TEMP/bin/tauri-driver"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Run the safety, attachment, embed, CSV and grid checks
+      - name: Run the safety, attachment, embed, CSV, grid and create-vault checks
         run: scripts/desktop_checks.sh --ci-part=rest1
 
   desktop-rest2:
@@ -447,7 +464,7 @@ jobs:
           cp tauri-driver-bin "$RUNNER_TEMP/bin/tauri-driver"
           chmod +x "$RUNNER_TEMP/bin/tauri-driver"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Run the sync, welcome, panic-log and create-vault checks
+      - name: Run the sync, welcome and panic-log checks
         run: scripts/desktop_checks.sh --ci-part=rest2
 
   desktop-rest3:
