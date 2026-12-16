@@ -13,6 +13,7 @@ import { HearthCardContent } from "./hearth-card";
 import { HEARTH_TEMPLATES as hearthTemplates } from "./hearth-templates";
 import { HearthCardActions, HearthLibrary, saveArtifactToLibrary, type HearthAddItem, type HearthAddMeta } from "./hearth-library";
 import { addCardGeometry, editRect, EMPTY_HEARTH, HEARTH_ROW, movePhoneCard, phoneCards, projectCards } from "./hearth-grid";
+import { placeAddedCard, removeCardFromLayout } from "./hearth-layout-flow";
 import type { KnownVault, VaultHost } from "./welcome";
 import type { ArtifactRecord } from "./artifact-types";
 import type { HearthCard, HearthGridRect, HearthLayout, HearthSnapshot } from "./hearth-types";
@@ -284,20 +285,19 @@ export function Hearth(props: Props) {
   }
 
   async function add(definition: HearthAddItem, meta: HearthAddMeta) {
-    const card = addCardGeometry(layout, { id: newId(), title: definition.title,
-      template: meta.source === "template" ? definition.id : undefined });
+    const placed = placeAddedCard(layout, { id: newId(), title: definition.title,
+      template: meta.source === "template" ? definition.id : undefined }, medium, availableRows);
+    if (!placed) throw new Error(t("hearth.full", "This dashboard is full. Enable Scrollable dashboard or rearrange the cards."));
+    const card = placed.card;
     if (definition.profile) card.profile = definition.profile;
-    if (rowLimit !== undefined && layout.cards.length && positions.size) {
-      const rect = medium ? card.grid.medium! : card.grid.wide;
-      if (rect.y + rect.h > rowLimit) throw new Error(t("hearth.full", "This dashboard is full. Enable Scrollable dashboard or rearrange the cards."));
-    }
     if (card.template) {
       candidates.current.add(card.id);
       if (persistent) rememberCandidates(vaultKey, [card.id]);
     }
     try {
       const source = restoreCardState(definition.source, meta.restoreState);
-      await save({ ...layout, cards: [...layout.cards, card] }, new Map([[card.id, source]]));
+      await save(placed.layout, new Map([[card.id, source]]));
+      if (placed.scrollableEnabled) setStatus(t("hearth.scrollEnabledForAdd", "Scrollable dashboard enabled so every card stays reachable."));
       if (persistent && meta.source === "import") saveArtifactToLibrary(vaultKey, {
         id: card.id, title: definition.title, description: definition.description, source: definition.source, profile: definition.profile,
       });
@@ -311,7 +311,7 @@ export function Hearth(props: Props) {
 
   async function removeCard(card: HearthCard, source?: string) {
     try {
-      await save({ ...layout, cards: layout.cards.filter((entry) => entry.id !== card.id) });
+      await save(removeCardFromLayout(layout, card.id));
       if (persistent && source && !card.template) saveArtifactToLibrary(vaultKey, {
         id: card.id, title: card.title, description: "", source, profile: card.profile === "preact-htm" ? card.profile : undefined,
       });

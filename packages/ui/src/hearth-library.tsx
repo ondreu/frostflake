@@ -1,11 +1,12 @@
 import { newId } from "./id.ts";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import type { ArtifactRecord } from "./artifact-types";
 import type { HearthLibraryTemplate } from "./hearth-templates";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { plainArtifactDescription } from "./artifact-grants.ts";
 import { artifactStateSnapshot as parseArtifactStateSnapshot } from "./hearth-state";
+import { placeCardMenu } from "./hearth-menu";
 import "./hearth-library.css";
 
 export type { HearthLibraryTemplate } from "./hearth-templates";
@@ -358,6 +359,34 @@ export function HearthCardActions({ vaultKey, artifactId, title, description = "
   const [notice, setNotice] = useState<string | null>(null);
   const editDialog = useRef<HTMLDialogElement>(null);
   const editRevision = useRef<string | undefined>(undefined);
+  const actions = useRef<HTMLDetailsElement>(null);
+  const menu = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
+  useEffect(() => {
+    if (!open) { setMenuStyle(null); return; }
+    const reposition = () => {
+      const details = actions.current;
+      const element = menu.current;
+      const summary = details?.querySelector("summary");
+      if (!details?.open || !element || !summary || !window.matchMedia("(max-width: 680px)").matches) {
+        setMenuStyle(null);
+        return;
+      }
+      const dock = document.querySelector(".phone-dock");
+      const placement = placeCardMenu(summary.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight },
+        dock?.getBoundingClientRect().top ?? window.innerHeight,
+        { width: element.offsetWidth, height: element.scrollHeight });
+      setMenuStyle({ position: "fixed", top: placement.top, left: placement.left, width: placement.width,
+        maxHeight: placement.maxHeight, overflowY: placement.scrollable ? "auto" : undefined,
+        overscrollBehavior: "contain", zIndex: 1100 });
+    };
+    reposition();
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    return () => { window.removeEventListener("resize", reposition); window.removeEventListener("scroll", reposition, true); };
+  }, [open]);
   useEffect(() => {
     if (!editing) return;
     const element = editDialog.current;
@@ -388,11 +417,11 @@ export function HearthCardActions({ vaultKey, artifactId, title, description = "
   }
 
   return <>
-      <details className="hearth-card-actions" onClick={(event) => {
+      <details ref={actions} className="hearth-card-actions" onToggle={(event) => setOpen(event.currentTarget.open)} onClick={(event) => {
         if (event.target instanceof HTMLButtonElement) event.currentTarget.open = false;
       }}>
       <summary aria-label={t("hearth.card.actions", "Artifact actions")}>⋯</summary>
-      <nav className="hearth-card-actions__menu" aria-label={t("hearth.card.actions", "Artifact actions")}>
+      <nav ref={menu} style={menuStyle ?? undefined} className="hearth-card-actions__menu" aria-label={t("hearth.card.actions", "Artifact actions")}>
         {onEditSave && <button type="button" onClick={() => { editRevision.current = revision; setDraft(source); setError(null); setEditing(true); }}>{t("hearth.card.editSource", "Edit source")}</button>}
         {onConfigure && <button type="button" onClick={onConfigure}>{t("hearth.card.configure", "Configure")}</button>}
         <button type="button" onClick={() => onExport ? void onExport(source) : downloadHtml(title, source)}>{t("hearth.card.export", "Export artifact")}</button>

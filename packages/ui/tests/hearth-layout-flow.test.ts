@@ -23,6 +23,7 @@ test("finding 5: a card removed from a five-card Hearth can be added back and su
   const first = placeAddedCard(four, habit, false, VIEWPORT_ROWS);
   if (!first) assert.fail("adding the fifth card to a four-card Hearth must not report a full dashboard");
   const five = first.layout;
+  assert.equal(first!.scrollableEnabled, true, "a fifth card beyond the fixed rows must remain reachable by scrolling");
   assert.equal(five.cards.length, 5);
 
   const fourAgain = removeCardFromLayout(five, habit.id);
@@ -39,7 +40,7 @@ test("finding 5: a card removed from a five-card Hearth can be added back and su
     "the saved layout must match the rendered cards after reload");
   assert.ok(reloaded.cards.some((card) => card.id === habit.id && card.title === habit.title),
     "the re-added card must still be in the saved layout after reload");
-  assert.equal(again.scrollableEnabled, true, "a fifth card beyond the fixed rows must remain reachable by scrolling");
+  assert.equal(again!.layout.scrollable, true, "a fifth card beyond the fixed rows must remain reachable by scrolling");
 });
 
 test("finding 5: the full warning is reserved for a layout beyond the grid cap", () => {

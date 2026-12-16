@@ -85,6 +85,9 @@ dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); backdrop-fi
 .hearth-card-actions__notice { display: block; max-width: 240px; padding: 4px 8px; color: var(--text-muted, var(--muted)); font-size: 10px; line-height: 1.4; }
 .hearth-card-actions__danger { color: var(--danger, #b64936) !important; }
 @media (max-width: 680px) {
+  /* The open menu is fixed above the dock; the details stacking context must
+     not keep it below the dock's z-index 40. */
+  .hearth-card-actions[open] { z-index: 1100; }
   dialog.hearth-library { position: fixed; inset: auto 0 0; width: 100vw; height: min(92dvh, 850px); margin: 0; border-radius: 20px 20px 0 0; }
   .hearth-library__header { padding: 18px 16px 10px; }
   .hearth-library__search { margin: 4px 16px 12px; }
