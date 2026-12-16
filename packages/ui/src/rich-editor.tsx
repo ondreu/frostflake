@@ -1698,6 +1698,12 @@ class NoteController {
         rebased: Boolean(options.rebased?.has(entry)), liveText: text, baseText: entry.baseText,
         taskPrefix: taskMarkerOf(prefix),
       })) return;
+      // The same applies when the saved bytes parse the typed Markdown into
+      // structure: a fast-typed "- [ ] A" is saved as a task item whose visible
+      // text is "A". Keeping the raw node would show the typed syntax beside
+      // the freshly built item, so rebuild it from the saved bytes (finding 1).
+      if (options.rebased?.has(entry) && text === entry.baseText
+        && buildUnit(bytes, unit).map.text !== text) return;
       kept.set(span.first, { node, entry, last: span.last });
     });
     const absorbed = new Set<number>();

@@ -46,6 +46,9 @@ test("finding 1: a fast-typed checklist rebase covers the intro and both saved t
   assert.ok("units" in match, "the three lines became three saved units");
   assert.deepEqual(match.units.map((unit) => unit.hash), ["intro", "a", "b"]);
   assert.equal(match.map.text, "Intro line\nA\nB", "the rebased map must cover every saved unit, not only the first");
+  const editor = source("rich-editor.tsx");
+  assert.match(editor, /options\.rebased\?\.has\(entry\) && text === entry\.baseText[\s\S]{0,160}buildUnit\(bytes, unit\)\.map\.text/,
+    "a rebased node holding raw Markdown must be rebuilt from the saved units");
 });
 
 test("finding 1: slow typing still matches each line on its own", () => {
