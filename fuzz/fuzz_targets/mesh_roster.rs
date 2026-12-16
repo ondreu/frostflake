@@ -10,10 +10,16 @@ use pkm_mesh::{DeviceKey, MemberKey, RecoveryKit, Roster};
 
 fuzz_target!(|data: &[u8]| {
     let (records, _kept) = store::read(data);
-    let ops: Vec<_> = records.iter().filter_map(|r| match r {
-        Record::Op(op) => Some(op.clone()),
-        Record::Entry(_) => None,
-    }).collect();
+    let ops: Vec<_> = records
+        .iter()
+        .filter_map(|r| match r {
+            Record::Op(op) => Some(op.clone()),
+            // A checkpoint is a compacted roster snapshot (its ops are a
+            // whole roster, not incremental changes), so it is not fed to
+            // this fresh roster; like an entry, it yields no op here.
+            Record::Entry(_) | Record::Checkpoint(_) => None,
+        })
+        .collect();
     let kit = RecoveryKit::from_words(
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
     ).unwrap();
