@@ -1373,10 +1373,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await objectsWindow.until("return document.querySelector(\"dialog.new-object[open] input[placeholder='Ada Example']\") !== null");
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
-  // A controlled input only reaches the dialog's state after React commits the
-  // input event. Clicking Create before then submits an empty title, whose
-  // "Give the object a title." alert never matches the refusal below.
-  await objectsWindow.until("return document.querySelector(\"dialog.new-object input[placeholder='Ada Example']\")?.value === 'Ada Example'");
+  // The native input setter writes .value synchronously, before React renders
+  // the typed title into the dialog's state. Waiting on .value passes too early
+  // and clicks Create on an empty form. data-committed-title is rendered from
+  // state, so it only changes once React has committed the input event.
+  await objectsWindow.until("return document.querySelector(\"dialog.new-object[open] input[placeholder='Ada Example']\")?.getAttribute('data-committed-title') === 'Ada Example'");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
   try {
     await objectsWindow.until(`return /^A note with this name already exists/.test(
