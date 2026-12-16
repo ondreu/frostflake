@@ -123,8 +123,6 @@ jobs:
           (cd apps/desktop/src-tauri && cargo generate-lockfile)
           (cd fuzz && cargo generate-lockfile)
       - name: Check the wasm target
-        env:
-          CARGO_INCREMENTAL: "0"
         run: scripts/check.sh --ci-part=wasm
       - name: Verify the syntax ABI and record release WASM size
         env:
