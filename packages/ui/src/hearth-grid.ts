@@ -1,7 +1,7 @@
 import type { HearthCard, HearthGridRect, HearthLayout } from "./hearth-types";
 
 export const EMPTY_HEARTH: HearthLayout = { version: 1, cards: [] };
-export const HEARTH_ROW = 43;
+export const HEARTH_ROW = 52;
 const WIDE = 12;
 const MEDIUM = 8;
 

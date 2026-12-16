@@ -201,7 +201,7 @@
 .hearth-notices button { border: 0; padding: 0 6px; background: transparent; color: var(--hearth-ember); font-weight: 650; }
 .hearth-scroll { grid-row: 3; min-height: 0; position: relative; overflow: auto; padding: 0 24px 24px; overscroll-behavior: contain; }
 .hearth-grid {
-  --hearth-auto-row: var(--hearth-row, 48px);
+  --hearth-auto-row: var(--hearth-row, 52px);
   display: grid;
   grid-template-columns: repeat(var(--hearth-columns), minmax(0, 1fr));
   grid-auto-rows: var(--hearth-auto-row);
@@ -230,8 +230,13 @@
 .hearth-card-body .artefact-frame { height: auto; max-height: none; }
 .hearth-card-body :is(.artifact-view,.artifact-runner) { margin: 0; border: 0; background: transparent; }
 .hearth-card-body .artifact-view > header { display: none; }
-.hearth-card-body .artifact-view-embedded main { display: flex; flex-direction: column; gap: 4px; }
+.hearth-card-body .artifact-view-embedded main { display: flex; flex-direction: column; gap: 2px; }
 .hearth-card-body .artifact-view-embedded main > * { margin-block: 0; }
+.hearth-card-body .artefact-frame :is(button,select,input,textarea) { min-height: 0; }
+.hearth-card-body .artefact-frame button { height: 28px; padding: 3px 8px; font-size: 11.5px; }
+.hearth-card-body .artefact-frame select { height: 30px; padding: 2px 6px; }
+.hearth-card-body .artefact-frame textarea { height: 60px; min-height: 0; padding: 5px 8px; }
+.hearth-card-body .artefact-frame :is(label,p) { font-size: 11.5px; line-height: 1.3; }
 /* The card header already names the card; the template's own heading is a duplicate. */
 .hearth-card-body .artefact-frame > main > h2:first-child { display: none; }
 .hearth-card-status { margin-block: 8px; color: var(--hearth-muted); }
