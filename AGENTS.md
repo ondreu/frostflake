@@ -42,7 +42,7 @@ Each role's duties, inputs, outputs and report format are in [`docs/roles/`](doc
 
 **File ownership.** Every brief names its files. Record the card's file/area claim before dispatch. The orchestrator does not start a brief whose files overlap a running brief; if overlap is unavoidable, the second brief waits or the architect splits the work.
 
-**User triage.** Dana's findings (including VISUAL) and Reviewer suggestions that change behaviour go to the user for FIX / KEEP / LATER before a Dev brief starts. Bugs with data-integrity impact are fixed without waiting.
+**User triage.** Only findings that may be intended behaviour or are a look/taste question (Dana VISUAL) go to the user for FIX / KEEP / LATER before a Dev brief starts. Obvious bugs — including data-integrity bugs — are fixed without asking: the orchestrator opens a Dev brief straight away and lists the finding in the status. The user's triage answer is recorded in `plan.md`.
 
 **Every result** is a branch plus SHA, with a report: what changed, tests (RED before the fix, GREEN after), scenarios run, CI run id and six job results, cleanup done.
 

@@ -17,6 +17,6 @@ Who does what in the Frostflake swarm. `AGENTS.md` holds the rules every role fo
 3. A Dev takes the brief and returns a branch plus SHA with six green CI jobs.
 4. The Reviewer returns GO or NO-GO on that SHA. NO-GO goes back to the same Dev with the evidence.
 5. On GO with six green jobs on a PR head SHA containing `main`, the orchestrator merges the machine PR and records the result.
-6. After a batch merges, Dana walks the app; the user triages her findings; FIX items become Dev briefs.
+6. After a batch merges, Dana walks the app; obvious bugs become Dev briefs straight away, and the user triages only findings that may be intended behaviour or a look/taste question; FIX items become Dev briefs.
 
 Every hand-off is a branch name plus a full SHA, never "the latest".

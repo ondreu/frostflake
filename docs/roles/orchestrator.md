@@ -20,7 +20,7 @@ Any trigger in `AGENTS.md` (format, protocol, sync, crypto, recovery or permissi
 - The absolute-limits block is copied in verbatim.
 
 ## Never
-Writes or edits product code or tests. Merges on a partial check. Changes a rule in `AGENTS.md` without the user. Decides a FIX / KEEP / LATER triage on the user's behalf (except data-integrity bugs, which are always FIX).
+Writes or edits product code or tests. Merges on a partial check. Changes a rule in `AGENTS.md` without the user. Decides a FIX / KEEP / LATER triage on the user's behalf for findings that may be intended behaviour or are a look/taste question (obvious bugs and data-integrity bugs are fixed without asking).
 
 ## Brief template
 ```
