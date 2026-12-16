@@ -155,3 +155,5 @@ One short entry per check, taken from that check's section in the full record. E
 
 - **CI apt setup 403 resilience, PR #40 (December 16, 2026, head `548cadbc46`)**: 2 files (+45/-1: `.github/workflows/check.yml`, `scripts/ci_apt_prepare.sh`); disables the runner's Microsoft apt source before the 9 apt/Playwright setup sites; needed packages still installed fail-closed; CI run 49831713318 (pull_request, exact head SHA) all 20 jobs green — check, web, desktop, docker, windows, supply-chain; Reviewer GO naming `548cadbc46`; rebased merge `0a84d85e97`.
 - **PR #37 + PR #39 merge records, PR #41 (December 16, 2026, head `8055bd68fd`)**: docs only, 3 files (+8/-0); CI run 49836761495 (pull_request, exact head SHA) all 20 jobs green — check, web, desktop, docker, windows, supply-chain; Reviewer GO naming `8055bd68fd`; rebased merge `342c802e72`.
+
+- **PR #40 + PR #41 merge records, PR #42 (December 16, 2026, head `f37149fc9b`)**: docs only, 3 files (+8/-0); CI run 49840649095 (pull_request, exact head SHA) all 20 jobs green — check, web, desktop, docker, windows, supply-chain; Reviewer GO naming `f37149fc9b`; rebased merge `d070594728`.
