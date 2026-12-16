@@ -116,6 +116,8 @@ Watch points for the first week (from the architecture review, December 14):
 - `main` is branch-protected (six required contexts, strict up-to-date, linear history, enforce admins): direct pushes are declined. Merges go through the machine PR (`gh pr merge --rebase`); after one PR merges, other open PRs must merge current main and re-gate. Orchestrator records (plan.md, verification.md, history) also travel through a machine PR.
 - December 16, 05:15 UTC, merged PR #21 (rebase to `5de70d8775`, six green jobs on exact head `b832024344`, Reviewer GO naming `b832024344`): Hermes fallback architect role — `ff-architect` joins the Architect row in `AGENTS.md`, `docs/roles/README.md` and `docs/roles/architect.md` and takes the Architect role when Claude Code and Codex are unavailable (one architect owns a brief at a time). Docs only, 3 files / 3 lines; the model identifier was dropped before the gate. Superseded PR #17 (`iris/architect-fallback`) closed and its branch deleted.
 
+- December 16, 05:40 UTC, merged PR #22 (rebase to `11422dcf91`, six green jobs on exact head `33cad214af`, Reviewer GO naming `33cad214af`): orchestrator records for the PR #21 merge — the dated entries in `plan.md` and `docs/history/plan-2026-12.md`, the verification line, and removal of the stale "Open PRs waiting for a decision" bullet. Docs only, 3 files / 4 insertions / 1 deletion; branch `docs/records-20261216` deleted.
+
 ## Next work
 
 Only actionable, not-yet-done items are listed; completed work is in the history files.
