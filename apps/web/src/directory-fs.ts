@@ -110,6 +110,17 @@ export function directoryById(id: string): PickedDirectory | null {
   return opened.get(id) ?? null;
 }
 
+/** Browser permission state helpers (stubs before the fix). */
+export async function directoryCanRead(_handle: FileSystemDirectoryHandle): Promise<boolean> {
+  return true;
+}
+export async function directoryCanWrite(_handle: FileSystemDirectoryHandle): Promise<boolean> {
+  return true;
+}
+export async function confirmDirectoryEditing(_handle: FileSystemDirectoryHandle): Promise<boolean> {
+  return true;
+}
+
 /** Names read from the picked handle, bounded so a large folder stays quick. */
 export async function directoryFileNames(handle: FileSystemDirectoryHandle, limit = 100): Promise<string[]> {
   const names: string[] = [];
