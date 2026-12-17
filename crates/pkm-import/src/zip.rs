@@ -137,7 +137,7 @@ pub fn read_zip_bytes(bytes: &[u8]) -> Result<ZipRead, ImportError> {
         let content = if method == 0 {
             compressed_bytes.to_vec()
         } else {
-            let mut decoder = DeflateDecoder::new(compressed_bytes);
+            let decoder = DeflateDecoder::new(compressed_bytes);
             let mut out = Vec::with_capacity(unpacked.min(MAX_FILE_BYTES));
             decoder
                 .take(MAX_FILE_BYTES as u64 + 1)
