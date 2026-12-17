@@ -35,6 +35,27 @@ test("F3: About is the last Settings section, after every host section", () => {
     `About (offset ${about}) must follow the host sections (offset ${extra}) on desktop and phone`);
 });
 
+test("F4: Settings has a keyboard close X on the desktop tab and the phone categories header", () => {
+  const tabs = source("workspace-tabs.tsx");
+  assert.match(tabs, /t\("workspace\.closeSettingsTab",\s*"Close tab: Settings"\)/,
+    "the Settings tab needs its own close control with a distinct accessible name");
+  assert.doesNotMatch(tabs, /tab\.id !== "settings" && <button/,
+    "every tab, including Settings, must render its close button");
+  const settings = source("settings.tsx");
+  assert.match(settings, /set-nav-head[\s\S]{0,500}aria-label=\{closeSettings\}/,
+    "the phone categories view needs a close X at the top, next to the title");
+  assert.doesNotMatch(settings, /className="set-close" onClick=\{onClose\}>\{closeSettings\}/,
+    "the old full-width text close button at the bottom of the nav must be replaced");
+});
+
+test("F5: action buttons in Settings keep intrinsic widths inside grid layouts", () => {
+  const ui = source("ui.css");
+  assert.match(ui, /\.settings\s+\.sync-form\s*>\s*button\s*\{[^}]*justify-self:\s*start/s,
+    "grid children must not stretch: the Start sync button was 100% of the pane");
+  assert.match(ui, /\.settings\s+\.sync-form\s*>\s*button\s*\{[^}]*width:\s*auto/s,
+    "the action button keeps its design-kit intrinsic width");
+});
+
 test("F6: embers use a smooth multi-stop drift, not a linear two-point slide", () => {
   const css = source("hearth.css");
   const frames = /@keyframes hearth-ember\s*\{([\s\S]*?)\n\}/.exec(css);
