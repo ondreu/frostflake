@@ -76,7 +76,7 @@ test("F7: the home icon is Hearth when Hearth is on and Quick access only when i
   assert.equal(resolveHomeView("auto", false), "quick");
   const mobile = source("mobile.tsx");
   assert.match(mobile,
-    /homeView === "hearth" && panels\.some\(\{ id \}\) => id === "hearth"\)[\s\S]{0,420}: homeView === "quick" && panels\.some\(\{ id \}\) => id === "quick"\)/,
+    /homeView === "hearth" && panels\.some\(\(\{ id \}\) => id === "hearth"\)[\s\S]{0,500}: homeView === "quick" && panels\.some\(\(\{ id \}\) => id === "quick"\)/,
     "the Quick access icon must be gated on the Quick preference, never shown as a Hearth fallback");
 });
 

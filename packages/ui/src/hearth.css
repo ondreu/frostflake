@@ -65,16 +65,21 @@
      theme keeps a much quieter glow than Glacier dark. */
   box-shadow: 0 0 8px 2px color-mix(in srgb, var(--hearth-ember) 45%, transparent);
   opacity: .55;
-  animation: hearth-ember var(--ember-duration) var(--ember-delay) infinite both linear;
+  animation: hearth-ember var(--ember-duration) var(--ember-delay) infinite both cubic-bezier(.37, 0, .63, 1);
 }
 .hearth[data-glacier="true"]:not([data-dark="true"]) .hearth-light i {
   box-shadow: 0 0 5px 1px color-mix(in srgb, var(--hearth-ember) 28%, transparent);
   opacity: .38;
 }
+/* A slow drift with a gentle sideways sway; the motes fade in and out so the
+   loop restarts invisibly instead of jumping back to the start position. */
 @keyframes hearth-ember {
-  0% { transform: translateY(0) scale(.8); }
-  50% { transform: translate(6px, -22px) scale(1); }
-  100% { transform: translate(12px, -48px) scale(.8); }
+  0% { transform: translate(0, 8px) scale(.7); opacity: 0; }
+  15% { opacity: .55; }
+  32% { transform: translate(5px, -12px) scale(.92); }
+  55% { transform: translate(-3px, -30px) scale(1); }
+  78% { transform: translate(6px, -48px) scale(.88); opacity: .45; }
+  100% { transform: translate(2px, -64px) scale(.7); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .hearth-light i { display: none; } }
 .hearth-header {
