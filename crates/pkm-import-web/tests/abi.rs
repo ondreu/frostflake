@@ -139,3 +139,79 @@ fn report_returns_the_native_run_result_shape() {
     assert!(text.contains("Note.md"));
     assert!(text.contains("a.png"));
 }
+
+/// A size-only manifest exercises the pure declared-size rules with no real
+/// bytes: hidden paths are skipped but still detected, >10 MiB is
+/// `too_large`, and the 21st 10 MiB item is `size_limit`.
+#[test]
+fn hidden_and_declared_size_entries_are_skipped_in_preview_and_prepare() {
+    const MIB: usize = 1024 * 1024;
+    let mut entries = vec![
+        serde_json::json!({ "path": ".obsidian/app.json", "size": 4 }),
+        serde_json::json!({ "path": ".obsidian/config.json", "size": 4, "skip": "unreadable" }),
+        serde_json::json!({ "path": ".git/HEAD", "size": 8 }),
+        serde_json::json!({ "path": ".hidden/note.md", "size": 8 }),
+        serde_json::json!({ "path": "Thumbs.db", "size": 8 }),
+        serde_json::json!({ "path": "Note.md", "size": 10 * MIB }),
+        serde_json::json!({ "path": "oversized.md", "size": 10 * MIB + 1 }),
+        serde_json::json!({ "path": "oversized.png", "size": 10 * MIB + 1 }),
+    ];
+    for at in 0..20 {
+        entries.push(serde_json::json!({
+            "path": format!("att-{at:02}.png"), "size": 10 * MIB,
+        }));
+    }
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "source": "Picked", "kind": "folder", "destination": "New vault",
+        "entries": entries,
+    }))
+    .unwrap();
+
+    let (status, raw) = preview_request(&manifest, &[]);
+    assert_eq!(status, 0);
+    let value = json_of(&raw);
+    assert_eq!(value["probe"]["kind"], "obsidian_vault");
+    let plan = &value["plan"];
+    let files = plan["files"].as_array().unwrap();
+    assert_eq!(files.len(), 20, "{plan}");
+    assert!(!files.iter().any(|file| file["source"] == "oversized.md"
+        || file["source"] == "oversized.png" || file["source"] == "att-19.png"));
+    let reasons = |values: &serde_json::Value| {
+        values.as_array().unwrap().iter().filter_map(|skip| {
+            let path = skip["path"].as_str().unwrap();
+            Some((path, skip["reason"].as_str().unwrap()))
+        }).collect::<Vec<_>>()
+    };
+    let probe_skips = reasons(&value["probe"]["skipped"]);
+    assert!(probe_skips.contains(&(".obsidian/app.json", "hidden_or_system")));
+    assert!(probe_skips.contains(&(".git/HEAD", "hidden_or_system")));
+    assert!(probe_skips.contains(&(".hidden/note.md", "hidden_or_system")));
+    assert!(probe_skips.contains(&("Thumbs.db", "hidden_or_system")));
+    assert!(probe_skips.contains(&(".obsidian/config.json", "unreadable")));
+    assert!(probe_skips.contains(&("oversized.md", "too_large")));
+    assert!(probe_skips.contains(&("oversized.png", "too_large")));
+    assert!(probe_skips.contains(&("att-19.png", "size_limit")));
+
+    let (status, raw) = prepare_request(&manifest, &[], &serde_json::to_vec(plan).unwrap());
+    assert_eq!(status, 0);
+    let value = json_of(&raw);
+    let files = value["files"].as_array().unwrap();
+    assert_eq!(files.len(), 20);
+    assert!(files.iter().all(|file| file["kind"] != "attachment"
+        || file["bytes_offset"].is_null()), "attachment bytes must stay in the browser");
+    assert_eq!(value["plan"]["skipped"].as_array().unwrap().len(), 8);
+}
+
+/// A path on a host-prefilled `skip` entry is still validated: an unsafe
+/// manifest is refused before planning, never silently skipped.
+#[test]
+fn unsafe_prefilled_skip_path_is_refused() {
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "source": "Picked", "kind": "folder", "destination": "New vault",
+        "entries": [{ "path": "../escape.md", "size": 1, "skip": "unreadable" }],
+    }))
+    .unwrap();
+    let (status, raw) = preview_request(&manifest, &[]);
+    assert_eq!(status, 5);
+    assert!(json_of(&raw)["message"].as_str().unwrap().contains("unsafe"));
+}
