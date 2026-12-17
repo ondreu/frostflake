@@ -34,6 +34,7 @@ export function buildManifest(
   kind: "folder" | "zip",
   destination: string,
   entries: PickEntry[],
+  rawBlob?: Uint8Array,
 ): { manifest: Uint8Array; blob: Uint8Array } {
   for (const entry of entries) {
     if (!safeRelative(entry.path)) throw new Error(`Unsafe source path: ${entry.path}. Choose the folder again.`);
@@ -57,9 +58,11 @@ export function buildManifest(
     };
   });
   const length = blobParts.reduce((sum, part) => sum + part.length, 0);
-  const blob = new Uint8Array(length);
-  let at = 0;
-  for (const part of blobParts) { blob.set(part, at); at += part.length; }
+  const blob = rawBlob ?? new Uint8Array(length);
+  if (!rawBlob) {
+    let at = 0;
+    for (const part of blobParts) { blob.set(part, at); at += part.length; }
+  }
   const manifest = new TextEncoder().encode(JSON.stringify({
     source, kind, destination, entries: manifestEntries,
   }));
