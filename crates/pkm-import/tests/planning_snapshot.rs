@@ -162,9 +162,11 @@ fn parity(src: &Path, destination: &Path) {
     );
 }
 
+type FixtureCase = Box<dyn Fn(&Fixture)>;
+
 #[test]
 fn pure_plan_matches_native_for_obsidian_plain_notion_and_bear_fixtures() {
-    let cases: Vec<Box<dyn Fn(&Fixture)>> = vec![
+    let cases: Vec<FixtureCase> = vec![
         Box::new(|f| {
             f.write(".obsidian/app.json", b"{}");
             f.write("Note.md", b"# Note\r\n");
