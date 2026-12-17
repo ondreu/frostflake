@@ -475,6 +475,10 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 .set-nav .grow { flex: 1; }
 .set-foot { display: grid; gap: 2px; font-size: 10px; color: var(--faint); padding: 8px 10px 2px; }
 .set-body { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* The import wizard opened from Settings replaces the nav/body grid cells, so
+   it gets the same full-width panel as the wizard opened from Welcome. */
+.settings-box .settings-import-wrap { grid-column: 1 / -1; min-width: 0; display: flex; justify-content: center; align-items: flex-start; overflow: auto; padding: 20px; }
+.settings-box .settings-import-wrap .welcome-card.import-wizard { width: min(560px, 100%); max-width: 100%; }
 .set-head { display: flex; align-items: center; padding: 20px 24px 8px; }
 .set-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
 .set-head .icobtn { margin-left: auto; }
