@@ -56,6 +56,26 @@ const pathVisible = (path: string) => !path.split("/").some((part) => part.start
 const isNotePath = (path: string) => pathVisible(path) && !path.startsWith("/") && !path.includes("\\")
   && path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && /\.md$/i.test(path);
 const clip = (value: string, limit: number) => value.length > limit ? value.slice(0, limit) : value;
+/** The core task parser reads a sort direction before the field. The Hearth
+ *  Tasks template still sends `sort by due asc`; adapt that trailing form at
+ *  the bridge so both web and desktop hosts see a query they can parse. */
+export function normalizeTaskQuery(source: string): string {
+  return source.split("\n").map((line) => {
+    const match = /^(\s*sort\s+by\s+)([a-z][\w-]*)\s+(asc|desc)\s*$/i.exec(line);
+    return match ? `${match[1]}${match[3]} ${match[2]}` : line;
+  }).join("\n");
+}
+/** Host failures are shaped objects, not Error instances. Keep the message
+ *  the host already wrote instead of hiding it behind a generic sentence. */
+export function bridgeErrorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object") {
+    const shaped = error as { message?: unknown; code?: unknown };
+    if (typeof shaped.message === "string" && shaped.message) return shaped.message;
+    if (typeof shaped.code === "string" && shaped.code) return shaped.code;
+  }
+  return "Bridge request failed.";
+}
 function localDate(): string {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -146,7 +166,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const source = boundedString(args.query, 2_000);
       if (!source) throw new Error("A task query is required.");
       if (!await allowed(capability, "Allow this artifact to query tasks?")) throw new Error("Permission denied.");
-      const result = await options.host.queryTasks(source, options.today?.());
+      const result = await options.host.queryTasks(normalizeTaskQuery(source), options.today?.());
       return result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((task) => safeTask(task, rememberTask(task)));
     }
     if (name === "search") {
@@ -439,7 +459,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         if (Object.keys(args).some((key) => !actionKeys[input.name as ArtifactAction].includes(key))) throw new Error("Invalid action arguments.");
         return { id, ok: true, data: await act(input.name as ArtifactAction, args, context) };
       } catch (error) {
-        return { id, ok: false, error: error instanceof Error ? error.message : "Bridge request failed." };
+        return { id, ok: false, error: bridgeErrorText(error) };
       }
     },
     clearTokens() { taskTokens.clear(); noteTokens.clear(); },
