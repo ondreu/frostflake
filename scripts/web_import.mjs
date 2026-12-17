@@ -110,6 +110,9 @@ try {
   async function importInto(name) {
     await page.getByLabel("New vault name").fill(name);
     await page.getByRole("button", { name: "Preview import" }).click();
+    await page.waitForFunction(() => document.querySelector("[data-import-summary]") || document.querySelector("[role=alert]"));
+    const alert = page.getByRole("alert");
+    if (await alert.count()) throw new Error(`preview refused: ${await alert.textContent()}`);
     await page.locator("[data-import-summary]").waitFor();
     const summary = await page.locator("[data-import-summary]").textContent();
     await page.getByRole("button", { name: "Run import" }).click();
