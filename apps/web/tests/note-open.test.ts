@@ -36,6 +36,12 @@ test("a file that vanishes while the vault is enumerated does not block the othe
   assert.deepEqual(rows, ["Here.md"]);
 });
 
+test("the stable missing-file failure keeps the NotFoundError name for callers", async () => {
+  const name = await readFileOrMissing(async () => { throw missing(); }, "Gone.md")
+    .then(() => "resolved", (error) => (error as Error).name);
+  assert.equal(name, "NotFoundError");
+});
+
 test("the host description never shows the raw browser NotFoundError text", () => {
   const shown = describeHostError(missing());
   assert.doesNotMatch(shown, /requested file or directory/);

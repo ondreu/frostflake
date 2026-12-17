@@ -4,6 +4,7 @@
 /** A stable, recoverable failure for a note file that is no longer stored. */
 export function missingFile(path: string): Error & { kind: string; code: string } {
   const error = new Error(`The note ${path} is not in this vault.`) as Error & { kind: string; code: string };
+  error.name = "NotFoundError";
   error.kind = "failed";
   error.code = "not_found";
   return error;
