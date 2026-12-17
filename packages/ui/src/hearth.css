@@ -71,15 +71,15 @@
   box-shadow: 0 0 5px 1px color-mix(in srgb, var(--hearth-ember) 28%, transparent);
   opacity: .38;
 }
-/* A slow drift with a gentle sideways sway; the motes fade in and out so the
-   loop restarts invisibly instead of jumping back to the start position. */
+/* A slow, continuous drift with a gentle sideways sway. The path closes on
+   itself so the loop never jumps, and the motes stay visible in both themes. */
 @keyframes hearth-ember {
-  0% { transform: translate(0, 8px) scale(.7); opacity: 0; }
-  15% { opacity: .55; }
-  32% { transform: translate(5px, -12px) scale(.92); }
-  55% { transform: translate(-3px, -30px) scale(1); }
-  78% { transform: translate(6px, -48px) scale(.88); opacity: .45; }
-  100% { transform: translate(2px, -64px) scale(.7); opacity: 0; }
+  0% { transform: translate(0, 6px) scale(.8); opacity: .35; }
+  20% { opacity: .55; }
+  40% { transform: translate(6px, -14px) scale(.95); }
+  65% { transform: translate(-3px, -34px) scale(1); }
+  85% { transform: translate(5px, -18px) scale(.9); opacity: .45; }
+  100% { transform: translate(0, 6px) scale(.8); opacity: .35; }
 }
 @media (prefers-reduced-motion: reduce) { .hearth-light i { display: none; } }
 .hearth-header {
