@@ -2,13 +2,20 @@
 //! same probe, plan, prepared bytes and report as the native filesystem path.
 //! Synthetic fixtures only; every tree is removed on drop.
 
-use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicUsize, Ordering}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use pkm_import::{
+    plan_import,
     planning::{SourceEntry, read_source},
-    planning_pure::{build_snapshot, plan_snapshot, probe_snapshot, rebuild_snapshot, validate_path},
+    planning_pure::{
+        build_snapshot, plan_snapshot, probe_snapshot, rebuild_snapshot, validate_path,
+    },
+    probe, run_import,
     zip::read_zip_bytes,
-    plan_import, probe, run_import,
 };
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -22,7 +29,9 @@ impl Fixture {
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
-    fn path(&self) -> &Path { &self.0 }
+    fn path(&self) -> &Path {
+        &self.0
+    }
     fn write(&self, relative: &str, bytes: &[u8]) {
         let full = self.0.join(relative);
         fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -30,7 +39,9 @@ impl Fixture {
     }
 }
 impl Drop for Fixture {
-    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -134,7 +145,10 @@ fn parity(src: &Path, destination: &Path) {
     // Plan: same JSON bytes as native.
     let (pure, prepared) = plan_snapshot(&label, &target, &snapshot).unwrap();
     let native = plan_import(src, destination).unwrap();
-    assert_eq!(serde_json::to_string(&pure).unwrap(), serde_json::to_string(&native).unwrap());
+    assert_eq!(
+        serde_json::to_string(&pure).unwrap(),
+        serde_json::to_string(&native).unwrap()
+    );
     // Bytes: the native run writes exactly the pure prepared bytes.
     let outcome = run_import(&native).unwrap();
     assert_eq!(outcome.notes_written, pure.counts.notes + 1);
@@ -142,7 +156,10 @@ fn parity(src: &Path, destination: &Path) {
         let on_disk = fs::read(destination.join(&item.file.destination)).unwrap();
         assert_eq!(on_disk, item.bytes, "{}", item.file.destination);
     }
-    assert_eq!(fs::read(destination.join(&pure.report_path)).unwrap(), outcome.report_text.as_bytes());
+    assert_eq!(
+        fs::read(destination.join(&pure.report_path)).unwrap(),
+        outcome.report_text.as_bytes()
+    );
 }
 
 #[test]
@@ -179,10 +196,24 @@ fn pure_plan_matches_native_for_obsidian_plain_notion_and_bear_fixtures() {
 
 #[test]
 fn unsafe_manifest_paths_are_refused_before_planning() {
-    for path in ["../escape.md", "/absolute.md", "a\\b.md", "a/../b.md", "a//b.md", "", "a/./b.md"] {
+    for path in [
+        "../escape.md",
+        "/absolute.md",
+        "a\\b.md",
+        "a/../b.md",
+        "a//b.md",
+        "",
+        "a/./b.md",
+    ] {
         assert!(validate_path(path).is_err(), "{path} should be refused");
-        let entries = vec![SourceEntry { path: path.to_owned(), bytes: b"x".to_vec() }];
-        assert!(build_snapshot(entries, Vec::new(), Vec::new(), false).is_err(), "{path}");
+        let entries = vec![SourceEntry {
+            path: path.to_owned(),
+            bytes: b"x".to_vec(),
+        }];
+        assert!(
+            build_snapshot(entries, Vec::new(), Vec::new(), false).is_err(),
+            "{path}"
+        );
     }
     assert!(validate_path("Notes/A.md").is_ok());
 }
@@ -196,9 +227,21 @@ fn skips_duplicates_and_notion_rewrite_are_shared() {
     source.write(".DS_Store", b"junk");
     let snapshot = read_source(source.path()).unwrap();
     let (plan, _) = plan_snapshot("source", "New vault", &snapshot).unwrap();
-    assert!(plan.files.iter().any(|file| file.destination == "Notes/Same 1.md"));
-    assert!(plan.skipped.iter().any(|skip| skip.path == "Bad.md" && skip.reason == "not_utf8"));
-    assert!(plan.skipped.iter().any(|skip| skip.path == ".DS_Store" && skip.reason == "hidden_or_system"));
+    assert!(
+        plan.files
+            .iter()
+            .any(|file| file.destination == "Notes/Same 1.md")
+    );
+    assert!(
+        plan.skipped
+            .iter()
+            .any(|skip| skip.path == "Bad.md" && skip.reason == "not_utf8")
+    );
+    assert!(
+        plan.skipped
+            .iter()
+            .any(|skip| skip.path == ".DS_Store" && skip.reason == "hidden_or_system")
+    );
 }
 
 #[test]
@@ -213,19 +256,34 @@ fn zip_bytes_reader_is_bounded_and_refuses_malformed_archives() {
     let huge = stored_zip_decl(&[("big.md", b"tiny", 11 * 1024 * 1024)]);
     let read = read_zip_bytes(&huge).unwrap();
     assert!(read.entries.is_empty());
-    assert!(read.skipped.iter().any(|skip| skip.path == "big.md" && skip.reason == "too_large"));
+    assert!(
+        read.skipped
+            .iter()
+            .any(|skip| skip.path == "big.md" && skip.reason == "too_large")
+    );
 }
 
 #[test]
 fn a_changed_snapshot_is_refused_as_stale() {
-    let entries = vec![SourceEntry { path: "Note.md".to_owned(), bytes: b"# One\n".to_vec() }];
+    let entries = vec![SourceEntry {
+        path: "Note.md".to_owned(),
+        bytes: b"# One\n".to_vec(),
+    }];
     let snapshot = build_snapshot(entries, Vec::new(), Vec::new(), false).unwrap();
     let (expected, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
     let changed = vec![
-        SourceEntry { path: "Note.md".to_owned(), bytes: b"# Two\n".to_vec() },
-        SourceEntry { path: "Extra.md".to_owned(), bytes: b"# Extra\n".to_vec() },
+        SourceEntry {
+            path: "Note.md".to_owned(),
+            bytes: b"# Two\n".to_vec(),
+        },
+        SourceEntry {
+            path: "Extra.md".to_owned(),
+            bytes: b"# Extra\n".to_vec(),
+        },
     ];
     let fresh = build_snapshot(changed, Vec::new(), Vec::new(), false).unwrap();
-    let error = rebuild_snapshot("pick", "New vault", &fresh, &expected).err().unwrap();
+    let error = rebuild_snapshot("pick", "New vault", &fresh, &expected)
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("stale"), "{error}");
 }

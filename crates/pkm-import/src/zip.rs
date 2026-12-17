@@ -9,7 +9,10 @@ use std::io::Read;
 
 use flate2::read::DeflateDecoder;
 
-use crate::{ImportError, Skip, source::{MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES}};
+use crate::{
+    ImportError, Skip,
+    source::{MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES},
+};
 
 /// The accepted files, the names used for detection, and the named skips.
 pub struct ZipRead {
@@ -19,7 +22,10 @@ pub struct ZipRead {
 }
 
 fn skip(path: &str, reason: &str, skipped: &mut Vec<Skip>) {
-    skipped.push(Skip { path: path.to_owned(), reason: reason.to_owned() });
+    skipped.push(Skip {
+        path: path.to_owned(),
+        reason: reason.to_owned(),
+    });
 }
 
 fn u16at(bytes: &[u8], at: usize) -> Result<u16, ImportError> {
@@ -152,14 +158,18 @@ pub fn read_zip_bytes(bytes: &[u8]) -> Result<ZipRead, ImportError> {
         total += content.len();
         entries.push((name, content));
     }
-    Ok(ZipRead { entries, names, skipped })
+    Ok(ZipRead {
+        entries,
+        names,
+        skipped,
+    })
 }
 
 /// Native convenience wrapper: read a ZIP file from disk, then use the same
 /// bounded, pure reader as the browser module.
 #[cfg(feature = "native")]
 pub fn read_zip(path: &std::path::Path) -> Result<ZipRead, ImportError> {
-    let bytes =
-        std::fs::read(path).map_err(|error| ImportError(format!("could not read the zip: {error}")))?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| ImportError(format!("could not read the zip: {error}")))?;
     read_zip_bytes(&bytes)
 }

@@ -10,11 +10,11 @@
 mod model;
 mod plan;
 pub mod report;
-mod source;
-mod snapshot;
-pub mod zip;
 #[cfg(feature = "native")]
 mod run;
+mod snapshot;
+mod source;
+pub mod zip;
 
 pub mod planning {
     pub use crate::plan::Prepared;
@@ -28,10 +28,10 @@ pub mod planning {
 /// The pure, wasm-safe snapshot/probe/plan/report API. Both hosts use these
 /// functions; only the way the snapshot is gathered differs.
 pub mod planning_pure {
+    pub use crate::report::render as render_report;
     pub use crate::snapshot::{
         build_snapshot, plan_snapshot, probe_snapshot, rebuild_snapshot, validate_path,
     };
-    pub use crate::report::render as render_report;
 }
 
 pub use model::*;
