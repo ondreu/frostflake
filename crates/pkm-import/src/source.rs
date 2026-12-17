@@ -1,12 +1,15 @@
 //! Read a source into a bounded snapshot. This is the only part of the
 //! crate that touches the source, and all of its file opens are reads.
 
+#[cfg(feature = "native")]
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-use crate::{ImportError, Skip, SourceKind, zip};
+use crate::{Skip, SourceKind};
+#[cfg(feature = "native")]
+use crate::{ImportError, zip};
 
 /// Per-file ceiling. A file above it is skipped, never truncated.
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
@@ -43,6 +46,7 @@ pub struct Snapshot {
     pub skipped: Vec<Skip>,
 }
 
+#[cfg(feature = "native")]
 fn skip(path: &str, reason: &str, skipped: &mut Vec<Skip>) {
     skipped.push(Skip {
         path: path.to_owned(),
@@ -63,6 +67,7 @@ pub fn notion_suffix(stem: &str) -> Option<&str> {
     Some(before)
 }
 
+#[cfg(feature = "native")]
 fn collect_dir(
     root: &Path,
     at: &Path,
@@ -129,6 +134,7 @@ fn collect_dir(
     }
 }
 
+#[cfg(feature = "native")]
 fn relative(root: &Path, at: &Path) -> String {
     at.strip_prefix(root)
         .unwrap_or(at)
@@ -175,6 +181,7 @@ pub fn detect(entries: &[SourceEntry], names: &[String], zip_source: bool) -> So
 
 /// Read a folder or a ZIP file. The source is opened read-only; no lock,
 /// journal or sidecar is created beside it.
+#[cfg(feature = "native")]
 pub fn read_source(path: &Path) -> Result<Snapshot, ImportError> {
     if !path.exists() {
         return Err(ImportError("source does not exist".to_owned()));

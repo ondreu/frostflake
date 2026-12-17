@@ -36,6 +36,7 @@ pub mod planning_pure {
 
 pub use model::*;
 
+#[cfg(feature = "native")]
 use std::path::Path;
 
 /// Read-only source detection and counts; repeated calls produce the same
