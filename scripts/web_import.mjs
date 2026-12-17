@@ -169,7 +169,7 @@ try {
   await page.goto(url);
   await page.getByRole("button", { name: "Create a notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Notebook");
-  await page.getByRole("button", { name: "Create vault" }).click();
+  await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store));
   await page.evaluate(async () => window.pkmSpike.store.put("Journal/Old.md", new TextEncoder().encode("keep me\r\n")));
   const oldBytes = await page.evaluate(async () => [...(await window.pkmSpike.store.read("Journal/Old.md")).bytes]);
