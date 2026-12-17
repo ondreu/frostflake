@@ -134,7 +134,7 @@ export function webImportHost(
       if (bytes.length > MAX_ZIP_BYTES) {
         throw new Error("That ZIP is larger than the 200 MiB import limit. Choose a smaller archive.");
       }
-      return buildManifest(source, "zip", destination, []);
+      return buildManifest(source, "zip", destination, [], bytes);
     }
     const entries: {
       path: string; size: number; bytes?: Uint8Array; skip?: string;

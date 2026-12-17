@@ -39,6 +39,13 @@ test("buildManifest keeps notes in the byte blob and leaves attachments to the b
   assert.deepEqual([...blob], [...note]);
 });
 
+test("a ZIP source passes the whole archive through as raw blob bytes", () => {
+  const archive = new Uint8Array([0x50, 0x4b, 3, 4, 1, 2, 3]);
+  const { manifest, blob } = buildManifest("export.zip", "zip", "Imported", [], archive);
+  assert.equal(JSON.parse(new TextDecoder().decode(manifest)).kind, "zip");
+  assert.deepEqual([...blob], [...archive]);
+});
+
 test("buildManifest refuses an unsafe path before any wasm call", () => {
   assert.throws(() => buildManifest("picked", "folder", "New", [
     { path: "../escape.md", size: 1, bytes: new Uint8Array([1]) },
