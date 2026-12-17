@@ -33,10 +33,14 @@ pub fn limits() -> Vec<String> {
 }
 
 /// One source file, with its vault-relative path and exact bytes.
+/// `size` is the declared size from the source (a browser `File.size`, a ZIP
+/// entry size or the bytes read natively). It is never smaller than `bytes`
+/// and lets the planner apply limits without reading skipped files.
 #[derive(Clone, Debug)]
 pub struct SourceEntry {
     pub path: String,
     pub bytes: Vec<u8>,
+    pub size: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -126,8 +130,13 @@ fn collect_dir(
         }
         match fs::read(&path) {
             Ok(bytes) => {
-                *total += bytes.len();
-                out.push(SourceEntry { path: rel, bytes });
+                let size = bytes.len();
+                *total += size;
+                out.push(SourceEntry {
+                    path: rel,
+                    size,
+                    bytes,
+                });
             }
             Err(_) => skip(&rel, "unreadable", skipped),
         }
@@ -197,7 +206,11 @@ pub fn read_source(path: &Path) -> Result<Snapshot, ImportError> {
         names = archive.names;
         skipped.extend(archive.skipped);
         for (name, bytes) in archive.entries {
-            entries.push(SourceEntry { path: name, bytes });
+            entries.push(SourceEntry {
+                path: name,
+                size: bytes.len(),
+                bytes,
+            });
         }
     } else {
         if !path.is_dir() {

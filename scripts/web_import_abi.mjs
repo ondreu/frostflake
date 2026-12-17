@@ -115,4 +115,47 @@ assert.equal(run.report_path, "_Import report.md");
 assert.match(run.report_text, /# Import report/);
 assert.match(run.report_text, /Note\.md/);
 
+// Hidden paths and declared sizes are decided in wasm with no note bytes.
+const mib = 1024 * 1024;
+const declaredEntries = [
+  { path: ".obsidian/app.json", size: 4 },
+  { path: ".git/HEAD", size: 8 },
+  { path: ".hidden/note.md", size: 8 },
+  { path: "Thumbs.db", size: 8 },
+  { path: "Note.md", size: 10 * mib },
+  { path: "oversized.md", size: 10 * mib + 1 },
+  { path: "oversized.png", size: 10 * mib + 1 },
+];
+for (let at = 0; at < 20; at++) declaredEntries.push({ path: `att-${at}.png`, size: 10 * mib });
+const declaredManifest = encode({
+  source: "Picked", kind: "folder", destination: "New vault", entries: declaredEntries,
+});
+let [hiddenStatus, hiddenPreview] = call("pkm_import_preview", [declaredManifest, new Uint8Array(0)]);
+assert.equal(hiddenStatus, 0, JSON.stringify(hiddenPreview));
+assert.equal(hiddenPreview.probe.kind, "obsidian_vault");
+assert.equal(hiddenPreview.plan.files.length, 20);
+for (const [path, reason] of [
+  [".obsidian/app.json", "hidden_or_system"], [".git/HEAD", "hidden_or_system"],
+  [".hidden/note.md", "hidden_or_system"], ["Thumbs.db", "hidden_or_system"],
+  ["oversized.md", "too_large"], ["oversized.png", "too_large"],
+  ["att-19.png", "size_limit"],
+]) {
+  assert.ok(hiddenPreview.plan.skipped.some((skip) => skip.path === path && skip.reason === reason),
+    `${path} should be ${reason}: ${JSON.stringify(hiddenPreview.plan.skipped)}`);
+}
+const [hiddenPrepStatus, hiddenPrepared] = call("pkm_import_prepare", [
+  declaredManifest, new Uint8Array(0), encode(hiddenPreview.plan),
+]);
+assert.equal(hiddenPrepStatus, 0, JSON.stringify(hiddenPrepared));
+assert.equal(hiddenPrepared.files.length, 20);
+assert.ok(hiddenPrepared.files.filter((file) => file.kind === "attachment")
+  .every((file) => file.bytes_offset === null), "attachment bytes must stay in the browser");
+
+const prefilledUnsafe = encode({
+  source: "Picked", kind: "folder", destination: "New vault",
+  entries: [{ path: "../escape.md", size: 1, skip: "unreadable" }],
+});
+[status] = call("pkm_import_preview", [prefilledUnsafe, new Uint8Array(0)]);
+assert.equal(status, 5, "a skipped entry path must still be validated");
+
 console.log("web_import_abi: import ABI and parity OK");
