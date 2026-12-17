@@ -127,7 +127,6 @@ export function TaskDialog({ host, canWrite }: { host: NoteHost; canWrite: boole
               onChange={(event) => change("target", event.currentTarget.value)} />
           </label>
         </div>
-        <p className="instruction">{t("tasks.newHint", "Leave the note empty for today’s daily note. Dates understand tomorrow, fri, or next week; fields are written in Obsidian Tasks format.")}</p>
         {error && <p role="alert" className="task-dialog-error">{error}</p>}
         <div className="actions">
           <button type="submit" disabled={!canWrite || !value.text.trim() || saving}>

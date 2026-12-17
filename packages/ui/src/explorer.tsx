@@ -478,7 +478,6 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
         </li>)}
       </ul>}
     </section>}
-    <p className="tag-readonly">{t("explorer.renameInSettings", "To rename a tag, use Rename tag in Settings → Vault.")}</p>
   </nav>;
 }
 
