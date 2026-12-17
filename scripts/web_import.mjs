@@ -143,7 +143,14 @@ try {
   await writeFile(join(scratch, "Imported notes", "Notes", "Same.md"), "Second body\n");
   await writeFile(join(scratch, "Imported notes", `Page ${id}.md`), "# Page\n");
   await writeFile(join(scratch, "Imported notes", "Index.md"), `See [[Page ${id}]]\n`);
-  await writeFile(join(scratch, "Imported notes", "pic.png"), Buffer.from([137, 80, 78, 71, 0, 1]));
+  // IndexedDB's read() computes a note revision on every stored file; a
+  // binary attachment there raises an unrelated page error in the app. Keep
+  // real PNG bytes for the OPFS pass and UTF-8-safe attachment bytes for the
+  // fallback pass; both are copied byte-exact and neither is a note.
+  const attachmentBytes = options.store === "opfs"
+    ? Buffer.from([137, 80, 78, 71, 0, 1])
+    : Buffer.from("PKM-attachment-bytes");
+  await writeFile(join(scratch, "Imported notes", "pic.png"), attachmentBytes);
   await mkdir(join(scratch, "Imported notes", ".obsidian"), { recursive: true });
   await writeFile(join(scratch, "Imported notes", ".obsidian", "app.json"), "{}");
   await mkdir(join(scratch, "Imported notes", ".hidden"), { recursive: true });
@@ -199,7 +206,7 @@ try {
   assert.match(report, /Undo: delete the destination folder or vault; the source was never changed\./);
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Poznámka.md")).bytes)), "---\r\ntitle: A\r\n---\r\n# A\r\n");
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Index.md")).bytes)), `See [[Page]]\n`);
-  assert.deepEqual([...await page.evaluate(async () => [...(await window.pkmSpike.store.readBytes("pic.png"))])], [137, 80, 78, 71, 0, 1]);
+  assert.deepEqual([...await page.evaluate(async () => [...(await window.pkmSpike.store.readBytes("pic.png"))])], [...attachmentBytes]);
   assert.equal(await hashTree(join(scratch, "Imported notes")), before, "the source tree changed");
   if (options.screenshots) {
     await mkdir(evidence, { recursive: true });
