@@ -3,6 +3,7 @@
 
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
+import { isMissingFile, readFileOrMissing, visibleFiles } from "./note-open.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
 
@@ -86,7 +87,9 @@ export class OpfsStore implements NoteStore {
 
   private async readUnlocked(path: string): Promise<StoredNote> {
     const { directory, name } = await this.parent(path, false);
-    const file = await (await directory.getFileHandle(name)).getFile();
+    const file = await readFileOrMissing(
+      () => directory.getFileHandle(name).then((handle) => handle.getFile()), path,
+    );
     const bytes = new Uint8Array(await file.arrayBuffer());
     return { path, bytes, revision: this.core.revision(bytes) };
   }
@@ -116,19 +119,9 @@ export class OpfsStore implements NoteStore {
 
   /** Every file with its size, without reading it. */
   async files(): Promise<{ path: string; size: number; modified: number }[]> {
-    const files: { path: string; size: number; modified: number }[] = [];
-    const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
-      for await (const [name, handle] of directory.entries()) {
-        if (handle.kind === "directory") {
-          await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
-        } else {
-          const file = await (handle as FileSystemFileHandle).getFile();
-          files.push({ path: `${prefix}${name}`, size: file.size, modified: file.lastModified });
-        }
-      }
-    };
-    await walk(this.root, "");
-    return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const found = await visibleFiles(this.root);
+    return found.map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
 
   /** The exact bytes, also of files that are not UTF-8 (attachments). */
@@ -141,7 +134,7 @@ export class OpfsStore implements NoteStore {
       const { directory, name } = await this.parent(path, false);
       return new Uint8Array(await (await (await directory.getFileHandle(name)).getFile()).arrayBuffer());
     } catch (error) {
-      if (error instanceof DOMException && error.name === "NotFoundError") return null;
+      if (isMissingFile(error)) return null;
       throw error;
     }
   }
