@@ -155,7 +155,7 @@ try {
   assert.ok(paths.some((path) => path.includes("Same 1.md")));
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Poznámka.md")).bytes)), "---\r\ntitle: A\r\n---\r\n# A\r\n");
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Index.md")).bytes)), `See [[Page]]\n`);
-  assert.deepEqual([...await page.evaluate(async () => [...(await window.pkmSpike.store.read("pic.png")).bytes])], [137, 80, 78, 71, 0, 1]);
+  assert.deepEqual([...await page.evaluate(async () => [...(await window.pkmSpike.store.readBytes("pic.png"))])], [137, 80, 78, 71, 0, 1]);
   assert.equal(await hashTree(join(scratch, "Imported notes")), before, "the source tree changed");
   if (options.screenshots) {
     await mkdir(evidence, { recursive: true });
