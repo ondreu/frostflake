@@ -11,6 +11,7 @@ import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
+import { describeHostError } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -78,13 +79,7 @@ function failed(code: string, message: string): CommandError {
 function describe(error: unknown) {
   // A shaped failure keeps its sentence; a bare browser error is named by
   // its kind, never dumped (its text can carry the vault's storage path).
-  if (error instanceof Error) {
-    const shaped = error as { code?: string; message?: string };
-    if (typeof shaped.code === "string" && typeof shaped.message === "string") return shaped.message;
-    return `${error.name}: ${error.message}`;
-  }
-  if (typeof error === "string") return error;
-  return "Something went wrong. Try again.";
+  return describeHostError(error);
 }
 
 function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
@@ -624,7 +619,12 @@ export function browserHost(
       if (path.split("/").some((part) => part.startsWith(".")) || (selection.kind === "file" && !/\.html$/i.test(path))) {
         throw failed("invalid_artifact", "The path does not identify a vault artifact.");
       }
-      const stored = await store.read(path);
+      let stored;
+      try {
+        stored = await store.read(path);
+      } catch {
+        throw failed("not_found", `${path} is not in this vault.`);
+      }
       const note = snapshot(path, stored.bytes, stored.revision);
       return { ...core.artifactSnapshot(note.source, selection), fileRevision: note.revision };
     },
