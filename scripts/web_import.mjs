@@ -87,19 +87,19 @@ async function hashTree(dir) {
 const browser = await browserType.launch();
 let failures = 0;
 try {
-  const contextOptions = {
-    viewport: { width: 1440, height: 900 }, colorScheme: "light",
-  };
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   if (options.store === "indexeddb") {
     // Genuine fallback seam: remove OPFS before any app code runs, without
     // changing the product. `opfsUnavailableReason` then selects IndexedDB.
-    contextOptions.addInitScript = () => {
+    await context.addInitScript(() => {
       Object.defineProperty(StorageManager.prototype, "getDirectory", {
         value: undefined, configurable: true,
       });
-    };
+      Object.defineProperty(navigator.storage, "getDirectory", {
+        value: undefined, configurable: true,
+      });
+    });
   }
-  const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
