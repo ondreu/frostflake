@@ -313,7 +313,11 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
   const added = extra.find((item) => item.id === section);
   return (
     <div className="settings-box" data-phone={phone}>
-      {importing && <ImportWizard host={getImportHost()} onClose={() => setImporting(false)} />}
+      {importing ? (
+        <div className="settings-import-wrap">
+          <ImportWizard host={getImportHost()} onClose={() => setImporting(false)} />
+        </div>
+      ) : <>
         <nav className="set-nav" aria-label={t("settings.sections", "Settings sections")} hidden={phone && !categories}>
           <div className="set-nav-head">
             <div className="set-title">{settingsTitle}</div>
@@ -484,6 +488,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
             )}
           </div>
         </section>
+      </>}
     </div>
   );
 }

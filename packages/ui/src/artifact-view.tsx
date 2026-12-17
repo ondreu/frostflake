@@ -15,7 +15,7 @@ type VaultApiModule = typeof import("./artifact-vault-api.ts");
 type VaultBinding = { manifest: VaultManifest; module: VaultApiModule; digest: string; label: string };
 import type { ArtifactFence } from "./fence-info";
 import type { HearthCard } from "./hearth-types";
-import { getHearthTemplate, hearthSourceWithoutState, isTrustedHearthTemplate } from "./hearth-templates";
+import { getHearthTemplate, hearthSourceWithoutState, isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates";
 import { hearthTemplateMayAutorun } from "./hearth-autorun";
 import { useSettings } from "./settings";
 import { FullScreen } from "./fullscreen";
@@ -202,7 +202,14 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
         records: local?.records ?? artifactStateRecords(fallbackSource), fileRevision: `session:${trustRevision}`,
       };
     }
-    if (hearthId && host.hearthArtifactRead) return host.hearthArtifactRead(hearthId);
+    if (hearthId && host.hearthArtifactRead) {
+      const saved = await host.hearthArtifactRead(hearthId);
+      // A vault seeded on current main holds the raw Rust template, while the
+      // trusted source carries the current copy. Upgrade only that seed in
+      // memory, keeping the host's revisions so writes still target the file.
+      const source = templateId ? normalizeHearthTemplateSource(templateId, saved.source) : saved.source;
+      return source === saved.source ? saved : { ...saved, source };
+    }
     if (!hearthId && path && host.readArtifact) return host.readArtifact(path, target);
     if (hearthId && fallbackSource) {
       const source = hearthSourceWithoutState(fallbackSource);
