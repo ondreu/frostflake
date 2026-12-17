@@ -57,6 +57,7 @@ import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-v
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
+import { showBodyStatus } from "./editor-status.ts";
 import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
@@ -1395,7 +1396,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase} />
       )}
-      {!noteShown && !shownAttachment && !base && !overlay && <p className="instruction" role="status">
+      {showBodyStatus({ noteShown, attachmentShown: Boolean(shownAttachment), baseShown: Boolean(base),
+        overlayShown: Boolean(overlay), trashShown: trashOn }) && <p className="instruction" role="status">
         {busy ? t("workspace.noteLoading", "Opening note…") : status}
       </p>}
       {shownAttachment && (
