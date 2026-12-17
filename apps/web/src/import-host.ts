@@ -178,7 +178,7 @@ export function webImportHost(
     },
     async preview(source: string, destination = "") {
       const target = normalizeDestination(destination, vaults.list().map((vault) => vault.name));
-      if (!target) throw new Error("Name the new vault; an existing vault name is not allowed.");
+      if (!target) throw new Error("That vault name is already used or is not a valid name. Choose another name.");
       const { manifest, blob } = await manifestFor(source, target);
       const [status, raw] = await callImport("pkm_import_preview", [manifest, blob]);
       const { json } = unpackResult(raw);
@@ -189,7 +189,7 @@ export function webImportHost(
     },
     async run(source: string, destination: string) {
       const target = normalizeDestination(destination, vaults.list().map((vault) => vault.name));
-      if (!target) throw new Error("Name the new vault; an existing vault name is not allowed.");
+      if (!target) throw new Error("That vault name is already used or is not a valid name. Choose another name.");
       const expected = plans.get(`${source}|${target}`);
       if (!expected) throw new Error("Preview the source again before running the import.");
       const { manifest, blob } = await manifestFor(source, target);
