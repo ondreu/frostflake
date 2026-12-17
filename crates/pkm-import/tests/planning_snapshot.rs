@@ -41,7 +41,8 @@ fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let name = name.as_bytes();
         out.extend_from_slice(&0x04034b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&[0u8; 6]);
+        // flags, method, time, date
+        out.extend_from_slice(&[0u8; 8]);
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
@@ -86,7 +87,8 @@ fn stored_zip_decl(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
         let name = name.as_bytes();
         out.extend_from_slice(&0x04034b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&[0u8; 6]);
+        // flags, method, time, date
+        out.extend_from_slice(&[0u8; 8]);
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&size.to_le_bytes());
         out.extend_from_slice(&size.to_le_bytes());
