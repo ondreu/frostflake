@@ -57,7 +57,51 @@ fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         central.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         central.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         central.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        central.extend_from_slice(&[0u8; 8]);
+        central.extend_from_slice(&[0u8; 12]);
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name);
+    }
+    let central_offset = out.len() as u32;
+    let central_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&central_size.to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+/// Same as `stored_zip`, but lets a test declare a size larger than the
+/// stored bytes so the reader's bounds can be exercised without a 10 MiB
+/// fixture.
+fn stored_zip_decl(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, bytes, size) in files {
+        let offset = out.len() as u32;
+        let name = name.as_bytes();
+        out.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&[0u8; 6]);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(bytes);
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&[0u8; 4]);
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&[0u8; 12]);
         central.extend_from_slice(&offset.to_le_bytes());
         central.extend_from_slice(name);
     }
@@ -162,38 +206,7 @@ fn zip_bytes_reader_is_bounded_and_refuses_malformed_archives() {
     assert!(read_zip_bytes(b"not a zip at all").is_err());
     // A stored entry that declares more than the per-file limit is named as
     // a skip rather than allocated.
-    let mut huge = Vec::new();
-    let name = b"big.md";
-    huge.extend_from_slice(&0x04034b50u32.to_le_bytes());
-    huge.extend_from_slice(&20u16.to_le_bytes());
-    huge.extend_from_slice(&[0u8; 6]);
-    huge.extend_from_slice(&0u32.to_le_bytes());
-    huge.extend_from_slice(&(11u32 * 1024 * 1024).to_le_bytes());
-    huge.extend_from_slice(&(11u32 * 1024 * 1024).to_le_bytes());
-    huge.extend_from_slice(&(name.len() as u16).to_le_bytes());
-    huge.extend_from_slice(&0u16.to_le_bytes());
-    huge.extend_from_slice(name);
-    huge.extend_from_slice(b"tiny");
-    huge.extend_from_slice(&0x02014b50u32.to_le_bytes());
-    huge.extend_from_slice(&20u16.to_le_bytes());
-    huge.extend_from_slice(&20u16.to_le_bytes());
-    huge.extend_from_slice(&[0u8; 4]);
-    huge.extend_from_slice(&0u32.to_le_bytes());
-    huge.extend_from_slice(&(11u32 * 1024 * 1024).to_le_bytes());
-    huge.extend_from_slice(&(11u32 * 1024 * 1024).to_le_bytes());
-    huge.extend_from_slice(&(name.len() as u16).to_le_bytes());
-    huge.extend_from_slice(&[0u8; 8]);
-    huge.extend_from_slice(&0u32.to_le_bytes());
-    huge.extend_from_slice(name);
-    let central_offset = huge.len() as u32;
-    let central = huge.len() - 46 - name.len();
-    huge.extend_from_slice(&0x06054b50u32.to_le_bytes());
-    huge.extend_from_slice(&[0u8; 4]);
-    huge.extend_from_slice(&1u16.to_le_bytes());
-    huge.extend_from_slice(&1u16.to_le_bytes());
-    huge.extend_from_slice(&((central_offset - central as u32)).to_le_bytes());
-    huge.extend_from_slice(&central_offset.to_le_bytes());
-    huge.extend_from_slice(&0u16.to_le_bytes());
+    let huge = stored_zip_decl(&[("big.md", b"tiny", 11 * 1024 * 1024)]);
     let read = read_zip_bytes(&huge).unwrap();
     assert!(read.entries.is_empty());
     assert!(read.skipped.iter().any(|skip| skip.path == "big.md" && skip.reason == "too_large"));
@@ -204,7 +217,10 @@ fn a_changed_snapshot_is_refused_as_stale() {
     let entries = vec![SourceEntry { path: "Note.md".to_owned(), bytes: b"# One\n".to_vec() }];
     let snapshot = build_snapshot(entries, Vec::new(), Vec::new(), false).unwrap();
     let (expected, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
-    let changed = vec![SourceEntry { path: "Note.md".to_owned(), bytes: b"# Two\n".to_vec() }];
+    let changed = vec![
+        SourceEntry { path: "Note.md".to_owned(), bytes: b"# Two\n".to_vec() },
+        SourceEntry { path: "Extra.md".to_owned(), bytes: b"# Extra\n".to_vec() },
+    ];
     let fresh = build_snapshot(changed, Vec::new(), Vec::new(), false).unwrap();
     let error = rebuild_snapshot("pick", "New vault", &fresh, &expected).err().unwrap();
     assert!(error.to_string().contains("stale"), "{error}");

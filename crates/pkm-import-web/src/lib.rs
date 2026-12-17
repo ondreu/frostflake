@@ -80,6 +80,9 @@ fn snapshot_from(manifest: &Manifest, blob: &[u8]) -> Result<Snapshot, ImportErr
     }
     let mut entries = Vec::with_capacity(manifest.entries.len());
     for item in &manifest.entries {
+        if item.len.is_some_and(|len| len > item.size) {
+            return Err(ImportError("invalid import request: note bytes exceed the declared size".to_owned()));
+        }
         let bytes = match (item.offset, item.len) {
             (Some(offset), Some(len)) => blob
                 .get(offset..offset.saturating_add(len))
