@@ -102,7 +102,7 @@ try {
   }
   const page = await context.newPage();
   const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
   const list = () => page.evaluate(() => JSON.parse(localStorage.getItem("rust-pkm.vaults") ?? "[]"));
   const roots = () => page.evaluate(async () => {
     if (typeof navigator.storage?.getDirectory !== "function") return [];
@@ -306,7 +306,7 @@ try {
   await page.locator("[data-import-summary]").waitFor();
   assert.match(await page.locator("[data-import-summary]").textContent(), /New vault: Race notes/);
   const pageB = await context.newPage();
-  pageB.on("pageerror", (error) => errors.push(error.message));
+  pageB.on("pageerror", (error) => errors.push(error.stack ?? error.message));
   await pageB.goto(url);
   await pageB.getByRole("button", { name: "Create a notebook" }).click();
   await pageB.getByLabel("Name", { exact: true }).fill("Race notes");
