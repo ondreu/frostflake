@@ -189,7 +189,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
                 {homeView === "hearth" && panels.some(({ id }) => id === "hearth")
                   ? <button type="button" className="phone-icon"
                     aria-label={t("workspace.hearth", "Hearth")} onClick={() => showPanel("hearth")}><Icon name="home" /></button>
-                  : panels.some(({ id }) => id === "quick") && <button type="button" className="phone-icon"
+                  : homeView === "quick" && panels.some(({ id }) => id === "quick") && <button type="button" className="phone-icon"
                     aria-label={t("workspace.quick", "Quick access")} onClick={() => showPanel("quick")}><Icon name="spark" /></button>}
                 <button type="button" className="phone-icon" aria-label={t("search.submit", "Search")} onClick={() => showPanel("search")}>
                   <Icon name="search" />
