@@ -210,11 +210,14 @@ try {
   await page.getByRole("alert").waitFor();
   assert.equal((await list()).some((vault) => vault.name === "Broken import"), false);
 
-  // --- Cancel leaves Preview disabled.
+  // --- Cancel leaves Preview disabled. An empty native chooser cannot be
+  // driven by Playwright, so dispatch the input's change with no files.
   await openWizard();
-  chooser = page.waitForEvent("filechooser");
+  const cancelChooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Choose folder…" }).click();
-  await (await chooser).setFiles([]);
+  await cancelChooser;
+  await page.waitForFunction(() => Boolean(document.querySelector('input[type=file][webkitdirectory]')));
+  await page.evaluate(() => document.querySelector('input[type=file][webkitdirectory]').dispatchEvent(new Event("change", { bubbles: true })));
   await page.getByLabel("New vault name").fill("Cancelled");
   assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
 
