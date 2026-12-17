@@ -52,7 +52,8 @@ fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         central.extend_from_slice(&0x02014b50u32.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&[0u8; 4]);
+        // flags, method, time, date
+        central.extend_from_slice(&[0u8; 8]);
         central.extend_from_slice(&0u32.to_le_bytes());
         central.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         central.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
@@ -96,7 +97,8 @@ fn stored_zip_decl(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
         central.extend_from_slice(&0x02014b50u32.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&[0u8; 4]);
+        // flags, method, time, date
+        central.extend_from_slice(&[0u8; 8]);
         central.extend_from_slice(&0u32.to_le_bytes());
         central.extend_from_slice(&size.to_le_bytes());
         central.extend_from_slice(&size.to_le_bytes());
