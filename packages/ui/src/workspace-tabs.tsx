@@ -64,7 +64,9 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
       <div className="workspace-tablist" role="tablist" aria-label={t("workspace.tabs", "Document tabs")} ref={list}>
         {workspace.tabs.map((tab, index) => {
           const selected = workspace.active === tab.id;
-          const close = t("workspace.closeTab", "Close {tab}", { tab: tab.label });
+          const close = tab.id === "settings"
+            ? t("workspace.closeSettingsTab", "Close tab: Settings")
+            : t("workspace.closeTab", "Close {tab}", { tab: tab.label });
           return (
             <div className="workspace-tab" role="presentation" data-active={selected} key={tab.id}
               onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-tab")) event.preventDefault(); }}
@@ -79,11 +81,11 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
                 title={tab.path ?? tab.label} onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
                 <Icon name={tab.icon} /><span>{tab.label}</span>
               </button>
-              {tab.id !== "settings" && <button type="button" className="icobtn workspace-tab-close" aria-label={close} title={close}
+              <button type="button" className="icobtn workspace-tab-close" aria-label={close} title={close}
                 tabIndex={selected ? 0 : -1} onClick={() => {
                   onClose(tab.id);
                   requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus());
-                }}><Icon name="x" /></button>}
+                }}><Icon name="x" /></button>
             </div>
           );
         })}
