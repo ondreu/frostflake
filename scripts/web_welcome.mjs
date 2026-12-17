@@ -61,7 +61,7 @@ try {
       await page.getByText("Choose how notes are arranged", { exact: true }).click();
       await page.getByLabel("Begin with").selectOption({ label: preset });
     }
-    await page.getByRole("button", { name: "Create vault" }).click();
+    await page.getByRole("button", { name: "Create notebook" }).click();
   }
 
   async function switchVault() {
@@ -181,7 +181,7 @@ try {
   await create("Field notes");
   await page.getByRole("alert").filter({ hasText: "already has a vault named Field notes" }).waitFor();
   await page.getByLabel("Name").fill("Garden");
-  await page.getByRole("button", { name: "Create vault" }).click();
+  await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => window.pkmSpike?.store);
   const second = openedId();
   assert.notEqual(second, first);
@@ -249,8 +249,8 @@ try {
   await page.goto(url);
   await page.getByRole("button", { name: "Create a notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Scratch");
-  await page.getByRole("checkbox", { name: "Include starter notes, types, and templates" }).uncheck();
-  await page.getByRole("button", { name: "Create vault" }).click();
+  await page.getByRole("checkbox", { name: "Include starter notes for your notebook" }).uncheck();
+  await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => window.pkmSpike?.store);
   assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
   await page.evaluate(() => window.pkmSpike.store.put("Templates/Entry.md",
@@ -321,7 +321,7 @@ try {
         element.dispatchEvent(new Event("change", { bubbles: true }));
       }, value);
     }
-    await page.getByRole("button", { name: "Create vault" }).click();
+    await page.getByRole("button", { name: "Create notebook" }).click();
     const alert = page.getByRole("alert");
     await page.waitForFunction(() => window.pkmSpike?.store || document.querySelector("[role=alert]"));
     const problem = await alert.count() ? await alert.textContent() : "";
@@ -384,7 +384,7 @@ try {
           await v9.screenshot({ path: join(evidence, `${name}-create-v9.png`), animations: "disabled" });
           // The shared sync panel in the browser: both themes, both densities,
           // desktop and phone widths, with the desktop-app note.
-          await app.getByRole("button", { name: "Create vault", exact: true }).click();
+          await app.getByRole("button", { name: "Create notebook", exact: true }).click();
           await app.waitForFunction(() => window.pkmSpike?.store);
           await app.getByRole("button", { name: "Settings" }).click();
           // Phones open Settings as a dialog and start on Appearance; desktop

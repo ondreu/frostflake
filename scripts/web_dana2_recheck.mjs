@@ -59,7 +59,7 @@ async function createNotebook(page) {
   await page.goto(base);
   await page.getByRole("button", { name: "Create a notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Dana's Classroom");
-  await page.getByRole("button", { name: "Create vault", exact: true }).click();
+  await page.getByRole("button", { name: "Create notebook", exact: true }).click();
   await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
 }
 async function openNote(page, path) {
@@ -243,8 +243,8 @@ try {
       await files.getByRole("button", { name: "Delete Deleted probe.md" }).click();
       const notice = page.locator(".explorer-trash-notice");
       await notice.waitFor();
-      assert.match(await notice.innerText(), /Moved to trash\./);
-      assert.equal(await notice.getByRole("button", { name: "Moved to Trash · Undo" }).count(), 1);
+      // R5-15: one status message only — the undo notice carries just the Undo action.
+      assert.equal(await notice.locator(".trash-undo").count(), 1);
       await capture(page, "F22_explorer_undo");
       // Simulate a delete made elsewhere: the tab is still open, so the
       // reload reads a path that is now in the trash.

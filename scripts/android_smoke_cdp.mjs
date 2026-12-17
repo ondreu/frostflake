@@ -120,14 +120,14 @@ async function createVault(name) {
   await waitFor(
     `(() => {
       const button = [...document.querySelectorAll("form.welcome-card button")].find(
-        (candidate) => candidate.textContent.trim() === "Create vault"
+        (candidate) => candidate.textContent.trim() === "Create notebook"
       );
       return button && !button.disabled;
     })()`,
-    "the Create vault button to become enabled"
+    "the Create notebook button to become enabled"
   );
-  if (!(await evaluate(clickByText("Create vault")))) {
-    throw new Error("the create form has no Create vault button");
+  if (!(await evaluate(clickByText("Create notebook")))) {
+    throw new Error("the create form has no Create notebook button");
   }
   // The page reloads after the vault opens; the phone shell has no editor.
   await waitFor(

@@ -152,7 +152,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       </button>
       <h1 id="create-heading">{joining ? joinLabel : createLabel}</h1>
       <p className="instruction">{joining ? t("welcome.joinLocal", "Create a local copy for your notes, then pair it in Sync.")
-        : t("welcome.createIntro", "Start with a folder for your Markdown files.")}</p>
+        : t("welcome.createIntro", "Start a new notebook for your notes.")}</p>
       <label>
         {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
@@ -167,7 +167,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
           {defaultFolder && <p className="instruction welcome-default">{t("welcome.usesDefaultFolder", "New vaults go in {folder}.", { folder: defaultFolder })}</p>}
         </div>
       ) : (
-        <p className="instruction">{t("welcome.privateStorage", "The vault is kept in this app’s private storage, on this device only until you set up sync.")}</p>
+        <p className="instruction">{t("welcome.privateStorage", "Your notebook stays in this app’s private storage, on this device only until you set up sync.")}</p>
       )}
       {choices && profile && !joining && (
         <details className="welcome-options">
@@ -194,13 +194,13 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       )}
       {!joining && <label className="welcome-starter">
         <input type="checkbox" checked={starterContent} disabled={working} onChange={(event) => setStarterContent(event.currentTarget.checked)} />
-        {t("welcome.includeStarterContent", "Include starter notes, types, and templates")}
+        {t("welcome.includeStarterContent", "Include starter notes for your notebook")}
       </label>}
       {!choices && !message && <p role="status">{t("welcome.loadingProfiles", "Loading vault profiles…")}</p>}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
         <button type="submit" disabled={!folder || !profile || working}>
-          {joining ? t("welcome.createLocalCopy", "Create local copy") : t("welcome.createSubmit", "Create vault")}
+          {joining ? t("welcome.createLocalCopy", "Create local copy") : t("welcome.createSubmit", "Create notebook")}
         </button>
       </div>
     </form>

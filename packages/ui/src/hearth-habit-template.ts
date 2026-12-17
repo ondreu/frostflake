@@ -37,7 +37,7 @@ function habitManifest(target: "daily" | "csv"): string {
 }
 
 function habitArtifact(target: "daily" | "csv"): string {
-  const markup = `<h2>Habit tracker</h2><p id="status">Loading habits…</p><div id="strip"></div><p id="streak"></p>`;
+  const markup = `<h2>Habit tracker</h2><p id="status">Loading habits…</p><div id="strip" style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px"></div><p id="streak"></p>`;
   const app = String.raw`
 const status = $("status"), strip = $("strip"), streak = $("streak");
 const target = "__TARGET__", key = "run:read";

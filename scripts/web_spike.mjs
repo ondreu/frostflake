@@ -2647,7 +2647,7 @@ async function seeded(kind, url) {
     await page.getByRole("button", { name: "Create a notebook" }).waitFor();
     await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill("Seeded vault");
-    await page.getByRole("button", { name: "Create vault" }).click();
+    await page.getByRole("button", { name: "Create notebook" }).click();
     await page.waitForFunction(() => window.pkmSpike?.store);
     const today = await page.evaluate(() => {
       const now = new Date();

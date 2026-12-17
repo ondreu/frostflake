@@ -76,7 +76,8 @@ test("a stale tab explains a deleted note in plain words", () => {
   assert.doesNotMatch(copyModule.missingNoteCopy(t, false), /NotFoundError|not_found/);
 });
 
-test("an Explorer delete shows the same Trash and Undo notice", () => {
+test("an Explorer delete shows one Trash status and a plain Undo control", () => {
   assert.equal(typeof copyModule.explorerDeleteNotice, "function");
-  assert.equal(copyModule.explorerDeleteNotice(t), "Moved to Trash · Undo");
+  assert.equal(copyModule.explorerDeleteNotice(t), "Undo");
+  assert.equal(copyModule.movedToTrashUndo(t), "Moved to Trash · Undo", "other delete paths keep their notice");
 });

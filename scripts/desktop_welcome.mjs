@@ -140,7 +140,7 @@ try {
     slider.dispatchEvent(new Event('input', { bubbles: true }));`);
   await window.until("return document.querySelector('.welcome-slider strong')?.textContent === 'Deep folders by type and date'");
   await snap(window, "desktop-create-vault");
-  await window.click(await window.button("Create vault"));
+  await window.click(await window.button("Create notebook"));
   // The page starts over on the new vault.
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
   await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
@@ -204,7 +204,7 @@ try {
   await window.type(again, "Obsidian vault");
   await window.click(await window.button("Choose a folder…"));
   await window.until("return document.querySelector('.welcome-location') !== null");
-  await window.click(await window.button("Create vault"));
+  await window.click(await window.button("Create notebook"));
   await window.until("return document.querySelector('[role=alert]')?.textContent.includes('this folder is not empty')");
   assert.deepEqual(await files(obsidian), before);
   await window.click(await window.button("Back"));

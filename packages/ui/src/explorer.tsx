@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { useSettings } from "./settings";
-import { planNewFolder, explorerDeleteNotice } from "./display-copy";
+import { planNewFolder, folderParentChoices, explorerDeleteNotice } from "./display-copy";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -221,12 +221,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 New drawing here
               </button>
             )}
-            {host.createNote && !disabled && (
-              <button type="button" className="ghost folder-new-here" style={{ marginLeft: depth * 14 + 22 }}
-                onClick={() => { setNewFolderParent(entry.path); setFolderName(""); setFolderProblem(""); }}>
-                {t("files.newFolderHere", "New folder here")}
-              </button>
-            )}
             {expanded.has(entry.path) && render(entry.path, depth + 1)}
           </li>
         ) : (
@@ -290,6 +284,15 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         </div>
       )}
       {newFolderParent !== null && <form className="explorer-new-folder" onSubmit={(event) => void createFolder(event)}>
+        <label>{t("files.folderParent", "Create in")}
+          <select aria-label={t("files.folderParent", "Create in")} value={newFolderParent ?? ""}
+            onChange={(event) => setNewFolderParent(event.currentTarget.value)}>
+            {folderParentChoices([...listings.values()].flatMap((listing) => listing.entries
+              .filter((entry) => entry.kind === "folder").map((entry) => entry.path))).map((path) => (
+              <option key={path} value={path}>{path ? path : t("files.folderRoot", "Vault root")}</option>
+            ))}
+          </select>
+        </label>
         <label>{t("files.folderName", "Folder name")}
           <input aria-label={t("files.folderName", "Folder name")} value={folderName} required autoFocus
             onChange={(event) => setFolderName(event.currentTarget.value)} /></label>
@@ -519,7 +522,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
         {tools}
       </div>
       {trashUndo && host.restoreFromTrash && <p className="explorer-trash-notice" role="status">
-        {t("trash.moved", "Moved to trash.")} <button type="button" className="secondary trash-undo" disabled={disabled}
+        <button type="button" className="secondary trash-undo" disabled={disabled}
           onClick={() => {
             const target = trashUndo;
             void host.restoreFromTrash!(target.trashPath).then(() => {

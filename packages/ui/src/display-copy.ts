@@ -91,6 +91,19 @@ export function planNewFolder(
   return { folder, note };
 }
 
+/**
+ * The on-demand New folder form can place a folder inside any folder already
+ * loaded in the Explorer, without a permanent action on every folder row.
+ */
+export function folderParentChoices(folders: readonly string[]): string[] {
+  const choices = new Set<string>([""]);
+  for (const folder of folders) {
+    const clean = folder.replace(/\/+$/, "");
+    if (clean && !clean.startsWith("/")) choices.add(clean);
+  }
+  return [...choices].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+}
+
 export function movedToTrashUndo(translate: typeof t): string {
   return translate("trash.movedUndo", "Moved to Trash · Undo");
 }
@@ -109,7 +122,8 @@ export function missingNoteCopy(translate: typeof t, inTrash: boolean): string {
     : translate("note.noLongerExists", "This note no longer exists.");
 }
 
-/** The Explorer's delete path uses the same notice as every other delete path. */
+/** The Explorer's undo control carries only the action word: the shell's
+ *  global status has already said the note moved to trash. */
 export function explorerDeleteNotice(translate: typeof t): string {
-  return movedToTrashUndo(translate);
+  return translate("explorer.trashUndo", "Undo");
 }
