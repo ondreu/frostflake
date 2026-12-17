@@ -50,7 +50,7 @@ fn skip(path: &str, reason: &str, skipped: &mut Vec<Skip>) {
     });
 }
 
-fn system_file(name: &str) -> bool {
+pub fn system_file(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
 }
 
@@ -141,7 +141,7 @@ fn looks_notion(name: &str) -> bool {
     notion_suffix(stem).is_some() || name.to_ascii_lowercase().ends_with(".csv")
 }
 
-fn detect(entries: &[SourceEntry], names: &[String], zip_source: bool) -> SourceKind {
+pub fn detect(entries: &[SourceEntry], names: &[String], zip_source: bool) -> SourceKind {
     if zip_source {
         return if names.iter().any(|name| looks_notion(name)) {
             SourceKind::NotionZip
@@ -186,13 +186,11 @@ pub fn read_source(path: &Path) -> Result<Snapshot, ImportError> {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
     let mut names = Vec::new();
     if zip_source {
-        for (name, bytes) in zip::read_zip(path)? {
-            names.push(name.clone());
-            if bytes.len() > MAX_FILE_BYTES {
-                skip(&name, "too_large", &mut skipped);
-            } else {
-                entries.push(SourceEntry { path: name, bytes });
-            }
+        let archive = zip::read_zip(path)?;
+        names = archive.names;
+        skipped.extend(archive.skipped);
+        for (name, bytes) in archive.entries {
+            entries.push(SourceEntry { path: name, bytes });
         }
     } else {
         if !path.is_dir() {
@@ -204,13 +202,8 @@ pub fn read_source(path: &Path) -> Result<Snapshot, ImportError> {
             names.push(".obsidian/config".to_owned());
         }
         collect_dir(path, path, 0, &mut entries, &mut skipped, &mut 0);
-        names.extend(entries.iter().map(|entry| entry.path.clone()));
     }
-    Ok(Snapshot {
-        kind: detect(&entries, &names, zip_source),
-        entries,
-        skipped,
-    })
+    crate::snapshot::build_snapshot(entries, skipped, names, zip_source)
 }
 
 /// Counts frontmatter and links as they will appear in the destination.

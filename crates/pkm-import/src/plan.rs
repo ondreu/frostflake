@@ -1,11 +1,9 @@
 //! Planning is pure with respect to the source: it reads a snapshot,
 //! chooses exact destination paths, and names every byte it will change.
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::collections::{HashMap, HashSet};
 
+#[cfg(feature = "native")]
 use pkm_vault_fs::{BatchItem, BatchOperation, BatchRequest, Vault};
 
 use crate::{
@@ -243,8 +241,8 @@ fn rewrite_links(
 
 /// Build the plan and the exact bytes a run would write from one snapshot.
 pub(crate) fn build(
-    source: &Path,
-    target: &Path,
+    source: &str,
+    target: &str,
     snapshot: &Snapshot,
 ) -> Result<(ImportPlan, Vec<Prepared>), ImportError> {
     let (base, mut prepared, rename) = prepare(snapshot);
@@ -286,8 +284,8 @@ pub(crate) fn build(
         }
     }
     let plan = ImportPlan {
-        source: source.to_string_lossy().into_owned(),
-        destination: target.to_string_lossy().into_owned(),
+        source: source.to_owned(),
+        destination: target.to_owned(),
         kind: snapshot.kind,
         counts,
         skipped: base.skipped,
@@ -302,7 +300,8 @@ pub(crate) fn build(
 /// Check the destination rules before any source is read or any write is
 /// attempted. The undo of an import is deleting this one new folder, so an
 /// existing folder is always a refusal, never a merge.
-fn check_destination(source: &Path, target: &Path) -> Result<(), ImportError> {
+#[cfg(feature = "native")]
+fn check_destination(source: &std::path::Path, target: &std::path::Path) -> Result<(), ImportError> {
     if target.exists() {
         return Err(ImportError(format!(
             "destination already exists: {}",
@@ -310,7 +309,7 @@ fn check_destination(source: &Path, target: &Path) -> Result<(), ImportError> {
         )));
     }
     if let Ok(canonical_source) = source.canonicalize() {
-        let parent = target.parent().unwrap_or_else(|| Path::new("."));
+        let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
         if let Ok(canonical_parent) = parent.canonicalize()
             && canonical_parent.starts_with(&canonical_source)
         {
@@ -321,17 +320,22 @@ fn check_destination(source: &Path, target: &Path) -> Result<(), ImportError> {
 }
 
 /// Build a read-only import plan. Nothing is written.
+#[cfg(feature = "native")]
 pub fn plan_import(
-    source: &Path,
-    target: &Path,
+    source: &std::path::Path,
+    target: &std::path::Path,
 ) -> Result<(ImportPlan, Vec<Prepared>), ImportError> {
     check_destination(source, target)?;
     let snapshot = source::read_source(source)?;
-    build(source, target, &snapshot)
+    crate::snapshot::plan_snapshot(
+        &source.to_string_lossy(),
+        &target.to_string_lossy(),
+        &snapshot,
+    )
 }
 
 /// A `BatchRequest` of `Create` items for the markdown notes of a plan.
-/// Each note is its own batch so one refused file cannot stop the rest.
+#[cfg(feature = "native")]
 pub fn create_note_batch(
     batch_id: &str,
     path: &str,
@@ -357,14 +361,23 @@ pub fn create_note_batch(
 
 /// Open the destination without writing to it; used by the runner after
 /// the destination directory has been created.
-pub fn open_destination(target: &Path) -> Result<Vault, ImportError> {
+#[cfg(feature = "native")]
+pub fn open_destination(target: &std::path::Path) -> Result<Vault, ImportError> {
     Vault::open(target)
         .map_err(|error| ImportError(format!("could not open the destination: {error}")))
 }
 
-/// Re-read the source at run time and refuse a stale plan.
-pub fn rebuild(source: &Path, target: &Path) -> Result<(ImportPlan, Vec<Prepared>), ImportError> {
+/// Re-read the source at run time so the runner can refuse a stale plan.
+#[cfg(feature = "native")]
+pub fn rebuild(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(ImportPlan, Vec<Prepared>), ImportError> {
     check_destination(source, target)?;
     let snapshot = source::read_source(source)?;
-    build(source, target, &snapshot)
+    crate::snapshot::plan_snapshot(
+        &source.to_string_lossy(),
+        &target.to_string_lossy(),
+        &snapshot,
+    )
 }
