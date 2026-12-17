@@ -306,8 +306,8 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     { id: "workspace", name: t("settings.workspace", "Workspace"), icon: "panel" },
     { id: "editor", name: "Editor", icon: "type" },
     { id: "inbox", name: "Inbox", icon: "inbox" },
-    { id: "about", name: t("settings.about", "About"), icon: "code" },
     ...extra,
+    { id: "about", name: t("settings.about", "About"), icon: "code" },
   ];
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
   const added = extra.find((item) => item.id === section);
