@@ -2,7 +2,7 @@
 // rules (hidden items, fixed order, unknown ids last) are tested.
 
 /** The dock's order in the draft; ids not listed go after these, in the order given. */
-export const DOCK_ORDER = ["home", "inbox", "capture", "tasks", "daily", "agent"] as const;
+export const DOCK_ORDER = ["home", "inbox", "capture", "tasks", "daily", "graph", "agent"] as const;
 
 export type DockLike = { id: string; visible?: boolean };
 
