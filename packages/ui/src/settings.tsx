@@ -306,6 +306,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     { id: "workspace", name: t("settings.workspace", "Workspace"), icon: "panel" },
     { id: "editor", name: "Editor", icon: "type" },
     { id: "inbox", name: "Inbox", icon: "inbox" },
+    { id: "about", name: t("settings.about", "About"), icon: "code" },
     ...extra,
   ];
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
@@ -464,6 +465,18 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                     disabled={settings.inboxProcessing !== "move"}
                     onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
                 </Row>
+              </>
+            )}
+            {section === "about" && (
+              <>
+                <Row title={t("settings.about.source", "Source code")}
+                  hint={t("settings.about.sourceHint", "Read Frostflake's source in the public repository. The link opens in your browser.")}>
+                  <a className="about-source-link" href="https://github.com/ondreu/frostflake"
+                    target="_blank" rel="noopener noreferrer">
+                    {t("settings.about.source", "Source code")}
+                  </a>
+                </Row>
+                <p className="about-license">{t("settings.about.license", "License: AGPL-3.0-or-later")}</p>
               </>
             )}
           </div>
