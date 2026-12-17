@@ -23,7 +23,8 @@ import { loadCore } from "./core.ts";
 import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
 import {
-  directoryById, directoryStore, readOnlyStore, restoreDirectory, type PickedDirectory,
+  confirmDirectoryEditing, directoryById, directoryCanWrite, directoryStore, readOnlyStore,
+  restoreDirectory, type PickedDirectory,
 } from "./directory-fs.ts";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel.tsx";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location.tsx";
@@ -141,6 +142,7 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
   directory: PickedDirectory | null; canWrite: boolean;
 }) {
   const { open } = useSettings();
+  const [editMessage, setEditMessage] = useState("");
   return (
     <section className="vault-settings-view" aria-label="Vault">
       <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
@@ -153,9 +155,18 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
           <p className="instruction">{canWrite ? "Frostflake can edit files in this folder."
             : "This folder comes from another app, so it opens read-only and nothing is changed. Choose Allow editing to make changes in this folder."}</p>
           {!canWrite && <button type="button" className="secondary"
-            onClick={() => location.assign(`?dir=${encodeURIComponent(directory.id)}&write=1`)}>
+            onClick={() => void (async () => {
+              // The URL flag alone is not consent: the browser must grant
+              // readwrite on this handle before the folder is reopened for edits.
+              if (await confirmDirectoryEditing(directory.handle)) {
+                location.assign(`?dir=${encodeURIComponent(directory.id)}&write=1`);
+              } else {
+                setEditMessage(t("vault.folderEditDenied", "This browser did not allow editing. Nothing was changed; choose Allow editing again and approve the prompt."));
+              }
+            })()}>
             Allow editing this folder…
           </button>}
+          {editMessage && <p role="alert">{editMessage}</p>}
         </>
       )}
       {directory && <ConventionsPanel host={host} canWrite={canWrite} />}
@@ -328,7 +339,14 @@ async function start() {
   const vaults = new VaultList(localStorage);
   const dirId = params.get("dir");
   const directory = dirId ? await restoreDirectory(dirId) : null;
-  const canWriteDirectory = params.get("write") === "1";
+  const writeRequested = params.get("write") === "1";
+  // A URL flag cannot grant write access to an external folder: only the
+  // browser's readwrite permission on the restored handle can.
+  const canWriteDirectory = writeRequested && directory ? await directoryCanWrite(directory.handle) : false;
+  if (writeRequested && directory && !canWriteDirectory) {
+    params.delete("write");
+    history.replaceState(history.state, "", `${location.pathname}?${params}`);
+  }
   if (dirId && !directory) {
     root.render(<main><h1>Frostflake</h1>
       <p role="alert">That folder is no longer open in this tab. Choose the folder again to see its notes.</p>

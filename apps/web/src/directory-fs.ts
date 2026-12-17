@@ -80,6 +80,9 @@ export async function restoreDirectory(id: string): Promise<PickedDirectory | nu
     });
     db.close();
     if (!handle) return null;
+    // A handle whose permission was revoked cannot read the folder: ask for
+    // a fresh pick instead of showing a vault full of failing notes.
+    if (!(await directoryCanRead(handle))) return null;
     const entry: PickedDirectory = { id, name: handle.name, handle };
     opened.set(id, entry);
     return entry;
@@ -110,15 +113,37 @@ export function directoryById(id: string): PickedDirectory | null {
   return opened.get(id) ?? null;
 }
 
-/** Browser permission state helpers (stubs before the fix). */
-export async function directoryCanRead(_handle: FileSystemDirectoryHandle): Promise<boolean> {
-  return true;
+type PermissionHandle = FileSystemDirectoryHandle & {
+  queryPermission?: (options: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
+  requestPermission?: (options: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
+};
+
+async function permissionOf(handle: FileSystemDirectoryHandle, mode: "read" | "readwrite"): Promise<PermissionState | null> {
+  const query = (handle as PermissionHandle).queryPermission;
+  if (typeof query !== "function") return null;
+  try { return await query.call(handle, { mode }); } catch { return "denied"; }
 }
-export async function directoryCanWrite(_handle: FileSystemDirectoryHandle): Promise<boolean> {
-  return true;
+
+/** A revoked read handle needs a fresh pick; a prompt still permits reads. */
+export async function directoryCanRead(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  return (await permissionOf(handle, "read")) !== "denied";
 }
-export async function confirmDirectoryEditing(_handle: FileSystemDirectoryHandle): Promise<boolean> {
-  return true;
+
+/** Writes need an actual browser grant, not a URL flag or an old read grant. */
+export async function directoryCanWrite(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  return (await permissionOf(handle, "readwrite")) === "granted";
+}
+
+/**
+ * The explicit confirmation step: ask the browser for readwrite before the
+ * page reopens the folder in edit mode. The folder is never written before
+ * this call returns granted.
+ */
+export async function confirmDirectoryEditing(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  const request = (handle as PermissionHandle).requestPermission;
+  if (typeof request !== "function") return false;
+  try { return await request.call(handle, { mode: "readwrite" }) === "granted"; }
+  catch { return false; }
 }
 
 /** Names read from the picked handle, bounded so a large folder stays quick. */
