@@ -177,20 +177,32 @@ fn hidden_and_declared_size_entries_are_skipped_in_preview_and_prepare() {
     assert!(!files.iter().any(|file| file["source"] == "oversized.md"
         || file["source"] == "oversized.png" || file["source"] == "att-19.png"));
     let reasons = |values: &serde_json::Value| {
-        values.as_array().unwrap().iter().filter_map(|skip| {
-            let path = skip["path"].as_str().unwrap();
-            Some((path, skip["reason"].as_str().unwrap()))
-        }).collect::<Vec<_>>()
+        values
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|skip| {
+                (
+                    skip["path"].as_str().unwrap().to_owned(),
+                    skip["reason"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<(String, String)>>()
     };
     let probe_skips = reasons(&value["probe"]["skipped"]);
-    assert!(probe_skips.contains(&(".obsidian/app.json", "hidden_or_system")));
-    assert!(probe_skips.contains(&(".git/HEAD", "hidden_or_system")));
-    assert!(probe_skips.contains(&(".hidden/note.md", "hidden_or_system")));
-    assert!(probe_skips.contains(&("Thumbs.db", "hidden_or_system")));
-    assert!(probe_skips.contains(&(".obsidian/config.json", "unreadable")));
-    assert!(probe_skips.contains(&("oversized.md", "too_large")));
-    assert!(probe_skips.contains(&("oversized.png", "too_large")));
-    assert!(probe_skips.contains(&("att-19.png", "size_limit")));
+    let has_skip = |path: &str, reason: &str| {
+        probe_skips.iter().any(|(found_path, found_reason)| {
+            found_path == path && found_reason == reason
+        })
+    };
+    assert!(has_skip(".obsidian/app.json", "hidden_or_system"));
+    assert!(has_skip(".git/HEAD", "hidden_or_system"));
+    assert!(has_skip(".hidden/note.md", "hidden_or_system"));
+    assert!(has_skip("Thumbs.db", "hidden_or_system"));
+    assert!(has_skip(".obsidian/config.json", "unreadable"));
+    assert!(has_skip("oversized.md", "too_large"));
+    assert!(has_skip("oversized.png", "too_large"));
+    assert!(has_skip("att-19.png", "size_limit"));
 
     let (status, raw) = prepare_request(&manifest, &[], &serde_json::to_vec(plan).unwrap());
     assert_eq!(status, 0);
