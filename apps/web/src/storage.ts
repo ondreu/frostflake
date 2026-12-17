@@ -271,7 +271,16 @@ export class IndexedDbStore implements NoteStore {
       request.onsuccess = () => {
         if (!(request.result instanceof ArrayBuffer)) return fail(new Error("The note was not found in this vault."));
         const bytes = new Uint8Array(request.result);
-        done({ path, bytes, revision: this.core.revision(bytes) });
+        // Attachments may not be UTF-8, so the revision can throw. Report it
+        // through `fail`: a throw here would escape the IndexedDB handler and
+        // reach the page as an uncaught error even for a caller that awaits.
+        let revision: string;
+        try {
+          revision = this.core.revision(bytes);
+        } catch (error) {
+          return fail(error instanceof Error ? error : new Error(String(error)));
+        }
+        done({ path, bytes, revision });
       };
     });
   }
