@@ -6,6 +6,8 @@ export type Tab = { id: string; label: string; icon: IconName; path?: string; ba
 export const QUICK: Tab = { id: "quick", label: t("workspace.quick", "Quick access"), icon: "spark" };
 export const SEARCH: Tab = { id: "search", label: t("workspace.deepSearch", "Deep search"), icon: "search" };
 export const AI: Tab = { id: "ai", label: t("workspace.ai", "AI"), icon: "chat" };
+/** Shared with the phone dock: Graph is a view, not a document tab. */
+export const GRAPH: Tab = { id: "graph", label: t("workspace.graph", "Graph"), icon: "graph" };
 export type Workspace = { tabs: Tab[]; active: string };
 
 export function readWorkspace(key: string): Workspace {

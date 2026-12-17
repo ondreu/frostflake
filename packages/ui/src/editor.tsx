@@ -42,7 +42,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 import { AgentWorkspace } from "./agent-dock";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
-import { activateTab, AI, closeTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
+import { activateTab, AI, closeTab, GRAPH, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings } from "./settings";
 import { resolveHomeView } from "./home-choice";
@@ -121,7 +121,6 @@ const RECENT = 8;
 /** Paths the editor opens as notes; every other file opens as an attachment. */
 const NOTE_LIKE = /\.(md|csv|tsv|base|canvas|excalidraw)$/i;
 
-const GRAPH: Tab = { id: "graph", label: t("workspace.graph", "Graph"), icon: "graph" };
 const TASKS: Tab = { id: "tasks", label: t("workspace.tasks", "Tasks"), icon: "tasks" };
 const INBOX: Tab = { id: "inbox", label: t("workspace.inbox", "Inbox"), icon: "inbox" };
 const SETTINGS_TAB: Tab = { id: "settings", label: t("settings.title", "Settings"), icon: "gear" };
@@ -968,6 +967,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId} inlineStatus
           openPath={(next, at) => { void openPath(next, at); showNote(); }}
           onCreated={() => setFilesVersion((version) => version + 1)} />
+      ),
+    },
+    {
+      id: "graph", label: GRAPH.label, icon: "graph",
+      render: ({ showNote }) => (
+        <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
+          onOpen={(next) => { void openPath(next); showNote(); }} />
       ),
     },
     ...(mobileDock ?? []),
