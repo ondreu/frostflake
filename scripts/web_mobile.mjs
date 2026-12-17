@@ -140,7 +140,7 @@ try {
   // Inbox and Tasks gain their counts once the notes load, so the labels are
   // compared without them.
   const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
-  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Capture", "Tasks", "Daily", "AI", "Explorer"]);
+  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Capture", "Tasks", "Daily", "Graph", "AI", "Explorer"]);
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
   const inboxCount = await badge("Inbox");
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
@@ -397,6 +397,45 @@ try {
   assert.notDeepEqual(await bytes(drawingPage, PHONE_DRAWING), Buffer.from(fixture[PHONE_DRAWING]), "the drawing was saved");
   assert.deepEqual(drawingPage.errors, []);
   await drawingPhone.context.close();
+
+  // Graph on the phone is one dock tap away: the canvas and the toolbar open
+  // at 412 px, and no toolbar control covers the note counter.
+  const graphPhone = await openPhone(browser, url);
+  await importFixture(graphPhone.page);
+  const graphDock = graphPhone.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Graph", exact: true });
+  assert.equal(await graphDock.count(), 1, "the phone dock has a Graph item");
+  await graphDock.click();
+  const graph = graphPhone.page.locator(".glacier-graph");
+  await graph.waitFor();
+  await graph.locator(".graph-stage").waitFor();
+  await graph.locator(".graph-node").first().waitFor();
+  await graph.locator(".base-count").waitFor();
+  const layout = await graphPhone.page.evaluate(() => {
+    const bar = document.querySelector(".glacier-graph .graph-tools");
+    const count = bar.querySelector(".base-count");
+    const box = (element) => {
+      const bounds = element.getBoundingClientRect();
+      return { x: bounds.x, y: bounds.y, right: bounds.right, bottom: bounds.bottom };
+    };
+    const counter = box(count);
+    const overlaps = [...bar.querySelectorAll("button, summary")].filter((element) => {
+      const control = box(element);
+      return counter.x < control.right && control.x < counter.right && counter.y < control.bottom && control.y < counter.bottom;
+    }).map((element) => element.getAttribute("aria-label") ?? element.textContent.trim());
+    return { bar: box(bar), counter, overlaps, width: window.innerWidth };
+  });
+  assert.deepEqual(layout.overlaps, [], `graph toolbar covers the counter: ${JSON.stringify(layout)}`);
+  assert.ok(layout.bar.x >= 0 && layout.bar.right <= layout.width, `graph toolbar fits ${layout.width} px: ${JSON.stringify(layout.bar)}`);
+  assert.ok(layout.counter.right <= layout.width, `graph counter fits ${layout.width} px`);
+  for (const [theme, density] of [["light", "comfortable"], ["dark", "compact"]]) {
+    await graphPhone.page.evaluate(([nextTheme, nextDensity]) => {
+      document.documentElement.dataset.theme = nextTheme;
+      document.documentElement.dataset.density = nextDensity;
+    }, [theme, density]);
+    await graph.screenshot({ path: join(outDir, `phone-graph-${theme}-${density}.png`), animations: "disabled" });
+  }
+  assert.deepEqual(graphPhone.page.errors, []);
+  await graphPhone.context.close();
 
   // No horizontal scroll at 360 px.
   const narrow = await openPhone(browser, url, 360, 800);
