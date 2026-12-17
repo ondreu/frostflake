@@ -64,6 +64,8 @@ window_scripts() {
   step "desktop window"
   node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
   node scripts/desktop_tags_search.mjs "$desktop"
+  step "desktop settings about"
+  node scripts/desktop_settings_about.mjs "$desktop"
 }
 
 rest1_scripts() {
