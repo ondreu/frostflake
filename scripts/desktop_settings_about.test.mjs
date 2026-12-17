@@ -99,6 +99,18 @@ test("a non-transient WebDriver error is not retried", async () => {
   assert.equal(window.counts.looks, 1, "a genuine failure must not be hidden by retries");
 });
 
+test("both modes establish their own settings after a reload", async () => {
+  assert.equal(typeof mod.LIGHT_RELOAD_SCRIPT, "string",
+    "the light pass must reset state left by an earlier dark pass");
+  assert.match(mod.RELOAD_SCRIPT, /mode: 'dark'/);
+  assert.match(mod.LIGHT_RELOAD_SCRIPT, /mode: 'light'/);
+  assert.match(mod.LIGHT_RELOAD_SCRIPT, /__pkmDesktopAboutReloadPending/,
+    "the reset also waits for a fresh document");
+  const source = await readFile(join(root, "scripts/desktop_settings_about.mjs"), "utf8");
+  assert.match(source, /mode === "dark" \? RELOAD_SCRIPT : LIGHT_RELOAD_SCRIPT/,
+    "every pass reloads into its own settings before asserting the theme");
+});
+
 test("the desktop harness keeps its strict About assertions", async () => {
   const source = await readFile(join(root, "scripts/desktop_settings_about.mjs"), "utf8");
   assert.match(source, /waitForSettingsReady\(window\)[\s\S]*clickReady\(window/,

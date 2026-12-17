@@ -27,6 +27,9 @@ export const SETTINGS_BUTTON = ".side-foot button[aria-label='Settings']";
 export const RELOAD_SCRIPT = `const saved = JSON.parse(localStorage.getItem('pkm-settings') || '{}');
   localStorage.setItem('pkm-settings', JSON.stringify({ ...saved, mode: 'dark', density: 'compact' }));
   window.${RELOAD_SENTINEL} = true; location.reload(); return true`;
+export const LIGHT_RELOAD_SCRIPT = `const saved = JSON.parse(localStorage.getItem('pkm-settings') || '{}');
+  localStorage.setItem('pkm-settings', JSON.stringify({ ...saved, mode: 'light', density: 'comfortable' }));
+  window.${RELOAD_SENTINEL} = true; location.reload(); return true`;
 /** Ready means a NEW parsed document with its app rendered, not a stale button. */
 export const FRESH_DOCUMENT_SCRIPT = `return window.${RELOAD_SENTINEL} === undefined && document.readyState !== 'loading' && !!document.querySelector("${SETTINGS_BUTTON}")`;
 
@@ -110,10 +113,10 @@ async function main(desktopBinary) {
     await waitForSettingsReady(window);
 
     for (const [mode, density] of [["light", "comfortable"], ["dark", "compact"]]) {
-      if (mode === "dark") {
-        await window.run(RELOAD_SCRIPT);
-        await waitForSettingsReady(window);
-      }
+      // WebKit keeps localStorage between sessions: establish each mode
+      // explicitly so an earlier dark pass cannot leak into the light pass.
+      await window.run(mode === "dark" ? RELOAD_SCRIPT : LIGHT_RELOAD_SCRIPT);
+      await waitForSettingsReady(window);
       await clickReady(window, SETTINGS_BUTTON);
       await window.until(`return [...document.querySelectorAll('.settings-workspace .set-nav button')]
       .some(b => b.textContent.trim() === 'About')`);
