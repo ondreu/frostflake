@@ -39,6 +39,17 @@ test("buildManifest keeps notes in the byte blob and leaves attachments to the b
   assert.deepEqual([...blob], [...note]);
 });
 
+test("buildManifest emits the declared size, never the byte length", () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const { manifest } = buildManifest("MyVault", "folder", "Imported notes", [
+    { path: "A.md", size: 10 * 1024 * 1024, bytes },
+    { path: "pic.png", size: 9 },
+  ]);
+  const parsed = JSON.parse(new TextDecoder().decode(manifest));
+  assert.equal(parsed.entries[0].size, 10 * 1024 * 1024);
+  assert.equal(parsed.entries[1].size, 9);
+});
+
 test("a ZIP source passes the whole archive through as raw blob bytes", () => {
   const archive = new Uint8Array([0x50, 0x4b, 3, 4, 1, 2, 3]);
   const { manifest, blob } = buildManifest("export.zip", "zip", "Imported", [], archive);

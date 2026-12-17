@@ -8,6 +8,31 @@ import { VaultList } from "../src/vaults.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const LIMIT = 10 * 1024 * 1024;
+const TOTAL = 200 * 1024 * 1024;
+
+type Entry = { path: string; size: number; offset?: number | null; len?: number | null; skip?: string };
+
+/// Test-only stand-in for the pure wasm planner: it decides the kept set from
+/// declared sizes and names so the host's read behaviour is observable.
+function keepDecisions(entries: Entry[]) {
+  const kept: Entry[] = [];
+  const skipped: { path: string; reason: string }[] = [];
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.skip) { skipped.push({ path: entry.path, reason: entry.skip }); continue; }
+    const parts = entry.path.split("/");
+    if (parts.some((part) => part.startsWith(".") || ["Thumbs.db", "desktop.ini"].includes(part))) {
+      skipped.push({ path: entry.path, reason: "hidden_or_system" }); continue;
+    }
+    if (parts.length - 1 > 32) { skipped.push({ path: entry.path, reason: "too_deep" }); continue; }
+    if (entry.size > LIMIT) { skipped.push({ path: entry.path, reason: "too_large" }); continue; }
+    if (total + entry.size > TOTAL) { skipped.push({ path: entry.path, reason: "size_limit" }); continue; }
+    total += entry.size;
+    kept.push(entry);
+  }
+  return { kept, skipped };
+}
 
 class MemoryStorage {
   data = new Map<string, string>();
@@ -20,6 +45,9 @@ type FixtureOptions = {
   failWrite?: (path: string) => boolean;
   onWrite?: (path: string) => void;
   stale?: boolean;
+  opfsReason?: string | null;
+  collideStore?: "opfs" | "indexeddb";
+  dom?: boolean;
 };
 
 function pack(json: unknown, blob = new Uint8Array(0)) {
@@ -31,8 +59,8 @@ function pack(json: unknown, blob = new Uint8Array(0)) {
   return out;
 }
 
-function filesFrom(manifest: { entries: { path: string; size: number; offset?: number | null; len?: number | null; skip?: string }[] }, blob: Uint8Array) {
-  return manifest.entries.filter((entry) => !entry.skip).map((entry) => ({
+function filesFrom(kept: Entry[]) {
+  return kept.map((entry) => ({
     source: entry.path,
     destination: entry.path,
     kind: /\.(md|csv)$/i.test(entry.path) ? "note" : "attachment",
@@ -55,17 +83,19 @@ function fakeCall(options: FixtureOptions, state: { plans: Map<string, unknown> 
     }
     const manifest = JSON.parse(decoder.decode(inputs[0]));
     const blob = inputs[1];
-    const entries = manifest.entries as { path: string; size: number; offset?: number | null; len?: number | null; skip?: string }[];
+    const entries = manifest.entries as Entry[];
+    const { kept, skipped } = keepDecisions(entries);
     const plan = {
-      source: manifest.source, destination: manifest.destination, kind: "plain_markdown",
+      source: manifest.source, destination: manifest.destination,
+      kind: entries.some((entry) => entry.path.startsWith(".obsidian/")) ? "obsidian_vault" : "plain_markdown",
       counts: { notes: entries.filter((e) => /\.md$/i.test(e.path)).length, attachments: 0, folders: 0, frontmatter: 0, links_resolved: 0, links_broken: 0, skipped: 0 },
-      skipped: [], limits: [], broken_links: [], report_path: "_Import report.md",
-      files: filesFrom({ entries }, blob),
+      skipped, limits: [], broken_links: [], report_path: "_Import report.md",
+      files: filesFrom(kept),
     };
     if (name === "pkm_import_preview") {
       state.plans.set(`${manifest.source}|${manifest.destination}`, plan);
       return [0, pack({ probe: {
-        source: manifest.source, kind: plan.kind, counts: plan.counts, skipped: [], limits: [],
+        source: manifest.source, kind: plan.kind, counts: plan.counts, skipped: plan.skipped, limits: [],
       }, plan })];
     }
     const expected = JSON.parse(decoder.decode(inputs[2]));
@@ -118,12 +148,12 @@ function fixture(options: FixtureOptions = {}) {
     () => {},
     {
       call: fakeCall(options, state),
-      pick: async () => picked,
+      pick: options.dom ? undefined : async () => picked,
       openStore: async () => ({ store }),
-      deleteStore: async (_kind, location) => { deleted.push(location); },
+      deleteStore: async (kind, location) => { deleted.push(`${kind}:${location}`); },
       newId: () => "a".repeat(32),
       initializeHearth: () => {},
-      opfsUnavailable: () => null,
+      opfsUnavailable: () => options.opfsReason ?? null,
     },
   );
   return { host, vaults, writes, deleted, store };
@@ -163,15 +193,16 @@ test("a taken vault name is refused before any write", async () => {
 });
 
 test("a commit collision deletes only this run's new store", async () => {
+  const collideStore = "opfs";
   const f = fixture({ onWrite: (path) => {
     if (path === "_Import report.md") {
-      f.vaults.create("Imported notes", "opfs", { preset: "folders", nesting: 1, structure: 1 }, "b".repeat(32));
+      f.vaults.create("Imported notes", collideStore, { preset: "folders", nesting: 1, structure: 1 }, "b".repeat(32));
     }
   } });
   const source = await f.host.pickSource?.();
   await f.host.preview(source!, "Imported notes");
   await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new vault/);
-  assert.deepEqual(f.deleted, [`notes-${"a".repeat(32)}`]);
+  assert.deepEqual(f.deleted, ["opfs:notes-" + "a".repeat(32)]);
 });
 
 test("a stale plan refuses before any write", async () => {
@@ -215,4 +246,124 @@ test("a missing source token gives a plain choose-again error", async () => {
   await assert.rejects(() => f.host.preview("NotPicked", "Imported notes"), /Choose a folder or ZIP file again/);
   await f.host.pickZip?.();
   await assert.rejects(() => f.host.preview("Missing", "Imported notes"), /Choose a folder or ZIP file again/);
+});
+
+function countedFile(path: string, size: number, text: string, reads: Map<string, number>) {
+  return {
+    name: path.split("/").pop() ?? path,
+    path: "MyVault/" + path,
+    size,
+    arrayBuffer: async () => {
+      reads.set(path, (reads.get(path) ?? 0) + 1);
+      return encoder.encode(text).buffer;
+    },
+  };
+}
+
+/// The host must not read a file the planner dropped on declared size alone.
+test("oversized note and attachment declared sizes are never read", async () => {
+  const reads = new Map<string, number>();
+  const f = fixture({ pick: {
+    label: "MyVault", zip: false,
+    files: [
+      countedFile("oversized.md", LIMIT + 1, "x", reads),
+      countedFile("oversized.png", LIMIT + 1, "x", reads),
+      countedFile("ok.md", 4, "# Ok", reads),
+    ],
+  } });
+  const source = await f.host.pickSource?.();
+  const preview = await f.host.preview(source!, "Imported notes");
+  assert.ok(preview.plan?.skipped.some((skip) => skip.path === "oversized.md" && skip.reason === "too_large"));
+  assert.ok(preview.plan?.skipped.some((skip) => skip.path === "oversized.png" && skip.reason === "too_large"));
+  assert.equal(reads.get("oversized.md") ?? 0, 0, "oversized note was read in preview");
+  assert.equal(reads.get("oversized.png") ?? 0, 0, "oversized attachment was read in preview");
+  await f.host.run(source!, "Imported notes");
+  assert.equal(reads.get("oversized.md") ?? 0, 0, "oversized note was read in run");
+  assert.equal(f.writes.has("oversized.md"), false);
+  assert.equal(f.writes.has("oversized.png"), false);
+});
+
+test("cumulative size skips the over-total file without reading it", async () => {
+  const reads = new Map<string, number>();
+  const files = [countedFile("ok.md", 2, "#", reads)];
+  for (let at = 0; at < 21; at++) files.push(countedFile("att-" + at + ".png", LIMIT, "x", reads));
+  const f = fixture({ pick: { label: "MyVault", zip: false, files } });
+  const source = await f.host.pickSource?.();
+  const preview = await f.host.preview(source!, "Imported notes");
+  assert.equal(preview.plan?.files.length, 21);
+  assert.ok(preview.plan?.skipped.some((skip) => skip.path === "att-20.png" && skip.reason === "size_limit"));
+  await f.host.run(source!, "Imported notes");
+  assert.equal(reads.get("att-20.png") ?? 0, 0);
+  assert.equal(f.writes.has("att-20.png"), false);
+});
+
+test("hidden picked files are skipped in preview and run and still detect obsidian", async () => {
+  const f = fixture({ pick: { label: "MyVault", zip: false, files: [
+    countedFile(".obsidian/app.json", 4, "{}", new Map()),
+    countedFile(".git/HEAD", 4, "ref", new Map()),
+    countedFile("Note.md", 6, "# Note", new Map()),
+  ] } });
+  const source = await f.host.pickSource?.();
+  const preview = await f.host.preview(source!, "Imported notes");
+  assert.equal(preview.probe.kind, "obsidian_vault");
+  for (const path of [".obsidian/app.json", ".git/HEAD"]) {
+    assert.ok(preview.plan?.skipped.some((skip) => skip.path === path && skip.reason === "hidden_or_system"));
+    assert.ok(!preview.plan?.files.some((file) => file.source === path));
+  }
+  await f.host.run(source!, "Imported notes");
+  assert.equal(f.writes.has(".obsidian/app.json"), false);
+  assert.equal(f.writes.has(".git/HEAD"), false);
+});
+
+test("a cancelled picker resolves null and removes the hidden input", async () => {
+  const global = globalThis as unknown as { document?: unknown };
+  const previous = global.document;
+  const listeners = new Map<string, (() => void)[]>();
+  let removed = false;
+  let clicked = false;
+  const input = {
+    type: "", multiple: false, accept: "", style: { display: "" }, files: [] as unknown,
+    setAttribute: () => {},
+    addEventListener: (name: string, fn: () => void) => {
+      listeners.set(name, [...(listeners.get(name) ?? []), fn]);
+    },
+    remove: () => { removed = true; },
+    click: () => { clicked = true; },
+  };
+  global.document = { createElement: () => input, body: { appendChild: () => {} } };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const f = fixture({ dom: true, pick: null });
+    const pending = f.host.pickSource?.() ?? Promise.resolve(null);
+    assert.equal(clicked, true);
+    for (const fn of listeners.get("cancel") ?? []) fn();
+    const result = await Promise.race([
+      pending,
+      new Promise<null>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("picker did not resolve on cancel")), 400);
+      }),
+    ]);
+    assert.equal(result, null);
+    assert.equal(removed, true);
+  } finally {
+    if (timer) clearTimeout(timer);
+    global.document = previous;
+  }
+});
+
+test("OPFS unavailable selects indexeddb and cleanup deletes that store on collision", async () => {
+  const f = fixture({
+    opfsReason: "OPFS is not available",
+    collideStore: "indexeddb",
+    onWrite: (path) => {
+      if (path === "_Import report.md") {
+        f.vaults.create("Imported notes", "indexeddb", { preset: "folders", nesting: 1, structure: 1 }, "b".repeat(32));
+      }
+    },
+  });
+  const source = await f.host.pickSource?.();
+  await f.host.preview(source!, "Imported notes");
+  await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new vault/);
+  assert.equal(f.vaults.list().find((vault) => vault.name === "Imported notes")?.store, "indexeddb");
+  assert.deepEqual(f.deleted, ["indexeddb:notes-" + "a".repeat(32)]);
 });

@@ -9,10 +9,11 @@ use std::{
 };
 
 use pkm_import::{
-    plan_import,
+    SourceKind, plan_import,
     planning::{SourceEntry, read_source},
     planning_pure::{
-        build_snapshot, plan_snapshot, probe_snapshot, rebuild_snapshot, validate_path,
+        build_snapshot, plan_snapshot, probe_snapshot, rebuild_snapshot, render_report,
+        validate_path,
     },
     probe, run_import,
     zip::read_zip_bytes,
@@ -288,4 +289,86 @@ fn a_changed_snapshot_is_refused_as_stale() {
         .err()
         .unwrap();
     assert!(error.to_string().contains("stale"), "{error}");
+}
+
+fn entry(path: &str, bytes: &[u8]) -> SourceEntry {
+    SourceEntry { path: path.to_owned(), bytes: bytes.to_vec() }
+}
+
+/// Ruling t_094f7baa §1: any hidden/system segment is skipped, but every raw
+/// validated path still feeds detection, so a manifest with `.obsidian/...`
+/// is an Obsidian vault even when that file is not imported.
+#[test]
+fn hidden_and_system_manifest_entries_are_skipped_but_still_detected() {
+    let entries = vec![
+        entry(".obsidian/app.json", b"{}"),
+        entry(".git/HEAD", b"ref: main"),
+        entry(".hidden/note.md", b"secret"),
+        entry("Thumbs.db", b"junk"),
+        entry("Note.md", b"# Note\n"),
+        entry("pic.png", b"img"),
+    ];
+    let snapshot = build_snapshot(entries, Vec::new(), Vec::new(), false).unwrap();
+    let hidden: Vec<_> = snapshot
+        .skipped
+        .iter()
+        .filter(|skip| skip.reason == "hidden_or_system")
+        .map(|skip| skip.path.clone())
+        .collect();
+    assert_eq!(hidden, vec![
+        ".obsidian/app.json", ".git/HEAD", ".hidden/note.md", "Thumbs.db",
+    ]);
+    assert_eq!(snapshot.entries.len(), 2);
+    assert!(!snapshot.entries.iter().any(|item| item.path.starts_with('.')
+        || item.path == "Thumbs.db"));
+    assert_eq!(probe_snapshot("pick", &snapshot).kind, SourceKind::ObsidianVault);
+    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
+    assert!(!plan.files.iter().any(|file| file.source.starts_with('.')
+        || file.source == "Thumbs.db"));
+}
+
+#[test]
+fn only_hidden_manifest_still_detects_obsidian_with_zero_files() {
+    let snapshot = build_snapshot(
+        vec![entry(".obsidian/app.json", b"{}")],
+        Vec::new(), Vec::new(), false,
+    )
+    .unwrap();
+    assert!(snapshot.entries.is_empty());
+    let probe = probe_snapshot("pick", &snapshot);
+    assert_eq!(probe.kind, SourceKind::ObsidianVault);
+    assert_eq!(probe.counts.notes, 0);
+}
+
+/// Ruling t_094f7baa §4.1: a file directly inside a folder at depth 32 is
+/// kept; 33 folder segments are `too_deep`.
+#[test]
+fn depth_boundary_keeps_32_folder_segments_and_skips_33() {
+    let folders = |count: usize| {
+        (1..=count).map(|at| format!("d{at}")).collect::<Vec<_>>().join("/")
+    };
+    let at32 = format!("{}/Note.md", folders(32));
+    let at33 = format!("{}/Note.md", folders(33));
+    let snapshot = build_snapshot(
+        vec![entry(&at32, b"# kept\n"), entry(&at33, b"# deep\n")],
+        Vec::new(), Vec::new(), false,
+    )
+    .unwrap();
+    assert_eq!(snapshot.entries.len(), 1, "{:?}", snapshot.skipped);
+    assert_eq!(snapshot.entries[0].path, at32);
+    assert!(snapshot.skipped.iter().any(|skip| skip.path == at33
+        && skip.reason == "too_deep"), "{:?}", snapshot.skipped);
+}
+
+#[test]
+fn report_uses_the_neutral_undo_line() {
+    let snapshot = build_snapshot(
+        vec![entry("Note.md", b"# Note\n")], Vec::new(), Vec::new(), false,
+    )
+    .unwrap();
+    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
+    let text = render_report(&plan, &[], 1, 0, &["Note.md".to_owned()]);
+    assert!(text.contains(
+        "Undo: delete the destination folder or vault; the source was never changed.\n"
+    ), "{text}");
 }
