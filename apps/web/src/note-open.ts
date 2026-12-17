@@ -10,18 +10,29 @@ export function missingFile(path: string): Error & { kind: string; code: string 
 }
 
 export function isMissingFile(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "NotFoundError"
+  return (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "NotFoundError")
     || (error instanceof Error && "code" in error && (error as { code?: string }).code === "not_found");
 }
 
 /** Reads a stored file, reporting a missing one in the app's own words. */
 export async function readFileOrMissing(read: () => Promise<File>, path: string): Promise<File> {
-  // The raw browser error is replaced below; this is the pre-fix behaviour.
-  return read();
+  try {
+    return await read();
+  } catch (error) {
+    if (isMissingFile(error)) throw missingFile(path);
+    throw error;
+  }
 }
 
-/** Describes a host error without printing raw browser storage text. */
+/**
+ * Describes a host error without printing raw browser storage text. A bare
+ * DOMException message names an internal resource and is not actionable; a
+ * shaped failure keeps its own sentence.
+ */
 export function describeHostError(error: unknown): string {
+  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+    return `${error.name}: the requested browser resource is unavailable.`;
+  }
   if (error instanceof Error) {
     const shaped = error as { code?: string; message?: string };
     if (typeof shaped.code === "string" && typeof shaped.message === "string") return shaped.message;
@@ -39,7 +50,12 @@ export async function visibleFiles(root: FileSystemDirectoryHandle): Promise<{ p
       if (handle.kind === "directory") {
         await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
       } else {
-        found.push({ path: `${prefix}${name}`, file: await (handle as FileSystemFileHandle).getFile() });
+        try {
+          found.push({ path: `${prefix}${name}`, file: await (handle as FileSystemFileHandle).getFile() });
+        } catch (error) {
+          // Gone between listing and reading: skip it, keep the rest of the vault.
+          if (!isMissingFile(error)) throw error;
+        }
       }
     }
   };
