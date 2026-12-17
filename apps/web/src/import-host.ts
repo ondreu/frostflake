@@ -40,6 +40,7 @@ export type WebImportDeps = {
 };
 
 const MAX_ZIP_BYTES = 200 * 1024 * 1024;
+const NOTE = /\.(md|csv)$/i;
 const encoder = new TextEncoder();
 const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
@@ -84,6 +85,7 @@ function domPicker(): (zip: boolean) => Promise<PickResult | null> {
         })),
       });
     }, { once: true });
+    input.addEventListener("cancel", () => { input.remove(); resolve(null); }, { once: true });
     input.addEventListener("error", () => { input.remove(); reject(new Error("The file picker could not read that source.")); }, { once: true });
     document.body.appendChild(input);
     input.click();
@@ -119,6 +121,19 @@ export function webImportHost(
     return call(name, inputs);
   }
 
+  /// Read-only first pass: the pure planner decides the kept set from a
+  /// metadata-only manifest, so no note is read just to be skipped later.
+  async function keptSources(source: string, destination: string, picked: PickResult) {
+    const entries = picked.files.map((file) => ({
+      path: stripRootPath(file.path, file.name), size: file.size,
+    }));
+    const { manifest, blob } = buildManifest(source, "folder", destination, entries);
+    const [status, raw] = await callImport("pkm_import_preview", [manifest, blob]);
+    const { json } = unpackResult(raw);
+    refuse(status, json);
+    return new Set((json as Preview).plan?.files.map((file) => file.source) ?? []);
+  }
+
   async function manifestFor(source: string, destination: string) {
     const picked = sources.get(source);
     if (!picked) throw new Error("Choose a folder or ZIP file again.");
@@ -139,16 +154,20 @@ export function webImportHost(
     const entries: {
       path: string; size: number; bytes?: Uint8Array; skip?: string;
     }[] = [];
+    const kept = await keptSources(source, destination, picked);
     for (const file of picked.files) {
       const path = stripRootPath(file.path, file.name);
-      const isNote = /\.((md)|(csv))$/i.test(path);
-      if (isNote) {
+      const isNote = NOTE.test(path);
+      if (isNote && kept.has(path)) {
         try {
           entries.push({ path, size: file.size, bytes: new Uint8Array(await file.arrayBuffer()) });
         } catch {
           entries.push({ path, size: file.size, skip: "unreadable" });
         }
       } else {
+        // Skipped paths and attachments stay metadata-only: the pure planner
+        // names them from declared size and the browser reads them only when
+        // `prepare` actually returns them.
         entries.push({ path, size: file.size });
       }
     }

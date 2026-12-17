@@ -51,7 +51,7 @@ export function buildManifest(
     }
     return {
       path: entry.path,
-      size: entry.bytes?.length ?? entry.size,
+      size: entry.size,
       offset,
       len,
       ...(entry.skip ? { skip: entry.skip } : {}),

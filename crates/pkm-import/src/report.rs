@@ -104,6 +104,6 @@ pub fn render(
     for limit in &plan.limits {
         out.push_str(&format!("- {limit}\n"));
     }
-    out.push_str("\nUndo: delete the destination folder; the source was never changed.\n");
+    out.push_str("\nUndo: delete the destination folder or vault; the source was never changed.\n");
     out
 }

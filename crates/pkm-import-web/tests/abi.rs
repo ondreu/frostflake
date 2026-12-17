@@ -175,7 +175,8 @@ fn hidden_and_declared_size_entries_are_skipped_in_preview_and_prepare() {
     let files = plan["files"].as_array().unwrap();
     assert_eq!(files.len(), 20, "{plan}");
     assert!(!files.iter().any(|file| file["source"] == "oversized.md"
-        || file["source"] == "oversized.png" || file["source"] == "att-19.png"));
+        || file["source"] == "oversized.png"
+        || file["source"] == "att-19.png"));
     let reasons = |values: &serde_json::Value| {
         values
             .as_array()
@@ -191,9 +192,9 @@ fn hidden_and_declared_size_entries_are_skipped_in_preview_and_prepare() {
     };
     let probe_skips = reasons(&value["probe"]["skipped"]);
     let has_skip = |path: &str, reason: &str| {
-        probe_skips.iter().any(|(found_path, found_reason)| {
-            found_path == path && found_reason == reason
-        })
+        probe_skips
+            .iter()
+            .any(|(found_path, found_reason)| found_path == path && found_reason == reason)
     };
     assert!(has_skip(".obsidian/app.json", "hidden_or_system"));
     assert!(has_skip(".git/HEAD", "hidden_or_system"));
@@ -209,8 +210,12 @@ fn hidden_and_declared_size_entries_are_skipped_in_preview_and_prepare() {
     let value = json_of(&raw);
     let files = value["files"].as_array().unwrap();
     assert_eq!(files.len(), 20);
-    assert!(files.iter().all(|file| file["kind"] != "attachment"
-        || file["bytes_offset"].is_null()), "attachment bytes must stay in the browser");
+    assert!(
+        files
+            .iter()
+            .all(|file| file["kind"] != "attachment" || file["bytes_offset"].is_null()),
+        "attachment bytes must stay in the browser"
+    );
     assert_eq!(value["plan"]["skipped"].as_array().unwrap().len(), 8);
 }
 
@@ -225,5 +230,10 @@ fn unsafe_prefilled_skip_path_is_refused() {
     .unwrap();
     let (status, raw) = preview_request(&manifest, &[]);
     assert_eq!(status, 5);
-    assert!(json_of(&raw)["message"].as_str().unwrap().contains("unsafe"));
+    assert!(
+        json_of(&raw)["message"]
+            .as_str()
+            .unwrap()
+            .contains("unsafe")
+    );
 }

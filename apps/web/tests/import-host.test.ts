@@ -285,12 +285,12 @@ test("oversized note and attachment declared sizes are never read", async () => 
 
 test("cumulative size skips the over-total file without reading it", async () => {
   const reads = new Map<string, number>();
-  const files = [countedFile("ok.md", 2, "#", reads)];
+  const files: ReturnType<typeof countedFile>[] = [];
   for (let at = 0; at < 21; at++) files.push(countedFile("att-" + at + ".png", LIMIT, "x", reads));
   const f = fixture({ pick: { label: "MyVault", zip: false, files } });
   const source = await f.host.pickSource?.();
   const preview = await f.host.preview(source!, "Imported notes");
-  assert.equal(preview.plan?.files.length, 21);
+  assert.equal(preview.plan?.files.length, 20);
   assert.ok(preview.plan?.skipped.some((skip) => skip.path === "att-20.png" && skip.reason === "size_limit"));
   await f.host.run(source!, "Imported notes");
   assert.equal(reads.get("att-20.png") ?? 0, 0);

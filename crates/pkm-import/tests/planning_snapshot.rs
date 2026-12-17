@@ -209,10 +209,7 @@ fn unsafe_manifest_paths_are_refused_before_planning() {
         "a/./b.md",
     ] {
         assert!(validate_path(path).is_err(), "{path} should be refused");
-        let entries = vec![SourceEntry {
-            path: path.to_owned(),
-            bytes: b"x".to_vec(),
-        }];
+        let entries = vec![declared(path, 1, b"x")];
         assert!(
             build_snapshot(entries, Vec::new(), Vec::new(), false).is_err(),
             "{path}"
@@ -268,21 +265,12 @@ fn zip_bytes_reader_is_bounded_and_refuses_malformed_archives() {
 
 #[test]
 fn a_changed_snapshot_is_refused_as_stale() {
-    let entries = vec![SourceEntry {
-        path: "Note.md".to_owned(),
-        bytes: b"# One\n".to_vec(),
-    }];
+    let entries = vec![entry("Note.md", b"# One\n")];
     let snapshot = build_snapshot(entries, Vec::new(), Vec::new(), false).unwrap();
     let (expected, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
     let changed = vec![
-        SourceEntry {
-            path: "Note.md".to_owned(),
-            bytes: b"# Two\n".to_vec(),
-        },
-        SourceEntry {
-            path: "Extra.md".to_owned(),
-            bytes: b"# Extra\n".to_vec(),
-        },
+        entry("Note.md", b"# Two\n"),
+        entry("Extra.md", b"# Extra\n"),
     ];
     let fresh = build_snapshot(changed, Vec::new(), Vec::new(), false).unwrap();
     let error = rebuild_snapshot("pick", "New vault", &fresh, &expected)
@@ -292,7 +280,19 @@ fn a_changed_snapshot_is_refused_as_stale() {
 }
 
 fn entry(path: &str, bytes: &[u8]) -> SourceEntry {
-    SourceEntry { path: path.to_owned(), bytes: bytes.to_vec() }
+    SourceEntry {
+        path: path.to_owned(),
+        bytes: bytes.to_vec(),
+        size: bytes.len(),
+    }
+}
+
+fn declared(path: &str, size: usize, bytes: &[u8]) -> SourceEntry {
+    SourceEntry {
+        path: path.to_owned(),
+        bytes: bytes.to_vec(),
+        size,
+    }
 }
 
 /// Ruling t_094f7baa §1: any hidden/system segment is skipped, but every raw
@@ -315,23 +315,42 @@ fn hidden_and_system_manifest_entries_are_skipped_but_still_detected() {
         .filter(|skip| skip.reason == "hidden_or_system")
         .map(|skip| skip.path.clone())
         .collect();
-    assert_eq!(hidden, vec![
-        ".obsidian/app.json", ".git/HEAD", ".hidden/note.md", "Thumbs.db",
-    ]);
+    assert_eq!(
+        hidden,
+        vec![
+            ".obsidian/app.json",
+            ".git/HEAD",
+            ".hidden/note.md",
+            "Thumbs.db",
+        ]
+    );
     assert_eq!(snapshot.entries.len(), 2);
-    assert!(!snapshot.entries.iter().any(|item| item.path.starts_with('.')
-        || item.path == "Thumbs.db"));
-    assert_eq!(probe_snapshot("pick", &snapshot).kind, SourceKind::ObsidianVault);
+    assert!(
+        !snapshot
+            .entries
+            .iter()
+            .any(|item| item.path.starts_with('.') || item.path == "Thumbs.db")
+    );
+    assert_eq!(
+        probe_snapshot("pick", &snapshot).kind,
+        SourceKind::ObsidianVault
+    );
     let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
-    assert!(!plan.files.iter().any(|file| file.source.starts_with('.')
-        || file.source == "Thumbs.db"));
+    assert!(
+        !plan
+            .files
+            .iter()
+            .any(|file| file.source.starts_with('.') || file.source == "Thumbs.db")
+    );
 }
 
 #[test]
 fn only_hidden_manifest_still_detects_obsidian_with_zero_files() {
     let snapshot = build_snapshot(
         vec![entry(".obsidian/app.json", b"{}")],
-        Vec::new(), Vec::new(), false,
+        Vec::new(),
+        Vec::new(),
+        false,
     )
     .unwrap();
     assert!(snapshot.entries.is_empty());
@@ -345,30 +364,117 @@ fn only_hidden_manifest_still_detects_obsidian_with_zero_files() {
 #[test]
 fn depth_boundary_keeps_32_folder_segments_and_skips_33() {
     let folders = |count: usize| {
-        (1..=count).map(|at| format!("d{at}")).collect::<Vec<_>>().join("/")
+        (1..=count)
+            .map(|at| format!("d{at}"))
+            .collect::<Vec<_>>()
+            .join("/")
     };
     let at32 = format!("{}/Note.md", folders(32));
     let at33 = format!("{}/Note.md", folders(33));
     let snapshot = build_snapshot(
         vec![entry(&at32, b"# kept\n"), entry(&at33, b"# deep\n")],
-        Vec::new(), Vec::new(), false,
+        Vec::new(),
+        Vec::new(),
+        false,
     )
     .unwrap();
     assert_eq!(snapshot.entries.len(), 1, "{:?}", snapshot.skipped);
     assert_eq!(snapshot.entries[0].path, at32);
-    assert!(snapshot.skipped.iter().any(|skip| skip.path == at33
-        && skip.reason == "too_deep"), "{:?}", snapshot.skipped);
+    assert!(
+        snapshot
+            .skipped
+            .iter()
+            .any(|skip| skip.path == at33 && skip.reason == "too_deep"),
+        "{:?}",
+        snapshot.skipped
+    );
 }
 
 #[test]
 fn report_uses_the_neutral_undo_line() {
     let snapshot = build_snapshot(
-        vec![entry("Note.md", b"# Note\n")], Vec::new(), Vec::new(), false,
+        vec![entry("Note.md", b"# Note\n")],
+        Vec::new(),
+        Vec::new(),
+        false,
     )
     .unwrap();
     let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
     let text = render_report(&plan, &[], 1, 0, &["Note.md".to_owned()]);
-    assert!(text.contains(
-        "Undo: delete the destination folder or vault; the source was never changed.\n"
-    ), "{text}");
+    assert!(
+        text.contains(
+            "Undo: delete the destination folder or vault; the source was never changed.\n"
+        ),
+        "{text}"
+    );
+}
+
+/// Ruling t_094f7baa §2: declared size drives both limits even when the
+/// manifest carries no bytes. The 200 MiB total is exact, not rounded up.
+#[test]
+fn declared_size_boundaries_limit_per_file_and_total() {
+    const MIB: usize = 1024 * 1024;
+    let snapshot = build_snapshot(
+        vec![
+            declared("exact.md", 10 * MIB, b"tiny"),
+            declared("over.md", 10 * MIB + 1, b"tiny"),
+            declared("exact.png", 10 * MIB, b"tiny"),
+            declared("over.png", 10 * MIB + 1, b"tiny"),
+        ],
+        Vec::new(),
+        Vec::new(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(snapshot.entries.len(), 2);
+    for path in ["over.md", "over.png"] {
+        assert!(
+            snapshot
+                .skipped
+                .iter()
+                .any(|skip| skip.path == path && skip.reason == "too_large"),
+            "{path}: {:?}",
+            snapshot.skipped
+        );
+    }
+    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
+    assert_eq!(plan.files.len(), 2);
+    assert_eq!(plan.counts.skipped, 2);
+
+    let mut entries = vec![declared("Note.md", 10 * MIB, b"tiny")];
+    for at in 0..20 {
+        entries.push(declared(&format!("att-{at:02}.png"), 10 * MIB, b"tiny"));
+    }
+    let snapshot = build_snapshot(entries, Vec::new(), Vec::new(), false).unwrap();
+    assert_eq!(snapshot.entries.len(), 20, "{:?}", snapshot.skipped);
+    assert!(
+        snapshot
+            .skipped
+            .iter()
+            .any(|skip| skip.path == "att-19.png" && skip.reason == "size_limit"),
+        "{:?}",
+        snapshot.skipped
+    );
+    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
+    assert_eq!(plan.files.len(), 20);
+}
+
+#[test]
+fn bytes_never_shrink_a_declared_size() {
+    const MIB: usize = 1024 * 1024;
+    let bytes = vec![b'x'; 10 * MIB + 1];
+    let snapshot = build_snapshot(
+        vec![declared("Note.md", 1, &bytes)],
+        Vec::new(),
+        Vec::new(),
+        false,
+    )
+    .unwrap();
+    assert!(snapshot.entries.is_empty());
+    assert!(
+        snapshot
+            .skipped
+            .iter()
+            .any(|skip| skip.reason == "too_large")
+    );
 }

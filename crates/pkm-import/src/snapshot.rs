@@ -34,19 +34,26 @@ pub fn build_snapshot(
     names: Vec<String>,
     zip_source: bool,
 ) -> Result<source::Snapshot, ImportError> {
+    // Detection sees every raw, validated path, even one this snapshot skips:
+    // `.obsidian/app.json` must still identify an Obsidian vault.
+    let mut all_names = names;
     let mut kept = Vec::with_capacity(entries.len());
     let mut total = 0usize;
     for entry in entries {
         validate_path(&entry.path)?;
-        let name = entry.path.rsplit('/').next().unwrap_or("");
-        if name.starts_with('.') || source::system_file(name) {
+        all_names.push(entry.path.clone());
+        if entry
+            .path
+            .split('/')
+            .any(|segment| segment.starts_with('.') || source::system_file(segment))
+        {
             skipped.push(Skip {
                 path: entry.path,
                 reason: "hidden_or_system".to_owned(),
             });
             continue;
         }
-        if entry.path.split('/').count().saturating_sub(1) >= source::MAX_DEPTH {
+        if entry.path.split('/').count().saturating_sub(1) > source::MAX_DEPTH {
             skipped.push(Skip {
                 path: entry.path,
                 reason: "too_deep".to_owned(),
@@ -60,25 +67,24 @@ pub fn build_snapshot(
             });
             continue;
         }
-        if entry.bytes.len() > source::MAX_FILE_BYTES {
+        let size = entry.size.max(entry.bytes.len());
+        if size > source::MAX_FILE_BYTES {
             skipped.push(Skip {
                 path: entry.path,
                 reason: "too_large".to_owned(),
             });
             continue;
         }
-        if total.saturating_add(entry.bytes.len()) > source::MAX_TOTAL_BYTES {
+        if total.saturating_add(size) > source::MAX_TOTAL_BYTES {
             skipped.push(Skip {
                 path: entry.path,
                 reason: "size_limit".to_owned(),
             });
             continue;
         }
-        total += entry.bytes.len();
+        total += size;
         kept.push(entry);
     }
-    let mut all_names = names;
-    all_names.extend(kept.iter().map(|entry| entry.path.clone()));
     let kind = source::detect(&kept, &all_names, zip_source);
     Ok(source::Snapshot {
         kind,

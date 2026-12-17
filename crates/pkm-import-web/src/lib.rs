@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 
+use pkm_import::planning_pure::validate_path;
 use pkm_import::{
     ImportError, ImportPlan, Skip,
     planning::{Prepared, Snapshot, SourceEntry},
@@ -88,9 +89,20 @@ fn snapshot_from(manifest: &Manifest, blob: &[u8]) -> Result<Snapshot, ImportErr
         let archive = pkm_import::zip::read_zip_bytes(blob)?;
         let mut entries = Vec::with_capacity(archive.entries.len());
         for (path, bytes) in archive.entries {
-            entries.push(SourceEntry { path, bytes });
+            entries.push(SourceEntry {
+                path,
+                size: bytes.len(),
+                bytes,
+            });
         }
         return pure::build_snapshot(entries, archive.skipped, archive.names, true);
+    }
+    // Every manifest path is validated, including host-prefilled skips, and
+    // all raw paths feed detection before any skip is applied.
+    let mut names = Vec::with_capacity(manifest.entries.len());
+    for item in &manifest.entries {
+        validate_path(&item.path)?;
+        names.push(item.path.clone());
     }
     let mut entries = Vec::with_capacity(manifest.entries.len());
     let mut skipped = Vec::new();
@@ -119,9 +131,10 @@ fn snapshot_from(manifest: &Manifest, blob: &[u8]) -> Result<Snapshot, ImportErr
         entries.push(SourceEntry {
             path: item.path.clone(),
             bytes,
+            size: item.size,
         });
     }
-    pure::build_snapshot(entries, skipped, Vec::new(), false)
+    pure::build_snapshot(entries, skipped, names, false)
 }
 
 /// Read-only preview: the same `Probe` and `ImportPlan` as desktop.

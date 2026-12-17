@@ -87,12 +87,25 @@ async function hashTree(dir) {
 const browser = await browserType.launch();
 let failures = 0;
 try {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const contextOptions = {
+    viewport: { width: 1440, height: 900 }, colorScheme: "light",
+  };
+  if (options.store === "indexeddb") {
+    // Genuine fallback seam: remove OPFS before any app code runs, without
+    // changing the product. `opfsUnavailableReason` then selects IndexedDB.
+    contextOptions.addInitScript = () => {
+      Object.defineProperty(StorageManager.prototype, "getDirectory", {
+        value: undefined, configurable: true,
+      });
+    };
+  }
+  const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const list = () => page.evaluate(() => JSON.parse(localStorage.getItem("rust-pkm.vaults") ?? "[]"));
   const roots = () => page.evaluate(async () => {
+    if (typeof navigator.storage?.getDirectory !== "function") return [];
     const names = [];
     for await (const name of (await navigator.storage.getDirectory()).keys()) names.push(name);
     return names.sort();
@@ -131,6 +144,12 @@ try {
   await writeFile(join(scratch, "Imported notes", `Page ${id}.md`), "# Page\n");
   await writeFile(join(scratch, "Imported notes", "Index.md"), `See [[Page ${id}]]\n`);
   await writeFile(join(scratch, "Imported notes", "pic.png"), Buffer.from([137, 80, 78, 71, 0, 1]));
+  await mkdir(join(scratch, "Imported notes", ".obsidian"), { recursive: true });
+  await writeFile(join(scratch, "Imported notes", ".obsidian", "app.json"), "{}");
+  await mkdir(join(scratch, "Imported notes", ".hidden"), { recursive: true });
+  await writeFile(join(scratch, "Imported notes", ".hidden", "note.md"), "hidden note");
+  await writeFile(join(scratch, "Imported notes", "oversized note.md"), Buffer.alloc(10 * 1024 * 1024 + 1, 0x61));
+  await writeFile(join(scratch, "Imported notes", "oversized.png"), Buffer.alloc(10 * 1024 * 1024 + 1, 0x62));
   const before = await hashTree(join(scratch, "Imported notes"));
 
   await openWizard();
@@ -141,14 +160,24 @@ try {
   const preview = await page.locator("[data-import-summary]").textContent();
   assert.match(preview, /New vault: Imported notes/);
   assert.match(preview, /notes/);
+  assert.match(preview, /oversized note\.md — too_large/);
+  assert.match(preview, /oversized\.png — too_large/);
   assert.deepEqual(await list(), []);
   assert.deepEqual(await roots(), []);
+  const dbsBefore = await page.evaluate(() => indexedDB.databases());
+  const rootsBefore = await roots();
   await page.getByRole("button", { name: "Run import" }).click();
   await page.locator("[data-import-run]").waitFor();
   assert.match(await page.locator("[data-import-run]").textContent(), /Undo by deleting the new vault/);
   const imported = await list();
   assert.equal(imported.length, 1);
   assert.equal(imported[0].name, "Imported notes");
+  if (options.store === "indexeddb") {
+    assert.equal(imported[0].store, "indexeddb");
+    assert.ok(!dbsBefore.some((db) => db.name === imported[0].location), "notes DB created before Run");
+    const dbsAfter = await page.evaluate(() => indexedDB.databases());
+    assert.ok(dbsAfter.some((db) => db.name === imported[0].location), "notes DB missing after Run");
+  }
   await page.getByRole("button", { name: "Open the imported vault" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store));
   const paths = await page.evaluate(() => window.pkmSpike.store.list());
@@ -156,6 +185,18 @@ try {
   assert.ok(paths.includes("_Import report.md"));
   assert.ok(paths.includes("Page.md"));
   assert.ok(paths.some((path) => path.includes("Same 1.md")));
+  for (const path of [".obsidian/app.json", ".hidden/note.md", "oversized note.md", "oversized.png"]) {
+    assert.ok(!paths.includes(path), `${path} was stored`);
+  }
+  if (options.store === "indexeddb") {
+    assert.equal(await page.evaluate(() => window.pkmSpike.store.kind), "indexeddb");
+    assert.ok(!(await roots()).some((name) => name === imported[0].location), "OPFS root created in IndexedDB mode");
+  }
+  const report = await page.evaluate(async () =>
+    new TextDecoder().decode((await window.pkmSpike.store.read("_Import report.md")).bytes));
+  assert.match(report, /oversized note\.md.*too_large/);
+  assert.match(report, /oversized\.png.*too_large/);
+  assert.match(report, /Undo: delete the destination folder or vault; the source was never changed\./);
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Poznámka.md")).bytes)), "---\r\ntitle: A\r\n---\r\n# A\r\n");
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Index.md")).bytes)), `See [[Page]]\n`);
   assert.deepEqual([...await page.evaluate(async () => [...(await window.pkmSpike.store.readBytes("pic.png"))])], [137, 80, 78, 71, 0, 1]);
@@ -221,6 +262,69 @@ try {
   await page.getByLabel("New vault name").fill("Cancelled");
   assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
 
+  // --- Keyboard: Enter/Space on the focused chooser opens it; cancel event
+  // resolves the picker, removes the hidden input and leaves Preview disabled.
+  for (const key of ["Enter", "Space"]) {
+    await openWizard();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Choose folder…" }).focus();
+    await page.keyboard.press(key);
+    await chooser;
+    await page.waitForFunction(() => Boolean(document.querySelector('input[type=file][webkitdirectory]')));
+    await page.evaluate(() => document.querySelector('input[type=file][webkitdirectory]')
+      .dispatchEvent(new Event("cancel")));
+    await page.waitForFunction(() => !document.querySelector('input[type=file][webkitdirectory]'));
+    assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
+  }
+  await openWizard();
+  await chooseFolder(join(scratch, "Imported notes"));
+  await page.getByLabel("New vault name").fill("Keyboard order");
+  await page.getByRole("button", { name: "Choose folder…" }).focus();
+  const labels = [await page.evaluate(() => (document.activeElement?.textContent ?? "").trim())];
+  for (let at = 0; at < 4; at++) {
+    await page.keyboard.press("Tab");
+    labels.push(await page.evaluate(() => {
+      const el = document.activeElement;
+      if (el instanceof HTMLInputElement) return (el.closest("label")?.textContent ?? "").trim() || "input";
+      return (el?.textContent ?? "").trim();
+    }));
+  }
+  const order = (needle) => labels.findIndex((label) => label.includes(needle));
+  assert.ok(order("Choose folder…") >= 0 && order("Choose folder…") < order("Choose ZIP…"), labels.join(" > "));
+  assert.ok(order("Choose ZIP…") < order("New vault name"), labels.join(" > "));
+  assert.ok(order("New vault name") < order("Preview import"), labels.join(" > "));
+
+  // --- Two-page destination race: page B claims the previewed name first.
+  // Page A's Run must refuse plainly, leave no new vault or store root and
+  // leave page B's bytes alone.
+  const raceRootsBefore = await roots();
+  await openWizard();
+  await chooseFolder(join(scratch, "Imported notes"));
+  await page.getByLabel("New vault name").fill("Race notes");
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.locator("[data-import-summary]").waitFor();
+  assert.match(await page.locator("[data-import-summary]").textContent(), /New vault: Race notes/);
+  const pageB = await context.newPage();
+  pageB.on("pageerror", (error) => errors.push(error.message));
+  await pageB.goto(url);
+  await pageB.getByRole("button", { name: "Create a notebook" }).click();
+  await pageB.getByLabel("Name", { exact: true }).fill("Race notes");
+  await pageB.getByRole("button", { name: "Create notebook" }).click();
+  await pageB.waitForFunction(() => Boolean(window.pkmSpike?.store));
+  await pageB.evaluate(async () => window.pkmSpike.store.put(
+    "Keep.md", new TextEncoder().encode("keep race bytes")));
+  const raceBytes = await pageB.evaluate(async () =>
+    [...(await window.pkmSpike.store.read("Keep.md")).bytes]);
+  await page.getByRole("button", { name: "Run import" }).click();
+  await page.getByRole("alert").waitFor();
+  assert.match(await page.getByRole("alert").textContent(), /already used or is not a valid name/);
+  assert.equal(await page.locator("[data-import-run]").count(), 0);
+  assert.equal((await list()).filter((vault) => vault.name === "Race notes").length, 1);
+  assert.deepEqual(await roots(), raceRootsBefore);
+  assert.deepEqual(await pageB.evaluate(async () =>
+    [...(await window.pkmSpike.store.read("Keep.md")).bytes]), raceBytes);
+  await pageB.close();
+
   // --- Phone viewport, both themes: no overflow and controls are hit-testable.
   for (const colorScheme of ["light", "dark"]) {
     await page.setViewportSize({ width: 412, height: 915 });
@@ -237,8 +341,23 @@ try {
     }
   }
 
+  // --- Desktop dark: 1440x900 over wizard and summary, no overflow.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openWizard();
+  await chooseFolder(join(scratch, "Imported notes"));
+  await page.getByLabel("New vault name").fill("Desktop dark");
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.locator("[data-import-summary]").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true,
+    "horizontal overflow on desktop dark");
+  if (options.screenshots) {
+    await mkdir(evidence, { recursive: true });
+    await page.screenshot({ path: join(evidence, "folder-desktop-dark.png"), animations: "disabled" });
+  }
+
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(`web_import: folder + ZIP + pre-existing + cancel + phone + themes OK (store=${options.store})`);
+  console.log(`web_import: folder + ZIP + pre-existing + cancel + keyboard + race + phone + themes OK (store=${options.store})`);
 } catch (error) {
   failures++;
   console.error("web_import FAILED:", error);
