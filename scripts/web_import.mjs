@@ -297,7 +297,8 @@ try {
   // --- Two-page destination race: page B claims the previewed name first.
   // Page A's Run must refuse plainly, leave no new vault or store root and
   // leave page B's bytes alone.
-  const raceRootsBefore = await roots();
+  // Page B's own vault legitimately adds its store root before page A runs;
+  // the refusal must add nothing on top of that settled state.
   await openWizard();
   await chooseFolder(join(scratch, "Imported notes"));
   await page.getByLabel("New vault name").fill("Race notes");
@@ -315,12 +316,13 @@ try {
     "Keep.md", new TextEncoder().encode("keep race bytes")));
   const raceBytes = await pageB.evaluate(async () =>
     [...(await window.pkmSpike.store.read("Keep.md")).bytes]);
+  const raceRootsAfterB = await roots();
   await page.getByRole("button", { name: "Run import" }).click();
   await page.getByRole("alert").waitFor();
   assert.match(await page.getByRole("alert").textContent(), /already used or is not a valid name/);
   assert.equal(await page.locator("[data-import-run]").count(), 0);
   assert.equal((await list()).filter((vault) => vault.name === "Race notes").length, 1);
-  assert.deepEqual(await roots(), raceRootsBefore);
+  assert.deepEqual(await roots(), raceRootsAfterB);
   assert.deepEqual(await pageB.evaluate(async () =>
     [...(await window.pkmSpike.store.read("Keep.md")).bytes]), raceBytes);
   await pageB.close();
