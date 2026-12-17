@@ -94,7 +94,7 @@ fn snapshot_from(manifest: &Manifest, blob: &[u8]) -> Result<Snapshot, ImportErr
 
 /// Read-only preview: the same `Probe` and `ImportPlan` as desktop.
 pub fn preview_request(manifest: &[u8], blob: &[u8]) -> (i32, Vec<u8>) {
-    let result = (|| {
+    let result: Result<Vec<u8>, ImportError> = (|| {
         let manifest = parse_manifest(manifest)?;
         let snapshot = snapshot_from(&manifest, blob)?;
         let probe = pure::probe_snapshot(&manifest.source, &snapshot);
@@ -111,7 +111,7 @@ pub fn preview_request(manifest: &[u8], blob: &[u8]) -> (i32, Vec<u8>) {
 /// plan plus a byte map; folder attachments have null offsets because their
 /// bytes stay in the browser's picked `File` objects.
 pub fn prepare_request(manifest: &[u8], blob: &[u8], expected: &[u8]) -> (i32, Vec<u8>) {
-    let result = (|| {
+    let result: Result<Vec<u8>, ImportError> = (|| {
         let manifest = parse_manifest(manifest)?;
         let snapshot = snapshot_from(&manifest, blob)?;
         let expected = serde_json::from_slice::<ImportPlan>(expected)
@@ -154,7 +154,7 @@ fn pack_prepared(zip_source: bool, plan: &ImportPlan, prepared: &[Prepared]) -> 
 
 /// Render the report from the plan and the browser's actual write outcome.
 pub fn report_request(plan: &[u8], skipped: &[u8], written: &[u8]) -> (i32, Vec<u8>) {
-    let result = (|| {
+    let result: Result<Vec<u8>, ImportError> = (|| {
         let plan = serde_json::from_slice::<ImportPlan>(plan)
             .map_err(|_| ImportError("invalid import request: the plan is not JSON".to_owned()))?;
         let mut skipped = serde_json::from_slice::<Vec<Skip>>(skipped)
