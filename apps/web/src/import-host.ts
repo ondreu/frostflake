@@ -91,7 +91,8 @@ function domPicker(): (zip: boolean) => Promise<PickResult | null> {
 }
 
 async function defaultCall(): Promise<ImportCall> {
-  return (await import("./core.ts")).loadImport().then((loader) => loader.call);
+  const loader = await (await import("./core.ts")).loadImport();
+  return (name, inputs) => Promise.resolve(loader.call(name, inputs));
 }
 
 async function defaultStore(core: Core, kind: "opfs" | "indexeddb", location: string) {
