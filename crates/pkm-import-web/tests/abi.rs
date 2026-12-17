@@ -71,7 +71,10 @@ fn a_stale_expected_plan_is_refused_with_status_five() {
     let (manifest, blob) = folder_manifest(&[("Note.md", b"# One\n")], "New vault");
     let (_, preview) = preview_request(&manifest, &blob);
     let expected = json_of(&preview)["plan"].clone();
-    let (fresh_manifest, fresh_blob) = folder_manifest(&[("Note.md", b"# Two\n")], "New vault");
+    let (fresh_manifest, fresh_blob) = folder_manifest(
+        &[("Note.md", b"# Two\n"), ("Extra.md", b"# Extra\n")],
+        "New vault",
+    );
     let (status, result) = prepare_request(&fresh_manifest, &fresh_blob, &serde_json::to_vec(&expected).unwrap());
     assert_eq!(status, 5);
     let value = json_of(&result);
