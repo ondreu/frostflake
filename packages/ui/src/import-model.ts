@@ -32,6 +32,12 @@ export type RunResult = {
 export interface ImportHost {
   /** The system folder/zip picker, or null when cancelled. */
   pickSource?(title?: string): Promise<string | null>;
+  /** A Notion ZIP picker, offered by web hosts alongside the folder picker. */
+  pickZip?(title?: string): Promise<string | null>;
+  /** True when the source can only be set by a picker (web), so the field is read-only. */
+  sourceNeedsPicker?: boolean;
+  /** `vault` selects the browser-storage wording; `folder` (default) is desktop. */
+  destinationKind?: "folder" | "vault";
   /** Read-only: never writes, never runs the import. */
   preview(source: string, destination?: string): Promise<Preview>;
   /** Writes only into the given, not-yet-existing destination. */
@@ -77,4 +83,17 @@ export function changeLines(files: PlannedFile[]): string[] {
 }
 
 export const UNAVAILABLE = t("import.unavailable",
-  "Import from a local folder is available in the desktop app. This app can show a preview when a host provides one.");
+  "Import is not available in this app build.");
+
+/** Browser-vault wording; desktop keeps the folder wording as the default. */
+export const NEW_VAULT = t("import.newVault", "New vault name");
+export const INTRO_VAULT = t("import.introVault",
+  "Preview before you write. The source is never changed; everything lands in one new vault in this browser.");
+export function exactVault(name: string): string {
+  return t("import.exactVault", "New vault: {name}", { name });
+}
+export function doneVault(run: RunResult): string {
+  return t("import.doneVault",
+    "Wrote {notes} notes and {attachments} attachments. Report: {report}. Undo by deleting the new vault in this browser.",
+    { notes: run.notes_written, attachments: run.attachments_written, report: run.report_path });
+}

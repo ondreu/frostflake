@@ -111,8 +111,8 @@ tests() {
 }
 
 wasm() {
-  step "wasm (pkm-sync, pkm-web, pkm-hearth-web, pkm-sync-web, pkm-profile, pkm-mesh, pkm-attachments-web, pkm-workflows-web, pkm-template-web, pkm-tasks-web)"
-  cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-hearth-web -p pkm-sync-web -p pkm-profile -p pkm-mesh -p pkm-attachments-web -p pkm-workflows-web -p pkm-template-web
+  step "wasm (pkm-sync, pkm-web, pkm-hearth-web, pkm-sync-web, pkm-profile, pkm-mesh, pkm-attachments-web, pkm-import-web, pkm-workflows-web, pkm-template-web, pkm-tasks-web)"
+  cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-hearth-web -p pkm-sync-web -p pkm-profile -p pkm-mesh -p pkm-attachments-web -p pkm-import-web -p pkm-workflows-web -p pkm-template-web
 }
 
 smoke() {

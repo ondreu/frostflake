@@ -110,6 +110,12 @@ const HEARTH_BROTLI_CAP = 57_500;
 // lockfile): 256,750 raw / 90,386 Brotli bytes with zero imports. The cap
 // is that plus ~5%, mirroring the other modules.
 const ATTACHMENTS_BROTLI_CAP = 95_000;
+// The import module is lazily loaded like Mermaid and Sheets: the shared
+// planner and the bounded ZIP reader live here instead of in pkm_web.
+// Measured on the Bazzite desktop (release wasm profile, locked lockfile):
+// 241,159 raw / 76,752 Brotli bytes with zero imports. The cap is that plus
+// ~5%, mirroring the other modules. WEB_BROTLI_CAP above is unchanged.
+const IMPORT_BROTLI_CAP = 81_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
@@ -121,10 +127,11 @@ const CAPS = {
   "pkm_template_web.wasm": TEMPLATE_BROTLI_CAP,
   "pkm_template.wasm": TEMPLATE_BROTLI_CAP,
   "pkm_attachments_web.wasm": ATTACHMENTS_BROTLI_CAP,
+  "pkm_import_web.wasm": IMPORT_BROTLI_CAP,
 };
 // The public/ copies carry short names (pkm_mermaid.wasm, pkm_tasks.wasm);
 // enforce the same caps on them so web_checks.sh is not a silent pass.
-const PUBLIC_ALIASES = { "pkm_mermaid.wasm": "pkm_mermaid_web.wasm", "pkm_tasks.wasm": "pkm_tasks_web.wasm" };
+const PUBLIC_ALIASES = { "pkm_mermaid.wasm": "pkm_mermaid_web.wasm", "pkm_tasks.wasm": "pkm_tasks_web.wasm", "pkm_import.wasm": "pkm_import_web.wasm" };
 const name = basename(path);
 const capName = PUBLIC_ALIASES[name] ?? name;
 if (capName in CAPS) {

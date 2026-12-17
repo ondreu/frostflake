@@ -335,14 +335,18 @@ try {
   }
 
   // Import surface on web: the wizard opens, states that a local source
-  // needs the desktop host, and never offers a write it cannot make.
+  // On the web the wizard offers both pickers, keeps the source read-only and
+  // says nothing about a desktop app: the browser host writes into a new vault.
   await page.goto(url);
   await page.getByRole("button", { name: "Create a notebook" }).waitFor();
   await page.getByRole("button", { name: "Import notes…" }).click();
   await page.getByRole("heading", { name: "Import notes…" }).waitFor();
-  assert.match(await page.locator("[data-import-wizard]").textContent(), /available in the desktop app/);
-  await page.getByLabel("Source folder or Notion export ZIP").fill("fixture");
-  await page.getByLabel("New destination folder").fill("Imported vault");
+  const importText = await page.locator("[data-import-wizard]").textContent();
+  assert.doesNotMatch(importText, /UNAVAILABLE|available in the desktop app/);
+  await page.getByRole("button", { name: "Choose folder…" }).waitFor();
+  await page.getByRole("button", { name: "Choose ZIP…" }).waitFor();
+  assert.equal(await page.getByLabel("Source folder or Notion export ZIP").getAttribute("readonly") !== null, true);
+  await page.getByLabel("New vault name").fill("Imported vault");
   assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
   assert.equal(await page.getByRole("button", { name: "Run import" }).isDisabled(), true);
   await page.getByRole("button", { name: "Back" }).click();

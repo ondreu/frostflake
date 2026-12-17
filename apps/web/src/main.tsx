@@ -20,6 +20,8 @@ import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
 import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 import { loadCore } from "./core.ts";
+import { webImportHost } from "./import-host.ts";
+import { setImportHost } from "../../../packages/ui/src/import-host.ts";
 import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
 import {
@@ -337,6 +339,9 @@ async function start() {
   const core = await loadCore();
   const params = new URLSearchParams(location.search);
   const vaults = new VaultList(localStorage);
+  // Covers the Welcome wizard and Settings in an open vault. Server mode has
+  // its own entry point and registers no host (storage guard forbids storage).
+  setImportHost(webImportHost(core, vaults, (url) => location.assign(url)));
   const dirId = params.get("dir");
   const directory = dirId ? await restoreDirectory(dirId) : null;
   const writeRequested = params.get("write") === "1";

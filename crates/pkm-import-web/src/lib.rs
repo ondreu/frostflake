@@ -35,6 +35,8 @@ struct ManifestEntry {
     size: usize,
     offset: Option<usize>,
     len: Option<usize>,
+    #[serde(default)]
+    skip: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -79,7 +81,12 @@ fn snapshot_from(manifest: &Manifest, blob: &[u8]) -> Result<Snapshot, ImportErr
         return pure::build_snapshot(entries, archive.skipped, archive.names, true);
     }
     let mut entries = Vec::with_capacity(manifest.entries.len());
+    let mut skipped = Vec::new();
     for item in &manifest.entries {
+        if let Some(reason) = &item.skip {
+            skipped.push(Skip { path: item.path.clone(), reason: reason.clone() });
+            continue;
+        }
         if item.len.is_some_and(|len| len > item.size) {
             return Err(ImportError("invalid import request: note bytes exceed the declared size".to_owned()));
         }
@@ -92,7 +99,7 @@ fn snapshot_from(manifest: &Manifest, blob: &[u8]) -> Result<Snapshot, ImportErr
         };
         entries.push(SourceEntry { path: item.path.clone(), bytes });
     }
-    pure::build_snapshot(entries, Vec::new(), Vec::new(), false)
+    pure::build_snapshot(entries, skipped, Vec::new(), false)
 }
 
 /// Read-only preview: the same `Probe` and `ImportPlan` as desktop.
