@@ -306,8 +306,8 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     { id: "workspace", name: t("settings.workspace", "Workspace"), icon: "panel" },
     { id: "editor", name: "Editor", icon: "type" },
     { id: "inbox", name: "Inbox", icon: "inbox" },
-    { id: "about", name: t("settings.about", "About"), icon: "code" },
     ...extra,
+    { id: "about", name: t("settings.about", "About"), icon: "code" },
   ];
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
   const added = extra.find((item) => item.id === section);
@@ -315,14 +315,17 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     <div className="settings-box" data-phone={phone}>
       {importing && <ImportWizard host={getImportHost()} onClose={() => setImporting(false)} />}
         <nav className="set-nav" aria-label={t("settings.sections", "Settings sections")} hidden={phone && !categories}>
-          <div className="set-title">{settingsTitle}</div>
+          <div className="set-nav-head">
+            <div className="set-title">{settingsTitle}</div>
+            {categories && <button type="button" className="icobtn set-close" aria-label={closeSettings}
+              title={closeSettings} onClick={onClose}><Icon name="x" /></button>}
+          </div>
           {sections.map((item) => (
             <button key={item.id} type="button" aria-current={section === item.id} ref={lastCategory.current === item.id ? categoryButton : undefined}
               onClick={() => { lastCategory.current = item.id; setSection(item.id); }}>
               <Icon name={item.icon} />{item.name}
             </button>
           ))}
-          {categories && <button type="button" className="set-close" onClick={onClose}>{closeSettings}</button>}
         </nav>
         <section className="set-body" hidden={categories}>
           <div className="set-head">
