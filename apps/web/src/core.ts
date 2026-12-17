@@ -1584,3 +1584,56 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     },
   };
 }
+
+/** The lazily loaded import module: shared planner, nothing else. */
+type ImportExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_import_preview(a: number, b: number, c: number, d: number): number;
+  pkm_import_prepare(a: number, b: number, c: number, d: number, e: number, f: number): number;
+  pkm_import_report(a: number, b: number, c: number, d: number, e: number, f: number): number;
+};
+
+let importModule: Promise<ImportExports> | null = null;
+
+/**
+ * Loads `pkm_import.wasm` on first Preview/Run. The ABI is the plain
+ * linear-memory shape of the other lazy modules, but the result is kept as
+ * raw bytes: `[u32 LE json_len][JSON][byte blob]`, so note bytes never go
+ * through JSON or base64.
+ */
+export function loadImport(url = `${import.meta.env.BASE_URL}pkm_import.wasm`): Promise<{
+  call(name: "pkm_import_preview" | "pkm_import_prepare" | "pkm_import_report", inputs: Uint8Array[]): [number, Uint8Array];
+}> {
+  importModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as ImportExports;
+  })();
+  return importModule.then((iwasm) => ({
+    call(name, inputs) {
+      const allocations = inputs.map((bytes) => {
+        const ptr = iwasm.pkm_alloc(bytes.length);
+        new Uint8Array(iwasm.memory.buffer, ptr, bytes.length).set(bytes);
+        return [ptr, bytes.length] as const;
+      });
+      let status: number;
+      const args = allocations.flat();
+      try {
+        status = name === "pkm_import_prepare"
+          ? iwasm.pkm_import_prepare(args[0], args[1], args[2], args[3], args[4], args[5])
+          : name === "pkm_import_report"
+            ? iwasm.pkm_import_report(args[0], args[1], args[2], args[3], args[4], args[5])
+            : iwasm.pkm_import_preview(args[0], args[1], args[2], args[3]);
+      } finally {
+        for (const [ptr, len] of allocations) iwasm.pkm_free(ptr, len);
+      }
+      const output = new Uint8Array(
+        iwasm.memory.buffer, iwasm.pkm_result_ptr(), iwasm.pkm_result_len(),
+      ).slice();
+      return [status, output] as [number, Uint8Array];
+    },
+  }));
+}

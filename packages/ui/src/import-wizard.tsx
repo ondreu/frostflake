@@ -3,7 +3,8 @@ import { errorMessage } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import {
-  UNAVAILABLE, changeLines, countSummary, safeDestination, skipLines, sourceLabel,
+  UNAVAILABLE, NEW_VAULT, INTRO_VAULT, doneVault, exactVault,
+  changeLines, countSummary, safeDestination, skipLines, sourceLabel,
   type ImportHost, type Preview, type RunResult,
 } from "./import-model";
 
@@ -11,7 +12,7 @@ import {
  *  It never overwrites: the destination must be a folder that does not yet
  *  exist. Undo is deleting that one folder. */
 
-function Summary({ preview }: { preview: Preview }) {
+function Summary({ preview, vault }: { preview: Preview; vault: boolean }) {
   const { probe, plan } = preview;
   const skips = skipLines(plan?.skipped ?? probe.skipped);
   const changes = changeLines(plan?.files ?? []);
@@ -20,7 +21,8 @@ function Summary({ preview }: { preview: Preview }) {
       <p className="instruction" data-import-kind>{sourceLabel(probe.kind)}</p>
       <p data-import-counts>{countSummary(probe.counts)}</p>
       {plan && <p className="instruction" data-import-destination>
-        {t("import.exactDestination", "Exact destination: {path}", { path: plan.destination })}
+        {vault ? exactVault(plan.destination)
+          : t("import.exactDestination", "Exact destination: {path}", { path: plan.destination })}
       </p>}
       <h3>{t("import.limits", "Named limits")}</h3>
       <ul>{probe.limits.map((limit) => <li key={limit}>{limit}</li>)}</ul>
@@ -47,10 +49,21 @@ export function ImportWizard({ host, onClose, onDone }: {
   const [run, setRun] = useState<RunResult | null>(null);
   const [message, setMessage] = useState(host ? "" : UNAVAILABLE);
   const [working, setWorking] = useState(false);
+  const vault = host?.destinationKind === "vault";
+  const needsPicker = host?.sourceNeedsPicker === true;
 
   async function choose() {
     try {
       const picked = await host?.pickSource?.();
+      if (picked) { setSource(picked); setPreview(null); setRun(null); }
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
+  }
+
+  async function chooseZip() {
+    try {
+      const picked = await host?.pickZip?.();
       if (picked) { setSource(picked); setPreview(null); setRun(null); }
     } catch (error) {
       setMessage(errorMessage(error));
@@ -97,33 +110,41 @@ export function ImportWizard({ host, onClose, onDone }: {
         <Icon name="chevron" />{t("common.back", "Back")}
       </button>
       <h1 id="import-heading">{t("import.title", "Import notes…")}</h1>
-      <p className="instruction">{t("import.intro", "Preview before you write. The source is never changed; everything lands in one new folder.")}</p>
+      <p className="instruction">{vault ? INTRO_VAULT
+        : t("import.intro", "Preview before you write. The source is never changed; everything lands in one new folder.")}</p>
       <label>
         {t("import.source", "Source folder or Notion export ZIP")}
         <span className="welcome-where">
-          <input value={source} onChange={(event) => setSource(event.currentTarget.value)} />
+          <input value={source} readOnly={needsPicker}
+            onChange={(event) => setSource(event.currentTarget.value)} />
           {host?.pickSource && <button type="button" className="secondary" onClick={() => void choose()}>
-            {t("import.choose", "Choose…")}
+            {host?.pickZip
+              ? t("import.chooseFolder", "Choose folder…")
+              : t("import.choose", "Choose…")}
+          </button>}
+          {host?.pickZip && <button type="button" className="secondary" onClick={() => void chooseZip()}>
+            {t("import.chooseZip", "Choose ZIP…")}
           </button>}
         </span>
       </label>
       <label>
-        {t("import.destination", "New destination folder")}
+        {vault ? NEW_VAULT : t("import.destination", "New destination folder")}
         <input value={destination} onChange={(event) => { setDestination(event.currentTarget.value); setPreview(null); setRun(null); }} />
       </label>
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
-        <button type="submit" disabled={working || !host || !source || !safeDestination(destination)}>
+        <button type="submit" disabled={working || !host || !source || (needsPicker && !source) || !safeDestination(destination)}>
           {t("import.preview", "Preview import")}
         </button>
         <button type="button" className="secondary" disabled={working || !preview?.plan} onClick={() => void execute()}>
           {t("import.run", "Run import")}
         </button>
       </div>
-      {preview && <Summary preview={preview} />}
+      {preview && <Summary preview={preview} vault={vault} />}
       {run && <p role="status" data-import-run>
-        {t("import.done", "Wrote {notes} notes and {attachments} attachments. Report: {report}. Undo by deleting the destination folder.",
-          { notes: run.notes_written, attachments: run.attachments_written, report: run.report_path })}
+        {vault ? doneVault(run)
+          : t("import.done", "Wrote {notes} notes and {attachments} attachments. Report: {report}. Undo by deleting the destination folder.",
+            { notes: run.notes_written, attachments: run.attachments_written, report: run.report_path })}
       </p>}
       {run && onDone && <button type="button" className="secondary" onClick={() => {
         if (host?.open) void host.open(run.destination).then(onDone, (error) => setMessage(errorMessage(error)));

@@ -37,6 +37,8 @@ build() {
   node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
   node scripts/web_hearth_abi.mjs apps/web/public/pkm_hearth.wasm
   node scripts/web_attachments_abi.mjs apps/web/public/pkm_attachments.wasm
+  node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_import.wasm
+  node scripts/web_import_abi.mjs apps/web/public/pkm_import.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_tasks.wasm
   node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
   node scripts/web_tasks_abi.mjs apps/web/public/pkm_tasks.wasm
@@ -62,6 +64,7 @@ rest1() {
 
 rest2() {
   node scripts/web_welcome.mjs "$@"
+  node scripts/web_import.mjs "$@"
   node scripts/web_mobile.mjs "$@"
   node scripts/web_shell.mjs "$@"
   node scripts/web_tags_search.mjs "$@"

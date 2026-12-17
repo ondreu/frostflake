@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  changeLines, countSummary, safeDestination, skipLines, sourceLabel,
-  type Counts, type PlannedFile, type Probe, type Skip,
+  changeLines, countSummary, doneVault, exactVault, safeDestination, skipLines, sourceLabel,
+  INTRO_VAULT, NEW_VAULT, UNAVAILABLE,
+  type Counts, type PlannedFile, type Probe, type Skip, type RunResult,
 } from "../src/import-model.ts";
 
 const counts: Counts = {
@@ -51,4 +52,18 @@ test("a destination must be a new, relative folder, even with non-ASCII names", 
   for (const bad of ["", ".", "..", "a/../b"]) {
     assert.equal(safeDestination(bad), null, `${bad} must be refused`);
   }
+});
+
+test("browser vault wording is additive and the unavailable message is generic", () => {
+  assert.equal(NEW_VAULT, "New vault name");
+  assert.match(INTRO_VAULT, /one new vault in this browser/);
+  assert.equal(exactVault("Imported notes"), "New vault: Imported notes");
+  const run: RunResult = {
+    destination: "Imported notes", notes_written: 3, attachments_written: 1,
+    skipped: [], report_path: "_Import report.md", report_text: "report",
+  };
+  assert.match(doneVault(run), /Wrote 3 notes and 1 attachments/);
+  assert.match(doneVault(run), /Undo by deleting the new vault in this browser/);
+  assert.equal(UNAVAILABLE, "Import is not available in this app build.");
+  assert.doesNotMatch(UNAVAILABLE, /desktop app/);
 });
