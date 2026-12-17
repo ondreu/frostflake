@@ -4,6 +4,15 @@
 .glacier-graph .graph-tools {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   padding: 8px; min-height: 48px; position: relative; z-index: 4;
+  /* workspace.css also targets .graph-tools; stay in flow and keep the
+     toolbar inside the graph pane so no control is clipped or covered. */
+  inset: auto; width: auto; max-width: 100%;
+  border-radius: var(--radius-card, 12px);
+}
+/* The zoom group must sit in the toolbar row: the absolute offsets in
+   workspace.css anchor it to the bar and paint over the count and fps. */
+.glacier-graph .graph-tools .graph-zoom {
+  position: static; inset: auto; z-index: auto; background: transparent;
 }
 .glacier-graph .graph-tools .seg button { white-space: nowrap; }
 .glacier-graph .graph-fps { font-size: var(--type-meta, 11px); color: var(--color-text-muted); min-width: 44px; }
@@ -58,5 +67,5 @@
   .glacier-graph .graph-tools .base-count { flex: 1 1 100%; text-align: right; font-size: var(--type-meta, 11px); }
   .glacier-graph .graph-stage { min-height: 58vh; }
   .glacier-graph .graph-options > div,
-  .glacier-graph .graph-filter-list { right: 0; min-width: min(300px, calc(100vw - 20px)); max-height: 62vh; }
+  .glacier-graph .graph-filter-list { left: 0; right: auto; min-width: min(300px, calc(100vw - 20px)); max-height: 62vh; }
 }
