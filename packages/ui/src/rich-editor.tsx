@@ -9,6 +9,9 @@ import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
 import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+
+/** One-time table calculations stay with their table, not in Comments. */
+const isTableFormula = (text: string): boolean => /^\s*=[A-Za-z]+\([^)]*\)\s*$/.test(text);
 import type { MermaidParts } from "./mermaid-editor";
 import { MermaidEditor } from "./mermaid-editor";
 import { FullScreen } from "./fullscreen";
@@ -3863,7 +3866,10 @@ export default function RichEditor(props: PreviewProps) {
     let active = true;
     setCommentError("");
     void host.listComments(note.source).then((items) => {
-      if (active) setComments({ items, revision: note.revision });
+      // A one-time table calculation is surfaced by the host as a comment-like
+      // range, but it belongs to the table, not to the user's Comments.
+      const visible = items.filter((comment) => !isTableFormula(comment.text));
+      if (active) setComments({ items: visible, revision: note.revision });
     }, (error) => { if (active) setCommentError(errorMessage(error)); });
     return () => { active = false; };
   }, [host, note.source, note.revision]);

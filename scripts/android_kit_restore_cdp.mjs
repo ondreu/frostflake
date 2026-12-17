@@ -155,10 +155,10 @@ async function createVault(name) {
   await fill("form.welcome-card input", name, "vault name");
   const enabled = await waitFor(`(() => {
     const b = [...document.querySelectorAll("form.welcome-card button")]
-      .find((x) => x.textContent.trim() === "Create vault");
+      .find((x) => x.textContent.trim() === "Create notebook");
     return b && !b.disabled;
   })()`, "create button");
-  if (!enabled || !(await clickText("Create vault"))) return false;
+  if (!enabled || !(await clickText("Create notebook"))) return false;
   return waitFor(
     "document.querySelector('.phone-shell') !== null || document.querySelector('.vault-panel') !== null",
     "shell after create", 120000);

@@ -166,7 +166,7 @@ test("Inbox capture uses a create-only note plus revision-checked Inbox metadata
   const host: Partial<NoteHost> = {
     capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
     createNote: async ({ title, body }) => {
-      assert.match(title, /^Capture /);
+      assert.match(title, /Remember this/, "the captured note is named from the user's first line");
       assert.equal(body, "Remember this\nSecond line");
       return { path: "Notes/Capture.md", revision: "r1" };
     },

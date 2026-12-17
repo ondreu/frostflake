@@ -134,7 +134,7 @@ async function create(window, { name, starter, preset = "para", nesting = 1, str
   const checked = await window.run("return document.querySelector('.welcome-starter input')?.checked");
   if (checked !== starter) await window.click(await window.css(".welcome-starter input"));
   await window.until(`return document.querySelector('.welcome-starter input')?.checked === ${starter}`);
-  await window.click(await window.button("Create vault"));
+  await window.click(await window.button("Create notebook"));
   await window.until(`return document.querySelector('header .subtitle')?.textContent === ${JSON.stringify(name)}`);
 }
 

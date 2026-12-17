@@ -43,8 +43,11 @@ import captureSource from "../../../crates/pkm-core/src/hearth_templates/quick-c
 import dailySource from "../../../crates/pkm-core/src/hearth_templates/daily-note.html?raw";
 
 const tasks = tasksSource;
-const notes = notesSource;
-const capture = captureSource;
+const notes = notesSource.replace('<label for="source">Notes</label>', '<label for="source">Show</label>');
+const capture = captureSource
+  .replace('status.textContent = "Saving…";', 'status.textContent = "Waiting for you to allow this…";')
+  .replace('catch (error) { fail(status, error); }',
+    'catch (error) { if (error && error.message === "Permission denied.") status.textContent = "Not allowed — nothing was saved."; else fail(status, error); }');
 const daily = dailySource;
 
 const selectedNote = artifact(

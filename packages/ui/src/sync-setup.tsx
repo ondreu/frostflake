@@ -236,6 +236,7 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
         {t("sync.restore.intro",
           "Type the 24 words from your recovery kit. If you protected the kit with a passphrase, type it too; leave the passphrase empty if you did not set one. Keep the words private: anyone who has them can read your notes.")}
       </p>
+      <p className="kit-group-title">{t("sync.restore.where", "Where to restore")}</p>
       <DeviceName value={name} onChange={setName} />
       <label>
         {t("sync.restore.address", "Sync server address")}
@@ -245,7 +246,8 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
         {t("sync.restore.code", "One-time setup code")}
         <input value={code} required onChange={(event) => setCode(event.target.value)} />
       </label>
-      <label>
+      <p className="kit-group-title">{t("sync.restore.kit", "Your recovery kit")}</p>
+      <label className="kit-recovery-words">
         {t("sync.restore.words", "Recovery words")}
         <textarea value={words} rows={4} required autoComplete="off" spellCheck={false}
           onChange={(event) => setWords(event.target.value)} />
@@ -253,7 +255,7 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
           {t("sync.restore.words.hint", "All 24 words, separated by spaces, in the order you saved them.")}
         </span>
       </label>
-      <label>
+      <label className="kit-passphrase">
         {t("sync.restore.passphrase", "Recovery passphrase (optional)")}
         <input type="password" autoComplete="off" value={passphrase}
           onChange={(event) => setPassphrase(event.target.value)} />

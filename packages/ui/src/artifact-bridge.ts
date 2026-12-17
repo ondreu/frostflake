@@ -56,6 +56,16 @@ const pathVisible = (path: string) => !path.split("/").some((part) => part.start
 const isNotePath = (path: string) => pathVisible(path) && !path.startsWith("/") && !path.includes("\\")
   && path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && /\.md$/i.test(path);
 const clip = (value: string, limit: number) => value.length > limit ? value.slice(0, limit) : value;
+/** A captured note gets a name the user recognises: their first line, when
+ *  it happened, and a short random suffix so a second capture on the same day
+ *  cannot collide with the first on disk. */
+function captureTitle(text: string, createdAt: string, unique: string): string {
+  const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  const day = createdAt.slice(0, 10);
+  if (!first) return `Capture ${day} ${unique}`;
+  const clean = first.replace(/[#*_>`~[\]]/g, "").trim().slice(0, 60);
+  return `${clean} — ${day} ${unique}`;
+}
 /** The core task parser reads a sort direction before the field. The Hearth
  *  Tasks template still sends `sort by due asc`; adapt that trailing form at
  *  the bridge so both web and desktop hosts see a query they can parse. */
@@ -273,7 +283,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "open-note") {
       const token = boundedString(args.token, 64), note = token ? noteTokens.get(token) : undefined;
       if (!note || !options.hasPermission(note.source) || !isNotePath(note.path) || !options.openNote) throw new Error("Choose a note from an active notes query.");
-      if (!await allowed(capability, `Allow this artifact to open “${safeNoteTitle(note.path)}”?`)) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this card to open the note it just saved?")) throw new Error("Permission denied.");
       await options.host.readNote(note.path);
       await options.openNote(note.path);
       return { opened: true, title: safeNoteTitle(note.path) };
@@ -307,8 +317,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!await allowed(capability, `Allow this artifact to capture “${clip(text, 120)}” in the Inbox?`)) throw new Error("Permission denied.");
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       const createdAt = new Date().toISOString();
-      const randomSuffix = randomToken().slice(0, 8);
-      const title = `Capture ${createdAt.slice(0, 19).replace(/[T:]/g, "-")}-${randomSuffix}`;
+      const unique = `${createdAt.slice(11, 19).replace(/:/g, "-")}-${randomToken().slice(0, 6)}`;
+      const title = captureTitle(text, createdAt, unique);
       // The Inbox view groups by property, but the file also belongs in
       // Inbox: a note captured from a card must be easy to find on disk.
       const receipt = await options.host.createNote({ title, folder: "Inbox", body: text });

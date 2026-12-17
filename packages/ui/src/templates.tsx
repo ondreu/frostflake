@@ -23,6 +23,12 @@ export function templateFolder(list: TemplateList | null): string {
   return list?.templates_folder ?? "Templates";
 }
 
+/** A template is shown by its plain name; the path remains the option value. */
+export function templateLabel(path: string): string {
+  const name = path.split("/").pop() ?? path;
+  return name.replace(/\.[^.]+$/, "");
+}
+
 /**
  * The template picker for the New note dialog: "None" plus the folder's
  * notes. With no templates yet it explains where they live and offers to
@@ -53,7 +59,7 @@ export function TemplatePicker({ list, value, disabled, onChange, onNewTemplate 
         onChange={(event) => onChange(event.currentTarget.value)}>
         <option value="">{t("note.noTemplate", "None")}</option>
         {(list?.templates ?? []).map((template) => (
-          <option key={template.path} value={template.path}>{template.path}</option>
+          <option key={template.path} value={template.path}>{templateLabel(template.path)}</option>
         ))}
       </select>
     </label>

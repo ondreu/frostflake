@@ -794,8 +794,12 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .sync-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .sync-setup .sync-setup-choice { display: flex; align-items: center; gap: 8px; }
 .kit-words { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 16px; margin: 0; padding-left: 28px; font-family: var(--mono); }
+/* The typed words field is one full-width form row, not the 24-word grid. */
+.restore-kit .kit-recovery-words { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.restore-kit .kit-recovery-words textarea { width: 100%; }
 .restore-kit textarea { min-height: 72px; max-height: 30vh; overflow-wrap: anywhere; }
 .restore-kit .instruction { color: var(--faint); font-size: 12px; }
+.restore-kit .kit-group-title { margin: 8px 0 0; padding-block-start: 10px; border-block-start: 1px solid var(--line-2); font-size: 12px; font-weight: 650; color: var(--text-secondary, var(--ink-2)); }
 .pairing-code { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 .pairing-address { font-family: var(--mono); user-select: all; }
 .add-device { margin-top: 16px; }

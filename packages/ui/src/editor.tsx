@@ -1111,7 +1111,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             objects={objects.available && !objects.error ? objects.types : null}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
             onDeleted={(path, trashPath) => {
-              setTrashUndo(trashPath ? { trashPath, path } : null);
+              // The Explorer panel now owns the Undo control for row deletes;
+              // the shell's status line says "Moved to trash." once. The
+              // document-head undo bar stays for deletes started in the editor.
               setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
               refreshFiles();
               if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(`file:${path}`); }

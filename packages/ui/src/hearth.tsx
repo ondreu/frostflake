@@ -536,7 +536,7 @@ export function Hearth(props: Props) {
     <header className="hearth-header">
       <div className="hearth-brand"><img src={mark} alt="" /><h1>{hearthLabel}</h1></div>
       <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh}
-        shortcutLabel={props.shortcutLabel} onDeepSearch={props.onDeepSearch} />
+        shortcutLabel={phone ? undefined : props.shortcutLabel} onDeepSearch={props.onDeepSearch} />
       <div className="hearth-toolbar">
         {editing && <button className="hearth-text-button" onClick={() => setEditing(false)}>{t("hearth.done", "Done")}</button>}
         <details ref={settingsMenu} className="hearth-settings" onBlur={(event) => {

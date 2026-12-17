@@ -179,7 +179,7 @@ async function createVault(window, name) {
   await setControlledInput(window, "form.welcome-card input:not([type])", name);
   await window.click(await window.button("Choose a folder…"));
   await window.until("return document.querySelector('.welcome-location') !== null");
-  await window.click(await window.button("Create vault"));
+  await window.click(await window.button("Create notebook"));
   await window.until("return document.querySelector('header .subtitle')?.textContent === arguments[0]", name);
 }
 

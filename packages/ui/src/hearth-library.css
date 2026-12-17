@@ -79,21 +79,22 @@ dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); backdrop-fi
 .hearth-card-actions > summary::-webkit-details-marker { display: none; }
 .hearth-card-actions > summary:hover, .hearth-card-actions[open] > summary { background: var(--surface-2, var(--panel-2)); }
 .hearth-card-actions__menu { position: absolute; top: calc(100% + 5px); right: 0; display: grid; min-width: 196px; padding: 5px; border: 1px solid var(--border, var(--line)); border-radius: 12px; background: var(--surface, var(--panel)); box-shadow: 0 12px 34px rgba(0, 0, 0, .18); }
-.hearth-card-actions__menu button, .hearth-card-actions__planned { min-height: 34px; display: flex; align-items: center; padding: 0 9px; border-radius: 8px; background: transparent; color: var(--text, var(--ink)); text-align: left; font-size: 11px; }
+.hearth-card-actions__menu button, .hearth-card-actions__planned { min-height: 34px; display: flex; align-items: center; justify-content: flex-start; padding: 0 9px; border-radius: 8px; background: transparent; color: var(--text, var(--ink)); text-align: left; font-size: 11px; }
 .hearth-card-actions__menu button:hover { background: var(--surface-2, var(--panel-2)); }
-.hearth-card-actions__planned { color: var(--text-muted, var(--muted)); }
+.hearth-card-actions__planned { color: var(--text-secondary, var(--ink-2)); }
 .hearth-card-actions__notice { display: block; max-width: 240px; padding: 4px 8px; color: var(--text-muted, var(--muted)); font-size: 10px; line-height: 1.4; }
-.hearth-card-actions__danger { color: var(--danger, #b64936) !important; }
+.hearth-card-actions__danger { color: var(--danger, #b64936) !important; border-top: 1px solid var(--border, var(--line)); margin-top: 4px; padding-top: 8px !important; }
 @media (max-width: 680px) {
   /* The open menu is fixed above the dock; the details stacking context must
      not keep it below the dock's z-index 40. */
   .hearth-card-actions[open] { z-index: 1100; }
-  dialog.hearth-library { position: fixed; inset: auto 0 0; width: 100vw; height: min(92dvh, 850px); margin: 0; border-radius: 20px 20px 0 0; }
+  dialog.hearth-library { position: fixed; inset: auto 0 0; width: 100vw; height: auto; max-height: min(92dvh, 850px); margin: 0; border-radius: 20px 20px 0 0; }
   .hearth-library__header { padding: 18px 16px 10px; }
-  .hearth-library__search { margin: 4px 16px 12px; }
+  .hearth-library__search { margin: 4px 16px 12px; border-color: var(--border, var(--line)); }
   .hearth-library__toolbar { align-items: flex-start; flex-direction: column; padding: 0 16px 10px; }
+  .hearth-library__tabs { justify-content: flex-start; }
   .hearth-library__tools { width: 100%; flex-wrap: wrap; }
-  .hearth-library__tools button { flex: 1; min-height: 42px; }
+  .hearth-library__tools button { flex: 1 1 0; min-height: 42px; }
   .hearth-library__list { padding: 10px 16px; }
   .hearth-library__item { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 9px; }
   .hearth-library__item-icon { width: 34px; height: 34px; }
