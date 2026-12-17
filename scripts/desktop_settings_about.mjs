@@ -77,7 +77,7 @@ try {
     await window.run(`[...document.querySelectorAll('.settings-workspace .set-nav button')]
       .find(b => b.textContent.trim() === 'About').click(); return true;`);
     await window.until("return !!document.querySelector('.settings-workspace .about-source-link')");
-    const shown = await window.run(`(() => {
+    const shownRaw = await window.run(`return JSON.stringify((() => {
       const link = document.querySelector('.settings-workspace .about-source-link');
       const license = document.querySelector('.settings-workspace .about-license');
       if (!link || !license) return null;
@@ -89,7 +89,8 @@ try {
         shown: style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0,
         fontSize: parseFloat(style.fontSize), width: rect.width, height: rect.height,
         theme: document.documentElement.dataset.theme, density: document.documentElement.dataset.density };
-    })()`);
+    })())`);
+    const shown = shownRaw ? JSON.parse(shownRaw) : null;
     assert.ok(shown, "desktop: About link and license rendered");
     assert.equal(shown.text, "Source code", "desktop: clear Source code label");
     assert.equal(shown.href, SOURCE, "desktop: exact source href");
