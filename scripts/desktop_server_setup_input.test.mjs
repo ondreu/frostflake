@@ -31,8 +31,6 @@ test("createVault sets the name deterministically and keeps the header assertion
  *  real prototype property. A late render re-commits the state React saw. */
 class InputBase {
   constructor(value) { this._domValue = value; }
-  get value() { return this._domValue; }
-  set value(value) { this._domValue = value; }
 }
 class ControlledInput extends InputBase {
   constructor(value) {
@@ -57,6 +55,11 @@ class ControlledInput extends InputBase {
     return true;
   }
 }
+Object.defineProperty(ControlledInput.prototype, "value", {
+  get() { return this._domValue; },
+  set(value) { this._domValue = value; },
+  configurable: true,
+});
 class FakeEvent {
   constructor(type, options) { this.type = type; this.bubbles = !!options?.bubbles; }
 }

@@ -10,6 +10,7 @@ import http from "node:http";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { setControlledInput } from "./desktop_input.mjs";
 
 const [desktopBinary, binaries] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(desktopBinary && binaries, "usage: desktop_server_setup.mjs PKM_DESKTOP BINARIES_DIR");
@@ -173,7 +174,9 @@ exec '${desktopBinary}' 2>>'${join(config + ".log")}'
 async function createVault(window, name) {
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
-  await window.fill("form.welcome-card input:not([type])", name);
+  // The name field starts with the default "Notes"; clear()+typed keys can
+  // lose a race with a late React render and append to it ("NotesSecond").
+  await setControlledInput(window, "form.welcome-card input:not([type])", name);
   await window.click(await window.button("Choose a folder…"));
   await window.until("return document.querySelector('.welcome-location') !== null");
   await window.click(await window.button("Create vault"));
