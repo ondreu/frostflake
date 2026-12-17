@@ -2,7 +2,7 @@
 //! native fixtures, the length-prefixed buffer is exact, and every refusal
 //! writes nothing (there is nothing to write - planning is read-only).
 
-use pkm_import_web::{preview_request, prepare_request, report_request};
+use pkm_import_web::{prepare_request, preview_request, report_request};
 
 fn folder_manifest(entries: &[(&str, &[u8])], destination: &str) -> (Vec<u8>, Vec<u8>) {
     let mut blob = Vec::new();
@@ -30,7 +30,11 @@ fn json_of(result: &[u8]) -> serde_json::Value {
 #[test]
 fn preview_returns_native_probe_and_plan_shapes() {
     let (manifest, blob) = folder_manifest(
-        &[("Docs/Same.md", b"First\n"), ("Notes/Same.md", b"Second\n"), ("a.png", b"img")],
+        &[
+            ("Docs/Same.md", b"First\n"),
+            ("Notes/Same.md", b"Second\n"),
+            ("a.png", b"img"),
+        ],
         "New vault",
     );
     let (status, result) = preview_request(&manifest, &blob);
@@ -75,11 +79,18 @@ fn a_stale_expected_plan_is_refused_with_status_five() {
         &[("Note.md", b"# Two\n"), ("Extra.md", b"# Extra\n")],
         "New vault",
     );
-    let (status, result) = prepare_request(&fresh_manifest, &fresh_blob, &serde_json::to_vec(&expected).unwrap());
+    let (status, result) = prepare_request(
+        &fresh_manifest,
+        &fresh_blob,
+        &serde_json::to_vec(&expected).unwrap(),
+    );
     assert_eq!(status, 5);
     let value = json_of(&result);
     assert_eq!(value["error"], "refused");
-    assert!(value["message"].as_str().unwrap().contains("stale"), "{value}");
+    assert!(
+        value["message"].as_str().unwrap().contains("stale"),
+        "{value}"
+    );
 }
 
 #[test]
@@ -94,12 +105,20 @@ fn malformed_and_unsafe_manifests_are_refused() {
     });
     let (status, result) = preview_request(&serde_json::to_vec(&manifest).unwrap(), b"x");
     assert_eq!(status, 5);
-    assert!(json_of(&result)["message"].as_str().unwrap().contains("unsafe"), "{}", String::from_utf8_lossy(&result));
+    assert!(
+        json_of(&result)["message"]
+            .as_str()
+            .unwrap()
+            .contains("unsafe"),
+        "{}",
+        String::from_utf8_lossy(&result)
+    );
 }
 
 #[test]
 fn report_returns_the_native_run_result_shape() {
-    let (manifest, blob) = folder_manifest(&[("Note.md", b"# Note\n"), ("a.png", b"img")], "New vault");
+    let (manifest, blob) =
+        folder_manifest(&[("Note.md", b"# Note\n"), ("a.png", b"img")], "New vault");
     let (_, preview) = preview_request(&manifest, &blob);
     let plan = json_of(&preview)["plan"].clone();
     let skipped = serde_json::json!([]);

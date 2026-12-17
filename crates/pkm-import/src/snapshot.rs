@@ -15,7 +15,9 @@ pub fn validate_path(path: &str) -> Result<(), ImportError> {
         || path.starts_with('/')
         || path.contains('\\')
         || path.contains('\0')
-        || path.split('/').any(|part| part.is_empty() || part == "." || part == "..");
+        || path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..");
     if unsafe_path {
         return Err(ImportError(format!("unsafe source path: {path}")));
     }
@@ -38,23 +40,38 @@ pub fn build_snapshot(
         validate_path(&entry.path)?;
         let name = entry.path.rsplit('/').next().unwrap_or("");
         if name.starts_with('.') || source::system_file(name) {
-            skipped.push(Skip { path: entry.path, reason: "hidden_or_system".to_owned() });
+            skipped.push(Skip {
+                path: entry.path,
+                reason: "hidden_or_system".to_owned(),
+            });
             continue;
         }
         if entry.path.split('/').count().saturating_sub(1) >= source::MAX_DEPTH {
-            skipped.push(Skip { path: entry.path, reason: "too_deep".to_owned() });
+            skipped.push(Skip {
+                path: entry.path,
+                reason: "too_deep".to_owned(),
+            });
             continue;
         }
         if kept.len() >= source::MAX_FILES {
-            skipped.push(Skip { path: entry.path, reason: "file_limit".to_owned() });
+            skipped.push(Skip {
+                path: entry.path,
+                reason: "file_limit".to_owned(),
+            });
             continue;
         }
         if entry.bytes.len() > source::MAX_FILE_BYTES {
-            skipped.push(Skip { path: entry.path, reason: "too_large".to_owned() });
+            skipped.push(Skip {
+                path: entry.path,
+                reason: "too_large".to_owned(),
+            });
             continue;
         }
         if total.saturating_add(entry.bytes.len()) > source::MAX_TOTAL_BYTES {
-            skipped.push(Skip { path: entry.path, reason: "size_limit".to_owned() });
+            skipped.push(Skip {
+                path: entry.path,
+                reason: "size_limit".to_owned(),
+            });
             continue;
         }
         total += entry.bytes.len();
@@ -63,13 +80,17 @@ pub fn build_snapshot(
     let mut all_names = names;
     all_names.extend(kept.iter().map(|entry| entry.path.clone()));
     let kind = source::detect(&kept, &all_names, zip_source);
-    Ok(source::Snapshot { kind, entries: kept, skipped })
+    Ok(source::Snapshot {
+        kind,
+        entries: kept,
+        skipped,
+    })
 }
 
 /// Read-only probe from a snapshot. `source` is the label the user picked.
 pub fn probe_snapshot(source: &str, snapshot: &source::Snapshot) -> Probe {
-    let (plan, _) = plan::build(source, "", snapshot)
-        .expect("planning from a validated snapshot cannot fail");
+    let (plan, _) =
+        plan::build(source, "", snapshot).expect("planning from a validated snapshot cannot fail");
     Probe {
         source: plan.source,
         kind: plan.kind,
@@ -99,7 +120,9 @@ pub fn rebuild_snapshot(
 ) -> Result<(ImportPlan, Vec<plan::Prepared>), ImportError> {
     let (fresh, prepared) = plan::build(source, destination, snapshot)?;
     if &fresh != expected {
-        return Err(ImportError("the plan is stale: probe the source again".to_owned()));
+        return Err(ImportError(
+            "the plan is stale: probe the source again".to_owned(),
+        ));
     }
     Ok((fresh, prepared))
 }

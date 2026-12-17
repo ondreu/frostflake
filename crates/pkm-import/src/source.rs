@@ -7,9 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Skip, SourceKind};
 #[cfg(feature = "native")]
 use crate::{ImportError, zip};
+use crate::{Skip, SourceKind};
 
 /// Per-file ceiling. A file above it is skipped, never truncated.
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
