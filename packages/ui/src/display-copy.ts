@@ -86,9 +86,40 @@ export function planNewFolder(
   if (taken.some((path) => path === folder || path.startsWith(`${folder}/`))) {
     return { error: "A folder with that name is already here." };
   }
-  let note = `${folder}/New note.md`;
-  for (let number = 2; taken.includes(note); number += 1) note = `${folder}/New note ${number}.md`;
-  return { folder, note };
+  // The core refuses a second note with the same name ANYWHERE in the vault,
+  // not just in this folder. Pick a placeholder title that is free vault-wide
+  // (case- and Unicode-form-insensitive) so a folder next to an existing
+  // `New note.md` can always be made.
+  const used = new Set(taken.map((path) => noteKey(path.slice(path.lastIndexOf("/") + 1))));
+  let title = "New note";
+  for (let number = 2; used.has(noteKey(`${title}.md`)); number += 1) title = `New note ${number}`;
+  return { folder, note: `${folder}/${title}.md` };
+}
+
+function noteKey(name: string): string {
+  return name.normalize("NFC").toLowerCase();
+}
+
+/** The create call takes a title, not a path: derive the planned placeholder
+ *  title so the host writes exactly the note the planner checked. */
+export function placeholderTitle(notePath: string): string {
+  const name = notePath.slice(notePath.lastIndexOf("/") + 1);
+  return name.replace(/\.md$/i, "");
+}
+
+/** A refused folder action is the folder row's message. Raw core codes and
+ *  the note-shaped wrapper never reach the UI. */
+export function folderErrorSentence(error: unknown, translate: typeof t): string {
+  const shaped = error as { code?: string; message?: string } | null;
+  const message = typeof shaped?.message === "string" ? shaped.message.trim() : "";
+  const raw = `${typeof shaped?.code === "string" ? shaped.code : ""} ${message}`;
+  if (/equivalent_exists|case_collision|\bexists\b|already exists/i.test(raw)) {
+    return translate("explorer.folderNameTaken", "A folder with this name already exists here. Choose another name.");
+  }
+  if (/[a-z]+_[a-z_]+|item note|nothing was written/i.test(message)) {
+    return translate("explorer.folderCreateFailed", "That folder could not be created. Try a different name.");
+  }
+  return message || translate("explorer.folderCreateFailed", "That folder could not be created. Try a different name.");
 }
 
 /**
