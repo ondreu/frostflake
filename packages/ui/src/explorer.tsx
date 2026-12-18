@@ -477,7 +477,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
             <button type="button" className={`row tree-row${selected ? " is-selected" : ""}`}
               aria-current={entry.path === current} title={entry.path}
               data-open-path={entry.path} data-explorer-note={entry.path}
-              data-drop-folder={parentFolder(entry.path)}
+              data-drop-folder={parentFolder(entry.path)} disabled={disabled}
               aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
               draggable={editable && !!host.moveNote}
               onDragStart={(event) => {
