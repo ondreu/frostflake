@@ -83,7 +83,7 @@ dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); backdrop-fi
 .hearth-card-actions__menu button:hover { background: var(--surface-2, var(--panel-2)); }
 .hearth-card-actions__planned { color: var(--text-secondary, var(--ink-2)); }
 .hearth-card-actions__notice { display: block; max-width: 240px; padding: 4px 8px; color: var(--text-muted, var(--muted)); font-size: 10px; line-height: 1.4; }
-.hearth-card-actions__danger { color: var(--danger, #b64936) !important; border-top: 1px solid var(--color-border, var(--line, #526D82)) !important; margin-top: 4px; padding-top: 8px !important; }
+.hearth-card-actions__danger { color: var(--danger, #b64936) !important; border-top: 1px solid var(--color-border-strong, var(--line-2, #526D82)) !important; margin-top: 4px; padding-top: 8px !important; }
 @media (max-width: 680px) {
   /* The open menu is fixed above the dock; the details stacking context must
      not keep it below the dock's z-index 40. */

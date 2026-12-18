@@ -560,8 +560,9 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 .sync-form small { font-weight: 400; color: var(--faint); font-size: 11px; }
 
 /* File explorer */
-.tree { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-.tree-row { width: 100%; justify-content: flex-start; }
+.tree { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.tree > li { min-width: 0; }
+.tree-row { width: 100%; min-width: 0; justify-content: flex-start; }
 .tree-row .twist { display: inline-grid; place-items: center; width: 12px; transition: transform .12s; color: var(--faint); }
 .tree-row .twist svg.icon { width: 12px; height: 12px; }
 .tree-row[aria-expanded="true"] .twist { transform: rotate(90deg); }
