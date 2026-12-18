@@ -755,12 +755,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   /**
-   * TrashView restored the file and updated its list. openPath clears the
-   * status on every open, so announce the restore only after it settles and
-   * drop the now-useless "Moved to Trash · Undo" (R11).
+   * TrashView restored the file and updated its list. Refresh the Explorer
+   * tree first, then openPath clears the status on every open, so announce the
+   * restore only after it settles and drop the now-useless "Moved to Trash ·
+   * Undo" (R11).
    */
   function afterTrashRestore(path: string, showNote?: () => void) {
     setTrashUndo(null);
+    // The restored file changes the file list: refresh it before opening the
+    // note so an expanded folder shows the note without a manual reload.
+    refreshFiles();
     void openPath(path).then(
       () => {
         setStatus(t("trash.restored", "Restored {path}.", { path }));
