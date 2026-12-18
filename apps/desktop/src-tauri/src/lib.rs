@@ -86,9 +86,17 @@ struct VaultInfo {
 struct PlatformInfo {
     mobile: bool,
     folder_picker: bool,
+    /// True when the window manager kept native chrome: the UI must hide its
+    /// own title strip rather than draw a second bar over the native one.
+    native_window_chrome: bool,
 }
 
+/// Set during setup, before the webview loads; read by `platform_info`.
+static NATIVE_WINDOW_CHROME: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Which side draws the window's title strip and controls.
+#[cfg(not(mobile))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowChrome {
     /// Borderless window: the app draws the strip and its own controls.
@@ -100,14 +108,15 @@ enum WindowChrome {
 /// Decides the title bar from the result of `set_decorations(false)`. The
 /// decision is a pure function so the refusal path can be tested without a
 /// window manager. Passing the result keeps the call site honest.
+#[cfg(not(mobile))]
 fn window_chrome_after<E>(decorations: Result<(), E>) -> WindowChrome {
-    let _ = decorations;
-    // V9R-08: every result is currently treated as success. A refused
-    // request therefore leaves the app drawing a second title bar.
-    WindowChrome::App
+    match decorations {
+        Ok(()) => WindowChrome::App,
+        Err(_) => WindowChrome::Native,
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(mobile)))]
 mod window_chrome_tests {
     use super::{window_chrome_after, WindowChrome};
 
@@ -1891,6 +1900,7 @@ fn platform_info() -> PlatformInfo {
     PlatformInfo {
         mobile: cfg!(mobile),
         folder_picker: cfg!(not(mobile)),
+        native_window_chrome: NATIVE_WINDOW_CHROME.load(std::sync::atomic::Ordering::SeqCst),
     }
 }
 
@@ -5123,12 +5133,32 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         })
         .setup(|app| {
             use tauri::Manager;
-            // The title strip draws its own window controls on desktop.
-            // Mobile windows have no decorations to turn off (and no
-            // `set_decorations`), so this must not compile there.
+            // The title strip draws its own window controls on desktop. If
+            // the window manager refuses borderless mode it keeps its native
+            // chrome, so the UI must not draw a second strip: `platform_info`
+            // reports the decision before the webview renders. Mobile windows
+            // have no `set_decorations`, so this must not compile there.
             #[cfg(not(mobile))]
             if let Some(window) = app.get_webview_window("main") {
-                window.set_decorations(false)?;
+                // Test-only refusal switch for the desktop window harness.
+                // Debug builds can simulate a refusing WM; release builds do
+                // not read it, so it is never a user option.
+                #[cfg(debug_assertions)]
+                let forced_refusal = env::var_os("PKM_TEST_FORCE_DECORATIONS_REFUSAL").is_some();
+                #[cfg(not(debug_assertions))]
+                let forced_refusal = false;
+                let decorations = if forced_refusal {
+                    Err(())
+                } else {
+                    window.set_decorations(false).map_err(|_| {
+                        log_line!("window: borderless mode refused; using native window chrome");
+                    })
+                };
+                let chrome = window_chrome_after(decorations);
+                NATIVE_WINDOW_CHROME.store(
+                    chrome == WindowChrome::Native,
+                    std::sync::atomic::Ordering::SeqCst,
+                );
             }
             // Known vaults live in app config beside the vault profiles
             // (shared with MCP); tests point it elsewhere.
