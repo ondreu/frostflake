@@ -62,8 +62,11 @@ export async function readFileOrMissing(read: () => Promise<File>, path: string)
 export function describeHostError(error: unknown): string {
   if (typeof DOMException !== "undefined" && error instanceof DOMException) {
     // The browser's own sentence names an internal resource; the user needs
-    // a next step, not the browser's wording.
-    return t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE);
+    // a next step, not the browser's wording. A quota refusal keeps its own
+    // name: the save path reports that name as the refusal to the user.
+    const plain = t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE);
+    return error.name === "QuotaExceededError" || error.name === "AbortError"
+      ? `${error.name}. ${plain}` : plain;
   }
   if (error instanceof Error) {
     const shaped = error as { code?: string; message?: string };
