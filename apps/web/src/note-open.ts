@@ -1,6 +1,28 @@
 // Pure helpers for browser note opening. Kept in their own module so they can
 // be tested directly by `node --test` without loading the bundled host.
 
+import { t } from "../../../packages/ui/src/i18n.ts";
+
+/** The plain sentence for a path that is really gone from the store. */
+export const MISSING_NOTE_MESSAGE = "This note was moved or deleted. Refresh the file list.";
+/** The plain sentence for a browser storage failure on a file that is still there. */
+export const HOST_UNAVAILABLE_MESSAGE = "A browser file is temporarily unavailable. Refresh the file list and try again.";
+
+/**
+ * A failed read says "missing" only when the path is really gone. A stale OPFS
+ * handle or a concurrent write can fail on a note that still exists; that is
+ * a browser failure, not a deleted note.
+ */
+export function noteReadFailure(
+  _path: string,
+  exists: boolean,
+  _error: unknown,
+): { code: string; message: string } {
+  return exists
+    ? { code: "host_unavailable", message: t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE) }
+    : { code: "note_missing", message: t("note.missingPlain", MISSING_NOTE_MESSAGE) };
+}
+
 /** A stable, recoverable failure for a note file that is no longer stored. */
 export function missingFile(path: string): Error & { kind: string; code: string } {
   const error = new Error(`The note ${path} is not in this vault.`) as Error & { kind: string; code: string };
@@ -32,7 +54,9 @@ export async function readFileOrMissing(read: () => Promise<File>, path: string)
  */
 export function describeHostError(error: unknown): string {
   if (typeof DOMException !== "undefined" && error instanceof DOMException) {
-    return `${error.name}: the requested browser resource is unavailable.`;
+    // The browser's own sentence names an internal resource; the user needs
+    // a next step, not the browser's wording.
+    return t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE);
   }
   if (error instanceof Error) {
     const shaped = error as { code?: string; message?: string };
