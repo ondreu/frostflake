@@ -78,6 +78,7 @@ rest2() {
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_fix_hearth_1214.mjs "$@"
   node scripts/web_ui_polish_1218.mjs
+  node scripts/web_phone_layout_1218.mjs
   node scripts/web_grid_parity.mjs "$@"
   node scripts/web_headers.mjs
   node scripts/web_server_keys.mjs
