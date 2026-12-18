@@ -396,6 +396,13 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   function onTreeKey(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+    // The focused row is the keyboard target; a plain click still opens the
+    // note as before, and focusing a row must not re-render it under the pointer.
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusedNote = focused?.dataset.explorerNote;
+    const focusedFolder = focused?.dataset.explorerFolder;
+    const target: ExplorerSelection = focusedNote ? { kind: "note", path: focusedNote }
+      : focusedFolder ? { kind: "folder", path: focusedFolder } : selection;
     const key = event.key;
     if (key === "Escape") {
       setInline(null);
@@ -404,23 +411,23 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       return;
     }
     if (key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight") {
-      const next = nextSelection(visibleRows(), selection, key);
+      const next = nextSelection(visibleRows(), target, key);
       event.preventDefault();
       if (next.toggle) toggle(next.toggle);
       setSelection(next.selection);
       return;
     }
-    if (key === "Enter" && selection) {
+    if (key === "Enter" && target) {
       event.preventDefault();
-      if (selection.kind === "folder") toggle(selection.path);
-      else open(selection.path);
+      if (target.kind === "folder") toggle(target.path);
+      else open(target.path);
       return;
     }
-    if (key === "F2" && selection?.kind === "note") { event.preventDefault(); startRename(selection.path); return; }
-    if (key === "Delete" && selection?.kind === "note") { event.preventDefault(); void deleteFromRow(selection.path); return; }
+    if (key === "F2" && target?.kind === "note") { event.preventDefault(); startRename(target.path); return; }
+    if (key === "Delete" && target?.kind === "note") { event.preventDefault(); void deleteFromRow(target.path); return; }
     if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "n") {
       event.preventDefault();
-      void createNoteIn(targetFolder(selection, current));
+      void createNoteIn(targetFolder(target, current));
     }
   }
 
@@ -460,8 +467,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 aria-expanded={expanded.has(entry.path)} title={entry.path} data-explorer-folder={entry.path}
                 data-note-count={folderCount(entry.path)} data-drop-folder={entry.path}
                 style={{ paddingLeft: depth * 14 + 6 }}
-                onFocus={() => setSelection({ kind: "folder", path: entry.path })}
-              onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
+                onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
                 onDragEnter={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
                 onDragOver={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
                 onDragLeave={(event) => dragOut(event, entry.path)}
@@ -477,7 +483,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
             <button type="button" className={`row tree-row${selected ? " is-selected" : ""}`}
               aria-current={entry.path === current} title={entry.path}
               data-open-path={entry.path} data-explorer-note={entry.path}
-              data-drop-folder={parentFolder(entry.path)} disabled={disabled}
+              data-drop-folder={parentFolder(entry.path)}
               aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
               draggable={editable && !!host.moveNote}
               onDragStart={(event) => {
@@ -491,7 +497,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               onDragEnd={() => clearDrag()}
               onDragOver={(event) => { event.stopPropagation(); dragOver(event, parentFolder(entry.path)); }}
               onDrop={(event) => { event.stopPropagation(); void dropFiles(event, parentFolder(entry.path)); }}
-              onFocus={() => setSelection({ kind: "note", path: entry.path })}
               onKeyDown={(event) => {
                 if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); openBeside(entry.path); }
               }}
