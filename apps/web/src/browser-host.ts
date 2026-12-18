@@ -11,7 +11,7 @@ import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
-import { describeHostError, noteReadFailure } from "./note-open.ts";
+import { describeHostError, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -85,9 +85,7 @@ function describe(error: unknown) {
 /** A raw DOMException must never travel from a store into the UI's status
  * line, where `error.message` would print the browser's own sentence. */
 function shapeHostError(error: unknown): unknown {
-  if (error && typeof error === "object" && "kind" in error && typeof (error as { kind?: unknown }).kind === "string") {
-    return error;
-  }
+  if (isShapedHostError(error)) return error;
   return failed("host_unavailable", describeHostError(error));
 }
 
