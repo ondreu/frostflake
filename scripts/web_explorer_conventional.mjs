@@ -243,7 +243,7 @@ try {
     const kept = await text(page, "Keep.md");
     assert.match(kept, /EXTERNAL EDIT\r\n/, `the external bytes were clobbered: ${JSON.stringify(kept)}`);
     assert.match(kept, /^# Keep\r\n/, `the external note's own bytes changed: ${JSON.stringify(kept)}`);
-    assert.match(kept, /Archive\/Plan/, `the external note's link was not updated: ${kept}`);
+    assert.match(kept, /\[\[Plan\]\]/, `the bare wikilink must still name the moved note: ${kept}`);
     assert.deepEqual(await bytes(page, "Untouched.md"), untouchedBefore);
   });
 
