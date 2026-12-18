@@ -186,13 +186,11 @@ test("R5-16 (behavioural): the Recovery words label is not the four-column word 
   assert.equal(textareaStyle.width, "100%", "the words textarea must fill the form");
 });
 
-test("R5-8 (behavioural): the on-demand folder form can target an existing folder", () => {
+test("R5-8 (superseded): inline folder creation still plans a real child path", () => {
   const explorer = read("explorer.tsx");
-  const form = between(explorer, '<form className="explorer-new-folder"', "</form>");
-  assert.match(form, /<select/, "the on-demand form must offer a parent chooser, without a permanent row");
-  assert.match(form, /folderParentChoices\(/, "the chooser must use the real folder list");
-  assert.equal(typeof copy.folderParentChoices, "function", "the folder list helper must be real code");
-  if (typeof copy.folderParentChoices !== "function") return;
+  assert.doesNotMatch(explorer, /explorer-new-folder/, "the Create in form is retired");
+  assert.match(explorer, /ExplorerInlineRow/, "the inline row replaces the form");
+  assert.equal(typeof copy.planNewFolder, "function", "the shared planner is still real code");
   const choices = copy.folderParentChoices(["", "Projects", "Projects/Archive"]);
   assert.deepEqual(choices, ["", "Projects", "Projects/Archive"]);
   const plan = copy.planNewFolder(choices[1], "Ideas", []);
