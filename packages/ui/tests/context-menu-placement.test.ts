@@ -8,7 +8,7 @@ test("R11 finding 5: a desktop context menu opened near the bottom stays inside 
   assert.equal(typeof menu.menuPlacement, "function", "the menu has one shared placement rule");
   const result = menu.menuPlacement(
     { x: 160, y: 872 }, { width: 1440, height: 900 },
-    { width: 550, height: 610 }, 0,
+    { width: 550, height: 980 }, 0,
   );
   assert.ok(result.top >= 8, `menu starts off-screen: ${JSON.stringify(result)}`);
   assert.ok(result.top + result.maxHeight <= 900 - 8,
