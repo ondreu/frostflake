@@ -1933,7 +1933,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // recorded if a grant is ever missing.
   await habits.run(`window.__vaultPrompts = [];
     window.confirm = (message) => { window.__vaultPrompts.push(message); return true; };`);
-  await habits.click(await habits.button("Hearth"));
+  // The sole home button is icon-only; open Hearth through its stable class.
+  await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
   async function addHabitTemplate(title) {
     await habits.click(await habits.css("summary[aria-label='Hearth settings']"));
@@ -1972,9 +1973,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   // Remount the cards in this same session so the new grants take effect
   // without losing the just-saved layout or restarting the app.
-  await habits.click(await habits.button("Quick access"));
+  // Close the Hearth tab to leave the cards, then reopen from the home button.
+  await habits.click(await habits.css("button.workspace-tab-close[aria-label='Close Hearth']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
-  await habits.click(await habits.button("Hearth"));
+  await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");
   async function inHabitCard(title, action) {
     await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
