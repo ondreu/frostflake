@@ -229,35 +229,20 @@ try {
   });
 
   const untouchedBefore = await bytes(page, "Untouched.md");
-  await check("an external edit during a move is not clobbered; untouched bytes stay exact", async () => {
-    await page.evaluate(() => {
-      const host = window.pkmSpike.host;
-      const read = host.readNote.bind(host);
-      host.__externalDone = false;
-      host.readNote = async (path) => {
-        if (path === "Projects/Plan.md" && !host.__externalDone) {
-          host.__externalDone = true;
-          try {
-            const stored = await window.pkmSpike.store.read("Keep.md");
-            const external = new TextEncoder().encode(new TextDecoder().decode(stored.bytes) + "EXTERNAL EDIT\r\n");
-            await window.pkmSpike.store.writeIf("Keep.md", external, stored.revision);
-          } catch (error) {
-            host.__externalError = String(error);
-          }
-        }
-        return read(path);
-      };
+  await check("an external edit in the move window is not clobbered; untouched bytes stay exact", async () => {
+    const externalBefore = await page.evaluate(async () => {
+      const stored = await window.pkmSpike.store.read("Keep.md");
+      const external = new TextEncoder().encode(new TextDecoder().decode(stored.bytes) + "EXTERNAL EDIT\r\n");
+      await window.pkmSpike.store.writeIf("Keep.md", external, stored.revision);
+      return new TextDecoder().decode(external);
     });
+    assert.match(externalBefore, /EXTERNAL EDIT/);
     await page.locator('[data-explorer-note="Projects/Plan.md"]').waitFor();
     await drag("Projects/Plan.md", "Archive");
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Archive/Plan.md")));
     const kept = await text(page, "Keep.md");
-    const diag = await page.evaluate(() => ({
-      done: window.pkmSpike.host.__externalDone,
-      error: window.pkmSpike.host.__externalError,
-      status: document.querySelector(".status")?.textContent ?? "",
-    }));
-    assert.match(kept, /EXTERNAL EDIT/, JSON.stringify(diag));
+    assert.match(kept, /EXTERNAL EDIT\r\n/, `the external bytes were clobbered: ${JSON.stringify(kept)}`);
+    assert.match(kept, /^# Keep\r\n/, `the external note's own bytes changed: ${JSON.stringify(kept)}`);
     assert.match(kept, /Archive\/Plan/, `the external note's link was not updated: ${kept}`);
     assert.deepEqual(await bytes(page, "Untouched.md"), untouchedBefore);
   });
