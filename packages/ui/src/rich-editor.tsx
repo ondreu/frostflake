@@ -2062,12 +2062,7 @@ class NoteController {
       path: base.path, baseRevision: base.revision, baseText: base.source, text, time: Date.now(),
     };
     this.draft = draft;
-    // V9R-02: mirror every draft write synchronously. A close/hide can
-    // arrive before the queued put commits, and a tab switch can hide the
-    // editor between two keystrokes; the mirror must always hold the newest
-    // held text, not just a snapshot taken at the last unload.
-    const close = closeDraftFor(base, text, nextDraftStamp());
-    this.draftStored = close !== null && putCloseDraft(close);
+    this.draftStored = false;
     // Generation-gated: a save's clear bumps the generation, so this put
     // is dropped if it runs after the save (gate c8). Identity alone was
     // not enough - the put carries its queue generation with it.
