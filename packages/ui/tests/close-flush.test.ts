@@ -82,15 +82,15 @@ test("close inside the debounce window persists the last typed text synchronousl
   // The async draft write is killed by the unload; only the synchronous
   // copy can survive. It must be in storage the instant the handler returns.
   await useStorage(async (storage) => {
-    draftStore.putCloseDraft(draft!);
+    draftStore.putCloseDraft(draft!, "vault-A");
     assert.equal(storage.values.size, 1, "the close write is synchronous, not queued");
-    const stored = await Promise.resolve(draftStore.readCloseDraft(base.path));
+    const stored = await Promise.resolve(draftStore.readCloseDraft(base.path, "vault-A"));
     assert.ok(stored, "the next open can read the close draft");
     assert.equal(stored!.text, TYPED);
     // No double-apply: a successful save clears the slot, and the recovery
     // decision then sees the note as already saved.
-    draftStore.clearCloseDraft(base.path);
-    assert.equal(draftStore.readCloseDraft(base.path), null, "a saved note leaves no close draft");
+    draftStore.clearCloseDraft(base.path, "vault-A");
+    assert.equal(draftStore.readCloseDraft(base.path, "vault-A"), null, "a saved note leaves no close draft");
     const decision = await draftStore.decideDraftAsync(stored!, { revision: "rev-a", source: TYPED }, async (b, o, t) => fakeMerge(b, o, t));
     assert.deepEqual(decision, { action: "saved" });
   });

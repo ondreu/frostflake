@@ -1219,7 +1219,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 onClick={() => { besideRequest.current++; setBeside(null); }}><Icon name="x" /></button>
             </div>
             {beside.error ? <p role="alert" className="notice">{beside.error}</p> : beside.note ?
-              <Preview key={beside.path} host={host} note={beside.note} canWrite={canWrite}
+              <Preview key={beside.path} host={host} note={beside.note} canWrite={canWrite} vaultKey={vaultKey}
                 onNote={(saved) => {
                   setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
                   setNote((current) => current?.path === saved.path ? saved : current);
@@ -1443,7 +1443,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             </Suspense>
           )}
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
-            <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+            <Preview key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               propertiesTarget={mobile || beside ? undefined : propertiesTarget} taskRefresh={filesVersion}
               commentsTarget={mobile || beside ? undefined : commentsTarget}

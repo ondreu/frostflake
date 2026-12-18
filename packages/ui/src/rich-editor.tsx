@@ -99,6 +99,8 @@ function mentionQuery(before: string): { from: number; query: string } | null {
 type Env = {
   host: NoteHost;
   canWrite: boolean;
+  /** Stable vault identity from the host; scopes unload-safe device storage. */
+  vaultKey?: string;
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
@@ -1973,10 +1975,10 @@ class NoteController {
       const held = this.heldText();
       const draft = closeDraftFor(base, held, nextDraftStamp());
       if (draft) {
-        if (putCloseDraft(draft)) this.draftStored = true;
+        if (putCloseDraft(draft, this.env.vaultKey)) this.draftStored = true;
       } else if (held !== null) {
         // No pending edit: never leave a stale copy to restore later.
-        clearCloseDraft(base.path);
+        clearCloseDraft(base.path, this.env.vaultKey);
       }
     }
     void this.flush();
@@ -2094,7 +2096,7 @@ class NoteController {
     const host = this.env.host;
     // A successful save/answer drops both copies; the synchronous one must
     // go now, before an unload can restore text the vault already holds.
-    if (base) clearCloseDraft(base.path);
+    if (base) clearCloseDraft(base.path, this.env.vaultKey);
     if (!base || !host.clearDraft) return;
     this.draftQueue.enqueueClear(async (clearedAt) => {
       await host.clearDraft!(base.path, clearedAt);
@@ -2158,7 +2160,7 @@ class NoteController {
     // It is always newer than anything the async queue could have landed
     // before the unload, and it carries its own base/merge data, so it wins
     // over an older mid-typing snapshot from the store.
-    const closed = readCloseDraft(snapshot.path);
+    const closed = readCloseDraft(snapshot.path, this.env.vaultKey);
     if (closed) stored = closed;
     const draft = draftForOpen(stored, snapshot.path);
     if (!draft) return;
@@ -3720,7 +3722,7 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
   const phone = useIsMobile();
-  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
+  const { host, note, canWrite, vaultKey, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   /** Lost text belongs to one note; a different note must not inherit the banner. */
@@ -3772,7 +3774,7 @@ export default function RichEditor(props: PreviewProps) {
   const jumped = useRef<number | null>(null);
 
   const env: Env = {
-    host, canWrite, onNote, onStatus, onRecovery, onFilesImported,
+    host, canWrite, vaultKey, onNote, onStatus, onRecovery, onFilesImported,
     onMermaidInserted: () => {
       // The save is async; wait for the fence to land before opening the
       // editor, so it reads the diagram the user just inserted.
