@@ -129,7 +129,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
   }, [docPath]);
 
   const items = dockItems<MobileDockItem>([
-    { id: "home", label: "Home", icon: "home", render: () => null },
+    { id: "home", label: t("workspace.hearth", "Hearth"), icon: "home", render: () => null },
     ...(home ? [{ id: "files", label: t("workspace.explorer", "Explorer"), icon: "folder" as const, render: () => null }] : []),
     ...dock,
     { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },

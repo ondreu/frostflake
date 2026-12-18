@@ -134,20 +134,20 @@ try {
   assert.equal(await page.locator(".phone-list").count(), 1, "the explorer dock opens the note list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
-  // The dock: Home, Inbox, Capture, Tasks, Daily, and AI, in that order (the web
+  // The dock: Hearth, Inbox, Capture, Tasks, Daily, and AI, in that order (the web
   // host lists tasks and daily notes, and the inbox is on by default).
   const dock = page.getByRole("navigation", { name: "Main" });
   // Inbox and Tasks gain their counts once the notes load, so the labels are
   // compared without them.
   const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
-  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Capture", "Tasks", "Daily", "Graph", "AI", "Explorer"]);
+  assert.deepEqual(await dockLabels(), ["Hearth", "Inbox", "Capture", "Tasks", "Daily", "Graph", "AI", "Explorer"]);
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
   const inboxCount = await badge("Inbox");
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
   assert.ok(await badge("Tasks") > 0, "the Tasks badge counts open tasks");
   assert.equal(await dock.getByRole("button", { name: /^Daily/ }).locator("em.badge").count(), 0, "Daily has no badge");
   assert.equal(await page.locator(".phone-list .inbox-open, .phone-list .daily-open, .phone-list .tasks-open").evaluateAll(
-    (rows) => rows.filter((row) => getComputedStyle(row).display !== "none").length), 0, "Home leaves Inbox, Tasks and Daily to the dock");
+    (rows) => rows.filter((row) => getComputedStyle(row).display !== "none").length), 0, "Hearth leaves Inbox, Tasks and Daily to the dock");
 
   // Inbox: the captures the badge counts, as the desktop view lists them.
   await dock.getByRole("button", { name: /^Inbox/ }).click();
@@ -182,7 +182,7 @@ try {
   await page.getByRole("status").getByText("Not connected").waitFor();
   assert.equal(await dock.getByRole("button", { name: "AI", exact: true }).getAttribute("aria-current"), "page");
   assert.equal(await page.locator(".phone-list").count(), 0);
-  await dock.getByRole("button", { name: "Home" }).click();
+  await dock.getByRole("button", { name: "Hearth" }).click();
   await page.locator(".phone-tab .hearth").waitFor();
   await dockExplorer(page).click();
   await page.locator(".phone-list").waitFor();
