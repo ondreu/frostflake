@@ -48,9 +48,17 @@ function pendingAutosave(ms: number) {
 }
 
 const fakeMerge = (base: string, ours: string, theirs: string): DraftMerge => {
-  if (ours === base) return { clean: true, text: theirs };
-  if (theirs === base) return { clean: true, text: ours };
-  return ours.includes(theirs) || theirs.includes(ours) ? { clean: true, text: ours } : { clean: false };
+  // Same contract as the core merge used by draft-store.test.ts: disjoint
+  // line edits combine; edits to the same line conflict.
+  const split = (text: string) => text.split("\n");
+  const b = split(base), o = split(ours), t = split(theirs);
+  const merged = b.map((line, i) => {
+    if (o[i] === t[i]) return o[i];
+    if (o[i] === line) return t[i];
+    if (t[i] === line) return o[i];
+    return null;
+  });
+  return merged.includes(null) ? { clean: false } : { clean: true, text: merged.join("\n") };
 };
 
 test("close inside the debounce window persists the last typed text synchronously", async () => {

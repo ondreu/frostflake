@@ -139,12 +139,9 @@ export class DraftQueue {
    * strictly newer than the tombstone written by that clear, even when
    * IPC is slow or both happen in the same millisecond; see gate-nlt.
    */
-  private lastStamp = 0;
-
   /** The next strict stamp, monotonic even inside one millisecond. */
   nextStamp(): number {
-    this.lastStamp = Math.max(Date.now(), this.lastStamp + 1);
-    return this.lastStamp;
+    return nextDraftStamp();
   }
 
   /** The generation a new put belongs to right now. */
@@ -276,4 +273,81 @@ export function isMarkerOnlyLostText(text: string): boolean {
  */
 export function conflictDraftText(whole: string | null, fragments: string[]): string {
   return whole ?? fragments.join("\n\n");
+}
+
+// ---- Unload-safe close draft (V9R-02) ------------------------------------
+// The normal draft write goes through the host's IndexedDB/Tauri IPC queue,
+// which is async and can die with a tab or window that closes inside the
+// 1 s autosave debounce. A close event therefore also writes one small copy
+// to localStorage, which is synchronous in the browser and in every WebView
+// that hosts the shared UI (web, Linux desktop, Android). The next open
+// reads it through the same draft decision as any other stored draft.
+
+const CLOSE_DRAFT_PREFIX = "frostflake.editor.close-draft:";
+let lastStamp = 0;
+
+/** A stamp newer than any earlier draft write or tombstone in this session. */
+export function nextDraftStamp(): number {
+  lastStamp = Math.max(Date.now(), lastStamp + 1);
+  return lastStamp;
+}
+
+export function closeDraftKey(path: string): string {
+  return `${CLOSE_DRAFT_PREFIX}${path}`;
+}
+
+function closeStorage(): Storage | null {
+  try { return typeof localStorage === "undefined" ? null : localStorage; }
+  catch { return null; }
+}
+
+/**
+ * The draft a close event must persist. `heldText` is the editor's own
+ * reconstruction from byte ranges, so a note with no pending edit or an
+ * unreconstructable one gets no draft: nothing is written outside the
+ * edited range and the merge/conflict path keeps its existing contract.
+ */
+export function closeDraftFor(
+  base: { path: string; revision: string; source: string } | null,
+  heldText: string | null,
+  time: number,
+): NoteDraft | null {
+  if (!base || heldText === null || heldText === base.source) return null;
+  return { path: base.path, baseRevision: base.revision, baseText: base.source, text: heldText, time };
+}
+
+/** Writes synchronously (no queue, no await) so the copy survives unload. */
+export function putCloseDraft(draft: NoteDraft): boolean {
+  const storage = closeStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(closeDraftKey(draft.path), JSON.stringify(draft));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Reads the close copy. It is removed only by a successful save/answer. */
+export function readCloseDraft(path: string): NoteDraft | null {
+  const storage = closeStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(closeDraftKey(path));
+    if (!raw) return null;
+    const draft = JSON.parse(raw) as NoteDraft | null;
+    if (!draft || draft.path !== path || typeof draft.text !== "string"
+      || typeof draft.baseText !== "string" || typeof draft.baseRevision !== "string"
+      || typeof draft.time !== "number") return null;
+    return draft;
+  } catch {
+    return null;
+  }
+}
+
+/** Drops the close copy once the note is saved or the conflict is answered. */
+export function clearCloseDraft(path: string): void {
+  const storage = closeStorage();
+  if (!storage) return;
+  try { storage.removeItem(closeDraftKey(path)); } catch { /* best effort */ }
 }
