@@ -34,7 +34,7 @@ function browserDriver() {
 // Synthetic vault: path lengths exceed a phone row so the labels must ellipsize.
 const vault = [
   "Projects/Autumn Term 2026/Ms Ramirez Language Arts/Unit 4 Reading/Start here — complete classroom plan and review notes.md",
-  "Daily/2026-12/2026-12-18-review-and-planning-for-the-new-term.md",
+  "Daily/2026-12/2026-12-18-review-and-planning-for-the-new-term-with-linked-reading-and-all-classroom-resources.md",
   "People/Ada Example/Notes/Start here — a person with a deliberately long name and a very long note title.md",
   "Tasks/Plan the week/Start here — weekly planning checklist and linked reading material.md",
   "Templates/Note with a deliberately very long file name that must never push the row past the viewport.md",
@@ -52,7 +52,7 @@ function searchFixture(withDock = true) {
   const hits = vault.map((path) => `<li><button type="button" class="row mobile-search-hit">
     <svg class="icon"></svg>
     <span class="mobile-search-title">Start here</span>
-    <small>${path}</small>
+    <small title="${path}">${path}</small>
     <span class="mobile-search-excerpt">${excerpt}</span>
   </button></li>`).join("");
   return phone(`<section class="phone-panel" aria-label="Search"><div class="mobile-search">

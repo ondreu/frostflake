@@ -73,11 +73,14 @@ svg.icon {
   .phone-icon .back-icon { transform: rotate(180deg); }
   .phone-shell .pill-status { min-height: 44px; }
   .phone-main { flex: 1; min-height: 0; display: flex; }
+  /* The dock floats over the shell; reserve its height once so a scrolled
+     control can never end up behind it, including the safe-area inset. */
+  .phone-shell:has(.phone-dock) .phone-main { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
   .app.phone-shell { position: relative; }
   .phone-list, .phone-doc, .phone-panel, .phone-tab {
     flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--panel);
   }
-  .phone-list { padding: 0 10px calc(92px + env(safe-area-inset-bottom)); }
+  .phone-list { padding: 0 10px 16px; }
   /* Home: the dock and the search pill replace the entries the sidebar keeps for the desktop. */
   .phone-list .tasks-open, .phone-list .inbox-open, .phone-list .daily-open, .phone-list .switch-open { display: none; }
   .phone-home {
@@ -94,7 +97,7 @@ svg.icon {
   /* A task's checkbox keeps its drawn size; the touch target grows around it. */
   .phone-shell button.tcheck { min-height: 0; }
   .phone-shell button.tcheck::before { content: ""; position: absolute; inset: -14px; }
-  .phone-tab { padding: max(8px, env(safe-area-inset-top)) 12px calc(92px + env(safe-area-inset-bottom)); }
+  .phone-tab { padding: max(8px, env(safe-area-inset-top)) 12px 16px; }
   .phone-agent h2 { margin: 6px 0 12px; font-size: 24px; letter-spacing: -.03em; }
   .phone-agent .agent-dock { box-shadow: none; background: var(--panel-2); }
   .phone-dock {
@@ -141,17 +144,21 @@ svg.icon {
   .phone-doc .doc-scroll { flex: 1; overflow: auto; padding: 0 14px calc(var(--toolbar-h, 0px) + 40px + var(--keyboard-inset, 0px)); }
   .phone-doc .doc-inner { max-width: none; }
   .phone-doc .editor > label textarea { max-height: calc(100dvh - 166px - var(--toolbar-h, 64px) - var(--keyboard-inset, 0px)); }
-  .phone-panel { padding: 12px 14px calc(24px + env(safe-area-inset-bottom)); }
+  .phone-panel { padding: 12px 14px 16px; }
   .phone-panel h2, .mobile-search h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: -.02em; }
   .mobile-sync { display: grid; gap: 10px; align-content: start; }
-  .mobile-search { display: grid; gap: 10px; align-content: start; }
+  .mobile-search { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
+  .mobile-search > * { min-width: 0; }
   .mobile-search label { gap: 8px; }
-  .mobile-search-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .mobile-search-hits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .mobile-search-hits > li { min-width: 0; }
   .mobile-search-hits .row { height: auto; min-height: 44px; padding-block: 8px; }
-  .mobile-search-hits small { margin-left: auto; color: var(--faint); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+  /* Narrow the path track so the label paints an ellipsis instead of pushing
+     the row past the screen; the full path stays in the title attribute. */
+  .mobile-search-hits small { margin-left: auto; min-width: 0; white-space: nowrap; color: var(--faint); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
   .mobile-search-hit { flex-wrap: wrap; align-items: baseline; }
   .mobile-search-title { font-weight: 600; }
-  .mobile-search-excerpt { flex-basis: 100%; margin: 3px 0 0 26px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  .mobile-search-excerpt { flex-basis: calc(100% - 26px); margin: 3px 0 0 26px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   /* The Markdown toolbar sheet: compact (one row), half (two rows), full (every tool in a grid). */
   .markdown-toolbar {
     position: fixed; left: 8px; right: 8px; z-index: 60; touch-action: none; user-select: none;
