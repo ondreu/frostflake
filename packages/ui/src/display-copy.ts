@@ -97,7 +97,9 @@ export function planNewFolder(
 }
 
 function noteKey(name: string): string {
-  return name.normalize("NFC").toLowerCase();
+  // The core folds accents away as well as case when it looks for an
+  // equivalent name; match that so an accented note cannot block a folder.
+  return name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 /** The create call takes a title, not a path: derive the planned placeholder
