@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
-import { errorMessage, type NoteHost, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
+import { errorMessage, type FolderEntry, type NoteHost, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
@@ -17,7 +17,15 @@ type Listing = { entries: FolderEntry[]; next: string | null; error?: string };
 const OPEN_KEY = "pkm-explorer-open";
 
 function loadOpen(): Set<string> {
-  trexport function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, onImported, onDeleted, onMoved }: {
+  try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")); } catch { return new Set(); }
+}
+
+function ancestors(path: string): string[] {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+}
+
+export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, onImported, onDeleted, onMoved }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -314,6 +322,7 @@ function loadOpen(): Set<string> {
   async function commitInline(value: string) {
     if (!inline || making) return;
     if (inline.kind === "folder") {
+      if (!host.createNote) return;
       let taken: string[] = [];
       try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
       const plan = planNewFolder(inline.parent, value, taken);
@@ -558,15 +567,6 @@ function loadOpen(): Set<string> {
 
 function inlineTitle(name: string): string {
   return name.replace(/\.excalidraw\.md$|(\.(md|base|csv|canvas|excalidraw))$/i, "");
-}
-span>{t("files.importFolder", "Import a folder")}</span>
-          </button>
-        </div>
-      )}
-      <nav aria-label="Files" onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => void dropFiles(event, "")}>{render("", 0)}</nav>
-    </>
-  );
 }
 
 export type ExplorerMode = "files" | "objects" | "tags";
