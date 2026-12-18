@@ -111,18 +111,20 @@ test("obvious gaps are caught before the core runs", () => {
 test("property inputs become text by kind, leaving empty ones to the defaults", () => {
   const values = propertyValues(person, { company: " Analytical Engines ", met: "", active: false, roles: "x,  y ,," });
   assert.deepEqual(values, { company: "Analytical Engines", active: "false", roles: "x, y" });
-  assert.equal(propertyValues(person, {}).active, "false");
+  // An untouched checkbox is omitted, so the core's own preset still applies.
+  assert.equal(propertyValues(person, {}).active, undefined);
   assert.equal(propertyValues(person, { active: true }).active, "true");
   assert.equal(initialInput(person.properties[2]), true);
   assert.equal(initialInput(person.properties[3]), "a, b");
   assert.equal(initialInput(person.properties[0]), "");
 });
 
-test("the New object dialog starts with the type's defaults, and with nothing without a type", () => {
+test("the New object dialog starts with empty fields and shows presets only as placeholders", () => {
   const inputs = startingInputs(person);
-  assert.equal(inputs.active, true);
-  assert.equal(inputs.roles, "a, b");
-  assert.equal(inputs.company, "");
+  assert.deepEqual(inputs, { company: "", met: "", active: undefined, roles: "" },
+    "no preset may reach a field's DOM value");
+  assert.deepEqual(propertyValues(person, inputs), {},
+    "an untouched form sends no fake data");
   assert.deepEqual(startingInputs(undefined), {});
 });
 

@@ -1,4 +1,5 @@
 import type { DetectedObjectCandidate, Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
+import { t } from "./i18n.ts";
 
 // Object types in the UI: the Settings form's state, the file it writes, the
 // values a "New object" dialog sends, and the sentences for the core's codes.
@@ -180,15 +181,32 @@ export function precheckType(form: TypeForm): string | null {
   return null;
 }
 
-/** The value a property input starts with in the New object dialog. */
+/**
+ * The value a property takes when a definition is edited. The New object
+ * dialog does not use it: a preset is shown as grey example text there.
+ */
 export function initialInput(property: ObjectProperty): string | boolean {
   if (property.kind === "checkbox") return property.default === true;
   return defaultToText(property.kind, property.default);
 }
 
-/** Every input of the New object dialog as it starts for a type: the type's defaults; none without a type. */
-export function startingInputs(type: ObjectType | undefined): Record<string, string | boolean> {
-  return type ? Object.fromEntries(type.properties.map((property) => [property.key, initialInput(property)])) : {};
+/** Grey example text for a New object field: the type's preset, never a value. */
+export function inputPlaceholder(property: ObjectProperty): string {
+  const preset = defaultToText(property.kind, property.default);
+  if (preset) return preset;
+  if (property.kind === "list") return t("objects.listExample", "a, b, c");
+  if (property.kind === "link") return t("objects.linkExample", "A {type} note", { type: property.target ?? "note" });
+  return "";
+}
+
+/**
+ * Every input of the New object dialog starts empty, so an untouched form
+ * never looks like stored data. An unchecked box has no value until the user
+ * changes it; the core still applies the type's own preset.
+ */
+export function startingInputs(type: ObjectType | undefined): Record<string, string | boolean | undefined> {
+  return type ? Object.fromEntries(type.properties.map((property) =>
+    [property.key, property.kind === "checkbox" ? undefined : ""])) : {};
 }
 
 /**
@@ -203,14 +221,16 @@ export function startingTypeName(types: ObjectType[], initialType: string | null
 
 /**
  * The property values `createObject` sends: text by kind. Empty inputs are
- * left out so the template or the type's default applies; a checkbox always
- * sends its state.
+ * left out so the template or the type's default applies; an unchecked box
+ * that was never touched is left out too, while an explicit uncheck sends
+ * "false".
  */
-export function propertyValues(type: ObjectType, inputs: Record<string, string | boolean>): Record<string, string> {
+export function propertyValues(type: ObjectType, inputs: Record<string, string | boolean | undefined>): Record<string, string> {
   const values: Record<string, string> = {};
   for (const property of type.properties) {
     const input = inputs[property.key];
     if (property.kind === "checkbox") {
+      if (input === undefined) continue;
       values[property.key] = input === true || input === "true" ? "true" : "false";
       continue;
     }

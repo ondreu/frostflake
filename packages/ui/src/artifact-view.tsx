@@ -520,6 +520,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const permissionDialog = permissionPrompt && <dialog open className="artifact-permission-dialog"
     aria-label={t("artifact.permissionTitle", "Allow this card?")}>
     <h3>{t("artifact.permissionTitle", "Allow this card?")}</h3>
+    <p>{t("artifact.permissionExplain", "Allowing lets this card show its content and do the task it asks for.")}</p>
     <p>{permissionPrompt.text}</p>
     <button type="button" className="primary" onClick={() => { permissionPrompt.answer(true); setPermissionPrompt(null); }}>
       {t("artifact.allow", "Allow")}</button>

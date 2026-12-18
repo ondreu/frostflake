@@ -3,7 +3,7 @@ import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, t
 import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { createdSentence, linkSuggestions, objectErrorMessage, precheckObject, propertyValues, startingInputs, startingTypeName } from "./objects-model";
+import { createdSentence, inputPlaceholder, linkSuggestions, objectErrorMessage, precheckObject, propertyValues, startingInputs, startingTypeName } from "./objects-model";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -167,7 +167,7 @@ function suggestions(paths: string[] | null, target: ObjectType | undefined): st
 
 
 function PropertyInput({ property, value, targets, paths, onChange }: {
-  property: ObjectProperty; value: string | boolean; targets: ObjectType[]; paths: string[] | null;
+  property: ObjectProperty; value: string | boolean | undefined; targets: ObjectType[]; paths: string[] | null;
   onChange: (value: string | boolean) => void;
 }) {
   const list = useId();
@@ -183,9 +183,9 @@ function PropertyInput({ property, value, targets, paths, onChange }: {
   return (
     <label>
       {property.key}
-      <input value={String(value)} type={property.kind === "date" ? "date" : property.kind === "number" ? "number" : "text"}
+      <input value={typeof value === "string" ? value : ""} type={property.kind === "date" ? "date" : property.kind === "number" ? "number" : "text"}
         step={property.kind === "number" ? "any" : undefined} list={names.length ? list : undefined}
-        placeholder={property.kind === "list" ? "a, b, c" : property.kind === "link" ? `A ${property.target ?? ""} note` : ""}
+        placeholder={inputPlaceholder(property)}
         onChange={(event) => onChange(event.currentTarget.value)} />
       {names.length > 0 && <datalist id={list}>{names.map((name) => <option key={name} value={name} />)}</datalist>}
     </label>
@@ -215,8 +215,8 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   const [typeName, setTypeName] = useState(() => startingTypeName(types, initialType, ""));
   const type = types.find((candidate) => candidate.name === typeName);
   const [title, setTitle] = useState("");
-  // The first render already shows the type's defaults: filling them in an effect painted an unchecked box first.
-  const [inputs, setInputs] = useState<Record<string, string | boolean>>(() => startingInputs(type));
+  // Inputs start empty on the first render so the form never looks like stored data.
+  const [inputs, setInputs] = useState<Record<string, string | boolean | undefined>>(() => startingInputs(type));
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [paths, setPaths] = useState<string[] | null>(null);
@@ -278,7 +278,7 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
           <label>Title
             {/* Rendered from committed state: a native input setter changes
                 .value immediately, but only React's commit updates this. */}
-            <input autoFocus value={title} data-committed-title={title} placeholder="Ada Example"
+            <input autoFocus value={title} data-committed-title={title} placeholder={t("objects.titleExample", "Ada Example")}
               onChange={(event) => { setTitle(event.currentTarget.value); setProblem(""); }} />
           </label>
           {type?.properties.map((property) => (
