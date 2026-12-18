@@ -127,7 +127,12 @@ async function main(desktopBinary) {
     const dialog = "dialog.new-object";
     await window.until(`return document.querySelector('${dialog} input') !== null`);
     const title = await window.css(`${dialog} input`);
-    await window.type(title, "Native chrome note");
+    await window.run(`
+      const field = arguments[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        .call(field, arguments[1]);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      return true`, { [ELEMENT]: title }, "Native chrome note");
     await window.click(await window.find("xpath",
       "//*[@aria-label='New note']//button[normalize-space()='Create note']"));
     await window.until("return document.querySelector('.note-header')?.dataset.path === 'Native chrome note.md'");
