@@ -1139,6 +1139,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
             }}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
+            onInlineProblem={() => setStatus("")}
             onDeleted={(path, trashPath) => {
               // The Explorer panel now owns the Undo control for row deletes;
               // the shell's status line says "Moved to trash." once. The
