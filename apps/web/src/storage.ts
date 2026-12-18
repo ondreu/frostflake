@@ -56,27 +56,44 @@ function segments(path: string): string[] {
   return parts;
 }
 
+function noteLock<T>(path: string, run: () => Promise<T>): Promise<T> {
+  if (!("locks" in navigator)) return run();
+  return navigator.locks.request(`rust-pkm-note:${path}`, run) as unknown as Promise<T>;
+}
+
+type OpfsFolderState = {
+  directory: FileSystemDirectoryHandle;
+  pending: FileSystemFileHandle;
+};
+
 export class OpfsStore implements NoteStore {
   readonly kind = "opfs";
   readonly withFolders?: NonNullable<NoteStore["withFolders"]>;
 
   constructor(
     private root: FileSystemDirectoryHandle, private core: Core, readonly name: string,
-    private origin?: FileSystemDirectoryHandle,
+    private folderState?: OpfsFolderState,
   ) {
-    if (origin && "locks" in navigator) {
-      this.withFolders = (run) => this.lock(() => run({
-        inventory: () => this.inventory(),
-        readBytes: (path) => this.bytesUnlocked(path),
-        receipt: (id) => this.readFolderRecord(id),
-        commit: (transaction) => this.commitFolder(transaction),
-      }));
+    if (folderState && "locks" in navigator) {
+      this.withFolders = (run) => this.vaultLock("exclusive", async () => {
+        await this.recoverFolder();
+        return run({
+          inventory: () => this.inventory(),
+          readBytes: (path) => this.bytesUnlocked(path),
+          receipt: (id) => this.readFolderRecord(id),
+          commit: (transaction) => this.commitFolder(transaction),
+        });
+      });
     }
   }
 
   static async open(core: Core, name = "rust-pkm-spike"): Promise<OpfsStore> {
     const origin = await navigator.storage.getDirectory();
-    return new OpfsStore(await origin.getDirectoryHandle(name, { create: true }), core, name, origin);
+    const root = await origin.getDirectoryHandle(name, { create: true });
+    const side = await origin.getDirectoryHandle(".pkm-folder-state", { create: true });
+    const directory = await side.getDirectoryHandle(name, { create: true });
+    const pending = await directory.getFileHandle("pending", { create: true });
+    return new OpfsStore(root, core, name, { directory, pending });
   }
 
   private async parent(path: string, create: boolean) {
@@ -86,11 +103,23 @@ export class OpfsStore implements NoteStore {
     return { directory, name: parts[parts.length - 1] };
   }
 
-  private lock<T>(run: () => Promise<T>): Promise<T> {
-    return navigator.locks.request(`rust-pkm-vault:opfs:${this.name}`, async () => {
-      if (this.origin) await this.recoverFolder();
+  private vaultLock<T>(mode: LockMode, run: () => Promise<T>): Promise<T> {
+    return navigator.locks.request(`rust-pkm-vault:opfs:${this.name}`, { mode }, run) as unknown as Promise<T>;
+  }
+
+  private async lock<T>(run: () => Promise<T>): Promise<T> {
+    const state = this.folderState;
+    if (!state) return run();
+    // Ordinary file operations can overlap on different paths. A pending
+    // journal requires an exclusive lock before any of them may proceed.
+    const result = await this.vaultLock("shared", async () =>
+      (await state.pending.getFile()).size === 0 ? { value: await run() } : null,
+    );
+    if (result !== null) return result.value;
+    return this.vaultLock("exclusive", async () => {
+      await this.recoverFolder();
       return run();
-    }) as unknown as Promise<T>;
+    });
   }
 
   private async inventory(): Promise<FolderNode[]> {
@@ -111,15 +140,11 @@ export class OpfsStore implements NoteStore {
       .filter((entry) => !entry.directory).map((entry) => entry.path).sort());
   }
 
-  private async folderState(create: boolean): Promise<FileSystemDirectoryHandle> {
-    const side = await this.origin!.getDirectoryHandle(".pkm-folder-state", { create });
-    return side.getDirectoryHandle(this.name, { create });
-  }
-
   private async readFolderRecord(id: string): Promise<FolderTransaction | null> {
     try {
-      const directory = await this.folderState(false);
-      return await decodeFolderJournal(await (await directory.getFileHandle(id)).getFile());
+      const state = this.folderState!;
+      const file = id === "pending" ? state.pending : await state.directory.getFileHandle(id);
+      return await decodeFolderJournal(await file.getFile());
     } catch (error) {
       if (isMissingFile(error)) return null;
       throw error;
@@ -127,8 +152,8 @@ export class OpfsStore implements NoteStore {
   }
 
   private async saveFolderRecord(id: string, value: FolderTransaction | null): Promise<void> {
-    const directory = await this.folderState(true);
-    const handle = await directory.getFileHandle(id, { create: true });
+    const state = this.folderState!;
+    const handle = id === "pending" ? state.pending : await state.directory.getFileHandle(id, { create: true });
     const output = await handle.createWritable();
     try {
       await output.write(value === null ? new Blob() : encodeFolderJournal(value));
@@ -232,11 +257,11 @@ export class OpfsStore implements NoteStore {
   }
 
   read(path: string) {
-    return this.lock(() => this.readUnlocked(path));
+    return this.lock(() => noteLock(path, () => this.readUnlocked(path)));
   }
 
   put(path: string, bytes: Uint8Array) {
-    return this.lock(() => this.writeUnlocked(path, bytes));
+    return this.lock(() => noteLock(path, () => this.writeUnlocked(path, bytes)));
   }
 
   /** Every file with its size, without reading it. */
@@ -247,7 +272,7 @@ export class OpfsStore implements NoteStore {
 
   /** The exact bytes, also of files that are not UTF-8 (attachments). */
   readBytes(path: string) {
-    return this.lock(() => this.bytesUnlocked(path));
+    return this.lock(() => noteLock(path, () => this.bytesUnlocked(path)));
   }
 
   private async bytesUnlocked(path: string): Promise<Uint8Array | null> {
@@ -272,18 +297,18 @@ export class OpfsStore implements NoteStore {
 
   /** Writes `bytes` if the file still has the `expected` revision (null: must not exist). */
   writeIf(path: string, bytes: Uint8Array, expected: string | null | undefined) {
-    return this.lock(async () => {
+    return this.lock(() => noteLock(path, async () => {
       await this.check(path, expected);
       await this.writeUnlocked(path, bytes);
-    });
+    }));
   }
 
   removeIf(path: string, expected: string) {
-    return this.lock(async () => {
+    return this.lock(() => noteLock(path, async () => {
       await this.check(path, expected);
       const { directory, name } = await this.parent(path, false);
       await directory.removeEntry(name);
-    });
+    }));
   }
 
   /**
@@ -291,32 +316,33 @@ export class OpfsStore implements NoteStore {
    * writing the copy first: an interruption can leave both, never neither.
    */
   renameIf(from: string, to: string, expected: string) {
-    return this.lock(async () => {
+    const [first, second] = [from, to].sort();
+    return this.lock(() => noteLock(first, () => noteLock(second, async () => {
       await this.check(from, expected);
       await this.check(to, null);
       const bytes = (await this.bytesUnlocked(from))!;
       await this.writeUnlocked(to, bytes);
       const { directory, name } = await this.parent(from, false);
       await directory.removeEntry(name);
-    });
+    })));
   }
 
   async remove(path: string) {
-    await this.lock(async () => {
+    await this.lock(() => noteLock(path, async () => {
       const { directory, name } = await this.parent(path, false);
       await directory.removeEntry(name);
-    });
+    }));
   }
 
   edit(request: EditRequest): Promise<EditResult> {
-    return this.lock(async () => {
+    return this.lock(() => noteLock(request.path, async () => {
       const current = await this.readUnlocked(request.path);
       const result = this.core.applyPatches(
         current.bytes, request.expectedRevision, request.patches,
       );
       if (result.ok) await this.writeUnlocked(request.path, result.bytes);
       return result;
-    });
+    }));
   }
 }
 
@@ -331,7 +357,7 @@ export class IndexedDbStore implements NoteStore {
         readBytes: (path) => this.readBytes(path),
         receipt: (id) => this.folderReceipt(id),
         commit: (transaction) => this.commitFolder(transaction),
-      }));
+      }), "exclusive");
     }
   }
 
@@ -479,37 +505,38 @@ export class IndexedDbStore implements NoteStore {
     });
   }
 
-  private async locked<T>(run: () => Promise<T>): Promise<T> {
+  private async locked<T>(run: () => Promise<T>, mode: LockMode = "shared"): Promise<T> {
     if (!("locks" in navigator)) return run();
-    return navigator.locks.request(`rust-pkm-vault:indexeddb:${this.name}`, run) as Promise<T>;
+    return navigator.locks.request(`rust-pkm-vault:indexeddb:${this.name}`, { mode }, run) as Promise<T>;
   }
 
   async writeIf(path: string, bytes: Uint8Array, expected: string | null) {
     expected ??= null;
-    return this.locked(async () => {
+    return this.locked(() => noteLock(path, async () => {
       const current = await this.readBytes(path);
       const revision = current === null ? null : await sha256(current);
       if (revision !== expected) throw new Error("The note changed since it was read; nothing was written.");
       await this.putUnlocked(path, bytes);
-    });
+    }));
   }
 
   async removeIf(path: string, expected: string) {
-    return this.locked(async () => {
+    return this.locked(() => noteLock(path, async () => {
       const current = await this.readBytes(path);
       if (current === null || (await sha256(current)) !== expected) throw new Error("The note changed since it was read; nothing was written.");
       await this.removeUnlocked(path);
-    });
+    }));
   }
 
   async renameIf(from: string, to: string, expected: string) {
-    return this.locked(async () => {
+    const [first, second] = [from, to].sort();
+    return this.locked(() => noteLock(first, () => noteLock(second, async () => {
       const current = await this.readBytes(from);
       if (current === null || (await sha256(current)) !== expected) throw new Error("The note changed since it was read; nothing was written.");
       if ((await this.readBytes(to)) !== null) throw new Error("A note with that name already exists.");
       await this.putUnlocked(to, current);
       await this.removeUnlocked(from);
-    });
+    })));
   }
 
   edit(request: EditRequest) {

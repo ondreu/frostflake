@@ -62,6 +62,29 @@ try {
         await store.put("Old/Sub/blob.bin", new Uint8Array([0, 255, 7]));
         await store.put("Dest/Keep.md", enc.encode("keep"));
       }, { inbound, child, kind });
+      const revision = await first.evaluate(async () => (await window.fixture.store.read("Dest/Keep.md")).revision);
+      await second.evaluate(() => {
+        let release;
+        const held = new Promise((done) => { release = done; });
+        window.releaseNoteLock = release;
+        return new Promise((ready) => {
+          void navigator.locks.request("rust-pkm-note:Dest/Keep.md", async () => {
+            ready();
+            await held;
+          });
+        });
+      });
+      const editing = first.evaluate((revision) => window.fixture.store.writeIf(
+        "Dest/Keep.md", new TextEncoder().encode("keep"), revision,
+      ), revision);
+      await second.waitForFunction(() => navigator.locks.query().then(
+        ({ pending }) => pending.some((lock) => lock.name === "rust-pkm-note:Dest/Keep.md"),
+      ));
+      const unrelated = await second.evaluate(async () => (await window.fixture.store.readBytes("Home.md")).length);
+      assert.ok(unrelated > 0);
+      await second.evaluate(() => window.releaseNoteLock());
+      await editing;
+
       const action = { kind: "move", path: "Old", new_path: "Dest/New" };
       const plan = await first.evaluate((action) => window.fixture.host.planFolder(action), action);
       assert.equal(plan.entries.length, 4);
