@@ -118,7 +118,7 @@ fn window_chrome_after<E>(decorations: Result<(), E>) -> WindowChrome {
 
 #[cfg(all(test, not(mobile)))]
 mod window_chrome_tests {
-    use super::{window_chrome_after, WindowChrome};
+    use super::{WindowChrome, window_chrome_after};
 
     /// A window manager that refuses borderless mode must keep native chrome.
     #[test]
