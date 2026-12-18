@@ -487,6 +487,21 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     selectTab(tab);
   }
 
+  /**
+   * Daily quick access. The Explorer has a folder row titled `Daily` too, so
+   * the shortcut carries an explicit name: a name-driven click (or a screen
+   * reader) reaches this control rather than expanding the folder. A note
+   * open in the other pane may still be loading; cancelling that request
+   * keeps it from reopening the old note over today's Daily view, and the
+   * note's own editor flushes any pending edit as it unmounts.
+   */
+  function openDaily() {
+    ++request.current;
+    setBusy(false);
+    setDailyDay(today);
+    selectTab(DAILY);
+  }
+
   /** Navigation replaces the current tab; a new tab comes from + or a middle click. */
   function openFileTab(tab: Tab) {
     setWorkspace((current) => {
@@ -1062,7 +1077,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {dailyEnabled && (
             <button type="button" className="row daily-open" aria-current={dailyOn}
-              onClick={() => { setDailyDay(today); selectView(DAILY); }}>
+              aria-label={DAILY.label} title={DAILY.label} onClick={() => openDaily()}>
               <Icon name="calendar" /><span>Daily</span>
               <em className="count" title={dayLabel(today)}>{shortDayLabel(today)}</em>
             </button>
