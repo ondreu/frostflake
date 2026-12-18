@@ -233,12 +233,17 @@ try {
     await page.evaluate(() => {
       const host = window.pkmSpike.host;
       const read = host.readNote.bind(host);
+      host.__externalDone = false;
       host.readNote = async (path) => {
         if (path === "Projects/Plan.md" && !host.__externalDone) {
           host.__externalDone = true;
-          const stored = await window.pkmSpike.store.read("Keep.md");
-          const external = new TextEncoder().encode(new TextDecoder().decode(stored.bytes) + "EXTERNAL EDIT\r\n");
-          await window.pkmSpike.store.writeIf("Keep.md", external, stored.revision);
+          try {
+            const stored = await window.pkmSpike.store.read("Keep.md");
+            const external = new TextEncoder().encode(new TextDecoder().decode(stored.bytes) + "EXTERNAL EDIT\r\n");
+            await window.pkmSpike.store.writeIf("Keep.md", external, stored.revision);
+          } catch (error) {
+            host.__externalError = String(error);
+          }
         }
         return read(path);
       };
@@ -247,7 +252,12 @@ try {
     await drag("Projects/Plan.md", "Archive");
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Archive/Plan.md")));
     const kept = await text(page, "Keep.md");
-    assert.match(kept, /EXTERNAL EDIT/);
+    const diag = await page.evaluate(() => ({
+      done: window.pkmSpike.host.__externalDone,
+      error: window.pkmSpike.host.__externalError,
+      status: document.querySelector(".status")?.textContent ?? "",
+    }));
+    assert.match(kept, /EXTERNAL EDIT/, JSON.stringify(diag));
     assert.match(kept, /Archive\/Plan/, `the external note's link was not updated: ${kept}`);
     assert.deepEqual(await bytes(page, "Untouched.md"), untouchedBefore);
   });
