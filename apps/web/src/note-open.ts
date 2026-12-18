@@ -62,6 +62,23 @@ export function emptyStoreRecoveryMessage(
   };
 }
 
+/**
+ * Counts entries in an existing OPFS store by name without creating it.
+ * Used only to distinguish a fallback-opened empty store from a vault whose
+ * own OPFS store still holds notes; a missing directory stays missing.
+ */
+export async function opfsFileCount(name: string): Promise<number> {
+  try {
+    const origin = await navigator.storage.getDirectory();
+    const directory = await origin.getDirectoryHandle(name);
+    let count = 0;
+    for await (const entry of directory.entries()) count += 1;
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
 /** Files still present in a store tree; entries that vanish are skipped. */
 export async function visibleFiles(root: FileSystemDirectoryHandle): Promise<{ path: string; file: File }[]> {
   const found: { path: string; file: File }[] = [];
