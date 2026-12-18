@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { clickReady } from "./desktop_click_ready.mjs";
 
 const [desktopBinary] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(desktopBinary, "usage: desktop_welcome.mjs PKM_DESKTOP");
@@ -389,7 +390,12 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
+  // "Switch vault…" navigates to ?welcome=1; the choice can still be briefly
+  // disabled (`working`) or replaced as the welcome screen settles. Wait for
+  // an enabled control and retry a click lost to that transition; a landed
+  // click unmounts the choices, so it is never sent twice.
+  await clickReady(window, () => window.css('button.welcome-choice[aria-label="Import notes…"]'),
+    () => window.run("return document.querySelector('[data-import-wizard]') !== null"));
   await window.until("return document.querySelector('[data-import-wizard]') !== null");
   await window.run(`const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     const inputs = document.querySelectorAll('[data-import-wizard] input');

@@ -8,6 +8,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { clickReady } from "./desktop_click_ready.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [desktopBinary] = process.argv.slice(2).map((path) => resolve(path));
@@ -146,7 +147,11 @@ try {
   await window.click(await window.find("xpath",
     "//div[contains(@class, 'safety-restore')]//button[normalize-space()='Preview']"));
   await window.until("document.querySelector('.safety-restore p[role=status]')?.textContent.includes('new folder')");
-  await window.click(await window.button("Restore into a new folder"));
+  // The Restore button is disabled while the on-open/manual backup still has
+  // `busy` set and while the preview is settling. A click sent in that window
+  // is dropped, so wait for it to be enabled and retry only if it stays enabled.
+  await clickReady(window, () => window.button("Restore into a new folder"),
+    () => window.run("return document.body.innerText.includes('A copy was restored into a new folder.')"));
   await window.until("document.body.innerText.includes('A copy was restored into a new folder.')");
 
   const restored = await files(join(backups, "restored-vault"));

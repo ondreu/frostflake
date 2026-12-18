@@ -14,6 +14,7 @@ import test from "node:test";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RESTORE_DONE = "return document.body.innerText.includes('A copy was restored into a new folder.')";
+const RESTORE_UNTIL = "document.body.innerText.includes('A copy was restored into a new folder.')";
 const IMPORT_DONE = "return document.querySelector('[data-import-wizard]') !== null";
 
 /** Fake WebDriver window: `disabledPolls` polls report a disabled control,
@@ -98,7 +99,7 @@ test("both harness sites use the helper and keep their original waits", async ()
   }
   assert.ok(safety.includes('await clickReady(window, () => window.button("Restore into a new folder")'),
     "the safety restore click goes through the helper");
-  assert.ok(safety.includes(`await window.until("${RESTORE_DONE}")`),
+  assert.ok(safety.includes(`await window.until("${RESTORE_UNTIL}")`),
     "the original restore message assertion is unchanged");
   assert.ok(welcome.includes('await clickReady(window, () => window.css(\'button.welcome-choice[aria-label="Import notes…"]\')'),
     "the welcome import click goes through the helper");
