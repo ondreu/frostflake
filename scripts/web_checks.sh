@@ -68,6 +68,8 @@ rest2() {
   node scripts/web_welcome.mjs "$@"
   node scripts/web_import.mjs "$@"
   node scripts/web_import.mjs --store indexeddb "$@"
+  node scripts/web_run9_empty_probe.mjs --runs 6 "$@"
+  node scripts/web_run9_empty_probe.mjs --runs 6 --store indexeddb "$@"
   node scripts/web_mobile.mjs "$@"
   node scripts/web_shell.mjs "$@"
   node scripts/web_tags_search.mjs "$@"
