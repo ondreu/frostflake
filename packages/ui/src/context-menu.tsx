@@ -122,7 +122,8 @@ export function AppContextMenu() {
       {entries.length > 0 && <>
         {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
           data-explorer-command={entry.id} disabled={entry.disabled}
-          style={entry.hint ? { flexDirection: "column", alignItems: "flex-start", gap: 2 } : undefined}
+          style={entry.hint ? { flexDirection: "column", alignItems: "flex-start", gap: 2,
+            height: "auto", minHeight: "var(--control-height)", paddingBlock: 4 } : undefined}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
