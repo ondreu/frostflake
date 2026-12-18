@@ -57,6 +57,8 @@ rest1() {
   node scripts/web_drafts.mjs --store indexeddb "$@"
   node scripts/web_drafts.mjs --store indexeddb --throttle --burst-only "$@"
   node scripts/web_drafts.mjs --store indexeddb --enter-lines-only "$@"
+  node scripts/web_close_flush.mjs "$@"
+  node scripts/web_close_flush.mjs --store indexeddb "$@"
   node scripts/web_fresh_note.mjs "$@"
   node scripts/web_sync.mjs target/debug "$@"
   node scripts/web_sync.mjs target/debug --store indexeddb "$@"
