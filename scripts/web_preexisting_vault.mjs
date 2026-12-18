@@ -178,6 +178,14 @@ try {
       return original(path);
     };
   });
+  const transient = await page.evaluate(async () => {
+    try { await window.pkmSpike.host.readNote("Inbox/Welcome capture.md"); return "ok"; }
+    catch (error) { return { code: error?.code, message: error?.message ?? String(error) }; }
+  });
+  if (transient === "ok" || transient.code !== "host_unavailable"
+    || /no longer exists|moved or deleted|requested file|NotFoundError/i.test(transient.message)) {
+    findings.push({ step: "existing note with a transient browser NotFoundError", raw: JSON.stringify(transient) });
+  }
   await files.locator('button[title="Inbox/Welcome capture.md"]').click();
   await check("existing note with a transient browser NotFoundError");
   const transientStatus = await page.locator("p.status").textContent();
@@ -188,11 +196,19 @@ try {
     const store = window.pkmSpike.store;
     delete store.read;
   });
+  await page.reload();
+  await ready();
 
   // A path that really vanished must get plain words, not the app's generic
   // "no longer exists" line, and the file list must drop it on the next load.
   await page.evaluate(() => window.pkmSpike.store.remove("Projects/Deep/Old.md"));
+  for (const folder of ["Projects", "Projects/Deep"]) {
+    const row = files.locator(`button[title="${folder}"]`);
+    if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  }
   await files.locator('button[title="Projects/Deep/Old.md"]').click();
+  await page.waitForFunction(() => /moved or deleted|temporarily unavailable|no longer exists/i
+    .test(document.querySelector("p.status")?.textContent ?? ""), null, { timeout: 10_000 });
   await check("truly vanished note");
   const goneStatus = await page.locator("p.status").textContent();
   if (!/moved or deleted/i.test(goneStatus ?? "")) {
