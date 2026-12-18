@@ -1,6 +1,6 @@
 # Dev
 
-**Who:** Dev 1–3, coding workers. **Purpose:** turn one brief into one green branch.
+**Who:** the single Hermes agent `ff-dev-core` (core + UI; it carries the `playwright` and `frostflake-ui-live` skills), addressed as `agent="dev"` on the Iris MCP bridge. Several Dev instances are several bridge topics. **Purpose:** turn one brief into one green branch.
 
 ## Takes
 One brief: goal, files, interfaces, tests, verification, deadline, report. Work only inside the brief's files; if the work needs others, stop and ask the orchestrator.

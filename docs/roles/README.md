@@ -5,10 +5,23 @@ Who does what in the Frostflake swarm. `AGENTS.md` holds the rules every role fo
 | Role | File | In one line |
 | --- | --- | --- |
 | Orchestrator | [orchestrator.md](orchestrator.md) | Talks to the user, keeps the kanban live and `plan.md` as decision log, writes briefs, merges on evidence |
-| Architect | [architect.md](architect.md) | Designs, root causes, large briefs, merge conflicts (Claude Code / Codex; Hermes `ff-architect` fallback) |
+| Architect | [architect.md](architect.md) | Designs, root causes, large briefs, merge conflicts (Claude Code / Codex) |
 | Dev | [dev.md](dev.md) | One brief, one branch, failing-first tests, six green jobs |
 | Reviewer | [reviewer.md](reviewer.md) | GO or NO-GO on one SHA, with evidence |
 | Dana | [dana.md](dana.md) | A non-technical first-time user who reports what confuses or breaks, and checks the look and style |
+
+## Roster and orchestration (from December 17, 2026)
+
+Orchestrator and Architect are Claude. The workers are Hermes agents on the NAS, reached through the Iris MCP bridge (`iris.o-uhnavy.com`, v2.1.1). The profiles `ff-architect`, `ff-dev-ui` and `ff-orchestrator` were deleted; their exports are backed up on the NAS (`/opt/data/backups/profile-exports/`).
+
+| Bridge `agent` | Hermes profile | Role |
+| --- | --- | --- |
+| `iris` (default) | default | Vault, mail, cron, web, kanban housekeeping |
+| `dev` | `ff-dev-core` | Dev (core + UI) |
+| `review` | `ff-reviewer` | Reviewer |
+| `dana` | `ff-tester` | Dana |
+
+The bridge name is not the profile name: sending `ff-dev-core` as `agent` fails with `unknown agent`. `iris_agents()` returns the live list and the allowed `model` overrides. Details: [orchestrator.md](orchestrator.md).
 
 ## The loop
 
