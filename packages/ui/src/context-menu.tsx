@@ -103,6 +103,7 @@ export function AppContextMenu() {
       {entries.length > 0 && <>
         {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
           data-explorer-command={entry.id} disabled={entry.disabled}
+          title={entry.disabled ? t("explorer.notAvailableYet", "Not available yet") : undefined}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             window.dispatchEvent(new CustomEvent("pkm-explorer-command", {

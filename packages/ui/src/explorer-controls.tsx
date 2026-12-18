@@ -164,7 +164,7 @@ export function useLongPress(suppress: () => void) {
   }
   function move(event: TouchEvent<HTMLElement>) {
     const touch = event.touches[0];
-    if (start.current && touch && (Math.abs(touch.clientX - start.current.x) > 10 || Math.abs(touch.clientY - start.current.y) > 10)) clear();
+    if (start.current && touch && (Math.abs(touch.clientX - start.current.x) > 8 || Math.abs(touch.clientY - start.current.y) > 8)) clear();
   }
   return {
     onTouchStart: down,
