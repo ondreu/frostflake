@@ -93,7 +93,7 @@ export function AppContextMenu() {
   const target = explorer.current;
   const root = target ? document.querySelector<HTMLElement>("[data-explorer-caps]") : null;
   const count = Number(target?.kind === "folder"
-    ? [...document.querySelectorAll<HTMLElement>("[data-explorer-folder]")]
+    ? Array.from(document.querySelectorAll<HTMLElement>("[data-explorer-folder]"))
       .find((element) => element.dataset.explorerFolder === target.path)?.dataset.noteCount ?? 0
     : 0);
   const entries = target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : 0)) : [];
