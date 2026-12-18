@@ -111,6 +111,9 @@ fn parent_and_name(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
+#[cfg(windows)]
+const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+
 fn tree_identity(directory: &Dir) -> io::Result<(u64, u64)> {
     let metadata = directory.dir_metadata()?;
     Ok((metadata.dev(), metadata.ino()))
@@ -191,20 +194,25 @@ impl Vault {
     }
 
     fn exact_tree(&self, path: &str) -> io::Result<Option<Dir>> {
-        let (parent, name) = parent_and_name(path);
-        let directory = match self.folder_directory(parent, false) {
-            Ok(directory) => directory,
-            Err(error) if missing(&error) => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        // Query the actual spelling. On a case-insensitive volume a lookup
-        // alone cannot tell which side of a case-only rename is present.
-        for entry in directory.entries()? {
-            if entry?.file_name() == OsStr::new(name) {
-                return directory.open_dir_nofollow(name).map(Some);
+        let mut directory = self.root.try_clone()?;
+        for name in path.split('/').filter(|part| !part.is_empty()) {
+            // Compare the actual spelling of every component. Besides
+            // distinguishing both sides of a case-only rename, this keeps
+            // the source prefix identical to the paths found by link walks.
+            let name = OsStr::new(name);
+            let mut found = false;
+            for entry in directory.entries()? {
+                if entry?.file_name() == name {
+                    found = true;
+                    break;
+                }
             }
+            if !found {
+                return Ok(None);
+            }
+            directory = directory.open_dir_nofollow(name)?;
         }
-        Ok(None)
+        Ok(Some(directory))
     }
 
     fn folder_inventory(&self, path: &str) -> Result<Vec<FolderEntry>, VaultError> {
@@ -235,7 +243,6 @@ impl Vault {
                 #[cfg(windows)]
                 {
                     use cap_std::fs::MetadataExt as _;
-                    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
                     if entry.metadata()?.file_attributes() & HIDDEN_OR_SYSTEM != 0 {
                         return Err(invalid("hidden or system entry in folder"));
                     }
@@ -261,6 +268,13 @@ impl Vault {
         let directory = self.exact_tree(path)?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "source folder does not exist")
         })?;
+        #[cfg(windows)]
+        {
+            use cap_std::fs::MetadataExt as _;
+            if directory.dir_metadata()?.file_attributes() & HIDDEN_OR_SYSTEM != 0 {
+                return Err(invalid("hidden or system folder"));
+            }
+        }
         let mut entries = Vec::new();
         walk(&directory, path, &mut entries)?;
         entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -972,6 +986,16 @@ mod tests {
         let vault = Vault::open(root.path()).unwrap();
         assert!(vault.plan_folder(movement("Old", "Dest/New")).is_err());
         assert_eq!(fs::read(unchanged).unwrap(), INBOUND.as_bytes());
+    }
+
+    #[test]
+    fn folder_planner_requires_exact_parent_spelling() {
+        let root = tempfile::tempdir().unwrap();
+        fixture(root.path());
+        let vault = Vault::open(root.path()).unwrap();
+        assert!(vault.plan_folder(movement("old/Sub", "Dest/Sub")).is_err());
+        assert!(vault.plan_folder(movement("Old/Sub", "dest/Sub")).is_err());
+        assert!(vault.plan_folder(movement("Old/Sub", "Dest/Sub")).is_ok());
     }
 
     #[test]
