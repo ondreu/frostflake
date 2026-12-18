@@ -252,7 +252,7 @@ exclude/include patterns), Agents, Keyboard, About.
 
 ## Mobile
 
-One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
+One app with a bottom dock: Hearth, Inbox, Tasks, Daily, Agent.
 
 - **Home**: explorer (Files / Tags / Objects), Graph pill, sync pill,
   settings, search, and a floating new-object button.

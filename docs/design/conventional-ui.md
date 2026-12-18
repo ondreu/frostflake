@@ -6,7 +6,7 @@ The user wants the app to behave the way people expect from everyday desktop and
 
 1. **One place per action.** An action does not get its own button on every row or every folder level. Creating things lives in one "New" control per area, in the right-click menu, in the command palette and in a shortcut. Repeated "New drawing here" and "New folder" buttons are retired.
 2. **Right-click and long-press are the same menu.** Every row, tab, card and item that has actions has a context menu with the same entries as its other controls; on touch, a long press opens it. No action may exist only in a hover control.
-3. **Select, then act.** A click selects; double-click, Enter or the open icon opens; F2 renames; Delete moves to Trash (never deletes bytes); arrows move the selection; Esc cancels.
+3. **Select, then act.** Clicking a note row opens it (as before) and selects it; clicking a folder selects it and toggles it; F2 renames; Delete moves to Trash (never deletes bytes); arrows move the selection; Enter opens; Esc cancels.
 4. **Drag and drop does what it looks like.** Dragging a note or folder onto a folder moves it; the target highlights and a folder opens after a short hover; Esc cancels; Alt (or Ctrl) copies; every move offers Undo. Dropping outside a valid target does nothing. Dropping a file from the OS imports it where it lands.
 5. **No surprise.** Destructive actions go to Trash and are undoable; names are edited in place, not in a separate form with a "Create in" dropdown.
 6. **Safety first.** Every move, rename and delete goes through the shared core, preserves bytes outside the edited range, handles external changes, and follows the existing link-update and Trash behaviour; no new format or migration.
@@ -37,3 +37,8 @@ No hover-only controls, 44 px touch targets, long press opens the context menu, 
 ## Out of scope
 
 No new file formats, no sync or crypto change, no removal of an existing capability. Anything that would remove or restrict a capability needs the user.
+
+## Status (December 18)
+
+- Explorer slice 1 is in development (`dev/explorer-conventional-1218`): + New menu, inline new folder and rename for notes, note and empty-area context menus, Delete and F2, note drag and drop with Undo, phone long press.
+- Folder rename, delete and move, and copy are not possible yet: the host API (`moveNote`, `renameNote`, `deleteNote`) is per file. They need a core operation that moves a folder with its notes atomically, updates links and keeps Trash semantics; the architect schedules it as a separate task (Codex candidate).
