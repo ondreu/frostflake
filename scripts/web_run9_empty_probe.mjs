@@ -117,9 +117,14 @@ try {
   baseline = fingerprint(expected);
 
   const snapshot = () => first.evaluate(async () => {
+    const toBase64 = (bytes) => {
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary);
+    };
     const paths = await window.pkmSpike.store.list();
     const entries = [];
-    for (const path of paths) entries.push([path, Buffer.from(await window.pkmSpike.store.readBytes(path)).toString("base64")]);
+    for (const path of paths) entries.push([path, toBase64(await window.pkmSpike.store.readBytes(path))]);
     return {
       entries,
       name: window.pkmSpike.store.name,
