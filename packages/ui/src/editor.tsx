@@ -1109,7 +1109,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       sidebar={(
         <>
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+            canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null}
+            onMoved={(moved, from) => {
+              setWorkspace((current) => ({ ...current,
+                tabs: retargetTabs(current.tabs, from, moved.path, noteName(moved.path)),
+                active: current.active === `file:${from}` ? `file:${moved.path}` : current.active }));
+              if (note?.path === from) { setNote(moved); setAttachment(null); }
+              setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
+              refreshFiles();
+              setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+            }}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
             onDeleted={(path, trashPath) => {
               // The Explorer panel now owns the Undo control for row deletes;
