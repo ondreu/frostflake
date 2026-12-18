@@ -124,8 +124,13 @@ export class VaultList {
     // The name check in create() reads a snapshot; two tabs can both pass it.
     // Re-check at write time against the list as it exists now: a late create
     // with a taken name must be refused instead of registering a second
-    // "Notes" that opens as an empty-looking notebook.
+    // "Notes" that opens as an empty-looking notebook. Only a vault that is
+    // NEW to this write is checked: touch()/save() pass vaults that are
+    // already registered (possibly with a name that was duplicated earlier),
+    // and those must stay openable and must not block a new, different name.
+    const storedIds = new Set(stored.map((vault) => vault.id));
     for (const vault of vaults) {
+      if (storedIds.has(vault.id) || gone.has(vault.id)) continue;
       if (stored.some((other) => other.id !== vault.id && other.name === vault.name && !gone.has(other.id))) {
         throw new Error(`This browser already has a vault named ${vault.name}. Choose another name.`);
       }
