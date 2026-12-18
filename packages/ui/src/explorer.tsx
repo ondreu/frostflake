@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { errorMessage, type FolderEntry, type NoteHost, type ObjectType, type VaultTag, type VaultTags } from "./host";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import "./explorer-conventional.css";
+import { errorMessage, type NoteHost, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
-import { useSettings } from "./settings";
-import { planNewFolder, folderParentChoices, explorerDeleteNotice } from "./display-copy";
+import { planNewFolder, explorerDeleteNotice } from "./display-copy";
+import { movePath, nextSelection, parentFolder, renameTitle, targetFolder, type ExplorerRow, type ExplorerSelection } from "./explorer-model.ts";
+import type { ExplorerMenuCaps } from "./context-menu-model.ts";
+import { ExplorerInlineRow, NewFromTemplateDialog, NewMenu, useLongPress } from "./explorer-controls";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -14,15 +17,7 @@ type Listing = { entries: FolderEntry[]; next: string | null; error?: string };
 const OPEN_KEY = "pkm-explorer-open";
 
 function loadOpen(): Set<string> {
-  try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")); } catch { return new Set(); }
-}
-
-function ancestors(path: string): string[] {
-  const parts = path.split("/").slice(0, -1);
-  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
-}
-
-export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, newDrawing, onImported, onDeleted }: {
+  trexport function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, onImported, onDeleted, onMoved }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -30,6 +25,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   /** Changes when files may have been added, moved, or removed. */
   refresh?: number;
   disabled?: boolean;
+  /** Editing rights, independent of read-only navigation. */
+  canWrite?: boolean;
   /** Creates a drawing in a folder ("" is the root); shown only when the app can write drawings. */
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
@@ -37,69 +34,27 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   /** A file was moved to the trash from a row: the shell says so and
    * refreshes (closing an open tab for it). */
   onDeleted?: (path: string, trashPath?: string) => void;
+  /** A note was moved or renamed in the tree: retarget open tabs. */
+  onMoved?: (moved: Snapshot, from: string) => void;
 }) {
-  const { settings } = useSettings();
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
+  const [selection, setSelection] = useState<ExplorerSelection>(null);
+  const [inline, setInline] = useState<{ kind: "folder" | "rename"; parent: string; path: string; value: string } | null>(null);
+  const [inlineProblem, setInlineProblem] = useState("");
+  const [making, setMaking] = useState(false);
+  const [templateFolder, setTemplateFolder] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [moveUndo, setMoveUndo] = useState<{ from: string; to: string; revision: string } | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
+  const dragCancelled = useRef(false);
+  const hoverTimer = useRef<number | null>(null);
+  const suppressClickUntil = useRef(0);
   const folderInput = useRef<HTMLInputElement | null>(null);
-  const [newFolderParent, setNewFolderParent] = useState<string | null>(null);
-  const [folderName, setFolderName] = useState("");
-  const [folderProblem, setFolderProblem] = useState("");
-  const [makingFolder, setMakingFolder] = useState(false);
+  const editable = canWrite && !disabled;
 
-  /** A folder exists once it holds a file: create it with its first note. */
-  async function createFolder(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parent = newFolderParent ?? "";
-    if (makingFolder || !host.createNote) return;
-    setMakingFolder(true);
-    setFolderProblem("");
-    try {
-      const taken = await host.listPaths();
-      const plan = planNewFolder(parent, folderName, taken);
-      if ("error" in plan) { setFolderProblem(plan.error); return; }
-      const note = await host.createNote({ title: "New note", folder: plan.folder });
-      setExpanded((now) => new Set(now).add(plan.folder));
-      void load(parent);
-      void load(plan.folder);
-      onImported?.(t("files.folderCreated", "Created the folder {folder} with a new note.", { folder: plan.folder }));
-      setNewFolderParent(null);
-      setFolderName("");
-      open(note.path);
-    } catch (error) {
-      setFolderProblem(errorMessage(error));
-    } finally {
-      setMakingFolder(false);
-    }
-  }
-
-  /** Imports a chosen folder's files, keeping its shape; the core plans the
-   * paths and nothing is overwritten. Called with the folder's files as
-   * `[path, bytes]` (the web picker) or through `importFolderPath` below. */
-  async function importChosen(files: FileList | null) {
-    if (!files?.length || !host.importFolder || disabled) return;
-    const list: [string, Uint8Array][] = [];
-    for (const file of Array.from(files)) {
-      const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
-        || file.name;
-      list.push([relative, new Uint8Array(await file.arrayBuffer())]);
-    }
-    try {
-      const report = await host.importFolder(list);
-      const skipped = report.skipped.length;
-      onImported?.(t("files.folderImported", "Imported {copied} files from the folder.", {
-        copied: report.copied.length,
-      }) + (skipped
-        ? ` ${t("files.folderSkipped", "Skipped {count}: {names}.", {
-            count: skipped,
-            names: report.skipped.map(([path]) => path).join(", "),
-          })}`
-        : ""));
-      void load("");
-    } catch (error) {
-      onImported?.(errorMessage(error));
-    }
-  }
+  const longPress = useLongPress(() => { suppressClickUntil.current = Date.now() + 800; });
 
   const load = useCallback(async (folder: string, cursor?: string | null) => {
     try {
@@ -136,56 +91,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     try { localStorage.setItem(OPEN_KEY, JSON.stringify([...expanded])); } catch { /* not kept */ }
   }, [expanded]);
 
-  /** A file dropped on the explorer: import it into `folder` (a note row means its folder, empty space the root). */
-  async function dropFiles(event: React.DragEvent, folder: string) {
-    const files = Array.from(event.dataTransfer?.files ?? []);
-    if (!files.length) {
-      // A dropped link is not a file: say so instead of failing silently.
-      const uriList = event.dataTransfer?.getData("text/uri-list") ?? "";
-      const link = uriList.split(/\r?\n/).map((line: string) => line.trim())
-        .find((line: string) => line && !line.startsWith("#"))
-        ?? (event.dataTransfer?.getData("text/plain") ?? "").trim();
-      if (link) {
-        event.preventDefault();
-        onImported?.(t("files.linkNotImported", "Links are not imported. Open the link and save the file, then drop it here."));
-      }
-      return;
-    }
-    event.preventDefault();
-    const importer = host.importAttachment;
-    if (!importer || disabled) return;
-    for (const file of files) {
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const imported = await importer({ bytes, name: file.name, folder });
-        onImported?.(t("files.importedTo", "Imported {path} to {folder}.", {
-          path: imported.path,
-          folder: folder === "" ? t("files.vaultRoot", "the vault root") : folder,
-        }));
-        void load(folder);
-      } catch (error) {
-        onImported?.(errorMessage(error));
-      }
-    }
-  }
-
-  const [deleting, setDeleting] = useState<string | null>(null);
-
-  /** Moves a row's file to the trash at its current revision. */
-  async function deleteFromRow(path: string) {
-    if (!host.deleteNote || deleting) return;
-    setDeleting(path);
-    try {
-      const snap = await host.readNote(path);
-      const result = await host.deleteNote({ path, expectedRevision: snap.revision });
-      onDeleted?.(path, result.trashPath);
-      void load(path.slice(0, Math.max(0, path.lastIndexOf("/"))));
-    } catch {
-      // The shell keeps the error text; a refused delete changes nothing.
-    } finally {
-      setDeleting(null);
-    }
-  }
+  useEffect(() => () => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+  }, []);
 
   function toggle(folder: string) {
     const next = new Set(expanded);
@@ -197,112 +105,423 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     setExpanded(next);
   }
 
-  function render(folder: string, depth: number) {
+  /** Visible rows in tree order, so arrows never land on a hidden child. */
+  function visibleRows(): ExplorerRow[] {
+    const rows: ExplorerRow[] = [];
+    const walk = (folder: string) => {
+      for (const entry of listings.get(folder)?.entries ?? []) {
+        rows.push({ path: entry.path, kind: entry.kind === "folder" ? "folder" : "note" });
+        if (entry.kind === "folder" && expanded.has(entry.path)) walk(entry.path);
+      }
+    };
+    walk("");
+    return rows;
+  }
+
+  /** Imports a chosen folder's files, keeping its shape; the core plans the
+   * paths and nothing is overwritten. Called with the folder's files as
+   * `[path, bytes]` (the web picker) or through `importFolderPath` below. */
+  async function importChosen(files: FileList | null) {
+    if (!files?.length || !host.importFolder || !editable) return;
+    const list: [string, Uint8Array][] = [];
+    for (const file of Array.from(files)) {
+      const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
+        || file.name;
+      list.push([relative, new Uint8Array(await file.arrayBuffer())]);
+    }
+    try {
+      const report = await host.importFolder(list);
+      const skipped = report.skipped.length;
+      onImported?.(t("files.folderImported", "Imported {copied} files from the folder.", {
+        copied: report.copied.length,
+      }) + (skipped
+        ? ` ${t("files.folderSkipped", "Skipped {count}: {names}.", {
+            count: skipped,
+            names: report.skipped.map(([path]) => path).join(", "),
+          })}`
+        : ""));
+      void load("");
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    }
+  }
+
+  /** A file dropped on the explorer: import it into `folder`, or move an
+   *  Explorer row there through the host's revision-checked move. */
+  async function dropFiles(event: React.DragEvent, folder: string) {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    const internal = event.dataTransfer?.getData("application/x-frostflake-path") ?? "";
+    if (!files.length && !internal) {
+      const uriList = event.dataTransfer?.getData("text/uri-list") ?? "";
+      const link = uriList.split(/\r?\n/).map((line: string) => line.trim())
+        .find((line: string) => line && !line.startsWith("#"))
+        ?? (event.dataTransfer?.getData("text/plain") ?? "").trim();
+      if (link) {
+        event.preventDefault();
+        onImported?.(t("files.linkNotImported", "Links are not imported. Open the link and save the file, then drop it here."));
+      }
+      return;
+    }
+    event.preventDefault();
+    if (dragCancelled.current) { clearDrag(); return; }
+    if (files.length) {
+      const importer = host.importAttachment;
+      if (!importer || !editable) return;
+      for (const file of files) {
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const imported = await importer({ bytes, name: file.name, folder });
+          onImported?.(t("files.importedTo", "Imported {path} to {folder}.", {
+            path: imported.path,
+            folder: folder === "" ? t("files.vaultRoot", "the vault root") : folder,
+          }));
+          void load(folder);
+        } catch (error) {
+          onImported?.(errorMessage(error));
+        }
+      }
+      return;
+    }
+    void moveTo(internal, folder);
+    clearDrag();
+  }
+
+  function clearDrag() {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    setDragging(null);
+    setDropFolder(null);
+    dragCancelled.current = false;
+  }
+
+  function dragOver(event: React.DragEvent, folder: string) {
+    if (event.dataTransfer?.files?.length || !dragging || !editable) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dropFolder !== folder) {
+      setDropFolder(folder);
+      if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = window.setTimeout(() => {
+        if (folder) {
+          setExpanded((all) => new Set(all).add(folder));
+          void load(folder);
+        }
+        hoverTimer.current = null;
+      }, 700);
+    }
+  }
+
+  function dragOut(_event: React.DragEvent, folder: string) {
+    if (dropFolder === folder) {
+      setDropFolder(null);
+      if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+  }
+
+  useEffect(() => {
+    if (!dragging) return;
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { dragCancelled.current = true; clearDrag(); } };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging]);
+
+  /** Moves a row's file to the trash at its current revision. */
+  async function deleteFromRow(path: string) {
+    if (!host.deleteNote || !editable || deleting) return;
+    setDeleting(path);
+    try {
+      const snap = await host.readNote(path);
+      const result = await host.deleteNote({ path, expectedRevision: snap.revision });
+      onDeleted?.(path, result.trashPath);
+      void load(parentFolder(path));
+    } catch {
+      // The shell keeps the error text; a refused delete changes nothing.
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  /** One row move: plan the path, then the host's link-aware, revision-
+   *  checked write; the Undo toast reverses it at the returned revision. */
+  async function moveTo(path: string, folder: string) {
+    if (!host.moveNote || !editable) return;
+    let taken: string[] = [];
+    try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
+    const plan = movePath(path, folder, taken);
+    if ("error" in plan) { onImported?.(plan.error); return; }
+    try {
+      const snap = await host.readNote(path);
+      const moved = await host.moveNote(path, snap.revision, plan.path);
+      setMoveUndo({ from: path, to: moved.path, revision: moved.revision });
+      onMoved?.(moved, path);
+      setSelection({ kind: "note", path: moved.path });
+      if (folder) setExpanded((all) => new Set(all).add(folder));
+      void load(parentFolder(path));
+      if (folder) void load(folder);
+      onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    }
+  }
+
+  async function undoMove() {
+    if (!host.moveNote || !moveUndo || !editable) return;
+    const target = moveUndo;
+    setMoveUndo(null);
+    try {
+      const moved = await host.moveNote(target.to, target.revision, target.from);
+      onMoved?.(moved, target.to);
+      setSelection({ kind: "note", path: moved.path });
+      void load(parentFolder(target.to));
+      void load(parentFolder(moved.path));
+      onImported?.(t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path }));
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    }
+  }
+
+  async function createNoteIn(folder: string) {
+    if (!host.createNote || !editable) return;
+    try {
+      const receipt = await host.createNote({ title: "New note", folder });
+      void load(folder);
+      onImported?.(t("explorer.noteCreated", "Created {path}.", { path: receipt.path }));
+      open(receipt.path);
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    }
+  }
+
+  function newFolderIn(folder: string) {
+    if (!host.createNote || !editable) return;
+    setExpanded((all) => new Set(all).add(folder));
+    if (folder && !listings.has(folder)) void load(folder);
+    setInline({ kind: "folder", parent: folder, path: "", value: "" });
+    setInlineProblem("");
+  }
+
+  function startRename(path: string) {
+    if (!host.renameNote || !editable) return;
+    const entry = [...listings.values()].flatMap((listing) => listing.entries).find((item) => item.path === path);
+    if (!entry) return;
+    setInline({ kind: "rename", parent: parentFolder(path), path, value: inlineTitle(entry.name) });
+    setInlineProblem("");
+    setSelection({ kind: "note", path });
+  }
+
+  async function commitInline(value: string) {
+    if (!inline || making) return;
+    if (inline.kind === "folder") {
+      let taken: string[] = [];
+      try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
+      const plan = planNewFolder(inline.parent, value, taken);
+      if ("error" in plan) { setInlineProblem(plan.error); return; }
+      setMaking(true);
+      setInlineProblem("");
+      try {
+        const note = await host.createNote({ title: "New note", folder: plan.folder });
+        setInline(null);
+        setExpanded((all) => new Set(all).add(plan.folder));
+        void load(inline.parent);
+        void load(plan.folder);
+        onImported?.(t("files.folderCreated", "Created the folder {folder} with a new note.", { folder: plan.folder }));
+        open(note.path);
+      } catch (error) {
+        setInlineProblem(errorMessage(error));
+      } finally {
+        setMaking(false);
+      }
+      return;
+    }
+    const plan = renameTitle(value, inline.path);
+    if ("error" in plan) { setInlineProblem(plan.error); return; }
+    if (!host.renameNote) return;
+    setMaking(true);
+    setInlineProblem("");
+    try {
+      const moved = await host.renameNote({ path: inline.path, newTitle: plan.title });
+      setInline(null);
+      setMoveUndo({ from: inline.path, to: moved.path, revision: moved.revision });
+      onMoved?.(moved, inline.path);
+      setSelection({ kind: "note", path: moved.path });
+      void load(parentFolder(inline.path));
+      onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+    } catch (error) {
+      setInlineProblem(errorMessage(error));
+    } finally {
+      setMaking(false);
+    }
+  }
+
+  // Row commands come from the app's context menu (right click or long press).
+  const handleCommand = useRef<(command: string, path: string) => void>(() => {});
+  handleCommand.current = (command, path) => {
+    const target = command.startsWith("new") ? targetFolder(selection, current) : path;
+    switch (command) {
+      case "open": open(path); break;
+      case "openBeside": openBeside?.(path); break;
+      case "rename": startRename(path); break;
+      case "copyPath": void navigator.clipboard?.writeText(path); break;
+      case "delete": void deleteFromRow(path); break;
+      case "duplicate": onImported?.(t("explorer.duplicateUnavailable", "This host cannot duplicate a note yet.")); break;
+      case "newNote": void createNoteIn(target); break;
+      case "newNoteHere": void createNoteIn(path); break;
+      case "newNoteFromTemplate": setTemplateFolder(target); break;
+      case "newFolder": newFolderIn(target); break;
+      case "newFolderHere": newFolderIn(path); break;
+      case "newDrawing": newDrawing?.(command.startsWith("new") && !path ? target : path); break;
+    }
+  };
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ command: string; path: string }>).detail;
+      if (detail) handleCommand.current(detail.command, detail.path);
+    };
+    window.addEventListener("pkm-explorer-command", listener);
+    return () => window.removeEventListener("pkm-explorer-command", listener);
+  }, []);
+
+  function onTreeKey(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+    const key = event.key;
+    if (key === "Escape") {
+      setInline(null);
+      setSelection(null);
+      dragCancelled.current = true;
+      return;
+    }
+    if (key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight") {
+      const next = nextSelection(visibleRows(), selection, key);
+      event.preventDefault();
+      if (next.toggle) toggle(next.toggle);
+      setSelection(next.selection);
+      return;
+    }
+    if (key === "Enter" && selection) {
+      event.preventDefault();
+      if (selection.kind === "folder") toggle(selection.path);
+      else open(selection.path);
+      return;
+    }
+    if (key === "F2" && selection?.kind === "note") { event.preventDefault(); startRename(selection.path); return; }
+    if (key === "Delete" && selection?.kind === "note") { event.preventDefault(); void deleteFromRow(selection.path); return; }
+    if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "n") {
+      event.preventDefault();
+      void createNoteIn(targetFolder(selection, current));
+    }
+  }
+
+  function folderCount(folder: string): number {
+    return (listings.get(folder)?.entries ?? []).filter((entry) => entry.kind !== "folder").length;
+  }
+
+  function render(folder: string, depth: number): ReactNode {
     const listing = listings.get(folder);
     if (!listing) return <p className="tree-note" style={{ paddingLeft: depth * 14 + 8 }}>Loading…</p>;
     if (listing.error) return <p className="tree-note" role="alert">{listing.error}</p>;
-    if (!listing.entries.length) {
-      return <p className="tree-note" style={{ paddingLeft: depth * 14 + 26 }}>{folder ? "Empty folder" : "No notes yet"}</p>;
+    const entries = [...listing.entries];
+    if (inline?.kind === "folder" && inline.parent === folder) {
+      entries.unshift({ kind: "folder", path: "", name: "" });
     }
+    if (!entries.length && folder) {
+      return <p className="tree-note" style={{ paddingLeft: depth * 14 + 26 }}>{t("explorer.emptyFolder", "Empty folder")}</p>;
+    }
+    if (!entries.length) return null;
     return (
       <ul className="tree" role={depth === 0 ? undefined : "group"}>
-        {listing.entries.map((entry) => entry.kind === "folder" ? (
-          <li key={entry.path}>
-            <button type="button" className="row tree-row" aria-expanded={expanded.has(entry.path)} title={entry.path} data-drop-folder={entry.path}
-              style={{ paddingLeft: depth * 14 + 6 }} onClick={() => toggle(entry.path)}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => void dropFiles(event, entry.path)}>
-              <span className="twist" aria-hidden="true"><Icon name="chevron" /></span>
-              <Icon name="folder" /><span>{entry.name}</span>
-            </button>
-            {newDrawing && expanded.has(entry.path) && (
-              <button type="button" className="ghost drawing-new-here" style={{ marginLeft: depth * 14 + 22 }}
-                disabled={disabled} onClick={() => newDrawing(entry.path)}>
-                New drawing here
+        {entries.map((entry) => {
+          if (entry.path === "" && inline?.kind === "folder") {
+            return <li key="new-folder-row"><ExplorerInlineRow value={inline.value} depth={depth + 1}
+              problem={inlineProblem} onCommit={(value) => void commitInline(value)}
+              onCancel={() => { setInline(null); setInlineProblem(""); }} /></li>;
+          }
+          if (inline?.kind === "rename" && entry.path === inline.path) {
+            return <li key={entry.path}><ExplorerInlineRow value={inline.value} depth={depth + 1}
+              problem={inlineProblem} onCommit={(value) => void commitInline(value)}
+              onCancel={() => { setInline(null); setInlineProblem(""); }} /></li>;
+          }
+          if (entry.kind === "folder") {
+            const selected = selection?.path === entry.path;
+            return <li key={entry.path}>
+              <button type="button" className={`row tree-row${selected ? " is-selected" : ""}${dropFolder === entry.path ? " is-drop-target" : ""}`}
+                aria-expanded={expanded.has(entry.path)} title={entry.path} data-explorer-folder={entry.path}
+                data-note-count={folderCount(entry.path)} data-drop-folder={entry.path}
+                style={{ paddingLeft: depth * 14 + 6 }}
+                onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
+                onDragEnter={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
+                onDragOver={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
+                onDragLeave={(event) => dragOut(event, entry.path)}
+                onDrop={(event) => { event.stopPropagation(); void dropFiles(event, entry.path); }}>
+                <span className="twist" aria-hidden="true"><Icon name="chevron" /></span>
+                <Icon name="folder" /><span>{entry.name}</span>
               </button>
-            )}
-            {expanded.has(entry.path) && render(entry.path, depth + 1)}
-          </li>
-        ) : (
-          <li key={entry.path} className="tree-file">
-            <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
-              data-open-path={entry.path} aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
-              data-drop-folder={entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")))}
-              draggable onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = "copy";
+              {expanded.has(entry.path) && render(entry.path, depth + 1)}
+            </li>;
+          }
+          const selected = selection?.path === entry.path;
+          return <li key={entry.path} className="tree-file">
+            <button type="button" className={`row tree-row${selected ? " is-selected" : ""}`}
+              aria-current={entry.path === current} title={entry.path}
+              data-open-path={entry.path} data-explorer-note={entry.path}
+              data-drop-folder={parentFolder(entry.path)}
+              aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
+              draggable={editable && !!host.moveNote}
+              onDragStart={(event) => {
+                dragCancelled.current = false;
+                setDragging(entry.path);
+                event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("application/x-frostflake-path", entry.path);
                 event.dataTransfer.setData("text/plain", entry.path);
               }}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => void dropFiles(event, event.currentTarget.dataset.dropFolder ?? "")}
-              disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }}
+              onDragEnd={() => clearDrag()}
+              onDragOver={(event) => { event.stopPropagation(); dragOver(event, parentFolder(entry.path)); }}
+              onDrop={(event) => { event.stopPropagation(); void dropFiles(event, parentFolder(entry.path)); }}
               onKeyDown={(event) => {
                 if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); openBeside(entry.path); }
-              }} onClick={(event) => {
+              }}
+              onClick={(event) => {
+                if (Date.now() < suppressClickUntil.current) return;
+                setSelection({ kind: "note", path: entry.path });
                 if (event.ctrlKey && openBeside) openBeside(entry.path);
                 else open(entry.path);
               }}>
-              <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
+              <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table"
+                : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
               <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
-            {host.deleteNote && !disabled && /\.(md|csv|tsv|base|canvas|excalidraw)$/i.test(entry.path) && (
-              <button type="button" className="icobtn tree-delete"
-                aria-label={t("trash.deleteNamed", "Delete {name}", { name: entry.name })}
-                title={t("trash.delete", "Delete note")} disabled={deleting === entry.path}
-                onClick={() => void deleteFromRow(entry.path)}>
-                <Icon name="trash" />
-              </button>
-            )}
-          </li>
-        ))}
+          </li>;
+        })}
         {listing.next && (
           <li>
             <button type="button" className="ghost tree-more" style={{ marginLeft: depth * 14 + 22 }}
-              onClick={() => void load(folder, listing.next)}>Show more</button>
+              onClick={() => void load(folder, listing.next)}>{t("explorer.showMore", "Show more")}</button>
           </li>
         )}
       </ul>
     );
   }
 
+  const caps: ExplorerMenuCaps = {
+    canWrite: editable, hasDrawing: !!newDrawing, hasBeside: !!openBeside,
+    noteCount: 0, hasFolderWrite: false, hasDuplicate: false,
+  };
   return (
     <>
-      {newDrawing && (
-        <div className="explorer-actions">
-          <button type="button" className="ghost" disabled={disabled} onClick={() => newDrawing(settings.excalidrawFolder)}>
-            <Icon name="drawing" /><span>New drawing</span>
-          </button>
-        </div>
-      )}
-      {host.createNote && !disabled && (
-        <div className="explorer-actions">
-          <button type="button" className="ghost" disabled={disabled}
-            aria-label={t("files.newFolder", "New folder")}
-            onClick={() => { setNewFolderParent(""); setFolderName(""); setFolderProblem(""); }}>
-            <Icon name="folder" /><span>{t("files.newFolder", "New folder")}</span>
-          </button>
-        </div>
-      )}
-      {newFolderParent !== null && <form className="explorer-new-folder" onSubmit={(event) => void createFolder(event)}>
-        <label>{t("files.folderParent", "Create in")}
-          <select aria-label={t("files.folderParent", "Create in")} value={newFolderParent ?? ""}
-            onChange={(event) => setNewFolderParent(event.currentTarget.value)}>
-            {folderParentChoices([...listings.values()].flatMap((listing) => listing.entries
-              .filter((entry) => entry.kind === "folder").map((entry) => entry.path))).map((path) => (
-              <option key={path} value={path}>{path ? path : t("files.folderRoot", "Vault root")}</option>
-            ))}
-          </select>
-        </label>
-        <label>{t("files.folderName", "Folder name")}
-          <input aria-label={t("files.folderName", "Folder name")} value={folderName} required autoFocus
-            onChange={(event) => setFolderName(event.currentTarget.value)} /></label>
-        <button type="submit" disabled={makingFolder || !folderName.trim()}>
-          {t("files.createFolder", "Create folder")}</button>
-        <button type="button" className="ghost" onClick={() => setNewFolderParent(null)}>
-          {t("common.cancel", "Cancel")}</button>
-        {folderProblem && <p className="notice" role="alert">{folderProblem}</p>}
-      </form>}
-      {host.importFolder && !disabled && (
+      <div className="explorer-actions">
+        <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing}
+          onCommand={(command) => handleCommand.current(command, "")} />
+      </div>
+      {moveUndo && <p className="explorer-move-notice" role="status">
+        <span>{t("explorer.moveDone", "Moved {path}.", { path: moveUndo.to })}</span>
+        <button type="button" className="secondary" data-explorer-undo onClick={() => void undoMove()}>
+          {t("explorer.undoMove", "Undo")}</button>
+      </p>}
+      {templateFolder !== null && <NewFromTemplateDialog host={host} folder={templateFolder}
+        onClose={() => setTemplateFolder(null)}
+        onCreated={(receipt, message) => { setTemplateFolder(null); void load(templateFolder); onImported?.(message); open(receipt.path); }} />}
+      {host.importFolder && editable && (
         <div className="explorer-actions">
           <input ref={folderInput} type="file" multiple hidden
             {...({ webkitdirectory: "" } as Record<string, string>)}
@@ -315,6 +534,32 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
           <button type="button" className="ghost" disabled={disabled}
             onClick={() => folderInput.current?.click()}>
             <Icon name="folder" /><span>{t("files.importFolder", "Import a folder")}</span>
+          </button>
+        </div>
+      )}
+      <nav aria-label="Files" className={dropFolder === null ? "" : "is-dragging"}
+        data-explorer-caps={JSON.stringify(caps)}
+        {...longPress}
+        onKeyDown={onTreeKey}
+        onDragOver={(event) => dragOver(event, "")}
+        onDragLeave={(event) => dragOut(event, "")}
+        onDrop={(event) => void dropFiles(event, "")}>
+        <div className="explorer-empty-note">{(() => {
+          const listing = listings.get("");
+          return (!listing || !listing.entries.length) && inline?.kind !== "folder"
+            ? <p className="tree-note" style={{ paddingLeft: 26 }}>{t("explorer.noNotesYet", "No notes yet")}</p> : null;
+        })()}</div>
+        {render("", 0)}
+        <div className="explorer-empty" data-explorer-empty="root" aria-label={t("explorer.emptyArea", "Empty area")} />
+      </nav>
+    </>
+  );
+}
+
+function inlineTitle(name: string): string {
+  return name.replace(/\.excalidraw\.md$|(\.(md|base|csv|canvas|excalidraw))$/i, "");
+}
+span>{t("files.importFolder", "Import a folder")}</span>
           </button>
         </div>
       )}
@@ -485,13 +730,15 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing, openBeside, tools, onImported, onDeleted }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, newDrawing, openBeside, tools, onImported, onDeleted, onMoved }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
   openBeside?: (path: string) => void;
   refresh?: number;
   disabled?: boolean;
+  /** Editing rights, separate from read-only navigation. */
+  canWrite?: boolean;
   /** The vault's object types, or null when the host has none. */
   objects: ObjectType[] | null;
   tools?: ReactNode;
@@ -501,6 +748,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
   onImported?: (path: string) => void;
   /** A file was moved to the trash from a row (see `Explorer`). */
   onDeleted?: (path: string, trashPath?: string) => void;
+  /** A note was moved or renamed in the tree. */
+  onMoved?: (moved: Snapshot, from: string) => void;
 }) {
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
   const [trashUndo, setTrashUndo] = useState<{ path: string; trashPath: string } | null>(null);
@@ -532,7 +781,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
           }}>{explorerDeleteNotice(t)}</button>
       </p>}
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} openBeside={openBeside} newDrawing={newDrawing} onImported={onImported} onDeleted={(path, trashPath) => {
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onDeleted={(path, trashPath) => {
           onDeleted?.(path, trashPath);
           if (trashPath && host.restoreFromTrash) setTrashUndo({ path, trashPath });
         }} />
