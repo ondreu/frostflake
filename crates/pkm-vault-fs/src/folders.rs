@@ -344,6 +344,15 @@ impl Vault {
 
     fn trash_folder_target(&self, from: &str) -> Result<String, VaultError> {
         let (_, leaf) = parent_and_name(from);
+        for entry in self.root.entries()? {
+            let name = entry?.file_name();
+            if let Some(name) = name.to_str() {
+                let key = path_key(name);
+                if matches!(key.as_str(), ".trash" | ".trash-meta") && name != key {
+                    return Err(invalid("Trash has a conflicting directory spelling"));
+                }
+            }
+        }
         let existing = match self.folder_directory(".trash", false) {
             Ok(directory) => directory
                 .entries()?
@@ -748,8 +757,8 @@ impl Vault {
     fn rename_tree(&self, from: &str, to: &str) -> Result<(), VaultError> {
         let (from_parent, from_name) = parent_and_name(from);
         let (to_parent, to_name) = parent_and_name(to);
-        let source = self.folder_directory(from_parent, false)?;
-        let target = self.folder_directory(to_parent, false)?;
+        let source = self.exact_tree(from_parent)?.ok_or_else(stale)?;
+        let target = self.exact_tree(to_parent)?.ok_or_else(stale)?;
         rename_no_replace(&source, OsStr::new(from_name), &target, OsStr::new(to_name))?;
         durable::sync_directory_after(&source, "move_directories")?;
         if from_parent != to_parent {
@@ -986,6 +995,23 @@ mod tests {
         let vault = Vault::open(root.path()).unwrap();
         assert!(vault.plan_folder(movement("Old", "Dest/New")).is_err());
         assert_eq!(fs::read(unchanged).unwrap(), INBOUND.as_bytes());
+    }
+
+    #[test]
+    fn folder_delete_refuses_a_trash_case_alias() {
+        let root = tempfile::tempdir().unwrap();
+        fixture(root.path());
+        fs::create_dir(root.path().join(".TRASH")).unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        assert!(
+            vault
+                .plan_folder(FolderAction::Delete { path: "Old".into() })
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(root.path().join("Old/Sub/blob.bin")).unwrap(),
+            [0, 255, 7]
+        );
     }
 
     #[test]
