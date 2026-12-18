@@ -22,6 +22,7 @@ test("a core failure with a code but no kind keeps its own code", () => {
   assert.equal(typeof module.isShapedHostError, "function");
   assert.equal(module.isShapedHostError!({ code: "invalid_search_criteria", message: "no" }), true);
   assert.equal(module.isShapedHostError!({ kind: "conflict", current_revision: "x" }), true);
+  assert.equal(module.isShapedHostError!({ error: "comment_invalid_range", message: "no" }), true);
   assert.equal(module.isShapedHostError!(browserError()), false);
 });
 
