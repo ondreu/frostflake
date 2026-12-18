@@ -97,6 +97,12 @@ try {
         const labels = await homeLabels(page, mobile);
         assert.deepEqual([...new Set(labels)], [choice === "hearth" ? "Hearth" : "Quick access"],
           `${shell}/${choice}: one home kind beside Search, no duplicate of the other`);
+        const expected = choice === "hearth" ? "Hearth" : "Quick access";
+        if (mobile) await page.locator(`.phone-home button[aria-label='${expected}']:visible`).click();
+        else {
+          const button = page.locator(`button[aria-label='${expected}']:visible`).first();
+          if (await button.count()) await button.click();
+        }
         const surface = await page.evaluate(() => ({ hearth: document.querySelectorAll(".hearth").length,
           quick: document.querySelectorAll(".quick-access").length }));
         if (choice === "hearth") assert.ok(surface.hearth >= 1, `${shell}: Hearth home screen remains reachable`);
