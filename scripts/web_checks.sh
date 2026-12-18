@@ -70,6 +70,8 @@ rest2() {
   node scripts/web_import.mjs --store indexeddb "$@"
   node scripts/web_run9_empty_probe.mjs --runs 6 "$@"
   node scripts/web_run9_empty_probe.mjs --runs 6 --store indexeddb "$@"
+  node scripts/web_preexisting_vault.mjs "$@"
+  node scripts/web_preexisting_vault.mjs --store indexeddb "$@"
   node scripts/web_mobile.mjs "$@"
   node scripts/web_shell.mjs "$@"
   node scripts/web_tags_search.mjs "$@"
