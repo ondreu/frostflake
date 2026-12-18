@@ -195,7 +195,9 @@ export function inputPlaceholder(property: ObjectProperty): string {
   const preset = defaultToText(property.kind, property.default);
   if (preset) return preset;
   if (property.kind === "list") return t("objects.listExample", "a, b, c");
-  if (property.kind === "link") return t("objects.linkExample", "A {type} note", { type: property.target ?? "note" });
+  if (property.kind === "link") return property.target
+    ? t("objects.linkExample", "A {type} note", { type: property.target })
+    : t("objects.linkExamplePlain", "A note");
   return "";
 }
 
