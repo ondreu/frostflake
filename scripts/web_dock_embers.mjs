@@ -51,11 +51,18 @@ async function homeLabels(page, mobile) {
 }
 
 async function openHearth(page, mobile) {
+  if (await page.locator(".hearth-light i").count()) return;
   if (mobile) {
     await phoneExplorer(page);
-    await page.locator(".phone-home button[aria-label='Hearth']").click();
+    await page.locator(".phone-home button[aria-label='Hearth']:visible").click();
   } else {
-    await page.locator('button[aria-label="Hearth"]').first().click();
+    const button = page.locator('button[aria-label="Hearth"]:visible').first();
+    if (!await button.count()) {
+      const labels = await page.evaluate(() => [...document.querySelectorAll("button[aria-label]")]
+        .map((el) => el.getAttribute("aria-label")).filter(Boolean));
+      throw new Error(`no visible Hearth button; labels=${JSON.stringify(labels)}`);
+    }
+    await button.click();
   }
   await page.locator(".hearth-light i").first().waitFor({ timeout: 15000 });
   await page.locator(".hearth").waitFor();
@@ -67,7 +74,7 @@ function emberContract(page) {
     const animations = mote.getAnimations();
     const frameProps = [...new Set(animations.flatMap((animation) =>
       animation.effect.getKeyframes().flatMap((frame) => Object.keys(frame)
-        .filter((key) => !["offset", "easing", "computedTiming"].includes(key)))))];
+        .filter((key) => !["offset", "easing", "computedTiming", "composite", "pseudoElement", "computedOffset", "linearEasing"].includes(key)))))];
     const before = { left: mote.style.left, top: mote.style.top, width: getComputedStyle(mote).width,
       height: getComputedStyle(mote).height };
     return { name: getComputedStyle(mote).animationName, frameProps, before,
