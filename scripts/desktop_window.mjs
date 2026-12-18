@@ -54,6 +54,16 @@ const SOURCES = "Research/Café sources.md";
 const RENAMED = "Research/Survey sources.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
+// The planner advances a weekly due to the first occurrence strictly after
+// today. Derive the expected spawn from the browser's local date (the app
+// resolves its own local date) so this fixture holds on any calendar day.
+const nextWeeklyDue = (due, todayIso) => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  let next = Date.parse(`${due}T00:00:00Z`);
+  const today = Date.parse(`${todayIso}T00:00:00Z`);
+  while (next <= today) next += 7 * dayMs;
+  return new Date(next).toISOString().slice(0, 10);
+};
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const SHIFT = "";
 
@@ -1242,9 +1252,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
     `);
     await calendar.click(await calendar.css(".task-query [role=checkbox]"));
+    const nextDue = nextWeeklyDue("2026-12-11", todayIso);
     const expected =
       "- [x] Desktop query task [due:: 2026-12-11] [repeat:: every week] #task [completion:: " + todayIso + "]\n" +
-      "- [ ] Desktop query task [due:: 2026-12-18] [repeat:: every week] #task\n" +
+      "- [ ] Desktop query task [due:: " + nextDue + "] [repeat:: every week] #task\n" +
       "- [ ] Other desktop task #task\n";
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (await readFile(join(dailyVault, DESKTOP_TASKS), "utf8") === expected) break;

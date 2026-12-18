@@ -246,14 +246,27 @@ export async function openWebSnapshots(
   const backend = kind === "opfs"
     ? await OpfsBackend.open(name)
     : await IndexedDbBackend.open(name);
-  return new WebSnapshotStore(backend);
+  return new WebSnapshotStore(backend, `rust-pkm-snapshots:${name}`);
 }
 
 export class WebSnapshotStore {
   readonly backend: SnapshotBackend;
+  private readonly lockName: string;
 
-  constructor(backend: SnapshotBackend) {
+  constructor(backend: SnapshotBackend, lockName = `rust-pkm-snapshots:${backend.kind}`) {
     this.backend = backend;
+    this.lockName = lockName;
+  }
+
+  // One per-vault Web Lock serializes every snapshot operation across tabs and
+  // the sync worker. A writable stream swaps the index file on close, which
+  // invalidates a File snapshot taken before the swap; the read-modify-write in
+  // record() must therefore be indivisible. Web Locks are not reentrant, so a
+  // locked method must only ever call private *Unlocked helpers. Where Web
+  // Locks do not exist (Node tests, Memory) the call passes straight through.
+  private locked<T>(run: () => Promise<T>): Promise<T> {
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    return locks ? (locks.request(this.lockName, run) as unknown as Promise<T>) : run();
   }
 
   async record(
@@ -264,9 +277,20 @@ export class WebSnapshotStore {
     time: string,
     deleted: boolean,
   ): Promise<SnapshotRow | null> {
+    return this.locked(() => this.recordUnlocked(path, bytes, kind, at, time, deleted));
+  }
+
+  private async recordUnlocked(
+    path: string,
+    bytes: Uint8Array,
+    kind: SnapshotRow["kind"],
+    at: number,
+    time: string,
+    deleted: boolean,
+  ): Promise<SnapshotRow | null> {
     if (!validPath(path)) throw new Error("snapshot path must be vault-relative");
     const hash = await sha256Hex(bytes);
-    const rows = await this.list(path);
+    const rows = await this.listUnlocked(path);
     if (rows[0]?.hash === hash && rows[0]?.deleted === deleted) return null;
     if (!(await this.backend.hasBlob(hash))) await this.backend.writeBlob(hash, bytes);
     const row: SnapshotRow = {
@@ -286,6 +310,10 @@ export class WebSnapshotStore {
   }
 
   async list(path: string): Promise<SnapshotRow[]> {
+    return this.locked(() => this.listUnlocked(path));
+  }
+
+  private async listUnlocked(path: string): Promise<SnapshotRow[]> {
     return (await this.backend.readIndex(path))
       .map(parse)
       .filter((row): row is SnapshotRow => row !== null)
@@ -293,15 +321,23 @@ export class WebSnapshotStore {
   }
 
   async bytes(row: SnapshotRow): Promise<Uint8Array> {
+    return this.locked(() => this.bytesUnlocked(row));
+  }
+
+  private async bytesUnlocked(row: SnapshotRow): Promise<Uint8Array> {
     const bytes = await this.backend.readBlob(row.hash);
     if ((await sha256Hex(bytes)) !== row.hash) throw new Error("snapshot bytes changed");
     return bytes;
   }
 
   async recentlyDeleted(): Promise<DeletedRow[]> {
+    return this.locked(() => this.recentlyDeletedUnlocked());
+  }
+
+  private async recentlyDeletedUnlocked(): Promise<DeletedRow[]> {
     const rows: DeletedRow[] = [];
     for (const path of await this.backend.indexPaths()) {
-      for (const row of await this.list(path)) {
+      for (const row of await this.listUnlocked(path)) {
         if (row.deleted) {
           const { path: rowPath, kind: _kind, ...rest } = row;
           rows.push({ ...rest, path: rowPath, source: "snapshot" });
@@ -312,9 +348,13 @@ export class WebSnapshotStore {
   }
 
   async storageUsed(): Promise<number> {
+    return this.locked(() => this.storageUsedUnlocked());
+  }
+
+  private async storageUsedUnlocked(): Promise<number> {
     let total = 0;
     for (const path of await this.backend.indexPaths()) {
-      for (const row of await this.list(path)) total += row.size;
+      for (const row of await this.listUnlocked(path)) total += row.size;
     }
     return total;
   }
@@ -322,9 +362,13 @@ export class WebSnapshotStore {
   /** Oldest-first cache pruning; the last copy of a recently deleted file
    * survives even below the cap. Nothing in the vault is touched. */
   async prune(retention: Retention, now: number) {
+    return this.locked(() => this.pruneUnlocked(retention, now));
+  }
+
+  private async pruneUnlocked(retention: Retention, now: number) {
     const all: { path: string; row: SnapshotRow }[] = [];
     for (const path of await this.backend.indexPaths()) {
-      for (const row of await this.list(path)) all.push({ path, row });
+      for (const row of await this.listUnlocked(path)) all.push({ path, row });
     }
     all.sort((a, b) => a.row.at - b.row.at);
     const protectedIds = new Set<string>();

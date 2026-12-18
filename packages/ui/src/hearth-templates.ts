@@ -50,6 +50,41 @@ const capture = captureSource
     'catch (error) { if (error && error.message === "Permission denied.") status.textContent = "Not allowed — nothing was saved."; else fail(status, error); }');
 const daily = dailySource;
 
+// Vaults created on current main were seeded straight from the raw Rust
+// includes, before the copy overrides above existed. Keep that spelling valid
+// and upgrade it in memory to the current trusted source so existing vaults
+// recover without a manual edit. The NDJSON state body is never rewritten.
+const upgradeNotesSeed = (source: string) =>
+  source.replace('<label for="source">Notes</label>', '<label for="source">Show</label>');
+const upgradeCaptureSeed = (source: string) => source
+  .replace('status.textContent = "Saving…";', 'status.textContent = "Waiting for you to allow this…";')
+  .replace('catch (error) { fail(status, error); }',
+    'catch (error) { if (error && error.message === "Permission denied.") status.textContent = "Not allowed — nothing was saved."; else fail(status, error); }');
+
+const LEGACY_SEEDS: Partial<Record<HearthTemplateId, { raw: string; upgrade: (source: string) => string }>> = {
+  notes: { raw: notesSource, upgrade: upgradeNotesSeed },
+  "quick-capture": { raw: captureSource, upgrade: upgradeCaptureSeed },
+};
+
+function legacySeed(id: string | undefined) {
+  return id && Object.hasOwn(LEGACY_SEEDS, id) ? LEGACY_SEEDS[id as HearthTemplateId] : undefined;
+}
+
+/** Is this source the raw Rust seed a brand-new vault wrote to disk? */
+export function isLegacyHearthSeed(id: string | undefined, source: string): boolean {
+  const seed = legacySeed(id);
+  if (!seed) return false;
+  const actual = hearthSourceWithoutState(source);
+  const raw = hearthSourceWithoutState(seed.raw);
+  return actual !== null && raw !== null && actual === raw;
+}
+
+/** Return the current trusted source for a stored raw seed; leave all other sources byte-identical. */
+export function normalizeHearthTemplateSource(id: string | undefined, source: string): string {
+  const seed = legacySeed(id);
+  return seed && isLegacyHearthSeed(id, source) ? seed.upgrade(source) : source;
+}
+
 const selectedNote = artifact(
   `<h2>Selected note</h2><p id="status">Choose a note in the workspace.</p><div id="preview"></div><div id="actions"></div><button id="refresh" type="button">Refresh</button>`,
   String.raw`
@@ -179,5 +214,6 @@ export function isTrustedHearthTemplate(id: string | undefined, source: string):
   if (!template) return false;
   const actual = hearthSourceWithoutState(source);
   const expected = hearthSourceWithoutState(template.source);
-  return actual !== null && expected !== null && actual === expected;
+  return actual !== null && expected !== null
+    && (actual === expected || isLegacyHearthSeed(id, source));
 }

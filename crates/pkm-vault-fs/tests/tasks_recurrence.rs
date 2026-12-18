@@ -5,9 +5,46 @@
 
 use std::fs;
 
+use pkm_core::task_dates::{TaskDates, next_dates_owned, parse_repeat};
 use pkm_vault_fs::{AddTaskFields, TaskAction, Vault};
 
 const NOW: &str = "2026-12-11T09:05:00+01:00"; // Friday
+
+// The vault resolves `today` from the wall clock. Fixtures must do the
+// same: an expected date hardcoded from one calendar day breaks on the
+// next one.
+fn local_today() -> String {
+    jiff::ZonedDateTime::now().to_string()[..10].to_owned()
+}
+
+// The planner's weekly rule advances a due date to the first occurrence
+// strictly after `today`. Compute the expectation with that same rule so
+// the fixture holds whether today falls before or after the due date.
+fn weekly_due_after(due: &str, today: &str) -> String {
+    let rule = parse_repeat("every week").expect("weekly rule parses");
+    next_dates_owned(
+        &rule,
+        TaskDates {
+            due: Some(due),
+            ..TaskDates::default()
+        },
+        today,
+    )
+    .expect("weekly task advances")
+    .due
+    .expect("due advances")
+}
+
+// The completion stamp carries the `today` the planner resolved. Deriving
+// the expected next due from it keeps the fixture independent of the test
+// host's time zone and of a midnight rollover during the test.
+fn stamped_today(replacement: &str) -> &str {
+    replacement
+        .rsplit_once("[completion:: ")
+        .expect("completion stamp in the planned line")
+        .1
+        .trim_end_matches(']')
+}
 
 fn vault_with(note: &str) -> (tempfile::TempDir, Vault) {
     let root = tempfile::tempdir().unwrap();
@@ -18,40 +55,60 @@ fn vault_with(note: &str) -> (tempfile::TempDir, Vault) {
 
 #[test]
 fn completing_a_recurring_task_spawns_the_next_occurrence() {
+    // Today is on or after the due date: the spawn moves forward.
+    let due = "2026-12-11";
     let before =
-        "- [ ] Sweep floors \u{1f501} every week \u{1f4c5} 2026-12-11 #task\n- [ ] Other\n";
-    let (root, vault) = vault_with(before);
+        format!("- [ ] Sweep floors \u{1f501} every week \u{1f4c5} {due} #task\n- [ ] Other\n");
+    let (root, vault) = vault_with(&before);
     let receipt = vault
         .complete_task("Notes.md", Some(1), None, TaskAction::Done, None)
         .unwrap();
-    let expected_next = "- [ ] Sweep floors \u{1f501} every week \u{1f4c5} 2026-12-18 #task";
-    assert_eq!(receipt.next_line.as_deref(), Some(expected_next));
+    let today = stamped_today(&receipt.replacement);
+    let next_due = weekly_due_after(due, today);
+    let expected_next =
+        format!("- [ ] Sweep floors \u{1f501} every week \u{1f4c5} {next_due} #task");
+    assert_eq!(receipt.next_line.as_deref(), Some(expected_next.as_str()));
     let after = fs::read_to_string(root.path().join("Notes.md")).unwrap();
     let expected = format!(
-        "- [x] Sweep floors \u{1f501} every week \u{1f4c5} 2026-12-11 #task [completion:: {}]\n{expected_next}\n- [ ] Other\n",
-        // today is resolved from the clock in `today_of`; the planner
-        // stamps the same day `complete_task` resolved.
-        receipt
-            .replacement
-            .rsplit("[completion:: ")
-            .next()
-            .unwrap()
-            .trim_end_matches(']')
+        "- [x] Sweep floors \u{1f501} every week \u{1f4c5} {due} #task [completion:: {today}]\n{expected_next}\n- [ ] Other\n"
+    );
+    assert_eq!(after, expected);
+}
+
+#[test]
+fn completing_a_recurring_task_due_after_today_spawns_the_next_occurrence() {
+    // A due date strictly after today: the spawn is one more week out.
+    let due = weekly_due_after("2026-12-11", &local_today());
+    let before =
+        format!("- [ ] Sweep floors \u{1f501} every week \u{1f4c5} {due} #task\n- [ ] Other\n");
+    let (root, vault) = vault_with(&before);
+    let receipt = vault
+        .complete_task("Notes.md", Some(1), None, TaskAction::Done, None)
+        .unwrap();
+    let today = stamped_today(&receipt.replacement);
+    let next_due = weekly_due_after(&due, today);
+    let expected_next =
+        format!("- [ ] Sweep floors \u{1f501} every week \u{1f4c5} {next_due} #task");
+    assert_eq!(receipt.next_line.as_deref(), Some(expected_next.as_str()));
+    let after = fs::read_to_string(root.path().join("Notes.md")).unwrap();
+    let expected = format!(
+        "- [x] Sweep floors \u{1f501} every week \u{1f4c5} {due} #task [completion:: {today}]\n{expected_next}\n- [ ] Other\n"
     );
     assert_eq!(after, expected);
 }
 
 #[test]
 fn dry_run_previews_the_spawn_without_writing() {
-    let before = "- [ ] Sweep [due:: 2026-12-11] [repeat:: every week] #task\n";
-    let (root, vault) = vault_with(before);
+    let due = "2026-12-11";
+    let before = format!("- [ ] Sweep [due:: {due}] [repeat:: every week] #task\n");
+    let (root, vault) = vault_with(&before);
     let receipt = vault
         .plan_complete_task("Notes.md", Some(1), None, TaskAction::Done)
         .unwrap();
-    assert_eq!(
-        receipt.next_line.as_deref(),
-        Some("- [ ] Sweep [due:: 2026-12-18] [repeat:: every week] #task")
-    );
+    let today = stamped_today(&receipt.replacement);
+    let next_due = weekly_due_after(due, today);
+    let expected_next = format!("- [ ] Sweep [due:: {next_due}] [repeat:: every week] #task");
+    assert_eq!(receipt.next_line.as_deref(), Some(expected_next.as_str()));
     assert_eq!(
         fs::read_to_string(root.path().join("Notes.md")).unwrap(),
         before,
