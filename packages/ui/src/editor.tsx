@@ -1057,15 +1057,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <div className="create-row">
           {newButton()}
           {creationAvailable && <span className="grow" />}
-          <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
-            aria-keyshortcuts="Control+K Meta+K" onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>
+          {/* One home control beside Search. The class stays stable for the
+              harnesses that use the sidebar's quick-open anchor. */}
+          {desktopView === "hearth" && hearthAvailable
+            ? <button type="button" className="icobtn quick-open" title={HEARTH.label} aria-label={HEARTH.label}
+              onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
+                style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
+            : <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
+              aria-keyshortcuts="Control+K Meta+K" onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
           <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
             onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         </div>
         <div className="sidebar-shortcuts">
-          {hearthAvailable && <button type="button" className="row hearth-open" aria-current={hearthOn}
-            onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
-              style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} />{HEARTH.label}</button>}
           <InboxNav count={inboxStatus.count} current={inboxOn}
             onOpen={() => selectView(INBOX)} />
           {tasks.enabled && (

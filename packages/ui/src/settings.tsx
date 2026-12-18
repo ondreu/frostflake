@@ -281,10 +281,12 @@ export function SettingsWorkspace({ initial, extra }: SettingsViewProps) {
 }
 
 const HOME_CHOICES: { value: HomeStart; label: string }[] = [
-  { value: "auto", label: t("hearth.settings.automatic", "Vault default") },
   { value: "hearth", label: t("workspace.hearth", "Hearth") },
   { value: "quick", label: t("workspace.quick", "Quick access") },
 ];
+// An older "auto" setting resolves to Hearth; show it as the default choice.
+const homeChoice = (value: HomeStart): HomeStart => value === "quick" ? "quick" : "hearth";
+const homeButtonHint = t("hearth.settings.buttonHint", "Home button beside Search: choose Hearth or Quick access.");
 
 function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
   const { settings, update, lineMode, setLineMode } = useSettings();
@@ -341,8 +343,8 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
           <div className="set-scroll">
             {added?.render()}
             {section === "workspace" && <>
-              <Row title={t("hearth.settings.desktop", "Desktop home page")} hint={t("hearth.settings.desktopHint", "Choose the home shown when there is no workspace to restore.")}>
-                <Choice label={t("hearth.settings.desktop", "Desktop home page")} value={settings.desktopHome}
+              <Row title={t("hearth.settings.desktop", "Desktop home page")} hint={homeButtonHint}>
+                <Choice label={t("hearth.settings.desktop", "Desktop home page")} value={homeChoice(settings.desktopHome)}
                   onChange={(desktopHome) => update({ desktopHome })} options={HOME_CHOICES} />
               </Row>
               <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Preview a folder or Notion export before writing into one new folder. The source is never changed.")}>
@@ -350,8 +352,8 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                   {t("import.open", "Open import wizard")}
                 </button>
               </Row>
-              <Row title={t("hearth.settings.phone", "Phone home page")} hint={t("hearth.settings.phoneHint", "Choose what opens on the phone after restarting the app.")}>
-                <Choice label={t("hearth.settings.phone", "Phone home page")} value={settings.phoneHome}
+              <Row title={t("hearth.settings.phone", "Phone home page")} hint={homeButtonHint}>
+                <Choice label={t("hearth.settings.phone", "Phone home page")} value={homeChoice(settings.phoneHome)}
                   onChange={(phoneHome) => update({ phoneHome })} options={HOME_CHOICES} />
               </Row>
             </>}

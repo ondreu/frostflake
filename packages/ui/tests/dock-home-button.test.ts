@@ -39,6 +39,6 @@ test("D3: Settings offers a two-way home button choice with Hearth as the defaul
   assert.match(choices[0], /value:\s*"quick"/);
   assert.doesNotMatch(choices[0], /value:\s*"auto"/,
     "the settings choice is Hearth or Quick access, not an ambiguous third option");
-  assert.match(settings, /t\("hearth\.settings\.buttonHint",\s*"[^"]+Home button[^"]+"\)/,
+  assert.match(settings, /t\("hearth\.settings\.buttonHint",\s*"[^"]*Home button[^"]*"\)/,
     "the new hint uses a stable key with an English default naming the Home button");
 });
