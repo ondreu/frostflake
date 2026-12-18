@@ -11,6 +11,7 @@ import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
+import { folderMethods } from "./folder-host.ts";
 import { describeHostError } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
@@ -601,6 +602,7 @@ export function browserHost(
     return paths.map((path) => ({ path, missing: !present.has(path) }));
   };
   const host: NoteHost = {
+    ...(readOnly ? {} : folderMethods(core, store, onWrite)),
     async capabilities() {
       return { write: !readOnly, batch: false, recover: false, search: true };
     },

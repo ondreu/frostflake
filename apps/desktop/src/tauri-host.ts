@@ -1,5 +1,5 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
-import type { DeletedEntry, LocalVersion, RestoreResult } from "../../../packages/ui/src/host";
+import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
@@ -32,7 +32,17 @@ function isMissingCommand(error: unknown): boolean {
   return /not found|unknown command/i.test(String(error));
 }
 
+async function applyFolder(plan: FolderPlan, kind: FolderAction["kind"]): Promise<FolderReceipt> {
+  if (plan.action.kind !== kind) throw new Error("This folder plan is for a different action.");
+  return invoke<FolderReceipt>("apply_folder", { plan });
+}
+
 export const tauriHost: NoteHost = {
+  planFolder: (action: FolderAction) => invoke<FolderPlan>("plan_folder", { action }),
+  moveFolder: (plan) => applyFolder(plan, "move"),
+  renameFolder: (plan) => applyFolder(plan, "move"),
+  deleteFolder: (plan) => applyFolder(plan, "delete"),
+  undoFolder: (id: string) => invoke<FolderReceipt>("undo_folder", { id }),
   async capabilities() {
     const [write, batch, recover] = await Promise.all([
       invoke<boolean>("can_write"), invoke<boolean>("can_batch"), invoke<boolean>("can_recover"),

@@ -17,6 +17,7 @@ use pkm_mesh_native::{service::MeshService, state::MeshState};
 use pkm_retrieval::PassageEmbedder;
 use pkm_retrieval::metadata::TagMatch;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus, config::read_private};
+use pkm_vault_fs::folders::FolderAction;
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
     DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
@@ -1653,6 +1654,20 @@ struct TrashPath {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct PreviewFolder {
+    action: FolderAction,
+}
+#[derive(Deserialize, JsonSchema)]
+struct ApplyFolder {
+    action: FolderAction,
+    expected_revision: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct UndoFolder {
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PinNote {
     /// Path to an existing note relative to the vault root.
     path: String,
@@ -2898,6 +2913,14 @@ impl Server {
         sync: Option<Replica>,
         _audit_log: Option<PathBuf>,
     ) -> Self {
+        let allow_write = allow_write
+            && match vault.recover_folder_operations() {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::error!("folder operation recovery failed: {}", error.code());
+                    false
+                }
+            };
         let mut tool_router = Self::tool_router();
         if sync.is_none() {
             tool_router.remove_route("sync_status");
@@ -2974,6 +2997,8 @@ impl Server {
             }
         }
         if !allow_write || !vault.can_batch() {
+            tool_router.remove_route("apply_folder");
+            tool_router.remove_route("undo_folder");
             tool_router.remove_route("rename_object_type");
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
@@ -5928,6 +5953,77 @@ impl Server {
     }
 
     #[tool(
+        description = "Preview moving or deleting a folder tree. Returns entries, link edits, problems, collisions, and revision.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_folder(
+        &self,
+        Parameters(input): Parameters<PreviewFolder>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.plan_folder(input.action))
+            .await
+            .map_err(|_| ErrorData::internal_error("Folder preview failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Apply a folder operation after preview_folder. Replans and checks expected_revision before writing. Requires --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_folder(
+        &self,
+        Parameters(input): Parameters<ApplyFolder>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let plan = vault.plan_folder(input.action)?;
+            if plan.revision != input.expected_revision {
+                return Err(VaultError::FolderChanged);
+            }
+            vault.apply_folder(&plan)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Folder operation failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Undo a folder move or trash operation by its receipt id. Requires --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn undo_folder(
+        &self,
+        Parameters(input): Parameters<UndoFolder>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.undo_folder(&input.id))
+            .await
+            .map_err(|_| ErrorData::internal_error("Folder undo failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
         description = "Move one note (or sheet, canvas, base, or plain drawing) to the trash at its expected_revision: the file moves to `.trash/<its path>` (numbered on repeats) instead of being removed, so it stays restorable with list_trash and restore_from_trash. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte) and trash_path. First call with dry_run true: the result lists broken_links and trash_path without writing; it works without --allow-write. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and moves nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs --allow-write and batch state.",
         annotations(
             read_only_hint = false,
@@ -8241,6 +8337,70 @@ mod tests {
 
     fn server(root: &std::path::Path, allow_write: bool) -> Server {
         Server::new(Vault::open(root).unwrap(), allow_write, None, None)
+    }
+
+    #[tokio::test]
+    async fn folder_mcp_preview_apply_and_undo_round_trip() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("Folder")).unwrap();
+        fs_write(&root.path().join("Folder/Child.md"), "# Child\n");
+        let read = server(root.path(), false);
+        let preview = structured(
+            &read
+                .preview_folder(call_params::<PreviewFolder>(json!({
+                    "action": {"kind":"move", "path":"Folder", "new_path":"Renamed"}
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(preview["from"], "Folder", "{preview}");
+        assert_eq!(preview["to"], "Renamed", "{preview}");
+        assert!(
+            root.path().join("Folder/Child.md").exists(),
+            "preview wrote files"
+        );
+
+        let refusal = structured(
+            &read
+                .apply_folder(call_params::<ApplyFolder>(json!({
+                    "action": {"kind":"move", "path":"Folder", "new_path":"Renamed"},
+                    "expected_revision": preview["revision"]
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(refusal["error"], "read_only", "{refusal}");
+
+        let state = tempfile::tempdir().unwrap();
+        let writer = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        let applied = structured(
+            &writer
+                .apply_folder(call_params::<ApplyFolder>(json!({
+                    "action": {"kind":"move", "path":"Folder", "new_path":"Renamed"},
+                    "expected_revision": preview["revision"]
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(applied["from"], "Folder", "{applied}");
+        assert!(root.path().join("Renamed/Child.md").exists());
+        assert!(!root.path().join("Folder").exists());
+        let undone = structured(
+            &writer
+                .undo_folder(call_params::<UndoFolder>(json!({
+                    "id": applied["id"]
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(undone["from"], "Renamed", "{undone}");
+        assert!(root.path().join("Folder/Child.md").exists());
+        assert!(!root.path().join("Renamed").exists());
     }
 
     fn scoped_server(

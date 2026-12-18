@@ -32,6 +32,7 @@ mod conventions;
 mod daily;
 mod digest;
 mod durable;
+pub mod folders;
 mod inbox;
 mod link_update;
 #[cfg(target_os = "linux")]
@@ -164,6 +165,9 @@ pub const CRASH_POINTS: &[&str] = &[
     "recovery_prepared",
     "recovery_exchanged",
     "move_renamed",
+    "folder_link_written",
+    "folder_case_staged",
+    "folder_renamed",
     "move_link_updated",
     "move_pinned_updated",
     "tag_rename_note",
@@ -194,6 +198,7 @@ pub enum VaultError {
     RecoveryUnavailable,
     RecoveryNotFound,
     RecoveryChanged,
+    FolderChanged,
     RecoveryRequired {
         id: String,
     },
@@ -351,6 +356,7 @@ impl fmt::Display for VaultError {
             Self::RecoveryChanged => {
                 formatter.write_str("recovery versions changed; review them again")
             }
+            Self::FolderChanged => formatter.write_str("the folder or a related file changed; review the plan again"),
             Self::RecoveryRequired { id } => write!(formatter, "review recovery record {id}"),
             Self::InvalidConfigPath => {
                 formatter.write_str("a vault config path must be under .frostflake/")
@@ -514,6 +520,7 @@ impl VaultError {
             Self::RecoveryUnavailable => "recovery_unavailable",
             Self::RecoveryNotFound => "recovery_not_found",
             Self::RecoveryChanged => "recovery_changed",
+            Self::FolderChanged => "folder_changed",
             Self::RecoveryRequired { .. } => "recovery_required",
             Self::OutOfScope => "out_of_scope",
             Self::InboxReadOnly => "read_only",
