@@ -57,7 +57,7 @@ tabs), context, and the agent dock under the context panel.
 | Vault switcher (mark, name, kind) | Switch or add vaults; the second line says local, synced, or read-only. |
 | Collapse | Sidebar becomes a rail of icons. |
 | **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). |
-| Quick access | A workspace tab with recent notes and a searchable file and command list. Ctrl/⌘ K also opens the command palette from any workspace. |
+| Home button (Hearth / Quick access) | Exactly one button beside Search, chosen in Settings → Workspace: Hearth by default, or Quick access when selected. It opens that home; the other is not offered as a second shortcut. Quick access itself holds recent notes and a searchable file and command list, and Ctrl/⌘ K still opens its command palette from any workspace. |
 | Search (magnifier) | Opens Deep search with vault filters. The native local model supplies semantic ranking when available. Browser semantic search is planned. |
 | Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
 | Tasks | The tasks view, with the open count. |
@@ -252,7 +252,10 @@ exclude/include patterns), Agents, Keyboard, About.
 
 ## Mobile
 
-One app with a bottom dock: Hearth, Inbox, Tasks, Daily, Agent.
+One app with a bottom dock: Home (Hearth only when Hearth is chosen), Inbox,
+Tasks, Daily, Agent. The single home button beside Search opens Hearth by
+default or Quick access when selected in Settings; the dock carries no second
+Hearth entry, and neither home screen is removed.
 
 - **Home**: explorer (Files / Tags / Objects), Graph pill, sync pill,
   settings, search, and a floating new-object button.

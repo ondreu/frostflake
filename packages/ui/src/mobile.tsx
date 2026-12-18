@@ -130,7 +130,10 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
   }, [docPath]);
 
   const items = dockItems<MobileDockItem>([
-    { id: "home", label: t("workspace.hearth", "Hearth"), icon: "home", render: () => null },
+    // The Hearth dock entry exists only for the Hearth choice; with Quick
+    // access chosen, the sole home button is the one beside phone Search.
+    { id: "home", label: t("workspace.hearth", "Hearth"), icon: "home",
+      visible: homeView === "hearth", render: () => null },
     ...(home ? [{ id: "files", label: t("workspace.explorer", "Explorer"), icon: "folder" as const, render: () => null }] : []),
     ...dock,
     { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },

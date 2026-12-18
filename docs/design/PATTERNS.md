@@ -29,9 +29,9 @@ See BRAND. Three equal choices: Create a vault (default ready-to-use Frostflake 
 ## Final review refinements
 
 - Sidebar Files, Tags and Objects are functional separate modes; pin top-level controls and footer, scroll only the explorer content. Search icon sits beside New object; Canvas, drawings and Bases are files, not fixed navigation actions. New object opens a compact single-column type menu.
-- New tab / no tabs: Quick access, search and recent notes; never create a file until requested. Subtle Hexafold and optional slow Glacier snowfall.
+- New tab / no tabs: one home button beside Search — Hearth by default, Quick access when chosen in Settings — plus search and recent notes; no duplicate home shortcut. Never create a file until requested. Subtle Hexafold and optional slow Glacier snowfall.
 - Graph: RAG similarity 30–100% maps linearly to 0–70% edge opacity; below 30% invisible. Solid wikilinks stay distinct. Click a node to open the second editor; preserve pan/zoom.
 - Tasks: desktop List, Board and complete Eisenhower Matrix (urgent/not urgent × important/not important); phone List only. Native inline task metadata.
 - AI dock: visible horizontal resize affordance in the 8px gap; keyboard and pointer resizing; retain height per device. Full chat can open as a tab.
-- Phone: Properties control directly below note title opens a dedicated editable frontmatter surface. Bases open from files and object types with native table/cards/board, horizontal scrolling as necessary. Three-stage bottom toolbars remain in visual workspaces, safe-area aware.
+- Phone: Properties control directly below note title opens a dedicated editable frontmatter surface. Bases open from files and object types with native table/cards/board, horizontal scrolling as necessary. Three-stage bottom toolbars remain in visual workspaces, safe-area aware. The dock has no separate Hearth item when Quick access is chosen; home is the single button beside Search.
 - Editor's source, width and history belong in secondary toolbar options, not prominent header chrome.
