@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The native desktop window checks: builds the desktop app with its bundled
 # frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
-# scripts/desktop_window.mjs, desktop_attachments.mjs, desktop_embeds.mjs,
-# desktop_sync.mjs, desktop_welcome.mjs, desktop_mesh.mjs, desktop_mesh_setup.mjs,
-# desktop_mesh_two_apps.mjs, and desktop_server_setup.mjs on synthetic vaults.
+# scripts/desktop_window.mjs, desktop_tags_search.mjs, desktop_daily_open.mjs,
+# desktop_attachments.mjs, desktop_embeds.mjs, desktop_sync.mjs, desktop_welcome.mjs,
+# desktop_mesh.mjs, desktop_mesh_setup.mjs, desktop_mesh_two_apps.mjs, and
+# desktop_server_setup.mjs on synthetic vaults.
 #
 # Needs WebKitGTK 4.1 (libwebkit2gtk-4.1-dev), WebKitWebDriver
 # (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
@@ -64,6 +65,8 @@ window_scripts() {
   step "desktop window"
   node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
   node scripts/desktop_tags_search.mjs "$desktop"
+  step "desktop daily quick access"
+  node scripts/desktop_daily_open.mjs "$desktop"
   # V9R-08: WM refuses borderless mode; the window still starts with native
   # chrome and a note can be created and saved (test-only debug switch).
   node scripts/desktop_native_chrome.mjs "$desktop"
