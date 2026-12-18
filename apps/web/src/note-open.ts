@@ -23,6 +23,13 @@ export function noteReadFailure(
     : { code: "note_missing", message: t("note.missingPlain", MISSING_NOTE_MESSAGE) };
 }
 
+/** A failure the core or host already put into words keeps its own code. */
+export function isShapedHostError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const shaped = error as { kind?: unknown; code?: unknown };
+  return typeof shaped.kind === "string" || typeof shaped.code === "string";
+}
+
 /** A stable, recoverable failure for a note file that is no longer stored. */
 export function missingFile(path: string): Error & { kind: string; code: string } {
   const error = new Error(`The note ${path} is not in this vault.`) as Error & { kind: string; code: string };
