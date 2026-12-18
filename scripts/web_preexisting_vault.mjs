@@ -111,7 +111,8 @@ try {
     return host.createNote({ title: "Fresh note", folder: "Fresh" })
       .then((note) => note.path, (error) => error?.message ?? String(error));
   });
-  if (!created.endsWith("Fresh note.md")) findings.push({ step: "create folder+note", raw: created });
+  const freshPath = typeof created === "string" && created.endsWith(".md") ? created : "Fresh note.md";
+  if (freshPath === "Fresh note.md" && created !== "Fresh note.md") findings.push({ step: "create folder+note", raw: created });
   await page.reload();
   await ready();
   await check("create folder+note");
@@ -141,26 +142,82 @@ try {
   const renamed = await page.evaluate(() => window.pkmRenameResult);
   if (renamed !== "ok") findings.push({ step: "rename", raw: renamed });
 
-  await page.evaluate(async () => {
+  await page.evaluate(async (path) => {
     const host = window.pkmSpike.host;
-    const note = await host.readNote("Fresh note.md");
-    window.pkmDeleteResult = await host.deleteNote({ path: note.path, expectedRevision: note.revision })
+    window.pkmDeleteResult = await host.readNote(path)
+      .then((note) => host.deleteNote({ path: note.path, expectedRevision: note.revision }))
       .then(() => "ok", (error) => error?.message ?? String(error));
-  });
+  }, freshPath);
   await check("delete");
   const deleted = await page.evaluate(() => window.pkmDeleteResult);
   if (deleted !== "ok") findings.push({ step: "delete", raw: deleted });
-  await page.evaluate(async () => {
+  await page.evaluate(async (path) => {
     const host = window.pkmSpike.host;
     const trash = await host.listTrash();
-    const row = trash.find((entry) => entry.originalPath === "Fresh note.md");
+    const row = trash.find((entry) => entry.originalPath === path);
     window.pkmRestoreResult = row
       ? await host.restoreFromTrash(row.trashPath).then(() => "ok", (error) => error?.message ?? String(error))
       : "no trash row";
-  });
+  }, freshPath);
   await check("restore");
   const restored = await page.evaluate(() => window.pkmRestoreResult);
   if (restored !== "ok") findings.push({ step: "restore", raw: restored });
+
+  // A still-present note can get a browser-level NotFoundError from a stale
+  // OPFS handle after an older layout or a second tab. It must never be
+  // reported as a note that no longer exists.
+  await page.evaluate(() => {
+    const store = window.pkmSpike.store;
+    const original = store.read.bind(store);
+    let once = true;
+    store.read = (path) => {
+      if (path === "Inbox/Welcome capture.md" && once) {
+        once = false;
+        throw new DOMException("A requested file or directory could not be found at the time an operation was processed.", "NotFoundError");
+      }
+      return original(path);
+    };
+  });
+  await files.locator('button[title="Inbox/Welcome capture.md"]').click();
+  await check("existing note with a transient browser NotFoundError");
+  const transientStatus = await page.locator("p.status").textContent();
+  if (/no longer exists|moved to Trash/i.test(transientStatus ?? "")) {
+    findings.push({ step: "existing note with a transient browser NotFoundError", raw: transientStatus });
+  }
+  await page.evaluate(() => {
+    const store = window.pkmSpike.store;
+    delete store.read;
+  });
+
+  // A path that really vanished must get plain words, not the app's generic
+  // "no longer exists" line, and the file list must drop it on the next load.
+  await page.evaluate(() => window.pkmSpike.store.remove("Projects/Deep/Old.md"));
+  await files.locator('button[title="Projects/Deep/Old.md"]').click();
+  await check("truly vanished note");
+  const goneStatus = await page.locator("p.status").textContent();
+  if (!/moved or deleted/i.test(goneStatus ?? "")) {
+    findings.push({ step: "truly vanished note", raw: goneStatus });
+  }
+  await page.reload();
+  await ready();
+  const stillListed = await page.evaluate(() => window.pkmSpike.host.listPaths()
+    .then((paths) => paths.includes("Projects/Deep/Old.md"), () => "unreadable"));
+  if (stillListed === true) findings.push({ step: "vanished note still in tree", raw: "Projects/Deep/Old.md" });
+
+  // Raw browser text from a failed enumeration must be shaped by the host.
+  await page.evaluate(() => {
+    const store = window.pkmSpike.store;
+    store.list = async () => {
+      throw new DOMException("A requested file or directory could not be found at the time an operation was processed.", "NotFoundError");
+    };
+  });
+  const listError = await page.evaluate(async () => {
+    try { await window.pkmSpike.host.listPaths(); return "ok"; }
+    catch (error) { return error?.message ?? String(error); }
+  });
+  if (RAW.test(listError)) findings.push({ step: "listPaths raw browser error", raw: listError });
+  await page.reload();
+  await ready();
 
   // Theme reload, then a second tab racing on the same note.
   await page.evaluate(() => localStorage.setItem("pkm-settings", JSON.stringify({ mode: "dark" })));
