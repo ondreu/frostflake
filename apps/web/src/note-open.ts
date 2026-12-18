@@ -26,8 +26,8 @@ export function noteReadFailure(
 /** A failure the core or host already put into words keeps its own code. */
 export function isShapedHostError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  const shaped = error as { kind?: unknown; code?: unknown };
-  return typeof shaped.kind === "string" || typeof shaped.code === "string";
+  const shaped = error as { kind?: unknown; code?: unknown; error?: unknown };
+  return typeof shaped.kind === "string" || typeof shaped.code === "string" || typeof shaped.error === "string";
 }
 
 /** A stable, recoverable failure for a note file that is no longer stored. */
