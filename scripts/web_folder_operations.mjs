@@ -46,8 +46,11 @@ try {
           const { loadCore } = await import("/src/core.ts");
           const { openStore } = await import("/src/storage.ts");
           const { browserHost } = await import("/src/browser-host.ts");
+          const { openWebSnapshots, withSnapshots } = await import("/src/snapshots.ts");
           const core = await loadCore("/pkm_web.wasm");
-          const { store } = await openStore(core, kind, name);
+          const { store: raw } = await openStore(core, kind, name);
+          const snapshots = await openWebSnapshots(name, raw.kind);
+          const store = snapshots ? withSnapshots(raw, snapshots) : raw;
           window.fixture = { store, host: browserHost(core, store) };
         }, { kind, name });
       }

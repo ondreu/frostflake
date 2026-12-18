@@ -90,8 +90,10 @@ export class OpfsStore implements NoteStore {
   static async open(core: Core, name = "rust-pkm-spike"): Promise<OpfsStore> {
     const origin = await navigator.storage.getDirectory();
     const root = await origin.getDirectoryHandle(name, { create: true });
-    const side = await origin.getDirectoryHandle(".pkm-folder-state", { create: true });
-    const directory = await side.getDirectoryHandle(name, { create: true });
+    // Keep recovery records beside the existing private history, outside
+    // the vault's file tree and its sync/export listings.
+    const side = await origin.getDirectoryHandle(`${name}-snapshots`, { create: true });
+    const directory = await side.getDirectoryHandle("folder-operations", { create: true });
     const pending = await directory.getFileHandle("pending", { create: true });
     return new OpfsStore(root, core, name, { directory, pending });
   }
