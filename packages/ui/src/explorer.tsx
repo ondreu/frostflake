@@ -460,7 +460,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 aria-expanded={expanded.has(entry.path)} title={entry.path} data-explorer-folder={entry.path}
                 data-note-count={folderCount(entry.path)} data-drop-folder={entry.path}
                 style={{ paddingLeft: depth * 14 + 6 }}
-                onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
+                onFocus={() => setSelection({ kind: "folder", path: entry.path })}
+              onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
                 onDragEnter={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
                 onDragOver={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
                 onDragLeave={(event) => dragOut(event, entry.path)}
@@ -490,6 +491,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               onDragEnd={() => clearDrag()}
               onDragOver={(event) => { event.stopPropagation(); dragOver(event, parentFolder(entry.path)); }}
               onDrop={(event) => { event.stopPropagation(); void dropFiles(event, parentFolder(entry.path)); }}
+              onFocus={() => setSelection({ kind: "note", path: entry.path })}
               onKeyDown={(event) => {
                 if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); openBeside(entry.path); }
               }}
