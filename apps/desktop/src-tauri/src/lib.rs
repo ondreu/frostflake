@@ -132,7 +132,7 @@ mod window_chrome_tests {
     /// A successful borderless request keeps the in-app title bar.
     #[test]
     fn accepted_borderless_mode_keeps_the_app_title_bar() {
-        assert_eq!(window_chrome_after(Ok(())), WindowChrome::App);
+        assert_eq!(window_chrome_after(Ok::<(), &str>(())), WindowChrome::App);
     }
 }
 
