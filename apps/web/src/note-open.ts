@@ -43,6 +43,25 @@ export function describeHostError(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
+export type RecoveryNotice = { key: string; defaultText: string };
+
+/**
+ * A vault opened through storage fallback looks empty when its own store
+ * still holds notes. Only that case earns a notice: same-store emptiness is
+ * an empty vault, and a store with no files has nothing to recover.
+ */
+export function emptyStoreRecoveryMessage(
+  requested: "opfs" | "indexeddb",
+  opened: "opfs" | "indexeddb" | "memory",
+  storedFiles: number,
+): RecoveryNotice | null {
+  if (requested === opened || storedFiles <= 0) return null;
+  return {
+    key: "vault.storageRecovery",
+    defaultText: "This notebook looks empty, but its notes were not deleted: they are still in {kind} storage. Reopen it where that storage is available.",
+  };
+}
+
 /** Files still present in a store tree; entries that vanish are skipped. */
 export async function visibleFiles(root: FileSystemDirectoryHandle): Promise<{ path: string; file: File }[]> {
   const found: { path: string; file: File }[] = [];

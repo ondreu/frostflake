@@ -117,8 +117,18 @@ export class VaultList {
     for (const id of removed) gone.add(id);
     const merged = new Map<string, BrowserVault>();
     for (const vault of vaults) if (!gone.has(vault.id)) merged.set(vault.id, vault);
-    for (const vault of parsedList(this.storage)) {
+    const stored = parsedList(this.storage);
+    for (const vault of stored) {
       if (!gone.has(vault.id) && !merged.has(vault.id)) merged.set(vault.id, vault);
+    }
+    // The name check in create() reads a snapshot; two tabs can both pass it.
+    // Re-check at write time against the list as it exists now: a late create
+    // with a taken name must be refused instead of registering a second
+    // "Notes" that opens as an empty-looking notebook.
+    for (const vault of vaults) {
+      if (stored.some((other) => other.id !== vault.id && other.name === vault.name && !gone.has(other.id))) {
+        throw new Error(`This browser already has a vault named ${vault.name}. Choose another name.`);
+      }
     }
     this.storage.setItem(FORGOTTEN_KEY, JSON.stringify([...gone]));
     this.storage.setItem(LIST_KEY, JSON.stringify([...merged.values()]));

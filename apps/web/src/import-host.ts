@@ -26,6 +26,8 @@ export type PickResult = { label: string; zip: boolean; files: PickedFile[] };
 
 export type NoteStoreLike = {
   writeIf(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
+  /** Present on real stores; a non-empty answer refuses the import. */
+  list?(): Promise<string[]>;
 };
 
 export type WebImportDeps = {
@@ -231,6 +233,12 @@ export function webImportHost(
         ? await deps.openStore(core, kind, location)
         : await defaultStore(core, kind, location);
       const store = opened.store;
+      // A store name is a fresh random id, but never trust that it is empty:
+      // writing into an occupied store could replace notes the user already
+      // has. Refuse before the first write, and leave that store untouched.
+      if ((await store.list?.() ?? []).length > 0) {
+        throw new Error("This notebook's storage is not empty. Nothing was written.");
+      }
 
       const written: string[] = [];
       const skipped: Skip[] = [];
