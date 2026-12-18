@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as noteOpen from "../src/note-open.ts";
 import { webImportHost, type ImportCall, type PickResult } from "../src/import-host.ts";
-import { LIST_KEY, VaultList, type ListStorage } from "../src/vaults.ts";
+import { LIST_KEY, VaultList, type BrowserVault, type ListStorage } from "../src/vaults.ts";
 
 const profile = { preset: "folders" as const, nesting: 1, structure: 2 };
 const encoder = new TextEncoder();
@@ -49,6 +49,27 @@ test("two tabs cannot both register a vault named Notes: the second create is re
   const registered = new VaultList(store).list();
   assert.equal(registered.length, 1);
   assert.equal(registered[0].name, "Notes");
+});
+
+test("pre-existing duplicate names do not block touch() or a new create()", () => {
+  const store = memoryStorage();
+  const ids = ["1".repeat(32), "2".repeat(32)];
+  const first: BrowserVault = {
+    id: ids[0], name: "Notes", kind: "app", writable: true, last_opened: 1,
+    location: `notes-${ids[0]}`, store: "opfs", profile,
+  };
+  const second: BrowserVault = { ...first, id: ids[1], location: `notes-${ids[1]}`, last_opened: 2 };
+  store.map.set(LIST_KEY, JSON.stringify([first, second]));
+  const list = new VaultList(store, () => 3);
+
+  // A user who already has two same-named vaults (for example after an
+  // earlier import) must still be able to open either and make a new one.
+  assert.equal(list.touch(ids[0])?.id, ids[0], "opening an existing vault must succeed");
+  assert.equal(list.create("Journal", "indexeddb", profile).name, "Journal", "a new name must succeed");
+  assert.deepEqual(
+    new VaultList(store).list().map((vault) => vault.name).sort(),
+    ["Journal", "Notes", "Notes"],
+  );
 });
 
 test("import never writes into, or deletes, a store that already holds notes", async () => {
