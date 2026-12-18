@@ -57,6 +57,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
   const dragCancelled = useRef(false);
+  const draggingRef = useRef<string | null>(null);
   const hoverTimer = useRef<number | null>(null);
   const suppressClickUntil = useRef(0);
   const folderInput = useRef<HTMLInputElement | null>(null);
@@ -197,13 +198,14 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   function clearDrag() {
     if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
     hoverTimer.current = null;
+    draggingRef.current = null;
     setDragging(null);
     setDropFolder(null);
     dragCancelled.current = false;
   }
 
   function dragOver(event: React.DragEvent, folder: string) {
-    if (event.dataTransfer?.files?.length || !dragging || !editable) return;
+    if (event.dataTransfer?.files?.length || !draggingRef.current || !editable) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dropFolder !== folder) {
@@ -228,12 +230,12 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   }
 
   useEffect(() => {
-    if (!dragging) return;
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { dragCancelled.current = true; clearDrag(); } };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && draggingRef.current) { dragCancelled.current = true; clearDrag(); }
+    };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragging]);
+  }, []);
 
   /** Moves a row's file to the trash at its current revision. */
   async function deleteFromRow(path: string) {
@@ -479,6 +481,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               draggable={editable && !!host.moveNote}
               onDragStart={(event) => {
                 dragCancelled.current = false;
+                draggingRef.current = entry.path;
                 setDragging(entry.path);
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("application/x-frostflake-path", entry.path);
@@ -546,7 +549,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
           </button>
         </div>
       )}
-      <nav aria-label="Files" className={dropFolder === null ? "" : "is-dragging"}
+      <nav aria-label="Files" className={dragging ? "is-dragging" : ""}
         data-explorer-caps={JSON.stringify(caps)}
         {...longPress}
         onKeyDown={onTreeKey}
