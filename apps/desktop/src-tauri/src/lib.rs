@@ -88,6 +88,45 @@ struct PlatformInfo {
     folder_picker: bool,
 }
 
+/// Which side draws the window's title strip and controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowChrome {
+    /// Borderless window: the app draws the strip and its own controls.
+    App,
+    /// The window manager kept its chrome: no in-app strip is drawn.
+    Native,
+}
+
+/// Decides the title bar from the result of `set_decorations(false)`. The
+/// decision is a pure function so the refusal path can be tested without a
+/// window manager. Passing the result keeps the call site honest.
+fn window_chrome_after<E>(decorations: Result<(), E>) -> WindowChrome {
+    let _ = decorations;
+    // V9R-08: every result is currently treated as success. A refused
+    // request therefore leaves the app drawing a second title bar.
+    WindowChrome::App
+}
+
+#[cfg(test)]
+mod window_chrome_tests {
+    use super::{window_chrome_after, WindowChrome};
+
+    /// A window manager that refuses borderless mode must keep native chrome.
+    #[test]
+    fn refused_borderless_mode_uses_native_chrome() {
+        assert_eq!(
+            window_chrome_after(Err("decorations refused by the window manager")),
+            WindowChrome::Native
+        );
+    }
+
+    /// A successful borderless request keeps the in-app title bar.
+    #[test]
+    fn accepted_borderless_mode_keeps_the_app_title_bar() {
+        assert_eq!(window_chrome_after(Ok(())), WindowChrome::App);
+    }
+}
+
 type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
 /// App configuration outside every vault.
