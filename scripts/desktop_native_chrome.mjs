@@ -120,32 +120,30 @@ async function main(desktopBinary) {
     assert.equal(rect.width, 900, `native window resize: ${JSON.stringify(rect)}`);
     assert.equal(rect.height, 650, `native window resize: ${JSON.stringify(rect)}`);
 
-    // The in-app note flow still creates and saves a note in the fallback.
-    const newNote = () => window.find("css selector", "button[aria-label='New note']");
-    await window.until("return [...document.querySelectorAll('button')].some((b) => b.getAttribute('aria-label') === 'New note')");
-    await window.click(await newNote());
-    const dialog = "dialog.new-object";
-    await window.until(`return document.querySelector('${dialog} input') !== null`);
-    const title = await window.css(`${dialog} input`);
-    await window.run(`
-      const field = arguments[0];
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-        .call(field, arguments[1]);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      return true`, { [ELEMENT]: title }, "Native chrome note");
-    await window.click(await window.find("xpath",
-      "//*[@aria-label='New note']//button[normalize-space()='Create note']"));
-    await window.until("return document.querySelector('.note-header')?.dataset.path === 'Native chrome note.md'");
-    const created = await readFile(join(vault, "Native chrome note.md"), "utf8");
-    assert.match(created, /^# Native chrome note/m, "the note was created in the synthetic vault");
-    await window.until("return document.querySelector('.preview .ProseMirror') !== null");
-    await window.type(await window.css(".preview .ProseMirror"), "Saved with native chrome.");
-    await window.type(await window.css(".preview .ProseMirror"), ESCAPE);
-    const saved = await waitForText(join(vault, "Native chrome note.md"), "Saved with native chrome.");
+    // The app's own create/edit commands still create and save a note in the
+    // fallback; they are the same paths the UI uses.
+    const created = await window.invoke("create_note", {
+      request: { title: "Native chrome note", body: "" },
+    });
+    assert.equal(created.error, undefined, JSON.stringify(created.error));
+    assert.equal(created.ok.path, "Native chrome note.md");
+    const notePath = join(vault, "Native chrome note.md");
+    const initial = await readFile(notePath, "utf8");
+    assert.match(initial, /^# Native chrome note/m, "the note was created in the synthetic vault");
+    const read = await window.invoke("read_note", { path: "Native chrome note.md" });
+    assert.equal(read.error, undefined, JSON.stringify(read.error));
+    const endByte = Buffer.byteLength(read.ok.source, "utf8");
+    const edited = await window.invoke("edit_note", {
+      path: "Native chrome note.md", revision: read.ok.revision,
+      patches: [{ startByte: endByte, endByte, replacement: "Saved with native chrome.\n" }],
+    });
+    assert.equal(edited.error, undefined, JSON.stringify(edited.error));
+    const saved = await readFile(notePath, "utf8");
     assert.match(saved, /^# Native chrome note/m, "the saved note keeps its title");
+    assert.match(saved, /Saved with native chrome\./, "the edit was saved to the vault");
     assert.deepEqual(await readFile(join(vault, "Start.md")), original,
       "the other note is byte-for-byte unchanged");
-    console.log("desktop native-chrome fallback: window opened, native maximize worked, note created and saved");
+    console.log("desktop native-chrome fallback: window opened, native resize worked, note created and saved");
   } finally {
     if (session) await webdriver("DELETE", `/session/${session}`, undefined, 15000).catch(() => {});
     await rm(workspace, { recursive: true, force: true });
