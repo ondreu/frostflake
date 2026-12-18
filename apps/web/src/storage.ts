@@ -379,24 +379,6 @@ export async function openStore(core: Core, requested: string | null, name?: str
   return { store: await IndexedDbStore.open(core, name), fallbackReason: reason };
 }
 
-/**
- * Counts files in an OPFS store by name without creating it. Used only to
- * tell a genuinely empty vault from one whose storage fell back; a probe
- * must never recreate a directory that is missing.
- */
-export async function opfsFileCount(name: string): Promise<number> {
-  if (opfsUnavailableReason()) return 0;
-  try {
-    const origin = await navigator.storage.getDirectory();
-    const directory = await origin.getDirectoryHandle(name);
-    let count = 0;
-    for await (const entry of directory.entries()) count += 1;
-    return count;
-  } catch {
-    return 0;
-  }
-}
-
 /** Deletes a store's notes: the OPFS folder, or the IndexedDB database. */
 export async function deleteStore(kind: "opfs" | "indexeddb", name: string): Promise<void> {
   if (kind === "opfs") {

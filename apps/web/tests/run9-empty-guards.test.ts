@@ -113,3 +113,31 @@ test("an empty opened store with notes still in the vault's own store shows a re
   assert.equal(noteOpen.emptyStoreRecoveryMessage("opfs", "opfs", 2), null, "same store: no notice");
   assert.equal(noteOpen.emptyStoreRecoveryMessage("opfs", "indexeddb", 0), null, "nothing stored: no notice");
 });
+test("OPFS recovery probe counts existing entries without ever creating the directory", async () => {
+  const calls: unknown[][] = [];
+  const directory = {
+    async *entries() {
+      yield ["Note.md", { kind: "file" }];
+      yield ["Docs", { kind: "directory" }];
+    },
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis.navigator, "storage");
+  Object.defineProperty(globalThis.navigator, "storage", {
+    configurable: true,
+    value: {
+      getDirectory: async () => ({
+        getDirectoryHandle: async (name: string, options?: unknown) => {
+          calls.push([name, options]);
+          return directory;
+        },
+      }),
+    },
+  });
+  try {
+    assert.equal(await noteOpen.opfsFileCount("notes-abc"), 2);
+    assert.deepEqual(calls, [["notes-abc", undefined]], "the probe must not pass create: true");
+  } finally {
+    if (original) Object.defineProperty(globalThis.navigator, "storage", original);
+    else delete (globalThis.navigator as { storage?: unknown }).storage;
+  }
+});
