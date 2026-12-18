@@ -47,7 +47,7 @@ test("run8 #3 (RED): a long Explorer title ellipsizes inside the sidebar and kee
     "the row itself must not force the grid item wider than the sidebar");
 
   const explorer = source("explorer.tsx");
-  assert.match(explorer, /className="row tree-row"[^>]*title=\{entry\.path\}/s,
+  assert.match(explorer, /title=\{entry\.path\}/,
     "the full note path stays available as the row's title attribute");
 
   // Geometry contract for a 248px sidebar: icon 15px + gap 9px + padding

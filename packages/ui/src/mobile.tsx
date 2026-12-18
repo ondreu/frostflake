@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { AgentWorkspace, aiLabel } from "./agent-dock";
+import { AppContextMenu } from "./context-menu";
 import { activeDock, dockItems } from "./dock";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
 import { t } from "./i18n";
@@ -249,6 +250,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
           ))}
         </nav>
       )}
+      <AppContextMenu />
     </div>
   );
 }

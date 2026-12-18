@@ -1,14 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { explorerMenuItems, type ExplorerMenuCaps, type ExplorerMenuKind } from "./context-menu-model.ts";
 import { t } from "./i18n";
 
 type At = { x: number; y: number };
+type ExplorerRow = { kind: ExplorerMenuKind; path: string };
 
-/** The app's own right-click menu, so the webview never shows a browser menu. */
+function capsFrom(root: HTMLElement | null, noteCount: number): ExplorerMenuCaps {
+  const fallback: ExplorerMenuCaps = {
+    canWrite: false, hasDrawing: false, hasBeside: false,
+    noteCount, hasFolderWrite: false, hasDuplicate: false,
+  };
+  try { return { ...fallback, ...JSON.parse(root?.dataset.explorerCaps ?? "{}"), noteCount }; }
+  catch { return fallback; }
+}
+
+/** The app's own right-click menu, so the webview never shows a browser menu.
+ *  Explorer rows add their entries; other targets keep the editing entries. */
 export function AppContextMenu() {
   const [at, setAt] = useState<At | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLElement | null>(null);
+  const explorer = useRef<ExplorerRow | null>(null);
 
   useEffect(() => {
     const show = (event: MouseEvent) => {
@@ -16,6 +29,12 @@ export function AppContextMenu() {
       if (target?.closest("dialog") && !target.closest("[data-native-menu]")) return;
       event.preventDefault();
       row.current = target?.closest<HTMLElement>("[data-open-path]") ?? null;
+      const note = target?.closest<HTMLElement>("[data-explorer-note]");
+      const folder = target?.closest<HTMLElement>("[data-explorer-folder]");
+      const empty = target?.closest<HTMLElement>("[data-explorer-empty]");
+      explorer.current = note ? { kind: "note", path: note.dataset.explorerNote ?? "" }
+        : folder ? { kind: "folder", path: folder.dataset.explorerFolder ?? "" }
+          : empty ? { kind: "empty", path: "" } : null;
       setAt({ x: event.clientX, y: event.clientY });
     };
     const close = (event: Event) => {
@@ -71,10 +90,30 @@ export function AppContextMenu() {
   const left = Math.max(8, Math.min(at.x, window.innerWidth - 220));
   const top = Math.max(8, Math.min(at.y, window.innerHeight - 240));
   const path = row.current?.dataset.openPath;
+  const target = explorer.current;
+  const root = target ? document.querySelector<HTMLElement>("[data-explorer-caps]") : null;
+  const count = Number(target?.kind === "folder"
+    ? Array.from(document.querySelectorAll<HTMLElement>("[data-explorer-folder]"))
+      .find((element) => element.dataset.explorerFolder === target.path)?.dataset.noteCount ?? 0
+    : 0);
+  const entries = target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : 0)) : [];
   return createPortal(
     <div ref={menu} className="app-context-menu" role="menu" aria-label={t("common.contextMenu", "Context menu")}
       style={{ left, top }} onContextMenu={(event) => event.preventDefault()}>
-      {path && <>
+      {entries.length > 0 && <>
+        {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
+          data-explorer-command={entry.id} disabled={entry.disabled}
+          title={entry.disabled ? t("explorer.notAvailableYet", "Not available yet") : undefined}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
+              detail: { command: entry.id, path: target?.path ?? "" },
+            }));
+            setAt(null);
+          }}>{entry.label}</button>)}
+        <span className="menu-divider" role="separator" />
+      </>}
+      {path && !target && <>
         <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
           onClick={() => { row.current?.click(); setAt(null); }}>{t("common.open", "Open")}</button>
         <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
