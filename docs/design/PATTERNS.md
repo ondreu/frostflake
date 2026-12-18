@@ -16,7 +16,7 @@ Settings replaces the central and, where useful, right workspace; keep left navi
 
 ## Phone and narrow layout
 
-Not a shrunk desktop. Single view with bottom dock Home/Inbox/Tasks/Daily/AI (icons + labels), Explorer Files/Tags/Objects, search icon, Graph, vault/sync status, Settings, floating New object action. Note opens full-screen; no split editor on a phone. Floating top pill (Back, title, sync, More), bottom editor toolbar with compact, half-open, full-open states; explicit tap affordance as well as gesture. Graph, Canvas, Grid and AI full screen. Settings category list → nested page. Respect safe areas, OS keyboard/visual viewport, back navigation, touch targets, text expansion and reduced motion; no hover-only action. Touch and keyboard interactions must reach the same features. Keep real device-specific settings when using responsive web layout.
+Not a shrunk desktop. Single view with bottom dock Hearth/Inbox/Tasks/Daily/AI (icons + labels), Explorer Files/Tags/Objects, search icon, Graph, vault/sync status, Settings, floating New object action. Note opens full-screen; no split editor on a phone. Floating top pill (Back, title, sync, More), bottom editor toolbar with compact, half-open, full-open states; explicit tap affordance as well as gesture. Graph, Canvas, Grid and AI full screen. Settings category list → nested page. Respect safe areas, OS keyboard/visual viewport, back navigation, touch targets, text expansion and reduced motion; no hover-only action. Touch and keyboard interactions must reach the same features. Keep real device-specific settings when using responsive web layout.
 
 ## Persist workspace
 
