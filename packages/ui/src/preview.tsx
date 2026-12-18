@@ -5,6 +5,8 @@ export type PreviewProps = {
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
+  /** Stable vault identity; scopes device-local close drafts. */
+  vaultKey?: string;
   /** A write went through, or the latest version was read. */
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
