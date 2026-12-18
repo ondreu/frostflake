@@ -8,8 +8,10 @@ import type { KnownVault, PresetChoice, VaultHost } from "../../../packages/ui/s
 /** The open vault, as the desktop reports it; null on the welcome screen. */
 export type VaultInfo = { id: string | null; name: string; path: string; kind: "app" | "external"; writable: boolean };
 
-/** What the running build can do; mobile hides the folder picker. */
-export type PlatformInfo = { mobile: boolean; folder_picker: boolean };
+/** What the running build can do; mobile hides the folder picker.
+ * `native_window_chrome` means the window manager refused borderless mode, so
+ * the app must not draw its own title bar. */
+export type PlatformInfo = { mobile: boolean; folder_picker: boolean; native_window_chrome: boolean };
 
 export const setVaultWritable = (writable: boolean) => invoke<VaultInfo>("set_vault_writable", { writable });
 

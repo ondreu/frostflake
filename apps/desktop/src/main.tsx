@@ -107,13 +107,15 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
 }
 
 /** The editor for the open vault. */
-function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; joining: boolean }) {
+function App({ vault, mobile, joining, nativeChrome }: {
+  vault: VaultInfo; mobile: boolean; joining: boolean; nativeChrome: boolean;
+}) {
   const syncChanges = useSyncChanges();
   return (
   <Editor host={tauriHost} subtitle={vault.name} vaultKey={vault.id ?? vault.path} vaultLocation={vault.path}
     vaultSwitcher={mobile ? mobileVaults : tauriVaults} onVaultOpened={() => window.location.reload()}
     externalVault={vault.kind === "external" && vault.id !== null} initialSettings={joining ? "sync" : undefined}
-    nativeDesktop={!mobile} titleBar={mobile ? undefined : <WindowBar />}
+    nativeDesktop={!mobile} titleBar={mobile || nativeChrome ? undefined : <WindowBar />}
     searchExtras={(context) => <SearchPanel open={context.openPath} busy={context.busy} />}
     syncChanges={syncChanges} syncedVault={syncChanges !== undefined}
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
@@ -168,8 +170,9 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
     } catch { /* fall through to the welcome screen */ }
   }
   root.render(vault
-  ? <App vault={vault} mobile={platform.mobile} joining={joining} />
-  : <SettingsProvider>{!platform.mobile && <WindowBar />}
+  ? <App vault={vault} mobile={platform.mobile} joining={joining}
+      nativeChrome={platform.native_window_chrome} />
+  : <SettingsProvider>{!platform.mobile && !platform.native_window_chrome && <WindowBar />}
     <Welcome host={platform.mobile ? mobileVaults : tauriVaults} onOpened={(intent) => {
       if (intent === "join") {
         const next = new URL(location.href);
