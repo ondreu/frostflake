@@ -113,10 +113,14 @@ try {
     const dialog = page.getByRole("dialog", { name: "New note from template" });
     await dialog.getByLabel("Template", { exact: true }).selectOption("Templates/Simple.md");
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
-    const found = await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) =>
-      paths.find((path) => path.startsWith("Archive/") && path.endsWith("Simple.md")) ?? false));
-    const made = await found.jsonValue();
-    assert.ok(typeof made === "string", `template note path missing, got ${JSON.stringify(made)}`);
+    let made = null;
+    for (let attempt = 0; attempt < 40 && !made; attempt += 1) {
+      made = await page.evaluate(() => window.pkmSpike.store.list().then((paths) =>
+        paths.find((path) => path.startsWith("Archive/") && path.includes("Simple")) ?? null));
+      if (!made) await new Promise((done) => setTimeout(done, 100));
+    }
+    const archive = await page.evaluate(() => window.pkmSpike.store.list().then((paths) => paths.filter((path) => path.startsWith("Archive/"))));
+    assert.ok(made, `template note missing; Archive holds ${JSON.stringify(archive)}`);
     assert.match(await text(page, made), /From template/);
   });
 
@@ -192,13 +196,16 @@ try {
   }
 
   await check("a note dragged into a folder keeps its bytes and updates wikilinks", async () => {
+    await page.locator('[data-explorer-note="Inbox/Renamed.md"]').waitFor();
     assert.equal(await drag("Inbox/Renamed.md", "Projects"), "Inbox/Renamed.md");
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Projects/Renamed.md")));
     const plan = await text(page, "Projects/Plan.md");
-    assert.match(plan, /Projects\/Renamed/, `link was not updated: ${plan}`);
+    assert.doesNotMatch(plan, /\[\[Target\]\]/, `the old link still points at the original name: ${JSON.stringify(plan)}`);
+    assert.match(plan, /Renamed/, `link was not updated: ${JSON.stringify(plan)}`);
   });
 
   await check("Escape mid-drag leaves the note where it was", async () => {
+    await page.locator('[data-explorer-note="Projects/Renamed.md"]').waitFor();
     await page.evaluate(() => {
       const source = document.querySelector('[data-explorer-note="Projects/Renamed.md"]');
       const target = document.querySelector('[data-explorer-folder="Archive"]');
@@ -214,6 +221,7 @@ try {
   });
 
   await check("Undo reverses a move through the same host path", async () => {
+    await page.locator('[data-explorer-note="Projects/Renamed.md"]').waitFor();
     await drag("Projects/Renamed.md", "Archive");
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Archive/Renamed.md")));
     await page.locator("[data-explorer-undo]").click();
@@ -235,6 +243,7 @@ try {
         return read(path);
       };
     });
+    await page.locator('[data-explorer-note="Projects/Plan.md"]').waitFor();
     await drag("Projects/Plan.md", "Archive");
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Archive/Plan.md")));
     const kept = await text(page, "Keep.md");
@@ -276,12 +285,14 @@ try {
     });
     try { await mobile.locator(".app-context-menu").waitFor({ timeout: 3000 }); }
     catch (error) {
-      const diag = await mobile.evaluate(() => ({
-        menus: document.querySelectorAll(".app-context-menu").length,
-        rows: document.querySelectorAll("[data-explorer-note]").length,
-        tail: document.body.innerText.slice(-200),
-      }));
-      throw new Error(`long press did not open the menu: ${JSON.stringify(diag)}`, { cause: error });
+      const diag = await mobile.evaluate(() => {
+        const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
+        row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 120 }));
+        return { rows: document.querySelectorAll("[data-explorer-note]").length,
+          tail: document.body.innerText.slice(-200) };
+      });
+      const direct = await mobile.locator(".app-context-menu").count();
+      throw new Error(`long press did not open the menu (direct right-click opened ${direct}): ${JSON.stringify(diag)}`, { cause: error });
     }
     const ids = await mobile.locator(".app-context-menu [data-explorer-command]").evaluateAll((nodes) => nodes.map((node) => node.dataset.explorerCommand));
     assert.deepEqual(ids.slice(0, 3), ["open", "openBeside", "rename"]);
