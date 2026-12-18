@@ -7,15 +7,18 @@ const caps = {
   canWrite: true, hasDrawing: false, hasBeside: false,
   noteCount: 1, hasFolderWrite: false, hasDuplicate: false,
 };
+const noteOf = (plan: ReturnType<typeof copy.planNewFolder>): string =>
+  "note" in plan ? plan.note : assert.fail(JSON.stringify(plan));
 
 test("R11 finding 1: a new folder's placeholder note avoids a same-named note anywhere in the vault", () => {
   // The core refuses a second note with the same name anywhere in the vault,
   // so a folder created next to an existing `New note.md` must plan a
   // different placeholder title instead of reusing "New note".
   const plan = copy.planNewFolder("", "Class B", ["New note.md", "Class A/New note.md"]);
-  assert.ok(!("error" in plan), JSON.stringify(plan));
-  assert.equal(plan.note, "Class B/New note 2.md");
-  assert.equal(copy.placeholderTitle(plan.note), "New note 2");
+  assert.equal(noteOf(plan), "Class B/New note 2.md");
+  assert.equal(copy.placeholderTitle(noteOf(plan)), "New note 2");
+  const variant = copy.planNewFolder("Projects", "Atlas 2", ["new note.MD", "Projects/New nöte.md"]);
+  assert.equal(copy.placeholderTitle(noteOf(variant)), "New note 2");
 });
 
 test("R11 finding 2: a raw core name collision becomes plain folder wording", () => {
