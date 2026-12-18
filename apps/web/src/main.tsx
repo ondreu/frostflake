@@ -22,8 +22,8 @@ import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 import { loadCore } from "./core.ts";
 import { webImportHost } from "./import-host.ts";
 import { setImportHost } from "../../../packages/ui/src/import-host.ts";
-import { openStore, opfsFileCount, type NoteStore } from "./storage.ts";
-import { emptyStoreRecoveryMessage } from "./note-open.ts";
+import { openStore, type NoteStore } from "./storage.ts";
+import { emptyStoreRecoveryMessage, opfsFileCount } from "./note-open.ts";
 import { webVaultHost } from "./vault-host.ts";
 import {
   confirmDirectoryEditing, directoryById, directoryCanWrite, directoryStore, readOnlyStore,
