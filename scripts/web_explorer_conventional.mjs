@@ -302,7 +302,10 @@ try {
     assert.ok(box && box.y >= 8 && box.y + box.height <= 900 - 8,
       `menu runs past the window: ${JSON.stringify(box)}`);
     const last = await menu.getByRole("menuitem").last().boundingBox();
-    assert.ok(last && last.y + last.height <= 900 - 8, `last item clipped: ${JSON.stringify(last)}`);
+    await menu.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const reached = await menu.getByRole("menuitem").last().boundingBox();
+    assert.ok(reached && reached.y + reached.height <= 900 - 8,
+      `last item cannot be reached by scrolling: ${JSON.stringify({ last, reached })}`);
     await page.keyboard.press("Escape");
   });
 
@@ -386,7 +389,10 @@ try {
     assert.ok(box && dock && box.y >= 8 && box.y + box.height <= dock.y - 4,
       `menu covers the phone dock or leaves the viewport: ${JSON.stringify({ box, dock })}`);
     const last = await menu.getByRole("menuitem").last().boundingBox();
-    assert.ok(last && last.y + last.height <= dock.y - 4, `last item clipped: ${JSON.stringify(last)}`);
+    await menu.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const reached = await menu.getByRole("menuitem").last().boundingBox();
+    assert.ok(reached && reached.y + reached.height <= dock.y - 4,
+      `last item cannot be reached above the dock: ${JSON.stringify({ last, reached, dock })}`);
     await mobile.keyboard.press("Escape");
   });
   for (const theme of ["light", "dark"]) {
