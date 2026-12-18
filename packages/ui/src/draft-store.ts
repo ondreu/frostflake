@@ -282,6 +282,11 @@ export function conflictDraftText(whole: string | null, fragments: string[]): st
 // to localStorage, which is synchronous in the browser and in every WebView
 // that hosts the shared UI (web, Linux desktop, Android). The next open
 // reads it through the same draft decision as any other stored draft.
+// localStorage is shared by every vault of one origin: the key is scoped by
+// the vaultKey the host already passes to the editor (the same identity used
+// for the draft store, hearth and conflict-working records). Without a
+// stable vault id nothing is written or read - a cross-vault restore is
+// worse than losing a last sentence.
 
 const CLOSE_DRAFT_PREFIX = "frostflake.editor.close-draft:";
 let lastStamp = 0;
@@ -292,8 +297,10 @@ export function nextDraftStamp(): number {
   return lastStamp;
 }
 
-export function closeDraftKey(path: string): string {
-  return `${CLOSE_DRAFT_PREFIX}${path}`;
+/** Null when the host exposed no stable vault id: no copy is kept at all. */
+export function closeDraftKey(vaultKey: string | undefined, path: string): string | null {
+  if (!vaultKey) return null;
+  return `${CLOSE_DRAFT_PREFIX}${encodeURIComponent(vaultKey)}\u0000${path}`;
 }
 
 function closeStorage(): Storage | null {
@@ -317,11 +324,13 @@ export function closeDraftFor(
 }
 
 /** Writes synchronously (no queue, no await) so the copy survives unload. */
-export function putCloseDraft(draft: NoteDraft): boolean {
+export function putCloseDraft(draft: NoteDraft, vaultKey?: string): boolean {
+  const key = closeDraftKey(vaultKey, draft.path);
+  if (!key) return false;
   const storage = closeStorage();
   if (!storage) return false;
   try {
-    storage.setItem(closeDraftKey(draft.path), JSON.stringify(draft));
+    storage.setItem(key, JSON.stringify(draft));
     return true;
   } catch {
     return false;
@@ -329,11 +338,13 @@ export function putCloseDraft(draft: NoteDraft): boolean {
 }
 
 /** Reads the close copy. It is removed only by a successful save/answer. */
-export function readCloseDraft(path: string): NoteDraft | null {
+export function readCloseDraft(path: string, vaultKey?: string): NoteDraft | null {
+  const key = closeDraftKey(vaultKey, path);
+  if (!key) return null;
   const storage = closeStorage();
   if (!storage) return null;
   try {
-    const raw = storage.getItem(closeDraftKey(path));
+    const raw = storage.getItem(key);
     if (!raw) return null;
     const draft = JSON.parse(raw) as NoteDraft | null;
     if (!draft || draft.path !== path || typeof draft.text !== "string"
@@ -346,8 +357,10 @@ export function readCloseDraft(path: string): NoteDraft | null {
 }
 
 /** Drops the close copy once the note is saved or the conflict is answered. */
-export function clearCloseDraft(path: string): void {
+export function clearCloseDraft(path: string, vaultKey?: string): void {
+  const key = closeDraftKey(vaultKey, path);
+  if (!key) return;
   const storage = closeStorage();
   if (!storage) return;
-  try { storage.removeItem(closeDraftKey(path)); } catch { /* best effort */ }
+  try { storage.removeItem(key); } catch { /* best effort */ }
 }
