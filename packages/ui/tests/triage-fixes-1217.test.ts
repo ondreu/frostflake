@@ -38,12 +38,14 @@ test("R5-7: the New note Template dropdown shows plain names, not paths", () => 
   assert.match(templates, /templateLabel\(/, "a label helper must produce the plain name");
 });
 
-test("R5-8 (in scope): no permanent New folder here row under every folder", () => {
+test("R5-8 (superseded by the conventional-UI slice): one New menu, inline names", () => {
   const explorer = source("explorer.tsx");
-  assert.doesNotMatch(explorer, /folder-new-here/, "the always-present row must be gone");
-  assert.doesNotMatch(explorer, /newFolderHere|newFolderAction/, "no per-folder row at all");
-  assert.match(explorer, /t\("files\.newFolder", "New folder"\)/, "the Explorer nav action still offers to add a folder");
-  assert.match(explorer, /folderParentChoices\(/, "the on-demand form still lets you create a subfolder");
+  assert.doesNotMatch(explorer, /folder-new-here|New drawing here/, "no permanent per-folder row");
+  assert.doesNotMatch(explorer, /explorer-new-folder/, "the Create in form is retired");
+  assert.match(source("explorer-controls.tsx"), /data-explorer-new/, "one New control lives in the header");
+  assert.match(explorer, /ExplorerInlineRow/, "folder creation and rename use the inline row");
+  assert.match(source("context-menu-model.ts"), /t\("files\.newFolder", "New folder"\)/,
+    "New folder stays reachable from the row and empty-area menus");
 });
 
 test("R5-9: the phone Daily note has one big title and one quiet date", () => {
