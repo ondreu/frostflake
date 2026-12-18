@@ -7,6 +7,7 @@
 // assertion fails. The fake clock below is held deliberately before the
 // autosave fires (250 ms < SAVE_AFTER_MS), which is the losing window.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as draftStore from "../src/draft-store.ts";
 import type { DraftMerge, NoteDraft } from "../src/draft-store.ts";
@@ -113,4 +114,72 @@ test("no draft is written when there is no pending edit or text cannot be recons
   assert.equal(draftStore.closeDraftFor(base, base.source, 100), null, "an unchanged note writes nothing");
   assert.equal(draftStore.closeDraftFor(base, null, 100), null, "an unreconstructable note writes nothing");
   assert.equal(draftStore.closeDraftFor(null, "text", 100), null, "no base means no close draft");
+});
+
+// BLOCKER 1: localStorage is shared by every vault of one origin. Two
+// notebooks can both contain "Start here.md"; a close copy must be scoped
+// by the stable vault identity the host already exposes.
+test("a close copy never crosses from one vault to another", async () => {
+  const path = "Start here.md";
+  const draftA: NoteDraft = { path, baseRevision: "rev-a", baseText: "Vault A base.\n", text: "Vault A last words.\n", time: 5 };
+  await useStorage(async (storage) => {
+    assert.equal(draftStore.putCloseDraft(draftA, "vault-A"), true, "a known vault can write its close copy");
+    assert.equal(storage.values.size, 1);
+    assert.equal(draftStore.readCloseDraft(path, "vault-B"), null,
+      "a second vault with the same relative path must not read vault A's copy");
+    assert.equal(draftStore.readCloseDraft(path, "vault-A")?.text, draftA.text, "the owning vault still reads it");
+    // Without a stable id nothing is written: a collision is worse than a
+    // lost last sentence.
+    assert.equal(draftStore.putCloseDraft(draftA, ""), false, "no vault id means no close copy");
+    assert.equal(storage.values.size, 1, "the unscoped write left no slot");
+    draftStore.clearCloseDraft(path, "vault-B");
+    assert.equal(draftStore.readCloseDraft(path, "vault-A")?.text, draftA.text, "clearing B does not touch A");
+    draftStore.clearCloseDraft(path, "vault-A");
+    assert.equal(draftStore.readCloseDraft(path, "vault-A"), null);
+  });
+});
+
+// BLOCKER 2: the close event is the fix. Ordinary keystrokes keep the async
+// queue and must not stringify a large note into synchronous localStorage.
+test("normal typing performs zero localStorage writes before a close event", () => {
+  const source = readFileSync(new URL("../src/rich-editor.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("private writeDraftSoonInner()");
+  const end = source.indexOf("Deletes the stored draft once the note is saved", start);
+  assert.ok(start > 0 && end > start, "the async draft write path is present");
+  const perWrite = source.slice(start, end);
+  assert.equal(perWrite.includes("putCloseDraft"), false,
+    "the per-change draft queue must not mirror into the synchronous close slot");
+  assert.equal(perWrite.includes("localStorage"), false,
+    "the per-change draft queue must not touch storage synchronously");
+  const close = source.slice(source.indexOf("flushOnClose(): void"), source.indexOf("// ---- Drafts", source.indexOf("flushOnClose(): void")));
+  assert.ok(close.includes("putCloseDraft"), "the close handler is where the synchronous copy is written");
+  assert.ok(perWrite.includes("this.draftStored = false"), "stored accounting stays with the async queue");
+});
+
+test("a 1 MB close write is one setItem and a quota failure does not escape", async () => {
+  const path = "Data/Large.md";
+  const base = { path, revision: "rev-a", source: "Header\n" };
+  const big = "x".repeat(1024 * 1024);
+  const draft = draftStore.closeDraftFor(base, big, 9)!;
+  await useStorage(async (storage) => {
+    let sets = 0;
+    const original = storage.setItem.bind(storage);
+    storage.setItem = (key: string, value: string) => { sets += 1; original(key, value); };
+    assert.equal(draftStore.putCloseDraft(draft, "vault-A"), true);
+    assert.equal(sets, 1, "one close event is exactly one synchronous setItem");
+    assert.equal(draftStore.readCloseDraft(path, "vault-A")?.text.length, 1024 * 1024);
+    draftStore.clearCloseDraft(path, "vault-A");
+  });
+  await useStorage(async () => {
+    const storage = globalThis.localStorage as Storage;
+    storage.setItem = () => { throw new Error("QuotaExceededError"); };
+    let escaped = false;
+    try {
+      assert.equal(draftStore.putCloseDraft(draft, "vault-A"), false, "a failed write reports no stored copy");
+      assert.equal(draftStore.readCloseDraft(path, "vault-A"), null);
+    } catch {
+      escaped = true;
+    }
+    assert.equal(escaped, false, "a quota failure never throws into the close handler, so the async flush still runs");
+  });
 });
