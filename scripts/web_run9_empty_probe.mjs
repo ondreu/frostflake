@@ -76,6 +76,7 @@ let context;
 const counts = { edit: 0, reload: 0, create: 0, open: 0, import: 0, undo: 0, check: 0 };
 let failed = null;
 let steps = 0;
+let baseline = "";
 try {
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   if (options.store === "indexeddb") {
@@ -113,7 +114,7 @@ try {
     await Promise.all(files.map(([path, bytes]) => window.pkmSpike.store.put(path, new Uint8Array(bytes))));
   }, [...original].map(([path, bytes]) => [path, [...bytes]]));
   const expected = new Map([...original].map(([path, bytes]) => [path, Buffer.from(bytes).toString("base64")]));
-  const baseline = fingerprint(expected);
+  baseline = fingerprint(expected);
 
   const snapshot = () => first.evaluate(async () => {
     const paths = await window.pkmSpike.store.list();
