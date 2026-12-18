@@ -38,14 +38,14 @@ test("E1: ember keyframes animate only transform and opacity, with a closed calm
   const lastOpacity = entries.find((entry) => entry.percent === 100 && entry.prop === "opacity");
   assert.ok(firstOpacity && lastOpacity && firstOpacity.value === lastOpacity.value,
     "0% and 100% opacity must match so the loop never flickers");
-  const vertical = transforms.map((value) => Number(/-?\d+(?:\.\d+)?px/.exec(value.split(",")[1])?.[0] ?? "0"));
+  const vertical = transforms.map((value) => parseFloat(/-?\d+(?:\.\d+)?px/.exec(value.split(",")[1])?.[0] ?? "0"));
   assert.ok(Math.max(...vertical) - Math.min(...vertical) <= 12,
     `ember drift must stay calm; vertical travel ${Math.max(...vertical) - Math.min(...vertical)}px`);
 });
 
 test("E2: ember motes are a deterministic list, never a per-frame React state", () => {
   const hearth = source("hearth.tsx");
-  assert.match(hearth, /const EMBERS = Array\.from\(\{ length: 10 \}/,
+  assert.match(hearth, /const EMBERS(?:: CSSProperties\[\])? = Array\.from\(\{ length: 10 \}/,
     "mote geometry must be built once, outside render");
   assert.match(hearth, /\{EMBERS\.map\(/,
     "the CSS layer must render the stable mote list");

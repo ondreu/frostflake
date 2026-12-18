@@ -22,6 +22,12 @@ import "./hearth.css";
 const mark = new URL("../../../assets/brand/flamefold.svg", import.meta.url).href;
 export const hearthSymbol = new URL("../../../assets/brand/flamefold-symbolic.svg", import.meta.url).href;
 export const hearthLabel = t("workspace.hearth", "Hearth");
+// Stable style objects: re-rendering Hearth (theme, card state, refresh) must
+// not recreate or restart the ambient CSS animations.
+const EMBERS: CSSProperties[] = Array.from({ length: 10 }, (_, index) => ({
+  left: `${8 + ((index * 37) % 76)}%`, top: `${10 + ((index * 17) % 77)}%`,
+  "--ember-delay": `${-index * 4.7}s`, "--ember-duration": `${18 + (index % 4) * 7}s`,
+} as CSSProperties));
 const label = {
   add: t("hearth.add", "Add artifact"), settings: t("hearth.settings", "Hearth settings"),
   edit: t("hearth.edit", "Edit layout"), scroll: t("hearth.scroll", "Scrollable dashboard"),
@@ -529,10 +535,7 @@ export function Hearth(props: Props) {
   return <section className="hearth" data-dark={dark} data-glacier={settings.theme === "default"}
     data-phone={phone} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
     aria-label={hearthLabel}>
-    <div className="hearth-light" aria-hidden="true">{Array.from({ length: 10 }, (_, index) => <i key={index} style={{
-      left: `${8 + ((index * 37) % 76)}%`, top: `${10 + ((index * 17) % 77)}%`,
-      "--ember-delay": `${-index * 4.7}s`, "--ember-duration": `${18 + (index % 4) * 7}s`,
-    } as CSSProperties} />)}</div>
+    <div className="hearth-light" aria-hidden="true">{EMBERS.map((style, index) => <i key={index} style={style} />)}</div>
     <header className="hearth-header">
       <div className="hearth-brand"><img src={mark} alt="" /><h1>{hearthLabel}</h1></div>
       <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh}
