@@ -64,6 +64,9 @@ window_scripts() {
   step "desktop window"
   node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
   node scripts/desktop_tags_search.mjs "$desktop"
+  # V9R-08: WM refuses borderless mode; the window still starts with native
+  # chrome and a note can be created and saved (test-only debug switch).
+  node scripts/desktop_native_chrome.mjs "$desktop"
   step "desktop settings about"
   node scripts/desktop_settings_about.mjs "$desktop"
 }
