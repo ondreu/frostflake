@@ -362,7 +362,7 @@ export function MobileSearch({ host, open }: { host: NoteHost; open: (path: stri
               <button type="button" className="row" onClick={() => void open(path)}>
                 <Icon name="file" />
                 <span>{path.split("/").pop()?.replace(/\.(md|csv|canvas)$/i, "") ?? path}</span>
-                <small>{path.split("/").slice(0, -1).join("/")}</small>
+                <small title={path}>{path.split("/").slice(0, -1).join("/")}</small>
               </button>
             </li>
           ))}
@@ -375,7 +375,7 @@ export function MobileSearch({ host, open }: { host: NoteHost; open: (path: stri
               <button type="button" className="row mobile-search-hit" onClick={() => void open(hit.path)}>
                 <Icon name="file" />
                 <span className="mobile-search-title">{hit.title}</span>
-                <small>{hit.path}</small>
+                <small title={hit.path}>{hit.path}</small>
                 <span className="mobile-search-excerpt">{hit.excerpt}</span>
               </button>
             </li>
