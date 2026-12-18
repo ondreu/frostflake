@@ -22,7 +22,8 @@ import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 import { loadCore } from "./core.ts";
 import { webImportHost } from "./import-host.ts";
 import { setImportHost } from "../../../packages/ui/src/import-host.ts";
-import { openStore, type NoteStore } from "./storage.ts";
+import { openStore, opfsFileCount, type NoteStore } from "./storage.ts";
+import { emptyStoreRecoveryMessage } from "./note-open.ts";
 import { webVaultHost } from "./vault-host.ts";
 import {
   confirmDirectoryEditing, directoryById, directoryCanWrite, directoryStore, readOnlyStore,
@@ -379,6 +380,21 @@ async function start() {
     ? { store: canWriteDirectory ? openedDirectory! : readOnlyStore(openedDirectory!), fallbackReason: null }
     : vault ? await openStore(core, vault.store, vault.location)
       : await openStore(core, legacy);
+  // Storage fallback can open a different, empty store for a vault whose
+  // notes are still in its own store. Say so instead of showing an empty
+  // notebook; the probe never creates or deletes anything.
+  const recovery = vault && fallbackReason && (await rawStore.list()).length === 0
+    ? emptyStoreRecoveryMessage(vault.store, rawStore.kind, await opfsFileCount(vault.location))
+    : null;
+  if (recovery) {
+    root.render(
+      <main>
+        <h1>Frostflake</h1>
+        <p role="alert">{t(recovery.key, recovery.defaultText, { kind: "OPFS" })}</p>
+      </main>,
+    );
+    return;
+  }
   // Private history beside the vault, never inside it. Wrapping the store
   // means every host write, including a restore, snapshots what it replaced.
   const snapshots = !directory
