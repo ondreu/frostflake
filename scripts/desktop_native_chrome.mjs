@@ -108,13 +108,13 @@ async function main(desktopBinary) {
     assert.equal(await window.run("return document.querySelector('.app') !== null"), true,
       "the app still fills the window");
 
-    // A native window control still works: maximize through the WebDriver
-    // window endpoint and see the real window geometry change.
-    const before = await window.call("GET", "/window/rect");
-    await window.call("POST", "/window/maximize", {});
-    const after = await window.call("GET", "/window/rect");
-    assert.ok(after.width > before.width && after.height > before.height,
-      `native maximize control changed the window: ${JSON.stringify({ before, after })}`);
+    // Xvfb has no window manager to maximize into, so exercise the native
+    // window controls through the WebDriver window endpoint: the real window
+    // must accept a resize rather than only the webview changing size.
+    await window.call("POST", "/window/rect", { x: 20, y: 20, width: 900, height: 650 });
+    const rect = await window.call("GET", "/window/rect");
+    assert.equal(rect.width, 900, `native window resize: ${JSON.stringify(rect)}`);
+    assert.equal(rect.height, 650, `native window resize: ${JSON.stringify(rect)}`);
 
     // The in-app note flow still creates and saves a note in the fallback.
     const newNote = () => window.find("css selector", "button[aria-label='New note']");
