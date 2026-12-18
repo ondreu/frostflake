@@ -75,11 +75,11 @@
    composited. The old 40px dive and snap-back read as a jump; this path stays
    inside 10px and returns exactly to its start, with evenly spaced stops. */
 @keyframes hearth-ember {
-  0% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .28; }
-  25% { transform: translate3d(3px, -2px, 0) scale(.96); opacity: .42; }
+  0% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .34; }
+  25% { transform: translate3d(3px, -2px, 0) scale(.96); opacity: .44; }
   50% { transform: translate3d(4px, -7px, 0) scale(1); opacity: .5; }
-  75% { transform: translate3d(2px, -2px, 0) scale(.96); opacity: .42; }
-  100% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .28; }
+  75% { transform: translate3d(2px, -2px, 0) scale(.96); opacity: .44; }
+  100% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .34; }
 }
 @media (prefers-reduced-motion: reduce) { .hearth-light i { display: none; } }
 .hearth-header {

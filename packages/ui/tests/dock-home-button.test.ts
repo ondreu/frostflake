@@ -25,8 +25,8 @@ test("D1: the shell's home control beside Search follows the chosen home only", 
 test("D2: the phone dock no longer offers a Hearth entry when Quick access is chosen", () => {
   const mobile = source("mobile.tsx");
   assert.match(mobile,
-    /id:\s*"home",\s*label:\s*t\("workspace\.hearth",\s*"Hearth"\)[\s\S]{0,240}visible:\s*homeView === "hearth"/,
-    "the built-in Hearth dock item must be gated on the Hearth choice");
+    /homeView === "hearth"[\s\S]{0,120}id:\s*"home",\s*label:\s*t\("workspace\.hearth",\s*"Hearth"\)[\s\S]{0,240}t\("workspace\.quick",\s*"Quick access"\)/,
+    "the dock Home tab must follow the chosen home, never keep a Hearth entry with Quick access");
   assert.match(mobile, /phone-home .phone-actions|aria-label=\{t\("workspace\.quick"/,
     "the remaining home button beside phone Search must still support Quick access");
 });
