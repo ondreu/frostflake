@@ -16,17 +16,17 @@ Copy this block, unchanged, to the top of every brief.
 - Heavy jobs only through `scripts/run_heavy.sh` with the shared slots (see Hardware). Never a private lock directory or another way around the slots.
 - On the NAS and the build desktop, never touch the services, folders and ports the local operations file lists as the user's or Hermes's.
 
-## Roles (swarm, from December 15, 2026)
+## Roles (swarm, from December 15, 2026; roster narrowed December 17)
 
 Each role's duties, inputs, outputs and report format are in [`docs/roles/`](docs/roles/README.md); the table is the summary.
 
 | Role | Who | Owns | Never |
 | --- | --- | --- | --- |
-| Orchestrator | Hermes | Talking to the user; `plan.md`, `AGENTS.md`, the kanban; writing briefs from the architect's designs; merging machine PRs to `main` | Writes product code; merges without the six-job gate and Reviewer GO; changes these rules without the user |
-| Architect | Claude Code on the build desktop (Haiku subagents allowed); Codex temporarily in the same role; Hermes fallback `ff-architect` when neither is available | Designs, large briefs, root-cause analysis, conflict resolution between branches | Two architects owning the same brief at once |
-| Dev 1–3 | Coding workers | One brief each, one branch each, `iris/…` or `dev/…` | Editing files another running brief owns; pushing to `main` |
-| Reviewer | Review worker | GO / NO-GO with evidence on a branch + SHA | Rewriting the work under review; asking for rework on a GO |
-| Dana | Tester persona | Non-technical walkthroughs and visual style checks, reports under `docs/testing/` | Changing product code |
+| Orchestrator | Claude (Claude Code / claude.ai) delegating through the Iris MCP bridge; no Hermes orchestrator profile exists | Talking to the user; `plan.md`, `AGENTS.md`, the kanban; writing briefs from the architect's designs; merging machine PRs to `main` | Writes product code; merges without the six-job gate and Reviewer GO; changes these rules without the user |
+| Architect | Claude Code (Haiku subagents allowed); Codex temporarily in the same role; no Hermes fallback | Designs, large briefs, root-cause analysis, conflict resolution between branches | Two architects owning the same brief at once |
+| Dev | One Hermes agent `ff-dev-core` (core + UI; bridge `agent="dev"`); several instances = several bridge topics | One brief each, one branch each, `iris/…` or `dev/…` | Editing files another running brief owns; pushing to `main` |
+| Reviewer | `ff-reviewer` (bridge `agent="review"`) | GO / NO-GO with evidence on a branch + SHA | Rewriting the work under review; asking for rework on a GO |
+| Dana | `ff-tester` (bridge `agent="dana"`) | Non-technical walkthroughs and visual style checks, reports under `docs/testing/` | Changing product code |
 
 **Authority.** The gate decides merges, not a role. The orchestrator may merge the machine PR to `main` only when (1) the PR head contains current `main`, (2) all six CI jobs are green on that exact PR head SHA, and (3) a Reviewer GO names that SHA. Anything a rule here forbids needs the user, whoever asks.
 
