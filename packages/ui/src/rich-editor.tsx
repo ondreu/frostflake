@@ -18,7 +18,7 @@ import { FullScreen } from "./fullscreen";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard, conflictLines } from "./properties";
 import { createDrawing } from "./drawing-model";
-import { decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText } from "./draft-store";
+import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
@@ -1961,6 +1961,27 @@ class NoteController {
     }, SAVE_AFTER_MS);
   }
 
+  /**
+   * V9R-02: a close/hide event inside the debounce window. The queued
+   * draft write and the save are both async and may die with the page, so
+   * first put one synchronous copy where the next open finds it; then start
+   * the normal save, whose successful clear drops that copy.
+   */
+  flushOnClose(): void {
+    const base = this.base;
+    if (base && this.env.canWrite) {
+      const held = this.heldText();
+      const draft = closeDraftFor(base, held, nextDraftStamp());
+      if (draft) {
+        if (putCloseDraft(draft)) this.draftStored = true;
+      } else if (held !== null) {
+        // No pending edit: never leave a stale copy to restore later.
+        clearCloseDraft(base.path);
+      }
+    }
+    void this.flush();
+  }
+
   // ---- Drafts (WEX-01/WEX-02) ----------------------------------------------
   // Every editor change also writes the whole note the editor holds to the
   // host's persistent draft store (outside the vault), with its base
@@ -2039,7 +2060,12 @@ class NoteController {
       path: base.path, baseRevision: base.revision, baseText: base.source, text, time: Date.now(),
     };
     this.draft = draft;
-    this.draftStored = false;
+    // V9R-02: mirror every draft write synchronously. A close/hide can
+    // arrive before the queued put commits, and a tab switch can hide the
+    // editor between two keystrokes; the mirror must always hold the newest
+    // held text, not just a snapshot taken at the last unload.
+    const close = closeDraftFor(base, text, nextDraftStamp());
+    this.draftStored = close !== null && putCloseDraft(close);
     // Generation-gated: a save's clear bumps the generation, so this put
     // is dropped if it runs after the save (gate c8). Identity alone was
     // not enough - the put carries its queue generation with it.
@@ -2066,6 +2092,9 @@ class NoteController {
     this.draftStored = false;
     const base = this.base;
     const host = this.env.host;
+    // A successful save/answer drops both copies; the synchronous one must
+    // go now, before an unload can restore text the vault already holds.
+    if (base) clearCloseDraft(base.path);
     if (!base || !host.clearDraft) return;
     this.draftQueue.enqueueClear(async (clearedAt) => {
       await host.clearDraft!(base.path, clearedAt);
@@ -2098,7 +2127,7 @@ class NoteController {
    */
   async openDraft(snapshot: Snapshot): Promise<void> {
     const host = this.env.host;
-    if (!host.getDraft || !this.env.canWrite) return;
+    if (!this.env.canWrite) return;
     const base = this.base;
     // A stale second tab's live edits: this editor already holds unsaved
     // text for the note (typed in this session, or relocated by follow()).
@@ -2116,14 +2145,24 @@ class NoteController {
     // stored snapshot here would overwrite its banner with a possibly
     // partial mid-typing snapshot.
     if (this.draft) return;
-    let stored: NoteDraft | null;
-    try {
-      stored = await host.getDraft(snapshot.path);
-    } catch {
-      return;
+    let stored: NoteDraft | null = null;
+    if (host.getDraft) {
+      try {
+        stored = await host.getDraft(snapshot.path);
+      } catch {
+        // The async store may be unavailable; the synchronous close copy
+        // below is still a valid recovery source.
+      }
     }
+    // V9R-02: a close inside the debounce writes its last-chance copy here.
+    // It is always newer than anything the async queue could have landed
+    // before the unload, and it carries its own base/merge data, so it wins
+    // over an older mid-typing snapshot from the store.
+    const closed = readCloseDraft(snapshot.path);
+    if (closed) stored = closed;
     const draft = draftForOpen(stored, snapshot.path);
     if (!draft) return;
+    if (closed) this.draftStored = true; // the synchronous copy holds it
     // Tombstone gate (gate c8): a draft written before the last clear was
     // already saved then; restoring or merging it resurrects old text.
     // Discard it (clearDraft re-tombstones) and keep the note as-is.
@@ -3879,8 +3918,10 @@ export default function RichEditor(props: PreviewProps) {
   }, [controller, comments, version]);
 
   // Saves on close, reload, or switching away; the editor is dropped after its last save.
+  // V9R-02: pagehide covers a tab/window closing on web and in the WebView
+  // hosts (desktop, Android); visibilitychange covers a backgrounded tab.
   useEffect(() => {
-    const save = () => { void controller.flush(); };
+    const save = () => controller.flushOnClose();
     const hidden = () => { if (document.visibilityState === "hidden") save(); };
     // WEX-02: while a draft is unsaved the tab asks before it goes -
     // unless the draft is already safely in the persistent store, in
@@ -3894,10 +3935,12 @@ export default function RichEditor(props: PreviewProps) {
     };
     window.addEventListener("beforeunload", save);
     window.addEventListener("beforeunload", guard);
+    window.addEventListener("pagehide", save);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("beforeunload", save);
       window.removeEventListener("beforeunload", guard);
+      window.removeEventListener("pagehide", save);
       document.removeEventListener("visibilitychange", hidden);
       const draft = pendingBlockSource.current;
       if (draft && draft.value !== visible(draft.raw)) {
