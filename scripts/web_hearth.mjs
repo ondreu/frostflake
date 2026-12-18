@@ -501,7 +501,9 @@ try {
     await spage.waitForFunction(() => /stopped/i.test(document.querySelector(".hearth")?.textContent ?? ""), null, { timeout: 20_000 });
     const safetyText = await shearth.innerText();
     assert.match(safetyText, /stopped/i, `a hung card must report that it stopped: ${safetyText.slice(-500)}`);
-    await spage.getByRole("button", { name: "Quick access", exact: true }).click();
+    // The single home button opens the chosen home (Hearth by default), so
+    // close Hearth to check that every card worker unmounts on leaving it.
+    await spage.getByRole("button", { name: "Close Hearth", exact: true }).click();
     await spage.waitForFunction(() => !document.querySelector(".hearth-card"));
     assert.ok(true, "leaving Hearth unmounts every card worker");
   } finally { await safety.close(); }
