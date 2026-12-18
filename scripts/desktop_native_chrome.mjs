@@ -34,8 +34,12 @@ class Window {
   call(method, path, body, timeout) {
     return webdriver(method, `/session/${this.id}${path}`, body, timeout);
   }
-  css(selector) { return this.call("POST", "/element", { using: "css selector", value: selector }); }
-  find(using, value) { return this.call("POST", "/element", { using, value }); }
+  async find(using, value) {
+    const found = await this.call("POST", "/element", { using, value });
+    if (!found?.[ELEMENT]) throw new Error(`Unexpected element for ${value}: ${JSON.stringify(found)}`);
+    return found[ELEMENT];
+  }
+  css(selector) { return this.find("css selector", selector); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async click(element) {
     await this.call("POST", `/element/${element}/click`, {});
