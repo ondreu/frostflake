@@ -55,6 +55,17 @@ async function openPage(context, url) {
   return page;
 }
 
+/** A registered vault of the same origin: vaultKey is its id. */
+async function openVaultPage(context, url, id) {
+  const page = await context.newPage();
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error));
+  page.on("dialog", (dialog) => { void handleDialog(dialog, page.errors); });
+  await page.goto(`${url}?vault=${id}`);
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  return page;
+}
+
 async function putExternal(page, path, bytes) {
   await page.evaluate(async ([p, b]) => {
     await window.pkmSpike.store.put(p, new Uint8Array(b));
@@ -210,6 +221,49 @@ async function bytePreservation(context, url, page) {
   return page;
 }
 
+async function twoVaultsShareAPath(context, url, page) {
+  // Both notebooks have "Start here.md"; localStorage is shared by the
+  // origin, so a path-only close key would restore vault A's last sentence
+  // into vault B on the next open.
+  const a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const path = "Start here.md";
+  await page.evaluate((ids) => {
+    localStorage.setItem("rust-pkm.vaults", JSON.stringify(ids.map((id, i) => ({
+      id, name: i === 0 ? "Close A" : "Close B", kind: "app", writable: true,
+      last_opened: Date.now() - i, location: `notes-${id}`, store: "opfs", profile: "object",
+    }))));
+  }, [a, b]);
+  await page.close();
+
+  let vault = await openVaultPage(context, url, a);
+  await putExternal(vault, path, encode("Vault A line.\n"));
+  await vault.close();
+  vault = await openVaultPage(context, url, a);
+  await openNote(vault, path);
+  await stallAsyncDraft(vault);
+  await typeAtEndOf(vault, "Vault A line.", " MINE-A");
+  await vault.close(); // inside the debounce; only A's scoped copy survives
+
+  vault = await openVaultPage(context, url, b);
+  await putExternal(vault, path, encode("Vault B line.\n"));
+  await vault.close();
+  vault = await openVaultPage(context, url, b);
+  await openNote(vault, path);
+  await waitForBytes(vault, path, encode("Vault B line.\n"), "vault B keeps its own note");
+  assert.equal(await vault.locator(".banner.draft-conflict").count(), 0, "vault B sees no cross-vault conflict");
+  const bShown = await vault.locator(".preview").textContent();
+  assert.equal(bShown?.includes("MINE-A"), false, "vault A's last sentence never appears in vault B");
+  await vault.close();
+
+  vault = await openVaultPage(context, url, a);
+  await openNote(vault, path);
+  await waitForBytes(vault, path, encode("Vault A line. MINE-A\n"), "vault A still recovers its own copy");
+  assert.equal(await vault.locator(".banner.draft-conflict").count(), 0);
+  report.checks.push({ case: "two-vaults-same-path", vaultA: "Vault A line. MINE-A\n", vaultB: "Vault B line.\n" });
+  return vault;
+}
+
 const { server, url } = await serve();
 let browser;
 try {
@@ -219,6 +273,7 @@ try {
   page = await lastSentenceSurvives(context, url, page);
   page = await externalEditSurvives(context, url, page);
   page = await bytePreservation(context, url, page);
+  page = await twoVaultsShareAPath(context, url, page);
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page errors: ${describe(page.errors)}`);
   await context.close();
