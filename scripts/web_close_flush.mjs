@@ -80,9 +80,9 @@ async function waitForBytes(page, path, expected, what = "bytes", timeout = 15_0
 
 async function openNote(page, path) {
   const files = page.locator('nav[aria-label="Files"]');
-  for (const [depth, part] of path.split("/").entries()) {
-    if (depth === 0) continue;
-    const folder = files.locator(`button[title="${path.split("/").slice(0, depth).join("/")}"]`);
+  const parts = path.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
     if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
   }
   await files.locator(`button[title="${path}"]`).click();
@@ -94,7 +94,6 @@ async function openNote(page, path) {
     await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Preview" }).click();
   }
   await page.locator(".preview .unit").first().waitFor();
-  void part;
 }
 
 async function typeAtEndOf(page, unitText, typed) {
