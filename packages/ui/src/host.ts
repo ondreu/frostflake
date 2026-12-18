@@ -583,14 +583,14 @@ export type FolderAction =
   | { kind: "move"; path: string; new_path: string }
   | { kind: "delete"; path: string };
 
-export type FolderEntry = { path: string; revision: string | null };
+export type FolderPlanEntry = { path: string; revision: string | null };
 export type FolderLinkProblem = { path: string; start_byte: number; end_byte: number; reason: string };
 export type FolderLinkEdit = { path: string; start_byte: number; end_byte: number; removed: string; inserted: string };
 export type FolderPlan = {
   action: FolderAction;
   from: string;
   to: string;
-  entries: FolderEntry[];
+  entries: FolderPlanEntry[];
   links: FolderLinkEdit[];
   problems: FolderLinkProblem[];
   collisions: string[];

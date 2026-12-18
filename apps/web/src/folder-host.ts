@@ -1,4 +1,4 @@
-import type { FolderAction, FolderEntry, FolderPlan, FolderReceipt, NoteHost } from "../../../packages/ui/src/host.ts";
+import type { FolderAction, FolderPlanEntry, FolderPlan, FolderReceipt, NoteHost } from "../../../packages/ui/src/host.ts";
 import { trashMetaPath, trashMetaText } from "../../../packages/ui/src/trash.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
 import type { Core } from "./core.ts";
@@ -30,7 +30,7 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
   const indexed = new Map(nodes.map((entry) => [entry.path, entry]));
   if (!indexed.get(from)?.directory) throw new Error("The source folder is missing.");
   const bytes = new Map<string, Uint8Array>();
-  const entries: FolderEntry[] = [];
+  const entries: FolderPlanEntry[] = [];
   const names = new Set<string>();
   for (const entry of nodes.filter((entry) => inside(entry.path, from))) {
     const key = folded(entry.path);
