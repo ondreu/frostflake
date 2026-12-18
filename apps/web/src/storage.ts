@@ -74,15 +74,9 @@ export class OpfsStore implements NoteStore {
   }
 
   async list(): Promise<string[]> {
-    const paths: string[] = [];
-    const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
-      for await (const [name, handle] of directory.entries()) {
-        if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
-        else paths.push(`${prefix}${name}`);
-      }
-    };
-    await walk(this.root, "");
-    return paths.sort();
+    // The tree and the store must agree: a file whose handle vanished must
+    // not be listed for the host to fail on when the user opens it.
+    return (await visibleFiles(this.root)).map(({ path }) => path);
   }
 
   private async readUnlocked(path: string): Promise<StoredNote> {
