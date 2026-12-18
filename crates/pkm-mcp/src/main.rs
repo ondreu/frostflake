@@ -2917,7 +2917,10 @@ impl Server {
             && match vault.recover_folder_operations() {
                 Ok(()) => true,
                 Err(error) => {
-                    tracing::error!("folder operation recovery failed: {}", error.code());
+                    eprintln!(
+                        "pkm-mcp: folder operation recovery failed: {}",
+                        error.code()
+                    );
                     false
                 }
             };
