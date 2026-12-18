@@ -49,10 +49,9 @@ const text = async (page, path) => Buffer.from(await bytes(page, path)).toString
 const seedPage = async (page) => {
   await page.goto(url);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
-  await page.evaluate((files) => {
-    for (const [path, source] of Object.entries(files)) {
-      window.pkmSpike.store.put(path, new TextEncoder().encode(source));
-    }
+  await page.evaluate(async (files) => {
+    await Promise.all(Object.entries(files).map(([path, source]) =>
+      window.pkmSpike.store.put(path, new TextEncoder().encode(source))));
   }, seed);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
