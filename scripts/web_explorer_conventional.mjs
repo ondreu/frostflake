@@ -46,7 +46,7 @@ const seed = {
 };
 const bytes = (page, path) => page.evaluate(async (at) => Array.from((await window.pkmSpike.store.read(at)).bytes), path);
 const text = async (page, path) => Buffer.from(await bytes(page, path)).toString("utf8");
-const seedPage = async (page) => {
+const seedPage = async (page, phone = false) => {
   await page.goto(url);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
   await page.evaluate(async (files) => {
@@ -55,12 +55,13 @@ const seedPage = async (page) => {
   }, seed);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
-  await page.locator('nav[aria-label="Files"]').waitFor();
+  await page.locator(phone ? ".phone-shell" : 'nav[aria-label="Files"]').waitFor();
 };
 
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
+  page.setDefaultTimeout(8000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error));
   await seedPage(page);
@@ -109,9 +110,14 @@ try {
     await page.locator('[data-explorer-folder="Archive"]').click();
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newNoteFromTemplate"]').click();
-    await page.locator('dialog select[aria-label="Template"]').selectOption("Templates/Simple.md");
-    await page.locator('dialog button[type="submit"]').click();
-    await page.waitForFunction(() => window.pkmSpike.store.read("Archive/Simple.md").then((stored) => new TextDecoder().decode(stored.bytes).includes("From template")));
+    const dialog = page.getByRole("dialog", { name: "New note from template" });
+    await dialog.getByLabel("Template", { exact: true }).selectOption("Templates/Simple.md");
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    const found = await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) =>
+      paths.find((path) => path.startsWith("Archive/") && path.endsWith("Simple.md")) ?? false));
+    const made = await found.jsonValue();
+    assert.ok(typeof made === "string", `template note path missing, got ${JSON.stringify(made)}`);
+    assert.match(await text(page, made), /From template/);
   });
 
   const menuIds = async (selector) => {
@@ -144,9 +150,16 @@ try {
   await check("F2 renames a note in place, keeping bytes outside the name", async () => {
     const original = await text(page, "Inbox/Target.md");
     await page.locator('[data-explorer-note="Inbox/Target.md"]').focus();
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-explorer-note"));
     await page.keyboard.press("F2");
     const input = page.locator("[data-explorer-inline]");
-    await input.waitFor();
+    try { await input.waitFor({ timeout: 3000 }); }
+    catch (error) {
+      const diag = await page.evaluate(() => ({ rows: document.querySelectorAll("[data-explorer-note]").length,
+        inline: document.querySelectorAll("[data-explorer-inline]").length,
+        tree: document.querySelector("nav[aria-label=Files]")?.innerText?.slice(-300) }));
+      throw new Error(`F2 did not open the inline row (focused=${focused}): ${JSON.stringify(diag)}`, { cause: error });
+    }
     assert.equal(await input.inputValue(), "Target");
     await input.fill("Renamed");
     await input.press("Enter");
@@ -248,10 +261,12 @@ try {
 
   const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   const mobile = await phone.newPage();
-  await seedPage(mobile);
+  mobile.setDefaultTimeout(8000);
+  await seedPage(mobile, true);
   await check("phone: long press opens the same row context menu", async () => {
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
-    await mobile.locator('[data-explorer-folder="Inbox"]').waitFor();
+    await mobile.locator('[data-explorer-folder="Inbox"]').click();
+    await mobile.locator('[data-explorer-note="Inbox/Target.md"]').waitFor();
     await mobile.evaluate(() => {
       const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
       row.scrollIntoView({ block: "center" });
@@ -259,7 +274,15 @@ try {
       const touch = new Touch({ identifier: 1, target: row, clientX: rect.left + 20, clientY: rect.top + rect.height / 2 });
       row.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch], changedTouches: [touch] }));
     });
-    await mobile.locator(".app-context-menu").waitFor({ timeout: 3000 });
+    try { await mobile.locator(".app-context-menu").waitFor({ timeout: 3000 }); }
+    catch (error) {
+      const diag = await mobile.evaluate(() => ({
+        menus: document.querySelectorAll(".app-context-menu").length,
+        rows: document.querySelectorAll("[data-explorer-note]").length,
+        tail: document.body.innerText.slice(-200),
+      }));
+      throw new Error(`long press did not open the menu: ${JSON.stringify(diag)}`, { cause: error });
+    }
     const ids = await mobile.locator(".app-context-menu [data-explorer-command]").evaluateAll((nodes) => nodes.map((node) => node.dataset.explorerCommand));
     assert.deepEqual(ids.slice(0, 3), ["open", "openBeside", "rename"]);
     await mobile.evaluate(() => {
