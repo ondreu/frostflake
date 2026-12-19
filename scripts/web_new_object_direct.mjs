@@ -133,6 +133,9 @@ async function run(kind, browser) {
   await page.setViewportSize({ width: 412, height: 915 });
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // The FAB lives in the Explorer list, not in the note screen that reopens.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+  await page.locator('nav[aria-label="Files"]').waitFor();
   const fab = page.locator(".object-picker-floating button.fab");
   await fab.waitFor({ state: "visible", timeout: 15_000 });
   await fab.click();
