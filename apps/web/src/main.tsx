@@ -80,7 +80,9 @@ const host: VaultHost = {
 };
 
 async function start(): Promise<void> {
-  if (params.has("vault") || params.has("dir") || params.has("store")) {
+  // An unknown vault id still shows the welcome screen, as before.
+  const requested = params.get("vault");
+  if ((requested !== null && vaults.get(requested)) || params.has("dir") || params.has("store")) {
     await mountVault();
     return;
   }
