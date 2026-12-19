@@ -46,8 +46,8 @@ const seed = {
 };
 const mask = (text) => text.replace(/\[\[[^\]]*\]\]/g, "[[*]]").replace(/\[[^\]]*\]\([^)]*\)/g, "[*](*)");
 const bytesOf = (page, path) => page.evaluate(async (at) => {
-  const found = await window.pkmSpike.store.read(at);
-  return found ? Array.from(found.bytes) : null;
+  const value = await window.pkmSpike.store.readBytes(at);
+  return value ? Array.from(value) : null;
 }, path);
 const textOf = async (page, path) => {
   const found = await bytesOf(page, path);
