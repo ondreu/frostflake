@@ -2741,6 +2741,24 @@ export function browserHost(
           }
         }
       }
+      if (objects) {
+        const value = core.properties(plan.source).properties?.find(([key]) => key === "type")?.[1];
+        const name = typeof value === "string" ? value : "Note";
+        const type = (await browserObjectTypes(core, store)).types.find((candidate) => candidate.name === name);
+        if (!type) throw failed("unknown_type", "The template names an unknown object type.");
+        plan.path = await objectPlacement(core, plan.path, type.plural ?? type.folder);
+        const patch = typeof value === "string" ? null
+          : core.planPropertyEdit(plan.source, { set: { type: type.name } });
+        if (patch) {
+          const bytes = notebookEncoder.encode(plan.source);
+          const updated = core.applyPatches(bytes, core.revision(bytes), [patch]);
+          if (!updated.ok) throw failed("invalid_template", "The template's type could not be set.");
+          if (plan.cursor_byte !== undefined && patch.endByte <= plan.cursor_byte) {
+            plan.cursor_byte += updated.bytes.length - bytes.length;
+          }
+          plan.source = notebookDecoder.decode(updated.bytes);
+        }
+      }
       const wanted = sameNameKey(plan.path);
       const clash = (await store.list()).find((path) => sameNameKey(path) === wanted);
       if (clash !== undefined) {

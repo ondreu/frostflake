@@ -263,14 +263,14 @@ try {
   await note.getByLabel("Title", { exact: true }).fill("Field entry");
   await note.getByRole("button", { name: "Create note" }).click();
   await page.getByRole("tab", { name: "Field entry", selected: true }).waitFor();
-  await page.locator('.note-header[data-path="Field entry.md"]').waitFor({ state: "attached" });
-  const fieldEntry = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Field entry.md")).bytes));
-  assert.match(fieldEntry, /^# Field entry\n/);
+  await page.locator('.note-header[data-path="Notes/Field entry.md"]').waitFor({ state: "attached" });
+  const fieldEntry = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Notes/Field entry.md")).bytes));
+  assert.match(fieldEntry, /^---\ntype: Note\n[\s\S]*?\n---\n# Field entry\n/);
   await sidebar.getByRole("button", { name: "New note", exact: true }).click();
   await note.getByLabel("Title", { exact: true }).fill("Field entry");
   await note.getByRole("button", { name: "Create note" }).click();
   await note.getByRole("alert").waitFor();
-  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), ["Field entry.md", "Templates/Entry.md"]);
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...filesWithoutStarters, "Notes/Field entry.md", "Templates/Entry.md"].sort());
   await note.getByRole("button", { name: "Cancel" }).click();
   await note.waitFor({ state: "detached" });
   await sidebar.getByRole("button", { name: "New note", exact: true }).click();
@@ -280,9 +280,9 @@ try {
   await note.getByLabel("Template", { exact: true }).selectOption("Templates/Entry.md");
   await note.getByRole("button", { name: "Create note" }).click();
   await page.getByRole("tab", { name: "From template", selected: true }).waitFor();
-  await page.locator('.note-header[data-path="Templates/From template.md"]').waitFor({ state: "attached" });
-  const templateBytes = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Templates/From template.md")).bytes));
-  assert.equal(templateBytes, "# From template\r\n\r\nTemplate body.\r\n");
+  await page.locator('.note-header[data-path="Notes/From template.md"]').waitFor({ state: "attached" });
+  const templateBytes = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Notes/From template.md")).bytes));
+  assert.equal(templateBytes, "---\r\ntype: Note\r\n---\r\n# From template\r\n\r\nTemplate body.\r\n");
 
   // 9. Join makes a local copy only after confirmation and enters the real pairing form.
   await page.goto(url);
