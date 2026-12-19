@@ -91,7 +91,7 @@ async function dockExplorer(page) {
 }
 async function expand(page, path) {
   const parts = path.split("/");
-  for (let depth = 1; depth < parts.length; depth += 1) {
+  for (let depth = 1; depth <= parts.length; depth += 1) {
     const folder = parts.slice(0, depth).join("/");
     const row = folderRow(page, folder);
     await row.waitFor();
@@ -315,11 +315,6 @@ try {
 
         await check(`${prefix}: a collision changes nothing`, async () => {
           const before = await textOf(page, "Outside.md");
-          const diagFolders = await page.evaluate(() =>
-            [...document.querySelectorAll("[data-explorer-folder]")].map((element) => element.dataset.explorerFolder));
-          const diagNotes = await page.evaluate(() =>
-            [...document.querySelectorAll("[data-explorer-note]")].map((element) => element.dataset.explorerNote));
-          console.error("DIAG collision before", JSON.stringify({ folders: diagFolders, notes: diagNotes }));
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "seed source folder is intact");
           await folderRow(page, "Projects/Gamma").dragTo(folderRow(page, "Archive"));
           await page.waitForTimeout(600);
