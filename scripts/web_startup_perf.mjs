@@ -274,7 +274,11 @@ try {
       return submit instanceof HTMLButtonElement && !submit.disabled;
     }, null, { timeout: 30000 });
     await page.evaluate(() => {
-      sessionStorage.setItem("ff:createClickedAt", String(Date.now()));
+      const clickedAt = Date.now();
+      sessionStorage.setItem("ff:createClickedAt", String(clickedAt));
+      // The fixed flow stays in one document; a full reload reads the
+      // sessionStorage value in the init script instead.
+      if (window.__ffProbe) window.__ffProbe.createClickedAt = clickedAt;
       document.querySelector("form.welcome-card button[type=submit]").click();
     });
     await page.waitForFunction(() => location.search.includes("vault=") && window.__ffProbe?.hits?.explorer,
