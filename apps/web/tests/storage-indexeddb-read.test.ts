@@ -94,7 +94,7 @@ function withDeadline<T>(promise: Promise<T>, ms = 250): Promise<Outcome<T>> {
 test("IndexedDbStore.read rejects with the core's UTF-8 Error for binary attachment bytes", async () => {
   const bytes = new Uint8Array([0xff, 0xfe, 0x00]);
   const { db } = fakeDb([["attachments/blob.bin", bytes]]);
-  const store = new IndexedDbStore(db, core, "vault");
+  const store = new IndexedDbStore(db, core, "vault", "test-generation");
 
   const outcome = await withDeadline(store.read("attachments/blob.bin"));
 
@@ -105,7 +105,7 @@ test("IndexedDbStore.read rejects with the core's UTF-8 Error for binary attachm
 
 test("IndexedDbStore.read keeps the UTF-8 Error inside the promise, not escaping the success handler", async () => {
   const { db, escaped } = fakeDb([["attachments/blob.bin", new Uint8Array([0xff, 0xfe, 0x00])]]);
-  const store = new IndexedDbStore(db, core, "vault");
+  const store = new IndexedDbStore(db, core, "vault", "test-generation");
 
   await withDeadline(store.read("attachments/blob.bin"));
 
@@ -115,7 +115,7 @@ test("IndexedDbStore.read keeps the UTF-8 Error inside the promise, not escaping
 test("IndexedDbStore.read returns path, exact bytes and revision for a UTF-8 note", async () => {
   const bytes = new TextEncoder().encode("hello note");
   const { db } = fakeDb([["Hello.md", bytes]]);
-  const store = new IndexedDbStore(db, core, "vault");
+  const store = new IndexedDbStore(db, core, "vault", "test-generation");
 
   const note = await store.read("Hello.md");
 
@@ -126,7 +126,7 @@ test("IndexedDbStore.read returns path, exact bytes and revision for a UTF-8 not
 
 test("IndexedDbStore.read rejects a missing note with the vault's own message", async () => {
   const { db } = fakeDb([]);
-  const store = new IndexedDbStore(db, core, "vault");
+  const store = new IndexedDbStore(db, core, "vault", "test-generation");
 
   await assert.rejects(() => store.read("Gone.md"), /The note was not found in this vault\./);
 });
@@ -134,7 +134,7 @@ test("IndexedDbStore.read rejects a missing note with the vault's own message", 
 test("IndexedDbStore.readBytes still returns the exact non-UTF-8 attachment bytes", async () => {
   const bytes = new Uint8Array([0xff, 0xfe, 0x00]);
   const { db } = fakeDb([["attachments/blob.bin", bytes]]);
-  const store = new IndexedDbStore(db, core, "vault");
+  const store = new IndexedDbStore(db, core, "vault", "test-generation");
 
   const read = await store.readBytes("attachments/blob.bin");
 

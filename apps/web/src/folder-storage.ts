@@ -3,13 +3,24 @@ import type { FolderReceipt } from "../../../packages/ui/src/host.ts";
 export type FolderNode = { path: string; directory: boolean };
 export type FolderValue = Uint8Array | "directory" | null;
 export type FolderChange = { path: string; before: FolderValue; after: FolderValue };
-export type FolderTransaction = { receipt: FolderReceipt; changes: FolderChange[] };
+export type FolderTransaction = { generation: string; receipt: FolderReceipt; changes: FolderChange[] };
+/** Callers supply the changes; the store stamps the generation it belongs to. */
+export type FolderWrite = Omit<FolderTransaction, "generation">;
+
+export const FOLDER_JOURNAL_DIR = "folder-operations";
+export const FOLDER_GENERATION_FILE = "generation";
+export const FOLDER_PENDING_FILE = "pending";
+
+/** A record from another vault generation is inert, never a rollback. */
+export function journalFor(record: FolderTransaction | null, generation: string): FolderTransaction | null {
+  return record !== null && record.generation === generation ? record : null;
+}
 
 export interface FolderSession {
   inventory(): Promise<FolderNode[]>;
   readBytes(path: string): Promise<Uint8Array | null>;
   receipt(id: string): Promise<FolderTransaction | null>;
-  commit(transaction: FolderTransaction): Promise<void>;
+  commit(transaction: FolderWrite): Promise<void>;
 }
 
 export function sameValue(left: FolderValue, right: FolderValue): boolean {
@@ -32,7 +43,7 @@ export function folderWrites(changes: FolderChange[], rollback = false): FolderC
 
 type OnDiskValue = "directory" | null | [number, number];
 type OnDiskChange = { path: string; before: OnDiskValue; after: OnDiskValue };
-type OnDiskTransaction = { receipt: FolderReceipt; changes: OnDiskChange[] };
+type OnDiskTransaction = { generation: string; receipt: FolderReceipt; changes: OnDiskChange[] };
 
 // Private OPFS state: a JSON index followed by the exact bytes it references.
 // A single writable-stream close publishes the complete record.
@@ -51,6 +62,7 @@ export function encodeFolderJournal(transaction: FolderTransaction): Blob {
     return range;
   };
   const manifest: OnDiskTransaction = {
+    generation: transaction.generation,
     receipt: transaction.receipt,
     changes: transaction.changes.map(({ path, before, after }) => ({ path, before: encode(before), after: encode(after) })),
   };
@@ -76,6 +88,7 @@ export async function decodeFolderJournal(file: File): Promise<FolderTransaction
     return new Uint8Array(bytes, end + start, stop - start);
   };
   return {
+    generation: manifest.generation,
     receipt: manifest.receipt,
     changes: manifest.changes.map(({ path, before, after }) => ({ path, before: decode(before), after: decode(after) })),
   };
