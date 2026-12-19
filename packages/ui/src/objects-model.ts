@@ -329,7 +329,7 @@ export function selectCreatedTitle(
       if (++frames < 3) schedule(tick);
       return;
     }
-    if (++frames < 180) schedule(tick);
+    if (++frames < 600) schedule(tick);
   };
   schedule(tick);
 }

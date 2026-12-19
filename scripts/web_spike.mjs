@@ -3611,20 +3611,21 @@ async function objects(kind, url) {
     assert.match(bookBase, /- author\n/);
     await list.locator('li[data-type="Book"]').waitFor();
 
-    // Create an object: preset pre-filled, definition keys never leak.
+    // Create an object straight from the chosen type: one note, title
+    // selected for rename, no title/frontmatter form in between.
     await settings.getByRole("button", { name: "Close settings" }).click();
     await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
     await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Book", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "New object" });
-    await dialog.getByLabel("Title").fill("Dune");
-    await dialog.getByLabel("author", { exact: true }).fill("Frank Herbert");
+    await page.locator('.note-header[data-path="Books/New Book.md"]').waitFor({ state: "attached" });
+    assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0,
+      "choosing a type creates at once instead of opening a form");
+    await page.waitForFunction(() => window.getSelection()?.toString() === "New Book", null, { timeout: 5000 });
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-new.png") });
-    await dialog.getByRole("button", { name: "Create" }).click();
-    await page.locator('.note-header[data-path="Books/Dune.md"]').waitFor({ state: "attached" });
-    const dune = await storeText("Books/Dune.md");
+    const dune = await storeText("Books/New Book.md");
     assert.match(dune, /type: Book\n/);
-    assert.match(dune, /author: Frank Herbert\n/);
-    assert.match(dune, /status: to-read\n/, "the preset is pre-filled");
+    assert.match(dune, /author:\n/, "empty keys are left for the properties card");
+    assert.match(dune, /status: to-read\n/, "the template preset is kept");
+    assert.match(dune, /# New Book\n/);
     assert.match(dune, /## Summary\n/);
     assert.match(dune, /Status: to-read/, "a conditional section renders through Knap on web");
     assert.ok(!dune.includes("frostflake:"), "definition keys never leak into objects");
@@ -3636,7 +3637,7 @@ async function objects(kind, url) {
     await objectsNav.getByRole("button", { name: "Book" }).click();
     const grid = page.locator("table.base-grid");
     await grid.waitFor();
-    assert.ok((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).includes("Books/Dune.md"));
+    assert.ok((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).includes("Books/New Book.md"));
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-explorer.png") });
 
     // Add a field in Settings: the template gains the line, the hand-edited
@@ -3662,9 +3663,9 @@ async function objects(kind, url) {
     await settings2.getByText(/notes have type: Book/).waitFor();
     await settings2.getByRole("button", { name: "Apply rename" }).click();
     await settings2.getByText(/Renamed Book to Volume/).waitFor();
-    assert.match(await storeText("Volumes/Dune.md"), /type: Volume\n/);
-    assert.match(await storeText("Volumes/Dune.md"), /author: Frank Herbert\n/);
-    assert.equal(await storeText("Books/Dune.md"), undefined);
+    assert.match(await storeText("Volumes/New Book.md"), /type: Volume\n/);
+    assert.match(await storeText("Volumes/New Book.md"), /author:\n/);
+    assert.equal(await storeText("Books/New Book.md"), undefined);
     assert.match(await storeText("Volumes/Volume.base"), /type == "Volume"/);
     assert.match(await storeText("Templates/Volume.md"), /frostflake:\n  plural: Volumes\n/);
     await settings2.getByRole("button", { name: "Close settings" }).click();
@@ -3676,14 +3677,14 @@ async function objects(kind, url) {
     await explorer.getByRole("button", { name: "Objects" }).click();
     await page.getByRole("navigation", { name: "Objects" }).getByRole("button", { name: "Volume" }).click();
     await page.locator("table.base-grid").waitFor();
-    await page.locator('tr[data-path="Volumes/Dune.md"] button.base-open').click();
-    await page.locator('.note-header[data-path="Volumes/Dune.md"]').waitFor();
-    const before = await storeText("Volumes/Dune.md");
+    await page.locator('tr[data-path="Volumes/New Book.md"] button.base-open').click();
+    await page.locator('.note-header[data-path="Volumes/New Book.md"]').waitFor();
+    const before = await storeText("Volumes/New Book.md");
     await page.getByLabel("rating type").selectOption("number");
     await page.waitForFunction(() => document.querySelector('[aria-label="rating type"]')?.value === "number");
     const registry = await storeText(".obsidian/types.json");
     assert.match(registry, /"rating": "number"/);
-    assert.equal(await storeText("Volumes/Dune.md"), before, "picking a type rewrites no note");
+    assert.equal(await storeText("Volumes/New Book.md"), before, "picking a type rewrites no note");
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-properties.png") });
     assert.deepEqual(page.errors, []);
     await context.close();
