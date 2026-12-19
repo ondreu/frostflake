@@ -16,6 +16,17 @@ Copy this block, unchanged, to the top of every brief.
 - Heavy jobs only through `scripts/run_heavy.sh` with the shared slots (see Hardware). Never a private lock directory or another way around the slots.
 - On the NAS and the build desktop, never touch the services, folders and ports the local operations file lists as the user's or Hermes's.
 
+## Speed mode (temporary, user, December 19, 2026)
+
+Until the user ends it or the trial on a real vault starts, these replace the matching rules below. The absolute limits above are unchanged.
+
+- The Architect (Claude Code on the build desktop) may write and push fixes directly, in files no running brief owns, through `scripts/run_heavy.sh` like any worker.
+- A Reviewer GO is required only for data-safety paths: storage, writes, delete, Trash, move, Undo and restore, sync, mesh, merge, crypto, recovery, file formats and permissions. Other changes (UI, copy, tests, probes, docs, performance) merge on six green jobs on the exact PR head plus the Orchestrator's own reading of the diff.
+- A PR need not contain current `main` (branch protection no longer requires it). Merge with rebase when GitHub can apply it cleanly; after every merge, look at the `main` CI run and fix a red job at once.
+- A failure of a job listed under "Known flakes" in `plan.md` may be rerun once without a root cause; a second failure is real.
+- Batch related fixes into one PR. Dana walkthroughs run after a batch, not after every merge.
+- Still required: every bug fix has a test that fails without it; `WEB_BROTLI_CAP` is never raised; no model identifiers; English only.
+
 ## Roles (swarm, from December 15, 2026; roster narrowed December 17)
 
 Each role's duties, inputs, outputs and report format are in [`docs/roles/`](docs/roles/README.md); the table is the summary.
