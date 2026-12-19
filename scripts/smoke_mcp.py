@@ -113,7 +113,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
-            "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
+            "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch", "preview_folder",
             "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
             "list_home_cards",
             "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block",
@@ -346,7 +346,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
                     "list_home_cards", "add_home_card", "update_home_card", "move_home_card",
                     "remove_home_card", "apply_home_change",
-                    "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block", "read_csv_block",
+                    "preview_batch", "preview_folder", "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block", "read_csv_block",
                     "set_cell", "edit_canvas_card", "change_canvas", "edit_table", "edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "list_property_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
@@ -361,7 +361,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",
-                             "undo_batch", "extract_section", "delete_forever"})
+                             "undo_batch", "extract_section", "delete_forever", "apply_folder", "undo_folder"})
         # read_attachment is offered whenever read_note is; import only to a
         # writable client, then only under a free name, byte-exact.
         expected.add("read_attachment")
@@ -853,6 +853,30 @@ async def batch_smoke(command, root, *, recovery=False):
             assert work.read_bytes() == edited.encode(), "a stale plan wrote the note"
     finally:
         work.unlink()
+
+
+async def folder_smoke(command, root):
+    (root / "Old" / "Nested").mkdir(parents=True)
+    (root / "Old" / "Nested" / "Child.md").write_bytes(b"# Child\r\n")
+    (root / "Old" / "Nested" / "data.bin").write_bytes(b"\x00\xff")
+    inbound = b"\xef\xbb\xbf[[Old/Nested/Child|label]]\r\n"
+    (root / "Home.md").write_bytes(inbound)
+    async with connect(command, root, writable=True) as client:
+        for action in ({"kind": "move", "path": "Old", "new_path": "New"},
+                       {"kind": "delete", "path": "Old"}):
+            plan = (await client.tool("preview_folder", {"action": action}))["structuredContent"]
+            assert len(plan["entries"]) == 4 and not plan["collisions"] and not plan["problems"], plan
+            assert (root / "Home.md").read_bytes() == inbound
+            receipt = (await client.tool("apply_folder", {
+                "action": action, "expected_revision": plan["revision"]}))["structuredContent"]
+            assert not (root / "Old").exists()
+            assert (root / receipt["to"] / "Nested" / "data.bin").read_bytes() == b"\x00\xff"
+            if action["kind"] == "move":
+                assert (root / "Home.md").read_bytes() == inbound.replace(b"Old/", b"New/")
+            undone = (await client.tool("undo_folder", {"id": receipt["id"]}))["structuredContent"]
+            assert undone["to"] == "Old", undone
+            assert (root / "Old" / "Nested" / "Child.md").read_bytes() == b"# Child\r\n"
+            assert (root / "Home.md").read_bytes() == inbound
 
 
 async def recovery_smoke(command, root):
@@ -1425,6 +1449,9 @@ if __name__ == "__main__":
                 asyncio.run(mermaid_smoke(command, Path(directory)))
             print("MCP mermaid smoke passed: state and class read/edit, one fence at a time, stale revision refused")
             if not recovery:
+                with TemporaryDirectory(prefix="pkm-mcp-folder-") as directory:
+                    asyncio.run(folder_smoke(command, Path(directory)))
+                print("MCP folder smoke passed: preview, move, Trash, exact bytes and Undo")
                 with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
                     asyncio.run(move_smoke(command, Path(directory)))
                 print("MCP move smoke passed: preview, link updates, stale preview refused, sheet with link and canvas card, base, bytes")

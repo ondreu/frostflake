@@ -35,6 +35,7 @@ use pkm_mesh_native::{
     state::MeshState,
 };
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
+use pkm_vault_fs::folders::{FolderAction, FolderPlan, FolderReceipt};
 use pkm_vault_fs::{
     AddTaskReceipt, BACKUP_PREFIX, BackupOptions, BatchItem, BatchOperation, BatchOutcome,
     BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, Conventions,
@@ -350,6 +351,43 @@ fn can_recover(session: tauri::State<'_, Session>) -> bool {
     session
         .get()
         .is_some_and(|open| open.allow_write() && open.vault.can_recover())
+}
+
+#[tauri::command]
+async fn plan_folder(
+    session: tauri::State<'_, Session>,
+    action: FolderAction,
+) -> Result<FolderPlan, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    vault_task(move || vault.plan_folder(action)).await
+}
+
+#[tauri::command]
+async fn apply_folder(
+    session: tauri::State<'_, Session>,
+    plan: FolderPlan,
+) -> Result<FolderReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let receipt = vault_task(move || vault.apply_folder(&plan)).await?;
+    open.wrote();
+    Ok(receipt)
+}
+
+#[tauri::command]
+async fn undo_folder(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<FolderReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let receipt = vault_task(move || vault.undo_folder(&id)).await?;
+    open.wrote();
+    Ok(receipt)
 }
 
 #[tauri::command]
@@ -4869,6 +4907,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         save_shared_text,
         save_shared_files,
         apply_batch,
+        plan_folder,
+        apply_folder,
+        undo_folder,
         list_trash,
         restore_from_trash,
         delete_forever,
@@ -5205,6 +5246,9 @@ fn open_vault_at(
     } else {
         Vault::open(path.to_path_buf())?
     };
+    if allow_write {
+        vault.recover_folder_operations()?;
+    }
     if allow_write && let Some(data) = app_data {
         // The same open path serves desktop and Android; the private store is
         // always outside the vault, keyed by this vault's id.

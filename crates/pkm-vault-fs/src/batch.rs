@@ -404,7 +404,7 @@ pub fn inspected_batch_bytes(
 pub(crate) struct BatchStore {
     directory: Dir,
     /// Derived from the vault path; names the shared lock file.
-    namespace: String,
+    pub(crate) namespace: String,
     /// Prefix of journal names: the namespace, or the namespace and a client
     /// key, so an authenticated client never sees another client's receipts.
     journals: String,
@@ -532,6 +532,14 @@ impl BatchStore {
     }
 
     fn load(&self, name: &str) -> io::Result<Option<Journal>> {
+        self.load_record(name, "batch journal")
+    }
+
+    pub(crate) fn load_record<T: serde::de::DeserializeOwned + Serialize>(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> io::Result<Option<T>> {
         match self.directory.open_with(
             name,
             OpenOptions::new().read(true).follow(FollowSymlinks::No),
@@ -539,7 +547,7 @@ impl BatchStore {
             Ok(mut file) => {
                 let mut bytes = Vec::new();
                 file.read_to_end(&mut bytes)?;
-                crate::sealed::unseal(&bytes, "batch journal").map(Some)
+                crate::sealed::unseal(&bytes, description).map(Some)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
@@ -547,8 +555,12 @@ impl BatchStore {
     }
 
     fn save(&self, name: &str, journal: &Journal) -> io::Result<()> {
+        self.save_record(name, journal)
+    }
+
+    pub(crate) fn save_record(&self, name: &str, record: &impl Serialize) -> io::Result<()> {
         let mut staged = crate::staging::StagedFile::new(&self.directory)?;
-        staged.write_all(&crate::sealed::seal(journal)?)?;
+        staged.write_all(&crate::sealed::seal(record)?)?;
         crate::durable::sync_file(staged.as_file(), "journal_file")?;
         staged.replace(name)?;
         crate::durable::sync_directory_after(&self.directory, "journal_directory")

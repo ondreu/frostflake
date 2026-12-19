@@ -271,6 +271,14 @@ fn plan_link_updates_with_links_borrowed(
             path.to_owned()
         }
     };
+    plan_mapped_links(notes, files, moved)
+}
+
+fn plan_mapped_links(
+    notes: &[(&str, &str, &[Link])],
+    files: &[String],
+    moved: impl Fn(&str) -> String,
+) -> LinkPlan {
     let paths = || {
         notes
             .iter()
@@ -278,13 +286,13 @@ fn plan_link_updates_with_links_borrowed(
             .chain(files.iter().map(String::as_str))
     };
     let before = LinkResolver::new(paths().map(str::to_owned));
-    let after = LinkResolver::new(paths().map(moved));
+    let after = LinkResolver::new(paths().map(&moved));
     let mut plan = LinkPlan::default();
     for &(path, source, links) in notes {
         let new_path = moved(path);
         for link in links {
             let old_target = before.resolve(path, link);
-            let expected = old_target.as_deref().map(moved);
+            let expected = old_target.as_deref().map(&moved);
             let actual = after.resolve(&new_path, link);
             if actual == expected {
                 continue;
@@ -343,6 +351,108 @@ fn plan_link_updates_with_links_borrowed(
     plan
 }
 
+/// A visible, portable folder path, shared with the browser host.
+pub fn valid_folder_path(path: &str) -> bool {
+    pkm_core::portable::check_relative_path(path).is_ok()
+        && !path.split('/').any(|part| part.starts_with('.'))
+}
+
+/// Maps the folder itself and its descendants, comparing whole path segments.
+pub fn folder_destination(path: &str, from: &str, to: &str) -> String {
+    if path == from {
+        to.to_owned()
+    } else if let Some(suffix) = path
+        .strip_prefix(from)
+        .filter(|suffix| suffix.starts_with('/'))
+    {
+        format!("{to}{suffix}")
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Resolves all links against one before and one after tree. Sequential
+/// single-file plans would resolve links against intermediate trees.
+pub fn plan_folder_links(
+    notes: &[(String, String)],
+    paths: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    let moved = |path: &str| folder_destination(path, from, to);
+    let links: Vec<_> = notes
+        .iter()
+        .map(|(path, source)| {
+            (
+                path.as_str(),
+                source.as_str(),
+                metadata::links_to(source, MOVABLE_EXTENSIONS),
+            )
+        })
+        .collect();
+    let borrowed: Vec<_> = links
+        .iter()
+        .map(|(p, s, l)| (*p, *s, l.as_slice()))
+        .collect();
+    let files: Vec<_> = paths
+        .iter()
+        .filter(|path| {
+            Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    !extension.eq_ignore_ascii_case("md")
+                        && MOVABLE_EXTENSIONS
+                            .iter()
+                            .any(|kind| extension.eq_ignore_ascii_case(kind))
+                })
+        })
+        .cloned()
+        .collect();
+    let mut plan = plan_mapped_links(&borrowed, &files, moved);
+    let present: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
+    let mut occupied = std::collections::HashMap::<&str, Vec<(usize, usize)>>::new();
+    for edit in &plan.edits {
+        occupied
+            .entry(&edit.path)
+            .or_default()
+            .push((edit.start_byte, edit.end_byte));
+    }
+    for problem in &plan.problems {
+        occupied
+            .entry(&problem.path)
+            .or_default()
+            .push((problem.start_byte, problem.end_byte));
+    }
+    let mut attachments = Vec::new();
+    for (path, source) in notes {
+        let new_path = moved(path);
+        attachments.extend(
+            mapped_attachment_updates(
+                source,
+                path,
+                &new_path,
+                &|p| present.contains(p),
+                Some(&moved),
+            )
+            .into_iter()
+            .filter(|edit| {
+                !occupied.get(new_path.as_str()).is_some_and(|ranges| {
+                    ranges
+                        .iter()
+                        .any(|(start, end)| edit.start_byte < *end && *start < edit.end_byte)
+                })
+            }),
+        );
+    }
+    plan.edits.extend(attachments);
+    plan.edits
+        .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
+    plan.problems
+        .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
+    plan
+}
+
 /// Plans edits for relative Markdown links to non-note files (attachments)
 /// in the moved note, which point elsewhere once its folder changes.
 /// `exists` tells whether a vault-relative file exists.
@@ -355,6 +465,16 @@ pub fn plan_attachment_updates(
     if folder(from) == folder(to) {
         return Vec::new();
     }
+    mapped_attachment_updates(source, from, to, exists, None)
+}
+
+fn mapped_attachment_updates(
+    source: &str,
+    from: &str,
+    to: &str,
+    exists: &dyn Fn(&str) -> bool,
+    moved: Option<&dyn Fn(&str) -> String>,
+) -> Vec<LinkEdit> {
     let mut edits = Vec::new();
     for target in metadata::relative_targets(source) {
         if has_md_extension(&target.path) {
@@ -367,7 +487,11 @@ pub fn plan_attachment_updates(
             continue;
         }
         let raw = &source[target.start_byte..target.end_byte];
-        let path = relative_to(folder(to), &file);
+        let destination = moved.map_or_else(|| file.clone(), |map| map(&file));
+        if moved.is_some() && join(folder(to), &target.path).as_deref() == Some(&destination) {
+            continue;
+        }
+        let path = relative_to(folder(to), &destination);
         let percent = raw.contains('%') || (!target.angle && path.contains(' '));
         let inserted = if percent && !target.angle {
             encode_markdown(&path)
@@ -409,7 +533,11 @@ pub fn plan_attachment_updates(
         if !exists(&file) {
             continue;
         }
-        let inserted = relative_to(folder(to), &file);
+        let destination = moved.map_or_else(|| file.clone(), |map| map(&file));
+        if moved.is_some() && join(folder(to), &link.target).as_deref() == Some(&destination) {
+            continue;
+        }
+        let inserted = relative_to(folder(to), &destination);
         if inserted != raw {
             edits.push(LinkEdit {
                 path: to.to_owned(),

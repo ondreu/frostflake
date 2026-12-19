@@ -67,6 +67,7 @@ window_scripts() {
   node scripts/desktop_tags_search.mjs "$desktop"
   step "desktop daily quick access"
   node scripts/desktop_daily_open.mjs "$desktop"
+  node scripts/desktop_folder_operations.mjs "$desktop"
   # V9R-08: WM refuses borderless mode; the window still starts with native
   # chrome and a note can be created and saved (test-only debug switch).
   node scripts/desktop_native_chrome.mjs "$desktop"

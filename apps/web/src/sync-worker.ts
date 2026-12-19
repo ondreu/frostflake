@@ -178,6 +178,12 @@ const noCore: Core = {
   planMoveLinks() {
     throw new Error("the sync worker does not move notes");
   },
+  planFolderLinks() {
+    throw new Error("sync worker does not plan folder moves");
+  },
+  validFolderPath() {
+    throw new Error("sync worker does not validate folder paths");
+  },
   planBrokenLinks() {
     throw new Error("the sync worker does not delete notes");
   },
