@@ -34,11 +34,11 @@ const { values: options } = parseArgs({
     build: { type: "string", default: "unknown" },
     tag: { type: "string", default: "run" },
     minutes: { type: "string", default: "12" },
-    idleEvery: { type: "string", default: "5" },
+    "idle-every": { type: "string", default: "5" },
   },
 });
 const minutes = Number(options.minutes);
-const idleEvery = Number(options.idleEvery);
+const idleEvery = Number(options["idle-every"]);
 if (!Number.isFinite(minutes) || minutes <= 0 || !Number.isFinite(idleEvery) || idleEvery <= 0) {
   throw new Error("--minutes and --idle-every must be positive numbers");
 }
@@ -122,7 +122,6 @@ const INSTRUMENT = () => {
       if (!value) return;
       wrap(value.store, "store");
       wrap(value.host, "host");
-      wrap(value.core, "core");
     },
   });
 
@@ -219,8 +218,20 @@ const step = async (name, fn) => {
 };
 const clickMode = async (page, name) => page.getByRole("group", { name: "Explorer mode" })
   .getByRole("button", { name, exact: true }).dispatchEvent("click");
-const clickMain = async (page, name) => page.getByRole("navigation", { name: "Main", exact: true })
-  .getByRole("button", { name, exact: false }).first().dispatchEvent("click");
+const clickMain = async (page, name) => {
+  const selectors = {
+    Hearth: 'button[aria-label="Hearth"]',
+    Tasks: "button.tasks-open",
+    Views: 'nav[aria-label="Vault"] button:has-text("Bases")',
+  };
+  const selector = selectors[name];
+  if (!selector) throw new Error(`unknown view ${name}`);
+  await page.locator(selector).first().dispatchEvent("click");
+};
+const backToExplorer = async (page) => {
+  await page.getByRole("button", { name: "Files", exact: true }).first().dispatchEvent("click");
+  await page.locator('nav[aria-label="Files"]').waitFor({ timeout: 6000 });
+};
 const openNote = async (page, path) => {
   if (path.includes("/")) {
     for (const folder of path.split("/").slice(0, -1)) {
@@ -273,6 +284,26 @@ try {
   summary.starterFiles = paths.length;
   await collect(page);
   console.log(`SEEDED build=${options.build} tag=${options.tag} store=${seed.kind} files=${paths.length} at=${Date.now() - startWall}ms`);
+  // pkmSpike is assigned as soon as the bundle boots; React paints a frame
+  // later. Wait for real content before driving any view.
+  await page.waitForFunction(() => (document.body?.innerText ?? "").trim().length > 0, null, { timeout: 15000 }).catch(() => undefined);
+  await page.waitForTimeout(800);
+  await step("nav/explorer", async () => {
+    // Desktop shells already open Explorer; phone shells need the dock click.
+    if (await page.locator('nav[aria-label="Files"]').count()) return "already open";
+    const dock = page.getByRole("navigation", { name: "Main", exact: true });
+    if (await dock.count()) await dock.getByRole("button", { name: "Explorer" }).dispatchEvent("click");
+    await page.locator('nav[aria-label="Files"]').waitFor({ timeout: 8000 });
+    return "explorer";
+  });
+  const diag = await page.evaluate(() => ({
+    text: document.body.innerText.slice(0, 260).replace(/\s+/g, " "),
+    navs: Array.from(document.querySelectorAll("nav"), (n) => n.getAttribute("aria-label")).slice(0, 12),
+    mainButtons: Array.from(document.querySelectorAll('nav[aria-label="Main"] button'), (b) => b.textContent.trim()).slice(0, 20),
+    rows: document.querySelectorAll("[data-explorer-note]").length,
+    editors: document.querySelectorAll(".ProseMirror").length,
+  }));
+  console.log(`DIAG ${JSON.stringify(diag)}`);
 
   const budget = minutes * 60_000;
   let cycle = 0;
@@ -281,6 +312,7 @@ try {
     cycle += 1;
     summary.stepCycles = cycle;
     const target = paths[(cycle * 3) % Math.max(1, paths.length)];
+    await step(`c${cycle}/back`, () => backToExplorer(page));
     await step(`c${cycle}/open`, () => openNote(page, target ?? "Start here.md"));
     await step(`c${cycle}/type`, async () => {
       const editor = page.locator(".ProseMirror:visible").first();
@@ -295,13 +327,23 @@ try {
     if (cycle % 3 === 0) await step(`c${cycle}/tasks`, async () => { await clickMain(page, "Tasks"); return "tasks"; });
     if (cycle % 4 === 0) await step(`c${cycle}/bases`, async () => { await clickMain(page, "Views"); return "views"; });
     if (cycle % 3 === 1) await step(`c${cycle}/new-note`, async () => {
-      await page.locator('[data-explorer-new]').click({ timeout: 4000 });
-      await page.locator('[data-command="newNote"]').click({ timeout: 4000 });
-      const dialog = page.getByRole("dialog", { name: "New note" });
-      await dialog.getByLabel("Title").fill(`Probe ${cycle}`);
-      await dialog.getByLabel("Title").press("Enter");
-      await page.waitForTimeout(500);
-      return "created";
+      try {
+        await page.locator('[data-explorer-new]').click({ timeout: 4000 });
+        await page.locator('[data-command="newNote"]').click({ timeout: 4000 });
+        const input = page.locator("dialog[open] input").first();
+        await input.fill(`Probe ${cycle}`, { timeout: 4000 });
+        await input.press("Enter");
+        await page.waitForTimeout(500);
+        return "ui-created";
+      } catch {
+        // Keep the real host write in the loop even when a menu/dialog
+        // selector drifts between the two measured bundles.
+        const created = await page.evaluate(async (n) => {
+          const receipt = await window.pkmSpike.host.createNote({ title: `Probe ${n}`, folder: "" });
+          return typeof receipt?.path === "string" ? receipt.path.split("/").length : 0;
+        }, cycle);
+        return `host-created depth=${created}`;
+      }
     });
     if (cycle % 3 === 2) await step(`c${cycle}/rename`, async () => {
       const rows = page.locator("[data-explorer-note]");
