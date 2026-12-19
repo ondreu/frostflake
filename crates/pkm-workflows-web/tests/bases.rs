@@ -59,3 +59,58 @@ fn without_a_path_this_is_null() {
     assert_eq!(inside["unsupported"], json!([]));
     assert_eq!(inside["total"], json!(0));
 }
+
+/// The automatic base is built from the same notes the host sends for a
+/// starter vault. Every object-type view must show only that type's notes,
+/// while "All notes" keeps every note. This pins the web boundary the
+/// browser uses (`base: null`, `view: <index>`) end to end.
+#[test]
+fn automatic_type_views_show_only_notes_of_that_type() {
+    let starter = json!({
+        "view": 0,
+        "now_ms": NOW,
+        "notes": [
+            {"path": "People/Ada Example.md", "size": 0, "mtime_ms": null,
+             "text": "---\ntype: Person\norganization: Example Studio\n---\n# Ada\n"},
+            {"path": "People/Grace Hopper.md", "size": 0, "mtime_ms": null,
+             "text": "---\ntype: Person\norganization: Navy\n---\n# Grace\n"},
+            {"path": "Projects/Atlas.md", "size": 0, "mtime_ms": null,
+             "text": "---\ntype: Project\nstatus: Todo\nauthor: Ada\n---\n# Atlas\n"},
+            {"path": "Inbox/Welcome capture.md", "size": 0, "mtime_ms": null,
+             "text": "# Welcome\n"},
+            {"path": "Start here.md", "size": 0, "mtime_ms": null,
+             "text": "# Start here\n"},
+        ]
+    });
+    let all = query(&starter);
+    let names: Vec<&str> = all["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|view| view["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["All notes", "Person", "Project"]);
+    assert_eq!(all["total"], json!(5), "All notes keeps every note");
+
+    let mut person_request = starter.clone();
+    person_request["view"] = json!(1);
+    let person = query(&person_request);
+    let person_paths: Vec<&str> = person["groups"][0]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(person_paths, ["People/Ada Example.md", "People/Grace Hopper.md"]);
+
+    let mut project_request = starter.clone();
+    project_request["view"] = json!(2);
+    let project = query(&project_request);
+    let project_paths: Vec<&str> = project["groups"][0]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(project_paths, ["Projects/Atlas.md"]);
+}

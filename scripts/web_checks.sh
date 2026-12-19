@@ -92,6 +92,7 @@ rest2() {
   node scripts/web_explorer_conventional.mjs "$@"
   node scripts/web_ui_slice2.mjs "$@"
   node scripts/web_new_base.mjs "$@"
+  node scripts/web_type_view_probe.mjs "$@"
   node scripts/web_grid_parity.mjs "$@"
   node scripts/web_headers.mjs
   node scripts/web_server_keys.mjs
