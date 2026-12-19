@@ -181,6 +181,17 @@ try {
     await page.keyboard.press("Escape");
   });
 
+  await check("R12 finding 2: a two-tab menu shrinks to its longest row on desktop", async () => {
+    assert.equal(await page.locator("[data-workspace-tab]").count(), 2, "two tabs are open");
+    await contextMenuOn(page, '[data-workspace-tab="file:Projects/Plan.md"]', 120, 30);
+    const box = await page.locator(".app-context-menu").boundingBox();
+    assert.ok(box, "the menu is visible");
+    assert.ok(box.width >= 190 && box.width < 340,
+      `the two-tab menu is ${box.width}px wide, expected 190-340: ${JSON.stringify(box)}`);
+    await page.screenshot({ path: join(evidence, "r12-tab-menu-width-1440x900-light.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+  });
+
   await check("copy path and Reveal in Explorer hand over to the existing row", async () => {
     await contextMenuOn(page, '[data-workspace-tab="file:Projects/Plan.md"]', 120, 30);
     await page.locator('[data-menu-command="copyPath"]').click();
@@ -328,6 +339,8 @@ try {
     const dock = await mobile.locator(".phone-dock").boundingBox();
     assert.ok(box && dock && box.y >= 8 && box.y + box.height <= dock.y - 4,
       `the phone menu covers the dock: ${JSON.stringify({ box, dock })}`);
+    assert.ok(box.width >= 190 && box.width < 340,
+      `the phone menu is ${box.width}px wide, expected 190-340: ${JSON.stringify(box)}`);
     await mobile.screenshot({ path: join(evidence, "context-menu-phone-412x915-light.png"), animations: "disabled" });
   });
   await check("phone dark theme keeps the menu above the dock", async () => {
@@ -352,6 +365,26 @@ try {
     assert.ok(box && dock && box.y + box.height <= dock.y - 4, "dark phone menu fits");
     await mobile.screenshot({ path: join(evidence, "context-menu-phone-412x915-dark.png"), animations: "disabled" });
   });
+
+  await check("R12 finding 3: Back from a note opened in Explorer returns to Explorer", async () => {
+    await mobile.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+      localStorage.setItem("pkm-settings", JSON.stringify({ ...saved, mode: "light" }));
+    });
+    await mobile.reload();
+    await mobile.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
+    await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+    await mobile.locator('nav[aria-label="Files"]').waitFor();
+    await mobile.locator('[data-explorer-note="Keep.md"]').click();
+    await mobile.locator(".phone-doc").waitFor();
+    await mobile.screenshot({ path: join(evidence, "r12-phone-note-from-explorer-light.png"), animations: "disabled" });
+    await mobile.locator('.phone-pill button[aria-label="Back"]').click();
+    await mobile.locator('nav[aria-label="Files"]').waitFor();
+    const current = await mobile.locator('.phone-dock button[aria-current="page"]').innerText();
+    assert.match(current, /Explorer/, `Back landed on ${current}, expected Explorer`);
+    await mobile.screenshot({ path: join(evidence, "r12-phone-back-explorer-light.png"), animations: "disabled" });
+  });
+
   await phone.close();
   assert.deepEqual(errors, [], `page errors: ${errors.map((error) => error.message).join("; ")}`);
   console.log(JSON.stringify({ passed: failures.length === 0, failures, evidence }));
