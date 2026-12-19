@@ -198,11 +198,18 @@ impl Vault {
         action
             .validate()
             .map_err(|code| error(code, "Invalid property action."))?;
-        let types = self.object_types()?;
-        let kind = types
-            .get(type_name)
+        // This transaction needs only the requested type's definition.
+        // Building the full registry would infer every unregistered property
+        // by walking the vault separately, even for an unrelated schema edit.
+        let (template, definition) = self
+            .definition_templates()
+            .into_iter()
+            .find_map(|(path, source)| {
+                let definition = pkm_objects::definition_of(&source)?;
+                (definition.name == type_name).then_some((path, definition))
+            })
             .ok_or_else(|| error("unknown_type", "Unknown object type."))?;
-        let declared = kind
+        let declared = definition
             .properties
             .iter()
             .find(|property| property.key == action.key());
@@ -230,7 +237,11 @@ impl Vault {
                         "This type does not declare the property.",
                     )
                 })?;
-                if kind.properties.iter().any(|property| property.key == *to) {
+                if definition
+                    .properties
+                    .iter()
+                    .any(|property| property.key == *to)
+                {
                     return Err(error(
                         "property_exists",
                         "This type already declares the destination property.",
@@ -239,6 +250,11 @@ impl Vault {
                 Some((
                     to.as_str(),
                     kind_at_key(action.key())
+                        .or_else(|| {
+                            (property.target.is_none() && property.preset.is_none())
+                                .then(|| self.infer_property_type(action.key()))
+                                .flatten()
+                        })
                         .unwrap_or_else(|| property_kind_registry_word(property.kind)),
                 ))
             }
@@ -282,7 +298,7 @@ impl Vault {
         paths.sort();
         for path in paths {
             let note = self.read_note(&path)?;
-            let is_template = path == kind.template;
+            let is_template = path == template;
             if !is_template
                 && !pkm_retrieval::metadata::frontmatter(note.source())
                     .and_then(|block| block.value)
@@ -335,7 +351,7 @@ impl Vault {
                 after: Some(after),
             });
         }
-        if !files.iter().any(|file| file.path == kind.template) {
+        if !files.iter().any(|file| file.path == template) {
             return Err(error(
                 "missing_template",
                 "The type's template is unavailable.",
@@ -745,20 +761,12 @@ impl Vault {
                 crate::durable::sync_directory_after(&directory, "created_directory")?;
                 crash_point("object_file_written");
             }
-            for change in &transaction.changes {
-                if change.before == change.after {
-                    continue;
+            if transaction.operation == Operation::Schema {
+                self.write_schema_files(&transaction.changes)?;
+            } else {
+                for change in &transaction.changes {
+                    self.write_object_change(change, true)?;
                 }
-                if let Some(before) = &change.before {
-                    self.snapshot_before_write(
-                        &change.path,
-                        before.as_bytes(),
-                        "object_change",
-                        change.after.is_none(),
-                    );
-                }
-                self.write_change(&change.path, &change.before, &change.after)?;
-                crash_point("object_file_written");
             }
             if let Some(relocation) = &transaction.relocation {
                 self.relocate_object(&relocation.from, &relocation.to)?;
@@ -789,6 +797,69 @@ impl Vault {
         }
         store.save_record(&pending, &Option::<Transaction>::None)?;
         Ok(transaction.receipt.clone())
+    }
+
+    fn write_object_change(&self, change: &Change, sync_directory: bool) -> Result<(), VaultError> {
+        if change.before == change.after {
+            return Ok(());
+        }
+        if let Some(before) = &change.before {
+            self.snapshot_before_write(
+                &change.path,
+                before.as_bytes(),
+                "object_change",
+                change.after.is_none(),
+            );
+        }
+        self.write_journal_change(&change.path, &change.before, &change.after, sync_directory)?;
+        crash_point("object_file_written");
+        Ok(())
+    }
+
+    fn write_schema_files(&self, changes: &[Change]) -> Result<(), VaultError> {
+        let changed: Vec<_> = changes
+            .iter()
+            .filter(|change| change.after != change.before)
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        // The journal is durable and these paths are distinct. Overlap file
+        // flushes, then sync each parent once before publishing the receipt.
+        const WRITE_WORKERS: usize = 8;
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = changed
+                .chunks(changed.len().div_ceil(WRITE_WORKERS))
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        for change in chunk {
+                            self.write_object_change(change, false)?;
+                        }
+                        Ok::<(), VaultError>(())
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker
+                    .join()
+                    .map_err(|_| io::Error::other("schema write worker stopped"))??;
+            }
+            Ok::<(), VaultError>(())
+        })?;
+        let parents: std::collections::BTreeSet<_> = changed
+            .iter()
+            .map(|change| {
+                change
+                    .path
+                    .rsplit_once('/')
+                    .map_or("", |(parent, _)| parent)
+            })
+            .collect();
+        for path in parents {
+            let directory = self.folder_directory(path, false)?;
+            crate::durable::sync_directory_after(&directory, "note_directory")?;
+        }
+        Ok(())
     }
 
     fn attachment_is_installed(&self, binary: &BinaryCreate) -> Result<bool, VaultError> {

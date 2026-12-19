@@ -73,6 +73,29 @@ impl NotebookKind {
     }
 }
 
+/// Plans the note for a File object's attachment.
+pub fn file_wrapper(attachment: &str) -> Option<(String, String)> {
+    let name = attachment.strip_prefix("Attachments/")?;
+    if name.is_empty() || name.contains(['/', '\\', '[', ']', '|', '#', '\r', '\n']) {
+        return None;
+    }
+    let path = NotebookKind::Objects.file_path(&format!("{name}.md"), Some("Files"));
+    let link = serde_json::Value::String(format!("[[{attachment}]]"));
+    Some((path, format!("---\ntype: File\nfile: {link}\n---\n")))
+}
+
+/// The same Inbox fields for native and browser quick capture.
+pub fn object_capture(source: &str) -> String {
+    if let Some((head, body)) = source.split_once("\ninbox:")
+        && let Some((origin, rest)) = body.split_once('\n')
+    {
+        return format!(
+            "{head}\ntype: Inbox item\nprocessed: false\nprocessed_to:\nsource:{origin}\n{rest}"
+        );
+    }
+    source.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,27 +131,4 @@ mod tests {
             assert_eq!(NotebookKind::Folders.file_path(&path, Some("People")), path);
         }
     }
-}
-
-/// Plans the note for a File object's attachment.
-pub fn file_wrapper(attachment: &str) -> Option<(String, String)> {
-    let name = attachment.strip_prefix("Attachments/")?;
-    if name.is_empty() || name.contains(['/', '\\', '[', ']', '|', '#', '\r', '\n']) {
-        return None;
-    }
-    let path = NotebookKind::Objects.file_path(&format!("{name}.md"), Some("Files"));
-    let link = serde_json::Value::String(format!("[[{attachment}]]"));
-    Some((path, format!("---\ntype: File\nfile: {link}\n---\n")))
-}
-
-/// The same Inbox fields for native and browser quick capture.
-pub fn object_capture(source: &str) -> String {
-    if let Some((head, body)) = source.split_once("\ninbox:")
-        && let Some((origin, rest)) = body.split_once('\n')
-    {
-        return format!(
-            "{head}\ntype: Inbox item\nprocessed: false\nprocessed_to:\nsource:{origin}\n{rest}"
-        );
-    }
-    source.to_owned()
 }

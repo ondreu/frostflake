@@ -105,6 +105,31 @@ fn entry_key(line: &str) -> Option<(&str, usize)> {
     valid_property_key(bare).then_some((bare, key.len()))
 }
 
+// A YAML comment starts after whitespace, outside a quoted scalar.
+fn inline_comment(line: &str) -> Option<&str> {
+    let mut previous = ' ';
+    let mut quote = None;
+    let mut chars = line.char_indices();
+    while let Some((at, character)) = chars.next() {
+        match quote {
+            Some('"') if character == '\\' => {
+                chars.next();
+            }
+            Some(open) if character == open => quote = None,
+            Some(_) => {}
+            None if character == '#' && previous.is_whitespace() => return Some(&line[at..]),
+            None if matches!(character, '\'' | '"')
+                && (previous.is_whitespace() || matches!(previous, '[' | '{' | ',')) =>
+            {
+                quote = Some(character);
+            }
+            None => {}
+        }
+        previous = character;
+    }
+    None
+}
+
 /// Plans an exact edit to a Markdown frontmatter block. For layouts that
 /// cannot be edited byte-locally, refuses before any write.
 pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdit, &'static str> {
@@ -190,14 +215,14 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
                     // Keep comment lines even when they lie between items of
                     // a removed sequence. A block scalar owns its content.
                     let head = inner[start + width..end].trim_start_matches([' ', '\t', ':']);
-                    let replacement = if head.starts_with(['|', '>']) {
-                        String::new()
-                    } else {
-                        inner[end..remove_end]
-                            .split_inclusive('\n')
-                            .filter(|line| line.trim_start().starts_with('#'))
-                            .collect()
-                    };
+                    let mut replacement = inline_comment(head).unwrap_or_default().to_owned();
+                    if !head.starts_with(['|', '>']) {
+                        replacement.extend(
+                            inner[end..remove_end]
+                                .split_inclusive('\n')
+                                .filter(|line| line.trim_start().starts_with('#')),
+                        );
+                    }
                     (start, remove_end, replacement)
                 }
                 SchemaChange::Add { .. } => unreachable!(),
@@ -580,7 +605,12 @@ pub fn plan_template_schema_edit(
             updated.replace_range(offset + key_start..offset + key_end, &yaml_key(to))
         }
         SchemaChange::Remove { .. } => {
-            updated.replace_range(offset + line_start..offset + line_end, "")
+            let suffix = &inner[key_end..line_end];
+            let comment = inline_comment(suffix);
+            let indentation = &inner[line_start..key_start];
+            let replacement =
+                comment.map_or_else(String::new, |comment| format!("{indentation}{comment}"));
+            updated.replace_range(offset + line_start..offset + line_end, &replacement);
         }
         SchemaChange::Add { .. } => unreachable!(),
     }
@@ -625,6 +655,19 @@ pub fn plan_template_schema_edit(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn removing_a_property_keeps_its_inline_comment() {
+        let source =
+            "---\r\nweight: \"before # inside\" # keep this\r\n# standalone\r\n---\r\nbody";
+        let action = SchemaChange::Remove {
+            key: "weight".into(),
+        };
+        let edit = plan_schema_edit(source, &action).unwrap().splice.unwrap();
+        let mut after = source.to_owned();
+        after.replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
+        assert_eq!(after, "---\r\n# keep this\r\n# standalone\r\n---\r\nbody");
+    }
 
     #[test]
     fn only_add_creates_missing_frontmatter_after_the_bom() {

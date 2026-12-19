@@ -1306,6 +1306,17 @@ fn commit_note(
     name: &OsStr,
     expected_revision: Revision,
 ) -> Result<(), VaultError> {
+    replace_note(staged, directory, name, expected_revision)?;
+    durable::sync_directory_after(directory, "note_directory")?;
+    Ok(())
+}
+
+fn replace_note(
+    staged: StagedFile<'_>,
+    directory: &Dir,
+    name: &OsStr,
+    expected_revision: Revision,
+) -> Result<(), VaultError> {
     let (current, current_file) = load_note(directory, name)?;
     if current.revision() != expected_revision {
         return Err(EditError::StaleRevision {
@@ -1327,7 +1338,6 @@ fn commit_note(
     // Windows cannot rename over a file this process holds open.
     drop(current_file);
     staged.replace(name)?;
-    durable::sync_directory_after(directory, "note_directory")?;
     Ok(())
 }
 

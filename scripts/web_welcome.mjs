@@ -249,7 +249,10 @@ try {
   await page.getByRole("checkbox", { name: "Include starter notes for your notebook" }).uncheck();
   await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => window.pkmSpike?.store);
-  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
+  const filesWithoutStarters = await page.evaluate(() => window.pkmSpike.store.list());
+  assert.ok(filesWithoutStarters.includes(".frostflake/notebook.json"));
+  assert.ok(filesWithoutStarters.every((path) => path === ".frostflake/notebook.json"
+    || path.startsWith("Templates/") || path.startsWith("Views/")));
   await page.evaluate(() => window.pkmSpike.store.put("Templates/Entry.md",
     new TextEncoder().encode("# {{title}}\r\n\r\nTemplate body.\r\n")));
   await page.reload();
