@@ -504,6 +504,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       ? <p className="tree-note explorer-refresh-error" role="status">{listing.error}
           <button type="button" className="ghost explorer-refresh-retry"
             onClick={() => void load(folder)}>{t("explorer.retryRefresh", "Try again")}</button>
+          {listing.detail && <details className="explorer-refresh-detail">
+            <summary>{t("explorer.refreshDetail", "Error details")}</summary>
+            <code>{listing.detail}</code>
+          </details>}
         </p>
       : null;
     const entries = [...listing.entries];

@@ -32,7 +32,8 @@ test("the plain user sentence is unchanged; the safe detail is opt-in via a call
   assert.doesNotMatch(plain, /NotReadableError|Private|getFile/);
   assert.match(plain, /refresh/i);
   const withSite = mod.describeHostError!(busy(), "host.readNote");
-  assert.match(withSite, /NotReadableError at host\.readNote/);
+  assert.equal(withSite, plain);
+  assert.equal(mod.formatBrowserDetail!(busy(), "host.readNote"), "NotReadableError at host.readNote");
   assert.doesNotMatch(withSite, /Private|Notes|Start\.md|getFile/);
 });
 
