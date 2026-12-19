@@ -105,12 +105,16 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error));
   await seedPage(page);
+  await expand(page, "Inbox");
   await page.locator('[data-explorer-note="Inbox/Welcome capture.md"]').click();
   await page.locator(".workspace-new-tab").click();
 
   for (const theme of ["light", "dark"]) {
     await check(`R13-3/4: tab menu rows and shortcuts at 1440x900 ${theme}`, async () => {
       await setTheme(page, theme);
+      await expand(page, "Inbox");
+      await page.locator('[data-explorer-note="Inbox/Welcome capture.md"]').click();
+      await page.locator(".workspace-new-tab").click();
       await contextMenuOn(page, '[data-workspace-tab="file:Inbox/Welcome capture.md"]');
       const rows = await menuRows(page);
       const close = rows.find((row) => row.id === "close");
@@ -134,6 +138,8 @@ try {
 
   await check("R13-4: a note-row menu has one labelled Undo and a real Delete hint", async () => {
     await setTheme(page, "light");
+    await expand(page, "Inbox");
+    await expand(page, "People");
     await contextMenuOn(page, '[data-explorer-note="Inbox/Welcome capture.md"]', 140, 220);
     const rows = await menuRows(page);
     const trash = rows.find((row) => row.id === "delete");
@@ -151,7 +157,7 @@ try {
     await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
     await page.locator('[data-menu-command="delete"]').click();
     await page.locator(".trash-undo").waitFor();
-    await page.locator('nav[aria-label="Files"]').click({ position: { x: 20, y: 400 } });
+    await page.locator('[data-explorer-empty="root"]').click();
     await page.keyboard.press("Control+z");
     await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
     assert.equal(await text(page, "People/Routine.md"), seed["People/Routine.md"], "restored bytes are exact");
