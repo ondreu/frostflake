@@ -46,13 +46,12 @@ export function noteReadFailure(
   const plain = unavailable
     ? t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE)
     : t("note.missingPlain", MISSING_NOTE_MESSAGE);
-  if (!unavailable || !site) {
-    return unavailable
-      ? { code: "host_unavailable", message: plain }
-      : { code: "note_missing", message: plain };
-  }
-  const detail = formatBrowserDetail(error, site);
-  return { code: "host_unavailable", message: `${plain} (${detail})`, detail };
+  if (!unavailable) return { code: "note_missing", message: plain };
+  // The name and call site travel as a separate, safe detail field. The
+  // visible sentence stays stable and never prints a browser error name.
+  return site
+    ? { code: "host_unavailable", message: plain, detail: formatBrowserDetail(error, site) }
+    : { code: "host_unavailable", message: plain };
 }
 
 /** A failure the core or host already put into words keeps its own code. */
@@ -91,17 +90,16 @@ export async function readFileOrMissing(read: () => Promise<File>, path: string)
  * DOMException message names an internal resource and is not actionable; a
  * shaped failure keeps its own sentence.
  */
-export function describeHostError(error: unknown, site?: string): string {
+export function describeHostError(error: unknown, _site?: string): string {
   if (typeof DOMException !== "undefined" && error instanceof DOMException) {
     // The browser's own sentence names an internal resource; the user needs
     // a next step, not the browser's wording. A quota refusal keeps its own
     // name: the save path reports that name as the refusal to the user.
     const plain = t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE);
-    const shown = error.name === "QuotaExceededError" || error.name === "AbortError"
+    // Quota and abort refusals keep their own name in front of the plain
+    // sentence; other names go only to the safe detail, never to status text.
+    return error.name === "QuotaExceededError" || error.name === "AbortError"
       ? `${error.name}. ${plain}` : plain;
-    // A call site turns the safe name into a diagnostic the user can quote
-    // later; the raw browser message stays hidden.
-    return site ? `${shown} (${formatBrowserDetail(error, site)})` : shown;
   }
   if (error instanceof Error) {
     const shaped = error as { code?: string; message?: string };

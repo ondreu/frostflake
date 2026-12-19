@@ -92,7 +92,11 @@ function shapeHostError(error: unknown, site?: string): unknown {
   if (error instanceof DOMException && site) {
     console.debug(`[frostflake] browser storage failure: ${formatBrowserDetail(error, site)}`);
   }
-  return failed("host_unavailable", describeHostError(error, site));
+  const shape = failed("host_unavailable", describeHostError(error, site));
+  if (error instanceof DOMException && site) {
+    return { ...shape, detail: formatBrowserDetail(error, site) };
+  }
+  return shape;
 }
 
 /** Call every host method through one boundary that shapes raw store errors. */

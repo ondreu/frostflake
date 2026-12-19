@@ -9,8 +9,8 @@ test("a failed Explorer refresh keeps the last good listing and offers a retry",
   const kept = model.failedListing(page, new DOMException("handle busy", "NotReadableError"), "host.listFolder");
   assert.deepEqual(kept.entries, page.entries);
   assert.match(kept.error ?? "", /Try again/);
-  assert.match(kept.error ?? "", /NotReadableError at host\.listFolder/);
-  assert.doesNotMatch(kept.error ?? "", /handle busy/);
+  assert.equal(kept.detail, "NotReadableError at host.listFolder");
+  assert.doesNotMatch(kept.error ?? "", /NotReadableError|handle busy/);
   assert.equal(kept.next, null);
 });
 

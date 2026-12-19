@@ -137,8 +137,9 @@ export function nextListing<T>(previous: ListingState<T> | undefined, page: List
  */
 export function failedListing<T>(previous: ListingState<T> | undefined, error: unknown, site: string): ListingState<T> {
   const detail = `${browserErrorName(error)} at ${site}`;
-  const plain = t("explorer.refreshFailed", "Could not refresh the file list. Try again.");
-  const message = `${plain} (${detail})`;
+  // The visible state names a next step; the raw browser name is safe but
+  // lives in the detail field, revealed only on demand.
+  const message = t("explorer.refreshFailed", "Could not refresh the file list. Try again.");
   if (previous && previous.entries.length > 0) {
     return { entries: previous.entries, next: previous.next, error: message, detail };
   }
