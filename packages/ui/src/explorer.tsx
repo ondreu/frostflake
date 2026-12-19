@@ -27,7 +27,8 @@ function ancestors(path: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, onImported, onInlineProblem, onDeleted, onMoved }: {
+export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing,
+  onImported, onInlineProblem, onDeleted, onMoved, onUndoChange, undoLabel }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
