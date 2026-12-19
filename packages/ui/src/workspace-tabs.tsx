@@ -71,6 +71,8 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
             : t("workspace.closeTab", "Close {tab}", { tab: tab.label });
           return (
             <div className="workspace-tab" role="presentation" data-active={selected} key={tab.id}
+              data-workspace-tab={tab.id} data-tab-path={tab.path ?? ""}
+              data-tab-index={index} data-tab-total={workspace.tabs.length}
               onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-tab")) event.preventDefault(); }}
               onDrop={(event) => {
                 const moved = event.dataTransfer.getData("application/x-frostflake-tab");
@@ -80,7 +82,7 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
               <button type="button" className="workspace-tab-label" role="tab" id={`${id}-${index}`}
                 aria-selected={selected} aria-controls={selected ? settingsOpen ? `${panelId}-settings` : panelId : undefined} tabIndex={selected ? 0 : -1}
                 draggable={tab.id !== "settings"} onDragStart={(event) => event.dataTransfer.setData("application/x-frostflake-tab", tab.id)}
-                title={tab.path ?? tab.label} onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
+                title={tab.path ?? tab.label} aria-keyshortcuts="Delete" onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
                 <Icon name={tab.icon} /><span>{tab.label}</span>
               </button>
               <button type="button" className="icobtn workspace-tab-close" aria-label={close} title={close}

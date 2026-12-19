@@ -354,6 +354,50 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return quickSwitcherShortcutLabel(QUICK_SWITCHER_SHORTCUT.control, meta);
   })();
 
+  // Slice 2 menus hand tab and link commands back to the existing app paths.
+  // A ref keeps the listener stable while the closures stay current; no menu
+  // writes a file or changes a workspace directly.
+  const menuState = useRef({ workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, host });
+  menuState.current = { workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, host };
+  useEffect(() => {
+    const onTabCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command: string; id: string; path: string }>).detail;
+      if (!detail) return;
+      const live = menuState.current;
+      if (live.busy) return;
+      const index = live.workspace.tabs.findIndex((entry) => entry.id === detail.id);
+      if (index < 0) return;
+      if (detail.command === "close") { void live.removeTab(detail.id); return; }
+      if (detail.command !== "closeOthers" && detail.command !== "closeToRight") return;
+      const closing = live.workspace.tabs.filter((entry, at) =>
+        entry.id !== detail.id && entry.id !== "settings" &&
+        (detail.command === "closeOthers" || at > index));
+      if (!closing.length) return;
+      const next = closing.reduce((all, entry) => closeTab(all, entry.id), live.workspace);
+      setWorkspace(next);
+      if (closing.some((entry) => entry.id === live.workspace.active)) {
+        const target = next.tabs.find((entry) => entry.id === detail.id) ?? QUICK;
+        if (target.path && target.baseView === undefined) void live.restoreTab(target);
+        else live.selectTab(target);
+      }
+    };
+    const onLinkCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command: string; target: string }>).detail;
+      if (detail?.command !== "openLinkBeside" || !detail.target) return;
+      const live = menuState.current;
+      if (!live.note) return;
+      void live.host.resolveLink(live.note.path, detail.target).then((found) => {
+        if (found) void live.openBeside(found.path, true);
+      }, () => { /* The renderer's own follow path reports a missing link. */ });
+    };
+    window.addEventListener("pkm-tab-command", onTabCommand);
+    window.addEventListener("pkm-menu-link-command", onLinkCommand);
+    return () => {
+      window.removeEventListener("pkm-tab-command", onTabCommand);
+      window.removeEventListener("pkm-menu-link-command", onLinkCommand);
+    };
+  }, []);
+
   useEffect(() => {
     let live = true;
     void host.capabilities().then((next) => {

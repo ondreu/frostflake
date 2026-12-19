@@ -38,7 +38,14 @@ No hover-only controls, 44 px touch targets, long press opens the context menu, 
 
 No new file formats, no sync or crypto change, no removal of an existing capability. Anything that would remove or restrict a capability needs the user.
 
+## Status (December 19, slice 2)
+
+- Explorer slice 1 landed after `dev/explorer-conventional-1218`: + New menu, inline new folder and rename for notes, note and empty-area context menus, Delete and F2, note drag and drop with Undo, phone long press.
+- Tabs and editor slice 2 is implemented on `dev/ui-slice2-1219`: the shared menu opens at the pointer and flips above it near the bottom edge (above the phone dock, scrolling when needed); a note tab has Close, Close others, Close to the right, Copy path, Reveal in Explorer, Rename and Delete to Trash, with F2/Delete hints where the app handles them; view tabs show only the tab actions; the editor menu keeps cut/copy/paste/Select all and adds Open link, Open link beside and Copy link. Rename and Trash go through the Explorer's existing revision-checked host commands with Undo.
+- Still to do in a later slice: Pin is absent because tabs have no pin capability, so it is hidden instead of shown disabled. Ctrl/Cmd+W is not advertised: the app does not handle it and the browser owns that chord. Middle-click close and tab drag reorder already existed and were kept. Folder rename/delete/move and copy still need the atomic core operation described above.
+- Third slice (Hearth cards, Tasks, Bases, Trash, Settings and search results) and the Dana walkthrough of web, Linux desktop and Android remain.
+
 ## Status (December 18)
 
-- Explorer slice 1 is in development (`dev/explorer-conventional-1218`): + New menu, inline new folder and rename for notes, note and empty-area context menus, Delete and F2, note drag and drop with Undo, phone long press.
+- Explorer slice 1 was in development (`dev/explorer-conventional-1218`): + New menu, inline new folder and rename for notes, note and empty-area context menus, Delete and F2, note drag and drop with Undo, phone long press.
 - Folder rename, delete and move, and copy are not possible yet: the host API (`moveNote`, `renameNote`, `deleteNote`) is per file. They need a core operation that moves a folder with its notes atomically, updates links and keeps Trash semantics; the architect schedules it as a separate task (Codex candidate).
