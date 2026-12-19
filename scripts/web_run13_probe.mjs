@@ -178,6 +178,44 @@ try {
     await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
     assert.equal(await text(page, "People/Routine.md"), seed["People/Routine.md"]);
   });
+  await check("R13-12: inside a note editor Ctrl+Z stays text undo, not Explorer undo", async () => {
+    // Leave an Explorer action pending, then edit a different note. The text
+    // undo must consume only the typed text and leave the pending Trash undo.
+    await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
+    await page.locator('[data-menu-command="delete"]').click();
+    await page.locator(".trash-undo").waitFor();
+    await page.locator('[data-explorer-note="Keep.md"]').click();
+    await page.locator(".preview .unit").first().waitFor();
+    const unit = page.locator(".preview .unit", { hasText: "Untouched" }).first();
+    await unit.click();
+    await unit.evaluate((element) => {
+      const text = element.querySelector("p, h1, h2, h3, .u-text") ?? element;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.keyboard.type("ZZUNDO");
+    const waitText = async (wanted, present) => {
+      const deadline = Date.now() + 12_000;
+      for (;;) {
+        const value = (await text(page, "Keep.md")) ?? "";
+        if (value.includes(wanted) === present) return;
+        if (Date.now() >= deadline) throw new Error(`${wanted} present=${present}: ${JSON.stringify(value)}`);
+        await new Promise((done) => setTimeout(done, 100));
+      }
+    };
+    await waitText("ZZUNDO", true);
+    await page.keyboard.press("Control+z");
+    await waitText("ZZUNDO", false);
+    assert.equal(await page.locator(".trash-undo").count(), 1, "the Explorer undo is still pending");
+    assert.equal(await page.locator('[data-explorer-note="People/Routine.md"]').count(), 0,
+      "the text undo did not restore the deleted note");
+    await page.locator(".trash-undo").click();
+    await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
+  });
   await desktop.close();
 
   for (const theme of ["light", "dark"]) {
