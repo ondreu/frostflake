@@ -24,6 +24,8 @@ export function bootStage(stage: BootStage): void {
   const shell = document.getElementById("boot-shell");
   if (!shell) return;
   shell.hidden = false;
+  shell.removeAttribute("aria-hidden");
+  shell.removeAttribute("inert");
   shell.dataset.stage = stage;
   shell.dataset.createStage = stage;
   shell.style.setProperty("--ff-progress", WIDTHS[stage]);
@@ -31,9 +33,18 @@ export function bootStage(stage: BootStage): void {
   if (label) label.textContent = LABELS[stage]();
 }
 
+/** The app has rendered: stop exposing the shell to name-based lookups. */
+export function bootReady(): void {
+  const shell = document.getElementById("boot-shell");
+  if (!shell) return;
+  shell.setAttribute("aria-hidden", "true");
+  shell.setAttribute("inert", "");
+}
+
 /** Hides the shell once the first real screen has rendered. */
 export function bootDone(): void {
   performance.mark("ff:boot:done");
+  bootReady();
   const shell = document.getElementById("boot-shell");
   if (!shell) return;
   shell.hidden = true;

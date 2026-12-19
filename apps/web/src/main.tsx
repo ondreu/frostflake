@@ -11,7 +11,7 @@ import { t } from "../../../packages/ui/src/i18n.ts";
 import { webImportHost } from "./import-host.ts";
 import { VaultList } from "./vaults.ts";
 import { webVaultHost } from "./vault-host.ts";
-import { bootDone, bootStage } from "./boot-ui.ts";
+import { bootDone, bootReady, bootStage } from "./boot-ui.ts";
 import type { Core } from "./core.ts";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -46,7 +46,7 @@ async function mountVault(): Promise<void> {
   if (document.getElementById("boot-shell")?.dataset.stage !== "ready") bootStage("loading");
   try {
     const [app, core] = await Promise.all([import("./vault-app.tsx"), loadCoreOnce()]);
-    await app.startVaultApp({ root, core, onReady: () => requestAnimationFrame(bootDone) });
+    await app.startVaultApp({ root, core, onReady: () => { bootReady(); requestAnimationFrame(bootDone); } });
   } catch (error) {
     bootStage("error");
     root.render(<main><h1>Frostflake</h1>
@@ -87,6 +87,7 @@ async function start(): Promise<void> {
   root.render(<SettingsProvider>
     <Welcome host={host} onOpened={() => {}} />
   </SettingsProvider>);
+  bootReady();
   performance.mark("ff:boot:welcome");
   requestAnimationFrame(bootDone);
 }
