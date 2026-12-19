@@ -289,7 +289,7 @@ try {
           assert.match(await page.locator("[data-explorer-undo]").textContent(), /Undo delete folder/);
           await undo(page);
           for (const [path, value] of Object.entries(original)) {
-            assert.deepEqual(await bytesOf(page, path), value, `${path}: exact bytes restored by Undo`);
+            await waitForBytes(page, path, value, `${prefix} Undo restore`);
           }
           // Restore through the shared host (the same path Trash view uses).
           await page.evaluate(async () => await window.pkmSpike.host.deleteNote({ path: "Projects/Alpha/Three.md",
@@ -316,7 +316,8 @@ try {
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "source folder is intact");
           assert.ok((await bytesOf(page, "Archive/Gamma/A.md")) !== null, "occupied folder is intact");
           assert.equal(await textOf(page, "Outside.md"), before);
-          assert.match(await allText(page), /already exists/i, "a plain message says why");
+          const status = await page.locator("p.status").textContent().catch(() => "");
+          assert.match(`${status} ${await allText(page)}`, /already exists/i, "a plain message says why");
         });
 
         if (!view.phone && view.theme === "light") {
