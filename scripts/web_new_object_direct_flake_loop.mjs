@@ -56,7 +56,8 @@ const seed = {
 };
 const fixed = options.mode === "fixed";
 const summary = { runs: 0, mode: options.mode, store: options.store, throttle, passed: 0, failed: 0, theme_failed: 0, menu_failed: 0 };
-const browser = await browserType.launch();
+const executablePath = process.env.PKM_CHROMIUM_PATH || undefined;
+const browser = await browserType.launch(executablePath ? { executablePath } : {});
 try {
   for (let i = 1; i <= runs; i++) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -66,7 +67,9 @@ try {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
     }
     let failure = "";
+    let stage = "boot";
     try {
+      stage = "initial-boot";
       await page.goto(`${url}?store=${options.store}`);
       await page.waitForFunction(() => window.pkmSpike, null, { timeout });
       await page.evaluate(async (files) => {
@@ -74,23 +77,32 @@ try {
           await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
         }
       }, seed);
+      stage = "seed-reload";
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike, null, { timeout });
 
       // Theme step: the probe toggled the setting, reloaded, waited only for
-      // the spike object, then read the attribute once.
+      // the spike object, then read the attribute once. The fixed arm waits
+      // for the old page to finish its settings-save effect before writing,
+      // so the external write cannot be overwritten before the reload.
+      if (fixed) await page.waitForFunction(() => !!document.documentElement.dataset.theme, null, { timeout });
       await page.evaluate(() => localStorage.setItem("pkm-settings", JSON.stringify({ mode: "dark" })));
+      stage = "theme-reload";
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike, null, { timeout });
+      stage = "theme-attribute";
       if (fixed) await page.waitForFunction(() => document.documentElement.dataset.theme === "dark", null, { timeout });
       const theme = await page.evaluate(() => document.documentElement.dataset.theme);
       assert.equal(theme, "dark", `theme attribute was ${JSON.stringify(theme)}, expected 'dark'`);
 
       // Phone FAB step: same reload + Explorer navigation as the probe.
+      if (fixed) await page.waitForFunction(() => !!document.documentElement.dataset.theme, null, { timeout });
       await page.evaluate(() => localStorage.setItem("pkm-settings", JSON.stringify({ mode: "light" })));
       await page.setViewportSize({ width: 412, height: 915 });
+      stage = "phone-reload";
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike, null, { timeout });
+      stage = "phone-explorer";
       await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
       await page.locator('nav[aria-label="Files"]').waitFor({ timeout });
       const fab = page.locator(".object-picker-floating button.fab");
@@ -107,9 +119,17 @@ try {
       await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Meeting", exact: true }).click({ timeout });
     } catch (error) {
       const line = String(error?.message ?? error).split("\n")[0];
-      failure = line.includes("theme attribute") ? `theme: ${line}` : `menu: ${line}`;
+      if (line.includes("theme attribute")) failure = `theme: ${line}`;
+      else {
+        const state = await page.evaluate(() => ({
+          dialogs: Array.from(document.querySelectorAll("dialog[open]")).map((d) => d.getAttribute("aria-label")),
+          fabPopup: document.querySelector(".object-picker-floating button.fab")?.getAttribute("aria-haspopup") ?? null,
+          menus: document.querySelectorAll('[role="menu"]').length,
+        })).catch(() => null);
+        failure = `${stage}: ${line} state=${JSON.stringify(state)}`;
+        summary.menu_failed++;
+      }
       if (failure.startsWith("theme")) summary.theme_failed++;
-      else summary.menu_failed++;
     }
     summary.runs++;
     if (failure) { summary.failed++; console.log(`run ${i}: FAIL ${failure}`); }
