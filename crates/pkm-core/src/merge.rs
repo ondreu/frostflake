@@ -4,11 +4,11 @@
 //! The merge works on lines first. A region that both sides changed
 //! differently is merged again on words (runs of whitespace and of other
 //! characters), so two edits to different sentences of one paragraph still
-//! merge, but only in prose: never inside code, tables, raw HTML, math,
-//! link reference definitions, or frontmatter, and a word change that touches
-//! Markdown syntax (links, wikilinks, URLs, emphasis, code spans) falls back
-//! to a conflict. A task checkbox toggled on one side merges with a text edit
-//! on the other. When a line merge still conflicts, the merge tries by
+//! merge, but only in prose. On one line, parsed inline constructs are
+//! indivisible and the result must keep the inline structure of the chosen
+//! edits. Code, math and raw HTML blocks, tables, link reference definitions
+//! and frontmatter do not merge by words. A task checkbox toggled on one
+//! side merges with a text edit on the other. When a line merge still conflicts, the merge tries by
 //! top-level blocks (a table row cell by cell above all), so a reorder
 //! opposite an edit, and edits to different cells of one row, still merge;
 //! only a true overlap -- the same words, the same cell, the same
@@ -31,7 +31,9 @@
 //! the sides of a clean merge that took both insertions puts them in the
 //! other order -- the one asymmetry `merge3` keeps).
 
-use pkm_syntax::front;
+use std::ops::Range;
+
+use pkm_syntax::{Kind, front};
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
 /// The outcome of a three-way merge.
@@ -868,7 +870,12 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
         return Some(theirs.to_owned());
     }
     let (base_lines, our_lines, their_lines) = (lines(base), lines(ours), lines(theirs));
-    let masks = (prose_mask(base), prose_mask(ours), prose_mask(theirs));
+    let masks = (
+        prose_mask(base, &base_lines),
+        prose_mask(ours, &our_lines),
+        prose_mask(theirs, &their_lines),
+    );
+    let mut inline_checks = Vec::new();
     let mut merged = String::with_capacity(ours.len().max(theirs.len()));
     for chunk in chunks(&base_lines, &our_lines, &their_lines) {
         match chunk {
@@ -899,11 +906,12 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                     merged.push_str(&text);
                     continue;
                 }
-                let prose = |mask: &[bool], text: &str, from: usize| {
+                let prose = |mask: &[LineSyntax], text: &str, from: usize| {
                     let count = lines(text).len();
                     // An empty region still needs prose around it.
                     let to = (from + count.max(1)).min(mask.len());
-                    mask.get(from..to).is_some_and(|run| run.iter().all(|&p| p))
+                    mask.get(from..to)
+                        .is_some_and(|run| run.iter().all(|line| line.prose && !line.opaque))
                         || (count == 0 && mask.is_empty())
                 };
                 let (bl, ol, tl) = (lines(&base), lines(&ours), lines(&theirs));
@@ -916,12 +924,23 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                             merged.push_str(t);
                         } else if t == b {
                             merged.push_str(o);
-                        } else if words
-                            && prose(&masks.0, b, at.0 + index)
-                            && prose(&masks.1, o, at.1 + index)
-                            && prose(&masks.2, t, at.2 + index)
-                        {
-                            merged.push_str(&merge_words(b, o, t)?);
+                        } else if words {
+                            let syntax = [
+                                masks.0.get(at.0 + index)?,
+                                masks.1.get(at.1 + index)?,
+                                masks.2.get(at.2 + index)?,
+                            ];
+                            if syntax.iter().any(|line| !line.prose || line.crosses_line) {
+                                return None;
+                            }
+                            if syntax.iter().any(|line| line.has_inline()) {
+                                let (text, expected) = merge_inline_words([b, o, t], syntax)?;
+                                inline_checks
+                                    .push((merged.len()..merged.len() + text.len(), expected));
+                                merged.push_str(&text);
+                            } else {
+                                merged.push_str(&merge_words(b, o, t)?);
+                            }
                         } else {
                             return None;
                         }
@@ -937,6 +956,33 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                 }
                 merged.push_str(&merge_words(&base, &ours, &theirs)?);
             }
+        }
+    }
+    if !inline_checks.is_empty() {
+        // Parse in note context: a footnote or reference link can depend
+        // on definitions elsewhere, and an inline span can cross a line.
+        let result_lines = lines(&merged);
+        let syntax = prose_mask(&merged, &result_lines);
+        let mut offset = 0;
+        let mut checked = inline_checks.into_iter().peekable();
+        for (line, syntax) in result_lines.iter().zip(syntax) {
+            if checked
+                .peek()
+                .is_some_and(|(bytes, _)| bytes.start <= offset)
+            {
+                let (bytes, expected) = checked.next()?;
+                if bytes != (offset..offset + line.len())
+                    || !syntax.prose
+                    || syntax.crosses_line
+                    || syntax.nodes != expected
+                {
+                    return None;
+                }
+            }
+            offset += line.len();
+        }
+        if checked.peek().is_some() {
+            return None;
         }
     }
     Some(merged)
@@ -1126,6 +1172,7 @@ fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
                 text,
                 base,
                 identical,
+                ..
             } => {
                 if !identical && text != base && touches_syntax(&base, &text) {
                     return None;
@@ -1145,6 +1192,7 @@ enum Chunk {
         text: String,
         base: String,
         identical: bool,
+        from_ours: bool,
     },
     Conflict {
         base: String,
@@ -1161,51 +1209,271 @@ fn lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
-/// For each line, whether it is prose that may merge word by word. The tree
-/// decides: a line is prose only when a `prose_ranges` span covers all of its
-/// content, so code (fenced, indented, or inline), math, comments, raw HTML,
-/// tables, link reference definitions, frontmatter, `Unknown`, and
-/// depth-limited input are never prose. Byte ranges only.
-fn prose_mask(text: &str) -> Vec<bool> {
-    let (spans, blocked) = pkm_syntax::parsed::with_parsed(text, |parsed| {
-        let tree = parsed.tree();
-        let blocked = tree
-            .nodes()
-            .filter(|id| {
-                matches!(
-                    tree.kind(*id),
-                    pkm_syntax::Kind::CodeSpan
-                        | pkm_syntax::Kind::InlineMath
-                        | pkm_syntax::Kind::HtmlInline
-                        | pkm_syntax::Kind::Comment
-                )
-            })
-            .map(|id| tree.range(id))
-            .collect::<Vec<_>>();
-        (parsed.prose_ranges(), blocked)
-    });
-    let mut mask = Vec::with_capacity(lines(text).len());
-    let mut start = 0;
-    for line in lines(text) {
-        let content = line.trim_end_matches(['\r', '\n']);
-        let content_end = start + content.len();
-        let in_block = blocked
-            .iter()
-            .any(|range| range.start < content_end && range.end > start);
-        mask.push(
-            content_end > start
-                && !in_block
-                && spans
-                    .iter()
-                    .any(|span| span.start < content_end && span.end > start),
-        );
-        start += line.len();
-    }
-    mask
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InlineNode {
+    kind: Kind,
+    bytes: Range<usize>,
 }
 
-/// Whether a word-level change touches Markdown syntax, which only a whole
-/// line change may alter. A task checkbox toggle is the one exception.
+#[derive(Default)]
+struct LineSyntax {
+    prose: bool,
+    // These nodes still rule out the legacy multi-line word fallback.
+    opaque: bool,
+    crosses_line: bool,
+    nodes: Vec<InlineNode>,
+}
+
+impl LineSyntax {
+    fn has_inline(&self) -> bool {
+        self.nodes.iter().any(|node| node.kind != Kind::TaskMarker)
+    }
+}
+
+fn is_inline(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::CodeSpan
+            | Kind::InlineMath
+            | Kind::HtmlInline
+            | Kind::Comment
+            | Kind::Emphasis
+            | Kind::Strong
+            | Kind::Strikethrough
+            | Kind::Highlight
+            | Kind::Link
+            | Kind::LinkTail
+            | Kind::Image
+            | Kind::Wikilink
+            | Kind::Embed
+            | Kind::FootnoteReference
+            | Kind::Tag
+            | Kind::InlineField
+            | Kind::BlockId
+            | Kind::TaskMarker
+            | Kind::HardBreak
+            | Kind::Escape
+            | Kind::Entity
+    )
+}
+
+/// Prose eligibility and the inline nodes on each line, from the full
+/// parse. Cross-line constructs cannot be checked by a single-line merge.
+fn prose_mask(text: &str, lines: &[&str]) -> Vec<LineSyntax> {
+    pkm_syntax::parsed::with_parsed(text, |parsed| {
+        let spans = parsed.prose_ranges();
+        let mut start = 0;
+        let mut next_span = 0;
+        let mut line_ends = Vec::with_capacity(lines.len());
+        let mut mask = Vec::with_capacity(lines.len());
+        for line in lines {
+            let content_end = start + line.trim_end_matches(['\r', '\n']).len();
+            while spans.get(next_span).is_some_and(|span| span.end <= start) {
+                next_span += 1;
+            }
+            mask.push(LineSyntax {
+                prose: content_end > start
+                    && spans
+                        .get(next_span)
+                        .is_some_and(|span| span.start < content_end),
+                ..LineSyntax::default()
+            });
+            start += line.len();
+            line_ends.push(start);
+        }
+
+        let tree = parsed.tree();
+        for id in tree.nodes() {
+            let kind = tree.kind(id);
+            if !is_inline(kind) {
+                continue;
+            }
+            let bytes = tree.range(id);
+            if bytes.is_empty() {
+                continue;
+            }
+            let first = line_ends.partition_point(|&end| end <= bytes.start);
+            let last = line_ends.partition_point(|&end| end < bytes.end);
+            for (index, line) in mask.iter_mut().enumerate().take(last + 1).skip(first) {
+                line.opaque |= matches!(
+                    kind,
+                    Kind::CodeSpan | Kind::InlineMath | Kind::HtmlInline | Kind::Comment
+                );
+                if first == last {
+                    let start = if index == 0 { 0 } else { line_ends[index - 1] };
+                    line.nodes.push(InlineNode {
+                        kind,
+                        bytes: bytes.start - start..bytes.end - start,
+                    });
+                } else {
+                    line.crosses_line = true;
+                }
+            }
+        }
+        mask
+    })
+}
+
+/// Keep word boundaries except inside a parsed inline construct. A link
+/// with several words in its label, for example, is one unit in the diff.
+fn words_with_inline<'a>(text: &'a str, nodes: &[InlineNode]) -> Vec<&'a str> {
+    let mut joined = Vec::new();
+    let mut nodes = nodes.iter().peekable();
+    let (mut start, mut end, mut inline_end) = (0, 0, 0);
+    for word in split_words(text) {
+        end += word.len();
+        while nodes.peek().is_some_and(|node| node.bytes.start < end) {
+            inline_end = inline_end.max(nodes.next().unwrap().bytes.end);
+        }
+        if end >= inline_end {
+            joined.push(&text[start..end]);
+            start = end;
+        }
+    }
+    joined
+}
+
+/// The inline nodes of a diff region, with positions relative to the region.
+/// Reject uncovered delimiters on edited bytes, such as a broken link.
+fn region_nodes(
+    source: &str,
+    nodes: &[InlineNode],
+    start: usize,
+    len: usize,
+    changed: bool,
+) -> Option<Vec<InlineNode>> {
+    let end = start + len;
+    let mut covered = start;
+    let mut region = Vec::new();
+    // Diff boundaries are token boundaries, so no inline node can
+    // straddle the start of this region.
+    let first = nodes.partition_point(|node| node.bytes.start < start);
+    for node in nodes[first..]
+        .iter()
+        .take_while(|node| node.bytes.start < end)
+    {
+        if node.bytes.end > end {
+            return None;
+        }
+        if changed
+            && node.bytes.start > covered
+            && touches_syntax(&source[covered..node.bytes.start], "")
+        {
+            return None;
+        }
+        covered = covered.max(node.bytes.end);
+        region.push(InlineNode {
+            kind: node.kind,
+            bytes: node.bytes.start - start..node.bytes.end - start,
+        });
+    }
+    if changed && touches_syntax(&source[covered..end], "") {
+        return None;
+    }
+    Some(region)
+}
+
+/// Record the inline layout while copying the chosen bytes. The final
+/// parse must match this layout exactly (kind, position, and therefore
+/// text and multiplicity), including nodes nested in another inline node.
+fn merge_inline_words(
+    sources: [&str; 3],
+    syntax: [&LineSyntax; 3],
+) -> Option<(String, Vec<InlineNode>)> {
+    let tokens =
+        std::array::from_fn::<_, 3, _>(|i| words_with_inline(sources[i], &syntax[i].nodes));
+    let mut merged = String::new();
+    let mut expected = Vec::new();
+    let mut offsets = [0; 3];
+    for chunk in chunks(&tokens[0], &tokens[1], &tokens[2]) {
+        let (text, lengths, from, stable, identical) = match chunk {
+            Chunk::Stable(text) => {
+                let lengths = [text.len(); 3];
+                (text, lengths, 0, true, true)
+            }
+            Chunk::Resolved {
+                text,
+                base,
+                identical,
+                from_ours,
+            } => {
+                let (base_len, new_len) = (base.len(), text.len());
+                let lengths = [
+                    base_len,
+                    if identical || from_ours {
+                        new_len
+                    } else {
+                        base_len
+                    },
+                    if identical || !from_ours {
+                        new_len
+                    } else {
+                        base_len
+                    },
+                ];
+                (
+                    text,
+                    lengths,
+                    if from_ours { 1 } else { 2 },
+                    false,
+                    identical,
+                )
+            }
+            Chunk::Conflict { .. } => return None,
+        };
+        let read = |side: usize, changed| {
+            region_nodes(
+                sources[side],
+                &syntax[side].nodes,
+                offsets[side],
+                lengths[side],
+                changed,
+            )
+        };
+        let picked = read(from, !stable && !identical)?;
+        if stable {
+            if picked != read(1, false)? || picked != read(2, false)? {
+                return None;
+            }
+        } else {
+            let base = read(0, !identical)?;
+            if identical {
+                // Shared plain-text edits and checkbox toggles still
+                // agree, even when the diff region also contains syntax.
+                let node_text = |side: usize, node: &InlineNode| {
+                    let start = offsets[side];
+                    let bytes = start + node.bytes.start..start + node.bytes.end;
+                    (node.kind, &sources[side][bytes])
+                };
+                let base_nodes = base.iter().filter(|node| node.kind != Kind::TaskMarker);
+                let picked_nodes = picked.iter().filter(|node| node.kind != Kind::TaskMarker);
+                if !base_nodes
+                    .map(|node| node_text(0, node))
+                    .eq(picked_nodes.map(|node| node_text(from, node)))
+                    || picked != read(1, false)?
+                {
+                    return None;
+                }
+            } else if base != read(3 - from, false)? {
+                return None;
+            }
+        }
+        let start = merged.len();
+        expected.extend(picked.into_iter().map(|node| InlineNode {
+            kind: node.kind,
+            bytes: start + node.bytes.start..start + node.bytes.end,
+        }));
+        merged.push_str(&text);
+        for (offset, len) in offsets.iter_mut().zip(lengths) {
+            *offset += len;
+        }
+    }
+    Some((merged, expected))
+}
+
+/// Detects syntax punctuation in a word-level edit. The legacy word merge
+/// allows a task checkbox toggle and leaves other such edits to the
+/// structural check for a single line.
 fn touches_syntax(base: &str, changed: &str) -> bool {
     let checkbox = |text: &str| matches!(text, "[ ]" | "[x]" | "[X]");
     if checkbox(base) && checkbox(changed) {
@@ -1292,12 +1560,14 @@ fn chunks(base: &[&str], ours: &[&str], theirs: &[&str]) -> Vec<Chunk> {
                 text: their_text,
                 base: base_text,
                 identical,
+                from_ours: false,
             });
         } else if their_text == base_text {
             result.push(Chunk::Resolved {
                 text: our_text,
                 base: base_text,
                 identical: false,
+                from_ours: true,
             });
         } else {
             result.push(Chunk::Conflict {
@@ -1900,18 +2170,27 @@ mod tests {
     }
 
     #[test]
-    fn a_word_change_touching_markdown_syntax_is_a_conflict() {
+    fn disjoint_word_edits_keep_their_inline_syntax() {
         let base = "See [the docs](https://example.com/a) and [[Ana]] today.\n";
         // A link target against a nearby word.
         let ours = base.replace("example.com/a", "example.com/b");
         let theirs = base.replace("today", "tomorrow");
-        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            ours.replace("today", "tomorrow")
+        );
         // A wikilink target.
         let ours = base.replace("[[Ana]]", "[[Bea]]");
-        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            ours.replace("today", "tomorrow")
+        );
         // Emphasis added around a word.
         let ours = base.replace("See", "*See*");
-        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            ours.replace("today", "tomorrow")
+        );
         // Plain words elsewhere on the line still merge.
         let ours = base.replace("See", "Read");
         assert_eq!(
@@ -2096,12 +2375,14 @@ mod tests {
     }
 
     #[test]
-    fn inline_code_in_a_prose_line_is_not_prose() {
+    fn disjoint_plain_words_merge_on_a_line_with_inline_code() {
         let base = "Run the `pump check` now.\n";
         let ours = base.replace("Run", "Start");
         let theirs = base.replace("now", "today");
-        // A line with a code span never merges by words, as before.
-        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            "Start the `pump check` today.\n"
+        );
     }
 
     #[test]

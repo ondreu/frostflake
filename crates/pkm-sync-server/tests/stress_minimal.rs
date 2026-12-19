@@ -475,6 +475,48 @@ fn clock_skew_does_not_change_merge_outcome() {
     }
 }
 
+#[test]
+fn same_line_link_and_word_edits_converge_without_pending_conflicts() {
+    for alpha_first in [true, false] {
+        let world = World::new();
+        let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+        alpha
+            .replica
+            .put("Plan.md", "See [the docs](https://example.com/a) today.\n");
+        settle(&[&alpha, &beta]);
+
+        alpha
+            .replica
+            .put("Plan.md", "See [the guide](https://example.com/a) today.\n");
+        beta.replica.put(
+            "Plan.md",
+            "See [the docs](https://example.com/a) tomorrow.\n",
+        );
+        let (first, second) = if alpha_first {
+            (&alpha, &beta)
+        } else {
+            (&beta, &alpha)
+        };
+        first.sync();
+        second.sync();
+        settle(&[&alpha, &beta]);
+
+        for device in [&alpha, &beta] {
+            assert_eq!(
+                device.replica.text("Plan.md").as_deref(),
+                Some("See [the guide](https://example.com/a) tomorrow.\n"),
+                "{} (alpha_first={alpha_first})",
+                device.name
+            );
+            assert!(
+                device.pending().is_empty(),
+                "{} (alpha_first={alpha_first})",
+                device.name
+            );
+        }
+    }
+}
+
 /// SSS-04: rename-vs-rename where the losing device also edited.
 /// Alpha (smaller name) wins the name; Beta's edit must land at Alpha's
 /// name on both devices, in both push orders, with no pending record.
