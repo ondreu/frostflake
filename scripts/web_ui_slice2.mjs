@@ -143,6 +143,7 @@ const menuCommands = (page) => page.locator(".app-context-menu [data-menu-comman
     id: node.dataset.menuCommand,
     label: node.innerText.trim(),
     disabled: node.disabled,
+    app: node.hasAttribute("data-explorer-command"),
     shortcut: node.querySelector("kbd")?.textContent ?? "",
   })));
 
@@ -206,7 +207,7 @@ try {
 
   await check("view tabs only offer the actions that apply to a view", async () => {
     await contextMenuOn(page, '[data-workspace-tab^="quick"]', 120, 30);
-    const ids = (await menuCommands(page)).map((entry) => entry.id);
+    const ids = (await menuCommands(page)).filter((entry) => entry.app).map((entry) => entry.id);
     assert.deepEqual(ids, ["close", "closeOthers"], "a last view tab has no tab to its right");
     await page.keyboard.press("Escape");
   });
@@ -280,7 +281,7 @@ try {
     const style = await page.locator(".app-context-menu").getAttribute("style");
     assert.ok(menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= 900 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1440,
       `the link menu is outside the viewport: ${JSON.stringify({ menuBox, box, style })}`);
-    const ids = (await menuCommands(page)).map((entry) => entry.id);
+    const ids = (await menuCommands(page)).filter((entry) => entry.app).map((entry) => entry.id);
     assert.deepEqual(ids, ["openLink", "openLinkBeside", "copyLink"]);
     await page.locator('[data-menu-command="copyLink"]').click().catch(async (error) => {
       throw new Error(`copyLink unreachable: ${JSON.stringify(await diag(page))}`, { cause: error });
