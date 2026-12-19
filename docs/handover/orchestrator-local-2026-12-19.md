@@ -18,7 +18,7 @@ AGENTS.md is the rulebook (absolute limits block at the top of every brief, six-
 
 ## State of `main` and deployment
 
-`main` = `f89c1cf0` (PR #112 merged: embers rise, static glow under reduced motion, "See raw text" removed). Live web build on app.frostflake.dev = `9a3cd952` (deployed December 19 with SHA-256 check by Iris through `frostflake-web-deploy.sh`; `nightly.yml` via `workflow_dispatch -f ref=main` builds the release, Iris deploys). Everything merged after `9a3cd952` is not live yet (PR #112 and the docs PRs).
+`main` = `d8e4cd8f` after PR #116 (web reliability: OPFS read conflicts are retried, the Explorer keeps its last good listing, safe error detail) on top of PR #112 (embers rise, static glow under reduced motion, "See raw text" removed). Live web build on app.frostflake.dev = `9a3cd952` (deployed December 19 with SHA-256 check by Iris through `frostflake-web-deploy.sh`; `nightly.yml` via `workflow_dispatch -f ref=main` builds the release, Iris deploys). Everything merged after `9a3cd952` is not live yet (PR #112, PR #116 and the docs PRs). Deploy after the next batch.
 
 Merged December 19: #105 UI slice 2, #106/#111/#113 records and the Sync graph design, #107 folder operations in the core (squash), #108 menu width and phone Back, #109 New object probe hardening, #110 folder journal bound to the vault generation, #112 embers.
 
@@ -27,7 +27,7 @@ Merged December 19: #105 UI slice 2, #106/#111/#113 records and the Sync graph d
 | Item | Branch / PR | State |
 | --- | --- | --- |
 | Menu, touch drag, Ctrl+Z after delete, duplicate Delete label, glued menu rows (Dana run 13 findings 3, 4, 11, 12) | `dev/run13-menu-drag-1219`, PR #114 | Dev run `run_633e898aebdf406aad45d3498e6f19de` running; head moves; needs rebase on `main`, six green, Reviewer GO |
-| Web "A browser file is temporarily unavailable" and files vanishing after files -> objects -> files (user, web, very frequent) | `dev/web-unavailable-1219` (head `876858e8`) | Dev run `run_48329d5b70ee4840937dae8643e041ce` running ~3 h; root cause not yet reported; the sentence hides the real DOMException (`apps/web/src/note-open.ts`, `describeHostError`); commits add a safe error detail and a never-empty listing probe. HIGHEST PRIORITY; reproduce on a larger real vault locally |
+| DONE in #116 (merged): web "A browser file is temporarily unavailable" and files vanishing after files -> objects -> files (user, web, very frequent) | `dev/web-unavailable-1219` (head `876858e8`) | Dev run `run_48329d5b70ee4840937dae8643e041ce` running ~3 h; root cause not yet reported; the sentence hides the real DOMException (`apps/web/src/note-open.ts`, `describeHostError`); commits add a safe error detail and a never-empty listing probe. HIGHEST PRIORITY; reproduce on a larger real vault locally |
 | White screen up to 20 s at start, new notebook slow with no progress | `dev/web-startup-1219` (head `ef1e426c`) | Dev run `run_d3a2106024cd4ffc81b97a2343b55252` running; measures first; do not touch `storage.ts`, `browser-host.ts` in parallel with the previous row |
 
 Rule for the Dev runs above: they hit an approval gate once (a `setsid` background measure script on the build desktop); the user approved. Hard stops in their briefs are December 19 21:00-22:00 UTC. When a run stops at its tool limit, send "continue" in the same topic.
