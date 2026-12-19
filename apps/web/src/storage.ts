@@ -3,7 +3,7 @@
 
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
-import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, sameValue } from "./folder-storage.ts";
+import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
 import { isMissingFile, readFileOrMissing, visibleFiles } from "./note-open.ts";
 
@@ -76,7 +76,7 @@ async function readGeneration(directory: FileSystemDirectoryHandle, name: string
       new Uint8Array(await (await handle.getFile()).arrayBuffer()),
     ).trim();
     if (existing) return existing;
-    const value = crypto.randomUUID();
+    const value = newVaultGeneration();
     const writable = await handle.createWritable();
     try {
       await writable.write(value);
@@ -419,7 +419,7 @@ export class IndexedDbStore implements NoteStore {
       get.onsuccess = () => {
         const existing = get.result;
         if (typeof existing === "string" && existing) return resolve(existing);
-        const value = crypto.randomUUID();
+        const value = newVaultGeneration();
         store.put(value, ["vault-generation"]);
         resolve(value);
       };
