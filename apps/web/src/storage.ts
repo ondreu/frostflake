@@ -4,7 +4,7 @@
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
 import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
-import { retryBrowserCall } from "../../packages/ui/src/explorer-model.ts";
+import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
 import { isMissingFile, readFileOrMissing, visibleFiles } from "./note-open.ts";
 
