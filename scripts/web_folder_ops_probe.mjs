@@ -46,18 +46,22 @@ const seed = {
   "Archive/Gamma/A.md": "# Occupied\r\n",
 };
 const mask = (text) => text.replace(/\[\[[^\]]*\]\]/g, "[[*]]").replace(/\[[^\]]*\]\([^)]*\)/g, "[*](*)");
-const bytesOf = (page, path) => page.evaluate(async (at) => {
+const withTimeout = (promise, ms, label) => Promise.race([
+  promise,
+  new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out`)), ms)),
+]);
+const bytesOf = (page, path) => withTimeout(page.evaluate(async (at) => {
   const value = await window.pkmSpike.store.readBytes(at);
   return value ? Array.from(value) : null;
-}, path);
+}, path), 15000, `readBytes ${path}`);
 const textOf = async (page, path) => {
   const found = await bytesOf(page, path);
   return found === null ? null : Buffer.from(found).toString("utf8");
 };
-const putBytes = (page, path, text) => page.evaluate(async ([at, value]) => {
+const putBytes = (page, path, text) => withTimeout(page.evaluate(async ([at, value]) => {
   await window.pkmSpike.store.put(at, new TextEncoder().encode(value));
-}, [path, text]);
-const allText = (page) => page.evaluate(() => document.body.innerText);
+}, [path, text]), 15000, `put ${path}`);
+const allText = (page) => withTimeout(page.evaluate(() => document.body.innerText), 15000, "body text");
 const waitForBytes = async (page, path, wanted, label) => {
   const deadline = Date.now() + 15000;
   for (;;) {
