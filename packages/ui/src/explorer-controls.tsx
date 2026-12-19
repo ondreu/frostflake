@@ -269,7 +269,6 @@ export function useExplorerTouchDrag(handlers: TouchDragHandlers) {
       current.current.onMenu(result.path, result.x, result.y);
       // Release in place ends the visual drag too: only the menu stays open.
       current.current.onCancel();
-      if (root.current) root.current.dataset.touchMenuUntil = String(Date.now() + 800);
     } else current.current.onCancel();
   }
 

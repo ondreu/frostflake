@@ -87,9 +87,10 @@ export function AppContextMenu() {
       const explorerRoot = target?.closest<HTMLElement>("[data-explorer-caps]");
       // Still prevent the browser menu: returning alone leaves Android's own
       // long-press menu on screen under our drag/gesture menu.
+      // During the hold the browser's own long-press menu must not appear;
+      // after release our synthetic menu and a later native copy are the same
+      // menu, so no time-based suppression is needed.
       if (explorerRoot?.dataset.touchDrag === "active") { event.preventDefault(); return; }
-      if (explorerRoot?.dataset.touchMenuUntil
-        && Date.now() < Number(explorerRoot.dataset.touchMenuUntil)) { event.preventDefault(); return; }
       editorFocus.current = !!target?.closest('.ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input, select, .doc-scroll');
       event.preventDefault();
       row.current = target?.closest<HTMLElement>("[data-open-path]") ?? null;

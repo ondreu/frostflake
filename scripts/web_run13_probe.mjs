@@ -209,7 +209,7 @@ try {
       if (!made) await new Promise((done) => setTimeout(done, 100));
     }
     assert.ok(made, "New note created a file");
-    await page.locator(".trash-undo").waitFor();
+    await page.locator("[data-explorer-undo]").waitFor();
     assert.equal((await page.locator("[data-explorer-undo]").innerText()).trim(), "Undo create");
     await page.locator("[data-explorer-undo]").click();
     await page.waitForFunction((path) => window.pkmSpike.store.list().then((paths) => !paths.includes(path)), made);
