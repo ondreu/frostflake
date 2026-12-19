@@ -658,10 +658,10 @@ mod tests {
 
     #[test]
     fn an_older_merge_algorithm_is_refused() {
-        match check_merge(4) {
+        match check_merge(14) {
             Err(SessionError::MergeAlgorithm { ours, theirs }) => {
                 assert_eq!(ours, MERGE_ALGORITHM);
-                assert_eq!(theirs, 4);
+                assert_eq!(theirs, 14);
             }
             other => panic!("{other:?}"),
         }
