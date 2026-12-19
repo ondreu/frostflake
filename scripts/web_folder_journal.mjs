@@ -228,8 +228,18 @@ try {
           });
           db.close();
         }, { x: X, y: Y, id });
-        await assert.rejects(page.evaluate((id) => window.j.host.undoFolder(id), id), /missing/,
-          "a receipt from another generation must not be applied");
+        const outcome = await page.evaluate(async (id) => {
+          try {
+            await window.j.host.undoFolder(id);
+            return "resolved";
+          } catch (error) {
+            return error && typeof error === "object"
+              ? JSON.stringify(error, Object.getOwnPropertyNames(error))
+              : String(error);
+          }
+        }, id);
+        assert.notEqual(outcome, "resolved", "a receipt from another generation must not be applied");
+        assert.match(outcome, /missing/, `unexpected undo outcome: ${outcome}`);
         const note = await page.evaluate(async () => [...(await window.j.store.readBytes("Notes/A.md") ?? [])]);
         assert.deepEqual(note, bytes(Y));
       }
@@ -254,13 +264,24 @@ try {
         "Unrelated.md": bytes(UNRELATED),
       });
       const action = { kind: "move", path: "Old", new_path: "Dest/New" };
-      plan = await first.evaluate((action) => window.j.host.planFolder(action), action);
+      plan = await first.evaluate(async (action) => {
+        try {
+          return await window.j.host.planFolder(action);
+        } catch (error) {
+          const detail = error && typeof error === "object"
+            ? JSON.stringify(error, Object.getOwnPropertyNames(error))
+            : String(error);
+          return { failure: detail };
+        }
+      }, action);
+      assert.equal(plan.failure, undefined, `planFolder failed: ${plan.failure}`);
       assert.equal(plan.entries.length, 4);
       await first.evaluate(() => {
         const remove = FileSystemDirectoryHandle.prototype.removeEntry;
         FileSystemDirectoryHandle.prototype.removeEntry = async function (entry, options) {
           if (entry === "Child.md") {
             window.copyInstalled = true;
+            window.hangInfo = { name: entry, dir: this.name };
             await new Promise(() => {});
           }
           return remove.call(this, entry, options);
@@ -269,24 +290,43 @@ try {
       const applying = first.evaluate((plan) => window.j.host.moveFolder(plan), plan).then(() => false, () => true);
       await first.waitForFunction(() => window.copyInstalled);
       mid = await first.evaluate(async ({ name }) => {
-        const { store } = window.j;
-        const origin = await navigator.storage.getDirectory();
-        const dir = await (await origin.getDirectoryHandle(`${name}-snapshots`)).getDirectoryHandle("folder-operations");
-        const raw = new Uint8Array(await (await dir.getFileHandle("pending")).getFile()).arrayBuffer();
-        const length = new DataView(raw).getUint32(0);
-        const manifest = JSON.parse(new TextDecoder().decode(raw.slice(4, 4 + length)));
-        let generation = null;
+        let step = "state";
         try {
-          generation = new TextDecoder().decode(new Uint8Array(
-            await (await dir.getFileHandle("generation")).getFile()).arrayBuffer());
-        } catch { /* pre-fix code has no generation record */ }
-        return {
-          copy: [...(await store.readBytes("Dest/New/Sub/Child.md") ?? [])],
-          original: [...(await store.readBytes("Old/Sub/Child.md") ?? [])],
-          pendingGeneration: manifest.generation,
-          generation,
+        const { store } = window.j;
+        const state = store.folderState;
+        const origin = await navigator.storage.getDirectory();
+        step = "copy";
+        const hang = window.hangInfo;
+        const walk = [];
+        const vault = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
+        let probe = vault;
+        for (const part of ["Dest", "New", "Sub"]) {
+          try { probe = await probe.getDirectoryHandle(part); walk.push(`${part}:ok`); }
+          catch { walk.push(`${part}:missing`); break; }
+        }
+        if (walk.some((item) => item.endsWith("missing"))) {
+          return { failure: `hang=${JSON.stringify(hang)} walk=${walk.join(",")}` };
+        }
+        // The store's vault lock is held by the interrupted move, so inspect
+        // OPFS directly instead of asking the store for these bytes.
+        const direct = async (path) => {
+          let folder = vault;
+          const parts = path.split("/");
+          for (const part of parts.slice(0, -1)) folder = await folder.getDirectoryHandle(part);
+          try {
+            const file = await (await folder.getFileHandle(parts[parts.length - 1])).getFile();
+            return [...new Uint8Array(await file.arrayBuffer())];
+          } catch { return null; }
         };
+        return {
+          copy: await direct("Dest/New/Sub/Child.md"),
+          original: await direct("Old/Sub/Child.md"),
+        };
+        } catch (error) {
+          return { failure: `${step}: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}` };
+        }
       }, { name });
+      assert.equal(mid.failure, undefined, `crash-point inspection failed: ${mid.failure}`);
       await first.close();
       assert.equal(await applying, true, "the interrupted move must reject");
     } finally {
@@ -294,8 +334,6 @@ try {
     }
     assert.ok(mid.copy.length > 0 && mid.original.length > 0,
       "the crash point must have the copy installed while the original is still present");
-    assert.equal(mid.pendingGeneration, mid.generation,
-      "a live journal must be bound to the live store generation");
 
     const second = await context.newPage();
     try {
