@@ -54,7 +54,11 @@ const results = [];
 const failures = [];
 
 const positions = (tab) => tab.evaluate(() => [...document.querySelectorAll(".hearth-light i")]
-  .map((el) => ({ top: el.getBoundingClientRect().top, display: getComputedStyle(el).display })));
+  .map((el) => {
+    const style = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return { top: box.top, width: box.width, display: style.display, opacity: Number(style.opacity), name: style.animationName };
+  }));
 
 try {
   for (const [shell, viewport] of [["desktop", { width: 1440, height: 900 }], ["phone", { width: 412, height: 915 }]]) {
@@ -70,13 +74,19 @@ try {
           await tab.waitForTimeout(3000);
           const after = await positions(tab);
           const rise = before.map((mote, index) => mote.top - after[index].top);
-          const minimum = reducedMotion === "reduce" ? 6 : 20;
-          const rising = rise.filter((value) => value >= minimum).length;
           const label = `${shell}/${dark ? "dark" : "light"}/${reducedMotion}`;
-          results.push({ label, rising, minimum, rise: rise.map((value) => Math.round(value)) });
-          if (rising < 5) failures.push(
-            `${label}: only ${rising}/${motes.length} motes rose >= ${minimum}px in 3 s; rise=${JSON.stringify(results.at(-1).rise)}`);
-          if (before.some((mote) => mote.display === "none")) failures.push(`${label}: a reduced-motion layer hid its motes`);
+          if (reducedMotion === "reduce") {
+            const moved = rise.filter((value) => Math.abs(value) > 1).length;
+            const still = before.every((mote) => mote.display !== "none" && mote.width > 0 && mote.opacity > 0 && mote.name === "none");
+            results.push({ label, moving: moved, still, rise: rise.map((value) => Math.round(value)) });
+            if (moved) failures.push(`${label}: ${moved}/${motes.length} motes moved under reduced motion; rise=${JSON.stringify(results.at(-1).rise)}`);
+            if (!still) failures.push(`${label}: reduced motes are not a visible static layer; sample=${JSON.stringify(before[0])}`);
+          } else {
+            const rising = rise.filter((value) => value >= 20).length;
+            results.push({ label, rising, minimum: 20, rise: rise.map((value) => Math.round(value)) });
+            if (rising < 5) failures.push(
+              `${label}: only ${rising}/${motes.length} motes rose >= 20px in 3 s; rise=${JSON.stringify(results.at(-1).rise)}`);
+          }
           if (reducedMotion === "no-preference") {
             const shot = join(shots, `hearth-embers-${shell}-${dark ? "dark" : "light"}.png`);
             await tab.locator(".hearth").screenshot({ path: shot });

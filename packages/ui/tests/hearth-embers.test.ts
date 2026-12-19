@@ -58,14 +58,29 @@ test("E1: embers rise the full card in 8-14 s using compositor properties only",
     "motes must be promoted to the compositor");
 });
 
-test("E2: reduced motion stays present as a slow, tiny drift instead of hiding embers", () => {
+test("E2: reduced motion keeps a static, visible warm glow", () => {
   const css = source("hearth.css");
-  assert.doesNotMatch(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.hearth-light i\s*\{\s*display:\s*none/,
-    "reduced motion must not make Hearth feel dead by hiding every mote");
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?--ember-travel:\s*200px[\s\S]*?animation:\s*hearth-ember calc\(var\(--ember-duration, 12s\) \* 2\.5\)[^;]*!important/,
-    "the reduce drift overrides the shell's global animation: none !important");
-  assert.match(css, /:root\[data-motion="reduce"\] \.hearth-light i[\s\S]*?--ember-travel:\s*200px[\s\S]*?animation:\s*hearth-ember calc\(var\(--ember-duration, 12s\) \* 2\.5\)[^;]*!important/,
-    "the app's reduce setting gets the same calm drift");
+  const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css);
+  if (!media) throw new Error("the reduced-motion rule must exist");
+  assert.doesNotMatch(media[1], /display:\s*none/, "decoration stops, it is not hidden");
+  assert.match(media[1], /animation:\s*none\s*;/, "the shell's animation cancel must stand");
+  assert.doesNotMatch(media[1], /!important/, "the shell rule must not be overridden");
+  assert.match(media[1], /top:\s*var\(--ember-static-y/, "motes park at fixed spread positions");
+  assert.match(media[1], /bottom:\s*auto/, "the rising start point no longer applies");
+  assert.match(media[1], /opacity:\s*calc\(var\(--ember-opacity/, "the static glow stays visible in both themes");
+
+  const setting = /:root\[data-motion="reduce"\] \.hearth-light i\s*\{([\s\S]*?)\}/.exec(css);
+  if (!setting) throw new Error("the app's reduce setting must also park the motes");
+  assert.match(setting[1], /animation:\s*none\s*;/, "the app's reduce setting stops decoration");
+  assert.doesNotMatch(setting[1], /!important/, "no forced animation under the app setting either");
+  assert.match(setting[1], /top:\s*var\(--ember-static-y/, "the app setting uses the same static spread");
+  assert.doesNotMatch(css, /--ember-travel:\s*200px/, "no reduced drift remains");
+
+  const motes = embers();
+  assert.ok(motes.every((mote) => /^\d+(?:\.\d+)?%$/.test(String(mote["--ember-static-y"] ?? ""))),
+    "every mote carries a fixed vertical position");
+  assert.ok(new Set(motes.map((mote) => mote["--ember-static-y"])).size >= 8,
+    "static motes spread across the card");
 
   const hearth = source("hearth.tsx");
   assert.match(hearth, /\{EMBERS\.map\(/, "the CSS layer renders the stable mote list");
