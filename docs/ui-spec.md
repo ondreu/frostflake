@@ -244,6 +244,15 @@ explorer and in Obsidian.
 The core design — where definitions live, the schema, creation, base
 generation, and errors — is in [objects.md](objects.md).
 
+### Artifact cards
+
+An artifact card shows the rendered card and its controls only. It no longer
+offers a "See raw text" disclosure (user, December 19). The Markdown source of
+the underlying note stays reachable in the note's own Source view — open the
+note, then choose **Source** in the note header (also available as the
+`view-source` command). Hearth keeps its ambient ember drift under a reduced
+motion setting, slowed and shortened rather than hidden.
+
 ### Settings
 
 Categories: Appearance, Editor, Vault, Objects, Inbox, Tasks, Daily notes,

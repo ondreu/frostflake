@@ -161,9 +161,13 @@ try {
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
       await openHearth(page, mobile);
-      assert.equal(await page.locator(".hearth-light i").first().evaluate((el) => getComputedStyle(el).display), "none",
-        `${shell}: reduced motion keeps embers static`);
-      notes.push({ shell, reducedMotion: "static" });
+      const reducedStyle = await page.evaluate(() => {
+        const style = getComputedStyle(document.querySelector(".hearth-light i"));
+        return { display: style.display, name: style.animationName, duration: style.animationDuration };
+      });
+      assert.notEqual(reducedStyle.display, "none", `${shell}: reduced motion must not hide the ember layer`);
+      assert.equal(reducedStyle.name, "hearth-ember", `${shell}: reduced motion keeps the composited drift`);
+      notes.push({ shell, reducedMotion: reducedStyle });
     } finally { await reduced.close(); }
   }
   console.log(JSON.stringify(notes));

@@ -81,6 +81,7 @@ rest2() {
   node scripts/web_embeds.mjs "$@"
   node scripts/web_hearth.mjs "$@"
   node scripts/web_hearth.mjs "$@" --store indexeddb
+  node scripts/web_hearth_embers_1219.mjs "$@"
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_fix_hearth_1214.mjs "$@"
   node scripts/web_ui_polish_1218.mjs
