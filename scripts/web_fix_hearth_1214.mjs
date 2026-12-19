@@ -89,7 +89,7 @@ try {
     } finally { await context.close(); }
   });
 
-  await check("item 2: Hearth embers stay visible in both themes and drift calmly under reduced motion", async () => {
+  await check("item 2: Hearth embers stay visible in both themes and stop decoration under reduced motion", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference", colorScheme: "dark" });
     try {
       const page = await openApp(context);
@@ -137,14 +137,15 @@ try {
         const computed = getComputedStyle(node);
         return {
           display: computed.display, name: computed.animationName,
-          duration: parseFloat(computed.animationDuration),
-          travel: computed.getPropertyValue("--ember-travel").trim(),
+          opacity: Number(computed.opacity), transform: computed.transform,
+          top: computed.top,
         };
       });
       assert.notEqual(reducedStyle.display, "none", "reduced motion must not hide the ember layer");
-      assert.equal(reducedStyle.name, "hearth-ember", "reduced motion keeps the composited drift");
-      assert.ok(reducedStyle.duration > 14, `the calm drift must be slower than a crossing, got ${reducedStyle.duration}s`);
-      assert.equal(reducedStyle.travel, "200px", "the reduced drift stays tiny");
+      assert.equal(reducedStyle.name, "none", "reduced motion stops decoration, it does not drift");
+      assert.ok(reducedStyle.opacity > 0, "the static motes stay visible");
+      assert.equal(reducedStyle.transform, "none", "static motes have no transform change");
+      assert.notEqual(reducedStyle.top, "auto", "motes park at fixed positions");
     } finally { await reduced.close(); }
   });
 

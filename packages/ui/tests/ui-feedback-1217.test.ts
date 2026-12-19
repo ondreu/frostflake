@@ -74,6 +74,10 @@ test("F6: embers fade across a full-card rise instead of a visible linear snap",
     "a negative delay starts each mote mid-flight");
   assert.match(ember[1], /will-change:\s*transform,\s*opacity/, "the rise stays on the compositor");
   assert.match(source("hearth.tsx"), /--ember-duration/, "embers must keep per-mote durations");
+  assert.doesNotMatch(css, /animation:\s*hearth-ember[^;]*!important/,
+    "reduced motion must never force decoration through the shell's cancel rule");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation:\s*none\s*;/,
+    "reduced motion stops the rise, leaving the layer visible and static");
 });
 
 test("F7: the home icon is Hearth when Hearth is on and Quick access only when it is off", () => {

@@ -163,10 +163,11 @@ try {
       await openHearth(page, mobile);
       const reducedStyle = await page.evaluate(() => {
         const style = getComputedStyle(document.querySelector(".hearth-light i"));
-        return { display: style.display, name: style.animationName, duration: style.animationDuration };
+        return { display: style.display, name: style.animationName, opacity: Number(style.opacity) };
       });
       assert.notEqual(reducedStyle.display, "none", `${shell}: reduced motion must not hide the ember layer`);
-      assert.equal(reducedStyle.name, "hearth-ember", `${shell}: reduced motion keeps the composited drift`);
+      assert.equal(reducedStyle.name, "none", `${shell}: reduced motion stops decoration`);
+      assert.ok(reducedStyle.opacity > 0, `${shell}: the static motes stay visible`);
       notes.push({ shell, reducedMotion: reducedStyle });
     } finally { await reduced.close(); }
   }
