@@ -89,7 +89,7 @@ try {
     } finally { await context.close(); }
   });
 
-  await check("item 2: Hearth embers are visible in both themes and stop under reduced motion", async () => {
+  await check("item 2: Hearth embers stay visible in both themes and drift calmly under reduced motion", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference", colorScheme: "dark" });
     try {
       const page = await openApp(context);
@@ -99,11 +99,18 @@ try {
       assert.ok(await embers.count() >= 8, "the Hearth draft calls for sparse embers");
       const style = await embers.first().evaluate((node) => {
         const computed = getComputedStyle(node);
-        return { opacity: Number(computed.opacity), shadow: computed.boxShadow, display: computed.display, width: computed.width };
+        return {
+          peak: Number(computed.getPropertyValue("--ember-opacity")),
+          shadow: computed.boxShadow, display: computed.display,
+          name: computed.animationName, duration: parseFloat(computed.animationDuration),
+        };
       });
-      assert.ok(style.opacity >= 0.3, `embers are invisible (opacity ${style.opacity})`);
+      // Instantaneous opacity varies through the fade-in/out; pin its peak.
+      assert.ok(style.peak >= 0.3, `embers are invisible (peak opacity ${style.peak})`);
       assert.notEqual(style.shadow, "none", "embers carry a warm glow");
       assert.notEqual(style.display, "none");
+      assert.equal(style.name, "hearth-ember", "embers use the composited rise");
+      assert.ok(style.duration >= 8 && style.duration <= 14, `a crossing takes 8-14 s, got ${style.duration}s`);
       await capture(page, "hearth-embers-dark");
       await page.evaluate(() => {
         const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
@@ -111,16 +118,33 @@ try {
       });
       await page.reload();
       await openHearth(page);
-      const light = await page.locator(".hearth-light i").first().evaluate((node) => Number(getComputedStyle(node).opacity));
-      assert.ok(light >= 0.3, `light-theme embers are invisible (opacity ${light})`);
+      const light = await page.locator(".hearth-light i").first().evaluate((node) => {
+        const computed = getComputedStyle(node);
+        return {
+          peak: Number(computed.getPropertyValue("--ember-opacity")),
+          scale: Number(computed.getPropertyValue("--ember-opacity-scale")),
+        };
+      });
+      assert.ok(light.peak >= 0.3 && light.scale > 0 && light.scale <= 1,
+        `light-theme embers are invisible (peak ${light.peak}, scale ${light.scale})`);
       await capture(page, "hearth-embers-light-compact");
     } finally { await context.close(); }
     const reduced = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     try {
       const page = await openApp(reduced);
       await openHearth(page);
-      assert.equal(await page.locator(".hearth-light i").first().evaluate((node) => getComputedStyle(node).display), "none",
-        "reduced motion stops ember particles");
+      const reducedStyle = await page.locator(".hearth-light i").first().evaluate((node) => {
+        const computed = getComputedStyle(node);
+        return {
+          display: computed.display, name: computed.animationName,
+          duration: parseFloat(computed.animationDuration),
+          travel: computed.getPropertyValue("--ember-travel").trim(),
+        };
+      });
+      assert.notEqual(reducedStyle.display, "none", "reduced motion must not hide the ember layer");
+      assert.equal(reducedStyle.name, "hearth-ember", "reduced motion keeps the composited drift");
+      assert.ok(reducedStyle.duration > 14, `the calm drift must be slower than a crossing, got ${reducedStyle.duration}s`);
+      assert.equal(reducedStyle.travel, "200px", "the reduced drift stays tiny");
     } finally { await reduced.close(); }
   });
 
