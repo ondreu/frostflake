@@ -142,7 +142,7 @@ async function run(kind, browser) {
   await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Meeting", exact: true }).click();
   await page.locator('.note-header[data-path="Meetings/New Meeting 2.md"]').waitFor({ state: "attached", timeout: 15_000 });
   assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0, "the phone path has no form either");
-  assert.equal(await page.evaluate(() => window.getSelection()?.toString()), "New Meeting 2");
+  await page.waitForFunction(() => window.getSelection()?.toString() === "New Meeting 2", null, { timeout: 15_000 });
   await page.screenshot({ path: join(shots, `${kind}-phone-light.png`), animations: "disabled" });
 
   // Nothing but the created notes changed: the seeded notes and templates are
