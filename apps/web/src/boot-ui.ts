@@ -31,6 +31,30 @@ export function bootStage(stage: BootStage): void {
   shell.style.setProperty("--ff-progress", WIDTHS[stage]);
   const label = shell.querySelector("[data-boot-label]");
   if (label) label.textContent = LABELS[stage]();
+  shell.setAttribute("role", stage === "error" ? "alert" : "status");
+  let retry = shell.querySelector<HTMLButtonElement>("[data-boot-retry]");
+  if (stage === "error" && !retry) {
+    retry = document.createElement("button");
+    retry.type = "button";
+    retry.dataset.bootRetry = "";
+    retry.className = "ff-boot-retry";
+    retry.addEventListener("click", () => location.reload());
+    shell.querySelector(".ff-boot-card")?.append(retry);
+  }
+  if (retry) {
+    retry.textContent = t("app.boot.retry", "Try again");
+    retry.hidden = stage !== "error";
+  }
+}
+
+/**
+ * The app could not start (a module or the WASM core failed to load): the
+ * shell turns into a readable error with a way to try again, never a
+ * "Loading" screen that stays forever. The cause goes to the console only.
+ */
+export function bootFailed(error: unknown): void {
+  bootStage("error");
+  console.error("Frostflake boot failed", error);
 }
 
 /** The app has rendered: stop exposing the shell to name-based lookups. */
