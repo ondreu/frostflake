@@ -57,31 +57,50 @@
 .hearth[data-ambient="false"] .hearth-light { display: none; }
 .hearth-light i {
   position: absolute;
-  width: 3px;
-  height: 3px;
+  bottom: -12px;
+  width: var(--ember-size, 4px);
+  height: var(--ember-size, 4px);
   border-radius: 50%;
   background: var(--hearth-ember);
   /* A visible warm mote, not a 2px dot lost against the canvas. The light
      theme keeps a much quieter glow than Glacier dark. */
   box-shadow: 0 0 8px 2px color-mix(in srgb, var(--hearth-ember) 45%, transparent);
-  opacity: .55;
-  animation: hearth-ember var(--ember-duration) var(--ember-delay) infinite both cubic-bezier(.37, 0, .63, 1);
+  opacity: var(--ember-opacity, .45);
+  will-change: transform, opacity;
+  /* Same JS-free approach as Quick access snowfall: a negative delay starts
+     each mote mid-flight, and only compositor properties change per frame. */
+  animation: hearth-ember var(--ember-duration, 12s) var(--ember-delay, 0s) infinite both linear;
 }
 .hearth[data-glacier="true"]:not([data-dark="true"]) .hearth-light i {
+  --ember-opacity-scale: .78;
   box-shadow: 0 0 5px 1px color-mix(in srgb, var(--hearth-ember) 28%, transparent);
-  opacity: .38;
 }
-/* A quiet, closed drift: only transform and opacity change, so every frame is
-   composited. The old 40px dive and snap-back read as a jump; this path stays
-   inside 10px and returns exactly to its start, with evenly spaced stops. */
+/* A quiet rise: one mote crosses the card per cycle, fading in and out at the
+   ends so the loop reset is invisible. The 100vh travel keeps the crossing
+   legible on both desktop and phone without any per-frame JavaScript. */
 @keyframes hearth-ember {
-  0% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .34; }
-  25% { transform: translate3d(3px, -2px, 0) scale(.96); opacity: .44; }
-  50% { transform: translate3d(4px, -7px, 0) scale(1); opacity: .5; }
-  75% { transform: translate3d(2px, -2px, 0) scale(.96); opacity: .44; }
-  100% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .34; }
+  0% { transform: translate3d(0, 14px, 0) scale(.92); opacity: 0; }
+  12% { opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1)); }
+  88% { opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1)); }
+  100% { transform: translate3d(var(--ember-drift, 10px), calc(-1 * var(--ember-travel, 100vh)), 0) scale(1.06); opacity: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .hearth-light i { display: none; } }
+/* Decoration stops under reduced motion; the motes stay as a visible,
+   unanimated glow at fixed, spread positions. The shell's own
+   "animation: none !important" stands — nothing forces motion back on. */
+@media (prefers-reduced-motion: reduce) {
+  .hearth-light i {
+    top: var(--ember-static-y, 40%);
+    bottom: auto;
+    opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1));
+    animation: none;
+  }
+}
+:root[data-motion="reduce"] .hearth-light i {
+  top: var(--ember-static-y, 40%);
+  bottom: auto;
+  opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1));
+  animation: none;
+}
 .hearth-header {
   display: grid;
   grid-template-columns: auto minmax(0, 320px) 1fr;

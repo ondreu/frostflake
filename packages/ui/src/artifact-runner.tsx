@@ -160,9 +160,5 @@ export function ArtifactRunner({
     {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto" }}>
       {snapshot ? artifactDomElements(snapshot, send) : <p role="status">{t("artifact.starting", "Loading card…")}</p>}
     </div>}
-    <details>
-      <summary title={t("artifact.sourcePrecise", "Show source (Markdown)")}>{t("artifact.source", "See raw text")}</summary>
-      <pre><code>{source}</code></pre>
-    </details>
   </section>;
 }

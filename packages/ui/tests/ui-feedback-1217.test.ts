@@ -56,17 +56,28 @@ test("F5: action buttons in Settings keep intrinsic widths inside grid layouts",
     "the action button keeps its design-kit intrinsic width");
 });
 
-test("F6: embers use a smooth multi-stop drift, not a linear two-point slide", () => {
+test("F6: embers fade across a full-card rise instead of a visible linear snap", () => {
   const css = source("hearth.css");
   const frames = /@keyframes hearth-ember\s*\{([\s\S]*?)\n\}/.exec(css);
-  assert.ok(frames, "the ember keyframes must exist");
+  if (!frames) throw new Error("the ember keyframes must exist");
   const stops = [...frames[1].matchAll(/(\d{1,3})%\s*\{/g)].map((hit) => Number(hit[1]));
-  assert.ok(stops.length >= 5, `ember drift needs at least 5 keyframe stops, got ${stops.join(", ")}`);
+  assert.deepEqual(stops, [0, 12, 88, 100], "fade in, rise, fade out; the loop reset must be invisible");
+  for (const percent of [0, 100]) {
+    assert.match(frames[1], new RegExp(`${percent}%\\s*\\{[^}]*opacity:\\s*0\\s*;`),
+      "the loop reset happens while the mote is invisible");
+  }
+  assert.match(frames[1], /100%\s*\{[^}]*calc\(-1 \* var\(--ember-travel, 100vh\)\)/,
+    "a mote rises a full card per cycle");
   const ember = /\.hearth-light i\s*\{([^}]*)\}/.exec(css);
-  assert.ok(ember, "the ember element rule must exist");
-  assert.match(ember[1], /animation:\s*hearth-ember[^;]*(ease|cubic-bezier)/,
-    "ember drift must ease instead of a linear jump");
+  if (!ember) throw new Error("the ember element rule must exist");
+  assert.match(ember[1], /animation:\s*hearth-ember[^;]*var\(--ember-duration[^;]*var\(--ember-delay[^;]*infinite/,
+    "a negative delay starts each mote mid-flight");
+  assert.match(ember[1], /will-change:\s*transform,\s*opacity/, "the rise stays on the compositor");
   assert.match(source("hearth.tsx"), /--ember-duration/, "embers must keep per-mote durations");
+  assert.doesNotMatch(css, /animation:\s*hearth-ember[^;]*!important/,
+    "reduced motion must never force decoration through the shell's cancel rule");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation:\s*none\s*;/,
+    "reduced motion stops the rise, leaving the layer visible and static");
 });
 
 test("F7: the home icon is Hearth when Hearth is on and Quick access only when it is off", () => {
