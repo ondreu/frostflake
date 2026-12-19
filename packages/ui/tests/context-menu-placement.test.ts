@@ -16,6 +16,26 @@ test("R11 finding 5: a desktop context menu opened near the bottom stays inside 
   assert.equal(result.scrollable, true, "a tall menu must scroll to every item");
 });
 
+test("slice 2: a menu opened low on the screen flips above the pointer, not to the window top", () => {
+  const height = 180;
+  const pointerY = 872;
+  const result = menu.menuPlacement(
+    { x: 400, y: pointerY }, { width: 1440, height: 900 },
+    { width: 240, height }, 0,
+  );
+  assert.equal(result.top, pointerY - height,
+    `the bottom edge sits at the pointer instead of jumping to 8: ${JSON.stringify(result)}`);
+  assert.ok(result.top > 100, `the menu jumped to the window top: ${JSON.stringify(result)}`);
+});
+
+test("slice 2: a menu with room below opens at the pointer", () => {
+  const result = menu.menuPlacement(
+    { x: 300, y: 300 }, { width: 1440, height: 900 },
+    { width: 240, height: 180 }, 0,
+  );
+  assert.ok(Math.abs(result.top - 300) <= 8, `the menu did not open at the pointer: ${JSON.stringify(result)}`);
+});
+
 test("R11 finding 7: a phone menu stays above the dock and still reaches its last item", () => {
   assert.equal(typeof menu.menuPlacement, "function");
   const result = menu.menuPlacement(
