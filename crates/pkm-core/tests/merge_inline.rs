@@ -39,6 +39,13 @@ fn inline_edits_keep_both_sides_byte_for_byte() {
             "See the note[^b] again tomorrow.\n\n[^a]: First.\n[^b]: Second.\n",
         ),
         (
+            "same checkbox toggle and disjoint words",
+            "- [ ] Please read [the docs](/a) before today.\n",
+            "- [x] Please review [the docs](/a) before today.\n",
+            "- [x] Please read [the docs](/a) before tomorrow.\n",
+            "- [x] Please review [the docs](/a) before tomorrow.\n",
+        ),
+        (
             "inside code and plain word",
             "Run `pump check status` again today.\n",
             "Run `pump verify status` again today.\n",

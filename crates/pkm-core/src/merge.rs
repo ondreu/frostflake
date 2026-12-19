@@ -1438,7 +1438,20 @@ fn merge_inline_words(
         } else {
             let base = read(0, !identical)?;
             if identical {
-                if !base.is_empty() || !picked.is_empty() || picked != read(1, false)? {
+                // Shared plain-text edits and checkbox toggles still
+                // agree, even when the diff region also contains syntax.
+                let node_text = |side: usize, node: &InlineNode| {
+                    let start = offsets[side];
+                    let bytes = start + node.bytes.start..start + node.bytes.end;
+                    (node.kind, &sources[side][bytes])
+                };
+                let base_nodes = base.iter().filter(|node| node.kind != Kind::TaskMarker);
+                let picked_nodes = picked.iter().filter(|node| node.kind != Kind::TaskMarker);
+                if !base_nodes
+                    .map(|node| node_text(0, node))
+                    .eq(picked_nodes.map(|node| node_text(from, node)))
+                    || picked != read(1, false)?
+                {
                     return None;
                 }
             } else if base != read(3 - from, false)? {
