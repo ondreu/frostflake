@@ -5,13 +5,13 @@ import vm from "node:vm";
 import * as model from "../src/objects-model.ts";
 import type { ObjectType } from "../src/host.ts";
 
-// Choosing a type in New object must create the note straight away through
-// host.createNote, from the type's template, with no title/property form step.
-// The tests execute the component's real create handler (extracted from the
-// TSX source with `vm`, because node cannot import JSX) against host stand-ins,
-// and pin the pure planning/selection helpers. On base the fallback handler is
-// the old form's `create()`, which calls createObject instead: the first
-// assertion below fails with 0 createNote calls, which is the RED contract.
+// Choosing a type in New object must create the note straight away through the
+// revision-checked object-aware host path, from the type's template, with no
+// title/property form step. The tests execute the component's real create
+// handler (extracted from the TSX source with `vm`, because node cannot import
+// JSX) against host stand-ins, and pin the pure planning/selection helpers.
+// On base the old form handler refuses the empty title, so the first assertion
+// fails with 0 create calls: that is the RED contract.
 const source = readFileSync(new URL("../src/new-object.tsx", import.meta.url), "utf8");
 
 const person: ObjectType = {
@@ -73,17 +73,17 @@ async function runHandler(): Promise<Calls> {
       },
       async createObject(request: Record<string, unknown>) {
         calls.createObject.push(request);
-        return { path: "People/New Person.md", revision: "rev-1", base: { status: "unchanged", path: person.base } };
+        return { path: "People/New Person 2.md", revision: "rev-1", base: { status: "unchanged", path: person.base } };
       },
-      async listPaths() { return ["People/Existing.md"]; },
+      async listPaths() { return ["People/New Person.md"]; },
     },
     type: person,
-    title: "New Person",
+    title: "",
     inputs: {},
     busy: false,
     canWrite: true,
     started: { current: "" },
-    paths: ["People/Existing.md"],
+    paths: ["People/New Person.md"],
     setBusy: () => {},
     setProblem: (value: string) => { calls.problem = value; },
     precheckObject: model.precheckObject,
@@ -93,9 +93,7 @@ async function runHandler(): Promise<Calls> {
     // Pre-fix stand-ins keep the old handler runnable; after the fix the real
     // exported helpers are used by the component and present in this context.
     directCreateRequest: (model as Record<string, unknown>).directCreateRequest
-      ?? ((type: ObjectType) => ({ title: "New Person", folder: type.folder, templatePath: type.template })),
-    directCreateReceipt: (model as Record<string, unknown>).directCreateReceipt
-      ?? ((note: { path: string }) => ({ path: note.path, revision: "", base: { status: "unchanged", path: "" } })),
+      ?? ((type: ObjectType) => ({ type: type.name, title: "New Person 2" })),
     selectCreatedTitle: (title: string) => { calls.selected.push(title); },
     onCreated: (receipt: { path: string }, status: string) => { calls.created.push({ path: receipt.path, status }); },
     t: (_key: string, fallbackText: string, vars?: Record<string, string>) =>
@@ -112,18 +110,16 @@ async function runHandler(): Promise<Calls> {
   return calls;
 }
 
-test("RED -> GREEN: picking a type calls createNote once with no form step", async () => {
+test("RED -> GREEN: picking a type calls the host create path once with no form step", async () => {
   const calls = await runHandler();
-  assert.equal(calls.createNote.length, 1,
-    "choosing a type must create the note once through host.createNote");
-  assert.equal(calls.createObject.length, 0,
-    "the old createObject form step must not run");
-  assert.deepEqual(calls.createNote[0], {
-    title: "New Person", folder: "People", templatePath: "Templates/Person.md",
-  }, "the note is made from the type's template in the type's folder");
-  assert.deepEqual(calls.selected, ["New Person"], "the new title is selected for rename");
+  assert.equal(calls.createObject.length, 1,
+    "choosing a type must create the note once through the host's object create path");
+  assert.equal(calls.createNote.length, 0, "no plain-note create duplicates the object");
+  assert.deepEqual(calls.createObject[0], { type: "Person", title: "New Person 2" },
+    "the note is made from the type, with a unique title and no hand-filled property values");
+  assert.deepEqual(calls.selected, ["New Person 2"], "the new title is selected for rename");
   assert.equal(calls.created.length, 1, "the created note is reported once to the shell");
-  assert.match(calls.created[0]!.path, /People\/New Person\.md/);
+  assert.match(calls.created[0]!.path, /People\/New Person 2\.md/);
 });
 
 test("RED -> GREEN: NewObjectDialog renders no required title/property form", () => {
