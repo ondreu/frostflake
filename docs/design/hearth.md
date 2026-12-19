@@ -20,7 +20,7 @@ Use the supplied [Flamefold master](../../assets/brand/flamefold.svg) and [symbo
 | On ember | `#211810` | `#FFFAF2` |
 | Ambient tint reference | `#D3753638` | `#E3A15C17` |
 
-Use shared semantic fallbacks for other themes and for focus, interaction and status roles. Check composed contrast after applying light and hover layers. Clip the warm radial light to Hearth and anchor it at the mark. Use sparse, slow embers rising upward with a much less luminous light mode. Reduced motion keeps a clearly visible warm glow and a very slow, tiny upward drift instead of hiding the particles. Turning ambient effects off removes the particles and glow. Keep effects behind all controls and pause off-screen work.
+Use shared semantic fallbacks for other themes and for focus, interaction and status roles. Check composed contrast after applying light and hover layers. Clip the warm radial light to Hearth and anchor it at the mark. Use sparse, slow embers rising upward with a much less luminous light mode. Reduced motion stops the decoration: motes stay visible as a static warm glow at fixed, spread positions, with no animation. Turning ambient effects off removes the particles and glow. Keep effects behind all controls and pause off-screen work.
 
 ## Layout and interactions
 
@@ -82,7 +82,7 @@ one behaviour from the contract; Missing means not implemented.
 | Flamefold master + symbolic marks at 32/~88 px | Partial | Marks wired (32 px header, 88 px empty); 16 px check not exercised. |
 | Scoped colour table (dark/light) | Done | Exact canvas/surface/border/boundary/ink/muted/ember/on-ember values. |
 | Ambient radial light clipped to Hearth, anchored at the mark | Done | Radial gradient clipped to the workspace, anchored top-left. |
-| Sparse upward embers, reduced motion stays calm | Done | 10 motes cross the card in 9-14 s; a reduce setting slows and shortens the drift instead of hiding it. |
+| Sparse upward embers, reduced motion static | Done | 10 motes cross the card in 9-14 s; reduce stops the animation and parks visible motes at fixed spread positions. |
 | Ambient effects off removes particles and glow | Done | `hearthAmbient` setting hides `.hearth-light`. |
 | Composited contrast check | Partial | Solid pairs checked in preparation; composited hover/light layers unverified. |
 
