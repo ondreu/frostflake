@@ -86,6 +86,7 @@ rest2() {
   node scripts/web_phone_layout_1218.mjs
   node scripts/web_new_object_direct.mjs "$@"
   node scripts/web_explorer_conventional.mjs "$@"
+  node scripts/web_ui_slice2.mjs "$@"
   node scripts/web_new_base.mjs "$@"
   node scripts/web_grid_parity.mjs "$@"
   node scripts/web_headers.mjs

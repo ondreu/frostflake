@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { explorerMenuItems, menuPlacement, type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement } from "./context-menu-model.ts";
+import {
+  explorerMenuItems, linkMenuItems, menuPlacement, tabMenuItems,
+  type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
+} from "./context-menu-model.ts";
 import { t } from "./i18n";
 
 type At = { x: number; y: number };
 type ExplorerRow = { kind: ExplorerMenuKind; path: string };
+type TabTarget = { id: string; path: string; kind: "document" | "view"; total: number; index: number };
+type LinkTarget = { target: string; element: HTMLElement };
 
 function capsFrom(root: HTMLElement | null, noteCount: number): ExplorerMenuCaps {
   const fallback: ExplorerMenuCaps = {
@@ -15,18 +20,49 @@ function capsFrom(root: HTMLElement | null, noteCount: number): ExplorerMenuCaps
   catch { return fallback; }
 }
 
+function tabCapsFrom(root: HTMLElement | null, tab: TabTarget): TabMenuCaps {
+  const caps = capsFrom(root, 0);
+  return {
+    canWrite: caps.canWrite,
+    hasRename: caps.canWrite,
+    hasTrash: caps.canWrite,
+    // Tabs have no pin state today: hide an action that truly does not apply.
+    hasPin: false,
+    othersCount: Math.max(0, tab.total - 1),
+    rightCount: Math.max(0, tab.total - tab.index - 1),
+  };
+}
+
+/** Selecting the row is the Explorer's own path: clicking the row sets its
+ *  selection and the open note expands its ancestors. Nothing is written. */
+function revealInExplorer(path: string) {
+  const row = document.querySelector<HTMLElement>(`[data-explorer-note="${CSS.escape(path)}"]`);
+  if (row) {
+    row.scrollIntoView({ block: "nearest" });
+    row.click();
+    return;
+  }
+  window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
+    detail: { command: "open", path },
+  }));
+}
+
 /** The app's own right-click menu, so the webview never shows a browser menu.
- *  Explorer rows add their entries; other targets keep the editing entries. */
+ *  Explorer rows, tabs and links add their entries; other targets keep the
+ *  editing entries. */
 export function AppContextMenu() {
   const [at, setAt] = useState<At | null>(null);
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLElement | null>(null);
   const explorer = useRef<ExplorerRow | null>(null);
+  const tab = useRef<TabTarget | null>(null);
+  const link = useRef<LinkTarget | null>(null);
 
-  // Measure the menu's natural size once per open, before paint, then place
-  // it inside the viewport and above the phone dock. The scroll listener below
-  // must ignore scrolling inside the menu itself.
+  // Measure the menu's natural size once per open, before paint, then place it
+  // inside the viewport and above the phone dock. scrollHeight keeps a capped
+  // menu from shrinking the measurement on the next open. The scroll listener
+  // below must ignore scrolling inside the menu itself.
   useLayoutEffect(() => {
     if (!at) { setPlacement(null); return; }
     const rect = menu.current?.getBoundingClientRect();
@@ -36,7 +72,7 @@ export function AppContextMenu() {
       ? Math.max(0, window.innerHeight - dockRect.top) + 8 : 0;
     setPlacement(menuPlacement(at,
       { width: window.innerWidth, height: window.innerHeight },
-      { width: rect?.width ?? 240, height: rect?.height ?? 520 }, inset));
+      { width: rect?.width ?? 240, height: Math.max(rect?.height ?? 520, menu.current?.scrollHeight ?? 0) }, inset));
   }, [at]);
 
   useEffect(() => {
@@ -51,6 +87,17 @@ export function AppContextMenu() {
       explorer.current = note ? { kind: "note", path: note.dataset.explorerNote ?? "" }
         : folder ? { kind: "folder", path: folder.dataset.explorerFolder ?? "" }
           : empty ? { kind: "empty", path: "" } : null;
+      const tabEl = target?.closest<HTMLElement>("[data-workspace-tab]");
+      tab.current = tabEl ? {
+        id: tabEl.dataset.workspaceTab ?? "",
+        path: tabEl.dataset.tabPath ?? "",
+        kind: tabEl.dataset.tabPath ? "document" : "view",
+        total: Number(tabEl.dataset.tabTotal ?? 1),
+        index: Number(tabEl.dataset.tabIndex ?? 0),
+      } : null;
+      const linkEl = target?.closest<HTMLElement>("[data-menu-link], a[href], button.wikilink, button.base-wikilink");
+      const linkTarget = linkEl?.dataset.menuLink ?? linkEl?.getAttribute("title") ?? linkEl?.getAttribute("href") ?? "";
+      link.current = linkEl && linkTarget ? { target: linkTarget, element: linkEl } : null;
       setAt({ x: event.clientX, y: event.clientY });
     };
     const close = (event: Event) => {
@@ -113,27 +160,58 @@ export function AppContextMenu() {
     ? Array.from(document.querySelectorAll<HTMLElement>("[data-explorer-folder]"))
       .find((element) => element.dataset.explorerFolder === target.path)?.dataset.noteCount ?? 0
     : 0);
-  const entries = target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : 0)) : [];
+  const clickedTab = tab.current;
+  const clickedLink = link.current;
+  const entries = clickedTab ? tabMenuItems(clickedTab.kind, tabCapsFrom(
+    document.querySelector<HTMLElement>("[data-explorer-caps]"), clickedTab))
+    : clickedLink ? linkMenuItems()
+      : target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : 0)) : [];
+  const runEntry = (command: string) => {
+    if (clickedTab) {
+      if (command === "copyPath") void navigator.clipboard?.writeText(clickedTab.path);
+      else if (command === "reveal") revealInExplorer(clickedTab.path);
+      else if (command === "rename" || command === "delete") {
+        window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
+          detail: { command, path: clickedTab.path },
+        }));
+      } else {
+        window.dispatchEvent(new CustomEvent("pkm-tab-command", {
+          detail: { command, id: clickedTab.id, path: clickedTab.path },
+        }));
+      }
+    } else if (clickedLink) {
+      if (command === "openLink") clickedLink.element.click();
+      else if (command === "openLinkBeside") {
+        window.dispatchEvent(new CustomEvent("pkm-menu-link-command", {
+          detail: { command, target: clickedLink.target },
+        }));
+      } else if (command === "copyLink") void navigator.clipboard?.writeText(clickedLink.target);
+    } else if (target) {
+      window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
+        detail: { command, path: target.path ?? "" },
+      }));
+    }
+    setAt(null);
+  };
   return createPortal(
     <div ref={menu} className="app-context-menu" role="menu" aria-label={t("common.contextMenu", "Context menu")}
       style={{ left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: "auto" }}
       onContextMenu={(event) => event.preventDefault()}>
       {entries.length > 0 && <>
         {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
-          data-explorer-command={entry.id} disabled={entry.disabled}
+          data-menu-command={entry.id} data-explorer-command={clickedTab ? undefined : entry.id}
+          disabled={entry.disabled}
           style={entry.hint ? { flexDirection: "column", alignItems: "flex-start", gap: 2,
             height: "auto", minHeight: "var(--control-height)", paddingBlock: 4 } : undefined}
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
-              detail: { command: entry.id, path: target?.path ?? "" },
-            }));
-            setAt(null);
-          }}><span>{entry.label}</span>{entry.hint && <small className="menu-hint"
+          onClick={() => runEntry(entry.id)}>
+          <span className="menu-entry-label"><span>{entry.label}</span>
+            {entry.shortcut && <kbd className="menu-shortcut">{entry.shortcut}</kbd>}</span>
+          {entry.hint && <small className="menu-hint"
             style={{ display: "block", opacity: 0.75, fontSize: 11, lineHeight: 1.2, whiteSpace: "normal" }}>{entry.hint}</small>}</button>)}
         <span className="menu-divider" role="separator" />
       </>}
-      {path && !target && <>
+      {path && !target && !clickedTab && !clickedLink && <>
         <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
           onClick={() => { row.current?.click(); setAt(null); }}>{t("common.open", "Open")}</button>
         <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
