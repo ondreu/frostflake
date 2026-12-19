@@ -13,14 +13,46 @@ export const HOST_UNAVAILABLE_MESSAGE = "A browser file is temporarily unavailab
  * handle or a concurrent write can fail on a note that still exists; that is
  * a browser failure, not a deleted note.
  */
+/** Names a browser failure without ever printing a note path or its bytes. */
+const SAFE_ERROR_NAMES = new Set([
+  "NotReadableError", "NoModificationAllowedError", "InvalidStateError", "AbortError",
+  "QuotaExceededError", "TypeMismatchError", "NotFoundError", "DataCloneError",
+  "UnknownError", "ConstraintError", "VersionError", "ReadOnlyError",
+  "TransactionInactiveError", "InvalidAccessError",
+]);
+
+/** The real DOMException name plus the call site — nothing else. */
+export function browserFailureDetail(error: unknown, site: string): { name: string; site: string } {
+  const raw = (error && typeof error === "object" ? (error as { name?: unknown }).name : undefined);
+  const name = typeof raw === "string" && SAFE_ERROR_NAMES.has(raw) ? raw : "Error";
+  return { name, site };
+}
+
+export function formatBrowserDetail(error: unknown, site: string): string {
+  const detail = browserFailureDetail(error, site);
+  return `${detail.name} at ${detail.site}`;
+}
+
 export function noteReadFailure(
-  _path: string,
+  path: string,
   exists: boolean,
-  _error: unknown,
-): { code: string; message: string } {
-  return exists
-    ? { code: "host_unavailable", message: t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE) }
-    : { code: "note_missing", message: t("note.missingPlain", MISSING_NOTE_MESSAGE) };
+  error: unknown,
+  site?: string,
+  verified = true,
+): { code: string; message: string; detail?: string } {
+  // When the store could not be checked, "missing" is a guess. Keep the
+  // unavailable state instead of telling the user their note was deleted.
+  const unavailable = exists || !verified;
+  const plain = unavailable
+    ? t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE)
+    : t("note.missingPlain", MISSING_NOTE_MESSAGE);
+  if (!unavailable || !site) {
+    return unavailable
+      ? { code: "host_unavailable", message: plain }
+      : { code: "note_missing", message: plain };
+  }
+  const detail = formatBrowserDetail(error, site);
+  return { code: "host_unavailable", message: `${plain} (${detail})`, detail };
 }
 
 /** A failure the core or host already put into words keeps its own code. */
@@ -59,14 +91,17 @@ export async function readFileOrMissing(read: () => Promise<File>, path: string)
  * DOMException message names an internal resource and is not actionable; a
  * shaped failure keeps its own sentence.
  */
-export function describeHostError(error: unknown): string {
+export function describeHostError(error: unknown, site?: string): string {
   if (typeof DOMException !== "undefined" && error instanceof DOMException) {
     // The browser's own sentence names an internal resource; the user needs
     // a next step, not the browser's wording. A quota refusal keeps its own
     // name: the save path reports that name as the refusal to the user.
     const plain = t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE);
-    return error.name === "QuotaExceededError" || error.name === "AbortError"
+    const shown = error.name === "QuotaExceededError" || error.name === "AbortError"
       ? `${error.name}. ${plain}` : plain;
+    // A call site turns the safe name into a diagnostic the user can quote
+    // later; the raw browser message stays hidden.
+    return site ? `${shown} (${formatBrowserDetail(error, site)})` : shown;
   }
   if (error instanceof Error) {
     const shaped = error as { code?: string; message?: string };
