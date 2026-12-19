@@ -84,7 +84,7 @@ async function checkType(page, name, folder, target) {
   await openType(page, name, target);
   const text = await storedText(page, target);
   // A repeated pick gets a numbered title; assert the note's own file name.
-  const title = target.split("/").pop()!.replace(/\.md$/, "");
+  const title = target.split("/").pop().replace(/\.md$/, "");
   assert.match(text, new RegExp(`^---\\ntype: ${name}\\n`), `${name}: the type is in the frontmatter`);
   assert.ok(text.includes(`# ${title}\n`), `${name}: the body heading uses the new title, got ${JSON.stringify(text)}`);
   assert.ok(text.includes(date), `${name}: the template's {{date}} is today (${date})`);
