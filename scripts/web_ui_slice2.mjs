@@ -138,6 +138,11 @@ const diag = (page) => page.evaluate(() => ({
     return { display: style.display, visibility: style.visibility, height: heading.getBoundingClientRect().height, chain };
   })(),
 }));
+// The generic editing group shares the menu with app entries; assertions
+// about an app's own entries filter those six generic rows out.
+const EDITING_IDS = new Set(["undo", "explorerUndo", "redo", "cut", "copy", "paste", "selectAll"]);
+const appIds = async (page) => (await menuCommands(page)).map((entry) => entry.id)
+  .filter((id) => !EDITING_IDS.has(id));
 const menuCommands = (page) => page.locator(".app-context-menu [data-menu-command]")
   .evaluateAll((nodes) => nodes.map((node) => ({
     id: node.dataset.menuCommand,
@@ -207,7 +212,7 @@ try {
 
   await check("view tabs only offer the actions that apply to a view", async () => {
     await contextMenuOn(page, '[data-workspace-tab^="quick"]', 120, 30);
-    const ids = (await menuCommands(page)).filter((entry) => entry.app).map((entry) => entry.id);
+    const ids = await appIds(page);
     assert.deepEqual(ids, ["close", "closeOthers"], "a last view tab has no tab to its right");
     await page.keyboard.press("Escape");
   });
@@ -281,7 +286,7 @@ try {
     const style = await page.locator(".app-context-menu").getAttribute("style");
     assert.ok(menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= 900 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1440,
       `the link menu is outside the viewport: ${JSON.stringify({ menuBox, box, style })}`);
-    const ids = (await menuCommands(page)).filter((entry) => entry.app).map((entry) => entry.id);
+    const ids = await appIds(page);
     assert.deepEqual(ids, ["openLink", "openLinkBeside", "copyLink"]);
     await page.locator('[data-menu-command="copyLink"]').click().catch(async (error) => {
       throw new Error(`copyLink unreachable: ${JSON.stringify(await diag(page))}`, { cause: error });
