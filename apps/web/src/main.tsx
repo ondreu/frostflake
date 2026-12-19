@@ -41,7 +41,9 @@ let mountedVault = false;
 async function mountVault(): Promise<void> {
   if (mountedVault) return;
   mountedVault = true;
-  bootStage("loading");
+  // Keep the step shown by the create flow ("Almost ready") instead of
+  // replacing it with the generic loading label.
+  if (document.getElementById("boot-shell")?.dataset.stage !== "ready") bootStage("loading");
   try {
     const [app, core] = await Promise.all([import("./vault-app.tsx"), loadCoreOnce()]);
     await app.startVaultApp({ root, core, onReady: () => requestAnimationFrame(bootDone) });
