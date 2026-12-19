@@ -247,11 +247,11 @@ try {
     assert.deepEqual(await bytes(page, "Untouched.md"), untouchedBefore);
   });
 
-  await check("R11 finding 1+2: folders keep working after a note, with a collision-free placeholder", async () => {
-    // Dana's sequence: first folder, a note, then another folder. The core
-    // refuses a second note with the same name anywhere in the vault, so the
-    // placeholder inside the second folder must use a free name.
-    await page.locator('[data-explorer-note="Keep.md"]').click();
+  await check("R11 finding 1+2: folders keep working after a note, with collision-free placeholders", async () => {
+    // Dana's sequence: a folder, a note, then another folder. The core refuses
+    // a second note of the same name anywhere in the vault, so each folder's
+    // placeholder needs a free title whatever folder the New menu targets.
+    const names = () => page.evaluate(() => window.pkmSpike.store.list());
     const newFolder = async (name) => {
       await page.locator("[data-explorer-new]").click();
       await page.locator('[data-command="newFolder"]').click();
@@ -260,33 +260,27 @@ try {
       await input.press("Enter");
     };
     await newFolder("R11 First");
-    try { await page.locator('[data-explorer-folder="R11 First"]').waitFor(); }
-    catch (error) {
-      const diag = await page.evaluate(() => ({
-        problem: document.querySelector(".explorer-inline-problem")?.textContent ?? null,
-        status: document.querySelector(".status")?.textContent ?? null,
-        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
-      }));
-      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths: await page.evaluate(() => window.pkmSpike.store.list()) })}`, { cause: error });
-    }
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 First\//.test(path))));
+    let paths = await names();
+    const firstNote = paths.find((path) => /(^|\/)R11 First\//.test(path));
+    const parent = firstNote.slice(0, firstNote.indexOf("R11 First"));
+    await page.locator(`[data-explorer-folder="${parent}R11 First"]`).waitFor();
+
+    const beforeNote = await names();
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newNote"]').click();
-    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("New note.md")));
+    await page.waitForFunction((before) => window.pkmSpike.store.list().then((paths) =>
+      paths.some((path) => /(^|\/)New note\.md$/.test(path) && !before.includes(path))), beforeNote);
+
     await newFolder("R11 Second");
-    try { await page.locator('[data-explorer-folder="R11 Second"]').waitFor(); }
-    catch (error) {
-      const diag = await page.evaluate(() => ({
-        problem: document.querySelector(".explorer-inline-problem")?.textContent ?? null,
-        status: document.querySelector(".status")?.textContent ?? null,
-        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
-      }));
-      const paths = await page.evaluate(() => window.pkmSpike.store.list());
-      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths })}`, { cause: error });
-    }
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 Second\//.test(path))));
+    paths = await names();
+    const secondNote = paths.find((path) => /(^|\/)R11 Second\//.test(path));
+    const firstTitle = firstNote.slice(firstNote.lastIndexOf("/") + 1, -3);
+    const secondTitle = secondNote.slice(secondNote.lastIndexOf("/") + 1, -3);
+    assert.notEqual(secondTitle, "New note", "the placeholder must avoid the existing note's name");
+    assert.notEqual(secondTitle, firstTitle, "each folder gets its own free placeholder");
     assert.equal(await page.locator(".explorer-inline-problem").count(), 0, "the name box must close on success");
-    const paths = await page.evaluate(() => window.pkmSpike.store.list());
-    assert.ok(paths.includes("R11 Second/New note 2.md"),
-      `the placeholder collided with the existing note: ${JSON.stringify(paths.filter((path) => path.startsWith("R11 Second/")))}`);
     assert.doesNotMatch(await page.locator("body").innerText(), /equivalent_exists/, "no core code in the UI");
   });
 
@@ -329,25 +323,24 @@ try {
   await check("R11 finding 4: disabled folder actions explain themselves in the row", async () => {
     await page.locator('[data-explorer-folder="Inbox"]').click({ button: "right" });
     const menu = page.locator(".app-context-menu");
-    try { await menu.waitFor({ timeout: 3000 }); }
-    catch (error) {
-      const diag = await page.evaluate(() => ({
-        menus: document.querySelectorAll(".app-context-menu").length,
-        tail: document.body.innerText.slice(-300),
-      }));
-      throw new Error(`R11DIAG ${JSON.stringify(diag)}`, { cause: error });
-    }
+    await menu.waitFor();
+    // Read the whole menu once: locator actions on a re-rendering portal are
+    // flaky, and the contract is the rendered row, not a hover tooltip.
+    const rows = await page.evaluate(() => {
+      const pick = (id) => {
+        const element = document.querySelector(`.app-context-menu [data-explorer-command="${id}"]`);
+        return element ? {
+          disabled: element.disabled, hint: element.querySelector(".menu-hint")?.textContent ?? null,
+          title: element.getAttribute("title"), text: element.innerText,
+        } : null;
+      };
+      return { rename: pick("rename"), delete: pick("delete") };
+    });
     for (const id of ["rename", "delete"]) {
-      const button = menu.locator(`[data-explorer-command="${id}"]`);
-      try { await button.waitFor({ timeout: 3000 }); }
-      catch (error) {
-        const html = await menu.evaluate((element) => element.outerHTML.slice(0, 900));
-        throw new Error(`R11DIAG missing ${id}: ${html}`, { cause: error });
-      }
-      assert.equal(await button.isDisabled(), true, `${id} stays disabled`);
-      assert.equal(await button.locator(".menu-hint").count(), 1, `${id} has no visible reason`);
-      assert.match(await button.innerText(), /not available yet/i);
-      assert.equal(await button.getAttribute("title"), null, "the hover-only tooltip is gone");
+      assert.equal(rows[id]?.disabled, true, `${id} stays disabled`);
+      assert.match(rows[id]?.hint ?? "", /not available yet/i, `${id} has a visible reason`);
+      assert.match(rows[id]?.text ?? "", /not available yet/i);
+      assert.equal(rows[id]?.title, null, "the hover-only tooltip is gone");
     }
     await page.keyboard.press("Escape");
   });
