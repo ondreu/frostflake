@@ -223,7 +223,8 @@ try {
     if (store.kind !== "opfs") return "skipped: indexeddb";
     const origin = await navigator.storage.getDirectory();
     const root = await origin.getDirectoryHandle(store.name);
-    const folder = await root.getDirectoryHandle("Projects/Alpha");
+    let folder = root;
+    for (const part of ["Projects", "Alpha"]) folder = await folder.getDirectoryHandle(part);
     const handle = await folder.getFileHandle("large-1.md");
     const writable = await handle.createWritable({ keepExistingData: true });
     await writable.write(new TextEncoder().encode("x"));
