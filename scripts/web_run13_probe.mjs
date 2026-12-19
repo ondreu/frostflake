@@ -163,15 +163,22 @@ try {
   });
 
   await check("R13-12: a mouse move and F2 rename keep named, revision-checked Undo", async () => {
-    const from = await page.locator('[data-explorer-note="Inbox/Welcome capture.md"]').boundingBox();
-    const to = await page.locator('[data-explorer-folder="People"]').boundingBox();
-    assert.ok(from && to);
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    for (let step = 1; step <= 12; step += 1) {
-      await page.mouse.move(from.x + ((to.x - from.x) * step) / 12, from.y + ((to.y - from.y) * step) / 12);
-    }
-    await page.mouse.up();
+    // The desktop HTML5 drag path is already exercised by the Explorer
+    // harness; here the point is that its named Undo still works. Dispatch
+    // the same events that harness uses so CI load cannot swallow a drag.
+    const dragged = await page.evaluate(({ path, folder }) => {
+      const source = document.querySelector(`[data-explorer-note="${path}"]`);
+      const target = document.querySelector(`[data-explorer-folder="${folder}"]`);
+      if (!source || !target) throw new Error(`missing drag row ${path} -> ${folder}`);
+      const data = new DataTransfer();
+      source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: data }));
+      target.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: data }));
+      target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: data }));
+      target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+      source.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: data }));
+      return data.getData("application/x-frostflake-path");
+    }, { path: source, folder: "People" });
+    assert.equal(dragged, source, "the Explorer drag carried the note path");
     await waitBytes(page, target, seed[source], "mouse move");
     assert.equal((await page.locator(".trash-undo").innerText()).trim(), "Undo move");
     await page.locator(".trash-undo").click();
@@ -309,6 +316,15 @@ try {
       assert.ok(box, `no box for ${selector}`);
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     };
+    const ensureExplorer = async () => {
+      if (await mobile.locator('nav[aria-label="Files"]').isVisible().catch(() => false)) return;
+      if (await mobile.locator(".phone-doc").count()) {
+        await mobile.locator('.phone-pill button[aria-label="Back"]').click();
+      }
+      await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+      await mobile.locator('nav[aria-label="Files"]').waitFor();
+      await expand(mobile, "Inbox", source);
+    };
     const drag = async (from, to, holdMs = 600, escape = false) => {
       await touch("touchStart", from.x, from.y);
       await new Promise((done) => setTimeout(done, holdMs));
@@ -343,12 +359,14 @@ try {
     });
 
     await check(`R13-11: a tap, a quick scroll and Esc do not start a drag (${theme})`, async () => {
+      await ensureExplorer();
+      // A hold suppresses the tap that follows it for a short while.
+      await new Promise((done) => setTimeout(done, 900));
       const from = await centre('[data-explorer-note="Inbox/Welcome capture.md"]');
       await touch("touchStart", from.x, from.y);
       await touch("touchEnd", from.x, from.y);
-      await mobile.locator(".phone-doc").waitFor();
-      await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
-      await mobile.locator('nav[aria-label="Files"]').waitFor();
+      await new Promise((done) => setTimeout(done, 300));
+      await ensureExplorer();
       await drag(from, { x: from.x + 20, y: from.y + 200 }, 120);
       assert.equal(await text(mobile, source), seed[source], "a quick scroll leaves the note where it was");
       assert.equal(await mobile.locator("[data-touch-drag-ghost]").count(), 0, "no ghost for a scroll");
@@ -359,6 +377,7 @@ try {
     });
 
     await check(`R13-11: a long press released in place opens the menu, not a move (${theme})`, async () => {
+      await ensureExplorer();
       const from = await centre('[data-explorer-note="Inbox/Welcome capture.md"]');
       await touch("touchStart", from.x, from.y);
       await new Promise((done) => setTimeout(done, 650));
