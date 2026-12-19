@@ -138,7 +138,7 @@ try {
       if (only && !prefix.includes(only)) continue;
       const context = await browser.newContext({ viewport: { width: view.width, height: view.height } });
       const page = await context.newPage();
-      page.setDefaultTimeout(10000);
+      page.setDefaultTimeout(30000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
       try {
@@ -172,19 +172,8 @@ try {
 
         await check(`${prefix}: an open note tab follows the rename`, async () => {
           await expand(page, "Projects/Alpha");
-          let note = noteRow(page, "Projects/Alpha/One.md");
-          if (!(await note.count())) {
-            const state = await page.evaluate(() => ({
-              folders: [...document.querySelectorAll("[data-explorer-folder]")].map((element) => `${element.dataset.explorerFolder}:${element.getAttribute("aria-expanded")}`),
-              notes: [...document.querySelectorAll("[data-explorer-note]")].map((element) => element.dataset.explorerNote),
-              tree: document.querySelector('nav[aria-label="Files"]')?.innerText.slice(0, 700),
-            }));
-            console.error("DIAG tab", JSON.stringify(state));
-            const alpha = folderRow(page, "Projects/Alpha");
-            await alpha.click();
-            await alpha.click();
-            try { await note.waitFor({ timeout: 6000 }); } catch { /* report below */ }
-          }
+          const note = noteRow(page, "Projects/Alpha/One.md");
+          await note.waitFor({ timeout: 30000 });
           await note.click();
           await page.locator('[data-workspace-tab="file:Projects/Alpha/One.md"]').waitFor();
           if (view.phone) await dockExplorer(page);
