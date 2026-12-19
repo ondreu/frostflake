@@ -390,6 +390,7 @@ try {
     await mobile.screenshot({ path: join(evidence, "r12-phone-note-from-explorer-light.png"), animations: "disabled" });
     await mobile.locator('.phone-pill button[aria-label="Back"]').click();
     await mobile.locator('nav[aria-label="Files"]').waitFor();
+    await mobile.locator('[data-explorer-note]').first().waitFor();
     const current = await mobile.locator('.phone-dock button[aria-current="page"]').innerText();
     assert.match(current, /Explorer/, `Back landed on ${current}, expected Explorer`);
     await mobile.screenshot({ path: join(evidence, "r12-phone-back-explorer-light.png"), animations: "disabled" });
