@@ -829,6 +829,18 @@ export function browserHost(
       // shared core over the store's notes: every inbound link is
       // rewritten in its own style, or nothing is written.
       const { notes, files } = await vaultForMove();
+      // A saved base, sheet or drawing is a vault file but not a note: it has
+      // no Markdown links to rewrite. Rename it with the same revision check,
+      // so the Explorer's inline rename works on every file it shows.
+      if (!notes.some((note) => note.path === path) && files.includes(path)) {
+        const current = await store.read(path);
+        if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
+        if ((await store.readBytes(newPath)) !== null) throw failed("exists", `${newPath} already exists.`);
+        await store.renameIf(path, newPath, revision);
+        onWrite();
+        const done = await store.read(newPath);
+        return snapshot(newPath, done.bytes, done.revision);
+      }
       const moved = notes.find((note) => note.path === path);
       if (!moved) throw failed("not_found", `The note could not be moved: ${path} is not in this vault.`);
       let plan;
