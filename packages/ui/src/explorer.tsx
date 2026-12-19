@@ -5,8 +5,9 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
-import { explorerUndoLabel, movePath, nextSelection, parentFolder, renameTitle, targetFolder,
-  type ExplorerUndo, type ExplorerRow, type ExplorerSelection } from "./explorer-model.ts";
+import { explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
+  parentFolder, renameTitle, targetFolder, type ListingState, type ExplorerUndo,
+  type ExplorerRow, type ExplorerSelection } from "./explorer-model.ts";
 import { announceNewBase, createNewBase, NEW_BASE_CREATED } from "./new-base.ts";
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
@@ -14,7 +15,13 @@ import { ExplorerInlineRow, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
 
-type Listing = { entries: FolderEntry[]; next: string | null; error?: string };
+type Listing = ListingState<FolderEntry>;
+
+// A listing that survived a successful load is kept per host for the lifetime
+// of the page. Switching files -> objects -> files remounts Explorer; without
+// this cache the remount starts from an empty tree and one racing refresh can
+// make every note disappear.
+const lastGoodListings = new WeakMap<NoteHost, Map<string, Listing>>();
 
 const OPEN_KEY = "pkm-explorer-open";
 
@@ -54,7 +61,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   /** Named Undo shown in the Explorer's context menu; empty means no action. */
   undoLabel?: string;
 }) {
-  const [listings, setListings] = useState<Map<string, Listing>>(new Map());
+  const [listings, setListings] = useState<Map<string, Listing>>(() => new Map(lastGoodListings.get(host) ?? []));
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
   const [selection, setSelection] = useState<ExplorerSelection>(null);
   const [inline, setInline] = useState<{ kind: "folder" | "rename"; parent: string; path: string; value: string } | null>(null);
@@ -108,17 +115,40 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   });
 
   const load = useCallback(async (folder: string, cursor?: string | null) => {
+    let page: Awaited<ReturnType<NoteHost["listFolder"]>>;
     try {
-      const page = await host.listFolder(folder, cursor);
-      setListings((all) => {
-        const next = new Map(all);
-        const before = cursor ? next.get(folder)?.entries ?? [] : [];
-        next.set(folder, { entries: [...before, ...page.entries], next: page.next_cursor });
-        return next;
+      // A transient OPFS lock/handle conflict must not decide what the user
+      // sees. Only named browser conflicts are retried, with a hard bound.
+      page = await retryBrowserCall(() => host.listFolder(folder, cursor), {
+        attempts: 3, baseMs: 120, maxMs: 400,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       });
     } catch (error) {
-      setListings((all) => new Map(all).set(folder, { entries: [], next: null, error: errorMessage(error) }));
+      setListings((all) => {
+        const cached = lastGoodListings.get(host)?.get(folder);
+        const previous = all.get(folder) ?? (cursor ? undefined : cached);
+        const failed = failedListing(previous, error, "host.listFolder");
+        const next = new Map(all).set(folder, failed);
+        // Never cache a failure: the last good tree stays available to the
+        // next mount and to the retry button.
+        if (previous?.entries.length) {
+          const good: Map<string, Listing> = new Map(all);
+          good.set(folder, { entries: previous.entries, next: previous.next });
+          lastGoodListings.set(host, good);
+        }
+        return next;
+      });
+      return;
     }
+    setListings((all: Map<string, Listing>) => {
+      const next = new Map(all).set(folder, nextListing(all.get(folder),
+        { entries: page.entries, next: page.next_cursor }, cursor));
+      const good: Map<string, Listing> = new Map(next);
+      const listing = next.get(folder)!;
+      good.set(folder, { entries: listing.entries, next: listing.next });
+      lastGoodListings.set(host, good);
+      return next;
+    });
   }, [host]);
 
   // The root and every open folder, again whenever files may have changed.
@@ -497,17 +527,28 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   function render(folder: string, depth: number): ReactNode {
     const listing = listings.get(folder);
     if (!listing) return <p className="tree-note" style={{ paddingLeft: depth * 14 + 8 }}>Loading…</p>;
-    if (listing.error) return <p className="tree-note" role="alert">{listing.error}</p>;
+    const refreshNotice = listing.error
+      ? <p className="tree-note explorer-refresh-error" role="status">{listing.error}
+          <button type="button" className="ghost explorer-refresh-retry"
+            onClick={() => void load(folder)}>{t("explorer.retryRefresh", "Try again")}</button>
+          {listing.detail && <details className="explorer-refresh-detail">
+            <summary>{t("explorer.refreshDetail", "Error details")}</summary>
+            <code>{listing.detail}</code>
+          </details>}
+        </p>
+      : null;
     const entries = [...listing.entries];
     if (inline?.kind === "folder" && inline.parent === folder) {
       entries.unshift({ kind: "folder", path: "", name: "" });
     }
     if (!entries.length && folder) {
-      return <p className="tree-note" style={{ paddingLeft: depth * 14 + 26 }}>{t("explorer.emptyFolder", "Empty folder")}</p>;
+      return <>{refreshNotice}<p className="tree-note" style={{ paddingLeft: depth * 14 + 26 }}>{t("explorer.emptyFolder", "Empty folder")}</p></>;
     }
-    if (!entries.length) return null;
+    if (!entries.length) return refreshNotice;
     return (
-      <ul className="tree" role={depth === 0 ? undefined : "group"}>
+      <>
+        {refreshNotice}
+        <ul className="tree" role={depth === 0 ? undefined : "group"}>
         {entries.map((entry) => {
           if (entry.path === "" && inline?.kind === "folder") {
             return <li key="new-folder-row"><ExplorerInlineRow value={inline.value} depth={depth + 1}
@@ -577,7 +618,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               onClick={() => void load(folder, listing.next)}>{t("explorer.showMore", "Show more")}</button>
           </li>
         )}
-      </ul>
+        </ul>
+      </>
     );
   }
 

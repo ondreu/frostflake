@@ -12,7 +12,7 @@ import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
-import { describeHostError, isShapedHostError, noteReadFailure } from "./note-open.ts";
+import { describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -85,9 +85,18 @@ function describe(error: unknown) {
 
 /** A raw DOMException must never travel from a store into the UI's status
  * line, where `error.message` would print the browser's own sentence. */
-function shapeHostError(error: unknown): unknown {
+function shapeHostError(error: unknown, site?: string): unknown {
   if (isShapedHostError(error)) return error;
-  return failed("host_unavailable", describeHostError(error));
+  // Safe diagnostic for the dev console: real browser name and call site,
+  // never the browser message (it can carry a vault path) or note content.
+  if (error instanceof DOMException && site) {
+    console.debug(`[frostflake] browser storage failure: ${formatBrowserDetail(error, site)}`);
+  }
+  const shape = failed("host_unavailable", describeHostError(error, site));
+  if (error instanceof DOMException && site) {
+    return { ...shape, detail: formatBrowserDetail(error, site) };
+  }
+  return shape;
 }
 
 /** Call every host method through one boundary that shapes raw store errors. */
@@ -102,10 +111,10 @@ function shapeHost(host: NoteHost): NoteHost {
         try {
           result = method.apply(target, args);
         } catch (error) {
-          throw shapeHostError(error);
+          throw shapeHostError(error, String(property));
         }
         if (result && typeof (result as Promise<unknown>).then === "function") {
-          return (result as Promise<unknown>).catch((error) => { throw shapeHostError(error); });
+          return (result as Promise<unknown>).catch((error) => { throw shapeHostError(error, String(property)); });
         }
         return result;
       };
@@ -647,11 +656,13 @@ export function browserHost(
         // A browser storage failure on an existing note is not a deleted
         // note. Check the store before choosing the words the user sees.
         let exists = false;
+        let verified = false;
         try {
           exists = (await store.list()).includes(path);
           if (!exists) exists = (await store.readBytes(path)) !== null;
-        } catch { /* the store itself is unavailable; keep the read failure */ }
-        const failure = noteReadFailure(path, exists, error);
+          verified = true;
+        } catch { /* the store itself is unavailable: never claim the note is gone */ }
+        const failure = noteReadFailure(path, exists, error, "host.readNote", verified);
         throw failed(failure.code, failure.message);
       }
     },

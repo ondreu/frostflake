@@ -142,3 +142,69 @@ export function touchDragEnd(state: TouchDragState): TouchDragEnd {
   const action = state.phase === "dragging" ? "drop" : state.phase === "armed" ? "menu" : "none";
   return { action, path: state.path, x: state.x, y: state.y };
 }
+
+export type ListingPage<T> = { entries: T[]; next: string | null };
+export type ListingState<T> = ListingPage<T> & { error?: string; detail?: string };
+
+/** Browser names that mean "try again": a transient handle or lock conflict. */
+export const RETRYABLE_BROWSER_ERRORS = new Set([
+  "NotReadableError",
+  "InvalidStateError",
+  "NoModificationAllowedError",
+]);
+
+/** A name-only read: never trust a browser message (it can carry a vault path). */
+export function browserErrorName(error: unknown): string {
+  if (!error || typeof error !== "object") return "Error";
+  const name = (error as { name?: unknown }).name;
+  return typeof name === "string" && /^[A-Za-z][A-Za-z0-9]*$/.test(name) ? name : "Error";
+}
+
+export function isRetryableBrowserError(error: unknown): boolean {
+  return RETRYABLE_BROWSER_ERRORS.has(browserErrorName(error));
+}
+
+export type RetryOptions = {
+  attempts: number;
+  baseMs: number;
+  maxMs: number;
+  sleep: (ms: number) => Promise<void>;
+};
+
+/** Retries only a transient browser conflict. A quota refusal, a missing file
+ *  and every shaped core/host failure go straight to the caller. */
+export async function retryBrowserCall<T>(run: () => Promise<T>, options: RetryOptions): Promise<T> {
+  const attempts = Math.max(1, Math.floor(options.attempts));
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= attempts || !isRetryableBrowserError(error)) throw error;
+      const backoff = Math.min(options.maxMs, options.baseMs * 2 ** (attempt - 1));
+      await options.sleep(backoff);
+    }
+  }
+}
+
+/** A successful page replaces the listing; a paged load appends to the page's
+ *  own prior entries, never to a stale listing from a different folder. */
+export function nextListing<T>(previous: ListingState<T> | undefined, page: ListingPage<T>, cursor?: string | null): ListingState<T> {
+  const entries = cursor ? [...(previous?.entries ?? []), ...page.entries] : [...page.entries];
+  return { entries, next: page.next };
+}
+
+/**
+ * A failed refresh keeps the last good tree and says what to do next. An
+ * empty or absent previous listing stays empty — nothing is invented — but a
+ * good listing is never traded for an empty one because a browser call threw.
+ */
+export function failedListing<T>(previous: ListingState<T> | undefined, error: unknown, site: string): ListingState<T> {
+  const detail = `${browserErrorName(error)} at ${site}`;
+  // The visible state names a next step; the raw browser name is safe but
+  // lives in the detail field, revealed only on demand.
+  const message = t("explorer.refreshFailed", "Could not refresh the file list. Try again.");
+  if (previous && previous.entries.length > 0) {
+    return { entries: previous.entries, next: previous.next, error: message, detail };
+  }
+  return { entries: [], next: null, error: message, detail };
+}

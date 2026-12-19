@@ -4,6 +4,7 @@
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
 import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
+import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
 import { isMissingFile, readFileOrMissing, visibleFiles } from "./note-open.ts";
 
@@ -60,6 +61,14 @@ function noteLock<T>(path: string, run: () => Promise<T>): Promise<T> {
   if (!("locks" in navigator)) return run();
   return navigator.locks.request(`rust-pkm-note:${path}`, run) as unknown as Promise<T>;
 }
+
+// A transient OPFS handle/lock conflict must not turn a listing or a read
+// into a user-visible failure. Writes are deliberately absent: every write
+// keeps its revision check and its single attempt.
+const readRetry = {
+  attempts: 3, baseMs: 120, maxMs: 400,
+  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+};
 
 type OpfsFolderState = {
   directory: FileSystemDirectoryHandle;
@@ -166,7 +175,7 @@ export class OpfsStore implements NoteStore {
 
   list(): Promise<string[]> {
     // Match the tree to the files whose handles are still readable.
-    return this.lock(async () => (await visibleFiles(this.root)).map(({ path }) => path));
+    return retryBrowserCall(() => this.lock(async () => (await visibleFiles(this.root)).map(({ path }) => path)), readRetry);
   }
 
   private async folderRecord(id: string): Promise<FolderTransaction | null> {
@@ -297,7 +306,7 @@ export class OpfsStore implements NoteStore {
   }
 
   read(path: string) {
-    return this.lock(() => noteLock(path, () => this.readUnlocked(path)));
+    return retryBrowserCall(() => this.lock(() => noteLock(path, () => this.readUnlocked(path))), readRetry);
   }
 
   put(path: string, bytes: Uint8Array) {
@@ -305,14 +314,14 @@ export class OpfsStore implements NoteStore {
   }
 
   /** Every file with its size, without reading it. */
-  async files(): Promise<{ path: string; size: number; modified: number }[]> {
-    return this.lock(async () => (await visibleFiles(this.root))
-      .map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified })));
+  files(): Promise<{ path: string; size: number; modified: number }[]> {
+    return retryBrowserCall(() => this.lock(async () => (await visibleFiles(this.root))
+      .map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified }))), readRetry);
   }
 
   /** The exact bytes, also of files that are not UTF-8 (attachments). */
   readBytes(path: string) {
-    return this.lock(() => noteLock(path, () => this.bytesUnlocked(path)));
+    return retryBrowserCall(() => this.lock(() => noteLock(path, () => this.bytesUnlocked(path))), readRetry);
   }
 
   private async bytesUnlocked(path: string): Promise<Uint8Array | null> {
