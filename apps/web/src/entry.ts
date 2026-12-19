@@ -3,14 +3,19 @@
 // does can reach OPFS, IndexedDB, localStorage, or the Cache API. Every
 // other address opens the local-first app unchanged.
 
+performance.mark("ff:boot:entry");
+
 import { installStorageGuard } from "./storage-guard.ts";
 import { registerAppServiceWorker } from "./service-worker.ts";
+import { bootDone } from "./boot-ui.ts";
 
 if (new URLSearchParams(location.search).get("mode") === "server") {
   const guard = installStorageGuard();
   Object.assign(window, { frostflakeStorageGuard: guard });
   await import("./server-main.tsx");
+  bootDone();
 } else {
   registerAppServiceWorker();
+  performance.mark("ff:boot:main-request");
   await import("./main.tsx");
 }

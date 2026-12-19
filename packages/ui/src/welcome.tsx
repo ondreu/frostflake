@@ -65,6 +65,8 @@ export interface VaultHost {
   folderUnavailableReason?(): string;
   /** Joins a parent folder and a name the way the platform does. */
   join(parent: string, name: string): string;
+  /** Optional host progress for a slow create; web shows it in the boot shell. */
+  onProgress?(stage: "creating" | "error"): void;
 }
 
 const NESTING = [
@@ -136,10 +138,12 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
     if (!folder || !profile) return;
     setWorking(true);
     setMessage("");
+    host.onProgress?.("creating");
     try {
       await host.createVault(folder, name.trim(), profile, { intent, starterContent: !joining && starterContent });
       onDone();
     } catch (error) {
+      host.onProgress?.("error");
       setMessage(errorMessage(error));
       setWorking(false);
     }
