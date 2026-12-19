@@ -200,9 +200,16 @@ try {
     summary.sweeps += 1;
   }
 
+  // A last good tree must exist before the fault: the final reload creates a
+  // new host, and only a successful listing can populate the keep-last-good
+  // cache. Without this precondition an empty tree is expected behaviour.
+  const beforeFault = first.locator('nav[aria-label="Files"] button[title]');
+  await beforeFault.first().waitFor({ timeout: 45_000 }).catch(() => {});
+  assert.ok(await beforeFault.count() > 0, "no good tree before the injected fault");
+
   // Deterministic fault: the next listFolder call throws a transient OPFS
   // DOMException. After a files -> objects -> files remount the Explorer must
-  // keep the last good tree (or, with no tree yet, show a retryable state).
+  // keep the last good tree and offer a retry.
   await first.evaluate(() => {
     const store = window.pkmSpike.store;
     const original = store.list;
