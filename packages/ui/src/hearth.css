@@ -84,14 +84,17 @@
   88% { opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1)); }
   100% { transform: translate3d(var(--ember-drift, 10px), calc(-1 * var(--ember-travel, 100vh)), 0) scale(1.06); opacity: 0; }
 }
-/* An OS reduce setting must never make Hearth feel dead. Motes still rise,
-   much slower and over a tiny distance, and the warm glow stays visible. */
+/* The shared shell cancels every animation with !important under reduce. This
+   more specific rule keeps a calm upward drift so Hearth never feels dead. */
 @media (prefers-reduced-motion: reduce) {
-  .hearth-light i { --ember-travel: 200px; animation-duration: calc(var(--ember-duration, 12s) * 2.5); }
+  .hearth-light i {
+    --ember-travel: 200px;
+    animation: hearth-ember calc(var(--ember-duration, 12s) * 2.5) var(--ember-delay, 0s) infinite both linear !important;
+  }
 }
 :root[data-motion="reduce"] .hearth-light i {
   --ember-travel: 200px;
-  animation-duration: calc(var(--ember-duration, 12s) * 2.5);
+  animation: hearth-ember calc(var(--ember-duration, 12s) * 2.5) var(--ember-delay, 0s) infinite both linear !important;
 }
 .hearth-header {
   display: grid;

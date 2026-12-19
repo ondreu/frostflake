@@ -12,6 +12,10 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const css = readFileSync(join(root, "packages/ui/src/hearth.css"), "utf8");
+// The shared shell's global "animation: none !important" under reduce is part
+// of the real cascade; include it so the harness cannot pass on a rule the app
+// would override.
+const shell = readFileSync(join(root, "packages/ui/src/ui.css"), "utf8");
 const hearth = readFileSync(join(root, "packages/ui/src/hearth.tsx"), "utf8");
 const declaration = /const EMBERS[^=]*= (Array\.from\([\s\S]*?\n\}(?:\s+as\s+CSSProperties)?\)\);)/.exec(hearth);
 if (!declaration) throw new Error("the production EMBERS mote list was not found");
@@ -30,6 +34,7 @@ function page(dark) {
   }).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     html,body{margin:0;height:100%}.fixture{width:100vw;height:100vh}
+    ${shell}
     ${css}
   </style></head><body><div class="fixture"><section class="hearth" data-glacier="true"
     data-dark="${dark}" data-ambient="true"><div class="hearth-light">${moteMarkup}</div>
