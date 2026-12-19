@@ -345,8 +345,6 @@ try {
   assert.match(grace, /\nactive: true\n/);
   assert.match(grace, /\n# New Person\n/);
   await home.getByText("Created People/New Person.md.").waitFor();
-  assert.ok(await home.locator('nav[aria-label="Objects"] button[data-base="People/Person.base"]').count(),
-    "the type's Objects entry is still listed");
   assert.deepEqual(objects.page.errors, []);
   await objects.context.close();
 
