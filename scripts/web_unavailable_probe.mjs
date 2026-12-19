@@ -197,6 +197,50 @@ try {
     summary.sweeps += 1;
   }
 
+  // Deterministic fault: the next listFolder call throws a transient OPFS
+  // DOMException. After a files -> objects -> files remount the Explorer must
+  // keep the last good tree (or, with no tree yet, show a retryable state).
+  await first.evaluate(() => {
+    const store = window.pkmSpike.store;
+    const original = store.list;
+    let left = 8;
+    store.list = async (...args) => {
+      if (left-- > 0) throw new DOMException("stage file is locked", "NotReadableError");
+      return original.apply(store, args);
+    };
+  });
+  await switchTo("Objects");
+  await switchTo("Files");
+  await first.waitForTimeout(600);
+  const faultRows = await first.locator('nav[aria-label="Files"] button[title]').count();
+  const faultText = await first.locator('nav[aria-label="Files"]').innerText();
+  console.log(`FAULT one-shot: rows=${faultRows} retryable=${/Try again/.test(faultText)} empty=${faultRows === 0}`);
+
+  // A raw OPFS writable held open while the store lists and reads the same
+  // file: this is the real browser conflict behind the reported message.
+  const handleConflict = await first.evaluate(async () => {
+    const store = window.pkmSpike.store;
+    if (store.kind !== "opfs") return "skipped: indexeddb";
+    const origin = await navigator.storage.getDirectory();
+    const root = await origin.getDirectoryHandle(store.name);
+    const folder = await root.getDirectoryHandle("Projects/Alpha");
+    const handle = await folder.getFileHandle("large-1.md");
+    const writable = await handle.createWritable({ keepExistingData: true });
+    await writable.write(new TextEncoder().encode("x"));
+    const out = {};
+    for (const [label, call] of [
+      ["handle.getFile", () => handle.getFile()],
+      ["store.list", () => store.list()],
+      ["host.listFolder", () => window.pkmSpike.host.listFolder("")],
+      ["store.read", () => store.read("Projects/Alpha/large-1.md")],
+    ]) {
+      try { await call(); out[label] = "ok"; } catch (error) { out[label] = error?.name ?? "Error"; }
+    }
+    await writable.abort();
+    return out;
+  });
+  console.log(`FAULT held-writable: ${JSON.stringify(handleConflict)}`);
+
   const names = [...new Set(summary.failures.map((item) => `${item.name}@${item.site}`))];
   console.log(`RESULT store=${options.store} runs=${summary.runs} notes=${seeded}`);
   console.log(`emptyTrees=${summary.emptyTrees} unavailableMessages=${summary.unavailable} slowestMs=${Math.round(summary.slowMs)}`);
@@ -206,6 +250,8 @@ try {
   }
   assert.equal(summary.emptyTrees, 0, "Explorer file tree went empty after files -> objects -> files");
   assert.equal(summary.unavailable, 0, "the browser-file-unavailable message was shown");
+  assert.ok(faultRows > 0, "a transient NotReadableError blanked the Explorer tree");
+  assert.match(faultText, /Try again/, "a failed refresh did not show a retryable state");
 } finally {
   await context?.close();
   await browser.close();
