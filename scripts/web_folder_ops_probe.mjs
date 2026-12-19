@@ -313,6 +313,7 @@ try {
           await check(`${prefix}: an external edit between plan and apply refuses the write`, async () => {
             await page.evaluate(() => {
               const host = window.pkmSpike.host;
+              window.__originalPlanFolder = host.planFolder;
               const planned = host.planFolder.bind(host);
               host.planFolder = async (action) => {
                 const plan = await planned(action);
@@ -330,7 +331,10 @@ try {
               "nothing moved");
             assert.match(await textOf(page, "Projects/Alpha/One.md"), /EXTERNAL/, "the external edit is preserved");
             assert.match(await allText(page), /changed while it was being reviewed|could not be made/i, "a safe refusal is shown");
-            await page.evaluate(() => { delete window.pkmSpike.host.planFolder; });
+            await page.evaluate(() => {
+              window.pkmSpike.host.planFolder = window.__originalPlanFolder;
+              delete window.__originalPlanFolder;
+            });
             assert.ok(before);
           });
 
