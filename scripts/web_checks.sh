@@ -97,6 +97,7 @@ rest2() {
   node scripts/web_headers.mjs
   node scripts/web_startup_perf.mjs --budget --only=load --vault=empty --net=fast --cpu=1 --cache=cold
   node scripts/web_startup_perf.mjs --budget --only=create --net=fast --cpu=1
+  node scripts/web_boot_failure.mjs
   node scripts/web_server_keys.mjs
   node scripts/web_server_setup.mjs target/debug "$@"
   NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_mode.mjs target/debug
