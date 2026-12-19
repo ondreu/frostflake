@@ -20,6 +20,8 @@ export type ExplorerMenuItem = {
   disabled: boolean;
   /** Visible reason for a disabled row, instead of a hover-only tooltip. */
   hint?: string;
+  /** Only shown when the app really handles the shortcut (no browser conflicts). */
+  shortcut?: string;
 };
 
 export type MenuPoint = { x: number; y: number };
@@ -38,14 +40,64 @@ export function menuPlacement(
 ): MenuPlacement {
   const margin = 8;
   const available = Math.max(margin * 3, viewport.height - bottomInset);
-  const maxHeight = available - margin * 2;
-  const left = Math.max(margin, Math.min(at.x, viewport.width - size.width - margin));
+  const cap = Math.max(0, available - margin * 2);
+  // Clamp against the height the menu will actually use, not the whole
+  // viewport: otherwise every top clamps to the margin and a menu opened low
+  // on the screen jumps to the window top instead of flipping above the pointer.
+  const natural = Math.max(0, size.height);
+  const height = Math.min(natural, cap);
+  const left = Math.max(margin, Math.min(at.x, Math.max(margin, viewport.width - size.width - margin)));
   const below = at.y + 4;
-  const above = at.y - size.height - 4;
-  const fitsBelow = below + maxHeight + margin <= available;
+  const above = at.y - height; // bottom edge at the pointer
+  const fitsBelow = below + height <= available - margin;
   const wanted = fitsBelow || above < margin ? below : above;
-  const top = Math.max(margin, Math.min(wanted, available - maxHeight - margin));
-  return { left, top, maxHeight, scrollable: size.height > maxHeight };
+  const top = Math.max(margin, Math.min(wanted, Math.max(margin, available - margin - height)));
+  const maxHeight = Math.max(24, Math.min(natural, available - margin - top));
+  return { left, top, maxHeight, scrollable: natural > maxHeight + 0.5 };
+}
+
+export type TabMenuKind = "document" | "view";
+export type TabMenuCaps = {
+  canWrite: boolean;
+  hasRename: boolean;
+  hasTrash: boolean;
+  hasPin: boolean;
+  othersCount: number;
+  rightCount: number;
+};
+
+/** Tab menu entries. View tabs have no file path, so the file actions do not
+ *  apply and are absent; a pin action is only possible when tabs support it. */
+export function tabMenuItems(kind: TabMenuKind, caps: TabMenuCaps): ExplorerMenuItem[] {
+  const entries: ExplorerMenuItem[] = [
+    { id: "close", label: t("tab.close", "Close"), disabled: false, shortcut: "Delete" },
+  ];
+  if (caps.othersCount > 0) entries.push({ id: "closeOthers", label: t("tab.closeOthers", "Close others"), disabled: false });
+  if (caps.rightCount > 0) entries.push({ id: "closeToRight", label: t("tab.closeToRight", "Close to the right"), disabled: false });
+  if (kind !== "document") return entries;
+  entries.push({ id: "copyPath", label: t("common.copyPath", "Copy path"), disabled: false });
+  entries.push({ id: "reveal", label: t("tab.reveal", "Reveal in Explorer"), disabled: false });
+  const readOnly = t("common.readOnly", "The vault is read-only.");
+  entries.push({ id: "rename", label: t("common.rename", "Rename"),
+    disabled: !caps.canWrite || !caps.hasRename,
+    hint: !caps.canWrite ? readOnly : !caps.hasRename ? t("explorer.notAvailableYet", "Not available yet") : undefined,
+    shortcut: "F2" });
+  entries.push({ id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"),
+    disabled: !caps.canWrite || !caps.hasTrash,
+    hint: !caps.canWrite ? readOnly : !caps.hasTrash ? t("explorer.notAvailableYet", "Not available yet") : undefined,
+    shortcut: "Delete" });
+  if (caps.hasPin) entries.push({ id: "pin", label: t("tab.pin", "Pin tab"), disabled: false });
+  return entries;
+}
+
+/** The editor's link menu. Opening a link reuses the renderer's own handler;
+ *  no new data operation is introduced. */
+export function linkMenuItems(): ExplorerMenuItem[] {
+  return [
+    { id: "openLink", label: t("link.open", "Open link"), disabled: false },
+    { id: "openLinkBeside", label: t("link.openBeside", "Open link beside"), disabled: false },
+    { id: "copyLink", label: t("link.copyLink", "Copy link"), disabled: false },
+  ];
 }
 
 /** Disabled entries are shown, not hidden: a read-only vault still explains
