@@ -263,6 +263,7 @@ try {
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 First\//.test(path))));
     let paths = await names();
     const firstNote = paths.find((path) => /(^|\/)R11 First\//.test(path));
+    if (!firstNote) throw new Error(`R11DIAG first folder missing: ${JSON.stringify(paths)}`);
     const parent = firstNote.slice(0, firstNote.indexOf("R11 First"));
     await page.locator(`[data-explorer-folder="${parent}R11 First"]`).waitFor();
 
@@ -276,6 +277,7 @@ try {
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 Second\//.test(path))));
     paths = await names();
     const secondNote = paths.find((path) => /(^|\/)R11 Second\//.test(path));
+    if (!secondNote) throw new Error(`R11DIAG second folder missing: ${JSON.stringify(paths)}`);
     const firstTitle = firstNote.slice(firstNote.lastIndexOf("/") + 1, -3);
     const secondTitle = secondNote.slice(secondNote.lastIndexOf("/") + 1, -3);
     assert.notEqual(secondTitle, "New note", "the placeholder must avoid the existing note's name");
@@ -296,7 +298,14 @@ try {
     await row.getByRole("button", { name: "Restore" }).click();
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Keep.md")));
     // No reload: the Explorer tree must pick the restored note up itself.
-    await page.locator('[data-explorer-note="Keep.md"]').waitFor({ timeout: 4000 });
+    try { await page.locator('[data-explorer-note="Keep.md"]').waitFor({ timeout: 4000 }); }
+    catch (error) {
+      const diag = await page.evaluate(() => ({
+        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
+        status: document.querySelector(".status")?.textContent ?? null,
+      }));
+      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths: await page.evaluate(() => window.pkmSpike.store.list()) })}`, { cause: error });
+    }
     assert.equal(await text(page, "Keep.md"), original);
   });
 
