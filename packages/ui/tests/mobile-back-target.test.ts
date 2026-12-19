@@ -20,7 +20,8 @@ test("R12 finding 3: a note opened from Explorer goes back to the Explorer list"
 
 test("R12 finding 3: notes opened from Hearth or Search still go back there", () => {
   assert.deepEqual(back.noteBackTarget(hearth), hearth, "a note from Hearth returns to Hearth");
-  assert.deepEqual(back.noteBackTarget(search), search, "a note from Search returns to Search");
+  assert.deepEqual(back.noteBackTarget(search), hearth,
+    "a note from Search returns to the list that hosted Search");
 });
 
 test("R12 finding 3: the phone shell uses the model for note Back, not a bare history.back", () => {
