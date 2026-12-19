@@ -3,14 +3,28 @@
 // does can reach OPFS, IndexedDB, localStorage, or the Cache API. Every
 // other address opens the local-first app unchanged.
 
+performance.mark("ff:boot:entry");
+
 import { installStorageGuard } from "./storage-guard.ts";
 import { registerAppServiceWorker } from "./service-worker.ts";
+import { bootDone, bootFailed } from "./boot-ui.ts";
 
 if (new URLSearchParams(location.search).get("mode") === "server") {
   const guard = installStorageGuard();
   Object.assign(window, { frostflakeStorageGuard: guard });
-  await import("./server-main.tsx");
+  try {
+    await import("./server-main.tsx");
+    bootDone();
+  } catch (error) {
+    // A failed module or WASM load must never leave the "Loading" shell up.
+    bootFailed(error);
+  }
 } else {
   registerAppServiceWorker();
-  await import("./main.tsx");
+  performance.mark("ff:boot:main-request");
+  try {
+    await import("./main.tsx");
+  } catch (error) {
+    bootFailed(error);
+  }
 }

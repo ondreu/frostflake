@@ -7,8 +7,35 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- Painted with the HTML, before any module, so a slow bundle or WASM
+         download never shows a white screen. Colours are Glacier canvas,
+         text, border and accent-strong; the app theme takes over later. -->
+    <style>
+      :root { --ff-canvas: #E3EDF2; --ff-text: #101820; --ff-muted: #496071; --ff-line: #CCDDE6; --ff-accent: #326E83; --ff-progress: 12%; }
+      @media (prefers-color-scheme: dark) { :root { --ff-canvas: #101820; --ff-text: #E2EDF3; --ff-muted: #A9BDCB; --ff-line: #354B5C; --ff-accent: #6BC4D6; } }
+      html, body { margin: 0; min-height: 100%; background: var(--ff-canvas); color: var(--ff-text); font-family: Inter, system-ui, sans-serif; }
+      #boot-shell { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+      #boot-shell[hidden] { display: none; }
+      .ff-boot-card { display: grid; gap: 16px; justify-items: center; text-align: center; max-width: 320px; }
+      .ff-boot-name { margin: 0; font-size: 1.75rem; font-weight: 600; letter-spacing: .01em; }
+      .ff-boot-card p { margin: 0; color: var(--ff-muted); font-size: .875rem; line-height: 1.45; }
+      .ff-boot-line { width: min(240px, 60vw); height: 3px; border-radius: 999px; background: var(--ff-line); overflow: hidden; }
+      .ff-boot-line span { display: block; height: 100%; width: var(--ff-progress); background: var(--ff-accent); transition: width 180ms ease; animation: ff-boot-pulse 1.4s ease-in-out infinite; }
+      @keyframes ff-boot-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) { .ff-boot-line span { animation: none; } }
+      #boot-shell[data-stage="error"] .ff-boot-line span { animation: none; }
+      .ff-boot-retry { font: inherit; font-size: .875rem; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--ff-line); background: transparent; color: var(--ff-text); cursor: pointer; }
+      .ff-boot-retry:focus-visible { outline: 2px solid var(--ff-accent); outline-offset: 2px; }
+    </style>
   </head>
   <body>
+    <div id="boot-shell" data-boot-shell data-stage="loading" data-create-stage="loading" role="status" aria-live="polite">
+      <div class="ff-boot-card">
+        <p class="ff-boot-name">Frostflake</p>
+        <p data-boot-label data-i18n-key="app.boot.loading">Loading Frostflake…</p>
+        <div class="ff-boot-line" aria-hidden="true"><span></span></div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/entry.ts"></script>
   </body>
