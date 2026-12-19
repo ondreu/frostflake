@@ -248,12 +248,20 @@ try {
       ["host.listFolder", () => window.pkmSpike.host.listFolder("")],
       ["store.read", () => store.read("Projects/Alpha/large-1.md")],
     ]) {
-      try { await call(); out[label] = "ok"; } catch (error) { out[label] = error?.name ?? "Error"; }
+      try {
+        const value = await call();
+        out[label] = Array.isArray(value) && value.some((path) => String(path).endsWith(".crswap")) ? "swap-listed" : "ok";
+      } catch (error) { out[label] = error?.name ?? "Error"; }
     }
     await writable.abort();
     return out;
   });
   console.log(`FAULT held-writable: ${JSON.stringify(handleConflict)}`);
+  if (typeof handleConflict === "object") {
+    // A note being written must never fail or pollute the listing (user report, December 19).
+    assert.equal(handleConflict["store.list"], "ok", "listing failed while one note was being written");
+    assert.equal(handleConflict["host.listFolder"], "ok", "Explorer listing failed while one note was being written");
+  }
 
   const names = [...new Set(summary.failures.map((item) => `${item.name}@${item.site}`))];
   console.log(`RESULT store=${options.store} runs=${summary.runs} notes=${seeded}`);

@@ -4,6 +4,7 @@
 
 import type { NoteStore } from "./storage";
 import type { Core } from "./core";
+import { isBrowserSwapFile } from "./note-open.ts";
 
 export type PickedDirectory = { id: string; name: string; handle: FileSystemDirectoryHandle };
 
@@ -150,7 +151,7 @@ export async function confirmDirectoryEditing(handle: FileSystemDirectoryHandle)
 export async function directoryFileNames(handle: FileSystemDirectoryHandle, limit = 100): Promise<string[]> {
   const names: string[] = [];
   for await (const [name, kind] of handle.entries()) {
-    if (kind.kind === "file") names.push(name);
+    if (kind.kind === "file" && !isBrowserSwapFile(name)) names.push(name);
     if (names.length >= limit) break;
   }
   return names.sort();

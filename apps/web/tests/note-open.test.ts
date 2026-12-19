@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeHostError, readFileOrMissing, visibleFiles } from "../src/note-open.ts";
+import { describeHostError, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
 
 const rawBrowserText = "A requested file or directory could not be found at the time an operation was processed.";
 const missing = () => new DOMException(rawBrowserText, "NotFoundError");
@@ -34,6 +34,36 @@ test("a file that vanishes while the vault is enumerated does not block the othe
     ["Here.md", fileHandle("Here.md", "hello")],
   ])).then((found) => found.map((row) => row.path), () => ["ENUMERATION_FAILED"]);
   assert.deepEqual(rows, ["Here.md"]);
+});
+
+// Chromium stages a write in `<name>.crswap` beside the note; while it is
+// open, reading the swap file throws NotReadableError (user report December
+// 19: "A browser file is temporarily unavailable" at host.listFolder).
+const busy = (name: string) => ({
+  kind: "file",
+  name,
+  getFile: async () => { throw new DOMException("busy", "NotReadableError"); },
+});
+
+test("a write in progress does not fail the vault walk: the swap file is skipped", async () => {
+  const rows = await visibleFiles(rootHandle([
+    ["Here.md", fileHandle("Here.md", "hello")],
+    ["Here.md.crswap", busy("Here.md.crswap")],
+  ])).then((found) => found.map((row) => row.path), (error) => [`FAILED ${(error as Error).name}`]);
+  assert.deepEqual(rows, ["Here.md"]);
+});
+
+test("the listing names every file without reading it, and never the swap file", async () => {
+  const folder = {
+    kind: "directory",
+    name: "Projects",
+    entries: async function* () { yield* [["Busy.md", busy("Busy.md")], ["Busy.md.crswap", busy("Busy.md.crswap")]]; },
+  };
+  const paths = await visiblePaths(rootHandle([
+    ["Projects", folder],
+    ["Root.md", busy("Root.md")],
+  ])).catch((error) => [`FAILED ${(error as Error).name}`]);
+  assert.deepEqual(paths, ["Projects/Busy.md", "Root.md"]);
 });
 
 test("the stable missing-file failure keeps the NotFoundError name for callers", async () => {
