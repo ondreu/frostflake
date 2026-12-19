@@ -172,7 +172,19 @@ try {
 
         await check(`${prefix}: an open note tab follows the rename`, async () => {
           await expand(page, "Projects/Alpha");
-          const note = noteRow(page, "Projects/Alpha/One.md");
+          let note = noteRow(page, "Projects/Alpha/One.md");
+          if (!(await note.count())) {
+            const state = await page.evaluate(() => ({
+              folders: [...document.querySelectorAll("[data-explorer-folder]")].map((element) => `${element.dataset.explorerFolder}:${element.getAttribute("aria-expanded")}`),
+              notes: [...document.querySelectorAll("[data-explorer-note]")].map((element) => element.dataset.explorerNote),
+              tree: document.querySelector('nav[aria-label="Files"]')?.innerText.slice(0, 700),
+            }));
+            console.error("DIAG tab", JSON.stringify(state));
+            const alpha = folderRow(page, "Projects/Alpha");
+            await alpha.click();
+            await alpha.click();
+            try { await note.waitFor({ timeout: 6000 }); } catch { /* report below */ }
+          }
           await note.click();
           await page.locator('[data-workspace-tab="file:Projects/Alpha/One.md"]').waitFor();
           if (view.phone) await dockExplorer(page);
