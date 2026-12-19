@@ -385,6 +385,8 @@ try {
       await touch("touchEnd", from.x, from.y);
       const menu = mobile.locator(".app-context-menu");
       await menu.waitFor();
+      assert.equal(await mobile.locator("[data-touch-drag-ghost]").count(), 0,
+        "releasing in place clears the drag ghost");
       assert.equal(await menu.locator('[data-menu-command="delete"]').count(), 1, "the same row menu is open");
       assert.equal(await text(mobile, source), seed[source], "holding in place never moves the note");
       await mobile.screenshot({ path: join(evidence, `touch-longpress-menu-412x915-${theme}.png`), animations: "disabled" });
