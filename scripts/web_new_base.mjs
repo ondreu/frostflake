@@ -48,12 +48,18 @@ const bytes = async (page, path) => {
 };
 const text = async (page, path) => Buffer.from(await bytes(page, path)).toString("utf8");
 const paths = (page) => page.evaluate(() => window.pkmSpike.store.list());
-const waitForPath = (page, path) => page.waitForFunction(async (wanted) => {
-  // list() sees the OPFS entry before its writable stream closes; readBytes
-  // only resolves once the base's bytes are actually stored.
-  const value = await window.pkmSpike.store.readBytes(wanted);
-  return value !== null && value.length > 0;
-}, path, { timeout: 15000 });
+const waitForPath = async (page, path) => {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const ready = await page.evaluate(async (wanted) => {
+      const value = await window.pkmSpike.store.readBytes(wanted);
+      return value !== null && value.length > 0;
+    }, path);
+    if (ready) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`timed out waiting for stored ${path}; store=${JSON.stringify(await paths(page))}`);
+};
 async function waitFor(page, what, fn) {
   try { return await fn(); }
   catch (error) {
