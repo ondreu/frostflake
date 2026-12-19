@@ -194,6 +194,9 @@ try {
     const id = "a".repeat(32);
     if (seeded.has(count)) return id;
     const store = vaultName.startsWith("idb") ? "indexeddb" : "opfs";
+    // The app's service worker answers every navigation with the cached
+    // shell; unregister it so the seed page is really served from disk.
+    await cdp.send("ServiceWorker.unregister", { scopeURL: base }).catch(() => {});
     console.log(`seeding ${vaultName} (${store})`);
     await page.goto(`${base}__seed?id=${id}&count=${count}&store=${store}`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.__seedDone || window.__seedError, null, { timeout: 300000 });
