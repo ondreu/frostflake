@@ -707,6 +707,39 @@ pub fn plan_move_links(request: &[u8]) -> (i32, String) {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanFolderLinks {
+    notes: Vec<NoteSource>,
+    paths: Vec<String>,
+    from: String,
+    to: String,
+}
+
+pub fn plan_folder_links(request: &[u8]) -> (i32, String) {
+    let Ok(request) = serde_json::from_slice::<PlanFolderLinks>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            r#"{"code":"invalid_request"}"#.into(),
+        );
+    };
+    let notes = request
+        .notes
+        .into_iter()
+        .map(|note| (note.path, note.source))
+        .collect::<Vec<_>>();
+    let plan = pkm_retrieval::link_update::plan_folder_links(
+        &notes,
+        &request.paths,
+        &request.from,
+        &request.to,
+    );
+    (
+        status::OK,
+        serde_json::to_string(&plan).expect("a link plan serializes"),
+    )
+}
+
 /// The request [`plan_broken_links`] reads: the vault's notes (path and
 /// source before the deletion), the paths of its sheets, canvases, and
 /// bases, the vault's canvases (path and source) and every file's path
@@ -2027,6 +2060,29 @@ pub unsafe extern "C" fn pkm_plan_move_links(ptr: *const u8, len: usize) -> i32 
     let (code, json) = plan_move_links(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
+}
+
+/// Plans a folder tree's link rewrites from its before and after paths.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_folder_links(ptr: *const u8, len: usize) -> i32 {
+    let (code, json) = plan_folder_links(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Validates a UTF-8 folder path with the shared portable naming rules.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_validate_folder_path(ptr: *const u8, len: usize) -> i32 {
+    let valid = std::str::from_utf8(unsafe { input(ptr, len) })
+        .is_ok_and(pkm_retrieval::link_update::valid_folder_path);
+    set_result(valid.to_string().into_bytes());
+    status::OK
 }
 
 /// Plans the broken links of a delete; the input is the JSON request of

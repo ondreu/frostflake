@@ -578,6 +578,26 @@ export type Comment = {
 /** A drawing read by the shared core: its file form and its scene (Excalidraw JSON, as text). */
 export type DrawingData = { kind: "markdown" | "json"; compressed: boolean; scene: string };
 
+/** Complete vault-relative destination for a move or rename. */
+export type FolderAction =
+  | { kind: "move"; path: string; new_path: string }
+  | { kind: "delete"; path: string };
+
+export type FolderPlanEntry = { path: string; revision: string | null };
+export type FolderLinkProblem = { path: string; start_byte: number; end_byte: number; reason: string };
+export type FolderLinkEdit = { path: string; start_byte: number; end_byte: number; removed: string; inserted: string };
+export type FolderPlan = {
+  action: FolderAction;
+  from: string;
+  to: string;
+  entries: FolderPlanEntry[];
+  links: FolderLinkEdit[];
+  problems: FolderLinkProblem[];
+  collisions: string[];
+  revision: string;
+};
+export type FolderReceipt = { id: string; from: string; to: string };
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
@@ -630,6 +650,13 @@ export interface NoteHost {
    * the note there. Optional: a host without moves leaves it out.
    */
   moveNote?(path: string, revision: string, newPath: string): Promise<Snapshot>;
+
+  /** Previews a tree operation, including link edits and blocking conflicts. */
+  planFolder?(action: FolderAction): Promise<FolderPlan>;
+  moveFolder?(plan: FolderPlan): Promise<FolderReceipt>;
+  renameFolder?(plan: FolderPlan): Promise<FolderReceipt>;
+  deleteFolder?(plan: FolderPlan): Promise<FolderReceipt>;
+  undoFolder?(id: string): Promise<FolderReceipt>;
   /**
    * Renames the note at `path` within its own folder: `newTitle` is the
    * new file name without its extension (any extension present is

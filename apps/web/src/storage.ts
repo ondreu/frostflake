@@ -3,6 +3,8 @@
 
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
+import { decodeFolderJournal, encodeFolderJournal, folderWrites, sameValue } from "./folder-storage.ts";
+import type { FolderNode, FolderSession, FolderTransaction, FolderValue } from "./folder-storage.ts";
 import { isMissingFile, readFileOrMissing, visibleFiles } from "./note-open.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
@@ -17,6 +19,7 @@ export type EditRequest = {
 export interface NoteStore {
   readonly kind: "opfs" | "indexeddb" | "memory";
   readonly name: string;
+  withFolders?<T>(run: (session: FolderSession) => Promise<T>): Promise<T>;
   list(): Promise<string[]>;
   read(path: string): Promise<StoredNote>;
   /** Unconditional import of exact bytes, used for fixtures and external changes. */
@@ -53,13 +56,46 @@ function segments(path: string): string[] {
   return parts;
 }
 
+function noteLock<T>(path: string, run: () => Promise<T>): Promise<T> {
+  if (!("locks" in navigator)) return run();
+  return navigator.locks.request(`rust-pkm-note:${path}`, run) as unknown as Promise<T>;
+}
+
+type OpfsFolderState = {
+  directory: FileSystemDirectoryHandle;
+  pending: FileSystemFileHandle;
+};
+
 export class OpfsStore implements NoteStore {
   readonly kind = "opfs";
-  constructor(private root: FileSystemDirectoryHandle, private core: Core, readonly name: string) {}
+  readonly withFolders?: NonNullable<NoteStore["withFolders"]>;
+
+  constructor(
+    private root: FileSystemDirectoryHandle, private core: Core, readonly name: string,
+    private folderState?: OpfsFolderState,
+  ) {
+    if (folderState && "locks" in navigator) {
+      this.withFolders = (run) => this.vaultLock("exclusive", async () => {
+        await this.recoverFolder();
+        return run({
+          inventory: () => this.inventory(),
+          readBytes: (path) => this.bytesUnlocked(path),
+          receipt: (id) => this.readFolderRecord(id),
+          commit: (transaction) => this.commitFolder(transaction),
+        });
+      });
+    }
+  }
 
   static async open(core: Core, name = "rust-pkm-spike"): Promise<OpfsStore> {
     const origin = await navigator.storage.getDirectory();
-    return new OpfsStore(await origin.getDirectoryHandle(name, { create: true }), core, name);
+    const root = await origin.getDirectoryHandle(name, { create: true });
+    // Keep recovery records beside the existing private history, outside
+    // the vault's file tree and its sync/export listings.
+    const side = await origin.getDirectoryHandle(`${name}-snapshots`, { create: true });
+    const directory = await side.getDirectoryHandle("folder-operations", { create: true });
+    const pending = await directory.getFileHandle("pending", { create: true });
+    return new OpfsStore(root, core, name, { directory, pending });
   }
 
   private async parent(path: string, create: boolean) {
@@ -69,14 +105,133 @@ export class OpfsStore implements NoteStore {
     return { directory, name: parts[parts.length - 1] };
   }
 
-  private lock<T>(path: string, run: () => Promise<T>): Promise<T> {
-    return navigator.locks.request(`rust-pkm-note:${path}`, run) as unknown as Promise<T>;
+  private vaultLock<T>(mode: LockMode, run: () => Promise<T>): Promise<T> {
+    return navigator.locks.request(`rust-pkm-vault:opfs:${this.name}`, { mode }, run) as unknown as Promise<T>;
   }
 
-  async list(): Promise<string[]> {
-    // The tree and the store must agree: a file whose handle vanished must
-    // not be listed for the host to fail on when the user opens it.
-    return (await visibleFiles(this.root)).map(({ path }) => path);
+  private async lock<T>(run: () => Promise<T>): Promise<T> {
+    const state = this.folderState;
+    if (!state) return run();
+    // Ordinary file operations can overlap on different paths. A pending
+    // journal requires an exclusive lock before any of them may proceed.
+    const result = await this.vaultLock("shared", async () =>
+      (await state.pending.getFile()).size === 0 ? { value: await run() } : null,
+    );
+    if (result !== null) return result.value;
+    return this.vaultLock("exclusive", async () => {
+      await this.recoverFolder();
+      return run();
+    });
+  }
+
+  private async inventory(): Promise<FolderNode[]> {
+    const paths: FolderNode[] = [];
+    const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
+      for await (const [name, handle] of directory.entries()) {
+        const path = `${prefix}${name}`;
+        paths.push({ path, directory: handle.kind === "directory" });
+        if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${path}/`);
+      }
+    };
+    await walk(this.root, "");
+    return paths;
+  }
+
+  list(): Promise<string[]> {
+    // Match the tree to the files whose handles are still readable.
+    return this.lock(async () => (await visibleFiles(this.root)).map(({ path }) => path));
+  }
+
+  private async readFolderRecord(id: string): Promise<FolderTransaction | null> {
+    try {
+      const state = this.folderState!;
+      const file = id === "pending" ? state.pending : await state.directory.getFileHandle(id);
+      return await decodeFolderJournal(await file.getFile());
+    } catch (error) {
+      if (isMissingFile(error)) return null;
+      throw error;
+    }
+  }
+
+  private async saveFolderRecord(id: string, value: FolderTransaction | null): Promise<void> {
+    const state = this.folderState!;
+    const handle = id === "pending" ? state.pending : await state.directory.getFileHandle(id, { create: true });
+    const output = await handle.createWritable();
+    try {
+      await output.write(value === null ? new Blob() : encodeFolderJournal(value));
+      await output.close();
+    } catch (error) {
+      await output.abort().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async folderValue(path: string): Promise<FolderValue> {
+    try {
+      const { directory, name } = await this.parent(path, false);
+      try {
+        await directory.getDirectoryHandle(name);
+        return "directory";
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "TypeMismatchError") return this.bytesUnlocked(path);
+        throw error;
+      }
+    } catch (error) {
+      if (isMissingFile(error)) return null;
+      throw error;
+    }
+  }
+
+  private async writeFolderValue(path: string, value: FolderValue): Promise<void> {
+    if (value instanceof Uint8Array) {
+      await this.writeUnlocked(path, value);
+    } else {
+      const { directory, name } = await this.parent(path, value !== null);
+      if (value === "directory") await directory.getDirectoryHandle(name, { create: true });
+      else await directory.removeEntry(name);
+    }
+  }
+
+  private async recoverFolder(): Promise<void> {
+    const pending = await this.readFolderRecord("pending");
+    if (pending === null) return;
+    if (await this.readFolderRecord(pending.receipt.id) === null) {
+      for (const change of folderWrites(pending.changes, true)) {
+        const current = await this.folderValue(change.path);
+        // A newly created handle is empty until its writable stream
+        // closes. A crash can land between these two browser operations.
+        const interruptedCreate = current instanceof Uint8Array && current.length === 0
+          && ((change.before instanceof Uint8Array && change.after === null)
+            || (change.before === null && change.after instanceof Uint8Array));
+        if (!sameValue(current, change.after) && (sameValue(current, change.before) || interruptedCreate)) {
+          await this.writeFolderValue(change.path, change.after);
+        }
+      }
+    }
+    await this.saveFolderRecord("pending", null);
+  }
+
+  private async commitFolder(transaction: FolderTransaction): Promise<void> {
+    const writes = folderWrites(transaction.changes);
+    for (const change of writes) {
+      if (!sameValue(await this.folderValue(change.path), change.before)) {
+        throw new Error("The folder changed while it was being reviewed.");
+      }
+    }
+    await this.saveFolderRecord("pending", transaction);
+    try {
+      for (const change of writes) {
+        if (!sameValue(await this.folderValue(change.path), change.before)) {
+          throw new Error("The folder changed during the operation.");
+        }
+        await this.writeFolderValue(change.path, change.after);
+      }
+      await this.saveFolderRecord(transaction.receipt.id, transaction);
+    } catch (error) {
+      await this.recoverFolder();
+      throw error;
+    }
+    await this.saveFolderRecord("pending", null);
   }
 
   private async readUnlocked(path: string): Promise<StoredNote> {
@@ -104,23 +259,22 @@ export class OpfsStore implements NoteStore {
   }
 
   read(path: string) {
-    return this.lock(path, () => this.readUnlocked(path));
+    return this.lock(() => noteLock(path, () => this.readUnlocked(path)));
   }
 
   put(path: string, bytes: Uint8Array) {
-    return this.lock(path, () => this.writeUnlocked(path, bytes));
+    return this.lock(() => noteLock(path, () => this.writeUnlocked(path, bytes)));
   }
 
   /** Every file with its size, without reading it. */
   async files(): Promise<{ path: string; size: number; modified: number }[]> {
-    const found = await visibleFiles(this.root);
-    return found.map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified }))
-      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return this.lock(async () => (await visibleFiles(this.root))
+      .map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified })));
   }
 
   /** The exact bytes, also of files that are not UTF-8 (attachments). */
   readBytes(path: string) {
-    return this.lock(path, () => this.bytesUnlocked(path));
+    return this.lock(() => noteLock(path, () => this.bytesUnlocked(path)));
   }
 
   private async bytesUnlocked(path: string): Promise<Uint8Array | null> {
@@ -145,18 +299,18 @@ export class OpfsStore implements NoteStore {
 
   /** Writes `bytes` if the file still has the `expected` revision (null: must not exist). */
   writeIf(path: string, bytes: Uint8Array, expected: string | null | undefined) {
-    return this.lock(path, async () => {
+    return this.lock(() => noteLock(path, async () => {
       await this.check(path, expected);
       await this.writeUnlocked(path, bytes);
-    });
+    }));
   }
 
   removeIf(path: string, expected: string) {
-    return this.lock(path, async () => {
+    return this.lock(() => noteLock(path, async () => {
       await this.check(path, expected);
       const { directory, name } = await this.parent(path, false);
       await directory.removeEntry(name);
-    });
+    }));
   }
 
   /**
@@ -165,38 +319,49 @@ export class OpfsStore implements NoteStore {
    */
   renameIf(from: string, to: string, expected: string) {
     const [first, second] = [from, to].sort();
-    return this.lock(first, () => this.lock(second, async () => {
+    return this.lock(() => noteLock(first, () => noteLock(second, async () => {
       await this.check(from, expected);
       await this.check(to, null);
       const bytes = (await this.bytesUnlocked(from))!;
       await this.writeUnlocked(to, bytes);
       const { directory, name } = await this.parent(from, false);
       await directory.removeEntry(name);
-    }));
+    })));
   }
 
   async remove(path: string) {
-    await this.lock(path, async () => {
+    await this.lock(() => noteLock(path, async () => {
       const { directory, name } = await this.parent(path, false);
       await directory.removeEntry(name);
-    });
+    }));
   }
 
   edit(request: EditRequest): Promise<EditResult> {
-    return this.lock(request.path, async () => {
+    return this.lock(() => noteLock(request.path, async () => {
       const current = await this.readUnlocked(request.path);
       const result = this.core.applyPatches(
         current.bytes, request.expectedRevision, request.patches,
       );
       if (result.ok) await this.writeUnlocked(request.path, result.bytes);
       return result;
-    });
+    }));
   }
 }
 
 export class IndexedDbStore implements NoteStore {
   readonly kind = "indexeddb";
-  constructor(private db: IDBDatabase, private core: Core, readonly name: string) {}
+  readonly withFolders?: NonNullable<NoteStore["withFolders"]>;
+
+  constructor(private db: IDBDatabase, private core: Core, readonly name: string) {
+    if ("locks" in navigator) {
+      this.withFolders = (run) => this.locked(() => run({
+        inventory: () => this.folderInventory(),
+        readBytes: (path) => this.readBytes(path),
+        receipt: (id) => this.folderReceipt(id),
+        commit: (transaction) => this.commitFolder(transaction),
+      }), "exclusive");
+    }
+  }
 
   static open(core: Core, name = "rust-pkm-spike"): Promise<IndexedDbStore> {
     return new Promise((resolve, reject) => {
@@ -228,25 +393,67 @@ export class IndexedDbStore implements NoteStore {
     });
   }
 
-  list() {
-    return this.transaction<string[]>("readonly", (store, done) => {
+  private keys() {
+    return this.transaction<IDBValidKey[]>("readonly", (store, done) => {
       const request = store.getAllKeys();
-      request.onsuccess = () => done((request.result as string[]).sort());
+      request.onsuccess = () => done(request.result);
+    });
+  }
+
+  async list() {
+    return (await this.keys()).filter((key): key is string => typeof key === "string").sort();
+  }
+
+  private async folderInventory(): Promise<FolderNode[]> {
+    const nodes = new Map<string, boolean>();
+    for (const key of await this.keys()) {
+      if (typeof key === "string") {
+        nodes.set(key, false);
+        let end = key.lastIndexOf("/");
+        while (end >= 0) {
+          const parent = key.slice(0, end);
+          if (!nodes.has(parent)) nodes.set(parent, true);
+          end = parent.lastIndexOf("/");
+        }
+      } else if (Array.isArray(key) && key[0] === "folder" && typeof key[1] === "string") {
+        if (!nodes.has(key[1])) nodes.set(key[1], true);
+      }
+    }
+    return [...nodes].map(([path, directory]) => ({ path, directory }));
+  }
+
+  private folderReceipt(id: string) {
+    return this.transaction<FolderTransaction | null>("readonly", (store, done) => {
+      const request = store.get(["folder-receipt", id]);
+      request.onsuccess = () => done(request.result ?? null);
+    });
+  }
+
+  private commitFolder(transaction: FolderTransaction) {
+    // All folder changes and the receipt commit as one IndexedDB transaction.
+    return this.transaction<void>("readwrite", (store, done) => {
+      for (const { path, before, after } of transaction.changes) {
+        if (after === "directory") store.put(true, ["folder", path]);
+        else if (after instanceof Uint8Array) store.put(after.slice().buffer, path);
+        else store.delete(before === "directory" ? ["folder", path] : path);
+      }
+      store.put(transaction, ["folder-receipt", transaction.receipt.id]);
+      done();
     });
   }
 
   files() {
     return this.transaction<{ path: string; size: number; modified: number | null }[]>("readonly", (store, done) => {
-      const keys = store.getAllKeys();
-      keys.onsuccess = () => {
-        const paths = (keys.result as string[]).sort();
-        const values = store.getAll();
-        values.onsuccess = () => done(paths.map((path, index) => ({
-          path,
-          size: values.result[index] instanceof ArrayBuffer ? (values.result[index] as ArrayBuffer).byteLength : 0,
-          modified: null,
-        })));
-      };
+      // Note keys are strings. Folder records use array keys, ordered after
+      // binary keys, and stay outside routine file scans.
+      const range = IDBKeyRange.upperBound(new ArrayBuffer(0), true);
+      const keys = store.getAllKeys(range);
+      const values = store.getAll(range);
+      values.onsuccess = () => done((keys.result as string[]).map((path, index) => ({
+        path,
+        size: (values.result[index] as ArrayBuffer).byteLength,
+        modified: null,
+      })));
     });
   }
 
@@ -280,6 +487,10 @@ export class IndexedDbStore implements NoteStore {
   }
 
   put(path: string, bytes: Uint8Array) {
+    return this.locked(() => this.putUnlocked(path, bytes));
+  }
+
+  private putUnlocked(path: string, bytes: Uint8Array) {
     segments(path);
     return this.transaction<void>("readwrite", (store, done) => {
       store.put(bytes.slice().buffer, path).onsuccess = () => done();
@@ -287,49 +498,52 @@ export class IndexedDbStore implements NoteStore {
   }
 
   remove(path: string) {
+    return this.locked(() => this.removeUnlocked(path));
+  }
+
+  private removeUnlocked(path: string) {
     return this.transaction<void>("readwrite", (store, done) => {
       store.delete(path).onsuccess = () => done();
     });
   }
 
-  /** Runs one read-check-write under a path Web Lock, like the OPFS store. */
-  private async locked<T>(path: string, run: () => Promise<T>): Promise<T> {
+  private async locked<T>(run: () => Promise<T>, mode: LockMode = "shared"): Promise<T> {
     if (!("locks" in navigator)) return run();
-    return navigator.locks.request(`rust-pkm-note:${path}`, run) as Promise<T>;
+    return navigator.locks.request(`rust-pkm-vault:indexeddb:${this.name}`, { mode }, run) as Promise<T>;
   }
 
   async writeIf(path: string, bytes: Uint8Array, expected: string | null) {
     expected ??= null;
-    return this.locked(path, async () => {
+    return this.locked(() => noteLock(path, async () => {
       const current = await this.readBytes(path);
       const revision = current === null ? null : await sha256(current);
       if (revision !== expected) throw new Error("The note changed since it was read; nothing was written.");
-      await this.put(path, bytes);
-    });
+      await this.putUnlocked(path, bytes);
+    }));
   }
 
   async removeIf(path: string, expected: string) {
-    return this.locked(path, async () => {
+    return this.locked(() => noteLock(path, async () => {
       const current = await this.readBytes(path);
       if (current === null || (await sha256(current)) !== expected) throw new Error("The note changed since it was read; nothing was written.");
-      await this.remove(path);
-    });
+      await this.removeUnlocked(path);
+    }));
   }
 
   async renameIf(from: string, to: string, expected: string) {
     const [first, second] = [from, to].sort();
-    return this.locked(first, () => this.locked(second, async () => {
+    return this.locked(() => noteLock(first, () => noteLock(second, async () => {
       const current = await this.readBytes(from);
       if (current === null || (await sha256(current)) !== expected) throw new Error("The note changed since it was read; nothing was written.");
       if ((await this.readBytes(to)) !== null) throw new Error("A note with that name already exists.");
-      await this.put(to, current);
-      await this.remove(from);
-    }));
+      await this.putUnlocked(to, current);
+      await this.removeUnlocked(from);
+    })));
   }
 
   edit(request: EditRequest) {
     // The revision check and the write share one readwrite transaction.
-    return this.transaction<EditResult>("readwrite", (store, done, fail) => {
+    return this.locked(() => this.transaction<EditResult>("readwrite", (store, done, fail) => {
       const get = store.get(request.path);
       get.onsuccess = () => {
         if (!(get.result instanceof ArrayBuffer)) return fail(new Error("The note was not found in this vault."));
@@ -340,7 +554,7 @@ export class IndexedDbStore implements NoteStore {
         if (result.ok) store.put(result.bytes.slice().buffer, request.path);
         done(result);
       };
-    });
+    }));
   }
 }
 

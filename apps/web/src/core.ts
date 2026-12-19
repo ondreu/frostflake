@@ -52,6 +52,8 @@ type Exports = {
   pkm_drawing_new(pathPtr: number, pathLen: number, scenePtr: number, sceneLen: number): number;
   pkm_resolve_link(ptr: number, len: number): number;
   pkm_plan_move_links(ptr: number, len: number): number;
+  pkm_plan_folder_links(ptr: number, len: number): number;
+  pkm_validate_folder_path(ptr: number, len: number): number;
   pkm_plan_broken_links(ptr: number, len: number): number;
   pkm_file_kind(pathPtr: number, pathLen: number, headPtr: number, headLen: number): number;
   pkm_pinned_plan(ptr: number, len: number): number;
@@ -267,6 +269,8 @@ export type Core = {
    * Throws `{message}`.
    */
   planMoveLinks(notes: { path: string; source: string }[], files: string[], from: string, to: string): LinkPlan;
+  planFolderLinks(notes: { path: string; source: string }[], paths: string[], from: string, to: string): LinkPlan;
+  validFolderPath(path: string): boolean;
   /**
    * The inbound links deleting `deleted` would break, planned by the
    * shared core over `notes`, `files`, `canvases` (path and source), and
@@ -1321,6 +1325,17 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: "The move links could not be planned." };
       return output as LinkPlan;
+    },
+    planFolderLinks(notes, paths, from, to) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, paths, from, to }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_plan_folder_links(ptr, len));
+      if (status !== 0) throw new Error("The folder links could not be planned.");
+      return JSON.parse(new TextDecoder().decode(result())) as LinkPlan;
+    },
+    validFolderPath(path) {
+      const bytes = new TextEncoder().encode(path);
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_validate_folder_path(ptr, len));
+      return status === 0 && new TextDecoder().decode(result()) === "true";
     },
     planBrokenLinks(notes, files, deleted, canvases = [], allPaths = []) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, files, canvases, all_paths: allPaths, deleted }));
