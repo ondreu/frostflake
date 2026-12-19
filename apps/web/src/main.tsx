@@ -31,6 +31,8 @@ function loadCoreOnce(): Promise<Core> {
 // The welcome host only needs the core for presets and starter notes. Both
 // load on demand, after the first screen has painted.
 const lazyCore = {
+  // The import wizard asks for the default profile before any WASM is loaded.
+  presets: async () => (await loadCoreOnce()).presets(),
   seedPlan: async (today: string) => {
     bootStage("starters");
     return (await loadCoreOnce()).seedPlan(today);
