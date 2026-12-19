@@ -48,8 +48,12 @@ const bytes = async (page, path) => {
 };
 const text = async (page, path) => Buffer.from(await bytes(page, path)).toString("utf8");
 const paths = (page) => page.evaluate(() => window.pkmSpike.store.list());
-const waitForPath = (page, path) => page.waitForFunction(async (wanted) =>
-  (await window.pkmSpike.store.list()).includes(wanted), path, { timeout: 15000 });
+const waitForPath = (page, path) => page.waitForFunction(async (wanted) => {
+  // list() sees the OPFS entry before its writable stream closes; readBytes
+  // only resolves once the base's bytes are actually stored.
+  const value = await window.pkmSpike.store.readBytes(wanted);
+  return value !== null && value.length > 0;
+}, path, { timeout: 15000 });
 async function waitFor(page, what, fn) {
   try { return await fn(); }
   catch (error) {
@@ -138,7 +142,8 @@ try {
     await input.fill("My Base");
     await input.press("Enter");
     await waitForPath(page, "My Base.base");
-    assert.equal((await paths(page)).includes("New base.base"), false);
+    assert.equal(await page.evaluate(async () =>
+      (await window.pkmSpike.store.readBytes("New base.base")) === null), true, "the placeholder is gone");
     assert.equal(await text(page, "My Base.base"), firstBase);
   });
 
