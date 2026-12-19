@@ -7,15 +7,24 @@ performance.mark("ff:boot:entry");
 
 import { installStorageGuard } from "./storage-guard.ts";
 import { registerAppServiceWorker } from "./service-worker.ts";
-import { bootDone } from "./boot-ui.ts";
+import { bootDone, bootFailed } from "./boot-ui.ts";
 
 if (new URLSearchParams(location.search).get("mode") === "server") {
   const guard = installStorageGuard();
   Object.assign(window, { frostflakeStorageGuard: guard });
-  await import("./server-main.tsx");
-  bootDone();
+  try {
+    await import("./server-main.tsx");
+    bootDone();
+  } catch (error) {
+    // A failed module or WASM load must never leave the "Loading" shell up.
+    bootFailed(error);
+  }
 } else {
   registerAppServiceWorker();
   performance.mark("ff:boot:main-request");
-  await import("./main.tsx");
+  try {
+    await import("./main.tsx");
+  } catch (error) {
+    bootFailed(error);
+  }
 }

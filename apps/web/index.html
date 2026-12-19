@@ -23,6 +23,9 @@
       .ff-boot-line span { display: block; height: 100%; width: var(--ff-progress); background: var(--ff-accent); transition: width 180ms ease; animation: ff-boot-pulse 1.4s ease-in-out infinite; }
       @keyframes ff-boot-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
       @media (prefers-reduced-motion: reduce) { .ff-boot-line span { animation: none; } }
+      #boot-shell[data-stage="error"] .ff-boot-line span { animation: none; }
+      .ff-boot-retry { font: inherit; font-size: .875rem; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--ff-line); background: transparent; color: var(--ff-text); cursor: pointer; }
+      .ff-boot-retry:focus-visible { outline: 2px solid var(--ff-accent); outline-offset: 2px; }
     </style>
   </head>
   <body>
