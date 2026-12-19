@@ -42,8 +42,10 @@ const seed = {
   "Untouched.md": "# Untouched\r\nLine one.\r\nLine two.\r\n",
 };
 const bytes = (page, path) => page.evaluate(async (at) => {
-  const found = await window.pkmSpike.store.read(at);
-  return found ? Array.from(found.bytes) : null;
+  try {
+    const found = await window.pkmSpike.store.read(at);
+    return found ? Array.from(found.bytes) : null;
+  } catch { return null; }
 }, path);
 const text = async (page, path) => {
   const value = await bytes(page, path);
@@ -61,10 +63,23 @@ const seedPage = async (page, phone = false) => {
   await page.locator(phone ? ".phone-shell" : 'nav[aria-label="Files"]').waitFor();
 };
 const openNote = async (page, path) => {
-  await page.locator('[data-explorer-folder="Projects"]').click().catch(() => {});
-  await page.locator('[data-explorer-folder="Inbox"]').click().catch(() => {});
+  const folderName = path.includes("/") ? path.split("/")[0] : null;
+  if (folderName) await expandFolder(page, folderName);
   await page.locator(`[data-explorer-note="${path}"]`).click();
-  await page.locator(`.note-header[data-path="${path}"]`).waitFor();
+  // A root note with a heading in its body has no visible DocHeader title;
+  // the settled contract is the active file tab.
+  await page.locator(`[data-workspace-tab="file:${path}"][data-active="true"]`).waitFor();
+  await page.locator(".doc-scroll:visible").waitFor();
+};
+const expandFolder = async (page, folderName) => {
+  const folder = page.locator(`[data-explorer-folder="${folderName}"]`);
+  await folder.waitFor();
+  if (await folder.getAttribute("aria-expanded") === "false") await folder.click();
+};
+const newTab = async (page) => {
+  const before = await page.locator("[data-workspace-tab]").count();
+  await page.locator(".workspace-new-tab").click();
+  await page.waitForFunction((count) => document.querySelectorAll("[data-workspace-tab]").length === count + 1, before);
 };
 const contextMenuOn = async (page, selector, x, y) => {
   await page.evaluate(({ selector, x, y }) => {
@@ -76,6 +91,53 @@ const contextMenuOn = async (page, selector, x, y) => {
   }, { selector, x, y });
   await page.locator(".app-context-menu").waitFor();
 };
+const contextMenuVisible = async (page, selector, x, y) => {
+  await page.evaluate(({ selector, x, y }) => {
+    const element = Array.from(document.querySelectorAll(selector)).find((candidate) => {
+      const rect = candidate.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    if (!element) throw new Error(`no visible element for ${selector}`);
+    element.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: x, clientY: y,
+    }));
+  }, { selector, x, y });
+  await page.locator(".app-context-menu").waitFor();
+};
+const diag = (page) => page.evaluate(() => ({
+  tabs: Array.from(document.querySelectorAll("[data-workspace-tab]"), (element) => ({
+    id: element.dataset.workspaceTab, active: element.dataset.active,
+  })),
+  headers: Array.from(document.querySelectorAll(".note-header"), (element) => {
+    const rect = element.getBoundingClientRect();
+    return { path: element.dataset.path, height: rect.height, y: rect.y };
+  }),
+  menu: (() => {
+    const element = document.querySelector(".app-context-menu");
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return { style: element.getAttribute("style"), x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
+      items: Array.from(element.querySelectorAll("[data-menu-command]"), (item) => {
+        const box = item.getBoundingClientRect();
+        return { id: item.dataset.menuCommand, x: box.x, y: box.y, width: box.width, height: box.height };
+      }) };
+  })(),
+  tail: document.body.innerText.slice(-200),
+  header: (() => {
+    const heading = document.querySelector(".note-header");
+    if (!heading) return null;
+    const style = getComputedStyle(heading);
+    const chain = [];
+    let parent = heading.parentElement;
+    while (parent && chain.length < 6) {
+      chain.push({ cls: String(parent.className).slice(0, 60), display: getComputedStyle(parent).display,
+        height: parent.getBoundingClientRect().height });
+      parent = parent.parentElement;
+    }
+    return { display: style.display, visibility: style.visibility, height: heading.getBoundingClientRect().height, chain };
+  })(),
+}));
 const menuCommands = (page) => page.locator(".app-context-menu [data-menu-command]")
   .evaluateAll((nodes) => nodes.map((node) => ({
     id: node.dataset.menuCommand,
@@ -99,6 +161,8 @@ try {
   });
   await seedPage(page);
   await openNote(page, "Projects/Plan.md");
+  // Navigation replaces the active tab; + adds a view tab beside the note.
+  await newTab(page);
 
   await check("tab menu has the conventional actions, with only real shortcuts", async () => {
     const tab = '[data-workspace-tab="file:Projects/Plan.md"]';
@@ -128,29 +192,38 @@ try {
   });
 
   await check("view tabs only offer the actions that apply to a view", async () => {
-    await contextMenuOn(page, '[data-workspace-tab="quick"]', 120, 30);
+    await contextMenuOn(page, '[data-workspace-tab^="quick"]', 120, 30);
     const ids = (await menuCommands(page)).map((entry) => entry.id);
-    assert.deepEqual(ids, ["close", "closeOthers", "closeToRight"]);
+    assert.deepEqual(ids, ["close", "closeOthers"], "a last view tab has no tab to its right");
     await page.keyboard.press("Escape");
   });
 
   await check("close others and close to the right keep the chosen tab", async () => {
-    await openNote(page, "Keep.md");
-    assert.equal(await page.locator("[data-workspace-tab]").count(), 3);
+    assert.equal(await page.locator("[data-workspace-tab]").count(), 2);
+    await page.locator('[data-workspace-tab="file:Projects/Plan.md"] [role="tab"]').click();
     await contextMenuOn(page, '[data-workspace-tab="file:Projects/Plan.md"]', 120, 30);
     await page.locator('[data-menu-command="closeOthers"]').click();
-    await page.waitForFunction(() => document.querySelectorAll("[data-workspace-tab]").length === 2);
-    assert.equal(await page.locator('[data-workspace-tab="file:Keep.md"]').count(), 1);
-    await openNote(page, "Projects/Plan.md");
-    await contextMenuOn(page, '[data-workspace-tab="file:Keep.md"]', 120, 30);
+    await page.waitForFunction(() => document.querySelectorAll("[data-workspace-tab]").length === 1);
+    await page.locator('.note-header[data-path="Projects/Plan.md"]:visible').waitFor();
+    assert.equal(await page.locator('[data-workspace-tab="file:Projects/Plan.md"]').count(), 1, "the chosen tab stays");
+    await newTab(page);
+    try { await openNote(page, "Keep.md"); }
+    catch (error) { throw new Error(`Keep.md did not open: ${JSON.stringify(await diag(page))}`, { cause: error }); }
+    assert.equal(await page.locator('[data-workspace-tab="file:Keep.md"]').count(), 1, "Keep tab is open");
+    await page.locator('[data-workspace-tab="file:Projects/Plan.md"] [role="tab"]').click();
+    await contextMenuOn(page, '[data-workspace-tab="file:Projects/Plan.md"]', 120, 30);
     await page.locator('[data-menu-command="closeToRight"]').click();
-    await page.waitForFunction(() => document.querySelectorAll("[data-workspace-tab]").length === 2);
-    assert.equal(await page.locator('[data-workspace-tab="file:Projects/Plan.md"]').count(), 1);
+    await page.waitForFunction(() => document.querySelectorAll("[data-workspace-tab]").length === 1);
+    await page.locator('.note-header[data-path="Projects/Plan.md"]:visible').waitFor();
+    assert.equal(await page.locator('[data-workspace-tab="file:Projects/Plan.md"]').count(), 1, "the left tab stays");
   });
 
   const untouchedBefore = await Promise.all(["Inbox/Target.md", "Projects/Plan.md", "Untouched.md"]
     .map((path) => text(page, path)));
   await check("Rename in the tab menu uses the Explorer inline row and preserves other bytes", async () => {
+    await newTab(page);
+    try { await openNote(page, "Keep.md"); }
+    catch (error) { throw new Error(`Keep.md did not open for rename: ${JSON.stringify(await diag(page))}`, { cause: error }); }
     await contextMenuOn(page, '[data-workspace-tab="file:Keep.md"]', 120, 30);
     await page.locator('[data-menu-command="rename"]').click();
     const input = page.locator("[data-explorer-inline]");
@@ -174,22 +247,33 @@ try {
       .map((path) => text(page, path)));
     assert.deepEqual(after, untouchedBefore, "notes outside the trash kept their exact bytes");
     await page.locator(".trash-undo").click();
-    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Kept.md")));
-    assert.ok((await text(page, "Kept.md")).includes("# Keep"), "Undo restored the exact note");
+    let restored = null;
+    for (let attempt = 0; attempt < 40 && !restored; attempt += 1) {
+      restored = await text(page, "Kept.md");
+      if (!restored) await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.ok(restored && restored.includes("# Keep"), "Undo restored the exact note");
   });
 
   await check("link menu opens a wikilink through the renderer's own handler", async () => {
     await openNote(page, "Projects/Plan.md");
-    const link = page.locator("button.wikilink").first();
+    const link = page.locator("button.wikilink:visible").first();
     await link.waitFor();
     const box = await link.boundingBox();
-    await link.dispatchEvent("contextmenu", { clientX: box.x + 10, clientY: box.y + 10 });
+    assert.ok(box && box.y >= 0 && box.y < 900, `the wikilink is outside the viewport: ${JSON.stringify(box)}`);
+    await contextMenuVisible(page, "button.wikilink", box.x + 10, box.y + 10);
     await page.locator(".app-context-menu").waitFor();
+    const menuBox = await page.locator(".app-context-menu").boundingBox();
+    const style = await page.locator(".app-context-menu").getAttribute("style");
+    assert.ok(menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= 900 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1440,
+      `the link menu is outside the viewport: ${JSON.stringify({ menuBox, box, style })}`);
     const ids = (await menuCommands(page)).map((entry) => entry.id);
     assert.deepEqual(ids, ["openLink", "openLinkBeside", "copyLink"]);
-    await page.locator('[data-menu-command="copyLink"]').click();
+    await page.locator('[data-menu-command="copyLink"]').click().catch(async (error) => {
+      throw new Error(`copyLink unreachable: ${JSON.stringify(await diag(page))}`, { cause: error });
+    });
     assert.equal(await page.evaluate(() => window.__copied), "Target");
-    await link.dispatchEvent("contextmenu", { clientX: box.x + 10, clientY: box.y + 10 });
+    await contextMenuVisible(page, "button.wikilink", box.x + 10, box.y + 10);
     await page.locator('[data-menu-command="openLink"]').click();
     await page.locator('.note-header[data-path="Inbox/Target.md"]').waitFor();
   });
@@ -230,6 +314,7 @@ try {
   await seedPage(mobile, true);
   await check("phone menu stays above the dock near the bottom edge", async () => {
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+    await expandFolder(mobile, "Inbox");
     await mobile.locator('[data-explorer-note="Inbox/Target.md"]').waitFor();
     await mobile.evaluate(() => {
       const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
@@ -253,6 +338,7 @@ try {
     await mobile.reload();
     await mobile.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+    await expandFolder(mobile, "Inbox");
     await mobile.locator('[data-explorer-note="Inbox/Target.md"]').waitFor();
     await mobile.evaluate(() => {
       const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
