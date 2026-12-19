@@ -180,17 +180,27 @@ try {
         const masked = {};
         for (const [path, value] of Object.entries(seed)) masked[path] = mask(value);
 
-        await check(`${prefix}: an open note tab follows the rename`, async () => {
+        await check(`${prefix}: an open note follows the folder rename and Undo`, async () => {
+          const opened = view.phone
+            ? (path) => page.locator(`.phone-doc .note-header[data-path="${path}"]`)
+            : (path) => page.locator(`[data-workspace-tab="file:${path}"]`);
           await expand(page, "Projects/Alpha");
-          const note = noteRow(page, "Projects/Alpha/One.md");
-          await note.waitFor({ timeout: 30000 });
-          await note.click();
-          await page.locator('[data-workspace-tab=\"file:Projects/Alpha/One.md\"]').waitFor({ state: "attached" });
+          await noteRow(page, "Projects/Alpha/One.md").click();
+          await opened("Projects/Alpha/One.md").waitFor({ state: "attached" });
           if (view.phone) await dockExplorer(page);
           await renameFolder(page, "Projects/Alpha", "Beta");
-          await page.locator('[data-workspace-tab=\"file:Projects/Beta/One.md\"]').waitFor({ state: "attached" });
+          if (view.phone) {
+            await expand(page, "Projects/Beta");
+            await noteRow(page, "Projects/Beta/One.md").click();
+          }
+          await opened("Projects/Beta/One.md").waitFor({ state: "attached" });
+          if (view.phone) await dockExplorer(page);
           await undo(page);
-          await page.locator('[data-workspace-tab=\"file:Projects/Alpha/One.md\"]').waitFor({ state: "attached" });
+          if (view.phone) {
+            await expand(page, "Projects/Alpha");
+            await noteRow(page, "Projects/Alpha/One.md").click();
+          }
+          await opened("Projects/Alpha/One.md").waitFor({ state: "attached" });
           if (view.phone) await dockExplorer(page);
         });
 
