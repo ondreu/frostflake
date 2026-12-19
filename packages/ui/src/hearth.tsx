@@ -22,11 +22,16 @@ import "./hearth.css";
 const mark = new URL("../../../assets/brand/flamefold.svg", import.meta.url).href;
 export const hearthSymbol = new URL("../../../assets/brand/flamefold-symbolic.svg", import.meta.url).href;
 export const hearthLabel = t("workspace.hearth", "Hearth");
-// Stable style objects: re-rendering Hearth (theme, card state, refresh) must
-// not recreate or restart the ambient CSS animations.
+// Stable style objects, re-rendering Hearth (theme, card state, refresh) must
+// not recreate or restart the ambient CSS animations. Same deterministic
+// spread and negative-delay trick as Quick access snowfall, but rising.
 const EMBERS: CSSProperties[] = Array.from({ length: 10 }, (_, index) => ({
-  left: `${8 + ((index * 37) % 76)}%`, top: `${10 + ((index * 17) % 77)}%`,
-  "--ember-delay": `${-index * 4.7}s`, "--ember-duration": `${18 + (index % 4) * 7}s`,
+  left: `${(index * 37.13) % 100}%`,
+  "--ember-delay": `-${(((index * 13) % 100) / 100) * (9 + (index % 6))}s`,
+  "--ember-duration": `${9 + (index % 6)}s`,
+  "--ember-drift": `${(index % 2 ? 1 : -1) * (6 + (index * 5) % 12)}px`,
+  "--ember-opacity": 0.3 + (index % 7) * 0.035,
+  "--ember-size": `${3 + (index * 7) % 3}px`,
 } as CSSProperties));
 const label = {
   add: t("hearth.add", "Add artifact"), settings: t("hearth.settings", "Hearth settings"),
