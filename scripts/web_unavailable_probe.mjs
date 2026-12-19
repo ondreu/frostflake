@@ -139,9 +139,12 @@ try {
 
   const mode = first.getByRole("group", { name: "Explorer mode" });
   const switchTo = async (name) => {
+    // Under 4x CPU throttling the Explorer re-renders while Playwright waits
+    // for a stable box, so a real click can time out on a detached node. A
+    // dispatched click reaches React's handler without the stability gate.
     const button = mode.getByRole("button", { name, exact: true });
-    if (await button.count()) await button.click();
-    else await mode.getByRole("button", { name: "Tags", exact: true }).click();
+    const target = await button.count() ? button : mode.getByRole("button", { name: "Tags", exact: true });
+    await target.dispatchEvent("click");
   };
   const collect = async () => {
     for (const page of [first, second]) {
