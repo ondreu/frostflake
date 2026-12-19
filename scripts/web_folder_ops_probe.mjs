@@ -27,6 +27,7 @@ const server = createServer(async (request, response) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const scratch = await mkdtemp(join(tmpdir(), "folder-ops-1219-"));
+const only = process.env.WEB_FOLDER_OPS_ONLY;
 const failures = [];
 const screenshots = [];
 const report = { store: [], checks: [], screenshots };
@@ -134,6 +135,7 @@ try {
       { name: "phone-dark", width: 412, height: 915, theme: "dark", phone: true },
     ]) {
       const prefix = `${store}-${view.name}`;
+      if (only && !prefix.includes(only)) continue;
       const context = await browser.newContext({ viewport: { width: view.width, height: view.height } });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
@@ -207,7 +209,18 @@ try {
 
         await check(`${prefix}: an open note tab follows the rename`, async () => {
           await expand(page, "Projects/Alpha");
-          await noteRow(page, "Projects/Alpha/One.md").click();
+          const note = noteRow(page, "Projects/Alpha/One.md");
+          if (!(await note.count())) {
+            console.error("DIAG tab scenario", JSON.stringify(await page.evaluate(() => ({
+              text: document.body.innerText.slice(0, 900),
+              folders: [...document.querySelectorAll("[data-explorer-folder]")].map((element) => ({
+                path: element.dataset.explorerFolder, expanded: element.getAttribute("aria-expanded"),
+              })),
+              notes: [...document.querySelectorAll("[data-explorer-note]")].map((element) => element.dataset.explorerNote),
+              tabs: [...document.querySelectorAll("[data-workspace-tab]")].map((element) => element.dataset.workspaceTab),
+            }))));
+          }
+          await note.click();
           await page.locator('[data-workspace-tab="file:Projects/Alpha/One.md"]').waitFor();
           if (view.phone) await dockExplorer(page);
           await renameFolder(page, "Projects/Alpha", "Beta");
@@ -301,6 +314,12 @@ try {
 
         await check(`${prefix}: a collision changes nothing`, async () => {
           const before = await textOf(page, "Outside.md");
+          const diagFolders = await page.evaluate(() =>
+            [...document.querySelectorAll("[data-explorer-folder]")].map((element) => element.dataset.explorerFolder));
+          const diagNotes = await page.evaluate(() =>
+            [...document.querySelectorAll("[data-explorer-note]")].map((element) => element.dataset.explorerNote));
+          console.error("DIAG collision before", JSON.stringify({ folders: diagFolders, notes: diagNotes }));
+          assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "seed source folder is intact");
           await folderRow(page, "Projects/Gamma").dragTo(folderRow(page, "Archive/Gamma"));
           await page.waitForTimeout(600);
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "source folder is intact");
