@@ -36,7 +36,16 @@ const seed = {
   "Projects/Plan.md": "# Plan\r\nSee [[Keep]].\r\n",
   "Inbox/Note.md": "# Note\r\nBody.\r\n",
 };
-const bytes = (page, path) => page.evaluate(async (at) => Array.from((await window.pkmSpike.store.read(at)).bytes), path);
+let activePage = null;
+const bytes = async (page, path) => {
+  activePage = page;
+  const found = await page.evaluate(async (at) => {
+    const value = await window.pkmSpike.store.readBytes(at);
+    return value ? Array.from(value) : null;
+  }, path);
+  assert.ok(found, `${path} is missing from the store: ${JSON.stringify(await paths(page))}`);
+  return found;
+};
 const text = async (page, path) => Buffer.from(await bytes(page, path)).toString("utf8");
 const paths = (page) => page.evaluate(() => window.pkmSpike.store.list());
 const waitForPath = (page, path) => page.waitForFunction(async (wanted) =>
@@ -54,7 +63,15 @@ async function waitFor(page, what, fn) {
 }
 async function check(name, fn) {
   try { await fn(); console.log(`PASS ${name}`); }
-  catch (error) { failures.push(`${name}: ${error.message ?? error}`); console.error(`FAIL ${name}: ${error.message ?? error}`); }
+  catch (error) {
+    const store = activePage ? await activePage.evaluate(async () => ({
+      kind: window.pkmSpike.store.kind,
+      paths: await window.pkmSpike.store.list(),
+    })).catch(() => null) : null;
+    const detail = store ? `; store=${JSON.stringify(store)}` : "";
+    failures.push(`${name}: ${error.message ?? error}${detail}`);
+    console.error(`FAIL ${name}: ${error.message ?? error}${detail}`);
+  }
 }
 async function openBases(page) {
   await page.locator('nav[aria-label="Bases"] button').click();
