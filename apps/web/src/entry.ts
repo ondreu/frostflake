@@ -7,11 +7,13 @@ performance.mark("ff:boot:entry");
 
 import { installStorageGuard } from "./storage-guard.ts";
 import { registerAppServiceWorker } from "./service-worker.ts";
+import { bootDone } from "./boot-ui.ts";
 
 if (new URLSearchParams(location.search).get("mode") === "server") {
   const guard = installStorageGuard();
   Object.assign(window, { frostflakeStorageGuard: guard });
   await import("./server-main.tsx");
+  bootDone();
 } else {
   registerAppServiceWorker();
   performance.mark("ff:boot:main-request");
