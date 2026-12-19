@@ -68,69 +68,6 @@ try {
   const tree = page.locator('nav[aria-label="Files"]');
   await page.locator('[data-explorer-folder="Inbox"]').waitFor();
 
-  await check("R11 finding 1+2: folders keep working after a note, with collision-free placeholders", async () => {
-    // Dana's sequence: a folder, a note, then another folder. The core refuses
-    // a second note of the same name anywhere in the vault, so each folder's
-    // placeholder needs a free title whatever folder the New menu targets.
-    const names = () => page.evaluate(() => window.pkmSpike.store.list());
-    const newFolder = async (name) => {
-      await page.locator("[data-explorer-new]").click();
-      await page.locator('[data-command="newFolder"]').click();
-      const input = page.locator("[data-explorer-inline]");
-      await input.fill(name);
-      await input.press("Enter");
-    };
-    await newFolder("R11 First");
-    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 First\//.test(path))));
-    let paths = await names();
-    const firstNote = paths.find((path) => /(^|\/)R11 First\//.test(path));
-    if (!firstNote) throw new Error(`R11DIAG first folder missing: ${JSON.stringify(paths)}`);
-    const parent = firstNote.slice(0, firstNote.indexOf("R11 First"));
-    await page.locator(`[data-explorer-folder="${parent}R11 First"]`).waitFor();
-
-    const beforeNote = await names();
-    await page.locator("[data-explorer-new]").click();
-    await page.locator('[data-command="newNote"]').click();
-    await page.waitForFunction((before) => window.pkmSpike.store.list().then((paths) =>
-      paths.some((path) => /(^|\/)New note\.md$/.test(path) && !before.includes(path))), beforeNote);
-
-    await newFolder("R11 Second");
-    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 Second\//.test(path))));
-    paths = await names();
-    const secondNote = paths.find((path) => /(^|\/)R11 Second\//.test(path));
-    if (!secondNote) throw new Error(`R11DIAG second folder missing: ${JSON.stringify(paths)}`);
-    const firstTitle = firstNote.slice(firstNote.lastIndexOf("/") + 1, -3);
-    const secondTitle = secondNote.slice(secondNote.lastIndexOf("/") + 1, -3);
-    assert.notEqual(secondTitle, "New note", "the placeholder must avoid the existing note's name");
-    assert.notEqual(secondTitle, firstTitle, "each folder gets its own free placeholder");
-    assert.equal(await page.locator(".explorer-inline-problem").count(), 0, "the name box must close on success");
-    assert.doesNotMatch(await page.locator("body").innerText(), /equivalent_exists/, "no core code in the UI");
-  });
-
-  await check("R11 finding 3: restoring from Trash refreshes the expanded tree", async () => {
-    await page.locator('[data-explorer-note="Keep.md"]').waitFor();
-    const original = await text(page, "Keep.md");
-    await page.locator('[data-explorer-note="Keep.md"]').focus();
-    await page.keyboard.press("Delete");
-    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => !paths.includes("Keep.md")));
-    await page.locator(".trash-open").click();
-    const row = page.locator(".trash-row").filter({ hasText: "Keep" }).first();
-    await row.waitFor();
-    await row.getByRole("button", { name: "Restore" }).click();
-    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Keep.md")));
-    // No reload: the Explorer tree must pick the restored note up itself.
-    try { await page.locator('[data-explorer-note="Keep.md"]').waitFor({ timeout: 4000 }); }
-    catch (error) {
-      const diag = await page.evaluate(() => ({
-        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
-        status: document.querySelector(".status")?.textContent ?? null,
-      }));
-      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths: await page.evaluate(() => window.pkmSpike.store.list()) })}`, { cause: error });
-    }
-    assert.equal(await text(page, "Keep.md"), original);
-  });
-
-
   await check("one + New menu replaces the per-row create buttons", async () => {
     assert.equal(await page.locator("[data-explorer-new]").count(), 1);
     assert.equal(await page.getByText("New drawing here").count(), 0);
@@ -310,6 +247,69 @@ try {
     assert.deepEqual(await bytes(page, "Untouched.md"), untouchedBefore);
   });
 
+  await check("R11 finding 1+2: folders keep working after a note, with collision-free placeholders", async () => {
+    // Dana's sequence: a folder, a note, then another folder. The core refuses
+    // a second note of the same name anywhere in the vault, so each folder's
+    // placeholder needs a free title whatever folder the New menu targets.
+    const names = () => page.evaluate(() => window.pkmSpike.store.list());
+    const newFolder = async (name) => {
+      await page.locator("[data-explorer-new]").click();
+      await page.locator('[data-command="newFolder"]').click();
+      const input = page.locator("[data-explorer-inline]");
+      await input.fill(name);
+      await input.press("Enter");
+    };
+    await newFolder("R11 First");
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 First\//.test(path))));
+    let paths = await names();
+    const firstNote = paths.find((path) => /(^|\/)R11 First\//.test(path));
+    if (!firstNote) throw new Error(`R11DIAG first folder missing: ${JSON.stringify(paths)}`);
+    const parent = firstNote.slice(0, firstNote.indexOf("R11 First"));
+    await page.locator(`[data-explorer-folder="${parent}R11 First"]`).waitFor();
+
+    const beforeNote = await names();
+    await page.locator("[data-explorer-new]").click();
+    await page.locator('[data-command="newNote"]').click();
+    await page.waitForFunction((before) => window.pkmSpike.store.list().then((paths) =>
+      paths.some((path) => /(^|\/)New note\.md$/.test(path) && !before.includes(path))), beforeNote);
+
+    await newFolder("R11 Second");
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 Second\//.test(path))));
+    paths = await names();
+    const secondNote = paths.find((path) => /(^|\/)R11 Second\//.test(path));
+    if (!secondNote) throw new Error(`R11DIAG second folder missing: ${JSON.stringify(paths)}`);
+    const firstTitle = firstNote.slice(firstNote.lastIndexOf("/") + 1, -3);
+    const secondTitle = secondNote.slice(secondNote.lastIndexOf("/") + 1, -3);
+    assert.notEqual(secondTitle, "New note", "the placeholder must avoid the existing note's name");
+    assert.notEqual(secondTitle, firstTitle, "each folder gets its own free placeholder");
+    assert.equal(await page.locator(".explorer-inline-problem").count(), 0, "the name box must close on success");
+    assert.doesNotMatch(await page.locator("body").innerText(), /equivalent_exists/, "no core code in the UI");
+  });
+
+  await check("R11 finding 3: restoring from Trash refreshes the expanded tree", async () => {
+    await page.locator('[data-explorer-note="Keep.md"]').waitFor();
+    const original = await text(page, "Keep.md");
+    await page.locator('[data-explorer-note="Keep.md"]').focus();
+    await page.keyboard.press("Delete");
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => !paths.includes("Keep.md")));
+    await page.locator(".trash-open").click();
+    const row = page.locator(".trash-row").filter({ hasText: "Keep" }).first();
+    await row.waitFor();
+    await row.getByRole("button", { name: "Restore" }).click();
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Keep.md")));
+    // No reload: the Explorer tree must pick the restored note up itself.
+    try { await page.locator('[data-explorer-note="Keep.md"]').waitFor({ timeout: 4000 }); }
+    catch (error) {
+      const diag = await page.evaluate(() => ({
+        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
+        status: document.querySelector(".status")?.textContent ?? null,
+      }));
+      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths: await page.evaluate(() => window.pkmSpike.store.list()) })}`, { cause: error });
+    }
+    assert.equal(await text(page, "Keep.md"), original);
+  });
+
+
   await check("R11 finding 5: the desktop context menu fits the viewport", async () => {
     await page.evaluate(() => {
       const row = document.querySelector('[data-explorer-folder="Inbox"]');
@@ -354,6 +354,7 @@ try {
     }
     await page.keyboard.press("Escape");
   });
+
 
   await check("no page errors during the desktop scenarios", () => {
     assert.deepEqual(errors.map((error) => String(error)), []);
