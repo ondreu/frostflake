@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  explorerMenuItems, linkMenuItems, menuPlacement, tabMenuItems,
+  editingMenuGroups, explorerMenuItems, linkMenuItems, menuPlacement, tabMenuItems,
   type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
 } from "./context-menu-model.ts";
 import { t } from "./i18n";
@@ -58,6 +58,9 @@ export function AppContextMenu() {
   const explorer = useRef<ExplorerRow | null>(null);
   const tab = useRef<TabTarget | null>(null);
   const link = useRef<LinkTarget | null>(null);
+  // Editing Undo means text inside an editor and a named Explorer action
+  // everywhere else; the right-click target decides which one this menu is.
+  const editorFocus = useRef(false);
 
   // Measure the menu's natural size once per open, before paint, then place it
   // inside the viewport and above the phone dock. scrollHeight keeps a capped
@@ -79,6 +82,16 @@ export function AppContextMenu() {
     const show = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("dialog") && !target.closest("[data-native-menu]")) return;
+      // A touch drag suppresses the browser's own long-press context menu;
+      // the gesture opens this menu itself on release in place.
+      const explorerRoot = target?.closest<HTMLElement>("[data-explorer-caps]");
+      // Still prevent the browser menu: returning alone leaves Android's own
+      // long-press menu on screen under our drag/gesture menu.
+      // During the hold the browser's own long-press menu must not appear;
+      // after release our synthetic menu and a later native copy are the same
+      // menu, so no time-based suppression is needed.
+      if (explorerRoot?.dataset.touchDrag === "active") { event.preventDefault(); return; }
+      editorFocus.current = !!target?.closest('.ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input, select, .doc-scroll');
       event.preventDefault();
       row.current = target?.closest<HTMLElement>("[data-open-path]") ?? null;
       const note = target?.closest<HTMLElement>("[data-explorer-note]");
@@ -148,9 +161,6 @@ export function AppContextMenu() {
     } catch { /* The webview may refuse clipboard commands. */ }
     setAt(null);
   };
-  const item = (label: string, command: Parameters<typeof run>[0], disabled = false) =>
-    <button type="button" role="menuitem" disabled={disabled} onPointerDown={(event) => event.preventDefault()}
-      onClick={() => run(command)}>{label}</button>;
   const place = placement ?? menuPlacement(at,
     { width: window.innerWidth, height: window.innerHeight }, { width: 240, height: 520 });
   const path = row.current?.dataset.openPath;
@@ -200,6 +210,7 @@ export function AppContextMenu() {
       {entries.length > 0 && <>
         {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
           data-menu-command={entry.id} data-explorer-command={clickedTab ? undefined : entry.id}
+          aria-label={entry.label} aria-keyshortcuts={entry.shortcut}
           disabled={entry.disabled}
           style={entry.hint ? { flexDirection: "column", alignItems: "flex-start", gap: 2,
             height: "auto", minHeight: "var(--control-height)", paddingBlock: 4 } : undefined}
@@ -209,22 +220,33 @@ export function AppContextMenu() {
             {entry.shortcut && <kbd className="menu-shortcut">{entry.shortcut}</kbd>}</span>
           {entry.hint && <small className="menu-hint"
             style={{ display: "block", opacity: 0.75, fontSize: 11, lineHeight: 1.2, whiteSpace: "normal" }}>{entry.hint}</small>}</button>)}
-        <span className="menu-divider" role="separator" />
       </>}
       {path && !target && !clickedTab && !clickedLink && <>
-        <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
+        <button type="button" role="menuitem" aria-label={t("common.open", "Open")}
+          onPointerDown={(event) => event.preventDefault()}
           onClick={() => { row.current?.click(); setAt(null); }}>{t("common.open", "Open")}</button>
-        <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
+        <button type="button" role="menuitem" aria-label={t("common.copyPath", "Copy path")}
+          onPointerDown={(event) => event.preventDefault()}
           onClick={() => { void navigator.clipboard?.writeText(path); setAt(null); }}>{t("common.copyPath", "Copy path")}</button>
-        <span className="menu-divider" role="separator" />
       </>}
-      {item(t("common.undo", "Undo"), "undo")}
-      {item(t("common.redo", "Redo"), "redo")}
-      <span className="menu-divider" role="separator" />
-      {item(t("common.cut", "Cut"), "cut")}
-      {item(t("common.copy", "Copy"), "copy")}
-      {item(t("common.paste", "Paste"), "paste")}
-      {item(t("common.selectAll", "Select all"), "selectAll")}
+      <span className="menu-divider" role="separator" data-menu-divider="app-editing" />
+      {editingMenuGroups({
+        undoLabel: editorFocus.current ? "" : document.querySelector<HTMLElement>("[data-explorer-caps]")?.dataset.explorerUndoLabel ?? "",
+        editorFocus: editorFocus.current,
+      }).map((group, index) => <Fragment key={index}>
+        {index > 0 && <span className="menu-divider" role="separator" data-menu-divider="undo-cut" />}
+        {group.map((row) => <button key={row.id} type="button" role="menuitem"
+          data-menu-command={row.id} aria-label={row.label}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            if (row.id === "explorerUndo") {
+              window.dispatchEvent(new CustomEvent("pkm-explorer-undo"));
+            } else {
+              run(row.id as Parameters<typeof run>[0]);
+            }
+            setAt(null);
+          }}>{row.label}</button>)}
+      </Fragment>)}
     </div>,
     document.body,
   );
