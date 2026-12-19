@@ -166,7 +166,8 @@ export type FolderPlanView = {
 };
 
 export function folderNoteCount(plan: FolderPlanView): number {
-  return plan.entries.filter((entry) => entry.revision !== null).length;
+  return plan.entries.filter((entry) => entry.revision !== null
+    && /\.(md|base|csv|tsv|canvas|excalidraw)$/i.test(entry.path)).length;
 }
 
 /** A dropped folder is planned only for a real target: itself and its own

@@ -427,7 +427,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       if (op !== "delete") void load(parentFolder(plan.to));
       if (op === "delete") {
         onImported?.(t("explorer.folderTrashed", "Moved folder {folder} and its {count} notes to Trash.",
-          { folder: plan.from.slice(plan.from.lastIndexOf("/") + 1), count: moves.length }));
+          { folder: plan.from.slice(plan.from.lastIndexOf("/") + 1), count: folderNoteCount(plan) }));
       } else {
         onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: plan.to }));
       }
