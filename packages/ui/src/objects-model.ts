@@ -1,4 +1,4 @@
-import type { DetectedObjectCandidate, Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
+import type { CreateNoteRequest, DetectedObjectCandidate, Json, NoteReceipt, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
 import { t } from "./i18n.ts";
 
 // Object types in the UI: the Settings form's state, the file it writes, the
@@ -261,6 +261,77 @@ export function baseSentence(base: Pick<ObjectBase, "status" | "path" | "message
     case "base_modified": return `The base ${base.path} was edited by hand, so it was left as it is.`;
     case "failed": return `The base could not be written: ${base.message ?? "unknown error"}`;
   }
+}
+
+/**
+ * The title of an object created straight from a type. A second note of the
+ * same kind gets a number, so a click never fails on an existing file name.
+ * `New <type>` is a stable key with an English default, not a sentence in the
+ * component.
+ */
+export function newObjectTitle(typeName: string, paths: string[] = []): string {
+  const base = t("objects.newTitle", "New {type}", { type: typeName });
+  const taken = new Set(paths.map((path) => (path.split("/").pop() ?? path).replace(/\.md$/i, "").toLowerCase()));
+  if (!taken.has(base.toLowerCase())) return base;
+  let number = 2;
+  while (taken.has(`${base} ${number}`.toLowerCase())) number += 1;
+  return `${base} ${number}`;
+}
+
+/**
+ * One revision-checked `createNote` request for a direct object: its title,
+ * the type's folder, and its template. The template renders `{{title}}` and
+ * `{{date}}` (today) in the core; empty keys stay empty for the properties
+ * panel, so nothing is written directly by the UI.
+ */
+export function directCreateRequest(type: ObjectType, paths: string[] = []): CreateNoteRequest {
+  return {
+    title: newObjectTitle(type.name, paths),
+    folder: type.folder || "",
+    templatePath: type.template || undefined,
+  };
+}
+
+/** The shell receipt for a direct object: `createNote` leaves the type's base as it is. */
+export function directCreateReceipt(note: NoteReceipt, type: ObjectType): ObjectReceipt {
+  return {
+    path: note.path,
+    revision: note.revision ?? "",
+    base: { status: "unchanged", path: type.base ?? "" },
+  };
+}
+
+/**
+ * Selects the note's own title heading once the editor has mounted it, so the
+ * person can type the real title straight away. The pending frames cover a
+ * note that mounts asynchronously; injecting the DOM keeps this pure enough
+ * for the unit tests and avoids touching the editor's own state.
+ */
+export function selectCreatedTitle(
+  title: string,
+  doc: Pick<Document, "querySelectorAll" | "createRange">,
+  win: Pick<Window, "getSelection">,
+  schedule: (fn: () => void) => void,
+): void {
+  const selector = ".ProseMirror [data-unit='heading'], .ProseMirror h1";
+  let frames = 0;
+  const tick = () => {
+    const heading = Array.from(doc.querySelectorAll<HTMLElement>(selector))
+      .find((node) => (node.textContent ?? "").trim() === title);
+    if (heading) {
+      heading.closest<HTMLElement>("[contenteditable='true']")?.focus();
+      const range = doc.createRange();
+      range.selectNodeContents(heading);
+      const selection = win.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      // The editor asserts its own caret on mount; re-assert for a few frames.
+      if (++frames < 3) schedule(tick);
+      return;
+    }
+    if (++frames < 180) schedule(tick);
+  };
+  schedule(tick);
 }
 
 type Shaped = {
