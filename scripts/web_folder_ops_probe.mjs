@@ -88,8 +88,17 @@ async function dockExplorer(page) {
 async function expand(page, path) {
   const parts = path.split("/");
   for (let depth = 1; depth < parts.length; depth += 1) {
-    const row = folderRow(page, parts.slice(0, depth).join("/"));
-    if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+    const folder = parts.slice(0, depth).join("/");
+    const row = folderRow(page, folder);
+    await row.waitFor();
+    if ((await row.getAttribute("aria-expanded")) === "true") continue;
+    await row.click();
+    // The child row can mount before React has committed the parent's expanded
+    // set. Wait for this folder's own listing before touching a child row.
+    await page.waitForFunction((at) => {
+      const li = document.querySelector(`[data-explorer-folder="${at}"]`)?.closest("li");
+      return !!li && !li.textContent.includes("Loading…");
+    }, folder, { timeout: 30000 });
   }
 }
 async function selectFolder(page, path) {
@@ -317,7 +326,13 @@ try {
           assert.ok((await bytesOf(page, "Archive/Gamma/A.md")) !== null, "occupied folder is intact");
           assert.equal(await textOf(page, "Outside.md"), before);
           const status = await page.locator("p.status").textContent().catch(() => "");
-          assert.match(`${status} ${await allText(page)}`, /already exists/i, "a plain message says why");
+          let sawMessage = /already exists/i.test(`${status} ${await allText(page)}`);
+          for (let attempt = 0; attempt < 40 && !sawMessage; attempt += 1) {
+            const current = await page.locator("p.status").textContent().catch(() => "");
+            sawMessage = /already exists/i.test(current);
+            if (!sawMessage) await page.waitForTimeout(100);
+          }
+          assert.ok(sawMessage, "a plain message says why");
         });
 
         if (!view.phone && view.theme === "light") {
