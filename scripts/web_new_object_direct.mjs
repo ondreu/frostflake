@@ -120,15 +120,21 @@ async function run(kind, browser) {
   await openType(page, "Person", "People/New Person 2.md");
   assert.match(await storedText(page, "People/New Person 2.md"), /# New Person 2\n/);
 
-  // Dark theme: the same direct path renders with no form.
+  // Dark theme: the same direct path renders with no form. Wait for the old
+  // page's settings-save effect before writing storage: a write during mount
+  // is overwritten on the way out. The theme lands in an effect after
+  // pkmSpike is published, so wait for the attribute itself, not the spike.
+  await page.waitForFunction(() => !!document.documentElement.dataset.theme, null, { timeout: 15_000 });
   await page.evaluate(() => localStorage.setItem("pkm-settings", JSON.stringify({ mode: "dark" })));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark", null, { timeout: 15_000 });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   await checkType(page, "Book", "Books", "Books/New Book 2.md");
   await page.screenshot({ path: join(shots, `${kind}-desktop-dark.png`), animations: "disabled" });
 
   // The phone FAB uses the same direct path; the title is selected there too.
+  await page.waitForFunction(() => !!document.documentElement.dataset.theme, null, { timeout: 15_000 });
   await page.evaluate(() => localStorage.setItem("pkm-settings", JSON.stringify({ mode: "light" })));
   await page.setViewportSize({ width: 412, height: 915 });
   await page.reload();
@@ -138,7 +144,12 @@ async function run(kind, browser) {
   await page.locator('nav[aria-label="Files"]').waitFor();
   const fab = page.locator(".object-picker-floating button.fab");
   await fab.waitFor({ state: "visible", timeout: 15_000 });
+  // The FAB is present before the vault's types load. Until then it is a
+  // plain New note button; wait for the type-picker contract (menu popup)
+  // and then for the opened menu to settle before picking a type.
+  await page.locator('.object-picker-floating button.fab[aria-haspopup="menu"]').waitFor({ state: "visible", timeout: 15_000 });
   await fab.click();
+  await page.getByRole("menu", { name: "Object types" }).waitFor({ state: "visible", timeout: 15_000 });
   await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Meeting", exact: true }).click();
   await page.locator('.note-header[data-path="Meetings/New Meeting 2.md"]').waitFor({ state: "attached", timeout: 15_000 });
   assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0, "the phone path has no form either");
