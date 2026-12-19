@@ -80,6 +80,69 @@ export function renameTitle(value: string, path: string): PlannedTitle {
   return { title };
 }
 
+/** The last Explorer action is what Undo reverses. The label is shown in the
+ *  context menu and on the notice button, so the scope is never ambiguous. */
+export type ExplorerUndoKind = "delete" | "move" | "rename" | "create";
+export type ExplorerUndo = {
+  kind: ExplorerUndoKind;
+  path: string;
+  from?: string;
+  to?: string;
+  revision?: string;
+  trashPath?: string;
+};
+
+export function explorerUndoLabel(kind: ExplorerUndoKind | null): string {
+  if (!kind) return "";
+  if (kind === "delete") return t("explorer.undoDelete", "Undo delete");
+  if (kind === "move") return t("explorer.undoMoveAction", "Undo move");
+  if (kind === "rename") return t("explorer.undoRename", "Undo rename");
+  return t("explorer.undoCreate", "Undo create");
+}
+
+/** Touch dragging shares the mouse move path, but the gesture is its own
+ *  decision: hold before anything happens, a small move before the hold is a
+ *  scroll, a move after it is a drag, and a release in place is the long-press
+ *  context menu. The React hook mirrors these states in refs. */
+export const TOUCH_HOLD_MS = 450;
+export const TOUCH_DRAG_SLOP = 8;
+export type TouchDragPhase = "idle" | "pending" | "armed" | "dragging" | "cancelled";
+export type TouchDragState = {
+  phase: TouchDragPhase;
+  path: string;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+};
+export type TouchDragEnd = { action: "none" | "menu" | "drop"; path: string; x: number; y: number };
+
+export function touchDragDown(path: string, x: number, y: number): TouchDragState {
+  return { phase: "pending", path, x, y, startX: x, startY: y };
+}
+
+export function touchDragHold(state: TouchDragState): TouchDragState {
+  return state.phase === "pending" ? { ...state, phase: "armed" } : state;
+}
+
+export function touchDragMove(state: TouchDragState, x: number, y: number): TouchDragState {
+  if (state.phase === "idle" || state.phase === "cancelled") return state;
+  const moved = Math.abs(x - state.startX) > TOUCH_DRAG_SLOP
+    || Math.abs(y - state.startY) > TOUCH_DRAG_SLOP;
+  if (state.phase === "pending") return moved ? { ...state, phase: "cancelled", x, y } : state;
+  if (state.phase === "armed") return moved ? { ...state, phase: "dragging", x, y } : state;
+  return { ...state, x, y };
+}
+
+export function touchDragEscape(state: TouchDragState): TouchDragState {
+  return state.phase === "idle" || state.phase === "cancelled" ? state : { ...state, phase: "cancelled" };
+}
+
+export function touchDragEnd(state: TouchDragState): TouchDragEnd {
+  const action = state.phase === "dragging" ? "drop" : state.phase === "armed" ? "menu" : "none";
+  return { action, path: state.path, x: state.x, y: state.y };
+}
+
 export type ListingPage<T> = { entries: T[]; next: string | null };
 export type ListingState<T> = ListingPage<T> & { error?: string; detail?: string };
 

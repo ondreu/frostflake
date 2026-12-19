@@ -394,6 +394,13 @@ try {
       const touch = new Touch({ identifier: 1, target: row, clientX: rect.left + 20, clientY: rect.top + rect.height / 2 });
       row.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch], changedTouches: [touch] }));
     });
+    // The menu opens when the held finger is released in place, not while it
+    // is still down — that gesture is now the start of a drag.
+    await new Promise((done) => setTimeout(done, 550));
+    await mobile.evaluate(() => {
+      const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
+      row.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [] }));
+    });
     try { await mobile.locator(".app-context-menu").waitFor({ timeout: 3000 }); }
     catch (error) {
       const diag = await mobile.evaluate(() => {
@@ -407,10 +414,6 @@ try {
     }
     const ids = await mobile.locator(".app-context-menu [data-explorer-command]").evaluateAll((nodes) => nodes.map((node) => node.dataset.explorerCommand));
     assert.deepEqual(ids.slice(0, 3), ["open", "openBeside", "rename"]);
-    await mobile.evaluate(() => {
-      const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
-      row.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [] }));
-    });
   });
   await check("R11 finding 7: the phone menu fits above the dock", async () => {
     await mobile.keyboard.press("Escape");
