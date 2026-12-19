@@ -213,6 +213,10 @@ try {
       if (cache === "cold") await cdp.send("Network.clearBrowserCache");
       const target = `${base}?vault=${id}`;
       await page.goto(target, { waitUntil: "domcontentloaded", timeout: 90000 });
+      if (options.shots && run === 0 && net === "fast" && cpu === 1) {
+        await mkdir(options.shots, { recursive: true });
+        await page.screenshot({ path: join(options.shots, `boot-${vaultName}-1440x900.png`) });
+      }
       const ready = vaultName === "empty" ? "welcome" : "explorer";
       await page.waitForFunction((key) => window.__ffProbe?.hits?.[key], ready, { timeout: 90000 });
       // The first Explorer listing can mount a frame after the file button.
@@ -234,11 +238,20 @@ try {
       console.log(`load ${vaultName.padEnd(5)} ${net.padEnd(6)} ${cpu}x ${cache.padEnd(4)} fp=${row.fp} fcp=${row.fcp} shell=${row.shell} welcome=${row.welcome} explorer=${row.explorer} wasm=${row.wasm.map((w) => w.duration).join(",")} longtasks=${row.longtasks}`);
       if (options.shots && net === "fast" && cpu === 1 && cache === "warm" && run === 0) {
         await mkdir(options.shots, { recursive: true });
-        await page.screenshot({ path: join(options.shots, `load-${vaultName}-1440x900.png`) });
-        await page.setViewportSize({ width: 412, height: 915 });
-        await page.waitForTimeout(200);
-        await page.screenshot({ path: join(options.shots, `load-${vaultName}-412x915.png`) });
-        await page.setViewportSize({ width: 1440, height: 900 });
+        for (const mode of ["light", "dark"]) {
+          await page.evaluate((theme) => {
+            const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+            localStorage.setItem("pkm-settings", JSON.stringify({ ...saved, mode: theme }));
+          }, mode);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await page.waitForFunction((key) => window.__ffProbe?.hits?.[key], ready, { timeout: 90000 });
+          await page.waitForTimeout(150);
+          await page.screenshot({ path: join(options.shots, `load-${vaultName}-${mode}-1440x900.png`) });
+          await page.setViewportSize({ width: 412, height: 915 });
+          await page.waitForTimeout(200);
+          await page.screenshot({ path: join(options.shots, `load-${vaultName}-${mode}-412x915.png`) });
+          await page.setViewportSize({ width: 1440, height: 900 });
+        }
       }
     }
   }
