@@ -60,6 +60,21 @@ const waitForPath = async (page, path) => {
   }
   throw new Error(`timed out waiting for stored ${path}; store=${JSON.stringify(await paths(page))}`);
 };
+/** A create's real path, read from the store: the name may be numbered. */
+const waitForNewBase = async (page, before, folder = "") => {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const added = (await paths(page)).filter((path) => !before.includes(path)
+      && path.endsWith(".base") && (!folder || path.startsWith(`${folder}/`)));
+    for (const path of added) {
+      const ready = await page.evaluate(async (wanted) =>
+        (await window.pkmSpike.store.readBytes(wanted)) !== null, path);
+      if (ready) return path;
+    }
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`no new base in ${folder || "root"}; store=${JSON.stringify(await paths(page))}`);
+};
 async function waitFor(page, what, fn) {
   try { return await fn(); }
   catch (error) {
@@ -125,6 +140,7 @@ try {
   });
 
   let firstBase;
+  let folderBase;
   await check("+ New creates a core-readable base in the vault root and opens it for rename", async () => {
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newBase"]').click();
@@ -161,11 +177,13 @@ try {
     await waitFor(page, "the second rename row", () => input.waitFor());
     assert.equal(await input.inputValue(), "New base");
     await input.press("Escape");
+    const beforeFolder = await paths(page);
     await page.locator('[data-explorer-folder="Projects"]').click();
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newBase"]').click();
-    await waitForPath(page, "Projects/New base.base");
-    assert.equal(await text(page, "Projects/New base.base"), firstBase);
+    folderBase = await waitForNewBase(page, beforeFolder, "Projects");
+    assert.match(folderBase, /^Projects\/New base( \d+)?\.base$/, "the placeholder is numbered vault-wide");
+    assert.equal(await text(page, folderBase), firstBase);
     const folderInput = page.locator("[data-explorer-inline]");
     await waitFor(page, "the folder rename row", () => folderInput.waitFor());
     assert.equal(await folderInput.inputValue(), "New base");
@@ -175,7 +193,7 @@ try {
   await check("reload keeps every base, other notes stay byte-identical, and the name stays unique", async () => {
     const before = {
       root: await bytes(page, "New base.base"),
-      folder: await bytes(page, "Projects/New base.base"),
+      folder: await bytes(page, folderBase),
       mine: await bytes(page, "My Base.base"),
       all: await paths(page),
     };
@@ -183,22 +201,25 @@ try {
     await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await openBases(page);
     const after = await paths(page);
-    for (const path of ["New base.base", "Projects/New base.base", "My Base.base", "Keep.md", "Projects/Plan.md", "Inbox/Note.md"]) {
+    for (const path of ["New base.base", folderBase, "My Base.base", "Keep.md", "Projects/Plan.md", "Inbox/Note.md"]) {
       assert.ok(after.includes(path), `${path} survived the reload`);
     }
     assert.deepEqual(await bytes(page, "New base.base"), before.root);
-    assert.deepEqual(await bytes(page, "Projects/New base.base"), before.folder);
+    assert.deepEqual(await bytes(page, folderBase), before.folder);
     assert.deepEqual(await bytes(page, "My Base.base"), before.mine);
     assert.deepEqual(await bytes(page, "Keep.md"), noteBefore);
     assert.deepEqual(await bytes(page, "Projects/Plan.md"), planBefore);
     assert.deepEqual(after.filter((path) => before.all.includes(path)).sort(), before.all.slice().sort());
-    for (const path of ["New base.base", "Projects/New base.base", "My Base.base"]) {
+    for (const path of ["New base.base", folderBase, "My Base.base"]) {
       const parsed = await page.evaluate((wanted) => window.pkmSpike.host.queryBase(wanted, 0), path);
       assert.ok(parsed.views.length > 0, `${path} still parses as a base`);
     }
+    const beforeUnique = await paths(page);
     await page.locator("[data-new-base]").click();
-    await waitForPath(page, "New base 2.base");
-    assert.equal(await text(page, "New base 2.base"), firstBase);
+    const unique = await waitForNewBase(page, beforeUnique, "");
+    assert.match(unique, /^New base( \d+)?\.base$/, "a new placeholder avoids every vault name and stays in the root");
+    assert.ok(!unique.includes("/"), "the automatic base creates in the vault root");
+    assert.equal(await text(page, unique), firstBase);
     await page.locator("[data-explorer-inline]").press("Escape");
   });
 
