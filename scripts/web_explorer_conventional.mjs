@@ -260,12 +260,29 @@ try {
       await input.press("Enter");
     };
     await newFolder("R11 First");
-    await page.locator('[data-explorer-folder="R11 First"]').waitFor();
+    try { await page.locator('[data-explorer-folder="R11 First"]').waitFor(); }
+    catch (error) {
+      const diag = await page.evaluate(() => ({
+        problem: document.querySelector(".explorer-inline-problem")?.textContent ?? null,
+        status: document.querySelector(".status")?.textContent ?? null,
+        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
+      }));
+      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths: await page.evaluate(() => window.pkmSpike.store.list()) })}`, { cause: error });
+    }
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newNote"]').click();
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("New note.md")));
     await newFolder("R11 Second");
-    await page.locator('[data-explorer-folder="R11 Second"]').waitFor();
+    try { await page.locator('[data-explorer-folder="R11 Second"]').waitFor(); }
+    catch (error) {
+      const diag = await page.evaluate(() => ({
+        problem: document.querySelector(".explorer-inline-problem")?.textContent ?? null,
+        status: document.querySelector(".status")?.textContent ?? null,
+        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
+      }));
+      const paths = await page.evaluate(() => window.pkmSpike.store.list());
+      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths })}`, { cause: error });
+    }
     assert.equal(await page.locator(".explorer-inline-problem").count(), 0, "the name box must close on success");
     const paths = await page.evaluate(() => window.pkmSpike.store.list());
     assert.ok(paths.includes("R11 Second/New note 2.md"),
@@ -312,9 +329,21 @@ try {
   await check("R11 finding 4: disabled folder actions explain themselves in the row", async () => {
     await page.locator('[data-explorer-folder="Inbox"]').click({ button: "right" });
     const menu = page.locator(".app-context-menu");
-    await menu.waitFor();
+    try { await menu.waitFor({ timeout: 3000 }); }
+    catch (error) {
+      const diag = await page.evaluate(() => ({
+        menus: document.querySelectorAll(".app-context-menu").length,
+        tail: document.body.innerText.slice(-300),
+      }));
+      throw new Error(`R11DIAG ${JSON.stringify(diag)}`, { cause: error });
+    }
     for (const id of ["rename", "delete"]) {
       const button = menu.locator(`[data-explorer-command="${id}"]`);
+      try { await button.waitFor({ timeout: 3000 }); }
+      catch (error) {
+        const html = await menu.evaluate((element) => element.outerHTML.slice(0, 900));
+        throw new Error(`R11DIAG missing ${id}: ${html}`, { cause: error });
+      }
       assert.equal(await button.isDisabled(), true, `${id} stays disabled`);
       assert.equal(await button.locator(".menu-hint").count(), 1, `${id} has no visible reason`);
       assert.match(await button.innerText(), /not available yet/i);
@@ -392,7 +421,10 @@ try {
     await menu.evaluate((element) => { element.scrollTop = element.scrollHeight; });
     const reached = await menu.getByRole("menuitem").last().boundingBox();
     assert.ok(reached && reached.y + reached.height <= dock.y - 4,
-      `last item cannot be reached above the dock: ${JSON.stringify({ last, reached, dock })}`);
+      `last item cannot be reached above the dock: ${JSON.stringify({ last, reached, dock,
+        css: await menu.evaluate((element) => ({ maxHeight: getComputedStyle(element).maxHeight,
+          overflow: getComputedStyle(element).overflowY, scrollTop: element.scrollTop,
+          scrollHeight: element.scrollHeight, clientHeight: element.clientHeight })) })}`);
     await mobile.keyboard.press("Escape");
   });
   for (const theme of ["light", "dark"]) {

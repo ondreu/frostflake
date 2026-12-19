@@ -38,7 +38,7 @@ export function menuPlacement(
 ): MenuPlacement {
   const margin = 8;
   const available = Math.max(margin * 3, viewport.height - bottomInset);
-  const maxHeight = Math.max(102, Math.min(size.height, available - margin * 2));
+  const maxHeight = available - margin * 2;
   const left = Math.max(margin, Math.min(at.x, viewport.width - size.width - margin));
   const below = at.y + 4;
   const above = at.y - size.height - 4;
