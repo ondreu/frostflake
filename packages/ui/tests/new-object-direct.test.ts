@@ -21,8 +21,8 @@ const person: ObjectType = {
   view: { kind: "table", name: "Person", columns: ["file.name", "company"], sort: [] },
 };
 
-/** Balanced-brace body of `function <marker>(`, skipping strings and comments. */
-function bodyAfter(marker: string): string {
+/** Balanced-brace source of `function <marker>(`, skipping strings and comments. */
+function functionAt(marker: string): string {
   const at = source.indexOf(marker);
   assert.ok(at >= 0, `missing ${marker} in new-object.tsx`);
   const open = source.indexOf("{", at + marker.length);
@@ -47,10 +47,10 @@ function bodyAfter(marker: string): string {
     if (ch === "{") depth += 1;
     if (ch === "}") {
       depth -= 1;
-      if (depth === 0) return source.slice(open + 1, i);
+      if (depth === 0) return source.slice(at, i + 1);
     }
   }
-  throw new Error(`unclosed body for ${marker}`);
+  throw new Error(`unclosed function for ${marker}`);
 }
 
 type Calls = {
@@ -63,7 +63,7 @@ type Calls = {
 
 async function runHandler(): Promise<Calls> {
   const fallback = source.includes("async function createDirect(") ? "async function createDirect(" : "async function create(";
-  const body = bodyAfter(fallback);
+  const declaration = functionAt(fallback);
   const calls: Calls = { createNote: [], createObject: [], created: [], selected: [], problem: "" };
   const ctx = {
     host: {
@@ -81,6 +81,8 @@ async function runHandler(): Promise<Calls> {
     title: "New Person",
     inputs: {},
     busy: false,
+    canWrite: true,
+    started: { current: "" },
     paths: ["People/Existing.md"],
     setBusy: () => {},
     setProblem: (value: string) => { calls.problem = value; },
@@ -102,7 +104,10 @@ async function runHandler(): Promise<Calls> {
     window: {},
     requestAnimationFrame: (fn: () => void) => { fn(); },
   };
-  const handler = vm.runInNewContext(`(async function () {\n${body}\n})`, ctx) as () => Promise<void>;
+  // The VM cannot parse TypeScript's parameter annotation; the default value
+  // and the body are the behaviour under test.
+  const runnable = declaration.replace("chosen: ObjectType | undefined = type", "chosen = type");
+  const handler = vm.runInNewContext(`(${runnable})`, ctx) as () => Promise<void>;
   await handler.call(ctx);
   return calls;
 }
