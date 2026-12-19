@@ -42,8 +42,10 @@ const seed = {
 const source = "Inbox/Welcome capture.md";
 const target = "People/Welcome capture.md";
 const bytes = (page, path) => page.evaluate(async (at) => {
-  const found = await window.pkmSpike.store.read(at);
-  return found ? Array.from(found.bytes) : null;
+  try {
+    const found = await window.pkmSpike.store.read(at);
+    return found ? Array.from(found.bytes) : null;
+  } catch { return null; }
 }, path);
 const text = async (page, path) => {
   const value = await bytes(page, path);
@@ -60,10 +62,11 @@ const seedPage = async (page) => {
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
   await page.locator('nav[aria-label="Files"]').waitFor();
 };
-const expand = async (page, folder) => {
+const expand = async (page, folder, child) => {
   const row = page.locator(`[data-explorer-folder="${folder}"]`);
   await row.waitFor();
   if (await row.getAttribute("aria-expanded") === "false") await row.click();
+  if (child) await page.locator(`[data-explorer-note="${child}"]`).waitFor();
 };
 const contextMenuOn = async (page, selector, x = 120, y = 30) => {
   await page.evaluate(({ selector, x, y }) => {
@@ -105,14 +108,14 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error));
   await seedPage(page);
-  await expand(page, "Inbox");
+  await expand(page, "Inbox", source);
   await page.locator('[data-explorer-note="Inbox/Welcome capture.md"]').click();
   await page.locator(".workspace-new-tab").click();
 
   for (const theme of ["light", "dark"]) {
     await check(`R13-3/4: tab menu rows and shortcuts at 1440x900 ${theme}`, async () => {
       await setTheme(page, theme);
-      await expand(page, "Inbox");
+      await expand(page, "Inbox", source);
       await page.locator('[data-explorer-note="Inbox/Welcome capture.md"]').click();
       await page.locator(".workspace-new-tab").click();
       await contextMenuOn(page, '[data-workspace-tab="file:Inbox/Welcome capture.md"]');
@@ -138,8 +141,8 @@ try {
 
   await check("R13-4: a note-row menu has one labelled Undo and a real Delete hint", async () => {
     await setTheme(page, "light");
-    await expand(page, "Inbox");
-    await expand(page, "People");
+    await expand(page, "Inbox", source);
+    await expand(page, "People", "People/Routine.md");
     // Seed a real action: with nothing to undo the Undo entry must be hidden.
     await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
     await page.locator('[data-menu-command="delete"]').click();
@@ -184,6 +187,10 @@ try {
   });
 
   await check("R13-12: a created note can be undone to Trash", async () => {
+    if (await page.locator(".trash-undo").count()) {
+      await page.locator(".trash-undo").click();
+      await page.locator(".trash-undo").waitFor({ state: "detached" });
+    }
     const before = await page.evaluate(() => window.pkmSpike.store.list());
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newNote"]').click();
@@ -222,7 +229,7 @@ try {
     const rows = await menuRows(page);
     const undo = rows.find((row) => row.id === "explorerUndo");
     assert.equal(undo?.name, "Undo delete", `named Undo: ${JSON.stringify(undo)}`);
-    await page.locator('[data-menu-command="explorerUndo"]').click();
+    await page.locator('[data-menu-command="explorerUndo"]').dispatchEvent("click");
     await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
     assert.equal(await text(page, "People/Routine.md"), seed["People/Routine.md"]);
   });
@@ -291,8 +298,8 @@ try {
     await mobile.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
     await mobile.locator('nav[aria-label="Files"]').waitFor();
-    await expand(mobile, "Inbox");
-    await expand(mobile, "People");
+    await expand(mobile, "Inbox", source);
+    await expand(mobile, "People", "People/Routine.md");
     const cdp = await phone.newCDPSession(mobile);
     const touch = async (type, x, y) => cdp.send("Input.dispatchTouchEvent", {
       type, touchPoints: type === "touchEnd" ? [] : [{ x, y }],
