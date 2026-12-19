@@ -366,7 +366,7 @@ try {
     await mobile.screenshot({ path: join(evidence, "context-menu-phone-412x915-dark.png"), animations: "disabled" });
   });
 
-  await check("R12 finding 3: Back from a note opened in Explorer returns to Explorer", async () => {
+  await check("R12 finding 3: Back from a note created in Explorer returns to Explorer", async () => {
     await mobile.evaluate(() => {
       const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
       localStorage.setItem("pkm-settings", JSON.stringify({ ...saved, mode: "light" }));
@@ -375,7 +375,17 @@ try {
     await mobile.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
     await mobile.locator('nav[aria-label="Files"]').waitFor();
-    await mobile.locator('[data-explorer-note="Keep.md"]').click();
+    // Dana's history had an older Home state beneath the note: tab switches
+    // replace entries, so bare history.back() fell through to Hearth. The
+    // shell must return to the Explorer screen the note was opened from.
+    await mobile.evaluate(() => {
+      history.pushState({ pkmMobile: { view: "list", panel: null, tab: "home" } }, "");
+    });
+    await mobile.locator(".object-picker-floating button.fab").click();
+    const noteDialog = mobile.getByRole("dialog", { name: "New note" });
+    await noteDialog.waitFor();
+    await noteDialog.locator("input").fill("R12 Back Note");
+    await noteDialog.getByRole("button", { name: "Create note" }).click();
     await mobile.locator(".phone-doc").waitFor();
     await mobile.screenshot({ path: join(evidence, "r12-phone-note-from-explorer-light.png"), animations: "disabled" });
     await mobile.locator('.phone-pill button[aria-label="Back"]').click();

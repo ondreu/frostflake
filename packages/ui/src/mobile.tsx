@@ -5,6 +5,7 @@ import { activeDock, dockItems } from "./dock";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { noteBackTarget, type MobileScreen } from "./mobile-back-target.ts";
 import { useSettings } from "./settings";
 import { SWIPE_THRESHOLD, sheetRows, stepSheet, tapSheet, type SheetState } from "./sheet-state";
 
@@ -96,6 +97,10 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
   // from a tab fires both the document effect and the tab's own showNote).
   const navRef = useRef<Nav>(HOME);
   const seenDoc = useRef<string | null>(null);
+  // Where an open note came from. A dock tab switch is a history replace, so
+  // the entry under the note can be Home even when the note opened from
+  // Explorer; the captured origin wins over that stale entry on Back.
+  const noteOrigin = useRef<MobileScreen | null>(null);
 
   function apply(next: Nav) {
     navRef.current = next;
@@ -110,7 +115,18 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
     history.replaceState({ pkmMobile: HOME } satisfies SavedView, "");
     const onPop = (event: PopStateEvent) => {
       const saved = (event.state as SavedView | null)?.pkmMobile;
-      apply({ view: saved?.view ?? "list", panel: saved?.panel ?? null, tab: saved?.tab ?? "home" });
+      const target: Nav = { view: saved?.view ?? "list", panel: saved?.panel ?? null, tab: saved?.tab ?? "home" };
+      const origin = noteOrigin.current;
+      if (navRef.current.view === "note" && origin) {
+        // Browser and Android Back from a note use the same target as the
+        // header button, even if the popped entry is an older Home state.
+        noteOrigin.current = null;
+        history.replaceState({ pkmMobile: origin } satisfies SavedView, "");
+        apply(origin);
+        return;
+      }
+      noteOrigin.current = null;
+      apply(target);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -120,9 +136,10 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
     if (!docPath || docPath === seenDoc.current) return;
     seenDoc.current = docPath;
     const current = navRef.current;
+    noteOrigin.current = noteBackTarget(current);
     const next: Nav = { view: "note", panel: null, tab: current.tab };
     // Opening a note from a panel replaces that panel with the note, so back
-    // from the note returns to wherever the panel was opened from.
+    // from the note returns to the list that hosted the panel.
     if (current.view === "panel") {
       history.replaceState({ pkmMobile: next } satisfies SavedView, "");
       apply(next);
@@ -146,9 +163,13 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
     const current = navRef.current;
     const next: Nav = { view: "note", panel: null, tab: current.tab };
     if (current.view === "panel") {
+      noteOrigin.current = noteBackTarget(current);
       history.replaceState({ pkmMobile: next } satisfies SavedView, "");
       apply(next);
-    } else if (current.view !== "note") push(next);
+    } else if (current.view !== "note") {
+      noteOrigin.current = noteBackTarget(current);
+      push(next);
+    }
   }
   function showPanel(id: string) {
     const current = navRef.current;
@@ -169,7 +190,19 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
   const explorer = tab === (home ? "files" : "home");
   const current = items.find((item) => item.id === tab) ?? items[0];
   const activePanel = panels.find((item) => item.id === nav.panel);
-  const back = () => history.back();
+  const back = () => {
+    const origin = noteOrigin.current;
+    if (navRef.current.view === "note" && origin) {
+      // The header button and Android/browser Back agree: leave the note on
+      // the screen it was opened from, never on the Home default. Replacing
+      // the note entry keeps the next Back consistent with this one.
+      noteOrigin.current = null;
+      history.replaceState({ pkmMobile: origin } satisfies SavedView, "");
+      apply(origin);
+      return;
+    }
+    history.back();
+  };
 
   return (
     <div className="app phone-shell">
