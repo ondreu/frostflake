@@ -69,13 +69,40 @@ try {
         const edited = decoder.decode(await store.readBytes(path));
         const registry = JSON.parse(decoder.decode(await store.readBytes(".obsidian/types.json")));
         await host.undoSchemaChange(applied.id);
+        const schemaRestored = decoder.decode(await store.readBytes(path)) === original;
+        const rename = { action: "rename", key: "lead", to: "owner" };
+        const renamePlan = await host.previewSchemaChange("Project", rename);
+        const renamed = await host.applySchemaChange("Project", rename, renamePlan.id);
+        const projectTemplate = decoder.decode(await store.readBytes("Templates/Project.md"));
+        await host.undoSchemaChange(renamed.id);
+
+        const withAttachment = original + "[Manual](manual.pdf)\r\n";
+        const canvas = '{"nodes":[{"id":"ref","type":"file","file":"Work/Experiment.md","x":0,"y":0,"width":200,"height":120}],"edges":[]}';
+        const pinned = '{"pinned":["Work/Experiment.md"]}\n';
+        await store.put(path, encoder.encode(withAttachment));
+        await store.put("Work/manual.pdf", new Uint8Array([0, 255, 7]));
+        await store.put("Diagram.canvas", encoder.encode(canvas));
+        await store.put(".frostflake/pinned.json", encoder.encode(pinned));
+        const mode = { mode: "template" };
+        const movePlan = await host.previewTypeChange(path, "Person", mode);
+        const moved = await host.applyTypeChange(path, "Person", mode, movePlan.id);
+        const movedText = decoder.decode(await store.readBytes("People/Experiment.md"));
+        const canvasText = decoder.decode(await store.readBytes("Diagram.canvas"));
+        const pinnedText = decoder.decode(await store.readBytes(".frostflake/pinned.json"));
+        await host.undoTypeChange(moved.id);
         return {
           kind: store.kind,
           notebook: await host.notebookKind(),
           edited,
           registry,
           withoutRegistry: (await store.readBytes(".obsidian/types.json")) === null,
-          restored: decoder.decode(await store.readBytes(path)) === original,
+          restored: schemaRestored && decoder.decode(await store.readBytes(path)) === withAttachment,
+          projectTemplate,
+          movedText,
+          canvasText,
+          pinnedText,
+          canvasRestored: decoder.decode(await store.readBytes("Diagram.canvas")) === canvas,
+          pinsRestored: decoder.decode(await store.readBytes(".frostflake/pinned.json")) === pinned,
         };
       }, kind);
       assert.equal(result.kind, kind);
@@ -84,7 +111,13 @@ try {
       assert.equal(result.registry.score, "number");
       assert.equal(result.withoutRegistry, true);
       assert.equal(result.restored, true);
-      console.log(`${kind}: schema preview, apply and Undo restored exact bytes`);
+      assert.match(result.projectTemplate, /owner: Person/);
+      assert.match(result.movedText, /\[Manual\]\(\.\.\/Work\/manual\.pdf\)/);
+      assert.equal(JSON.parse(result.canvasText).nodes[0].file, "People/Experiment.md");
+      assert.deepEqual(JSON.parse(result.pinnedText).pinned, ["People/Experiment.md"]);
+      assert.equal(result.canvasRestored, true);
+      assert.equal(result.pinsRestored, true);
+      console.log(`${kind}: schema add and rename, linked type move and exact Undo passed`);
     } finally {
       await page.close();
     }

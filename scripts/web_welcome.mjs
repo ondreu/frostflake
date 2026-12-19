@@ -258,7 +258,13 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.store);
   const sidebar = page.getByRole("navigation", { name: "Vault", exact: true });
-  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  const openNewNote = async () => {
+    const trigger = sidebar.getByRole("button", { name: /^(New note|New object)$/ });
+    const opensMenu = await trigger.getAttribute("aria-haspopup") === "menu";
+    await trigger.click();
+    if (opensMenu) await page.getByRole("menuitem", { name: "New note", exact: true }).click();
+  };
+  await openNewNote();
   const note = page.getByRole("dialog", { name: "New note" });
   await note.getByLabel("Title", { exact: true }).fill("Field entry");
   await note.getByRole("button", { name: "Create note" }).click();
@@ -266,14 +272,14 @@ try {
   await page.locator('.note-header[data-path="Notes/Field entry.md"]').waitFor({ state: "attached" });
   const fieldEntry = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Notes/Field entry.md")).bytes));
   assert.match(fieldEntry, /^---\ntype: Note\n[\s\S]*?\n---\n# Field entry\n/);
-  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  await openNewNote();
   await note.getByLabel("Title", { exact: true }).fill("Field entry");
   await note.getByRole("button", { name: "Create note" }).click();
   await note.getByRole("alert").waitFor();
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...filesWithoutStarters, "Notes/Field entry.md", "Templates/Entry.md"].sort());
   await note.getByRole("button", { name: "Cancel" }).click();
   await note.waitFor({ state: "detached" });
-  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  await openNewNote();
   await note.getByLabel("Title", { exact: true }).fill("From template");
   await note.locator("details > summary").click();
   await note.getByLabel("Folder", { exact: true }).selectOption("Templates");

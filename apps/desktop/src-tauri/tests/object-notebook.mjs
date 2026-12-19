@@ -59,6 +59,12 @@ exec ${quote(binary)} ${quote(vault)} --allow-write
     return result.value;
   };
 
+  let ready = false;
+  for (let attempt = 0; attempt < 50 && !ready; attempt += 1) {
+    try { ready = await invoke("can_batch"); } catch { /* Window startup. */ }
+    if (!ready) await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(ready, true);
   const args = { typeName: "Note", change: { action: "add", key: "score", kind: "number", preset: 3 } };
   const plan = await invoke("preview_schema_change", args);
   assert.equal(plan.files.length, 2);

@@ -325,7 +325,10 @@ async function previewBrowserSchema(
     const edit = await core.notebook<{ splice: ByteSplice | null; former_value?: unknown }>({ op: "schema", source, change, template: path === type.template });
     const after = spliceBytes(core, before, edit.splice === null ? [] : [edit.splice]);
     if (path === type.template && change.action !== "add") {
-      const edited = (await core.objectDefinitions([[path, notebookDecoder.decode(after)]])).types[0];
+      const templates = await definitionTemplates(view, core);
+      const revised: [string, string][] = templates.map(([candidate, text]) =>
+        [candidate, candidate === path ? notebookDecoder.decode(after) : text]);
+      const edited = (await core.objectDefinitions(revised)).types.find(({ name }) => name === typeName);
       if (!edited || edited.properties.some(({ key }) => key === change.key)) {
         throw failed("unsupported_frontmatter_layout", "The template still declares the old property.");
       }
@@ -359,6 +362,34 @@ async function previewBrowserSchema(
   return { plan: { id: `schema-${digest}`, files, registry_revision }, changes };
 }
 
+function planPinnedMove(core: Core, text: string | null, from: string, to: string | null) {
+  if (text === null) return null;
+  let paths: string[];
+  try {
+    paths = pinnedPaths(text);
+  } catch {
+    throw failed("invalid_pinned", "pinned.json is not valid JSON.");
+  }
+  if (!paths.includes(from)) return null;
+  if (to !== null && paths.includes(to)) {
+    throw failed("already_pinned", `${to} is already pinned.`);
+  }
+  // Plan through the core: unpin + pin at the old index (a move), or unpin
+  // (a delete). The core validates the whole file first, so a malformed
+  // file is refused before anything is written.
+  let planned: string | null;
+  try {
+    const index = paths.indexOf(from);
+    const removed = core.pinnedPlan(text, "unpin", from);
+    if (removed === null) return null;
+    planned = to === null ? removed : core.pinnedPlan(removed, "pin", to, index);
+  } catch (error) {
+    throw shapedObject(error);
+  }
+  if (planned === null) return null;
+  return { text: planned, revision: core.revision(new TextEncoder().encode(text)) };
+}
+
 async function previewBrowserType(
   core: Core, view: LockedNotebook, path: string, newType: string, mode: TypeChangeMode,
 ): Promise<ObjectMutation<TypeChangePlan>> {
@@ -375,18 +406,38 @@ async function previewBrowserType(
     throw failed("exists", "The destination already exists.");
   }
   const notes: { path: string; source: string }[] = [];
+  const canvases: { path: string; source: string }[] = [];
   const contents = new Map<string, Uint8Array>();
   for (const candidate of paths) {
-    if (!/\.md$/i.test(candidate)) continue;
+    if (!/\.(md|canvas)$/i.test(candidate)) continue;
     const value = await view.readBytes(candidate);
-    if (!value) throw failed("conflict", "A note disappeared while planning the move.");
-    notes.push({ path: candidate, source: notebookDecoder.decode(value) });
+    if (!value) throw failed("conflict", "A file disappeared while planning the move.");
+    const source = notebookDecoder.decode(value);
+    (/\.canvas$/i.test(candidate) ? canvases : notes).push({ path: candidate, source });
     contents.set(candidate, value);
   }
   const bytes = contents.get(path);
   if (!bytes) throw failed("not_found", "The note is unavailable.");
-  const linkPlan = to === path ? { edits: [], problems: [] } : core.planMoveLinks(notes, paths, path, to);
+  const linkPlan = to === path ? { edits: [], problems: [] } : core.planFolderLinks(notes, paths, path, to);
   if (linkPlan.problems.length) throw failed("link_problems", "Moving the note would change existing link targets.");
+  if (to !== path) {
+    // The existing canvas resolver reports the file cards that resolve to
+    // either spelling. Only cards that pointed at this note may follow it.
+    const cards = core.planBrokenLinks([], [], path, canvases, paths);
+    const relocatedPaths = paths.map((candidate) => candidate === path ? to : candidate);
+    const resolvedAfter = core.planBrokenLinks([], [], to, canvases, relocatedPaths);
+    const cardKey = (card: BrokenLink) => JSON.stringify([card.path, card.start_byte, card.end_byte]);
+    const oldKeys = new Set(cards.map(cardKey));
+    if (resolvedAfter.some((card) => !oldKeys.has(cardKey(card)))) {
+      throw failed("link_problems", "Moving the note would change the target of an existing canvas card.");
+    }
+    for (const card of cards) {
+      linkPlan.edits.push({
+        path: card.path, start_byte: card.start_byte, end_byte: card.end_byte,
+        removed: card.link, inserted: JSON.stringify(to),
+      });
+    }
+  }
   const patches = new Map<string, ByteSplice[]>();
   for (const link of linkPlan.edits) {
     const at = link.path === to ? path : link.path;
@@ -408,6 +459,14 @@ async function previewBrowserType(
     const before = contents.get(at);
     if (!before) throw failed("conflict", "A linked note disappeared while planning the move.");
     changes.push({ path: at, before, after: spliceBytes(core, before, edits) });
+  }
+  if (to !== path) {
+    const before = await view.readBytes(PINNED_PATH);
+    const text = before === null ? null : notebookDecoder.decode(before);
+    const planned = planPinnedMove(core, text, path, to);
+    if (planned !== null) {
+      changes.push({ path: PINNED_PATH, before, after: notebookEncoder.encode(planned.text) });
+    }
   }
   const revisions = changes.map(({ path, before, after }) => [
     path, before instanceof Uint8Array ? core.revision(before) : null,
@@ -829,34 +888,8 @@ export function browserHost(
    * malformed pin file refuses the move/delete with its core code, so the
    * pin list is never silently desynced from the note it follows.
    */
-  const pinnedAfter = async (from: string, to: string | null) => {
-    const text = await pinnedText(store);
-    if (text === null) return null;
-    let paths: string[];
-    try {
-      paths = pinnedPaths(text);
-    } catch {
-      throw failed("invalid_pinned", "pinned.json is not valid JSON.");
-    }
-    if (!paths.includes(from)) return null;
-    if (to !== null && paths.includes(to)) {
-      throw failed("already_pinned", `${to} is already pinned.`);
-    }
-    // Plan through the core: unpin + pin at the old index (a move), or unpin
-    // (a delete). The core validates the whole file first, so a malformed
-    // file is refused before anything is written.
-    let planned: string | null;
-    try {
-      const index = paths.indexOf(from);
-      const removed = core.pinnedPlan(text, "unpin", from);
-      if (removed === null) return null;
-      planned = to === null ? removed : core.pinnedPlan(removed, "pin", to, index);
-    } catch (error) {
-      throw shapedObject(error);
-    }
-    if (planned === null) return null;
-    return { text: planned, revision: core.revision(new TextEncoder().encode(text)) };
-  };
+  const pinnedAfter = async (from: string, to: string | null) =>
+    planPinnedMove(core, await pinnedText(store), from, to);
   /** Writes a planned pin file revision-checked; a stale file is a conflict. */
   const writePinnedFile = async (planned: { text: string; revision: string }) => {
     const bytes = new TextEncoder().encode(planned.text);
