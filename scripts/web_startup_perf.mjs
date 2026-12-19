@@ -310,19 +310,24 @@ if (options.out) {
   console.log(`wrote ${results.length} rows to ${options.out}`);
 }
 if (options.budget) {
-  // Generous CI budgets: CI hardware, fast network, 1x CPU, empty vault.
-  const fast = results.filter((r) => r.scenario === "load" && r.net === "fast" && r.cpu === 1 && r.vault === "empty");
-  assert.ok(fast.length, "no fast/1x empty-vault load sample");
-  for (const row of fast) {
-    assert.ok(row.shell !== null && row.shell < 1500, `static shell ${row.shell}ms missing or >= 1500ms`);
-    const paint = row.shell ?? row.fcp;
-    assert.ok(paint !== null && paint < 1500, `first paint ${paint}ms >= 1500ms`);
+  // Generous CI budgets: fast network, 1x CPU, empty vault. Each invocation
+  // checks only the scenarios it was asked to run.
+  if (options.only !== "create") {
+    const fast = results.filter((r) => r.scenario === "load" && r.net === "fast" && r.cpu === 1 && r.vault === "empty");
+    assert.ok(fast.length, "no fast/1x empty-vault load sample");
+    for (const row of fast) {
+      assert.ok(row.shell !== null && row.shell < 1500, `static shell ${row.shell}ms missing or >= 1500ms`);
+      const paint = row.shell ?? row.fcp;
+      assert.ok(paint !== null && paint < 1500, `first paint ${paint}ms >= 1500ms`);
+    }
   }
-  const creates = results.filter((r) => r.scenario === "create" && r.net === "fast" && r.cpu === 1);
-  assert.ok(creates.length, "no fast/1x create sample");
-  for (const row of creates) {
-    assert.ok(row.progressMs !== null && row.progressMs >= 0 && row.progressMs < 300, `create progress ${row.progressMs}ms missing or >= 300ms`);
-    assert.ok(row.usableMs !== null && row.usableMs < 12000, `usable notebook ${row.usableMs}ms >= 12000ms`);
+  if (options.only !== "load") {
+    const creates = results.filter((r) => r.scenario === "create" && r.net === "fast" && r.cpu === 1);
+    assert.ok(creates.length, "no fast/1x create sample");
+    for (const row of creates) {
+      assert.ok(row.progressMs !== null && row.progressMs >= 0 && row.progressMs < 300, `create progress ${row.progressMs}ms missing or >= 300ms`);
+      assert.ok(row.usableMs !== null && row.usableMs < 12000, `usable notebook ${row.usableMs}ms >= 12000ms`);
+    }
   }
   console.log("web startup budgets: OK");
 }
