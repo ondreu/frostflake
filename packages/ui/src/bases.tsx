@@ -109,7 +109,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   embedded?: boolean;
 }) {
   const { settings } = useSettings();
-  const [loaded, setResult] = useState<BaseResult | null>(null);
+  // A query result is kept together with the target it was requested for.
+  // Rendering it for a different view would briefly show that view's columns
+  // with the previous view's rows (all notes after clicking Person, for
+  // example), which reads as a type view that does not filter.
+  const [loaded, setLoaded] = useState<{ base: string | null; view: number; result: BaseResult } | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<{ path: string; column: number } | null>(null);
@@ -128,10 +132,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   // Cards show a short plain-text preview; read only the notes on screen.
   // This hook must stay above BaseView's early returns: React needs the same
   // hook order on the loading, error and loaded renders.
+  const fresh = loaded && loaded.base === target.base && loaded.view === target.view ? loaded.result : null;
   useEffect(() => {
-    if (loaded?.views[target.view]?.type !== "cards") return;
+    if (fresh?.views[target.view]?.type !== "cards") return;
     let live = true;
-    const paths = [...new Set(loaded.groups.flatMap((group) => group.rows.map((row) => row.path)))];
+    const paths = [...new Set(fresh.groups.flatMap((group) => group.rows.map((row) => row.path)))];
     void Promise.all(paths.filter((path) => /\.md$/i.test(path)).map(async (path) => {
       try {
         const note = await host.readNote(path);
@@ -141,25 +146,26 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       }
     })).then((entries) => { if (live) setSnippets(Object.fromEntries(entries)); });
     return () => { live = false; };
-  }, [host, loaded, target.view]);
+  }, [host, fresh, target.view]);
   const result = useMemo(() => {
-    if (!loaded || (!filter.trim() && !sortRows)) return loaded;
+    if (!fresh || (!filter.trim() && !sortRows)) return fresh;
     const query = filter.trim().toLocaleLowerCase();
-    const name = loaded.columns.findIndex(({ id }) => id === "file.name" || id === "file.basename");
-    const groups = loaded.groups.map((group) => {
+    const name = fresh.columns.findIndex(({ id }) => id === "file.name" || id === "file.basename");
+    const groups = fresh.groups.map((group) => {
       const rows = group.rows.filter((row) => [row.path, ...row.cells].some((value) => String(value ?? "").toLocaleLowerCase().includes(query)));
       if (sortRows) rows.sort((a, b) => String(a.cells[name] ?? a.path).localeCompare(String(b.cells[name] ?? b.path)));
       return { ...group, rows };
     }).filter((group) => group.rows.length > 0);
-    return { ...loaded, groups, total: query ? groups.reduce((count, group) => count + group.rows.length, 0) : loaded.total };
-  }, [loaded, filter, sortRows]);
+    return { ...fresh, groups, total: query ? groups.reduce((count, group) => count + group.rows.length, 0) : fresh.total };
+  }, [fresh, filter, sortRows]);
 
   useEffect(() => { setSelected(new Set()); setBulkOpen(false); }, [target.base, target.view]);
   useEffect(() => {
     let live = true;
-    host.queryBase(target.base, target.view).then(
-      (next) => { if (live) { setResult(next); setError(""); } },
-      (problem) => { if (live) { setResult(null); setError(errorMessage(problem)); } },
+    const { base, view } = target;
+    host.queryBase(base, view).then(
+      (next) => { if (live) { setLoaded({ base, view, result: next }); setError(""); } },
+      (problem) => { if (live) { setLoaded(null); setError(errorMessage(problem)); } },
     );
     return () => { live = false; };
   }, [host, target.base, target.view, refresh, version]);
