@@ -62,12 +62,10 @@ test("E2: reduced motion stays present as a slow, tiny drift instead of hiding e
   const css = source("hearth.css");
   assert.doesNotMatch(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.hearth-light i\s*\{\s*display:\s*none/,
     "reduced motion must not make Hearth feel dead by hiding every mote");
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?--ember-travel:\s*200px/,
-    "reduced motion gets a small upward drift");
-  assert.match(css, /:root\[data-motion="reduce"\] \.hearth-light i[\s\S]*?--ember-travel:\s*200px/,
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?--ember-travel:\s*200px[\s\S]*?animation:\s*hearth-ember calc\(var\(--ember-duration, 12s\) \* 2\.5\)[^;]*!important/,
+    "the reduce drift overrides the shell's global animation: none !important");
+  assert.match(css, /:root\[data-motion="reduce"\] \.hearth-light i[\s\S]*?--ember-travel:\s*200px[\s\S]*?animation:\s*hearth-ember calc\(var\(--ember-duration, 12s\) \* 2\.5\)[^;]*!important/,
     "the app's reduce setting gets the same calm drift");
-  assert.match(css, /animation-duration:\s*calc\(var\(--ember-duration, 12s\) \* 2\.5\)/,
-    "the reduced drift is much slower than the normal rise");
 
   const hearth = source("hearth.tsx");
   assert.match(hearth, /\{EMBERS\.map\(/, "the CSS layer renders the stable mote list");
