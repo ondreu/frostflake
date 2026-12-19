@@ -230,7 +230,7 @@ export function AppContextMenu() {
       </>}
       <span className="menu-divider" role="separator" data-menu-divider="app-editing" />
       {editingMenuGroups({
-        undoLabel: editorFocus.current ? "" : document.querySelector<HTMLElement>("[data-explorer-caps]")?.dataset.explorerUndo ?? "",
+        undoLabel: editorFocus.current ? "" : document.querySelector<HTMLElement>("[data-explorer-caps]")?.dataset.explorerUndoLabel ?? "",
         editorFocus: editorFocus.current,
       }).map((group, index) => <Fragment key={index}>
         {index > 0 && <span className="menu-divider" role="separator" data-menu-divider="undo-cut" />}

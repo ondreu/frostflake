@@ -180,23 +180,23 @@ try {
     }, { path: source, folder: "People" });
     assert.equal(dragged, source, "the Explorer drag carried the note path");
     await waitBytes(page, target, seed[source], "mouse move");
-    assert.equal((await page.locator(".trash-undo").innerText()).trim(), "Undo move");
-    await page.locator(".trash-undo").click();
+    assert.equal((await page.locator("[data-explorer-undo]").innerText()).trim(), "Undo move");
+    await page.locator("[data-explorer-undo]").click();
     await waitBytes(page, source, seed[source], "mouse move undo");
     await page.locator('[data-explorer-note="Keep.md"]').focus();
     await page.keyboard.press("F2");
     await page.locator("[data-explorer-inline]").fill("Renamed note");
     await page.keyboard.press("Enter");
     await waitBytes(page, "Renamed note.md", seed["Keep.md"], "rename");
-    assert.equal((await page.locator(".trash-undo").innerText()).trim(), "Undo rename");
-    await page.locator(".trash-undo").click();
+    assert.equal((await page.locator("[data-explorer-undo]").innerText()).trim(), "Undo rename");
+    await page.locator("[data-explorer-undo]").click();
     await waitBytes(page, "Keep.md", seed["Keep.md"], "rename undo");
   });
 
   await check("R13-12: a created note can be undone to Trash", async () => {
-    if (await page.locator(".trash-undo").count()) {
-      await page.locator(".trash-undo").click();
-      await page.locator(".trash-undo").waitFor({ state: "detached" });
+    if (await page.locator("[data-explorer-undo]").count()) {
+      await page.locator("[data-explorer-undo]").click();
+      await page.locator("[data-explorer-undo]").waitFor({ state: "detached" });
     }
     const before = await page.evaluate(() => window.pkmSpike.store.list());
     await page.locator("[data-explorer-new]").click();
@@ -210,8 +210,8 @@ try {
     }
     assert.ok(made, "New note created a file");
     await page.locator(".trash-undo").waitFor();
-    assert.equal((await page.locator(".trash-undo").innerText()).trim(), "Undo create");
-    await page.locator(".trash-undo").click();
+    assert.equal((await page.locator("[data-explorer-undo]").innerText()).trim(), "Undo create");
+    await page.locator("[data-explorer-undo]").click();
     await page.waitForFunction((path) => window.pkmSpike.store.list().then((paths) => !paths.includes(path)), made);
   });
 
@@ -353,7 +353,7 @@ try {
       await mobile.locator('[data-explorer-note="People/Welcome capture.md"]').waitFor();
       await mobile.screenshot({ path: join(evidence, `touch-drag-moved-412x915-${theme}.png`), animations: "disabled" });
       // Undo through the same revision-checked path as a mouse move.
-      await mobile.locator(".trash-undo").click();
+      await mobile.locator("[data-explorer-undo]").click();
       await waitBytes(mobile, source, seed[source], "touch drag undo");
       assert.equal(await text(mobile, target), null, "undo moved the note back");
     });

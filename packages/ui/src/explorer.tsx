@@ -611,7 +611,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         </div>
       )}
       <nav aria-label="Files" className={dragging || touchGhost ? "is-dragging" : ""}
-        data-explorer-caps={JSON.stringify(caps)} data-explorer-undo={undoLabel ?? ""}
+        data-explorer-caps={JSON.stringify(caps)} data-explorer-undo-label={undoLabel ?? ""}
         {...touch}
         onKeyDown={onTreeKey}
         onDragOver={(event) => dragOver(event, "")}
@@ -907,8 +907,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         {tools}
       </div>
       {undo && <p className="explorer-trash-notice" role="status">
-        <button type="button" className="secondary trash-undo" disabled={disabled}
-          onClick={() => void performUndo()}>{undo.kind === "delete" ? explorerDeleteNotice(t) : undoLabel}</button>
+        <button type="button" data-explorer-undo
+          className={`secondary ${undo.kind === "delete" ? "trash-undo" : "explorer-undo"}`}
+          disabled={disabled} onClick={() => void performUndo()}>{undo.kind === "delete" ? explorerDeleteNotice(t) : undoLabel}</button>
       </p>}
       {mode === "files"
         ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem}
