@@ -101,7 +101,10 @@ fn automatic_type_views_show_only_notes_of_that_type() {
         .iter()
         .map(|row| row["path"].as_str().unwrap())
         .collect();
-    assert_eq!(person_paths, ["People/Ada Example.md", "People/Grace Hopper.md"]);
+    assert_eq!(
+        person_paths,
+        ["People/Ada Example.md", "People/Grace Hopper.md"]
+    );
 
     let mut project_request = starter.clone();
     project_request["view"] = json!(2);
