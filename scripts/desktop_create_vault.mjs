@@ -106,7 +106,7 @@ async function launch({ pick, vault, extraArgs = [], extraEnv = [], binary = des
   return new Window(session);
 }
 
-async function create(window, { name, starter, preset = "para", nesting = 1, structure = 2, fromWelcome = false }) {
+async function create(window, { name, starter, fromWelcome = false }) {
   if (!fromWelcome) {
     await window.click(await window.css(".side-foot button[aria-label='Settings']"));
     await window.click(await window.find("xpath",
@@ -120,17 +120,7 @@ async function create(window, { name, starter, preset = "para", nesting = 1, str
   await window.type(input, name);
   await window.click(await window.button("Choose a folder…"));
   await window.until("return document.querySelector('.welcome-location') !== null");
-  await window.click(await window.css(".welcome-options summary"));
-  await window.run(`const select = document.querySelector('.welcome-profile select');
-    select.value = '${preset}'; select.dispatchEvent(new Event('change', { bubbles: true }));`);
-  await window.until(`return document.querySelector('.welcome-profile select')?.value === '${preset}'`);
-  await window.run(`const sliders = document.querySelectorAll('.welcome-slider input');
-    const set = (el, value) => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(value));
-    set(sliders[0], ${nesting}); sliders[0].dispatchEvent(new Event('input', { bubbles: true }));
-    set(sliders[1], ${structure}); sliders[1].dispatchEvent(new Event('input', { bubbles: true }));
-    return true;`);
-  await window.until("return document.querySelectorAll('.welcome-slider strong')[0]?.textContent === 'A few folders'");
-  await window.until("return document.querySelectorAll('.welcome-slider strong')[1]?.textContent === 'Templates with properties'");
+  assert.equal(await window.run("return !!document.querySelector('.welcome-profile, .welcome-slider')"), false);
   const checked = await window.run("return document.querySelector('.welcome-starter input')?.checked");
   if (checked !== starter) await window.click(await window.css(".welcome-starter input"));
   await window.until(`return document.querySelector('.welcome-starter input')?.checked === ${starter}`);
@@ -138,10 +128,12 @@ async function create(window, { name, starter, preset = "para", nesting = 1, str
   await window.until(`return document.querySelector('header .subtitle')?.textContent === ${JSON.stringify(name)}`);
 }
 
-async function verify(window, { target, name, starter, nesting = 1, structure = 2 }) {
+async function verify(window, { target, name, starter }) {
   const seeded = await files(target);
+  const marker = JSON.parse(Buffer.from(seeded[".frostflake/notebook.json"], "hex").toString("utf8"));
+  assert.deepEqual(marker, { version: 1, kind: "objects" });
   if (starter) {
-    assert.ok(seeded["Start here.md"], `starter note in ${target}: ${Object.keys(seeded)}`);
+    assert.ok(seeded["Notes/Start here.md"], `starter note in ${target}: ${Object.keys(seeded)}`);
     assert.ok(seeded["Templates/Person.md"], `object type definitions in ${target}`);
     assert.ok(Object.keys(seeded).some((path) => path.startsWith("Daily/")), `daily note in ${target}`);
     const layout = JSON.parse(Buffer.from(seeded[".frostflake/home/layout.json"], "hex").toString("utf8"));
@@ -149,19 +141,14 @@ async function verify(window, { target, name, starter, nesting = 1, structure = 
     for (const { id } of layout.cards) assert.ok(seeded[`.frostflake/home/cards/${id}.html`]);
     await window.until("return document.querySelectorAll('.hearth .hearth-card').length === 4");
   } else {
-    assert.deepEqual(seeded, {}, "starter content off leaves the new vault empty");
+    assert.ok(seeded["Templates/Note.md"]);
+    assert.ok(Object.keys(seeded).every((path) => path === ".frostflake/notebook.json"
+      || path.startsWith("Templates/") || path.startsWith("Views/")), "starter content off keeps only notebook definitions");
   }
   const canonical = await realpath(target);
   const current = await window.invoke("current_vault");
   assert.equal(current.ok?.path && await realpath(current.ok.path), canonical, JSON.stringify(current));
   assert.equal(current.ok?.writable, true);
-  const profiles = [];
-  for (const file of await readdir(join(workspace, "config", "profiles"))) {
-    profiles.push(JSON.parse(await readFile(join(workspace, "config", "profiles", file), "utf8")));
-  }
-  assert.ok(profiles.some((profile) => profile.preset === "para"
-    && profile.nesting === nesting && profile.structure === structure),
-    `profile para/${nesting}/${structure} was saved: ${JSON.stringify(profiles)}`);
   const known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   const listed = await Promise.all(known.map(async (vault) => ({
     ...vault, real: await realpath(vault.location).catch(() => vault.location),
@@ -179,7 +166,7 @@ try {
   await writeFile(join(first, "Kept note.md"), "# Kept\n\nDo not touch this note.\n");
   const keptBefore = await files(first);
 
-  // 1. Starter content ON, from inside the open vault, para/1/2.
+  // 1. Starter content ON, from inside the open vault.
   let pick = places;
   let window = await launch({ pick, vault: first });
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Notesa'");

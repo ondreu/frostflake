@@ -502,6 +502,115 @@ pub fn detect_conventions(request: &[u8]) -> (i32, String) {
 
 /// The object-seed files a new vault starts with, as JSON
 /// `[{"path", "bytes"}]` with the bytes as UTF-8 text: the
+/// Shared pure notebook operations for the browser vault host.
+pub fn notebook(request: &[u8]) -> (i32, String) {
+    use pkm_objects::{
+        notebook::{NotebookKind, file_wrapper, object_capture},
+        schema::{
+            SchemaChange, TypeChangeMode, plan_schema_edit, plan_template_schema_edit,
+            plan_type_frontmatter, property_kind_registry_word, set_property_type_text,
+        },
+    };
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+
+    #[derive(Deserialize)]
+    #[serde(tag = "op", rename_all = "snake_case")]
+    enum Request {
+        Kind {
+            marker: Option<String>,
+        },
+        Placement {
+            kind: NotebookKind,
+            path: String,
+            plural: Option<String>,
+        },
+        Schema {
+            source: String,
+            change: SchemaChange,
+            #[serde(default)]
+            template: bool,
+        },
+        Type {
+            source: String,
+            destination: Box<pkm_objects::ObjectType>,
+            mode: TypeChangeMode,
+        },
+        Registry {
+            source: Option<String>,
+            key: String,
+            kind: pkm_objects::PropertyKind,
+            word: Option<String>,
+        },
+        Wrapper {
+            path: String,
+        },
+        Capture {
+            source: String,
+        },
+    }
+
+    fn result(request: Request) -> Result<Value, &'static str> {
+        Ok(match request {
+            Request::Kind { marker } => json!(
+                NotebookKind::from_marker(marker.as_deref().map(str::as_bytes))
+                    .map_err(|_| "invalid_notebook")?
+            ),
+            Request::Placement { kind, path, plural } => {
+                json!(kind.file_path(&path, plural.as_deref()))
+            }
+            Request::Schema {
+                source,
+                change,
+                template,
+            } => json!(if template {
+                plan_template_schema_edit(&source, &change)?
+            } else {
+                plan_schema_edit(&source, &change)?
+            }),
+            Request::Type {
+                source,
+                destination,
+                mode,
+            } => json!(plan_type_frontmatter(&source, &destination, &mode)?),
+            Request::Registry {
+                source,
+                key,
+                kind,
+                word,
+            } => json!(set_property_type_text(
+                source.as_deref(),
+                &key,
+                Some(
+                    word.as_deref()
+                        .unwrap_or_else(|| property_kind_registry_word(kind))
+                )
+            )),
+            Request::Wrapper { path } => {
+                json!(file_wrapper(&path).ok_or("invalid_attachment_name")?)
+            }
+            Request::Capture { source } => json!(object_capture(&source)),
+        })
+    }
+
+    let response = serde_json::from_slice(request)
+        .map_err(|_| "invalid_request")
+        .and_then(result);
+    match response {
+        Ok(value) => (status::OK, value.to_string()),
+        Err(code) => (status::INVALID_REQUEST, json!({ "code": code }).to_string()),
+    }
+}
+
+/// # Safety
+/// `ptr` and `len` identify readable bytes from a live WASM allocation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_notebook(ptr: *const u8, len: usize) -> i32 {
+    let (status, json) = notebook(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    status
+}
+
 /// `pkm_objects::seed::seed_plan` part of the plan `Vault::seed` writes on
 /// native hosts, for the injected `today` (`YYYY-MM-DD`). The Hearth
 /// starter files are planned by the lazily loaded Hearth module
@@ -526,7 +635,18 @@ pub fn seed_plan(request: &[u8]) -> (i32, String) {
             r#"{"code":"invalid_request","message":"today (YYYY-MM-DD) is required"}"#.to_owned(),
         );
     };
-    let files: Vec<serde_json::Value> = pkm_objects::seed::seed_plan(today)
+    let plan = if request.get("objects").and_then(serde_json::Value::as_bool) == Some(true) {
+        pkm_objects::seed::object_seed_plan(
+            today,
+            request
+                .get("starter_content")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
+        )
+    } else {
+        pkm_objects::seed::seed_plan(today)
+    };
+    let files: Vec<serde_json::Value> = plan
         .iter()
         .map(|file| {
             serde_json::json!({

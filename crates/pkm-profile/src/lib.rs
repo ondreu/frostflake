@@ -1,9 +1,6 @@
 //! Vault profiles: how a vault is organized, and how new notes are made.
 //!
-//! A profile is app configuration outside the vault (see `plan.md`, "Vault
-//! profiles"). A preset sets the starting position of two sliders, folder
-//! nesting and structure; the sliders decide the navigation the apps show
-//! and the object types "new note" offers. Each object type has a target
+//! A profile is app configuration for typed notes in folder notebooks. Each object type has a target
 //! folder, a file name, default metadata, and a template, all of which may
 //! use variables such as `{{year}}` and `{{title}}`.
 //!
@@ -18,7 +15,7 @@ pub use pkm_template::{LocalTime, VARIABLES, Value, file_name_part};
 use pkm_template::{Vars, render, yaml_key, yaml_scalar};
 use serde::{Deserialize, Serialize};
 
-/// The starting point the setup step offers.
+/// Layout names stored by folder notebook profiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
@@ -33,8 +30,8 @@ pub enum Preset {
     JohnnyDecimal,
 }
 
-/// Highest value of each slider.
-pub const MAX_LEVEL: u8 = 3;
+/// Highest supported level in an existing folder profile.
+const MAX_LEVEL: u8 = 3;
 
 /// A vault's profile. `nesting` runs from 0 (flat) to [`MAX_LEVEL`] (deep
 /// folders, by type and date); `structure` from 0 (plain notes) to
@@ -52,6 +49,16 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// The display name stored folder-profile consumers already show.
+    pub fn layout_name(&self) -> &'static str {
+        match self.preset {
+            Preset::Kepano => "Kepano (flat)",
+            Preset::Folders => "Folders",
+            Preset::Para => "PARA",
+            Preset::JohnnyDecimal => "Johnny Decimal",
+        }
+    }
+
     /// Without a configured profile: one plain Note type at the vault's
     /// root. Desktop, MCP, and the web app all start from this.
     pub fn plain() -> Self {
@@ -238,41 +245,6 @@ impl std::fmt::Display for ProfileError {
 }
 
 impl std::error::Error for ProfileError {}
-
-impl Preset {
-    pub const ALL: [Preset; 4] = [
-        Preset::Kepano,
-        Preset::Folders,
-        Preset::Para,
-        Preset::JohnnyDecimal,
-    ];
-
-    /// The menu label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Kepano => "Kepano (flat)",
-            Self::Folders => "Folders",
-            Self::Para => "PARA",
-            Self::JohnnyDecimal => "Johnny Decimal",
-        }
-    }
-
-    /// The profile this preset starts from: (nesting, structure).
-    pub fn profile(self) -> Profile {
-        let (nesting, structure) = match self {
-            Self::Kepano => (0, 2),
-            Self::Folders => (2, 0),
-            Self::Para => (1, 2),
-            Self::JohnnyDecimal => (3, 1),
-        };
-        Profile {
-            preset: self,
-            nesting,
-            structure,
-            custom_types: Vec::new(),
-        }
-    }
-}
 
 /// The built-in kinds of notes.
 const KINDS: [&str; 4] = ["Note", "Person", "Project", "Meeting"];

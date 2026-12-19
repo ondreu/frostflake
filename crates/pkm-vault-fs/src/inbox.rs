@@ -77,7 +77,19 @@ impl Vault {
                     (key.clone(), text)
                 })
                 .collect();
-            let Some(source) = pkm_inbox::capture_source(&properties) else {
+            let source = if fields.get("type").and_then(serde_json::Value::as_str)
+                == Some("Inbox item")
+                && fields.get("processed").and_then(serde_json::Value::as_bool) != Some(true)
+                && path.starts_with("Inbox/")
+            {
+                fields
+                    .get("source")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("capture")
+                    .to_owned()
+            } else if let Some(source) = pkm_inbox::capture_source(&properties) {
+                source
+            } else {
                 continue;
             };
             let created = properties
@@ -134,7 +146,12 @@ impl Vault {
         let text = pkm_inbox::render_capture(title, body, source, &now, tags)
             .map_err(VaultError::Capture)?;
         let name = pkm_inbox::capture_file_name(title);
-        let folder = folder.trim().trim_matches('/');
+        let notebook = self.notebook_kind()?;
+        let (folder, text) = if notebook == pkm_objects::notebook::NotebookKind::Objects {
+            ("Inbox", pkm_objects::notebook::object_capture(&text))
+        } else {
+            (folder.trim().trim_matches('/'), text)
+        };
         let mut number = 1usize;
         loop {
             let path = pkm_inbox::capture_path(folder, &name, number);

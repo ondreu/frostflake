@@ -128,7 +128,6 @@ export type TemplateInsertRequest = {
 /** The insert plan: byte patches for the target and the final caret byte. */
 export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
-import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
@@ -176,8 +175,6 @@ export type Core = {
   planTemplateInsert(request: TemplateInsertRequest): Promise<TemplateInsertPlan>;
   /** The note-type list from the lazily loaded template module. */
   noteTypes(profile: unknown | null): Promise<{ ok: true; types: unknown } | { ok: false; error: NoteTypeError }>;
-  /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
-  presets(): Promise<{ presets: PresetChoice[]; max: number }>;
   /** The note's edit units, with UTF-8 byte offsets. */
   blocks(source: string): Unit[];
   /**
@@ -372,7 +369,8 @@ export type Core = {
    * each file through its store; nothing is written here. Throws
    * `{code, message}`.
    */
-  seedPlan(today: string): Promise<{ path: string; source: string }[]>;
+  notebook<T>(request: Record<string, unknown>): Promise<T>;
+  seedPlan(today: string, objects?: boolean, starterContent?: boolean): Promise<{ path: string; source: string }[]>;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -590,7 +588,6 @@ type TemplateExports = {
   pkm_new_note(ptr: number, len: number): number;
   pkm_plan_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
-  pkm_profile_presets(): number;
 };
 
 export type TemplateLoadError = { code: "template_unavailable"; message: string };
@@ -606,7 +603,6 @@ export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm
   planNote(request: TemplateNoteRequest): TemplateNote;
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
-  presets(): { presets: PresetChoice[]; max: number };
 }> {
   if (!templateModule) {
     templateModule = (async () => {
@@ -671,13 +667,6 @@ export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm
           ? { ok: true, types: output }
           : { ok: false, error: output as NoteTypeError };
       },
-      presets() {
-        twasm.pkm_profile_presets();
-        const out = new TextDecoder().decode(
-          new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
-        );
-        return JSON.parse(out) as { presets: PresetChoice[]; max: number };
-      },
     };
   });
 }
@@ -712,6 +701,7 @@ type WorkflowsExports = {
   pkm_object_types(ptr: number, len: number): number;
   pkm_create_object(ptr: number, len: number): number;
   pkm_detect_conventions(ptr: number, len: number): number;
+  pkm_notebook(ptr: number, len: number): number;
   pkm_seed_plan(ptr: number, len: number): number;
 };
 
@@ -1034,9 +1024,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     },
     async noteTypes(profile) {
       return (await loadTemplate()).noteTypes(profile);
-    },
-    async presets() {
-      return (await loadTemplate()).presets();
     },
     blocks(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));
@@ -1571,14 +1558,22 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { code: output?.code ?? "invalid_pinned", message: output?.message ?? "The pin list could not be read." };
       return (output.text ?? null) as string | null;
     },
-    async seedPlan(today) {
-      const bytes = new TextEncoder().encode(JSON.stringify({ today }));
+    async notebook<T>(request: Record<string, unknown>): Promise<T> {
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_notebook", [new TextEncoder().encode(JSON.stringify(request))]);
+      const output = JSON.parse(text);
+      if (status !== 0) throw output;
+      return output as T;
+    },
+    async seedPlan(today, objects = false, starterContent = true) {
+      const bytes = new TextEncoder().encode(JSON.stringify({ today, objects, starter_content: starterContent }));
       const { call } = await loadWorkflows();
       const [status, text] = call("pkm_seed_plan", [bytes]);
       const output = JSON.parse(text) as { files?: { path: string; source: string }[]; code?: string; message?: string };
       if (status !== 0) {
         throw { code: output.code ?? "invalid_request", message: output.message ?? "The seed plan could not be made." };
       }
+      if (!starterContent) return output.files ?? [];
       const hearth = await loadHearth();
       const [hearthStatus, hearthBytes] = hearth.call("pkm_hearth_seed_files", [new TextEncoder().encode(today)]);
       const hearthOutput = JSON.parse(ascii.decode(hearthBytes)) as { files?: { path: string; source: string }[]; code?: string };

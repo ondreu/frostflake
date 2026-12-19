@@ -28,14 +28,11 @@ function loadCoreOnce(): Promise<Core> {
   return corePromise;
 }
 
-// The welcome host only needs the core for presets and starter notes. Both
-// load on demand, after the first screen has painted.
+// The notebook seed loads on demand after the first screen has painted.
 const lazyCore = {
-  // The import wizard asks for the default profile before any WASM is loaded.
-  presets: async () => (await loadCoreOnce()).presets(),
-  seedPlan: async (today: string) => {
+  seedPlan: async (today: string, objects?: boolean, starterContent?: boolean) => {
     bootStage("starters");
-    return (await loadCoreOnce()).seedPlan(today);
+    return (await loadCoreOnce()).seedPlan(today, objects, starterContent);
   },
 } as unknown as Core;
 
@@ -77,7 +74,7 @@ function go(url: string): void {
 }
 
 const host: VaultHost = {
-  ...webVaultHost(vaults, () => loadCoreOnce().then((core) => core.presets()), go, lazyCore),
+  ...webVaultHost(vaults, go, lazyCore),
   onProgress: (stage) => { if (stage === "error") bootDone(); else bootStage("creating"); },
 };
 

@@ -52,15 +52,12 @@ try {
   });
   const recent = page.getByRole("region", { name: "Vaults" });
 
-  async function create(name, preset) {
+  async function create(name) {
     await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill(name);
     // No folder picker on the web: the vault lives in the browser's storage.
     assert.equal(await page.getByRole("button", { name: /Choose a folder/ }).count(), 0);
-    if (preset) {
-      await page.getByText("Choose how notes are arranged", { exact: true }).click();
-      await page.getByLabel("Begin with").selectOption({ label: preset });
-    }
+    assert.equal(await page.locator(".welcome-profile, .welcome-slider").count(), 0);
     await page.getByRole("button", { name: "Create notebook" }).click();
   }
 
@@ -140,7 +137,7 @@ try {
 
   // 2. Creating a vault opens it in a store of its own; a note written there
   // survives a reload.
-  await create("Field notes", "PARA");
+  await create("Field notes");
   await page.waitForFunction(() => window.pkmSpike?.store);
   const first = openedId();
   assert.match(first, /^[0-9a-f]{32}$/);
@@ -148,8 +145,8 @@ try {
   assert.equal(await page.title(), "Field notes – Frostflake");
   const [entry] = await vaultList();
   assert.deepEqual(
-    { name: entry.name, kind: entry.kind, writable: entry.writable, location: entry.location, preset: entry.profile.preset },
-    { name: "Field notes", kind: "app", writable: true, location: `notes-${first}`, preset: "para" },
+    { name: entry.name, kind: entry.kind, writable: entry.writable, location: entry.location },
+    { name: "Field notes", kind: "app", writable: true, location: `notes-${first}` },
   );
   await page.evaluate(() => window.pkmSpike.store.put("Inbox/Synthetic.md", new TextEncoder().encode("# Synthetic\n")));
   await page.reload();
@@ -157,10 +154,10 @@ try {
   // A vault created here is seeded from the shared core plan (T6): the
   // store holds the plan's files plus the synthetic note written above.
   const planNow = await page.evaluate(async () => await window.pkmSpike.core.seedPlan(
-    (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })()));
+    (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })(), true));
   const expected = [...planNow.map((file) => file.path), "Inbox/Synthetic.md"].sort();
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
-  assert.ok(expected.includes("Start here.md") && expected.includes("Templates/Person.md") && !expected.includes(".frostflake/types.json"));
+  assert.ok(expected.includes("Notes/Start here.md") && expected.includes("Templates/Person.md") && !expected.includes(".frostflake/types.json"));
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
@@ -187,7 +184,7 @@ try {
   assert.notEqual(second, first);
   // The second vault is seeded from the same plan, not empty.
   const secondPaths = (await page.evaluate(() => window.pkmSpike.store.list())).sort();
-  assert.ok(secondPaths.includes("Start here.md") && secondPaths.length > 20, JSON.stringify(secondPaths));
+  assert.ok(secondPaths.includes("Notes/Start here.md") && secondPaths.length > 20, JSON.stringify(secondPaths));
 
   // The workspace switcher uses the registered vaults and preserves store isolation.
   const switcher = page.getByRole("button", { name: /^Switch vault (Garden|Field notes)$/ });
@@ -295,44 +292,22 @@ try {
   assert.notEqual(openedId(), second);
   assert.equal(new URL(page.url()).searchParams.has("setup"), false, "the one-time join entry is consumed");
 
-  // 10. WEX2-02: every preset and both slider extremes create a vault and
-  // keep the chosen organization. A generic "could not finish" here would
-  // be the web equivalent of the desktop custom-profile report.
+  // 10. Object notebooks retain their marker when starter notes are off.
   await page.goto(url);
-  const organization = [
-    ["Kepano (flat)", "kepano", 0, 0],
-    ["PARA", "para", 3, 3],
-    ["Folders", "folders", 0, 3],
-    ["Johnny Decimal", "johnny_decimal", 3, 0],
-  ];
-  for (const [label, preset, nesting, structure] of organization) {
-    const name = `Org ${preset} ${nesting}${structure}`;
-    await page.getByRole("button", { name: "Create a notebook" }).click();
-    await page.getByLabel("Name").fill(name);
-    await page.getByText("Choose how notes are arranged", { exact: true }).click();
-    await page.getByLabel("Begin with").selectOption({ label });
-    const sliders = page.locator("input[type=range]");
-    for (const [index, value] of [[0, nesting], [1, structure]]) {
-      await sliders.nth(index).evaluate((element, wanted) => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-        if (!setter) throw new Error("no range setter");
-        setter.call(element, String(wanted));
-        element.dispatchEvent(new Event("input", { bubbles: true }));
-        element.dispatchEvent(new Event("change", { bubbles: true }));
-      }, value);
-    }
-    await page.getByRole("button", { name: "Create notebook" }).click();
-    const alert = page.getByRole("alert");
-    await page.waitForFunction(() => window.pkmSpike?.store || document.querySelector("[role=alert]"));
-    const problem = await alert.count() ? await alert.textContent() : "";
-    assert.equal(problem, "", `${name}: the app could not finish creating the vault: ${problem}`);
-    const entry = (await vaultList()).find((vault) => vault.name === name);
-    assert.deepEqual(
-      { preset: entry?.profile?.preset, nesting: entry?.profile?.nesting, structure: entry?.profile?.structure },
-      { preset, nesting, structure }, `${name}: the chosen organization is kept`,
-    );
-    await switchVault();
-  }
+  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByLabel("Name").fill("Notebook without starters");
+  await page.getByLabel("Include starter notes for your notebook").uncheck();
+  assert.equal(await page.getByRole("button", { name: "Create notebook" }).isEnabled(), true);
+  await page.getByRole("button", { name: "Create notebook" }).click();
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  const emptyNotebook = await page.evaluate(async () => ({
+    marker: JSON.parse(new TextDecoder().decode(
+      await window.pkmSpike.store.readBytes(".frostflake/notebook.json"))),
+    paths: await window.pkmSpike.store.list(),
+  }));
+  assert.deepEqual(emptyNotebook.marker, { version: 1, kind: "objects" });
+  assert.ok(emptyNotebook.paths.includes("Templates/Note.md"));
+  assert.ok(!emptyNotebook.paths.includes("Notes/Start here.md"));
 
   // Import surface on web: the wizard opens, states that a local source
   // On the web the wizard offers both pickers, keeps the source read-only and

@@ -235,6 +235,32 @@ impl Vault {
             };
             return Err(attachment_error(error.code(), error.to_string()));
         }
+        let notebook = self.notebook_kind()?;
+        if notebook == pkm_objects::notebook::NotebookKind::Objects {
+            let path = notebook.file_path(name, None);
+            let folder = path.rsplit_once('/').ok_or(VaultError::InvalidNotePath)?.0;
+            self.check_write(Path::new(folder))?;
+            let taken = self.attachment_taken_names(folder)?;
+            let plan = pkm_core::attachments::plan_attachment(
+                name,
+                bytes.len() as u64,
+                limit,
+                None,
+                Some(folder),
+                None,
+                &taken,
+            )
+            .map_err(|error| attachment_error(error.code(), error.to_string()))?;
+            if folder == "Attachments" {
+                self.create_file_object(&plan.path, bytes)?;
+            } else {
+                self.write_attachment_file(&plan.path, bytes)?;
+            }
+            return Ok(AttachmentReceipt {
+                path: plan.path,
+                embed: plan.embed,
+            });
+        }
         // The Obsidian setting, when the vault has one: read without
         // following links, exactly like the vault's own configuration.
         let app_json = self

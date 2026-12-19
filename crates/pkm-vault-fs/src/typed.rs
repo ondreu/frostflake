@@ -143,6 +143,56 @@ impl Vault {
         body: Option<&str>,
         now: &str,
     ) -> Result<NewNote, VaultError> {
+        if self.notebook_kind()? == pkm_objects::notebook::NotebookKind::Objects {
+            let set = self.object_types()?;
+            let kind = set
+                .get(note_type)
+                .ok_or_else(|| type_error(item_id, "unknown_type", "Unknown object type."))?;
+            let template = self.read_template(kind)?;
+            let mut vars = std::collections::BTreeMap::new();
+            for (key, value) in metadata {
+                let property = kind
+                    .properties
+                    .iter()
+                    .find(|property| property.key == *key)
+                    .ok_or_else(|| {
+                        type_error(
+                            item_id,
+                            "unknown_metadata",
+                            format!("Unknown property {key:?}."),
+                        )
+                    })?;
+                let value = pkm_objects::property_value(key, property.kind, value)
+                    .map_err(crate::objects::object_kind_error)?;
+                vars.insert(
+                    key.clone(),
+                    match value {
+                        serde_json::Value::String(text) => text,
+                        other => other.to_string(),
+                    },
+                );
+            }
+            let mut plan = pkm_objects::plan_object(
+                pkm_objects::ObjectTemplate {
+                    kind,
+                    source: &template,
+                },
+                title,
+                local_time(now)?,
+                &vars,
+            )
+            .map_err(|error| type_error(item_id, error.code(), error.to_string()))?;
+            if let Some(body) = body.filter(|body| !body.is_empty()) {
+                plan.source.push_str("\n\n");
+                plan.source.push_str(body);
+            }
+            return Ok(NewNote {
+                path: plan.path,
+                source: plan.source,
+                metadata: Vec::new(),
+                missing_required: Vec::new(),
+            });
+        }
         let error = |error: ProfileError| type_error(item_id, error.code(), error.to_string());
         let additions = Additions::from_json(metadata, body).map_err(error)?;
         self.profile
@@ -219,7 +269,8 @@ impl Vault {
         now: &str,
     ) -> Result<crate::NoteReceipt, VaultError> {
         let now = resolve_now(Some(now), None)?;
-        let planned = if let Some(template) = template_path {
+        let notebook = self.notebook_kind()?;
+        let mut planned = if let Some(template) = template_path {
             self.plan_note_from_template(title, folder, body, template, &now)?
         } else {
             let note =
@@ -258,6 +309,37 @@ impl Vault {
                 source: note.source,
             }
         };
+        if notebook == pkm_objects::notebook::NotebookKind::Objects {
+            let type_name = pkm_retrieval::metadata::frontmatter(&planned.source)
+                .and_then(|block| block.value)
+                .and_then(|fields| {
+                    fields
+                        .get("type")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "Note".into());
+            let set = self.object_types()?;
+            let kind = set.get(&type_name).ok_or_else(|| {
+                type_error(
+                    "note",
+                    "unknown_type",
+                    "The template names an unknown object type.",
+                )
+            })?;
+            planned.path = notebook.file_path(&planned.path, Some(&kind.plural));
+            if let Some(edit) = pkm_retrieval::metadata::edit_frontmatter(
+                &planned.source,
+                &serde_json::Map::from_iter([("type".into(), type_name.into())]),
+                &[],
+            )
+            .map_err(|code| type_error("note", code, "Invalid frontmatter."))?
+            {
+                planned
+                    .source
+                    .replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
+            }
+        }
         // A fresh batch id per call: a resend of MCP's create_note replays
         // its journal, but this host create is a new user action — a second
         // one must refuse `exists`, never silently succeed.
@@ -700,7 +782,7 @@ impl Vault {
             .collect();
         Ok(NoteTypes {
             profile_hash: profile_hash(&self.profile),
-            preset: self.profile.preset.label(),
+            preset: self.profile.layout_name(),
             nesting: self.profile.nesting,
             structure: self.profile.structure,
             variables: pkm_profile::VARIABLES.to_vec(),

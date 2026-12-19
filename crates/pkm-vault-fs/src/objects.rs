@@ -35,6 +35,8 @@ use crate::{
     rename::rename_no_replace,
 };
 
+pub(crate) use pkm_objects::schema::{property_kind_registry_word, set_property_type_text};
+
 /// The vault-wide property-type registry in Obsidian's own format.
 pub const PROPERTY_TYPES_PATH: &str = ".obsidian/types.json";
 
@@ -71,7 +73,7 @@ pub struct ObjectCreate {
     pub base: BaseOutcome,
 }
 
-fn object_error(code: &'static str, message: impl Into<String>) -> VaultError {
+pub(crate) fn object_error(code: &'static str, message: impl Into<String>) -> VaultError {
     VaultError::Object {
         code,
         message: message.into(),
@@ -80,7 +82,7 @@ fn object_error(code: &'static str, message: impl Into<String>) -> VaultError {
     }
 }
 
-fn object_kind_error(error: PropertyKindMismatch) -> VaultError {
+pub(crate) fn object_kind_error(error: PropertyKindMismatch) -> VaultError {
     VaultError::Object {
         code: error.code(),
         message: error.to_string(),
@@ -103,6 +105,14 @@ fn batch_code(reason: &str) -> &'static str {
 }
 
 impl Vault {
+    /// Reads the notebook kind without following symlinks or creating files.
+    pub fn notebook_kind(&self) -> Result<pkm_objects::notebook::NotebookKind, VaultError> {
+        use pkm_objects::notebook::{NOTEBOOK_PATH, NotebookKind};
+        let marker = self.read_vault_file(NOTEBOOK_PATH, 4096)?;
+        NotebookKind::from_marker(marker.as_deref())
+            .map_err(|error| object_error("invalid_notebook", error.to_string()))
+    }
+
     /// The vault's templates folder from its own Obsidian config (core
     /// Templates, then Templater), else `Templates`.
     pub fn templates_folder(&self) -> String {
@@ -161,6 +171,7 @@ impl Vault {
     /// The vault's object types from their template definitions, validated
     /// as one set. A vault without definitions declares no types.
     pub fn object_types(&self) -> Result<TypeSet, VaultError> {
+        let notebook = self.notebook_kind()?;
         let templates = self.definition_templates();
         let registry = self.property_types().unwrap_or_default();
         let mut types = Vec::new();
@@ -173,6 +184,10 @@ impl Vault {
                 .into_type(path, &[])
                 .map_err(|message| object_error("invalid_type", message))?;
             kind.template_body = Some(body);
+            if notebook == pkm_objects::notebook::NotebookKind::Objects {
+                kind.folder.clone_from(&kind.plural);
+                kind.base = notebook.type_base(&kind);
+            }
             // Kinds come vault-wide: an explicit registry entry wins;
             // otherwise a variable's kind is inferred from that key's values
             // in other notes. Presets already carry their own value, so only
@@ -248,7 +263,11 @@ impl Vault {
         if kind.folder.is_empty() {
             kind.folder = kind.plural.clone();
         }
-        if kind.base.is_empty() {
+        let notebook = self.notebook_kind()?;
+        if notebook == pkm_objects::notebook::NotebookKind::Objects {
+            kind.folder.clone_from(&kind.plural);
+            kind.base = notebook.type_base(&kind);
+        } else if kind.base.is_empty() {
             kind.base = derived_base(&kind);
         }
         let mut types: Vec<ObjectType> = self
@@ -393,7 +412,10 @@ impl Vault {
             ));
         };
         let notes = self.notes_with_type(from);
-        let base_path = if before.base == derived_base(before) {
+        let notebook = self.notebook_kind()?;
+        let base_path = if notebook == pkm_objects::notebook::NotebookKind::Objects {
+            notebook.file_path(&format!("{}.base", plural_of(to)), None)
+        } else if before.base == derived_base(before) {
             let folder = if before.folder == before.plural {
                 plural_of(to)
             } else {
@@ -1298,7 +1320,7 @@ impl Vault {
         })
     }
 
-    fn read_template(&self, kind: &ObjectType) -> Result<String, VaultError> {
+    pub(crate) fn read_template(&self, kind: &ObjectType) -> Result<String, VaultError> {
         let missing = || {
             object_error(
                 "missing_template",
@@ -1721,16 +1743,6 @@ pub struct RenamePreview {
     pub base_path: String,
 }
 
-pub(crate) fn property_kind_registry_word(kind: PropertyKind) -> &'static str {
-    match kind {
-        PropertyKind::Text | PropertyKind::Link => "text",
-        PropertyKind::Number => "number",
-        PropertyKind::Date => "date",
-        PropertyKind::Checkbox => "checkbox",
-        PropertyKind::List => "list",
-    }
-}
-
 pub(crate) fn value_fits_kind(value: &Json, kind: &str) -> bool {
     match kind {
         "text" => value.is_string(),
@@ -1759,216 +1771,6 @@ pub(crate) fn parse_property_types(text: &str) -> Result<Map<String, Json>, Vaul
     }
 }
 
-/// The `.obsidian/types.json` text with one entry set or removed. Every
-/// other byte — whitespace, key order, unknown keys and their values — is
-/// carried over exactly: only the edited value (or the one entry) changes.
-pub(crate) fn set_property_type_text(
-    current: Option<&str>,
-    property: &str,
-    kind: Option<&str>,
-) -> String {
-    let Some(text) = current else {
-        return match kind {
-            Some(kind) => format!(
-                "{{\n  {}: {}\n}}\n",
-                json_string(property),
-                json_string(kind)
-            ),
-            None => "{}\n".to_owned(),
-        };
-    };
-    let Ok(value) = serde_json::from_str::<Json>(text) else {
-        return text.to_owned();
-    };
-    if !value.is_object() {
-        return text.to_owned();
-    }
-    let bytes = text.as_bytes();
-    let Some(entry) = find_json_entry(bytes, property) else {
-        if kind.is_none() {
-            return text.to_owned();
-        }
-        return insert_json_entry(text, property, kind.unwrap());
-    };
-    match kind {
-        Some(kind) => {
-            let mut out = String::with_capacity(text.len() + kind.len());
-            out.push_str(&text[..entry.value_start]);
-            out.push_str(&json_string(kind));
-            out.push_str(&text[entry.value_end..]);
-            out
-        }
-        None => {
-            let (start, end) = entry.removal_span(bytes);
-            format!("{}{}", &text[..start], &text[end..])
-        }
-    }
-}
-
-fn json_string(value: &str) -> String {
-    serde_json::to_string(value).expect("a property type serializes")
-}
-
-fn skip_json_ws(bytes: &[u8], mut at: usize) -> usize {
-    while at < bytes.len() && bytes[at].is_ascii_whitespace() {
-        at += 1;
-    }
-    at
-}
-
-fn skip_json_ws_backwards(bytes: &[u8], mut at: usize) -> usize {
-    while at > 0 && bytes[at - 1].is_ascii_whitespace() {
-        at -= 1;
-    }
-    at
-}
-
-fn json_string_end(bytes: &[u8], at: usize) -> Option<usize> {
-    if bytes.get(at) != Some(&b'"') {
-        return None;
-    }
-    let mut index = at + 1;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' => index += 2,
-            b'"' => return Some(index + 1),
-            _ => index += 1,
-        }
-    }
-    None
-}
-
-fn json_at(bytes: &[u8], at: usize, word: &str) -> bool {
-    bytes.get(at..at + word.len()) == Some(word.as_bytes())
-}
-
-fn json_value_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let at = skip_json_ws(bytes, at);
-    match bytes.get(at)? {
-        b'"' => json_string_end(bytes, at),
-        b'{' | b'[' => {
-            let mut depth = 0usize;
-            let mut in_string = false;
-            let mut escaped = false;
-            for (index, byte) in bytes.iter().enumerate().skip(at) {
-                if in_string {
-                    if escaped {
-                        escaped = false;
-                    } else if *byte == b'\\' {
-                        escaped = true;
-                    } else if *byte == b'"' {
-                        in_string = false;
-                    }
-                } else {
-                    match *byte {
-                        b'"' => in_string = true,
-                        b'{' | b'[' => depth += 1,
-                        b'}' | b']' => {
-                            depth = depth.checked_sub(1)?;
-                            if depth == 0 {
-                                return Some(index + 1);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            None
-        }
-        b't' if json_at(bytes, at, "true") => Some(at + 4),
-        b'f' if json_at(bytes, at, "false") => Some(at + 5),
-        b'n' if json_at(bytes, at, "null") => Some(at + 4),
-        b'-' | b'0'..=b'9' => {
-            let mut index = at;
-            while index < bytes.len()
-                && matches!(bytes[index], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
-            {
-                index += 1;
-            }
-            Some(index)
-        }
-        _ => None,
-    }
-}
-
-/// Byte spans of one top-level entry: the key's opening quote, and the
-/// value's start and end.
-struct JsonEntry {
-    key_start: usize,
-    value_start: usize,
-    value_end: usize,
-}
-
-impl JsonEntry {
-    /// The bytes to delete for `None`: the entry plus exactly one comma, so
-    /// every other key keeps its own bytes.
-    fn removal_span(&self, bytes: &[u8]) -> (usize, usize) {
-        let after = skip_json_ws(bytes, self.value_end);
-        if bytes.get(after) == Some(&b',') {
-            return (self.key_start, after + 1);
-        }
-        let mut before = self.key_start;
-        while before > 0 && bytes[before - 1].is_ascii_whitespace() {
-            before -= 1;
-        }
-        if before > 0 && bytes[before - 1] == b',' {
-            return (before - 1, self.value_end);
-        }
-        (self.key_start, self.value_end)
-    }
-}
-
-fn find_json_entry(bytes: &[u8], property: &str) -> Option<JsonEntry> {
-    let mut at = skip_json_ws(bytes, 0);
-    if bytes.get(at) != Some(&b'{') {
-        return None;
-    }
-    at = skip_json_ws(bytes, at + 1);
-    while at < bytes.len() && bytes.get(at) != Some(&b'}') {
-        let key_start = at;
-        let key_end = json_string_end(bytes, at)?;
-        let key: String = serde_json::from_slice(&bytes[key_start..key_end]).ok()?;
-        at = skip_json_ws(bytes, key_end);
-        if bytes.get(at) != Some(&b':') {
-            return None;
-        }
-        let value_start = skip_json_ws(bytes, at + 1);
-        let value_end = json_value_end(bytes, value_start)?;
-        if key == property {
-            return Some(JsonEntry {
-                key_start,
-                value_start,
-                value_end,
-            });
-        }
-        at = skip_json_ws(bytes, value_end);
-        if bytes.get(at) == Some(&b',') {
-            at = skip_json_ws(bytes, at + 1);
-        } else if bytes.get(at) != Some(&b'}') {
-            return None;
-        }
-    }
-    None
-}
-
-/// Prepends one entry without rewriting any existing byte: everything after
-/// the opening brace is copied verbatim after the insertion.
-fn insert_json_entry(text: &str, property: &str, kind: &str) -> String {
-    let bytes = text.as_bytes();
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let open = skip_json_ws(bytes, 0);
-    let close = skip_json_ws_backwards(bytes, bytes.len()).saturating_sub(1);
-    let empty = skip_json_ws(bytes, open + 1) == close;
-    let mut entry = format!("{eol}  {}: {}", json_string(property), json_string(kind));
-    if empty {
-        entry.push_str(eol);
-    } else {
-        entry.push(',');
-    }
-    format!("{}{entry}{}", &text[..open + 1], &text[open + 1..])
-}
-
-/// The created note's path and revision, or the rejected item's reason.
 fn object_from_batch(result: BatchResult) -> Result<(String, String), VaultError> {
     let Some(item) = result.items.into_iter().next() else {
         return Err(object_error(

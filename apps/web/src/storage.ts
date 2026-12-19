@@ -272,7 +272,16 @@ export class OpfsStore implements NoteStore {
         if (!sameValue(await this.folderValue(change.path), change.before)) {
           throw new Error("The folder changed during the operation.");
         }
-        await this.writeFolderValue(change.path, change.after);
+        if (!/^(schema|type|file)-/.test(transaction.receipt.id) || !sameValue(change.before, change.after)) {
+          await this.writeFolderValue(change.path, change.after);
+        }
+      }
+      if (/^(schema|type|file)-/.test(transaction.receipt.id)) {
+        for (const change of writes) {
+          if (!sameValue(await this.folderValue(change.path), change.after)) {
+            throw new Error("A file changed during the notebook operation.");
+          }
+        }
       }
       await this.saveFolderRecord(transaction.receipt.id, record);
     } catch (error) {
@@ -505,14 +514,34 @@ export class IndexedDbStore implements NoteStore {
 
   private commitFolder(transaction: FolderWrite) {
     // All folder changes and the receipt commit as one IndexedDB transaction.
-    return this.transaction<void>("readwrite", (store, done) => {
-      for (const { path, before, after } of transaction.changes) {
-        if (after === "directory") store.put(true, ["folder", path]);
-        else if (after instanceof Uint8Array) store.put(after.slice().buffer, path);
-        else store.delete(before === "directory" ? ["folder", path] : path);
+    return this.transaction<void>("readwrite", (store, done, fail) => {
+      const objectOperation = /^(schema|type|file)-/.test(transaction.receipt.id);
+      const commit = () => {
+        for (const { path, before, after } of transaction.changes) {
+          if (objectOperation && sameValue(before, after)) continue;
+          if (after === "directory") store.put(true, ["folder", path]);
+          else if (after instanceof Uint8Array) store.put(after.slice().buffer, path);
+          else store.delete(before === "directory" ? ["folder", path] : path);
+        }
+        store.put({ ...transaction, generation: this.generation }, ["folder-receipt", transaction.receipt.id]);
+        done();
+      };
+      if (!objectOperation || !transaction.changes.length) {
+        commit();
+        return;
       }
-      store.put({ ...transaction, generation: this.generation }, ["folder-receipt", transaction.receipt.id]);
-      done();
+      let remaining = transaction.changes.length;
+      for (const change of transaction.changes) {
+        const get = store.get(change.path);
+        get.onsuccess = () => {
+          const value = get.result instanceof ArrayBuffer ? new Uint8Array(get.result) : null;
+          if (!sameValue(value, change.before)) {
+            fail(new Error("A file changed during the notebook operation."));
+          } else if (--remaining === 0) {
+            commit();
+          }
+        };
+      }
     });
   }
 

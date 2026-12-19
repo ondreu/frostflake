@@ -1,6 +1,6 @@
 # Object notebook and folder notebook
 
-Status: design, December 19, 2026 (user decisions of the same evening; Architect proposal for the points marked **A:** — the user may override them). Builds on `docs/objects.md` (a type's definition is its template note) and replaces the vault presets and profile sliders.
+Status: core implementation on `codex/object-core-1220`, pending verification and review. Design, December 19, 2026 (user decisions of the same evening; Architect proposal for the points marked **A:** — the user may override them). Builds on `docs/objects.md` (a type's definition is its template note) and replaces the vault presets and profile sliders.
 
 ## The two kinds of notebook
 

@@ -174,7 +174,7 @@ impl Vault {
         self.build_folder_plan(action).map(|(plan, _)| plan)
     }
 
-    fn folder_directory(&self, path: &str, create: bool) -> io::Result<Dir> {
+    pub(crate) fn folder_directory(&self, path: &str, create: bool) -> io::Result<Dir> {
         let mut directory = self.root.try_clone()?;
         for component in path.split('/').filter(|part| !part.is_empty()) {
             match directory.open_dir_nofollow(component) {
@@ -767,7 +767,7 @@ impl Vault {
         Ok(())
     }
 
-    fn read_change(&self, path: &str) -> Result<Option<String>, VaultError> {
+    pub(crate) fn read_change(&self, path: &str) -> Result<Option<String>, VaultError> {
         let (parent, name) = parent_and_name(path);
         let result = self
             .folder_directory(parent, false)
@@ -783,7 +783,7 @@ impl Vault {
         }
     }
 
-    fn write_change(
+    pub(crate) fn write_change(
         &self,
         path: &str,
         before: &Option<String>,

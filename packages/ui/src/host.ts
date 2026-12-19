@@ -596,6 +596,29 @@ export type FolderPlan = {
   collisions: string[];
   revision: string;
 };
+export type NotebookKind = "folders" | "objects";
+export type NotebookPropertyKind = "text" | "number" | "date" | "checkbox" | "list" | "link";
+export type SchemaChange =
+  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown }
+  | { action: "remove"; key: string }
+  | { action: "rename"; key: string; to: string };
+export type ByteSplice = { start_byte: number; end_byte: number; replacement: string };
+export type SchemaChangePlan = {
+  id: string;
+  files: { path: string; expected_revision: string; splice: ByteSplice | null; former_value?: unknown }[];
+  registry_revision: string | null;
+};
+export type TypeChangeMode = { mode: "map"; mapping: Record<string, string | null> } | { mode: "template" };
+export type TypeChangePlan = {
+  id: string;
+  from: string;
+  to: string;
+  expected_revision: string;
+  frontmatter: ByteSplice;
+  links: FolderLinkEdit[];
+};
+export type ObjectOperationReceipt = { id: string; files: string[] };
+
 export type FolderReceipt = { id: string; from: string; to: string };
 
 export interface NoteHost {
@@ -652,6 +675,14 @@ export interface NoteHost {
   moveNote?(path: string, revision: string, newPath: string): Promise<Snapshot>;
 
   /** Previews a tree operation, including link edits and blocking conflicts. */
+  notebookKind?(): Promise<NotebookKind>;
+  previewSchemaChange?(typeName: string, change: SchemaChange): Promise<SchemaChangePlan>;
+  applySchemaChange?(typeName: string, change: SchemaChange, id: string): Promise<ObjectOperationReceipt>;
+  undoSchemaChange?(id: string): Promise<ObjectOperationReceipt>;
+  previewTypeChange?(path: string, newType: string, mode: TypeChangeMode): Promise<TypeChangePlan>;
+  applyTypeChange?(path: string, newType: string, mode: TypeChangeMode, id: string): Promise<ObjectOperationReceipt>;
+  undoTypeChange?(id: string): Promise<ObjectOperationReceipt>;
+  findFileWrapper?(path: string): Promise<string | null>;
   planFolder?(action: FolderAction): Promise<FolderPlan>;
   moveFolder?(plan: FolderPlan): Promise<FolderReceipt>;
   renameFolder?(plan: FolderPlan): Promise<FolderReceipt>;

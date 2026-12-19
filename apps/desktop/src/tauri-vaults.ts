@@ -3,7 +3,7 @@ import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-histor
 import type { AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { setImportHost, type ImportHost } from "../../../packages/ui/src/import-host";
 import type { Preview, RunResult } from "../../../packages/ui/src/import-model";
-import type { KnownVault, PresetChoice, VaultHost } from "../../../packages/ui/src/welcome";
+import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome";
 
 /** The open vault, as the desktop reports it; null on the welcome screen. */
 export type VaultInfo = { id: string | null; name: string; path: string; kind: "app" | "external"; writable: boolean };
@@ -32,15 +32,11 @@ export const closeVault = () => invoke<void>("close_vault");
 /** Vaults on the desktop: folders, the system's picker, `vaults.json` in app config. */
 export const tauriVaults: VaultHost = {
   listVaults: () => invoke<KnownVault[]>("known_vaults"),
-  async presets() {
-    const [presets, max] = await invoke<[PresetChoice[], number]>("profile_presets");
-    return { presets, max };
-  },
   pickFolder: (title) => invoke<string | null>("pick_folder", { title }),
   defaultFolder: defaultVaultFolder,
   setDefaultFolder: setDefaultVaultFolder,
-  async createVault(folder, name, profile, options) {
-    const vault = await invoke<VaultInfo>("create_vault", { folder, name, ...profile, starterContent: options?.starterContent });
+  async createVault(folder, name, options) {
+    const vault = await invoke<VaultInfo>("create_vault", { folder, name, starterContent: options?.starterContent, joining: options?.intent === "join" });
     if (options?.intent !== "join") initializeHearthOnDevice(vault.id ?? vault.path, options?.starterContent !== false);
   },
   copyHearthArtifact: (cardId, targetId, fileName) =>
@@ -63,7 +59,6 @@ export const tauriVaults: VaultHost = {
  */
 export const mobileVaults: VaultHost = {
   listVaults: tauriVaults.listVaults,
-  presets: tauriVaults.presets,
   createVault: tauriVaults.createVault,
   copyHearthArtifact: tauriVaults.copyHearthArtifact,
   openFolder: tauriVaults.openFolder,

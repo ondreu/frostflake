@@ -46,7 +46,11 @@ mod note_cache;
 pub use note_cache::fill_counts as fill_counts_for_tests;
 mod backup;
 mod note_info;
+mod object_transactions;
 mod objects;
+pub use object_transactions::{
+    ObjectOperationReceipt, SchemaChangeFile, SchemaChangePlan, TypeChangePlan,
+};
 mod pinned;
 #[cfg(any(target_os = "linux", windows))]
 mod recovery;
@@ -166,6 +170,9 @@ pub const CRASH_POINTS: &[&str] = &[
     "recovery_exchanged",
     "move_renamed",
     "folder_link_written",
+    "object_journal_written",
+    "object_file_written",
+    "object_receipt_written",
     "folder_case_staged",
     "folder_renamed",
     "move_link_updated",

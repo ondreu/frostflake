@@ -76,6 +76,9 @@ const noCore: Core = {
   async detectConventions() {
     throw new Error("the sync worker does not detect conventions");
   },
+  async notebook() {
+    throw new Error("the sync worker does not change object definitions");
+  },
   async seedPlan() {
     throw new Error("the sync worker does not create notes");
   },
@@ -114,9 +117,6 @@ const noCore: Core = {
   },
   noteTypes() {
     throw new Error("the sync worker does not create notes");
-  },
-  presets() {
-    throw new Error("the sync worker does not create vaults");
   },
   blocks() {
     throw new Error("the sync worker does not edit notes");

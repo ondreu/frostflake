@@ -22,35 +22,30 @@ fn names(profile: &Profile) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn presets_only_set_the_sliders() {
-    let positions: Vec<(u8, u8)> = Preset::ALL
-        .iter()
-        .map(|preset| {
-            let profile = preset.profile();
-            assert_eq!(profile.preset, *preset);
-            assert!(profile.custom_types.is_empty());
-            profile.check().unwrap();
-            (profile.nesting, profile.structure)
-        })
-        .collect();
-    assert_eq!(positions, [(0, 2), (2, 0), (1, 2), (3, 1)]);
-    let labels: Vec<&str> = Preset::ALL.iter().map(|preset| preset.label()).collect();
-    assert_eq!(
-        labels,
-        ["Kepano (flat)", "Folders", "PARA", "Johnny Decimal"]
-    );
+fn folder_profile(preset: Preset) -> Profile {
+    let (nesting, structure) = match preset {
+        Preset::Kepano => (0, 2),
+        Preset::Folders => (2, 0),
+        Preset::Para => (1, 2),
+        Preset::JohnnyDecimal => (3, 1),
+    };
+    Profile {
+        preset,
+        nesting,
+        structure,
+        custom_types: Vec::new(),
+    }
 }
 
 #[test]
 fn navigation_follows_folder_nesting() {
-    let mut profile = Preset::Kepano.profile();
+    let mut profile = folder_profile(Preset::Kepano);
     let navigation = profile.navigation();
     assert!(!navigation.explorer && navigation.views, "flat: views only");
     profile.nesting = 1;
     let navigation = profile.navigation();
     assert!(navigation.explorer && navigation.views, "mixed: both");
-    let profile = Preset::Folders.profile();
+    let profile = folder_profile(Preset::Folders);
     let navigation = profile.navigation();
     assert!(
         navigation.explorer && !navigation.views,
@@ -60,7 +55,7 @@ fn navigation_follows_folder_nesting() {
 
 #[test]
 fn a_flat_vault_puts_every_note_at_the_root() {
-    let profile = Preset::Kepano.profile();
+    let profile = folder_profile(Preset::Kepano);
     assert_eq!(names(&profile), ["Note", "Person", "Project", "Meeting"]);
     let note = profile.new_note("Meeting", "Budget review", NOW).unwrap();
     assert_eq!(note.path, "2026-03-07 Budget review.md");
@@ -73,7 +68,7 @@ fn a_flat_vault_puts_every_note_at_the_root() {
 
 #[test]
 fn folders_and_dates_follow_nesting() {
-    let mut profile = Preset::Folders.profile();
+    let mut profile = folder_profile(Preset::Folders);
     assert_eq!(names(&profile), ["Note"], "plain notes offer one type");
     let note = profile.new_note("Note", "Reading list", NOW).unwrap();
     assert_eq!(note.path, "Notes/Reading list.md");
@@ -100,7 +95,7 @@ fn folders_and_dates_follow_nesting() {
 
 #[test]
 fn para_and_johnny_decimal_use_their_folders() {
-    let para = Preset::Para.profile();
+    let para = folder_profile(Preset::Para);
     let paths: Vec<String> = ["Note", "Person", "Project", "Meeting"]
         .iter()
         .map(|kind| para.new_note(kind, "Atlas", NOW).unwrap().path)
@@ -114,7 +109,7 @@ fn para_and_johnny_decimal_use_their_folders() {
             "Areas/Meetings/2026-03-07 Atlas.md"
         ]
     );
-    let decimal = Preset::JohnnyDecimal.profile();
+    let decimal = folder_profile(Preset::JohnnyDecimal);
     assert_eq!(
         decimal.new_note("Meeting", "Kickoff", NOW).unwrap().path,
         "10-19 Work/12 Meetings/2026/03/2026-03-07 Kickoff.md"
@@ -123,7 +118,7 @@ fn para_and_johnny_decimal_use_their_folders() {
 
 #[test]
 fn custom_types_replace_or_extend_the_generated_ones() {
-    let mut profile = Preset::Folders.profile();
+    let mut profile = folder_profile(Preset::Folders);
     profile.structure = 2;
     profile.custom_types = vec![
         ObjectType {
@@ -172,7 +167,7 @@ fn custom_types_replace_or_extend_the_generated_ones() {
 
 #[test]
 fn titles_become_safe_file_names_and_stay_in_the_heading() {
-    let profile = Preset::Folders.profile();
+    let profile = folder_profile(Preset::Folders);
     let note = profile
         .new_note("Note", "  Q3: plans/ideas? <draft> #1\n[x]  ", NOW)
         .unwrap();
@@ -194,7 +189,7 @@ fn titles_become_safe_file_names_and_stay_in_the_heading() {
 
 #[test]
 fn a_title_cannot_leave_its_folder() {
-    let mut profile = Preset::Folders.profile();
+    let mut profile = folder_profile(Preset::Folders);
     profile.custom_types = vec![ObjectType {
         name: "Note".into(),
         folder: "Notes/{{title}}".into(),
@@ -221,7 +216,7 @@ fn a_title_cannot_leave_its_folder() {
 
 #[test]
 fn values_that_yaml_would_misread_are_quoted() {
-    let mut profile = Preset::Folders.profile();
+    let mut profile = folder_profile(Preset::Folders);
     profile.custom_types = vec![ObjectType {
         name: "Note".into(),
         folder: String::new(),
@@ -254,7 +249,7 @@ fn values_that_yaml_would_misread_are_quoted() {
 
 #[test]
 fn unknown_variables_and_types_are_errors() {
-    let mut profile = Preset::Kepano.profile();
+    let mut profile = folder_profile(Preset::Kepano);
     assert_eq!(
         profile.new_note("Recipe", "Soup", NOW),
         Err(ProfileError::UnknownType("Recipe".into()))
@@ -286,7 +281,7 @@ fn unknown_variables_and_types_are_errors() {
 
 #[test]
 fn required_metadata_is_reported() {
-    let mut profile = Preset::Kepano.profile();
+    let mut profile = folder_profile(Preset::Kepano);
     profile.structure = 3;
     let mut frontmatter = BTreeMap::new();
     frontmatter.insert("date".to_owned(), "2026-03-07".to_owned());
@@ -299,7 +294,7 @@ fn required_metadata_is_reported() {
 
 #[test]
 fn profiles_round_trip_as_app_config() {
-    let mut profile = Preset::Para.profile();
+    let mut profile = folder_profile(Preset::Para);
     profile.custom_types.push(ObjectType {
         name: "Recipe".into(),
         folder: "Resources/Recipes".into(),
@@ -315,7 +310,7 @@ fn profiles_round_trip_as_app_config() {
     assert_eq!(back, profile);
     let minimal: Profile =
         serde_json::from_str(r#"{"preset": "kepano", "nesting": 0, "structure": 2}"#).unwrap();
-    assert_eq!(minimal, Preset::Kepano.profile());
+    assert_eq!(minimal, folder_profile(Preset::Kepano));
     assert!(
         serde_json::from_str::<Profile>(
             r#"{"preset": "kepano", "nesting": 0, "structure": 2, "x": 1}"#
@@ -330,7 +325,7 @@ fn text(value: &str) -> Value {
 
 #[test]
 fn callers_fill_declared_properties_and_add_a_body() {
-    let mut profile = Preset::Kepano.profile();
+    let mut profile = folder_profile(Preset::Kepano);
     profile.structure = 3;
     let additions = Additions {
         metadata: vec![
@@ -371,7 +366,7 @@ fn callers_fill_declared_properties_and_add_a_body() {
 
 #[test]
 fn missing_required_properties_are_reported() {
-    let mut profile = Preset::Kepano.profile();
+    let mut profile = folder_profile(Preset::Kepano);
     profile.structure = 3;
     let note = profile.new_note("Meeting", "Standup", NOW).unwrap();
     assert_eq!(note.missing_required, ["attendees"]);
@@ -389,7 +384,7 @@ fn missing_required_properties_are_reported() {
 
 #[test]
 fn undeclared_and_reserved_properties_are_refused() {
-    let mut profile = Preset::Kepano.profile();
+    let mut profile = folder_profile(Preset::Kepano);
     let with = |metadata: Vec<(String, Value)>| Additions {
         metadata,
         body: None,

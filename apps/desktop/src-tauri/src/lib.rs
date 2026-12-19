@@ -391,6 +391,105 @@ async fn undo_folder(
 }
 
 #[tauri::command]
+async fn notebook_kind(
+    session: tauri::State<'_, Session>,
+) -> Result<pkm_objects::notebook::NotebookKind, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.notebook_kind()).await
+}
+
+#[tauri::command]
+async fn find_file_wrapper(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Option<String>, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.find_file_wrapper(&path)).await
+}
+
+#[tauri::command]
+async fn preview_schema_change(
+    session: tauri::State<'_, Session>,
+    type_name: String,
+    change: pkm_objects::schema::SchemaChange,
+) -> Result<pkm_vault_fs::SchemaChangePlan, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.preview_schema_change(&type_name, &change)).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn apply_schema_change(
+    session: tauri::State<'_, Session>,
+    type_name: String,
+    change: pkm_objects::schema::SchemaChange,
+    id: String,
+) -> Result<pkm_vault_fs::ObjectOperationReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.apply_schema_change(&type_name, &change, &id)).await?;
+    open.wrote();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn undo_schema_change(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<pkm_vault_fs::ObjectOperationReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.undo_schema_change(&id)).await?;
+    open.wrote();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn preview_type_change(
+    session: tauri::State<'_, Session>,
+    path: String,
+    new_type: String,
+    mode: pkm_objects::schema::TypeChangeMode,
+) -> Result<pkm_vault_fs::TypeChangePlan, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.preview_type_change(&path, &new_type, &mode)).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn apply_type_change(
+    session: tauri::State<'_, Session>,
+    path: String,
+    new_type: String,
+    mode: pkm_objects::schema::TypeChangeMode,
+    id: String,
+) -> Result<pkm_vault_fs::ObjectOperationReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.apply_type_change(&path, &new_type, &mode, &id)).await?;
+    open.wrote();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn undo_type_change(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<pkm_vault_fs::ObjectOperationReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.undo_type_change(&id)).await?;
+    open.wrote();
+    Ok(result)
+}
+
+#[tauri::command]
 async fn list_recoveries(
     session: tauri::State<'_, Session>,
 ) -> Result<Vec<RecoverySummary>, CommandError> {
@@ -2170,86 +2269,29 @@ async fn switch_to(
     Ok(info)
 }
 
-/// A preset of the vault profile step, with where it puts the sliders.
-#[derive(Serialize)]
-struct PresetChoice {
-    preset: pkm_profile::Preset,
-    label: &'static str,
-    nesting: u8,
-    structure: u8,
-}
-
-/// The presets the profile step offers, and the sliders' highest value.
-#[tauri::command]
-fn profile_presets() -> (Vec<PresetChoice>, u8) {
-    let presets = pkm_profile::Preset::ALL
-        .iter()
-        .map(|preset| {
-            let profile = preset.profile();
-            PresetChoice {
-                preset: *preset,
-                label: preset.label(),
-                nesting: profile.nesting,
-                structure: profile.structure,
-            }
-        })
-        .collect();
-    (presets, pkm_profile::MAX_LEVEL)
-}
-
-/// Creates a vault in `folder` (missing or empty) named `name` with the
-/// chosen profile (kept in app config, where every client finds it), and
-/// opens it; the app may write it.
+/// Creates a new object notebook, or an empty local destination for joining.
 #[tauri::command]
 async fn create_vault(
     session: tauri::State<'_, Session>,
     config: tauri::State<'_, AppConfig>,
     folder: String,
     name: String,
-    preset: pkm_profile::Preset,
-    nesting: u8,
-    structure: u8,
     starter_content: Option<bool>,
+    joining: Option<bool>,
 ) -> Result<VaultInfo, CommandError> {
-    let profile = pkm_profile::Profile {
-        preset,
-        nesting,
-        structure,
-        custom_types: Vec::new(),
-    };
-    profile
-        .check()
-        .map_err(|error| failed("invalid_profile", error.to_string()))?;
     let path = new_vault_path(&config, &folder)?;
     let name = name.trim();
     if name.is_empty() {
         return Err(failed("invalid_name", "Give the vault a name."));
     }
     vaults::prepare_new(&path).map_err(|error| failed("invalid_folder", error.to_string()))?;
-    // The profile goes where `find_profile` looks for this vault.
-    let saved = pkm_vault_fs::default_profile_path(&path)
-        .ok_or_else(|| io::Error::other("no app configuration folder"))
-        .and_then(|file| {
-            let json = serde_json::to_vec_pretty(&profile).map_err(io::Error::other)?;
-            durable_file::write_file_durably(&file, &json, None)
-        });
-    saved.map_err(|error| {
-        failed(
-            "config_failed",
-            "The profile could not be saved. Check that the app's storage is writable, then try again.".to_string(),
-        )
-    })?;
-    // Seed the new vault from the shared core plan (T6): the same bytes
-    // the web app writes through its store. `prepare_new` already refused
-    // a non-empty folder; `seed` refuses again before writing anything.
-    // Joining sync and creating with starter content disabled both start empty.
-    if starter_content.unwrap_or(true) {
+    if !joining.unwrap_or(false) {
         let seeded_path = path.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
             let vault = Vault::open(&seeded_path)
                 .map_err(|error| failed("open_failed", "The vault could not be opened. Check that the folder exists and is readable, then try again."))?;
             vault
-                .seed()
+                .seed_object_notebook(starter_content.unwrap_or(true))
                 .map_err(|error| failed(error.code(), error.to_string()))
         })
         .await
@@ -4028,6 +4070,11 @@ async fn create_drawing(
             message: "A drawing is named .excalidraw.md or .excalidraw.".into(),
         });
     }
+    let path = session
+        .vault
+        .notebook_kind()
+        .map_err(|error| failed(error.code(), error.to_string()))?
+        .file_path(&path, None);
     let text = pkm_excalidraw::format::new_file(&path, &pkm_excalidraw::format::blank_scene())
         .map_err(|error| CommandError::Failed {
             code: error.code(),
@@ -4845,7 +4892,6 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         backup_preview,
         backup_restore,
         trim_snapshots,
-        profile_presets,
         create_vault,
         panic_worker,
         open_vault,
@@ -4910,6 +4956,14 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_folder,
         apply_folder,
         undo_folder,
+        notebook_kind,
+        find_file_wrapper,
+        undo_type_change,
+        apply_type_change,
+        preview_type_change,
+        undo_schema_change,
+        apply_schema_change,
+        preview_schema_change,
         list_trash,
         restore_from_trash,
         delete_forever,
@@ -5248,6 +5302,7 @@ fn open_vault_at(
     };
     if allow_write {
         vault.recover_folder_operations()?;
+        vault.recover_object_operations()?;
     }
     if allow_write && let Some(data) = app_data {
         // The same open path serves desktop and Android; the private store is

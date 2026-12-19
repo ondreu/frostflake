@@ -22,7 +22,10 @@ pub use pkm_objects::seed::SeedFile;
 /// templates. Hearth is seeded only by this new-vault plan; opening an
 /// existing or external vault never creates these files.
 pub fn seed_plan(today: &str) -> Vec<SeedFile> {
-    let mut files = pkm_objects::seed::seed_plan(today);
+    with_hearth(pkm_objects::seed::seed_plan(today))
+}
+
+fn with_hearth(mut files: Vec<SeedFile>) -> Vec<SeedFile> {
     for (id, source) in pkm_core::hearth::default_card_sources() {
         files.push(SeedFile {
             path: pkm_core::hearth::card_path(id).expect("fixed starter card id is safe"),
@@ -61,6 +64,17 @@ impl Vault {
         let today = today_string()?;
         let plan = seed_plan(&today);
         self.seed_with(&today, &plan)
+    }
+
+    /// Initializes a new object notebook, including the marker and types
+    /// even when the caller opts out of starter content.
+    pub fn seed_object_notebook(&self, starter_content: bool) -> Result<(), VaultError> {
+        let today = today_string()?;
+        let mut files = pkm_objects::seed::object_seed_plan(&today, starter_content);
+        if starter_content {
+            files = with_hearth(files);
+        }
+        self.seed_with(&today, &files)
     }
 
     /// [`Vault::seed`] with the date and plan given, for tests: the write

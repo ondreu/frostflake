@@ -76,6 +76,64 @@ pub fn seed_plan(today: &str) -> Vec<SeedFile> {
     files
 }
 
+/// The object notebook's mandatory marker and, when selected, starter files.
+pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
+    use crate::notebook::{NOTEBOOK_PATH, NotebookKind, OBJECT_NOTEBOOK_MARKER};
+    let mut files = vec![SeedFile {
+        path: NOTEBOOK_PATH.into(),
+        bytes: OBJECT_NOTEBOOK_MARKER.as_bytes().to_vec(),
+    }];
+    for kind in crate::object_notebook_types().types() {
+        let template = match kind.name.as_str() {
+            "Daily" => crate::generated_template(kind)
+                .replace("# {{title}}\n", "# {{date}}\n\n## Tasks\n\n- [ ] \n"),
+            _ => crate::default_template(&kind.name)
+                .map(str::to_owned)
+                .unwrap_or_else(|| crate::generated_template(kind)),
+        };
+        files.push(SeedFile {
+            path: kind.template.clone(),
+            bytes: template.into_bytes(),
+        });
+        files.push(SeedFile {
+            path: kind.base.clone(),
+            bytes: crate::plan_type_base(kind).into_bytes(),
+        });
+    }
+    if starter_content {
+        for mut file in seed_plan(today) {
+            let path = file.path.as_str();
+            match path {
+                "Start here.md" => {
+                    file.path = NotebookKind::Objects.file_path(path, Some("Notes"));
+                    let text =
+                        with_today(START_HERE, today).replacen("---\n", "---\ntype: Note\n", 1);
+                    file.bytes = text.into_bytes();
+                }
+                "Inbox/Welcome capture.md" => {
+                    file.bytes = with_today(WELCOME_CAPTURE, today)
+                        .replace(
+                            "inbox: welcome",
+                            "type: Inbox item\nprocessed: false\nprocessed_to:",
+                        )
+                        .into_bytes();
+                }
+                _ if path.starts_with("Daily/") => {
+                    file.bytes
+                        .splice(..0, b"---\ntype: Daily\n---\n".iter().copied());
+                }
+                ".frostflake/tasks.json"
+                | "Projects/Atlas.md"
+                | "People/Ada Example.md"
+                | "Tasks/Plan the week.md" => {}
+                _ => continue,
+            }
+            files.push(file);
+        }
+    }
+    files
+}
+
 const INBOX_BASE: &str = "\
 filters:
   and:

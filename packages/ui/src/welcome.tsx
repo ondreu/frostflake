@@ -2,14 +2,14 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
-import { WELCOME_COPY, presetDescription } from "./welcome-copy.ts";
+import { WELCOME_COPY } from "./welcome-copy.ts";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { useSettings } from "./settings";
 import hexafold from "../../../assets/brand/frostflake.svg?raw";
 
 // The first screen when no vault is open: recent vaults, create a vault
-// (where, its name, and how notes are organized), or open a folder from
+// (where and its name), or open a folder from
 // another app read-only. Every platform implements `VaultHost`: a folder
 // picker and paths on desktop, browser storage on web, the app's own
 // storage on mobile (Android folder picking is not wired up yet). Shared
@@ -27,14 +27,10 @@ export type KnownVault = {
   location: string;
 };
 
-export type Preset = "kepano" | "folders" | "para" | "johnny_decimal";
-export type PresetChoice = { preset: Preset; label: string; nesting: number; structure: number };
 export type VaultIntent = "create" | "join";
-export type ProfileChoice = { preset: Preset; nesting: number; structure: number };
 
 export interface VaultHost {
   listVaults(): Promise<KnownVault[]>;
-  presets(): Promise<{ presets: PresetChoice[]; max: number }>;
   /**
    * The system's folder picker; null when cancelled. Without one (web and
    * mobile), vaults live in the app's own storage, named by the vault's
@@ -48,7 +44,7 @@ export interface VaultHost {
   /** Saves the chosen folder for future vaults; existing vaults stay put. */
   setDefaultFolder?(folder: string): Promise<void>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
-  createVault(folder: string, name: string, profile: ProfileChoice,
+  createVault(folder: string, name: string,
     options?: { intent: VaultIntent; starterContent: boolean }): Promise<void>;
   /** Copies an explicitly selected Hearth card into another known app vault. */
   copyHearthArtifact?(cardId: string, targetId: string, fileName: string): Promise<void>;
@@ -69,27 +65,6 @@ export interface VaultHost {
   onProgress?(stage: "creating" | "error"): void;
 }
 
-const NESTING = [
-  t("profile.nesting.flat", "Flat"), t("profile.nesting.few", "A few folders"),
-  t("profile.nesting.type", "Folders by type"), t("profile.nesting.deep", "Deep folders by type and date"),
-];
-const STRUCTURE = [
-  t("profile.structure.plain", "Plain notes"), t("profile.structure.light", "Light templates"),
-  t("profile.structure.properties", "Templates with properties"), t("profile.structure.required", "Required properties"),
-];
-
-function Slider({ label, value, max, names, onChange }: {
-  label: string; value: number; max: number; names: string[]; onChange: (value: number) => void;
-}) {
-  return (
-    <label className="welcome-slider">
-      <span>{label}: <strong>{names[value] ?? value}</strong></span>
-      <input type="range" min={0} max={max} step={1} value={value} aria-valuetext={names[value]}
-        onChange={(event) => onChange(Number(event.target.value))} />
-    </label>
-  );
-}
-
 const createLabel = WELCOME_COPY.create;
 const joinLabel = WELCOME_COPY.join;
 
@@ -98,19 +73,9 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
   const [parent, setParent] = useState<string | null>(null);
   const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
   const [name, setName] = useState(t("welcome.defaultName", "Notes"));
-  const [choices, setChoices] = useState<{ presets: PresetChoice[]; max: number } | null>(null);
-  const [profile, setProfile] = useState<ProfileChoice | null>(null);
   const [starterContent, setStarterContent] = useState(true);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
-
-  useEffect(() => {
-    void host.presets().then((loaded) => {
-      setChoices(loaded);
-      const preset = loaded.presets.find((choice) => choice.preset === "folders") ?? loaded.presets[0];
-      if (preset) setProfile({ preset: preset.preset, nesting: Math.min(1, loaded.max), structure: Math.min(2, loaded.max) });
-    }, (error) => setMessage(errorMessage(error)));
-  }, [host]);
 
   useEffect(() => {
     if (!host.defaultFolder) return;
@@ -135,12 +100,12 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!folder || !profile) return;
+    if (!folder) return;
     setWorking(true);
     setMessage("");
     host.onProgress?.("creating");
     try {
-      await host.createVault(folder, name.trim(), profile, { intent, starterContent: !joining && starterContent });
+      await host.createVault(folder, name.trim(), { intent, starterContent: !joining && starterContent });
       onDone();
     } catch (error) {
       host.onProgress?.("error");
@@ -173,37 +138,13 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       ) : (
         <p className="instruction">{t("welcome.privateStorage", "Your notebook stays in this app’s private storage, on this device only until you set up sync.")}</p>
       )}
-      {choices && profile && !joining && (
-        <details className="welcome-options">
-          <summary>{WELCOME_COPY.customize}</summary>
-          <fieldset className="welcome-profile">
-          <legend>{t("welcome.organization", "How do you organize notes?")}</legend>
-          <label>
-            {WELCOME_COPY.startFrom}
-            <select value={profile.preset} onChange={(event) => {
-              const chosen = choices.presets.find((choice) => choice.preset === event.target.value);
-              if (chosen) setProfile({ preset: chosen.preset, nesting: chosen.nesting, structure: chosen.structure });
-            }}>
-              {choices.presets.map((choice) => <option key={choice.preset} value={choice.preset}>{choice.label}</option>)}
-            </select>
-            <small className="welcome-preset-description">{presetDescription(profile.preset)}</small>
-          </label>
-          <Slider label={t("profile.folders", "Folders")} value={profile.nesting} max={choices.max} names={NESTING}
-            onChange={(nesting) => setProfile({ ...profile, nesting })} />
-          <Slider label={t("profile.structure", "Structure")} value={profile.structure} max={choices.max} names={STRUCTURE}
-            onChange={(structure) => setProfile({ ...profile, structure })} />
-          <p className="instruction">{t("welcome.changeOrganization", "You can change this later in Settings. Changing it never moves your notes.")}</p>
-          </fieldset>
-        </details>
-      )}
       {!joining && <label className="welcome-starter">
         <input type="checkbox" checked={starterContent} disabled={working} onChange={(event) => setStarterContent(event.currentTarget.checked)} />
         {t("welcome.includeStarterContent", "Include starter notes for your notebook")}
       </label>}
-      {!choices && !message && <p role="status">{t("welcome.loadingProfiles", "Loading vault profiles…")}</p>}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
-        <button type="submit" disabled={!folder || !profile || working}>
+        <button type="submit" disabled={!folder || working}>
           {joining ? t("welcome.createLocalCopy", "Create local copy") : t("welcome.createSubmit", "Create notebook")}
         </button>
       </div>
