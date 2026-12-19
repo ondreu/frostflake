@@ -258,6 +258,13 @@ try {
       const input = page.locator("[data-explorer-inline]");
       await input.fill(name);
       await input.press("Enter");
+      // A committed folder closes its row; a refused one keeps it open with
+      // the reason beside the name, which is the failure we want to see.
+      try { await page.locator("[data-explorer-inline]").waitFor({ state: "detached", timeout: 4000 }); }
+      catch (error) {
+        const problem = await page.locator(".explorer-inline-problem").textContent().catch(() => null);
+        throw new Error(`${name} was refused: ${problem}`, { cause: error });
+      }
     };
     await newFolder("R11 First");
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 First\//.test(path))));
