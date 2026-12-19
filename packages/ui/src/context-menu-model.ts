@@ -70,7 +70,9 @@ export type TabMenuCaps = {
  *  apply and are absent; a pin action is only possible when tabs support it. */
 export function tabMenuItems(kind: TabMenuKind, caps: TabMenuCaps): ExplorerMenuItem[] {
   const entries: ExplorerMenuItem[] = [
-    { id: "close", label: t("tab.close", "Close"), disabled: false, shortcut: "Delete" },
+    // No Delete shortcut here: on a focused tab the app's Delete key closes
+    // the tab, and the browser owns Ctrl+W. Neither belongs on this row.
+    { id: "close", label: t("tab.close", "Close"), disabled: false },
   ];
   if (caps.othersCount > 0) entries.push({ id: "closeOthers", label: t("tab.closeOthers", "Close others"), disabled: false });
   if (caps.rightCount > 0) entries.push({ id: "closeToRight", label: t("tab.closeToRight", "Close to the right"), disabled: false });
@@ -85,9 +87,28 @@ export function tabMenuItems(kind: TabMenuKind, caps: TabMenuCaps): ExplorerMenu
   entries.push({ id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"),
     disabled: !caps.canWrite || !caps.hasTrash,
     hint: !caps.canWrite ? readOnly : !caps.hasTrash ? t("explorer.notAvailableYet", "Not available yet") : undefined,
-    shortcut: "Delete" });
+  });
   if (caps.hasPin) entries.push({ id: "pin", label: t("tab.pin", "Pin tab"), disabled: false });
   return entries;
+}
+
+/** The generic editing group. Each command is one row, and Undo is either the
+ *  Explorer's named action or the editor's own text Undo — never a dead entry
+ *  shown in an Explorer with nothing to undo. */
+export type MenuRow = { id: string; label: string };
+export function editingMenuGroups(input: { undoLabel: string; editorFocus: boolean }): MenuRow[][] {
+  const undo: MenuRow[] = input.undoLabel
+    ? [{ id: "explorerUndo", label: input.undoLabel }]
+    : input.editorFocus ? [{ id: "undo", label: t("common.undo", "Undo") }] : [];
+  return [
+    [...undo, { id: "redo", label: t("common.redo", "Redo") }],
+    [
+      { id: "cut", label: t("common.cut", "Cut") },
+      { id: "copy", label: t("common.copy", "Copy") },
+      { id: "paste", label: t("common.paste", "Paste") },
+      { id: "selectAll", label: t("common.selectAll", "Select all") },
+    ],
+  ];
 }
 
 /** The editor's link menu. Opening a link reuses the renderer's own handler;
@@ -112,7 +133,8 @@ export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps
     { id: "duplicate", label: t("explorer.duplicate", "Duplicate"), disabled: !editable || !caps.hasDuplicate,
       hint: editable && !caps.hasDuplicate ? t("explorer.notAvailableYet", "Not available yet") : undefined },
     { id: "copyPath", label: t("common.copyPath", "Copy path"), disabled: false },
-    { id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"), disabled: !editable },
+    { id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"), disabled: !editable,
+      shortcut: "Delete" },
   ];
   if (kind === "folder") return [
     { id: "newNoteHere", label: t("explorer.newNoteHere", "New note here"), disabled: !editable },

@@ -15,7 +15,10 @@ test("slice 2: a document tab offers the conventional actions and the shortcuts 
     assert.ok(ids.includes(id), `missing tab menu action ${id}: ${ids.join(",")}`);
   }
   assert.equal(items.find((item: any) => item.id === "rename").shortcut, "F2", "Explorer rename is F2");
-  assert.equal(items.find((item: any) => item.id === "delete").shortcut, "Delete", "Explorer trash is Delete");
+  assert.equal(items.find((item: any) => item.id === "close").shortcut, undefined,
+    "the app does not handle Ctrl+W and Delete closes a focused tab, so Close has no key");
+  assert.equal(items.find((item: any) => item.id === "delete").shortcut, undefined,
+    "Delete on a tab closes it; only the Explorer row's Trash advertises Delete");
   assert.equal(ids.includes("pin"), false, "tabs have no pin action, so it is not shown");
 });
 
