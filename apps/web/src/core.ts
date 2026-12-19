@@ -131,6 +131,25 @@ export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: numb
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
+/** Content hashes of the built `public/*.wasm` files, injected by vite.config.ts. */
+declare const __FF_WASM_VERSIONS__: Record<string, string> | undefined;
+
+/**
+ * A WASM file's URL with its content hash as `?v=`, so an HTTP or CDN cache
+ * (the files are served `immutable`) can never pair a new build's JavaScript
+ * with an old build's WebAssembly. Without a known hash (dev server, tests)
+ * the plain path is used.
+ */
+export function versionedWasmUrl(base: string, name: string, versions: Record<string, string> | undefined): string {
+  const version = versions?.[name];
+  return version ? `${base}${name}?v=${version}` : `${base}${name}`;
+}
+
+function wasmUrl(name: string): string {
+  return versionedWasmUrl(import.meta.env.BASE_URL, name,
+    typeof __FF_WASM_VERSIONS__ === "undefined" ? undefined : __FF_WASM_VERSIONS__);
+}
+
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
   files: [string, string][];
@@ -405,7 +424,7 @@ let mermaidModule: Promise<MermaidExports> | null = null;
  * loader runs one call against the module (allocating inputs and
  * reading the JSON result), mirroring `withInputs` in `loadCore`.
  */
-function loadMermaid(url = `${import.meta.env.BASE_URL}pkm_mermaid.wasm`): Promise<{
+function loadMermaid(url = wasmUrl("pkm_mermaid.wasm")): Promise<{
   call(name: "pkm_mermaid_model" | "pkm_mermaid_edit", inputs: Uint8Array[]): [number, string];
 }> {
   mermaidModule ??= (async () => {
@@ -469,7 +488,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * writer out of the size-capped main module. The ABI matches `loadMermaid`,
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
-export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
+export function loadSheets(url = wasmUrl("pkm_sheets.wasm")): Promise<{
   call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
@@ -548,7 +567,7 @@ let tasksModule: Promise<TasksExports> | null = null;
  * planner and the natural-date/recurrence rules out of the size-capped
  * main module. The ABI matches `loadMermaid` (JSON results as text).
  */
-export function loadTasks(url = `${import.meta.env.BASE_URL}pkm_tasks.wasm`): Promise<{
+export function loadTasks(url = wasmUrl("pkm_tasks.wasm")): Promise<{
   call(name: "pkm_task_completion" | "pkm_natural_date", inputs: Uint8Array[]): [number, string];
 }> {
   tasksModule ??= (async () => {
@@ -601,7 +620,7 @@ let templateModule: Promise<TemplateExports> | null = null;
  * Loads `pkm_template.wasm` on first create or template use (see `loadSheets`).
  * A failed load clears the cache and rejects typed so the next call retries.
  */
-export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
+export function loadTemplate(url = wasmUrl("pkm_template.wasm")): Promise<{
   plan(request: TemplateInsertRequest): TemplateInsertPlan;
   planNote(request: TemplateNoteRequest): TemplateNote;
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
@@ -723,7 +742,7 @@ let workflowsModule: Promise<WorkflowsExports> | null = null;
  * with a typed `{code: "workflows_unavailable", message}` so callers show
  * an error instead of a blank UI; a later call retries the load.
  */
-export function loadWorkflows(url = `${import.meta.env.BASE_URL}pkm_workflows.wasm`): Promise<{
+export function loadWorkflows(url = wasmUrl("pkm_workflows.wasm")): Promise<{
   call(name: keyof WorkflowsExports & string, inputs: Uint8Array[]): [number, string];
 }> {
   workflowsModule ??= (async () => {
@@ -783,7 +802,7 @@ let hearthModule: Promise<HearthExports> | null = null;
  * validation and the starter card sources) out of the size-capped main
  * module. The ABI matches `loadSheets`: the result stays bytes.
  */
-export function loadHearth(url = `${import.meta.env.BASE_URL}pkm_hearth.wasm`): Promise<{
+export function loadHearth(url = wasmUrl("pkm_hearth.wasm")): Promise<{
   call(name: "pkm_hearth_layout_validate" | "pkm_hearth_layout_serialize" | "pkm_hearth_card_path" | "pkm_hearth_seed_files", inputs: Uint8Array[]): [number, Uint8Array];
   defaultLayout(): [number, Uint8Array];
 }> {
@@ -845,7 +864,7 @@ let attachmentsModule: Promise<AttachmentsExports> | null = null;
  * out of the size-capped `pkm_web.wasm`. The plain byte result matches
  * `loadSheets`; both planners speak JSON in and out.
  */
-export function loadAttachments(url = `${import.meta.env.BASE_URL}pkm_attachments.wasm`): Promise<{
+export function loadAttachments(url = wasmUrl("pkm_attachments.wasm")): Promise<{
   call(name: "pkm_plan_attachment" | "pkm_plan_folder_import", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   attachmentsModule ??= (async () => {
@@ -876,7 +895,7 @@ export function loadAttachments(url = `${import.meta.env.BASE_URL}pkm_attachment
   }));
 }
 
-export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`): Promise<Core> {
+export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
   const wasm = instance.exports as unknown as Exports;
 
@@ -1620,7 +1639,7 @@ let importModule: Promise<ImportExports> | null = null;
  * raw bytes: `[u32 LE json_len][JSON][byte blob]`, so note bytes never go
  * through JSON or base64.
  */
-export function loadImport(url = `${import.meta.env.BASE_URL}pkm_import.wasm`): Promise<{
+export function loadImport(url = wasmUrl("pkm_import.wasm")): Promise<{
   call(name: "pkm_import_preview" | "pkm_import_prepare" | "pkm_import_report", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   importModule ??= (async () => {

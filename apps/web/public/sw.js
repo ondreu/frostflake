@@ -97,7 +97,9 @@ self.addEventListener("fetch", (event) => {
     }
     // Only exact build-manifest paths are served from the cache; everything
     // else goes to the network and is never written into a cache.
-    const hit = cache ? await cache.match(request) : null;
+    // WASM URLs carry their content hash as ?v= (core.ts wasmUrl); the cache
+    // holds one build, so the path alone names the right bytes.
+    const hit = cache ? await cache.match(request, { ignoreSearch: target.pathname.endsWith(".wasm") }) : null;
     return hit ?? fetch(request);
   })());
 });

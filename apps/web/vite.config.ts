@@ -88,7 +88,20 @@ function offlineShell(): Plugin {
   };
 }
 
+/** The first 16 hex digits of each `public/*.wasm` file's SHA-256 (see core.ts `wasmUrl`). */
+function wasmVersions(): Record<string, string> {
+  const dir = fileURLToPath(new URL("./public/", import.meta.url));
+  const versions: Record<string, string> = {};
+  let names: string[] = [];
+  try { names = readdirSync(dir).filter((name) => name.endsWith(".wasm")); } catch { return versions; }
+  for (const name of names.sort()) {
+    versions[name] = createHash("sha256").update(readFileSync(join(dir, name))).digest("hex").slice(0, 16);
+  }
+  return versions;
+}
+
 export default defineConfig({
+  define: { __FF_WASM_VERSIONS__: JSON.stringify(wasmVersions()) },
   build: { target: "es2022", assetsInlineLimit: 0 },
   plugins: [contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
