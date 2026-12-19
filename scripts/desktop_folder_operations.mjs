@@ -91,5 +91,14 @@ exec ${quote(binary)} ${quote(vault)} --allow-write
   console.log("Desktop folder preview, move, Trash and Undo passed.");
 } finally {
   if (session) await request("DELETE", `/session/${session}`).catch(() => undefined);
-  await rm(workspace, { recursive: true, force: true });
+  // WebKit can still write its shader cache just after the WebDriver session
+  // closes. Retry the same removal so a race in teardown cannot fail a
+  // scenario whose assertions all passed.
+  for (let attempt = 0; ; attempt += 1) {
+    try { await rm(workspace, { recursive: true, force: true }); break; }
+    catch (error) {
+      if (error?.code !== "ENOTEMPTY" || attempt >= 9) throw error;
+      await new Promise((done) => setTimeout(done, 250));
+    }
+  }
 }
