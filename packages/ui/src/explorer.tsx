@@ -5,10 +5,11 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
-import { movePath, nextSelection, parentFolder, renameTitle, targetFolder, type ExplorerRow, type ExplorerSelection } from "./explorer-model.ts";
+import { explorerUndoLabel, movePath, nextSelection, parentFolder, renameTitle, targetFolder,
+  type ExplorerUndo, type ExplorerRow, type ExplorerSelection } from "./explorer-model.ts";
 import { announceNewBase, createNewBase, NEW_BASE_CREATED } from "./new-base.ts";
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
-import { ExplorerInlineRow, NewFromTemplateDialog, NewMenu, useLongPress } from "./explorer-controls";
+import { ExplorerInlineRow, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -47,6 +48,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   onDeleted?: (path: string, trashPath?: string) => void;
   /** A note was moved or renamed in the tree: retarget open tabs. */
   onMoved?: (moved: Snapshot, from: string) => void;
+  /** The panel owns Undo, so Ctrl+Z and the menu work wherever focus is. */
+  onUndoChange?: (undo: ExplorerUndo | null) => void;
+  /** Named Undo shown in the Explorer's context menu; empty means no action. */
+  undoLabel?: string;
 }) {
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
@@ -56,9 +61,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const [making, setMaking] = useState(false);
   const [templateFolder, setTemplateFolder] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [moveUndo, setMoveUndo] = useState<{ from: string; to: string; revision: string } | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
+  const [touchGhost, setTouchGhost] = useState<{ path: string; label: string; x: number; y: number } | null>(null);
   const dragCancelled = useRef(false);
   const draggingRef = useRef<string | null>(null);
   const hoverTimer = useRef<number | null>(null);
@@ -66,7 +71,40 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const folderInput = useRef<HTMLInputElement | null>(null);
   const editable = canWrite && !disabled;
 
-  const longPress = useLongPress(() => { suppressClickUntil.current = Date.now() + 800; });
+  function rowLabel(path: string): string {
+    return [...listings.values()].flatMap((listing) => listing.entries)
+      .find((entry) => entry.path === path)?.name ?? path.split("/").pop() ?? path;
+  }
+
+  // Touch drag reuses the mouse move path below; the gesture itself decides
+  // hold, scroll, drag, drop and the long-press menu (never both).
+  const touch = useExplorerTouchDrag({
+    onHold: (path, x, y) => {
+      suppressClickUntil.current = Date.now() + 800;
+      setTouchGhost({ path, label: rowLabel(path), x, y });
+    },
+    onStart: (path) => {
+      dragCancelled.current = false;
+      draggingRef.current = path;
+      setDragging(path);
+    },
+    onMove: (x, y, target) => {
+      setTouchGhost((ghost) => ghost ? { ...ghost, x, y } : null);
+      setDropFolder(target);
+    },
+    onEnd: (path, target) => {
+      clearDrag();
+      setTouchGhost(null);
+      if (target !== null) void moveTo(path, target);
+    },
+    onCancel: () => { clearDrag(); setTouchGhost(null); },
+    onMenu: (path, x, y) => {
+      const row = document.querySelector<HTMLElement>(`[data-explorer-note="${CSS.escape(path)}"]`);
+      row?.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, clientX: x, clientY: y,
+      }));
+    },
+  });
 
   const load = useCallback(async (folder: string, cursor?: string | null) => {
     try {
@@ -267,7 +305,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     try {
       const snap = await host.readNote(path);
       const moved = await host.moveNote(path, snap.revision, plan.path);
-      setMoveUndo({ from: path, to: moved.path, revision: moved.revision });
+      onUndoChange?.({ kind: "move", from: path, to: moved.path, revision: moved.revision, path });
       onMoved?.(moved, path);
       setSelection({ kind: "note", path: moved.path });
       if (folder) setExpanded((all) => new Set(all).add(folder));
@@ -279,26 +317,13 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
   }
 
-  async function undoMove() {
-    if (!host.moveNote || !moveUndo || !editable) return;
-    const target = moveUndo;
-    setMoveUndo(null);
-    try {
-      const moved = await host.moveNote(target.to, target.revision, target.from);
-      onMoved?.(moved, target.to);
-      setSelection({ kind: "note", path: moved.path });
-      void load(parentFolder(target.to));
-      void load(parentFolder(moved.path));
-      onImported?.(t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path }));
-    } catch (error) {
-      onImported?.(errorMessage(error));
-    }
-  }
-
   async function createNoteIn(folder: string) {
     if (!host.createNote || !editable) return;
     try {
       const receipt = await host.createNote({ title: "New note", folder });
+      onUndoChange?.("revision" in receipt
+        ? { kind: "create", path: receipt.path, revision: receipt.revision }
+        : null);
       void load(folder);
       onImported?.(t("explorer.noteCreated", "Created {path}.", { path: receipt.path }));
       open(receipt.path);
@@ -371,7 +396,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     try {
       const moved = await host.renameNote({ path: inline.path, newTitle: plan.title });
       setInline(null);
-      setMoveUndo({ from: inline.path, to: moved.path, revision: moved.revision });
+      onUndoChange?.({ kind: "rename", from: inline.path, to: moved.path, revision: moved.revision, path: moved.path });
       onMoved?.(moved, inline.path);
       setSelection({ kind: "note", path: moved.path });
       void load(parentFolder(inline.path));
@@ -565,11 +590,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing} hasBase={!!host.createBaseFile}
           onCommand={(command) => handleCommand.current(command, "")} />
       </div>
-      {moveUndo && <p className="explorer-move-notice" role="status">
-        <span>{t("explorer.moveDone", "Moved {path}.", { path: moveUndo.to })}</span>
-        <button type="button" className="secondary" data-explorer-undo onClick={() => void undoMove()}>
-          {t("explorer.undoMove", "Undo")}</button>
-      </p>}
       {templateFolder !== null && <NewFromTemplateDialog host={host} folder={templateFolder}
         onClose={() => setTemplateFolder(null)}
         onCreated={(receipt, message) => { setTemplateFolder(null); void load(templateFolder); onImported?.(message); open(receipt.path); }} />}
@@ -589,9 +609,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
           </button>
         </div>
       )}
-      <nav aria-label="Files" className={dragging ? "is-dragging" : ""}
-        data-explorer-caps={JSON.stringify(caps)}
-        {...longPress}
+      <nav aria-label="Files" className={dragging || touchGhost ? "is-dragging" : ""}
+        data-explorer-caps={JSON.stringify(caps)} data-explorer-undo={undoLabel ?? ""}
+        {...touch}
         onKeyDown={onTreeKey}
         onDragOver={(event) => dragOver(event, "")}
         onDragLeave={(event) => dragOut(event, "")}
@@ -602,8 +622,14 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
             ? <p className="tree-note" style={{ paddingLeft: 26 }}>{t("explorer.noNotesYet", "No notes yet")}</p> : null;
         })()}</div>
         {render("", 0)}
-        <div className="explorer-empty" data-explorer-empty="root" aria-label={t("explorer.emptyArea", "Empty area")} />
+        <div className={`explorer-empty${dropFolder === "" ? " is-drop-target" : ""}`}
+          data-explorer-empty="root" aria-label={t("explorer.emptyArea", "Empty area")} />
       </nav>
+      {touchGhost && <div className="touch-drag-ghost" data-touch-drag-ghost aria-hidden="true"
+        style={{ left: touchGhost.x, top: touchGhost.y }}>
+        <Icon name="file" />
+        <span>{touchGhost.label}</span>
+      </div>}
     </>
   );
 }
@@ -797,12 +823,69 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   onMoved?: (moved: Snapshot, from: string) => void;
 }) {
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
-  const [trashUndo, setTrashUndo] = useState<{ path: string; trashPath: string } | null>(null);
+  // One last action for the whole Explorer: the menu and Ctrl+Z both reverse
+  // it, and the label says which action it is. Deletes restore from Trash.
+  const [undo, setUndo] = useState<ExplorerUndo | null>(null);
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  const undoLabel = explorerUndoLabel(undo?.kind ?? null);
   const mode = stored === "objects" && objects ? "objects" : stored === "tags" && host.tagTree ? "tags" : "files";
   function choose(next: ExplorerMode) {
     setMode(next);
     try { localStorage.setItem(MODE_KEY, next); } catch { /* not kept */ }
   }
+
+  const performUndo = useCallback(async () => {
+    const action = undoRef.current;
+    if (!action || disabled) return;
+    try {
+      if (action.kind === "delete" && host.restoreFromTrash && action.trashPath) {
+        const restored = await host.restoreFromTrash(action.trashPath);
+        setUndo(null);
+        onImported?.(t("trash.restored", "Restored {path}.", { path: restored.path }));
+        return;
+      }
+      if (action.kind === "create" && host.deleteNote && action.revision) {
+        const deleted = await host.deleteNote({ path: action.path, expectedRevision: action.revision });
+        setUndo(null);
+        onDeleted?.(action.path, deleted.trashPath);
+        onImported?.(t("explorer.createUndone", "Removed the new note {path} to Trash.", { path: action.path }));
+        return;
+      }
+      if ((action.kind === "move" || action.kind === "rename") && host.moveNote
+        && action.from && action.to && action.revision) {
+        const moved = await host.moveNote(action.to, action.revision, action.from);
+        setUndo(null);
+        onMoved?.(moved, action.to);
+        onImported?.(t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path }));
+      }
+    } catch (error) {
+      // A stale revision or external edit refuses the undo; keep the action
+      // visible so the user can decide, and say what happened.
+      onImported?.(errorMessage(error));
+    }
+  }, [disabled, host, onImported, onDeleted, onMoved]);
+
+  // Ctrl/Cmd+Z reverses the last Explorer action when focus is outside an
+  // editor; inside a text field or ProseMirror the editor keeps its own undo.
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" || event.altKey) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.closest('.ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input, select')) return;
+      if ((event.target as HTMLElement | null)?.closest?.('.ProseMirror, [contenteditable="true"], textarea, input')) return;
+      if (!undoRef.current) return;
+      event.preventDefault();
+      void performUndo();
+    };
+    const command = () => { void performUndo(); };
+    window.addEventListener("keydown", key);
+    window.addEventListener("pkm-explorer-undo", command);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("pkm-explorer-undo", command);
+    };
+  }, [performUndo]);
   return (
     <section className="explorer" aria-label="Explorer">
       <div className="explorer-head">
@@ -815,21 +898,16 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         </div>
         {tools}
       </div>
-      {trashUndo && host.restoreFromTrash && <p className="explorer-trash-notice" role="status">
+      {undo && <p className="explorer-trash-notice" role="status">
         <button type="button" className="secondary trash-undo" disabled={disabled}
-          onClick={() => {
-            const target = trashUndo;
-            void host.restoreFromTrash!(target.trashPath).then(() => {
-              setTrashUndo(null);
-              onImported?.(t("trash.restored", "Restored {path}.", { path: target.path }));
-            }, () => { /* The shell keeps the error text; the notice stays until restored. */ });
-          }}>{explorerDeleteNotice(t)}</button>
+          onClick={() => void performUndo()}>{undo.kind === "delete" ? explorerDeleteNotice(t) : undoLabel}</button>
       </p>}
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem} onDeleted={(path, trashPath) => {
-          onDeleted?.(path, trashPath);
-          if (trashPath && host.restoreFromTrash) setTrashUndo({ path, trashPath });
-        }} />
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem}
+          onUndoChange={setUndo} undoLabel={undoLabel} onDeleted={(path, trashPath) => {
+            onDeleted?.(path, trashPath);
+            if (trashPath && host.restoreFromTrash) setUndo({ kind: "delete", path, trashPath });
+          }} />
         : mode === "tags" ? <TagExplorer host={host} refresh={refresh} open={open} />
           : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>

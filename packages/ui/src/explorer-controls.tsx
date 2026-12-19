@@ -3,6 +3,8 @@ import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { templateLabel, useTemplates } from "./templates";
+import { TOUCH_HOLD_MS, touchDragDown, touchDragEnd, touchDragEscape, touchDragHold, touchDragMove,
+  type TouchDragState } from "./explorer-model.ts";
 
 // The Explorer's one New control, its inline name row and the template
 // picker. Each owns only its own DOM; all writes go through the host.
@@ -138,40 +140,140 @@ export function ExplorerInlineRow({ value, depth, problem, onCommit, onCancel }:
   </div>;
 }
 
-/** Touch and mouse-right-click open the same menu. A long press fires a
- *  contextmenu event on the pressed row; the click that follows is ignored. */
-export function useLongPress(suppress: () => void) {
+/** Where a touch release lands: a folder row, a note's parent folder, or the
+ *  tree root. Outside the Explorer is no target, so releasing there is a
+ *  cancel and never moves a note. */
+export function touchDropTarget(x: number, y: number): string | null {
+  const element = document.elementFromPoint(x, y) as HTMLElement | null;
+  if (!element) return null;
+  const folder = element.closest<HTMLElement>("[data-explorer-folder]");
+  if (folder) return folder.dataset.explorerFolder ?? null;
+  const note = element.closest<HTMLElement>("[data-explorer-note]");
+  if (note) {
+    const path = note.dataset.explorerNote ?? "";
+    const slash = path.lastIndexOf("/");
+    return slash < 0 ? "" : path.slice(0, slash);
+  }
+  return element.closest("[data-explorer-caps]") ? "" : null;
+}
+
+export type TouchDragHandlers = {
+  /** The hold fired: show the ghost and swallow the tap that follows. */
+  onHold: (path: string, x: number, y: number) => void;
+  /** Movement after the hold: the same drag state a mouse drag uses. */
+  onStart: (path: string) => void;
+  onMove: (x: number, y: number, target: string | null) => void;
+  onEnd: (path: string, target: string | null) => void;
+  onCancel: () => void;
+  /** Held and released without moving: long-press context menu. */
+  onMenu: (path: string, x: number, y: number) => void;
+};
+
+const IDLE: TouchDragState = { phase: "idle", path: "", x: 0, y: 0, startX: 0, startY: 0 };
+
+/**
+ * One touch gesture for the Explorer: a ~450 ms hold arms a drag, movement
+ * before that is a scroll, movement after it drags a ghost, and a release in
+ * place opens the same context menu a right click opens. No pointer capture:
+ * it would retarget clicks on the rows below the gesture.
+ */
+export function useExplorerTouchDrag(handlers: TouchDragHandlers) {
+  const current = useRef(handlers);
+  current.current = handlers;
+  const state = useRef<TouchDragState>(IDLE);
   const timer = useRef<number | null>(null);
-  const start = useRef<{ x: number; y: number; target: HTMLElement } | null>(null);
-  function clear() {
+  const root = useRef<HTMLElement | null>(null);
+
+  function clearTimer() {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
   }
+  function reset() {
+    clearTimer();
+    if (root.current) delete root.current.dataset.touchDrag;
+    state.current = IDLE;
+  }
+  useEffect(() => () => clearTimer(), []);
+
+  // The page must not scroll under a drag. React's touch listeners are
+  // passive, so prevention lives in a native non-passive listener.
+  useEffect(() => {
+    const move = (event: globalThis.TouchEvent) => {
+      if (state.current.phase !== "armed" && state.current.phase !== "dragging") return;
+      if (event.cancelable) event.preventDefault();
+      const touch = event.touches[0];
+      if (!touch) return;
+      const edge = 72;
+      if (touch.clientY < edge) window.scrollBy(0, -12);
+      else if (touch.clientY > window.innerHeight - edge) window.scrollBy(0, 12);
+      const main = document.querySelector<HTMLElement>(".phone-main");
+      if (main && main.scrollHeight > main.clientHeight) {
+        const box = main.getBoundingClientRect();
+        if (touch.clientY < box.top + edge) main.scrollBy(0, -12);
+        else if (touch.clientY > box.bottom - edge) main.scrollBy(0, 12);
+      }
+    };
+    window.addEventListener("touchmove", move, { passive: false });
+    return () => window.removeEventListener("touchmove", move);
+  }, []);
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || state.current.phase === "idle" || state.current.phase === "cancelled") return;
+      state.current = touchDragEscape(state.current);
+      reset();
+      current.current.onCancel();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
   function down(event: TouchEvent<HTMLElement>) {
     const touch = event.touches[0];
     if (!touch) return;
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-explorer-note], [data-explorer-folder], [data-explorer-empty]");
-    if (!target) return;
-    clear();
-    start.current = { x: touch.clientX, y: touch.clientY, target };
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-explorer-note]");
+    if (!row || row.hasAttribute("disabled")) return;
+    const path = row.dataset.explorerNote ?? "";
+    root.current = row.closest<HTMLElement>("[data-explorer-caps]");
+    clearTimer();
+    state.current = touchDragDown(path, touch.clientX, touch.clientY);
     timer.current = window.setTimeout(() => {
-      const pressed = start.current;
-      if (!pressed) return;
-      suppress();
-      pressed.target.dispatchEvent(new MouseEvent("contextmenu", {
-        bubbles: true, cancelable: true, clientX: pressed.x, clientY: pressed.y,
-      }));
-      start.current = null;
-    }, 500);
+      if (state.current.phase !== "pending") return;
+      const pressed = state.current;
+      state.current = touchDragHold(pressed);
+      if (root.current) root.current.dataset.touchDrag = "active";
+      current.current.onHold(pressed.path, pressed.startX, pressed.startY);
+    }, TOUCH_HOLD_MS);
   }
+
   function move(event: TouchEvent<HTMLElement>) {
     const touch = event.touches[0];
-    if (start.current && touch && (Math.abs(touch.clientX - start.current.x) > 8 || Math.abs(touch.clientY - start.current.y) > 8)) clear();
+    if (!touch) return;
+    const before = state.current.phase;
+    state.current = touchDragMove(state.current, touch.clientX, touch.clientY);
+    if (before !== "dragging" && state.current.phase === "dragging") {
+      current.current.onStart(state.current.path);
+    }
+    if (state.current.phase === "dragging") {
+      current.current.onMove(touch.clientX, touch.clientY, touchDropTarget(touch.clientX, touch.clientY));
+    }
   }
-  return {
-    onTouchStart: down,
-    onTouchMove: move,
-    onTouchEnd: clear,
-    onTouchCancel: clear,
+
+  function end() {
+    const result = touchDragEnd(state.current);
+    reset();
+    if (root.current && result.action === "menu") {
+      root.current.dataset.touchMenuUntil = String(Date.now() + 800);
+    }
+    if (result.action === "drop") current.current.onEnd(result.path, touchDropTarget(result.x, result.y));
+    else if (result.action === "menu") current.current.onMenu(result.path, result.x, result.y);
+    else current.current.onCancel();
+  }
+
+  const cancel = () => {
+    const active = state.current.phase === "armed" || state.current.phase === "dragging";
+    reset();
+    if (active) current.current.onCancel();
   };
+  return { onTouchStart: down, onTouchMove: move, onTouchEnd: end, onTouchCancel: cancel };
 }
