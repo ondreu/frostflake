@@ -94,11 +94,8 @@ async function expand(page, path) {
     if ((await row.getAttribute("aria-expanded")) === "true") continue;
     await row.click();
     // The child row can mount before React has committed the parent's expanded
-    // set. Wait for this folder's own listing before touching a child row.
-    await page.waitForFunction((at) => {
-      const li = document.querySelector(`[data-explorer-folder="${at}"]`)?.closest("li");
-      return !!li && !li.textContent.includes("Loading…");
-    }, folder, { timeout: 30000 });
+    // set; give that commit and the folder read time before touching a child.
+    await page.waitForTimeout(1200);
   }
 }
 async function selectFolder(page, path) {
