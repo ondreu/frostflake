@@ -1129,7 +1129,9 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
   border-radius: var(--radius-card); box-shadow: var(--elevation-dialog);
 }
 .app-context-menu button {
-  justify-content: flex-start; width: 100%; min-width: 0; box-sizing: border-box;
+  /* Block-level rows: inline-flex buttons concatenate their text in innerText
+     and assistive tech reads "UndoRedo" as one control. */
+  display: flex; justify-content: flex-start; width: 100%; min-width: 0; box-sizing: border-box;
   min-height: var(--control-height); padding-inline: var(--space-3);
   border-radius: var(--radius-control); background: transparent; color: var(--color-text);
   box-shadow: none; font-size: var(--type-ui); font-weight: 450;
