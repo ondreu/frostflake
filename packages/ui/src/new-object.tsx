@@ -3,7 +3,7 @@ import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, t
 import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { createdSentence, directCreateReceipt, directCreateRequest, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
+import { createdSentence, directCreateRequest, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -193,16 +193,15 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   }, []);
 
   async function createDirect(chosen: ObjectType | undefined = type) {
-    if (!chosen || !host.createNote || busy || !canWrite || started.current === chosen.name) return;
+    if (!chosen || !host.createObject || busy || !canWrite || started.current === chosen.name) return;
     started.current = chosen.name;
     setBusy(true);
     setProblem("");
     try {
       const paths = await host.listPaths?.() ?? [];
       const request = directCreateRequest(chosen, paths);
-      const note = await host.createNote(request);
+      const receipt = await host.createObject(request);
       selectCreatedTitle(request.title, document, window, (fn) => { requestAnimationFrame(fn); });
-      const receipt = directCreateReceipt(note, chosen);
       onCreated(receipt, createdSentence(receipt));
     } catch (error) {
       // A refused name or missing template leaves the picker usable for a try

@@ -1,4 +1,4 @@
-import type { CreateNoteRequest, DetectedObjectCandidate, Json, NoteReceipt, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
+import type { CreateObjectRequest, DetectedObjectCandidate, Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
 import { t } from "./i18n.ts";
 
 // Object types in the UI: the Settings form's state, the file it writes, the
@@ -279,26 +279,14 @@ export function newObjectTitle(typeName: string, paths: string[] = []): string {
 }
 
 /**
- * One revision-checked `createNote` request for a direct object: its title,
- * the type's folder, and its template. The template renders `{{title}}` and
- * `{{date}}` (today) in the core; empty keys stay empty for the properties
- * panel, so nothing is written directly by the UI.
+ * One revision-checked host request for a direct object: its type and a
+ * unique title. No property values are sent, so the type's template renders
+ * its own presets and leaves the rest empty for the properties card. The
+ * object-aware host path is required here: a note template renderer refuses
+ * declared-property variables such as `{% if status %}` (Knap conditionals).
  */
-export function directCreateRequest(type: ObjectType, paths: string[] = []): CreateNoteRequest {
-  return {
-    title: newObjectTitle(type.name, paths),
-    folder: type.folder || "",
-    templatePath: type.template || undefined,
-  };
-}
-
-/** The shell receipt for a direct object: `createNote` leaves the type's base as it is. */
-export function directCreateReceipt(note: NoteReceipt, type: ObjectType): ObjectReceipt {
-  return {
-    path: note.path,
-    revision: note.revision ?? "",
-    base: { status: "unchanged", path: type.base ?? "" },
-  };
+export function directCreateRequest(type: ObjectType, paths: string[] = []): CreateObjectRequest {
+  return { type: type.name, title: newObjectTitle(type.name, paths) };
 }
 
 /**
