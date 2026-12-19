@@ -336,8 +336,7 @@ try {
   await home.locator(`.phone-doc .note-header[data-path="${graceNote}"]`).waitFor({ state: "attached" });
   assert.equal(await home.getByRole("dialog", { name: "New object" }).count(), 0,
     "the phone type pick creates at once, with no form");
-  assert.equal(await home.evaluate(() => window.getSelection()?.toString()), "New Person",
-    "the new title is selected for rename on the phone too");
+  await home.waitForFunction(() => window.getSelection()?.toString() === "New Person", null, { timeout: 15_000 });
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone-new.png") });
   const grace = (await bytes(home, graceNote)).toString("utf8");
   assert.match(grace, /^---\ntype: Person\n/);

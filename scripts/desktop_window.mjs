@@ -1357,8 +1357,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null`);
   assert.equal(await objectsWindow.run("return document.querySelector('dialog.new-object[open]') !== null"), false,
     "choosing a type creates at once, with no form");
-  assert.equal(await objectsWindow.run("return window.getSelection()?.toString()"), "New Person",
-    "the new title is selected for rename");
+  await objectsWindow.until("return window.getSelection()?.toString() === 'New Person'");
   const adaText = await readFile(join(objectsVault, ada), "utf8");
   assert.match(adaText, /Active: yes/, "a conditional section renders through Knap on desktop");
   assert.match(adaText, /type: Person\n/);
