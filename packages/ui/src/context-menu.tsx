@@ -85,9 +85,11 @@ export function AppContextMenu() {
       // A touch drag suppresses the browser's own long-press context menu;
       // the gesture opens this menu itself on release in place.
       const explorerRoot = target?.closest<HTMLElement>("[data-explorer-caps]");
-      if (explorerRoot?.dataset.touchDrag === "active") return;
+      // Still prevent the browser menu: returning alone leaves Android's own
+      // long-press menu on screen under our drag/gesture menu.
+      if (explorerRoot?.dataset.touchDrag === "active") { event.preventDefault(); return; }
       if (explorerRoot?.dataset.touchMenuUntil
-        && Date.now() < Number(explorerRoot.dataset.touchMenuUntil)) return;
+        && Date.now() < Number(explorerRoot.dataset.touchMenuUntil)) { event.preventDefault(); return; }
       editorFocus.current = !!target?.closest('.ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input, select, .doc-scroll');
       event.preventDefault();
       row.current = target?.closest<HTMLElement>("[data-open-path]") ?? null;

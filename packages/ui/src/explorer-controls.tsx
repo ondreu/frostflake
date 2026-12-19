@@ -262,12 +262,13 @@ export function useExplorerTouchDrag(handlers: TouchDragHandlers) {
   function end() {
     const result = touchDragEnd(state.current);
     reset();
-    if (root.current && result.action === "menu") {
-      root.current.dataset.touchMenuUntil = String(Date.now() + 800);
-    }
     if (result.action === "drop") current.current.onEnd(result.path, touchDropTarget(result.x, result.y));
-    else if (result.action === "menu") current.current.onMenu(result.path, result.x, result.y);
-    else current.current.onCancel();
+    else if (result.action === "menu") {
+      // Our own synthetic contextmenu must get through; only the browser's
+      // later long-press copy of it is suppressed.
+      current.current.onMenu(result.path, result.x, result.y);
+      if (root.current) root.current.dataset.touchMenuUntil = String(Date.now() + 800);
+    } else current.current.onCancel();
   }
 
   const cancel = () => {

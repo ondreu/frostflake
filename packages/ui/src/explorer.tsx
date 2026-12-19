@@ -828,6 +828,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   const [undo, setUndo] = useState<ExplorerUndo | null>(null);
   const undoRef = useRef(undo);
   undoRef.current = undo;
+  const undoing = useRef(false);
   const undoLabel = explorerUndoLabel(undo?.kind ?? null);
   const mode = stored === "objects" && objects ? "objects" : stored === "tags" && host.tagTree ? "tags" : "files";
   function choose(next: ExplorerMode) {
@@ -837,7 +838,10 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
 
   const performUndo = useCallback(async () => {
     const action = undoRef.current;
-    if (!action || disabled) return;
+    // One Undo at a time: a second key press or a menu click during the host
+    // write must not reverse anything twice or clobber a newer action.
+    if (!action || disabled || undoing.current) return;
+    undoing.current = true;
     try {
       if (action.kind === "delete" && host.restoreFromTrash && action.trashPath) {
         const restored = await host.restoreFromTrash(action.trashPath);
@@ -863,6 +867,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
       // A stale revision or external edit refuses the undo; keep the action
       // visible so the user can decide, and say what happened.
       onImported?.(errorMessage(error));
+    } finally {
+      undoing.current = false;
     }
   }, [disabled, host, onImported, onDeleted, onMoved]);
 
@@ -870,9 +876,10 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   // editor; inside a text field or ProseMirror the editor keeps its own undo.
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" || event.altKey) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z"
+        || event.altKey || event.shiftKey || event.defaultPrevented) return;
       const active = document.activeElement as HTMLElement | null;
-      if (active?.closest('.ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input, select')) return;
+      if (active?.closest('.ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input, select, [role="gridcell"]')) return;
       if ((event.target as HTMLElement | null)?.closest?.('.ProseMirror, [contenteditable="true"], textarea, input')) return;
       if (!undoRef.current) return;
       event.preventDefault();

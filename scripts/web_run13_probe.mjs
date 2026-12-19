@@ -140,17 +140,65 @@ try {
     await setTheme(page, "light");
     await expand(page, "Inbox");
     await expand(page, "People");
+    // Seed a real action: with nothing to undo the Undo entry must be hidden.
+    await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
+    await page.locator('[data-menu-command="delete"]').click();
+    await page.locator(".trash-undo").waitFor();
     await contextMenuOn(page, '[data-explorer-note="Inbox/Welcome capture.md"]', 140, 220);
     const rows = await menuRows(page);
     const trash = rows.find((row) => row.id === "delete");
     assert.equal(trash.shortcut, "Delete", "the Explorer row handles Delete");
     assert.equal(trash.name, "Delete (to Trash)");
-    const undo = rows.find((row) => row.id.startsWith("undo"));
-    assert.ok(undo && undo.name.length > 4, "Undo has a named scope");
+    const undo = rows.find((row) => row.id === "explorerUndo");
+    assert.equal(undo?.name, "Undo delete", `named Undo: ${JSON.stringify(undo)}`);
     const inner = await page.locator(".app-context-menu").innerText();
-    assert.ok(/Undo\nRedo/.test(inner) && /Cut\nCopy\nPaste\nSelect all/.test(inner), `rows: ${JSON.stringify(inner)}`);
+    assert.ok(/Undo delete\nRedo/.test(inner) && /Cut\nCopy\nPaste\nSelect all/.test(inner), `rows: ${JSON.stringify(inner)}`);
     await page.screenshot({ path: join(evidence, "note-menu-1440x900-light.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
+    await page.locator(".trash-undo").click();
+    await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
+  });
+
+  await check("R13-12: a mouse move and F2 rename keep named, revision-checked Undo", async () => {
+    const from = await page.locator('[data-explorer-note="Inbox/Welcome capture.md"]').boundingBox();
+    const to = await page.locator('[data-explorer-folder="People"]').boundingBox();
+    assert.ok(from && to);
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    for (let step = 1; step <= 12; step += 1) {
+      await page.mouse.move(from.x + ((to.x - from.x) * step) / 12, from.y + ((to.y - from.y) * step) / 12);
+    }
+    await page.mouse.up();
+    await waitBytes(page, target, seed[source], "mouse move");
+    assert.equal((await page.locator(".trash-undo").innerText()).trim(), "Undo move");
+    await page.locator(".trash-undo").click();
+    await waitBytes(page, source, seed[source], "mouse move undo");
+    await page.locator('[data-explorer-note="Keep.md"]').focus();
+    await page.keyboard.press("F2");
+    await page.locator("[data-explorer-inline]").fill("Renamed note");
+    await page.keyboard.press("Enter");
+    await waitBytes(page, "Renamed note.md", seed["Keep.md"], "rename");
+    assert.equal((await page.locator(".trash-undo").innerText()).trim(), "Undo rename");
+    await page.locator(".trash-undo").click();
+    await waitBytes(page, "Keep.md", seed["Keep.md"], "rename undo");
+  });
+
+  await check("R13-12: a created note can be undone to Trash", async () => {
+    const before = await page.evaluate(() => window.pkmSpike.store.list());
+    await page.locator("[data-explorer-new]").click();
+    await page.locator('[data-command="newNote"]').click();
+    const deadline = Date.now() + 12_000;
+    let made = "";
+    while (!made && Date.now() < deadline) {
+      const after = await page.evaluate(() => window.pkmSpike.store.list());
+      made = after.find((path) => !before.includes(path) && !path.startsWith(".trash/")) ?? "";
+      if (!made) await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.ok(made, "New note created a file");
+    await page.locator(".trash-undo").waitFor();
+    assert.equal((await page.locator(".trash-undo").innerText()).trim(), "Undo create");
+    await page.locator(".trash-undo").click();
+    await page.waitForFunction((path) => window.pkmSpike.store.list().then((paths) => !paths.includes(path)), made);
   });
 
   await check("R13-12: Ctrl+Z restores a deleted note with its exact bytes and keeps other bytes", async () => {
