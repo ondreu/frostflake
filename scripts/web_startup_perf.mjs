@@ -268,6 +268,11 @@ try {
     await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill(`Perf ${Date.now() % 100000}`);
     await page.getByRole("button", { name: "Create notebook" }).waitFor({ state: "visible", timeout: 30000 });
+    // The submit button stays disabled until the lazy profile presets load.
+    await page.waitForFunction(() => {
+      const submit = document.querySelector("form.welcome-card button[type=submit]");
+      return submit instanceof HTMLButtonElement && !submit.disabled;
+    }, null, { timeout: 30000 });
     await page.evaluate(() => {
       sessionStorage.setItem("ff:createClickedAt", String(Date.now()));
       document.querySelector("form.welcome-card button[type=submit]").click();
