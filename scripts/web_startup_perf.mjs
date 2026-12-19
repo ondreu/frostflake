@@ -158,7 +158,7 @@ const probeScript = `(() => {
     shell: '[data-boot-shell]',
     welcome: 'button[aria-label="Create a notebook"]',
     form: '#create-heading',
-    progress: '[data-create-stage]',
+    progress: '[data-create-stage="creating"], [data-create-stage="starters"], [data-create-stage="ready"]',
     explorer: 'nav[aria-label="Files"] button[title$=".md"]',
     editor: '.doc-scroll',
     failure: '[role="alert"]',
@@ -321,7 +321,7 @@ if (options.budget) {
   const creates = results.filter((r) => r.scenario === "create" && r.net === "fast" && r.cpu === 1);
   assert.ok(creates.length, "no fast/1x create sample");
   for (const row of creates) {
-    assert.ok(row.progressMs !== null && row.progressMs < 300, `create progress ${row.progressMs}ms >= 300ms`);
+    assert.ok(row.progressMs !== null && row.progressMs >= 0 && row.progressMs < 300, `create progress ${row.progressMs}ms missing or >= 300ms`);
     assert.ok(row.usableMs !== null && row.usableMs < 12000, `usable notebook ${row.usableMs}ms >= 12000ms`);
   }
   console.log("web startup budgets: OK");
