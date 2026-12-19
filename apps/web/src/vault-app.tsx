@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
-import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
-import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings.tsx";
+import { useSettings } from "../../../packages/ui/src/settings.tsx";
 import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { t } from "../../../packages/ui/src/i18n.ts";
-import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -19,7 +18,7 @@ import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
 import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
-import { loadCore } from "./core.ts";
+import { loadCore, type Core } from "./core.ts";
 import { webImportHost } from "./import-host.ts";
 import { setImportHost } from "../../../packages/ui/src/import-host.ts";
 import { openStore, type NoteStore } from "./storage.ts";
@@ -333,11 +332,24 @@ function SampleData({ store, refresh, busy }: { store: NoteStore; refresh: () =>
   );
 }
 
-const root = createRoot(document.getElementById("root")!);
+/** Renders the open vault. The welcome screen and the first paint live in main.tsx. */
+export async function startVaultApp(options: { root: Root; core?: Core; onReady?: () => void }) {
+  const root = options.root;
+  try {
+    await start(options);
+  } catch (error) {
+    root.render(<main><h1>Frostflake</h1>
+      <p role="alert">This browser does not allow local note storage here.</p>
+    </main>);
+    throw error;
+  }
+}
 
-/** Shows the welcome screen, or the vault the address names. */
-async function start() {
-  const core = await loadCore();
+async function start(options: { root: Root; core?: Core; onReady?: () => void }) {
+  performance.mark("ff:vault:start");
+  const root = options.root;
+  const core = options.core ?? await loadCore();
+  performance.mark("ff:vault:core");
   const params = new URLSearchParams(location.search);
   const vaults = new VaultList(localStorage);
   // Covers the Welcome wizard and Settings in an open vault. Server mode has
@@ -367,14 +379,6 @@ async function start() {
   // `?store=` opens the spike's store, for the automated checks.
   const legacy = params.get("store");
   const vault = legacy === null ? vaults.touch(params.get("vault") ?? "") : null;
-  if (legacy === null && !vault && !directory) {
-    root.render(
-      <SettingsProvider>
-        <Welcome host={webVaultHost(vaults, () => core.presets(), undefined, core)} onOpened={() => {}} />
-      </SettingsProvider>,
-    );
-    return;
-  }
   const openedDirectory = directory ? await directoryStore(directory, core) : null;
   const { store: rawStore, fallbackReason } = directory
     ? { store: canWriteDirectory ? openedDirectory! : readOnlyStore(openedDirectory!), fallbackReason: null }
@@ -414,7 +418,6 @@ async function start() {
   const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite(), {}, () => syncStore.sync(),
     directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory, snapshots);
   const conflicts = conflictStore(() => host.listConflicts());
-  void conflicts.refresh();
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
   Object.defineProperty(spike, "host", { value: host, enumerable: true });
   const statePrefix = vault ? `${vault.id}-` : "vault-";
@@ -429,7 +432,15 @@ async function start() {
     start: (sync) => sync.start(),
     report: (problem) => syncStore.report(problem),
   });
-  void syncStart.start();
+  // Sync and conflict refresh are not needed for the first Explorer listing.
+  // They start once the editor has painted; this keeps a slow server or a
+  // large conflict history out of the path to a usable vault.
+  const defer = (run: () => void) => {
+    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => run(), { timeout: 2000 });
+    else window.setTimeout(run, 1200);
+  };
+  defer(() => { performance.mark("ff:vault:sync-start"); void syncStart.start(); });
+  defer(() => { performance.mark("ff:vault:conflicts-start"); void conflicts.refresh(); });
   root.render(
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
@@ -455,15 +466,6 @@ async function start() {
   );
   // Test hooks for the automated checks; the UI above is the primary path.
   Object.assign(window, { pkmSpike: spike });
-}
-
-try {
-  await start();
-} catch (error) {
-  root.render(
-    <main>
-      <h1>Frostflake</h1>
-      <p role="alert">This browser does not allow local note storage here.</p>
-    </main>,
-  );
+  performance.mark("ff:vault:rendered");
+  options.onReady?.();
 }

@@ -3,6 +3,8 @@
 // does can reach OPFS, IndexedDB, localStorage, or the Cache API. Every
 // other address opens the local-first app unchanged.
 
+performance.mark("ff:boot:entry");
+
 import { installStorageGuard } from "./storage-guard.ts";
 import { registerAppServiceWorker } from "./service-worker.ts";
 
@@ -12,5 +14,6 @@ if (new URLSearchParams(location.search).get("mode") === "server") {
   await import("./server-main.tsx");
 } else {
   registerAppServiceWorker();
+  performance.mark("ff:boot:main-request");
   await import("./main.tsx");
 }
