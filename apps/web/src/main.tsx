@@ -74,7 +74,7 @@ function go(url: string): void {
 
 const host: VaultHost = {
   ...webVaultHost(vaults, () => loadCoreOnce().then((core) => core.presets()), go, lazyCore),
-  onProgress: (stage) => bootStage(stage === "error" ? "error" : "creating"),
+  onProgress: (stage) => { if (stage === "error") bootDone(); else bootStage("creating"); },
 };
 
 async function start(): Promise<void> {
