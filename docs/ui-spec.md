@@ -250,8 +250,9 @@ An artifact card shows the rendered card and its controls only. It no longer
 offers a "See raw text" disclosure (user, December 19). The Markdown source of
 the underlying note stays reachable in the note's own Source view — open the
 note, then choose **Source** in the note header (also available as the
-`view-source` command). Hearth keeps its ambient ember drift under a reduced
-motion setting, slowed and shortened rather than hidden.
+`view-source` command). Under system reduced motion or the app's reduce
+setting, Hearth stops the ember animation and keeps the motes visible as a
+static warm glow at fixed, spread positions.
 
 ### Settings
 

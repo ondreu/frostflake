@@ -32,6 +32,7 @@ const EMBERS: CSSProperties[] = Array.from({ length: 10 }, (_, index) => ({
   "--ember-drift": `${(index % 2 ? 1 : -1) * (6 + (index * 5) % 12)}px`,
   "--ember-opacity": 0.3 + (index % 7) * 0.035,
   "--ember-size": `${3 + (index * 7) % 3}px`,
+  "--ember-static-y": `${10 + ((index * 17) % 80)}%`,
 } as CSSProperties));
 const label = {
   add: t("hearth.add", "Add artifact"), settings: t("hearth.settings", "Hearth settings"),

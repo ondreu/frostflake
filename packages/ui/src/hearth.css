@@ -84,17 +84,22 @@
   88% { opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1)); }
   100% { transform: translate3d(var(--ember-drift, 10px), calc(-1 * var(--ember-travel, 100vh)), 0) scale(1.06); opacity: 0; }
 }
-/* The shared shell cancels every animation with !important under reduce. This
-   more specific rule keeps a calm upward drift so Hearth never feels dead. */
+/* Decoration stops under reduced motion; the motes stay as a visible,
+   unanimated glow at fixed, spread positions. The shell's own
+   "animation: none !important" stands — nothing forces motion back on. */
 @media (prefers-reduced-motion: reduce) {
   .hearth-light i {
-    --ember-travel: 200px;
-    animation: hearth-ember calc(var(--ember-duration, 12s) * 2.5) var(--ember-delay, 0s) infinite both linear !important;
+    top: var(--ember-static-y, 40%);
+    bottom: auto;
+    opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1));
+    animation: none;
   }
 }
 :root[data-motion="reduce"] .hearth-light i {
-  --ember-travel: 200px;
-  animation: hearth-ember calc(var(--ember-duration, 12s) * 2.5) var(--ember-delay, 0s) infinite both linear !important;
+  top: var(--ember-static-y, 40%);
+  bottom: auto;
+  opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1));
+  animation: none;
 }
 .hearth-header {
   display: grid;
