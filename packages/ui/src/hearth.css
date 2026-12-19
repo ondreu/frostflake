@@ -71,15 +71,15 @@
   box-shadow: 0 0 5px 1px color-mix(in srgb, var(--hearth-ember) 28%, transparent);
   opacity: .38;
 }
-/* A slow, continuous drift with a gentle sideways sway. The path closes on
-   itself so the loop never jumps, and the motes stay visible in both themes. */
+/* A quiet, closed drift: only transform and opacity change, so every frame is
+   composited. The old 40px dive and snap-back read as a jump; this path stays
+   inside 10px and returns exactly to its start, with evenly spaced stops. */
 @keyframes hearth-ember {
-  0% { transform: translate(0, 6px) scale(.8); opacity: .35; }
-  20% { opacity: .55; }
-  40% { transform: translate(6px, -14px) scale(.95); }
-  65% { transform: translate(-3px, -34px) scale(1); }
-  85% { transform: translate(5px, -18px) scale(.9); opacity: .45; }
-  100% { transform: translate(0, 6px) scale(.8); opacity: .35; }
+  0% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .34; }
+  25% { transform: translate3d(3px, -2px, 0) scale(.96); opacity: .44; }
+  50% { transform: translate3d(4px, -7px, 0) scale(1); opacity: .5; }
+  75% { transform: translate3d(2px, -2px, 0) scale(.96); opacity: .44; }
+  100% { transform: translate3d(0, 3px, 0) scale(.9); opacity: .34; }
 }
 @media (prefers-reduced-motion: reduce) { .hearth-light i { display: none; } }
 .hearth-header {

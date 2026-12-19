@@ -247,6 +247,122 @@ try {
     assert.deepEqual(await bytes(page, "Untouched.md"), untouchedBefore);
   });
 
+  await check("R11 finding 1+2: folders keep working after a note, with collision-free placeholders", async () => {
+    // Dana's sequence: a folder, a note, then another folder. The core refuses
+    // a second note of the same name anywhere in the vault, so each folder's
+    // placeholder needs a free title whatever folder the New menu targets.
+    const names = () => page.evaluate(() => window.pkmSpike.store.list());
+    const newFolder = async (name) => {
+      await page.locator("[data-explorer-new]").click();
+      await page.locator('[data-command="newFolder"]').click();
+      const input = page.locator("[data-explorer-inline]");
+      await input.fill(name);
+      await input.press("Enter");
+      // A committed folder closes its row; a refused one keeps it open with
+      // the reason beside the name, which is the failure we want to see.
+      try { await page.locator("[data-explorer-inline]").waitFor({ state: "detached", timeout: 4000 }); }
+      catch (error) {
+        const problem = await page.locator(".explorer-inline-problem").textContent().catch(() => null);
+        throw new Error(`${name} was refused: ${problem}`, { cause: error });
+      }
+    };
+    await newFolder("R11 First");
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 First\//.test(path))));
+    let paths = await names();
+    const firstNote = paths.find((path) => /(^|\/)R11 First\//.test(path));
+    if (!firstNote) throw new Error(`R11DIAG first folder missing: ${JSON.stringify(paths)}`);
+    const parent = firstNote.slice(0, firstNote.indexOf("R11 First"));
+    await page.locator(`[data-explorer-folder="${parent}R11 First"]`).waitFor();
+
+    const beforeNote = await names();
+    await page.locator("[data-explorer-new]").click();
+    await page.locator('[data-command="newNote"]').click();
+    await page.waitForFunction((before) => window.pkmSpike.store.list().then((paths) =>
+      paths.some((path) => /(^|\/)New note\.md$/.test(path) && !before.includes(path))), beforeNote);
+
+    await newFolder("R11 Second");
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.some((path) => /(^|\/)R11 Second\//.test(path))));
+    paths = await names();
+    const secondNote = paths.find((path) => /(^|\/)R11 Second\//.test(path));
+    if (!secondNote) throw new Error(`R11DIAG second folder missing: ${JSON.stringify(paths)}`);
+    const firstTitle = firstNote.slice(firstNote.lastIndexOf("/") + 1, -3);
+    const secondTitle = secondNote.slice(secondNote.lastIndexOf("/") + 1, -3);
+    assert.notEqual(secondTitle, "New note", "the placeholder must avoid the existing note's name");
+    assert.notEqual(secondTitle, firstTitle, "each folder gets its own free placeholder");
+    assert.equal(await page.locator(".explorer-inline-problem").count(), 0, "the name box must close on success");
+    assert.doesNotMatch(await page.locator("body").innerText(), /equivalent_exists/, "no core code in the UI");
+  });
+
+  await check("R11 finding 3: restoring from Trash refreshes the expanded tree", async () => {
+    await page.locator('[data-explorer-note="Keep.md"]').waitFor();
+    const original = await text(page, "Keep.md");
+    await page.locator('[data-explorer-note="Keep.md"]').focus();
+    await page.keyboard.press("Delete");
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => !paths.includes("Keep.md")));
+    await page.locator(".trash-open").click();
+    const row = page.locator(".trash-row").filter({ hasText: "Keep" }).first();
+    await row.waitFor();
+    await row.getByRole("button", { name: "Restore" }).click();
+    await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Keep.md")));
+    // No reload: the Explorer tree must pick the restored note up itself.
+    try { await page.locator('[data-explorer-note="Keep.md"]').waitFor({ timeout: 4000 }); }
+    catch (error) {
+      const diag = await page.evaluate(() => ({
+        tree: document.querySelector('nav[aria-label="Files"]')?.innerText?.slice(-400),
+        status: document.querySelector(".status")?.textContent ?? null,
+      }));
+      throw new Error(`R11DIAG ${JSON.stringify({ diag, paths: await page.evaluate(() => window.pkmSpike.store.list()) })}`, { cause: error });
+    }
+    assert.equal(await text(page, "Keep.md"), original);
+  });
+
+
+  await check("R11 finding 5: the desktop context menu fits the viewport", async () => {
+    await page.evaluate(() => {
+      const row = document.querySelector('[data-explorer-folder="Inbox"]');
+      row?.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, clientX: 160, clientY: window.innerHeight - 14,
+      }));
+    });
+    const menu = page.locator(".app-context-menu");
+    await menu.waitFor();
+    const box = await menu.boundingBox();
+    assert.ok(box && box.y >= 8 && box.y + box.height <= 900 - 8,
+      `menu runs past the window: ${JSON.stringify(box)}`);
+    const last = await menu.getByRole("menuitem").last().boundingBox();
+    await menu.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const reached = await menu.getByRole("menuitem").last().boundingBox();
+    assert.ok(reached && reached.y + reached.height <= 900 - 8,
+      `last item cannot be reached by scrolling: ${JSON.stringify({ last, reached })}`);
+    await page.keyboard.press("Escape");
+  });
+
+  await check("R11 finding 4: disabled folder actions explain themselves in the row", async () => {
+    await page.locator('[data-explorer-folder="Inbox"]').click({ button: "right" });
+    const menu = page.locator(".app-context-menu");
+    await menu.waitFor();
+    // Read the whole menu once: locator actions on a re-rendering portal are
+    // flaky, and the contract is the rendered row, not a hover tooltip.
+    const rows = await page.evaluate(() => {
+      const pick = (id) => {
+        const element = document.querySelector(`.app-context-menu [data-explorer-command="${id}"]`);
+        return element ? {
+          disabled: element.disabled, hint: element.querySelector(".menu-hint")?.textContent ?? null,
+          title: element.getAttribute("title"), text: element.innerText,
+        } : null;
+      };
+      return { rename: pick("rename"), delete: pick("delete") };
+    });
+    for (const id of ["rename", "delete"]) {
+      assert.equal(rows[id]?.disabled, true, `${id} stays disabled`);
+      assert.match(rows[id]?.hint ?? "", /not available yet/i, `${id} has a visible reason`);
+      assert.match(rows[id]?.text ?? "", /not available yet/i);
+      assert.equal(rows[id]?.title, null, "the hover-only tooltip is gone");
+    }
+    await page.keyboard.press("Escape");
+  });
+
+
   await check("no page errors during the desktop scenarios", () => {
     assert.deepEqual(errors.map((error) => String(error)), []);
   });
@@ -295,6 +411,32 @@ try {
       const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
       row.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [] }));
     });
+  });
+  await check("R11 finding 7: the phone menu fits above the dock", async () => {
+    await mobile.keyboard.press("Escape");
+    await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+    await mobile.locator('[data-explorer-note="Inbox/Target.md"]').waitFor();
+    await mobile.evaluate(() => {
+      const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
+      row?.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, clientX: 320, clientY: window.innerHeight - 20,
+      }));
+    });
+    const menu = mobile.locator(".app-context-menu");
+    await menu.waitFor();
+    const box = await menu.boundingBox();
+    const dock = await mobile.locator(".phone-dock").boundingBox();
+    assert.ok(box && dock && box.y >= 8 && box.y + box.height <= dock.y - 4,
+      `menu covers the phone dock or leaves the viewport: ${JSON.stringify({ box, dock })}`);
+    const last = await menu.getByRole("menuitem").last().boundingBox();
+    await menu.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const reached = await menu.getByRole("menuitem").last().boundingBox();
+    assert.ok(reached && reached.y + reached.height <= dock.y - 4,
+      `last item cannot be reached above the dock: ${JSON.stringify({ last, reached, dock,
+        css: await menu.evaluate((element) => ({ maxHeight: getComputedStyle(element).maxHeight,
+          overflow: getComputedStyle(element).overflowY, scrollTop: element.scrollTop,
+          scrollHeight: element.scrollHeight, clientHeight: element.clientHeight })) })}`);
+    await mobile.keyboard.press("Escape");
   });
   for (const theme of ["light", "dark"]) {
     await mobile.evaluate((mode) => {

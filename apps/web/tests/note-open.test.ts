@@ -45,5 +45,19 @@ test("the stable missing-file failure keeps the NotFoundError name for callers",
 test("the host description never shows the raw browser NotFoundError text", () => {
   const shown = describeHostError(missing());
   assert.doesNotMatch(shown, /requested file or directory/);
-  assert.match(shown, /NotFoundError/);
+  assert.doesNotMatch(shown, /NotFoundError/);
+});
+
+test("a quota refusal keeps its refusal name in front of the plain sentence", () => {
+  const shown = describeHostError(new DOMException("write failed", "QuotaExceededError"));
+  assert.match(shown, /^QuotaExceededError\. /);
+  assert.doesNotMatch(shown, /write failed|requested file or directory/);
+  assert.match(shown, /file/i);
+});
+
+test("a browser storage error is described in plain English with the next step", () => {
+  const shown = describeHostError(missing());
+  assert.doesNotMatch(shown, /NotFoundError|DOMException|requested file or directory|not_found/);
+  assert.match(shown, /file/i);
+  assert.match(shown, /refresh|reload/i);
 });

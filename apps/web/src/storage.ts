@@ -138,8 +138,8 @@ export class OpfsStore implements NoteStore {
   }
 
   list(): Promise<string[]> {
-    return this.lock(async () => (await this.inventory())
-      .filter((entry) => !entry.directory).map((entry) => entry.path).sort());
+    // Match the tree to the files whose handles are still readable.
+    return this.lock(async () => (await visibleFiles(this.root)).map(({ path }) => path));
   }
 
   private async readFolderRecord(id: string): Promise<FolderTransaction | null> {

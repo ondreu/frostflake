@@ -12,7 +12,7 @@ import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
-import { describeHostError } from "./note-open.ts";
+import { describeHostError, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -81,6 +81,36 @@ function describe(error: unknown) {
   // A shaped failure keeps its sentence; a bare browser error is named by
   // its kind, never dumped (its text can carry the vault's storage path).
   return describeHostError(error);
+}
+
+/** A raw DOMException must never travel from a store into the UI's status
+ * line, where `error.message` would print the browser's own sentence. */
+function shapeHostError(error: unknown): unknown {
+  if (isShapedHostError(error)) return error;
+  return failed("host_unavailable", describeHostError(error));
+}
+
+/** Call every host method through one boundary that shapes raw store errors. */
+function shapeHost(host: NoteHost): NoteHost {
+  return new Proxy(host, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof value !== "function" || property === "then") return value;
+      const method = value as (...args: unknown[]) => unknown;
+      return (...args: unknown[]) => {
+        let result: unknown;
+        try {
+          result = method.apply(target, args);
+        } catch (error) {
+          throw shapeHostError(error);
+        }
+        if (result && typeof (result as Promise<unknown>).then === "function") {
+          return (result as Promise<unknown>).catch((error) => { throw shapeHostError(error); });
+        }
+        return result;
+      };
+    },
+  });
 }
 
 function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
@@ -614,7 +644,15 @@ export function browserHost(
         const note = await store.read(path);
         return snapshot(path, note.bytes, note.revision);
       } catch (error) {
-        throw failed("not_found", `The note could not be read: ${describe(error)}`);
+        // A browser storage failure on an existing note is not a deleted
+        // note. Check the store before choosing the words the user sees.
+        let exists = false;
+        try {
+          exists = (await store.list()).includes(path);
+          if (!exists) exists = (await store.readBytes(path)) !== null;
+        } catch { /* the store itself is unavailable; keep the read failure */ }
+        const failure = noteReadFailure(path, exists, error);
+        throw failed(failure.code, failure.message);
       }
     },
     async readArtifact(path, selection) {
@@ -793,6 +831,18 @@ export function browserHost(
       // shared core over the store's notes: every inbound link is
       // rewritten in its own style, or nothing is written.
       const { notes, files } = await vaultForMove();
+      // A saved base, sheet or drawing is a vault file but not a note: it has
+      // no Markdown links to rewrite. Rename it with the same revision check,
+      // so the Explorer's inline rename works on every file it shows.
+      if (!notes.some((note) => note.path === path) && files.includes(path)) {
+        const current = await store.read(path);
+        if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
+        if ((await store.readBytes(newPath)) !== null) throw failed("exists", `${newPath} already exists.`);
+        await store.renameIf(path, newPath, revision);
+        onWrite();
+        const done = await store.read(newPath);
+        return snapshot(newPath, done.bytes, done.revision);
+      }
       const moved = notes.find((note) => note.path === path);
       if (!moved) throw failed("not_found", `The note could not be moved: ${path} is not in this vault.`);
       let plan;
@@ -2701,5 +2751,5 @@ export function browserHost(
       return runConflictExit(host, record, exit, merged, draftVaultId ?? store.name, taken);
     },
   });
-  return host;
+  return shapeHost(host);
 }

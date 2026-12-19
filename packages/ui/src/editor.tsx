@@ -755,12 +755,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   /**
-   * TrashView restored the file and updated its list. openPath clears the
-   * status on every open, so announce the restore only after it settles and
-   * drop the now-useless "Moved to Trash · Undo" (R11).
+   * TrashView restored the file and updated its list. Refresh the Explorer
+   * tree first, then openPath clears the status on every open, so announce the
+   * restore only after it settles and drop the now-useless "Moved to Trash ·
+   * Undo" (R11).
    */
   function afterTrashRestore(path: string, showNote?: () => void) {
     setTrashUndo(null);
+    // The restored file changes the file list: refresh it before opening the
+    // note so an expanded folder shows the note without a manual reload.
+    refreshFiles();
     void openPath(path).then(
       () => {
         setStatus(t("trash.restored", "Restored {path}.", { path }));
@@ -1057,15 +1061,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <div className="create-row">
           {newButton()}
           {creationAvailable && <span className="grow" />}
-          <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
-            aria-keyshortcuts="Control+K Meta+K" onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>
+          {/* One home control beside Search. The class stays stable for the
+              harnesses that use the sidebar's quick-open anchor. */}
+          {desktopView === "hearth" && hearthAvailable
+            ? <button type="button" className="icobtn quick-open" title={HEARTH.label} aria-label={HEARTH.label}
+              onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
+                style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
+            : <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
+              aria-keyshortcuts="Control+K Meta+K" onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
           <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
             onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         </div>
         <div className="sidebar-shortcuts">
-          {hearthAvailable && <button type="button" className="row hearth-open" aria-current={hearthOn}
-            onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
-              style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} />{HEARTH.label}</button>}
           <InboxNav count={inboxStatus.count} current={inboxOn}
             onOpen={() => selectView(INBOX)} />
           {tasks.enabled && (
@@ -1136,6 +1143,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
             }}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
+            onInlineProblem={() => setStatus("")}
             onDeleted={(path, trashPath) => {
               // The Explorer panel now owns the Undo control for row deletes;
               // the shell's status line says "Moved to trash." once. The

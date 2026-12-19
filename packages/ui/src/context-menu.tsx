@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { explorerMenuItems, type ExplorerMenuCaps, type ExplorerMenuKind } from "./context-menu-model.ts";
+import { explorerMenuItems, menuPlacement, type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement } from "./context-menu-model.ts";
 import { t } from "./i18n";
 
 type At = { x: number; y: number };
@@ -19,9 +19,25 @@ function capsFrom(root: HTMLElement | null, noteCount: number): ExplorerMenuCaps
  *  Explorer rows add their entries; other targets keep the editing entries. */
 export function AppContextMenu() {
   const [at, setAt] = useState<At | null>(null);
+  const [placement, setPlacement] = useState<MenuPlacement | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLElement | null>(null);
   const explorer = useRef<ExplorerRow | null>(null);
+
+  // Measure the menu's natural size once per open, before paint, then place
+  // it inside the viewport and above the phone dock. The scroll listener below
+  // must ignore scrolling inside the menu itself.
+  useLayoutEffect(() => {
+    if (!at) { setPlacement(null); return; }
+    const rect = menu.current?.getBoundingClientRect();
+    const dock = document.querySelector<HTMLElement>(".phone-dock");
+    const dockRect = dock?.getBoundingClientRect();
+    const inset = dockRect && dockRect.height > 0 && dockRect.top < window.innerHeight
+      ? Math.max(0, window.innerHeight - dockRect.top) + 8 : 0;
+    setPlacement(menuPlacement(at,
+      { width: window.innerWidth, height: window.innerHeight },
+      { width: rect?.width ?? 240, height: rect?.height ?? 520 }, inset));
+  }, [at]);
 
   useEffect(() => {
     const show = (event: MouseEvent) => {
@@ -39,6 +55,7 @@ export function AppContextMenu() {
     };
     const close = (event: Event) => {
       if (event instanceof PointerEvent && menu.current?.contains(event.target as Node)) return;
+      if (event.type === "scroll" && menu.current?.contains(event.target as Node)) return;
       setAt(null);
     };
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") setAt(null); };
@@ -87,8 +104,8 @@ export function AppContextMenu() {
   const item = (label: string, command: Parameters<typeof run>[0], disabled = false) =>
     <button type="button" role="menuitem" disabled={disabled} onPointerDown={(event) => event.preventDefault()}
       onClick={() => run(command)}>{label}</button>;
-  const left = Math.max(8, Math.min(at.x, window.innerWidth - 220));
-  const top = Math.max(8, Math.min(at.y, window.innerHeight - 240));
+  const place = placement ?? menuPlacement(at,
+    { width: window.innerWidth, height: window.innerHeight }, { width: 240, height: 520 });
   const path = row.current?.dataset.openPath;
   const target = explorer.current;
   const root = target ? document.querySelector<HTMLElement>("[data-explorer-caps]") : null;
@@ -99,18 +116,21 @@ export function AppContextMenu() {
   const entries = target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : 0)) : [];
   return createPortal(
     <div ref={menu} className="app-context-menu" role="menu" aria-label={t("common.contextMenu", "Context menu")}
-      style={{ left, top }} onContextMenu={(event) => event.preventDefault()}>
+      style={{ left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: "auto" }}
+      onContextMenu={(event) => event.preventDefault()}>
       {entries.length > 0 && <>
         {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
           data-explorer-command={entry.id} disabled={entry.disabled}
-          title={entry.disabled ? t("explorer.notAvailableYet", "Not available yet") : undefined}
+          style={entry.hint ? { flexDirection: "column", alignItems: "flex-start", gap: 2,
+            height: "auto", minHeight: "var(--control-height)", paddingBlock: 4 } : undefined}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
               detail: { command: entry.id, path: target?.path ?? "" },
             }));
             setAt(null);
-          }}>{entry.label}</button>)}
+          }}><span>{entry.label}</span>{entry.hint && <small className="menu-hint"
+            style={{ display: "block", opacity: 0.75, fontSize: 11, lineHeight: 1.2, whiteSpace: "normal" }}>{entry.hint}</small>}</button>)}
         <span className="menu-divider" role="separator" />
       </>}
       {path && !target && <>

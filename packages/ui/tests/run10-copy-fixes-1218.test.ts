@@ -7,8 +7,9 @@ import { precheckObject, propertyValues, startingInputs } from "../src/objects-m
 /**
  * Dana run 10, user-approved FIX on 2026-12-18. Failing-first contracts read
  * the shipped component source and the real form model: the phone dock must
- * use the page's Hearth name, a new-object form must not look like stored
- * data, and the card allowance prompt must say what allowing does.
+ * use the page's Hearth name, a new-object must never preset stored-looking
+ * values (it now creates the note directly, so no form can look like data),
+ * and the card allowance prompt must say what allowing does.
  */
 const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
 const between = (text: string, start: string, end: string) => {
@@ -56,11 +57,11 @@ test("R10 #3 (RED): new-object fields start empty with examples as grey placehol
   assert.equal(withPlaceholder.inputPlaceholder!(note.properties[0]), "active");
   assert.equal(withPlaceholder.inputPlaceholder!(note.properties[1]), "a, b, c");
 
-  const newObject = source("new-object.tsx");
-  assert.match(newObject, /placeholder=\{t\("objects\.titleExample",\s*"Ada Example"\)\}/,
-    "the title example is a translated placeholder, not a value");
-  assert.match(newObject, /placeholder=\{inputPlaceholder\(property\)\}/,
-    "property inputs show the preset as a placeholder");
+  const newObject = source("new-object.tsx").slice(source("new-object.tsx").indexOf("export function NewObjectDialog("));
+  assert.doesNotMatch(newObject, /placeholder=|value=\{title\}/,
+    "the note is created directly: no form asks for a title or property values first");
+  assert.match(newObject, /directCreateRequest\(/,
+    "the direct path sends only the title, folder and template to the core");
   assert.match(source("ui.css"), /input::placeholder[^{]*\{\s*color:\s*var\(--faint\)/,
     "examples are grey placeholder text in both themes");
 

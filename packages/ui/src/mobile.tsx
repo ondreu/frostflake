@@ -130,7 +130,12 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
   }, [docPath]);
 
   const items = dockItems<MobileDockItem>([
-    { id: "home", label: t("workspace.hearth", "Hearth"), icon: "home", render: () => null },
+    // The dock's Home tab follows the same choice as the button beside Search:
+    // it never names Hearth when Quick access is chosen, and the app still
+    // opens the chosen home on load.
+    homeView === "hearth"
+      ? { id: "home", label: t("workspace.hearth", "Hearth"), icon: "home", render: () => null }
+      : { id: "home", label: t("workspace.quick", "Quick access"), icon: "spark", render: () => null },
     ...(home ? [{ id: "files", label: t("workspace.explorer", "Explorer"), icon: "folder" as const, render: () => null }] : []),
     ...dock,
     { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },

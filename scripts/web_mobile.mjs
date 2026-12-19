@@ -332,22 +332,19 @@ try {
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });
   await home.getByRole("button", { name: "New object", exact: true }).click();
   await home.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
-  const sheet = home.getByRole("dialog", { name: "New object" });
-  await sheet.getByLabel("Title", { exact: true }).fill("Grace Example");
-  await sheet.getByLabel("company", { exact: true }).fill("Analytical Engines");
-  await sheet.getByLabel("met", { exact: true }).fill("2026-12-01");
-  await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone-new.png") });
-  await sheet.getByRole("button", { name: "Create", exact: true }).click();
-  const graceNote = "People/Grace Example.md";
+  const graceNote = "People/New Person.md";
   await home.locator(`.phone-doc .note-header[data-path="${graceNote}"]`).waitFor({ state: "attached" });
+  assert.equal(await home.getByRole("dialog", { name: "New object" }).count(), 0,
+    "the phone type pick creates at once, with no form");
+  await home.waitForFunction(() => window.getSelection()?.toString() === "New Person", null, { timeout: 15_000 });
+  await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone-new.png") });
   const grace = (await bytes(home, graceNote)).toString("utf8");
-  assert.match(grace, /^---\ntype: Person\ncompany: Analytical Engines\n/);
-  assert.match(grace, /\ncompany: Analytical Engines\n/);
-  assert.match(grace, /\nmet: 2026-12-01\n/);
+  assert.match(grace, /^---\ntype: Person\n/);
+  assert.match(grace, /\ncompany:\n/, "empty values stay for the properties card");
+  assert.match(grace, /\nmet:\n/);
   assert.match(grace, /\nactive: true\n/);
-  assert.match(grace, /\n# Grace Example\n/);
-  await home.getByText("Created People/Grace Example.md. Its base People/Person.base was created.").waitFor();
-  assert.ok(await bytes(home, "People/Person.base"), "the type's base was written");
+  assert.match(grace, /\n# New Person\n/);
+  await home.getByText("Created People/New Person.md.").waitFor();
   assert.deepEqual(objects.page.errors, []);
   await objects.context.close();
 

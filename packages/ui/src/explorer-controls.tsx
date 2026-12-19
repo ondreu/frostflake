@@ -7,13 +7,14 @@ import { templateLabel, useTemplates } from "./templates";
 // The Explorer's one New control, its inline name row and the template
 // picker. Each owns only its own DOM; all writes go through the host.
 
-export type NewCommand = "newNote" | "newNoteFromTemplate" | "newFolder" | "newDrawing";
+export type NewCommand = "newNote" | "newNoteFromTemplate" | "newFolder" | "newDrawing" | "newBase";
 
 /** One New menu in the header. Its target is decided by the Explorer. */
-export function NewMenu({ disabled, canWrite, hasDrawing, onCommand }: {
+export function NewMenu({ disabled, canWrite, hasDrawing, hasBase, onCommand }: {
   disabled?: boolean;
   canWrite: boolean;
   hasDrawing: boolean;
+  hasBase: boolean;
   onCommand: (command: NewCommand) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -32,7 +33,7 @@ export function NewMenu({ disabled, canWrite, hasDrawing, onCommand }: {
     };
   }, [open]);
   const run = (command: NewCommand) => { setOpen(false); onCommand(command); };
-  const item = (command: NewCommand, label: string, icon: "file" | "folder" | "drawing", off = false) => (
+  const item = (command: NewCommand, label: string, icon: "file" | "folder" | "drawing" | "table", off = false) => (
     <button type="button" role="menuitem" data-command={command} disabled={off || disabled || !canWrite}
       onPointerDown={(event) => event.preventDefault()} onClick={() => run(command)}>
       <Icon name={icon} /><span>{label}</span>
@@ -47,6 +48,7 @@ export function NewMenu({ disabled, canWrite, hasDrawing, onCommand }: {
     {open && <div className="explorer-new-menu" role="menu" aria-label={t("explorer.newMenu", "New")}>
       {item("newNote", t("explorer.newNote", "New note"), "file")}
       {item("newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file")}
+      {item("newBase", t("bases.newBase", "New base"), "table", !hasBase)}
       {item("newFolder", t("files.newFolder", "New folder"), "folder")}
       {item("newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !hasDrawing)}
     </div>}

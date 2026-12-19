@@ -4,8 +4,9 @@ import { errorMessage, type FolderEntry, type NoteHost, type ObjectType, type Sn
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
-import { planNewFolder, explorerDeleteNotice } from "./display-copy";
+import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
 import { movePath, nextSelection, parentFolder, renameTitle, targetFolder, type ExplorerRow, type ExplorerSelection } from "./explorer-model.ts";
+import { announceNewBase, createNewBase, NEW_BASE_CREATED } from "./new-base.ts";
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, NewFromTemplateDialog, NewMenu, useLongPress } from "./explorer-controls";
 
@@ -25,7 +26,7 @@ function ancestors(path: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, onImported, onDeleted, onMoved }: {
+export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -39,6 +40,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   onImported?: (path: string) => void;
+  /** An inline row owns its own error; the shell clears its status line. */
+  onInlineProblem?: () => void;
   /** A file was moved to the trash from a row: the shell says so and
    * refreshes (closing an open tab for it). */
   onDeleted?: (path: string, trashPath?: string) => void;
@@ -312,6 +315,19 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     setInlineProblem("");
   }
 
+  async function createBaseIn(folder: string) {
+    if (!host.createBaseFile || !editable) return;
+    try {
+      const made = await createNewBase(host, folder);
+      void load(folder);
+      onImported?.(t("bases.baseCreated", "Created {path}.", { path: made.path }));
+      open(made.path);
+      announceNewBase(folder, made.path);
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    }
+  }
+
   function startRename(path: string) {
     if (!host.renameNote || !editable) return;
     const entry = [...listings.values()].flatMap((listing) => listing.entries).find((item) => item.path === path);
@@ -331,8 +347,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       if ("error" in plan) { setInlineProblem(plan.error); return; }
       setMaking(true);
       setInlineProblem("");
+      onInlineProblem?.();
       try {
-        const note = await host.createNote({ title: "New note", folder: plan.folder });
+        const note = await host.createNote({ title: placeholderTitle(plan.note), folder: plan.folder });
         setInline(null);
         setExpanded((all) => new Set(all).add(plan.folder));
         void load(inline.parent);
@@ -340,7 +357,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         onImported?.(t("files.folderCreated", "Created the folder {folder} with a new note.", { folder: plan.folder }));
         open(note.path);
       } catch (error) {
-        setInlineProblem(errorMessage(error));
+        setInlineProblem(folderErrorSentence(error, t));
       } finally {
         setMaking(false);
       }
@@ -382,6 +399,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       case "newNoteFromTemplate": setTemplateFolder(target); break;
       case "newFolder": newFolderIn(target); break;
       case "newFolderHere": newFolderIn(path); break;
+      case "newBase": void createBaseIn(target); break;
       case "newDrawing": newDrawing?.(command.startsWith("new") && !path ? target : path); break;
     }
   };
@@ -393,6 +411,21 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     window.addEventListener("pkm-explorer-command", listener);
     return () => window.removeEventListener("pkm-explorer-command", listener);
   }, []);
+  // A base created from the Bases screen (or the New menu) arrives here:
+  // expand its folder and put its name in rename mode, as for a new folder.
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ folder: string; path: string }>).detail;
+      if (!detail?.path) return;
+      setExpanded((all: Set<string>) => new Set(all).add(detail.folder));
+      void load(detail.folder);
+      const name = detail.path.slice(detail.path.lastIndexOf("/") + 1);
+      setInline({ kind: "rename", parent: detail.folder, path: detail.path, value: inlineTitle(name) });
+      setInlineProblem("");
+    };
+    window.addEventListener(NEW_BASE_CREATED, listener);
+    return () => window.removeEventListener(NEW_BASE_CREATED, listener);
+  }, [load]);
 
   function onTreeKey(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
@@ -529,7 +562,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   return (
     <>
       <div className="explorer-actions">
-        <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing}
+        <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing} hasBase={!!host.createBaseFile}
           onCommand={(command) => handleCommand.current(command, "")} />
       </div>
       {moveUndo && <p className="explorer-move-notice" role="status">
@@ -740,7 +773,7 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, newDrawing, openBeside, tools, onImported, onDeleted, onMoved }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, newDrawing, openBeside, tools, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -756,6 +789,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   onImported?: (path: string) => void;
+  /** An inline row owns its own error; the shell clears its status line. */
+  onInlineProblem?: () => void;
   /** A file was moved to the trash from a row (see `Explorer`). */
   onDeleted?: (path: string, trashPath?: string) => void;
   /** A note was moved or renamed in the tree. */
@@ -791,7 +826,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
           }}>{explorerDeleteNotice(t)}</button>
       </p>}
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onDeleted={(path, trashPath) => {
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem} onDeleted={(path, trashPath) => {
           onDeleted?.(path, trashPath);
           if (trashPath && host.restoreFromTrash) setTrashUndo({ path, trashPath });
         }} />

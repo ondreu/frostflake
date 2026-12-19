@@ -1,6 +1,35 @@
 // Pure helpers for browser note opening. Kept in their own module so they can
 // be tested directly by `node --test` without loading the bundled host.
 
+import { t } from "../../../packages/ui/src/i18n.ts";
+
+/** The plain sentence for a path that is really gone from the store. */
+export const MISSING_NOTE_MESSAGE = "This note was moved or deleted. Refresh the file list.";
+/** The plain sentence for a browser storage failure on a file that is still there. */
+export const HOST_UNAVAILABLE_MESSAGE = "A browser file is temporarily unavailable. Refresh the file list and try again.";
+
+/**
+ * A failed read says "missing" only when the path is really gone. A stale OPFS
+ * handle or a concurrent write can fail on a note that still exists; that is
+ * a browser failure, not a deleted note.
+ */
+export function noteReadFailure(
+  _path: string,
+  exists: boolean,
+  _error: unknown,
+): { code: string; message: string } {
+  return exists
+    ? { code: "host_unavailable", message: t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE) }
+    : { code: "note_missing", message: t("note.missingPlain", MISSING_NOTE_MESSAGE) };
+}
+
+/** A failure the core or host already put into words keeps its own code. */
+export function isShapedHostError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const shaped = error as { kind?: unknown; code?: unknown; error?: unknown };
+  return typeof shaped.kind === "string" || typeof shaped.code === "string" || typeof shaped.error === "string";
+}
+
 /** A stable, recoverable failure for a note file that is no longer stored. */
 export function missingFile(path: string): Error & { kind: string; code: string } {
   const error = new Error(`The note ${path} is not in this vault.`) as Error & { kind: string; code: string };
@@ -32,7 +61,12 @@ export async function readFileOrMissing(read: () => Promise<File>, path: string)
  */
 export function describeHostError(error: unknown): string {
   if (typeof DOMException !== "undefined" && error instanceof DOMException) {
-    return `${error.name}: the requested browser resource is unavailable.`;
+    // The browser's own sentence names an internal resource; the user needs
+    // a next step, not the browser's wording. A quota refusal keeps its own
+    // name: the save path reports that name as the refusal to the user.
+    const plain = t("host.browserFileUnavailable", HOST_UNAVAILABLE_MESSAGE);
+    return error.name === "QuotaExceededError" || error.name === "AbortError"
+      ? `${error.name}. ${plain}` : plain;
   }
   if (error instanceof Error) {
     const shaped = error as { code?: string; message?: string };
@@ -41,6 +75,42 @@ export function describeHostError(error: unknown): string {
   }
   if (typeof error === "string") return error;
   return "Something went wrong. Try again.";
+}
+
+export type RecoveryNotice = { key: string; defaultText: string };
+
+/**
+ * A vault opened through storage fallback looks empty when its own store
+ * still holds notes. Only that case earns a notice: same-store emptiness is
+ * an empty vault, and a store with no files has nothing to recover.
+ */
+export function emptyStoreRecoveryMessage(
+  requested: "opfs" | "indexeddb",
+  opened: "opfs" | "indexeddb" | "memory",
+  storedFiles: number,
+): RecoveryNotice | null {
+  if (requested === opened || storedFiles <= 0) return null;
+  return {
+    key: "vault.storageRecovery",
+    defaultText: "This notebook looks empty, but its notes were not deleted: they are still in {kind} storage. Reopen it where that storage is available.",
+  };
+}
+
+/**
+ * Counts entries in an existing OPFS store by name without creating it.
+ * Used only to distinguish a fallback-opened empty store from a vault whose
+ * own OPFS store still holds notes; a missing directory stays missing.
+ */
+export async function opfsFileCount(name: string): Promise<number> {
+  try {
+    const origin = await navigator.storage.getDirectory();
+    const directory = await origin.getDirectoryHandle(name);
+    let count = 0;
+    for await (const entry of directory.entries()) count += 1;
+    return count;
+  } catch {
+    return 0;
+  }
 }
 
 /** Files still present in a store tree; entries that vanish are skipped. */

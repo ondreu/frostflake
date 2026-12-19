@@ -68,6 +68,10 @@ rest2() {
   node scripts/web_welcome.mjs "$@"
   node scripts/web_import.mjs "$@"
   node scripts/web_import.mjs --store indexeddb "$@"
+  node scripts/web_run9_empty_probe.mjs --runs 6 "$@"
+  node scripts/web_run9_empty_probe.mjs --runs 6 --store indexeddb "$@"
+  node scripts/web_preexisting_vault.mjs "$@"
+  node scripts/web_preexisting_vault.mjs --store indexeddb "$@"
   node scripts/web_mobile.mjs "$@"
   node scripts/web_shell.mjs "$@"
   node scripts/web_tags_search.mjs "$@"
@@ -80,7 +84,9 @@ rest2() {
   node scripts/web_fix_hearth_1214.mjs "$@"
   node scripts/web_ui_polish_1218.mjs
   node scripts/web_phone_layout_1218.mjs
+  node scripts/web_new_object_direct.mjs "$@"
   node scripts/web_explorer_conventional.mjs "$@"
+  node scripts/web_new_base.mjs "$@"
   node scripts/web_grid_parity.mjs "$@"
   node scripts/web_headers.mjs
   node scripts/web_server_keys.mjs

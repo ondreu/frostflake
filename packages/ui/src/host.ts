@@ -1411,6 +1411,15 @@ export function errorMessage(error: unknown): string {
       return "A saved recovery or batch file is damaged, so it was not used. Nothing was changed. "
         + "Run pkm-mcp with --check for details.";
     }
+    // A wrapped core failure can carry its own code inside the message
+    // (for example "item note: the note was not created: equivalent_exists;
+    // nothing was written"). Never let that vocabulary reach the UI.
+    if (result.code === "type_error" || /[a-z]+_[a-z_]+|item note/i.test(result.message)) {
+      if (/equivalent_exists|case_collision|\bexists\b|already exists/i.test(result.message)) {
+        return t("error.nameTaken", "A note with this name already exists. Choose another name.");
+      }
+      return t("error.writeRefused", "That change could not be made. Try again with a different name.");
+    }
     return result.message;
   }
   if (error instanceof Error) return error.message || FALLBACK_ERROR;

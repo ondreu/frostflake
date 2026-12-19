@@ -1346,23 +1346,23 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
   await writeFile(templatePath, knapTemplate);
 
-  // New object: from the sidebar button, with the type's properties.
+  // New object: from the sidebar button, the note is made from the template
+  // as soon as a type is picked; no title/frontmatter form appears first.
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.run("document.querySelector('.new-object-menu button')?.focus()");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
-  await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
-  await setValue("dialog.new-object input[type=text]:not([placeholder='Ada Example'])", "Analytical Engines");
-  await setValue("dialog.new-object input[type=date]", "2026-12-01");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
-  const ada = "People/Ada Example.md";
+  const ada = "People/New Person.md";
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null`);
+  assert.equal(await objectsWindow.run("return document.querySelector('dialog.new-object[open]') !== null"), false,
+    "choosing a type creates at once, with no form");
+  await objectsWindow.until("return window.getSelection()?.toString() === 'New Person'");
   const adaText = await readFile(join(objectsVault, ada), "utf8");
   assert.match(adaText, /Active: yes/, "a conditional section renders through Knap on desktop");
   assert.match(adaText, /type: Person\n/);
-  assert.match(adaText, /company: Analytical Engines\n/);
-  assert.match(adaText, /met: 2026-12-01\n/);
+  assert.match(adaText, /company:\n/, "empty keys stay for the properties card");
+  assert.match(adaText, /met:\n/);
   assert.match(adaText, /active: true\n/);
   assert.ok(!adaText.includes("frostflake:"), "definition keys never leak into objects");
   const afterObject = await files(objectsVault);
@@ -1375,37 +1375,14 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     delete afterObject[path];
   }
   assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, its base, and the property registry are the only changes");
-  // A second one with the same title is refused in words; the explorer's Objects list opens the base.
-  // The first dialog's close event and React's unmount are queued separately:
-  // wait for the old dialog to be gone before opening the replacement.
-  await objectsWindow.until("return !document.querySelector('dialog.new-object[open]')");
+  // A second pick of the same type gets a unique title instead of a refusal
+  // form; the explorer's Objects list still opens the base.
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
-  await objectsWindow.until("return document.querySelector(\"dialog.new-object[open] input[placeholder='Ada Example']\") !== null");
-  await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
-  // The native input setter writes .value synchronously, before React renders
-  // the typed title into the dialog's state. Waiting on .value passes too early
-  // and clicks Create on an empty form. data-committed-title is rendered from
-  // state, so it only changes once React has committed the input event.
-  await objectsWindow.until("return document.querySelector(\"dialog.new-object[open] input[placeholder='Ada Example']\")?.getAttribute('data-committed-title') === 'Ada Example'");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
-  try {
-    await objectsWindow.until(`return /^A note with this name already exists/.test(
-      document.querySelector("dialog.new-object [role=alert]")?.textContent ?? "")`);
-  } catch (error) {
-    // The dialog state at the timeout tells a product refusal from a harness race.
-    const evidence = await objectsWindow.run(`return JSON.stringify({
-      dialogs: [...document.querySelectorAll('dialog')].map((node) => ({
-        open: node.open, className: node.className, text: (node.textContent ?? '').slice(0, 400)
-      })),
-      title: document.querySelector("dialog.new-object input[placeholder='Ada Example']")?.value ?? null,
-      alerts: [...document.querySelectorAll('[role=alert]')].map((node) => node.textContent),
-      status: document.querySelector('p.status')?.textContent ?? null
-    })`);
-    throw new Error(`duplicate-title alert: ${evidence}\n${error}`);
-  }
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Cancel")));
+  const second = "People/New Person 2.md";
+  await objectsWindow.until(`return document.querySelector('.note-header[data-path="${second}"]') !== null`);
+  assert.match(await readFile(join(objectsVault, second), "utf8"), /type: Person\n/);
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
   await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='People/Person.base']"));
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
@@ -1429,10 +1406,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
   await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
-  const movedAda = "Contacts/Ada Example.md";
+  const movedAda = "Contacts/New Person.md";
   const movedText = await readFile(join(objectsVault, movedAda), "utf8");
   assert.match(movedText, /type: Contact\n/);
-  assert.match(movedText, /company: Analytical Engines\n/);
+  assert.match(movedText, /company:\n/);
   assert.match(await readFile(join(objectsVault, "Contacts/Contact.base"), "utf8"), /type == "Contact"/);
   assert.match(await readFile(join(objectsVault, "Templates/Contact.md"), "utf8"), /frostflake:\n  plural: Contacts\n/);
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
@@ -1933,7 +1910,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // recorded if a grant is ever missing.
   await habits.run(`window.__vaultPrompts = [];
     window.confirm = (message) => { window.__vaultPrompts.push(message); return true; };`);
-  await habits.click(await habits.button("Hearth"));
+  // The sole home button is icon-only; open Hearth through its stable class.
+  await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
   async function addHabitTemplate(title) {
     await habits.click(await habits.css("summary[aria-label='Hearth settings']"));
@@ -1972,9 +1950,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   // Remount the cards in this same session so the new grants take effect
   // without losing the just-saved layout or restarting the app.
-  await habits.click(await habits.button("Quick access"));
+  // Close the Hearth tab to leave the cards, then reopen from the home button.
+  await habits.click(await habits.css("button.workspace-tab-close[aria-label='Close Hearth']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
-  await habits.click(await habits.button("Hearth"));
+  await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");
   async function inHabitCard(title, action) {
     await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
