@@ -99,7 +99,7 @@ try {
               { path: "Notes/A.md", before: enc.encode(x), after: null },
             ],
           }));
-        }).then(() => false, () => true);
+        }, { x: X, temp: TEMP }).then(() => false, () => true);
         await first.waitForFunction(() => window.interrupted);
         await first.close();
         assert.equal(await interrupted, true, "the interrupted commit must reject");
