@@ -103,7 +103,8 @@ try {
     await page.locator('[data-command="newBase"]').click();
     await waitForPath(page, "New base.base");
     firstBase = await text(page, "New base.base");
-    assert.match(firstBase, /^views:\r?\n\s*- type:/, "the host writes the core's base source");
+    assert.match(firstBase, /views:\r?\n\s*- type: table/m, "the host writes the core's base source");
+    assert.match(firstBase, /filters:\r?\n\s*- .*file\.ext/m, "the core's automatic view filter is preserved");
     await waitFor(page, "the new base view", () => page.waitForFunction(() =>
       document.querySelector(".base-title")?.textContent === "New base"));
     const input = page.locator("[data-explorer-inline]");
