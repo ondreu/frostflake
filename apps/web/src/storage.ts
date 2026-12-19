@@ -3,8 +3,8 @@
 
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
-import { decodeFolderJournal, encodeFolderJournal, folderWrites, sameValue } from "./folder-storage.ts";
-import type { FolderNode, FolderSession, FolderTransaction, FolderValue } from "./folder-storage.ts";
+import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, sameValue } from "./folder-storage.ts";
+import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
 import { isMissingFile, readFileOrMissing, visibleFiles } from "./note-open.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
@@ -64,7 +64,33 @@ function noteLock<T>(path: string, run: () => Promise<T>): Promise<T> {
 type OpfsFolderState = {
   directory: FileSystemDirectoryHandle;
   pending: FileSystemFileHandle;
+  generation: string;
 };
+
+// One random generation per vault lifetime. It lives beside the journal, so
+// deleting a vault removes it; a later vault with the same name gets a new one.
+async function readGeneration(directory: FileSystemDirectoryHandle, name: string): Promise<string> {
+  const load = async (): Promise<string> => {
+    const handle = await directory.getFileHandle(FOLDER_GENERATION_FILE, { create: true });
+    const existing = new TextDecoder().decode(
+      new Uint8Array(await (await handle.getFile()).arrayBuffer()),
+    ).trim();
+    if (existing) return existing;
+    const value = crypto.randomUUID();
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(value);
+      await writable.close();
+    } catch (error) {
+      await writable.abort().catch(() => undefined);
+      throw error;
+    }
+    return value;
+  };
+  return "locks" in navigator
+    ? await navigator.locks.request(`rust-pkm-generation:${name}`, load) as string
+    : load();
+}
 
 export class OpfsStore implements NoteStore {
   readonly kind = "opfs";
@@ -93,9 +119,10 @@ export class OpfsStore implements NoteStore {
     // Keep recovery records beside the existing private history, outside
     // the vault's file tree and its sync/export listings.
     const side = await origin.getDirectoryHandle(`${name}-snapshots`, { create: true });
-    const directory = await side.getDirectoryHandle("folder-operations", { create: true });
-    const pending = await directory.getFileHandle("pending", { create: true });
-    return new OpfsStore(root, core, name, { directory, pending });
+    const directory = await side.getDirectoryHandle(FOLDER_JOURNAL_DIR, { create: true });
+    const generation = await readGeneration(directory, name);
+    const pending = await directory.getFileHandle(FOLDER_PENDING_FILE, { create: true });
+    return new OpfsStore(root, core, name, { directory, pending, generation });
   }
 
   private async parent(path: string, create: boolean) {
@@ -142,10 +169,10 @@ export class OpfsStore implements NoteStore {
     return this.lock(async () => (await visibleFiles(this.root)).map(({ path }) => path));
   }
 
-  private async readFolderRecord(id: string): Promise<FolderTransaction | null> {
+  private async folderRecord(id: string): Promise<FolderTransaction | null> {
     try {
       const state = this.folderState!;
-      const file = id === "pending" ? state.pending : await state.directory.getFileHandle(id);
+      const file = id === FOLDER_PENDING_FILE ? state.pending : await state.directory.getFileHandle(id);
       return await decodeFolderJournal(await file.getFile());
     } catch (error) {
       if (isMissingFile(error)) return null;
@@ -153,9 +180,13 @@ export class OpfsStore implements NoteStore {
     }
   }
 
+  private async readFolderRecord(id: string): Promise<FolderTransaction | null> {
+    return journalFor(await this.folderRecord(id), this.folderState!.generation);
+  }
+
   private async saveFolderRecord(id: string, value: FolderTransaction | null): Promise<void> {
     const state = this.folderState!;
-    const handle = id === "pending" ? state.pending : await state.directory.getFileHandle(id, { create: true });
+    const handle = id === FOLDER_PENDING_FILE ? state.pending : await state.directory.getFileHandle(id, { create: true });
     const output = await handle.createWritable();
     try {
       await output.write(value === null ? new Blob() : encodeFolderJournal(value));
@@ -193,8 +224,14 @@ export class OpfsStore implements NoteStore {
   }
 
   private async recoverFolder(): Promise<void> {
-    const pending = await this.readFolderRecord("pending");
+    const pending = await this.folderRecord(FOLDER_PENDING_FILE);
     if (pending === null) return;
+    if (journalFor(pending, this.folderState!.generation) === null) {
+      // Another vault generation wrote it: ignore it and stop it blocking
+      // this vault's ordinary operations.
+      await this.saveFolderRecord(FOLDER_PENDING_FILE, null);
+      return;
+    }
     if (await this.readFolderRecord(pending.receipt.id) === null) {
       for (const change of folderWrites(pending.changes, true)) {
         const current = await this.folderValue(change.path);
@@ -208,17 +245,18 @@ export class OpfsStore implements NoteStore {
         }
       }
     }
-    await this.saveFolderRecord("pending", null);
+    await this.saveFolderRecord(FOLDER_PENDING_FILE, null);
   }
 
-  private async commitFolder(transaction: FolderTransaction): Promise<void> {
+  private async commitFolder(transaction: FolderWrite): Promise<void> {
+    const record: FolderTransaction = { ...transaction, generation: this.folderState!.generation };
     const writes = folderWrites(transaction.changes);
     for (const change of writes) {
       if (!sameValue(await this.folderValue(change.path), change.before)) {
         throw new Error("The folder changed while it was being reviewed.");
       }
     }
-    await this.saveFolderRecord("pending", transaction);
+    await this.saveFolderRecord(FOLDER_PENDING_FILE, record);
     try {
       for (const change of writes) {
         if (!sameValue(await this.folderValue(change.path), change.before)) {
@@ -226,12 +264,12 @@ export class OpfsStore implements NoteStore {
         }
         await this.writeFolderValue(change.path, change.after);
       }
-      await this.saveFolderRecord(transaction.receipt.id, transaction);
+      await this.saveFolderRecord(transaction.receipt.id, record);
     } catch (error) {
       await this.recoverFolder();
       throw error;
     }
-    await this.saveFolderRecord("pending", null);
+    await this.saveFolderRecord(FOLDER_PENDING_FILE, null);
   }
 
   private async readUnlocked(path: string): Promise<StoredNote> {
@@ -352,7 +390,9 @@ export class IndexedDbStore implements NoteStore {
   readonly kind = "indexeddb";
   readonly withFolders?: NonNullable<NoteStore["withFolders"]>;
 
-  constructor(private db: IDBDatabase, private core: Core, readonly name: string) {
+  constructor(
+    private db: IDBDatabase, private core: Core, readonly name: string, private generation: string,
+  ) {
     if ("locks" in navigator) {
       this.withFolders = (run) => this.locked(() => run({
         inventory: () => this.folderInventory(),
@@ -363,13 +403,30 @@ export class IndexedDbStore implements NoteStore {
     }
   }
 
-  static open(core: Core, name = "rust-pkm-spike"): Promise<IndexedDbStore> {
-    return new Promise((resolve, reject) => {
+  static async open(core: Core, name = "rust-pkm-spike"): Promise<IndexedDbStore> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore("notes");
-      request.onsuccess = () => resolve(new IndexedDbStore(request.result, core, name));
+      request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
+    // The database is the vault: deleting it removes the generation and every
+    // receipt with it, so a later vault of the same name starts a new one.
+    const generation = await new Promise<string>((resolve, reject) => {
+      const transaction = db.transaction("notes", "readwrite", { durability: "strict" });
+      const store = transaction.objectStore("notes");
+      const get = store.get(["vault-generation"]);
+      get.onsuccess = () => {
+        const existing = get.result;
+        if (typeof existing === "string" && existing) return resolve(existing);
+        const value = crypto.randomUUID();
+        store.put(value, ["vault-generation"]);
+        resolve(value);
+      };
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    return new IndexedDbStore(db, core, name, generation);
   }
 
   // A request handler reports a failure through `fail`, never by throwing:
@@ -422,14 +479,21 @@ export class IndexedDbStore implements NoteStore {
     return [...nodes].map(([path, directory]) => ({ path, directory }));
   }
 
-  private folderReceipt(id: string) {
-    return this.transaction<FolderTransaction | null>("readonly", (store, done) => {
+  private async folderReceipt(id: string) {
+    const record = await this.transaction<FolderTransaction | null>("readonly", (store, done) => {
       const request = store.get(["folder-receipt", id]);
       request.onsuccess = () => done(request.result ?? null);
     });
+    const matched = journalFor(record, this.generation);
+    if (record !== null && matched === null) {
+      await this.transaction<void>("readwrite", (store, done) => {
+        store.delete(["folder-receipt", id]).onsuccess = () => done();
+      });
+    }
+    return matched;
   }
 
-  private commitFolder(transaction: FolderTransaction) {
+  private commitFolder(transaction: FolderWrite) {
     // All folder changes and the receipt commit as one IndexedDB transaction.
     return this.transaction<void>("readwrite", (store, done) => {
       for (const { path, before, after } of transaction.changes) {
@@ -437,7 +501,7 @@ export class IndexedDbStore implements NoteStore {
         else if (after instanceof Uint8Array) store.put(after.slice().buffer, path);
         else store.delete(before === "directory" ? ["folder", path] : path);
       }
-      store.put(transaction, ["folder-receipt", transaction.receipt.id]);
+      store.put({ ...transaction, generation: this.generation }, ["folder-receipt", transaction.receipt.id]);
       done();
     });
   }
@@ -587,14 +651,23 @@ export async function openStore(core: Core, requested: string | null, name?: str
   return { store: await IndexedDbStore.open(core, name), fallbackReason: reason };
 }
 
-/** Deletes a store's notes: the OPFS folder, or the IndexedDB database. */
+/** Deletes a store's notes, its folder journal, or the IndexedDB database. */
 export async function deleteStore(kind: "opfs" | "indexeddb", name: string): Promise<void> {
   if (kind === "opfs") {
     const origin = await navigator.storage.getDirectory();
+    const missing = (error: unknown) => error instanceof DOMException && error.name === "NotFoundError";
     try {
       await origin.removeEntry(name, { recursive: true });
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+      if (!missing(error)) throw error;
+    }
+    // The journal and its generation live beside the vault, not inside it.
+    // Remove only folder operations: other private snapshot history stays.
+    try {
+      const side = await origin.getDirectoryHandle(`${name}-snapshots`);
+      await side.removeEntry(FOLDER_JOURNAL_DIR, { recursive: true });
+    } catch (error) {
+      if (!missing(error)) throw error;
     }
     return;
   }
