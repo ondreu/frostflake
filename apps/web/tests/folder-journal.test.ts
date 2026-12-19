@@ -57,6 +57,21 @@ test("a journal from another store generation is ignored", () => {
   assert.equal(guard!(null, "gen-old"), null);
 });
 
+test("a store generation can be created without crypto.randomUUID", () => {
+  const create = (folder as Record<string, unknown>).newVaultGeneration as (() => string) | undefined;
+  assert.equal(typeof create, "function", "generation creation must not require crypto.randomUUID");
+  const descriptor = Object.getOwnPropertyDescriptor(Crypto.prototype, "randomUUID")!;
+  try {
+    Object.defineProperty(Crypto.prototype, "randomUUID", { configurable: true, value: undefined });
+    const first = create!();
+    const second = create!();
+    assert.match(first, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    assert.notEqual(second, first);
+  } finally {
+    Object.defineProperty(Crypto.prototype, "randomUUID", descriptor);
+  }
+});
+
 test("rollback restores originals before removing installed copies", () => {
   const changes = transaction("gen-old").changes as {
     path: string; before: folder.FolderValue; after: folder.FolderValue;
