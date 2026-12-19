@@ -116,8 +116,7 @@ export function AppContextMenu() {
   const entries = target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : 0)) : [];
   return createPortal(
     <div ref={menu} className="app-context-menu" role="menu" aria-label={t("common.contextMenu", "Context menu")}
-      style={{ left: place.left, top: place.top, maxHeight: place.maxHeight,
-        overflowY: place.scrollable ? "auto" : "visible" }}
+      style={{ left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: "auto" }}
       onContextMenu={(event) => event.preventDefault()}>
       {entries.length > 0 && <>
         {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
