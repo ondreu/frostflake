@@ -1119,21 +1119,26 @@ th:hover > .table-col-handle .table-handle-trigger, .table-col-handle .table-han
 .table-row-head .table-handle-menu { inset: 100% auto auto 0; }
 tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-trigger:focus-visible { opacity: 1; }
 
-/* The app's right-click menu. */
+/* The app's right-click menu. Its width follows its rows, not the space left
+   in the viewport: entry buttons used to be width:100% inside an auto-width
+   fixed box, which let shrink-to-fit stretch a short menu across the window. */
 .app-context-menu {
-  position: fixed; z-index: 1000; min-width: 190px; padding: var(--space-1);
+  position: fixed; z-index: 1000; width: max-content; min-width: 190px; max-width: 320px;
+  padding: var(--space-1);
   background: var(--color-surface); border: 1px solid var(--color-border);
   border-radius: var(--radius-card); box-shadow: var(--elevation-dialog);
 }
 .app-context-menu button {
-  justify-content: flex-start; width: 100%; min-height: var(--control-height); padding-inline: var(--space-3);
+  justify-content: flex-start; width: 100%; min-width: 0; box-sizing: border-box;
+  min-height: var(--control-height); padding-inline: var(--space-3);
   border-radius: var(--radius-control); background: transparent; color: var(--color-text);
   box-shadow: none; font-size: var(--type-ui); font-weight: 450;
 }
 .app-context-menu button:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
-.app-context-menu .menu-entry-label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); width: 100%; }
+.app-context-menu .menu-entry-label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; min-width: 0; }
+.app-context-menu .menu-entry-label > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-context-menu .menu-shortcut {
-  margin-left: auto; padding: 0 var(--space-1); border: 1px solid var(--color-border);
+  flex: 0 0 auto; margin-left: auto; padding: 0 var(--space-1); border: 1px solid var(--color-border);
   border-radius: var(--radius-control); background: var(--color-surface-2);
   color: var(--color-text-muted, var(--color-text)); font: inherit; font-size: 11px; line-height: 1.4;
 }
