@@ -131,8 +131,8 @@ fn inline_edits_with_unsafe_structure_still_prompt() {
             assert_eq!(merge3(base, ours, theirs), Merge::Conflict, "{name}");
             let info = conflict_info(base, ours, theirs).unwrap();
             assert!(!info.ranges.is_empty(), "{name}");
-            assert_eq!(info.ours.as_deref(), Some(ours), "{name}");
-            assert_eq!(info.theirs.as_deref(), Some(theirs), "{name}");
+            assert_eq!(info.ours, ours, "{name}");
+            assert_eq!(info.theirs, theirs, "{name}");
         }
     }
 }
