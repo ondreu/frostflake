@@ -337,7 +337,7 @@ try {
     await page.keyboard.press("Escape");
   });
 
-  await check("R11 finding 4: disabled folder actions explain themselves in the row", async () => {
+  await check("folder writes are enabled on a writable host; no stale 'not available yet' hint", async () => {
     await page.locator('[data-explorer-folder="Inbox"]').click({ button: "right" });
     const menu = page.locator(".app-context-menu");
     await menu.waitFor();
@@ -354,9 +354,8 @@ try {
       return { rename: pick("rename"), delete: pick("delete") };
     });
     for (const id of ["rename", "delete"]) {
-      assert.equal(rows[id]?.disabled, true, `${id} stays disabled`);
-      assert.match(rows[id]?.hint ?? "", /not available yet/i, `${id} has a visible reason`);
-      assert.match(rows[id]?.text ?? "", /not available yet/i);
+      assert.equal(rows[id]?.disabled, false, `${id} is enabled with a folder-capable host`);
+      assert.doesNotMatch(rows[id]?.hint ?? "", /not available yet/i, `${id} has no stale hint`);
       assert.equal(rows[id]?.title, null, "the hover-only tooltip is gone");
     }
     await page.keyboard.press("Escape");

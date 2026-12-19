@@ -90,6 +90,7 @@ rest2() {
   node scripts/web_phone_layout_1218.mjs
   node scripts/web_new_object_direct.mjs "$@"
   node scripts/web_explorer_conventional.mjs "$@"
+  node scripts/web_folder_ops_probe.mjs "$@"
   node scripts/web_ui_slice2.mjs "$@"
   node scripts/web_run13_probe.mjs "$@"
   node scripts/web_new_base.mjs "$@"

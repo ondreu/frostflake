@@ -63,6 +63,9 @@ test("folder and empty menus list their entries; unavailable folder writes are d
   assert.equal(folder.find((e) => e.id === "delete")!.disabled, true);
   assert.equal(folder.find((e) => e.id === "rename")!.disabled, true);
   assert.equal(folder.find((e) => e.id === "newNoteHere")!.disabled, false);
+  const enabled = menu.explorerMenuItems("folder", caps({ noteCount: 3, hasFolderWrite: true }));
+  assert.equal(enabled.find((e) => e.id === "rename")!.disabled, false);
+  assert.equal(enabled.find((e) => e.id === "delete")!.disabled, false);
   assert.deepEqual(menu.explorerMenuItems("empty", caps()).map((e) => e.id), ["newNote", "newFolder", "newDrawing"]);
   assert.deepEqual(menu.explorerMenuItems("page", caps()), []);
 });
