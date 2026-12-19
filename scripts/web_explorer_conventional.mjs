@@ -140,14 +140,16 @@ try {
     assert.deepEqual(await menuIds("[data-explorer-empty]"), ["newNote", "newFolder", "newDrawing"]);
   });
 
-  await check("folder rename/delete stay disabled: the host has no folder write API", async () => {
+  await check("folder rename/delete are live on a host with the folder write API", async () => {
     await page.locator('[data-explorer-folder="Inbox"]').click({ button: "right" });
     const menu = page.locator(".app-context-menu");
     await menu.waitFor();
-    const disabled = await menu.locator('[data-explorer-command="rename"]').isDisabled();
-    const removal = await menu.locator('[data-explorer-command="delete"]').isDisabled();
-    assert.ok(disabled && removal, "folder rename and delete must be visibly disabled");
-    skipped.push("folder drag/rename/delete: host.moveNote/renameNote/deleteNote accept one file with a revision, not a folder");
+    const rename = menu.locator('[data-explorer-command="rename"]');
+    const removal = menu.locator('[data-explorer-command="delete"]');
+    assert.equal(await rename.isDisabled(), false, "folder rename is enabled");
+    assert.equal(await removal.isDisabled(), false, "folder delete is enabled");
+    assert.equal(await rename.getAttribute("aria-keyshortcuts"), "F2");
+    assert.equal(await removal.getAttribute("aria-keyshortcuts"), "Delete");
     await page.keyboard.press("Escape");
   });
 
