@@ -170,6 +170,19 @@ try {
         const masked = {};
         for (const [path, value] of Object.entries(seed)) masked[path] = mask(value);
 
+        await check(`${prefix}: an open note tab follows the rename`, async () => {
+          await expand(page, "Projects/Alpha");
+          const note = noteRow(page, "Projects/Alpha/One.md");
+          await note.click();
+          await page.locator('[data-workspace-tab="file:Projects/Alpha/One.md"]').waitFor();
+          if (view.phone) await dockExplorer(page);
+          await renameFolder(page, "Projects/Alpha", "Beta");
+          await page.locator('[data-workspace-tab="file:Projects/Beta/One.md"]').waitFor();
+          await undo(page);
+          await page.locator('[data-workspace-tab="file:Projects/Alpha/One.md"]').waitFor();
+          if (view.phone) await dockExplorer(page);
+        });
+
         await check(`${prefix}: F2 renames the folder and updates only link ranges`, async () => {
           await renameFolder(page, "Projects/Alpha", "Beta");
           await folderRow(page, "Projects/Beta").waitFor();
@@ -205,29 +218,6 @@ try {
           for (const [path, value] of Object.entries(original)) {
             assert.deepEqual(await bytesOf(page, path), value, `${path}: exact bytes restored`);
           }
-        });
-
-        await check(`${prefix}: an open note tab follows the rename`, async () => {
-          await expand(page, "Projects/Alpha");
-          const note = noteRow(page, "Projects/Alpha/One.md");
-          if (!(await note.count())) {
-            console.error("DIAG tab scenario", JSON.stringify(await page.evaluate(() => ({
-              text: document.body.innerText.slice(0, 900),
-              folders: [...document.querySelectorAll("[data-explorer-folder]")].map((element) => ({
-                path: element.dataset.explorerFolder, expanded: element.getAttribute("aria-expanded"),
-              })),
-              notes: [...document.querySelectorAll("[data-explorer-note]")].map((element) => element.dataset.explorerNote),
-              tabs: [...document.querySelectorAll("[data-workspace-tab]")].map((element) => element.dataset.workspaceTab),
-            }))));
-          }
-          await note.click();
-          await page.locator('[data-workspace-tab="file:Projects/Alpha/One.md"]').waitFor();
-          if (view.phone) await dockExplorer(page);
-          await renameFolder(page, "Projects/Alpha", "Beta");
-          await page.locator('[data-workspace-tab="file:Projects/Beta/One.md"]').waitFor();
-          await undo(page);
-          await page.locator('[data-workspace-tab="file:Projects/Alpha/One.md"]').waitFor();
-          if (view.phone) await dockExplorer(page);
         });
 
         await check(`${prefix}: an unsaved draft inside the folder is kept`, async () => {
@@ -320,7 +310,7 @@ try {
             [...document.querySelectorAll("[data-explorer-note]")].map((element) => element.dataset.explorerNote));
           console.error("DIAG collision before", JSON.stringify({ folders: diagFolders, notes: diagNotes }));
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "seed source folder is intact");
-          await folderRow(page, "Projects/Gamma").dragTo(folderRow(page, "Archive/Gamma"));
+          await folderRow(page, "Projects/Gamma").dragTo(folderRow(page, "Archive"));
           await page.waitForTimeout(600);
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "source folder is intact");
           assert.ok((await bytesOf(page, "Archive/Gamma/A.md")) !== null, "occupied folder is intact");
