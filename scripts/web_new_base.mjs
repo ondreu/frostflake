@@ -186,7 +186,7 @@ try {
     assert.equal(await text(page, folderBase), firstBase);
     const folderInput = page.locator("[data-explorer-inline]");
     await waitFor(page, "the folder rename row", () => folderInput.waitFor());
-    assert.equal(await folderInput.inputValue(), "New base");
+    assert.equal(await folderInput.inputValue(), folderBase.slice(folderBase.lastIndexOf("/") + 1).replace(/\.base$/i, ""));
     await folderInput.press("Escape");
   });
 
