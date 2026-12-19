@@ -7,6 +7,7 @@ import { t } from "./i18n";
 import { dateLink, relativeDate } from "./units";
 import { bulkEditPlan, kindLabel, type BulkValue } from "./objects-model";
 import { cardTitle, cellParts, plainSnippet } from "./display-copy";
+import { announceNewBase, createNewBase, newBaseFolder } from "./new-base.ts";
 
 // Bases: tables of notes by their properties, evaluated by the shared core
 // (the same evaluator as MCP's query_base). A single cell edit applies at
@@ -207,6 +208,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     setVersion((count) => count + 1);
   }
 
+  async function makeBase() {
+    setStatus(t("bases.creatingBase", "Creating…"));
+    try {
+      const folder = newBaseFolder(target.base);
+      const made = await createNewBase(host, folder);
+      announceNewBase(folder, made.path);
+      onOpen(made.path);
+      setStatus(t("bases.baseCreated", "Created {path}.", { path: made.path }));
+    } catch (problem) {
+      setStatus(errorMessage(problem));
+    }
+  }
+
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!result) return <p className="instruction">Loading…</p>;
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
@@ -325,6 +339,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           ))}
         </div>
         <span className="grow" />
+        {host.createBaseFile && canWrite && <button type="button" className="ghost base-new" data-new-base
+          aria-label={t("bases.newBase", "New base")} title={t("bases.newBase", "New base")}
+          onClick={() => void makeBase()}><Icon name="plus" /><span>{t("bases.newBase", "New base")}</span></button>}
         <button ref={filterTrigger} type="button" className="icobtn" aria-label={t("bases.filterRows", "Filter displayed rows")}
           title={t("bases.filterRows", "Filter displayed rows")} aria-expanded={filterOpen} onClick={() => {
             setFilterOpen(!filterOpen);
