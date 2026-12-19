@@ -134,12 +134,24 @@ export function emptyStoreRecoveryMessage(
  * Used only to distinguish a fallback-opened empty store from a vault whose
  * own OPFS store still holds notes; a missing directory stays missing.
  */
+/**
+ * Chromium stages every `createWritable` into a `<name>.crswap` file beside
+ * its target and renames it over the target on close. While the write is open
+ * the swap file shows up in `entries()` and reading it throws
+ * NotReadableError. It is never a vault file: no listing, count, walk or
+ * folder operation may include it (it would fail the whole listing during any
+ * autosave, or be moved or backed up as if it were a note).
+ */
+export function isBrowserSwapFile(name: string): boolean {
+  return name.endsWith(".crswap");
+}
+
 export async function opfsFileCount(name: string): Promise<number> {
   try {
     const origin = await navigator.storage.getDirectory();
     const directory = await origin.getDirectoryHandle(name);
     let count = 0;
-    for await (const entry of directory.entries()) count += 1;
+    for await (const [entry] of directory.entries()) if (!isBrowserSwapFile(entry)) count += 1;
     return count;
   } catch {
     return 0;
@@ -153,7 +165,7 @@ export async function visibleFiles(root: FileSystemDirectoryHandle): Promise<{ p
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind === "directory") {
         await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
-      } else {
+      } else if (!isBrowserSwapFile(name)) {
         try {
           found.push({ path: `${prefix}${name}`, file: await (handle as FileSystemFileHandle).getFile() });
         } catch (error) {
@@ -165,4 +177,21 @@ export async function visibleFiles(root: FileSystemDirectoryHandle): Promise<{ p
   };
   await walk(root, "");
   return found.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/**
+ * The vault's file paths without reading any file: a listing must not fail
+ * because one file is being written at that moment (its handle is still
+ * there, the bytes are just busy).
+ */
+export async function visiblePaths(root: FileSystemDirectoryHandle): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
+    for await (const [name, handle] of directory.entries()) {
+      if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
+      else if (!isBrowserSwapFile(name)) found.push(`${prefix}${name}`);
+    }
+  };
+  await walk(root, "");
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
