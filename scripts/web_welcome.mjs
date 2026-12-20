@@ -557,7 +557,7 @@ try {
             await app.waitForFunction(() => window.pkmSpike?.store);
             const dock = app.getByRole("navigation", { name: "Main" });
             await dock.waitFor({ state: "visible" });
-            await dock.getByRole("button").first().click();
+            await dock.getByRole("button", { name: "Explorer" }).click();
           }
           await app.getByRole("button", { name: "Settings" }).click();
           // Phones open Settings as a dialog and start on Appearance; desktop
