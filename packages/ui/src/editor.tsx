@@ -764,7 +764,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
       setRecent((paths) => [...new Set(paths.map((entry) => entry === path ? moved.path : entry))]);
       refreshFiles();
-      setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+      setStatus(t("note.renamedTo", "Renamed to {path}.", { path: moved.path }));
     } catch (reason) {
       const code = (reason as { code?: string } | null)?.code ?? "";
       if (/exists|taken|collision/i.test(code) || /already exists|name is taken/i.test(errorMessage(reason))) {

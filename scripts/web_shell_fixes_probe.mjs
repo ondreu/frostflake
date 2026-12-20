@@ -62,12 +62,14 @@ function audio() {
 
 const files = [
   ["Alpha.md", Buffer.from("---\ntype: Note\n---\n\n# Original\n\nSee [[Beta]].\n\n- [/] Active sample #task\n")],
-  ["Beta.md", Buffer.from("---\ntype: Note\n---\n\n# Linked note\n\nSee [[Alpha]].\n")],
+  ["Beta.md", Buffer.from("---\ntype: Note\n---\n\n# Linked note\n\nSee [[Alpha]].\n\nOpen [[Standalone.pdf]] or [[Standalone.wav]].\n")],
   ["Example.base", Buffer.from("views:\n  - type: table\n    name: Table\n")],
   ["Canvas.canvas", Buffer.from('{"nodes":[],"edges":[]}')],
   ["Table.csv", Buffer.from("Column\nValue\n")],
   ["Sample.pdf", pdf()],
   ["Sound.wav", audio()],
+  ["Standalone.pdf", pdf()],
+  ["Standalone.wav", audio()],
   ["PDF Wrapper.md", Buffer.from('---\ntype: File\nfile: "[[Sample.pdf]]"\n---\n\n# PDF document\n')],
   ["Audio Wrapper.md", Buffer.from('---\ntype: File\nfile: "[[Sound.wav]]"\n---\n\n# Audio document\n')],
 ].map(([path, bytes]) => [path, Array.from(bytes)]);
@@ -199,6 +201,15 @@ try {
           await page.locator('.note-header[data-path="Beta.md"]:visible').waitFor();
           await page.evaluate(() => window.dispatchEvent(new MouseEvent("mouseup", { button: 3, cancelable: true })));
           await page.locator('.note-header[data-path="Alpha.md"]:visible').waitFor();
+          if (!phone) {
+            const objects = page.getByRole("navigation", { name: "Objects", exact: true });
+            await objects.locator('[data-object-row="views"]').click();
+            await objects.locator('[data-open-path="Example.base"]').click();
+            await page.locator('[data-workspace-tab="file:Example.base"][data-active=true]').waitFor();
+            await page.keyboard.press("Alt+ArrowLeft");
+            await page.locator('.note-header[data-path="Alpha.md"]:visible').waitFor();
+            await objects.getByRole("button", { name: "All objects" }).click();
+          }
         });
 
         await check("9 a saved version renders read-only and restores through the existing action", async () => {
@@ -232,7 +243,7 @@ try {
           await input.blur();
           await page.locator('.note-header[data-path="Renamed Alpha.md"]:visible').waitFor();
           const source = await page.evaluate(() => window.pkmSpike.host.readNote("Beta.md").then((note) => note.source));
-          assert.match(source, /See \[\[Renamed Alpha(?:\|[^\]]+)?\]\]\.\n$/);
+          assert.match(source, /See \[\[Renamed Alpha(?:\|[^\]]+)?\]\]\.\n/);
           if (!phone) {
             for (const [title, path, next] of [
               ["Canvas", "Canvas.canvas", "Moved canvas"],
@@ -305,7 +316,7 @@ Tasks: ${await tasks.innerText()}`);
           }
         });
 
-        await check("10 PDF canvas and audio load inside File wrappers", async () => {
+        await check("10 PDF and audio open from links and inside File wrappers", async () => {
           if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Quick access", exact: true }).click();
           const paths = await page.evaluate(() => window.pkmSpike.store.list());
           const wrapper = paths.includes("Moved PDF wrapper.md") ? "Moved PDF wrapper" : "PDF Wrapper";
@@ -322,6 +333,13 @@ Tasks: ${await tasks.innerText()}`);
             if (!(audio instanceof HTMLAudioElement)) throw new Error("Missing audio player");
             return audio.play();
           });
+          await chooseFile(page, "Beta", "Beta.md");
+          await page.locator(".preview").getByText("Standalone.pdf", { exact: true }).click();
+          await page.locator(".att-view canvas:visible").waitFor();
+          await page.keyboard.press("Alt+ArrowLeft");
+          await page.locator('.note-header[data-path="Beta.md"]:visible').waitFor();
+          await page.locator(".preview").getByText("Standalone.wav", { exact: true }).click();
+          await page.waitForFunction(() => document.querySelector(".att-view audio")?.duration > 0);
         });
 
         assert.deepEqual(errors, [], `${label} page errors`);
