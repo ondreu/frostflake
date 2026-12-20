@@ -76,15 +76,17 @@ listing:
   exercises.
 
 Targeted OPFS check (existing `scripts/web_unavailable_probe.mjs`, one run,
-small synthetic vault, both builds): with a held writable, the base build
-reported `store.list:"ok", host.listFolder:"ok"`; the 425674df build's stock
-probe reported `store.list:"NotReadableError", host.listFolder:"Error"`, but
-that build's probe leaves an injected `NotReadableError` installed, so the
-result is contaminated and is **not** counted as a reproduction. A clean
-held-writable check on both bundles returned `ok` for `store.list`,
-`host.listFolder` and `host.readNote`. Therefore the real raw error name and
-stack from the user's session were not captured; the name above is the code
-path's expected DOMException, not a measured one.
+clean copy from the base branch, both builds): with a held writable in a small
+synthetic vault the base build reported `store.list:"ok",
+host.listFolder:"ok"`; the 425674df build exposed the staged swap file in the
+listing (`store.list:"swap-listed"`) and failed the probe's assertion. The
+stock 425674df copy of that probe also reported `NotReadableError` and
+`host.listFolder:"Error"`, but its injected `NotReadableError` is still
+installed at that point, so that result is contaminated and is **not** counted
+as a reproduction. A separate simple held-writable check (one 1 MB note) passed
+on both bundles. The raw `NotReadableError` name and stack from the user's
+session were therefore not captured by a clean run; the name in the chain below
+is the code path's expected DOMException, not a measured value.
 
 ## Proposed fix
 
