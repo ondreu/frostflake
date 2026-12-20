@@ -161,7 +161,8 @@ const probeScript = `(() => {
     progress: '[data-create-stage="creating"], [data-create-stage="starters"], [data-create-stage="ready"]',
     // Load fixtures have root notes. A new object notebook's starter notes
     // are inside collapsed type folders, so its Notes row is the ready signal.
-    explorer: 'nav[aria-label="Files"] button[title$=".md"], nav[aria-label="Files"] button[data-explorer-folder="Notes"]',
+    // A Welcome-created object notebook has no Files tree: its first Objects row is.
+    explorer: 'nav[aria-label="Files"] button[title$=".md"], nav[aria-label="Files"] button[data-explorer-folder="Notes"], nav[data-objects-panel] button[data-object-row]',
     editor: '.doc-scroll',
     failure: '[role="alert"]',
   };
