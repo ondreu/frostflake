@@ -30,6 +30,7 @@ import { FormatBar, type FormatMark } from "./format-bar";
 import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
+import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
@@ -1443,7 +1444,8 @@ class NoteController {
       if (item.anchor_start_byte === null || item.anchor_end_byte === null) return [];
       const start = positionAt(state.doc, this.entries, item.anchor_start_byte, base.bytes);
       const end = positionAt(state.doc, this.entries, item.anchor_end_byte, base.bytes);
-      return start !== null && end !== null && start < end ? [Decoration.inline(start, end, { class: "comment-range" })] : [];
+      return start !== null && end !== null && start < end
+        ? [Decoration.inline(start, end, { class: "comment-range", "data-comment-at": String(item.anchor_start_byte) })] : [];
     });
     const current = commentsKey.getState(state)?.find() ?? [];
     if (current.length === decorations.length &&
@@ -3898,6 +3900,8 @@ export default function RichEditor(props: PreviewProps) {
   const [comments, setComments] = useState<{ items: Comment[]; revision: string } | null>(null);
   const [commentError, setCommentError] = useState("");
   const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
+  /** Phone: the comment whose margin marker opened the sheet (its start byte). */
+  const [commentSheet, setCommentSheet] = useState<number | null>(null);
   const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
   const pendingBlockSource = useRef(blockDraft);
   pendingBlockSource.current = blockDraft;
@@ -4231,18 +4235,45 @@ export default function RichEditor(props: PreviewProps) {
     </details>
   ) : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
-  const commentPanel = host.listComments && <Comments items={comments?.revision === note.revision ? comments.items : null}
+  // Finding 9: comments float beside the text, level with their anchors (a
+  // rail in the doc's right margin); on a phone a marker in the margin opens
+  // them in a sheet. Anchor tops are read relative to the editor root.
+  const anchorTopOf = (byte: number, fallback: number): number | null => {
+    const host = root.current;
+    if (!host) return null;
+    const origin = host.getBoundingClientRect().top;
+    const range = host.querySelector<HTMLElement>(`[data-comment-at="${byte}"]`);
+    if (range) return range.getBoundingClientRect().top - origin;
+    const element = controller.domAt(controller.indexAtByte(fallback));
+    return element ? element.getBoundingClientRect().top - origin : null;
+  };
+  const shownComments = comments?.revision === note.revision ? comments.items : null;
+  const jumpTo = (comment: Comment) => {
+    const position = comment.anchor_start_byte ?? comment.block_start_byte;
+    const element = controller.domAt(controller.indexAtByte(position));
+    element?.scrollIntoView({ block: "center" });
+    if (element) {
+      element.classList.add("anchored");
+      window.setTimeout(() => element.classList.remove("anchored"), 1600);
+    }
+  };
+  const commentPanel = host.listComments && <Comments items={shownComments}
     selection={commentSelection} revision={note.revision} error={commentError} canWrite={canComment}
-    closeSelection={() => setCommentSelection(null)} change={(command) => controller.changeComment(command)}
-    jump={(comment) => {
-      const position = comment.anchor_start_byte ?? comment.block_start_byte;
-      const element = controller.domAt(controller.indexAtByte(position));
-      element?.scrollIntoView({ block: "center" });
-      if (element) {
-        element.classList.add("anchored");
-        window.setTimeout(() => element.classList.remove("anchored"), 1600);
-      }
-    }} />;
+    closeSelection={() => { setCommentSelection(null); if (phone) setCommentSheet(null); }}
+    change={(command) => controller.changeComment(command)}
+    layout={phone ? "panel" : "rail"} relayout={version} focus={phone ? commentSheet : null}
+    anchorTop={(comment) => anchorTopOf(comment.anchor_start_byte ?? comment.block_start_byte, comment.block_start_byte)}
+    draftTop={() => commentSelection ? anchorTopOf(commentSelection.start, commentSelection.start) : null}
+    jump={jumpTo} />;
+  const hasComments = !!shownComments?.length || !!commentSelection;
+  const commentMarkers = phone && !!shownComments?.length && <div className="comment-markers" aria-hidden={commentSheet !== null}>
+    {shownComments.map((comment) => {
+      const top = anchorTopOf(comment.anchor_start_byte ?? comment.block_start_byte, comment.block_start_byte);
+      return top === null ? null : <button key={comment.start_byte} type="button" className="comment-marker"
+        style={{ top }} aria-label={t("comments.open", "Comment: {text}", { text: comment.text })}
+        onClick={() => setCommentSheet(comment.start_byte)}><Icon name="comment" /></button>;
+    })}
+  </div>;
   const empty = base !== null && base.units.every((unit) => unit.kind === "bom" || unit.kind === "blank")
     && !controller.hasPending();
 
@@ -4307,11 +4338,10 @@ export default function RichEditor(props: PreviewProps) {
         return;
       }
       setCommentSelection(selection);
-      props.openComments?.();
     } : undefined} />;
 
   return (
-    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
+    <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
       onDragOver={(event) => {
         if (!draggedBlock.current) {
           if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault();
@@ -4419,8 +4449,14 @@ export default function RichEditor(props: PreviewProps) {
         </div>, element, `${unit.start}:${unit.hash}`);
       })}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}
-      {commentPanel && (props.commentsTarget ? createPortal(commentPanel, props.commentsTarget)
-        : commentSelection || (!props.openComments && !!comments?.items.length) ? commentPanel : null)}
+      {commentPanel && !phone && hasComments && commentPanel}
+      {commentMarkers}
+      {commentPanel && phone && (commentSheet !== null || commentSelection) && <div className="comment-sheet" role="dialog"
+        aria-label={t("comments.title", "Comments")}>
+        <button type="button" className="icobtn comment-sheet-close" aria-label={t("common.close", "Close")}
+          onClick={() => { setCommentSheet(null); setCommentSelection(null); }}><Icon name="x" /></button>
+        {commentPanel}
+      </div>}
       {phone && formatting}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
