@@ -1,37 +1,30 @@
 import { useId, useRef, type KeyboardEvent } from "react";
-import { Icon, type IconName } from "./icons";
+import { Icon } from "./icons";
 import { t } from "./i18n";
 
-export type Tab = { id: string; label: string; icon: IconName; path?: string; baseView?: number };
+import type { Tab, Workspace } from "./workspace-navigation";
+export { activateTab, applyHomeChoice, historyTarget, navigateTab } from "./workspace-navigation";
+export type { Tab, Workspace } from "./workspace-navigation";
+
 export const QUICK: Tab = { id: "quick", label: t("workspace.quick", "Quick access"), icon: "spark" };
 export const SEARCH: Tab = { id: "search", label: t("workspace.deepSearch", "Deep search"), icon: "search" };
 export const AI: Tab = { id: "ai", label: t("workspace.ai", "AI"), icon: "chat" };
 /** Shared with the phone dock: Graph is a view, not a document tab. */
 export const GRAPH: Tab = { id: "graph", label: t("workspace.graph", "Graph"), icon: "graph" };
-export type Workspace = { tabs: Tab[]; active: string };
-
-export function readWorkspace(key: string): Workspace {
+export function readWorkspace(key: string, home: Tab = QUICK): Workspace {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? "null") as Workspace | null;
     if (value?.tabs?.length && value.tabs.every((tab) => typeof tab.id === "string" && typeof tab.label === "string") &&
       value.tabs.some((tab) => tab.id === value.active)) return value;
   } catch { /* Use the default workspace. */ }
-  return { tabs: [QUICK], active: QUICK.id };
+  return { tabs: [home], active: home.id };
 }
 
-export function activateTab(workspace: Workspace, tab: Tab): Workspace {
-  const existing = workspace.tabs.some(({ id }) => id === tab.id);
-  return {
-    tabs: existing ? workspace.tabs.map((entry) => entry.id === tab.id ? tab : entry) : [...workspace.tabs, tab],
-    active: tab.id,
-  };
-}
-
-export function closeTab(workspace: Workspace, id: string): Workspace {
+export function closeTab(workspace: Workspace, id: string, home: Tab = QUICK): Workspace {
   const index = workspace.tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return workspace;
   const tabs = workspace.tabs.filter((tab) => tab.id !== id);
-  if (!tabs.length) return { tabs: [QUICK], active: QUICK.id };
+  if (!tabs.length) return { tabs: [home], active: home.id };
   return { tabs, active: workspace.active === id ? tabs[Math.min(index, tabs.length - 1)].id : workspace.active };
 }
 

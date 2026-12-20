@@ -10,7 +10,7 @@ import { URGENT_DAYS } from "./tasks-model";
 
 // App settings: kept on this device (app config), never in the vault.
 
-export type HomeStart = "auto" | "hearth" | "quick";
+export type HomeStart = "hearth" | "quick";
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -27,8 +27,7 @@ export type Settings = {
   shadows: boolean;
   density: "comfortable" | "compact";
   welcomeSnow: boolean;
-  desktopHome: HomeStart;
-  phoneHome: HomeStart;
+  home: HomeStart;
   hearthAmbient: boolean;
   uiSize: 13 | 15 | 17;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
@@ -65,8 +64,8 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
-  density: "comfortable", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
-  desktopHome: "auto", phoneHome: "auto", hearthAmbient: true,
+  density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
+  home: "hearth", hearthAmbient: true,
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
@@ -85,7 +84,11 @@ function load(defaults: Partial<Settings>): Settings {
   const base: Settings = { ...DEFAULT_SETTINGS, ...defaults };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (saved && typeof saved === "object") return { ...base, ...saved };
+    if (saved && typeof saved === "object") {
+      const { desktopHome, phoneHome, ...preferences } = saved;
+      const home = [preferences.home, desktopHome, phoneHome].find((value) => value === "hearth" || value === "quick");
+      return { ...base, ...preferences, home: home ?? base.home };
+    }
     // Earlier versions kept only the theme.
     const theme = localStorage.getItem("pkm-theme");
     if (theme === "light" || theme === "dark") return { ...base, mode: theme };
@@ -93,10 +96,8 @@ function load(defaults: Partial<Settings>): Settings {
   return base;
 }
 
-export function readHomeStart(phone: boolean): HomeStart {
-  const saved = load({});
-  const preferred = phone ? saved.phoneHome : saved.desktopHome;
-  return preferred === "hearth" || preferred === "quick" ? preferred : "auto";
+export function readHomeStart(): HomeStart {
+  return load({}).home;
 }
 
 /** A settings section an app adds, such as Sync. */
@@ -168,7 +169,10 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
   }, [settings, dark, lineMode]);
 
   useEffect(() => {
-    try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode: not kept */ }
+    try {
+      localStorage.setItem(KEY, JSON.stringify(settings));
+      window.dispatchEvent(new Event("pkm-settings-changed"));
+    } catch { /* private mode: not kept */ }
   }, [settings]);
   useEffect(() => {
     try { if (lineKey) localStorage.setItem(lineKey, lineMode); } catch { /* device storage unavailable */ }
@@ -180,9 +184,6 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     setLineMode,
     update: (change) => {
       setSettings((current) => ({ ...current, ...change }));
-      // Same-document localStorage writes do not fire `storage`; the shell
-      // listens for this event so a home choice takes effect without reload.
-      if (typeof window !== "undefined") window.dispatchEvent(new Event("pkm-settings-changed"));
     },
     shown,
     open: (section) => setShown(section ?? "categories"),
@@ -198,10 +199,10 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
 }
 
 
-export function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+export function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <div className="set-row">
-      <div className="txt"><b>{title}</b><span>{hint}</span></div>
+      <div className="txt"><b>{title}</b>{hint && <span>{hint}</span>}</div>
       <div className="set-control">{children}</div>
     </div>
   );
@@ -284,9 +285,7 @@ const HOME_CHOICES: { value: HomeStart; label: string }[] = [
   { value: "hearth", label: t("workspace.hearth", "Hearth") },
   { value: "quick", label: t("workspace.quick", "Quick access") },
 ];
-// An older "auto" setting resolves to Hearth; show it as the default choice.
-const homeChoice = (value: HomeStart): HomeStart => value === "quick" ? "quick" : "hearth";
-const homeButtonHint = t("hearth.settings.buttonHint", "Home button beside Search: choose Hearth or Quick access.");
+const homeTitle = t("hearth.settings.home", "Home page");
 
 function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
   const { settings, update, lineMode, setLineMode } = useSettings();
@@ -343,18 +342,13 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
           <div className="set-scroll">
             {added?.render()}
             {section === "workspace" && <>
-              <Row title={t("hearth.settings.desktop", "Desktop home page")} hint={homeButtonHint}>
-                <Choice label={t("hearth.settings.desktop", "Desktop home page")} value={homeChoice(settings.desktopHome)}
-                  onChange={(desktopHome) => update({ desktopHome })} options={HOME_CHOICES} />
+              <Row title={homeTitle}>
+                <Choice label={homeTitle} value={settings.home} onChange={(home) => update({ home })} options={HOME_CHOICES} />
               </Row>
               <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Preview a folder or Notion export before writing into one new folder. The source is never changed.")}>
                 <button type="button" className="secondary" data-settings-import onClick={() => setImporting(true)}>
                   {t("import.open", "Open import wizard")}
                 </button>
-              </Row>
-              <Row title={t("hearth.settings.phone", "Phone home page")} hint={homeButtonHint}>
-                <Choice label={t("hearth.settings.phone", "Phone home page")} value={homeChoice(settings.phoneHome)}
-                  onChange={(phoneHome) => update({ phoneHome })} options={HOME_CHOICES} />
               </Row>
             </>}
             {section === "appearance" && (

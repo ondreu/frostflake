@@ -77,5 +77,6 @@ exec ${quote(binary)} ${quote(vault)} --allow-write
   console.log("desktop object notebook: schema preview, apply and byte-exact Undo passed");
 } finally {
   if (session) await request("DELETE", `/session/${session}`);
-  await rm(workspace, { recursive: true, force: true });
+  // WebKit can still be writing its shader cache after the session closes.
+  await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }

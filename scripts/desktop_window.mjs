@@ -329,8 +329,7 @@ try {
   assert.ok(localRows.ok.length >= 2, "the desktop host keeps local versions: " + JSON.stringify(localRows));
 
   // The note's More menu opens one timeline. Local snapshots and sync
-  // versions are merged there, and a selected row shows a diff against the
-  // current note.
+  // versions are merged there, and the selected local version has a preview.
   await window.goTo(DAILY);
   await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
   await window.click(await window.css("[aria-label='View options']"));
@@ -340,13 +339,15 @@ try {
     "return document.querySelectorAll('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]').length");
   assert.ok(localVersions > 0, "local snapshots appear in the shared timeline");
   await window.click(await window.css('dialog[aria-label="Version history"] [data-version-source="local"]'));
-  await window.until("return document.querySelector('dialog[aria-label=\"Version history\"] .history-comparison') !== null");
+  await window.until("return document.querySelector('dialog[aria-label=\"Version history\"] .history-preview .preview') !== null");
   await window.type(await window.css('dialog[aria-label="Version history"]'), ESCAPE);
   await window.until("return document.querySelector('dialog[aria-label=\"Version history\"]') === null");
 
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
-  await window.click(await window.find("xpath", "//nav[@aria-label='Bases']//button[normalize-space()='Bases']"));
+  await openSwitcher(window);
+  await window.type(await window.css("dialog.switcher input[aria-label='File name']"), "/open all notes view");
+  await window.click(await window.find("xpath", "//dialog[@aria-label='Go to file']//*[@role='option'][.//span[normalize-space()='Open all notes view']]"));
   // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
   await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
@@ -1952,8 +1953,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   // Remount the cards in this same session so the new grants take effect
   // without losing the just-saved layout or restarting the app.
-  // Close the Hearth tab to leave the cards, then reopen from the home button.
-  await habits.click(await habits.css("button.workspace-tab-close[aria-label='Close Hearth']"));
+  // Closing the Hearth tab reopens the exclusive home; switch to another
+  // view to unmount the cards, then reopen from the home button.
+  await habits.click(await habits.css("button[aria-label='Deep search']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
   await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");

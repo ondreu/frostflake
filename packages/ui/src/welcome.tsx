@@ -120,8 +120,6 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
         <Icon name="chevron" />{t("common.back", "Back")}
       </button>
       <h1 id="create-heading">{joining ? joinLabel : createLabel}</h1>
-      <p className="instruction">{joining ? t("welcome.joinLocal", "Create a local copy for your notes, then pair it in Sync.")
-        : WELCOME_COPY.newNotebookDescription}</p>
       <label>
         {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
@@ -132,12 +130,10 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
           <button type="button" className="secondary" onClick={() => void choose()}>
             {parent ? t("welcome.chooseDifferentFolder", "Choose another folder…") : t("welcome.chooseFolder", "Choose a folder…")}
           </button>
-          {folder && <p className="instruction welcome-location">{t("welcome.newPath", "The vault will be the new folder {path}.", { path: folder })}</p>}
-          {defaultFolder && <p className="instruction welcome-default">{t("welcome.usesDefaultFolder", "New vaults go in {folder}.", { folder: defaultFolder })}</p>}
+          {folder && <output className="welcome-location">{folder}</output>}
+          {defaultFolder && !folder && <output className="welcome-default">{defaultFolder}</output>}
         </div>
-      ) : (
-        <p className="instruction">{t("welcome.privateStorage", "Your notebook stays in this app’s private storage, on this device only until you set up sync.")}</p>
-      )}
+      ) : null}
       {!joining && <label className="welcome-starter">
         <input type="checkbox" checked={starterContent} disabled={working} onChange={(event) => setStarterContent(event.currentTarget.checked)} />
         {t("welcome.includeStarterContent", "Include starter notes for your notebook")}
@@ -152,16 +148,16 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
   );
 }
 
-function WelcomeChoice({ icon, label, description, hint, onClick, disabled, primary }: {
-  icon: IconName; label: string; description: string; hint?: string; onClick?: () => void;
+function WelcomeChoice({ icon, label, description, onClick, disabled, primary }: {
+  icon: IconName; label: string; description: string; onClick?: () => void;
   disabled?: boolean; primary?: boolean;
 }) {
   // The shared card has no primary variant yet; semantic Glacier tokens give
   // the recommended way in a distinct, theme-aware weight without new CSS.
   return <button type="button" className="welcome-choice" data-primary={primary ? "true" : undefined}
     style={primary ? { background: "var(--color-accent-soft)", borderColor: "var(--color-accent-ink)" } : undefined}
-    aria-label={label} title={hint} disabled={disabled} onClick={onClick}>
-    <Icon name={icon} /><span><b>{label}</b><small>{description}</small>{hint && <small className="welcome-hint">{hint}</small>}</span><Icon name="chevron" />
+    aria-label={label} disabled={disabled} onClick={onClick}>
+    <Icon name={icon} /><span><b>{label}</b><small>{description}</small></span><Icon name="chevron" />
   </button>;
 }
 
@@ -236,20 +232,11 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         {!intent && <header className="welcome-head">
           <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
           <h1>{t("app.name", "Frostflake")}</h1>
-          <p>{t("welcome.slogan.first", "Preserve your thoughts.")}<br />{t("welcome.slogan.second", "Crystallize your knowledge.")}</p>
         </header>}
         {importing ? <ImportWizard host={getImportHost()} onClose={() => {
           setImporting(false);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
         }} onDone={() => onOpened()} /> : intent ? <div className="welcome-onboarding">
-          <aside className="welcome-art">
-            <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
-            <div>
-              <h2>{intent === "join" ? t("welcome.pairHeading", "Your knowledge, on your devices.")
-                : WELCOME_COPY.heading}</h2>
-              <p>{WELCOME_COPY.intro}</p>
-            </div>
-          </aside>
           <CreateVault host={host} intent={intent} onCancel={() => {
           setIntent(null);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
@@ -257,17 +244,15 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         </div> : <>
           <div className="welcome-choices">
             <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription}
-              hint={WELCOME_COPY.newNotebookHint} primary disabled={working} onClick={() => setIntent("create")} />
+              primary disabled={working} onClick={() => setIntent("create")} />
             <WelcomeChoice icon="folder" label={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
-              hint={WELCOME_COPY.openHint}
               description={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openDescription
                 : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
               disabled={working || !(host.openExternalFolder || host.pickFolder)} onClick={() => void openOther()} />
-            <WelcomeChoice icon="sync" label={joinLabel} description={WELCOME_COPY.joinDescription}
-              hint={WELCOME_COPY.joinHint} disabled={working} onClick={() => setIntent("join")} />
-            <WelcomeChoice icon="folder" label={t("welcome.import", "Import notes…")}
-              description={t("welcome.importDescription", "Preview a folder or Notion export, then write into one new folder")}
-              disabled={working} onClick={() => setImporting(true)} />
+          </div>
+          <div className="welcome-tools">
+            <button type="button" className="ghost" disabled={working} onClick={() => setIntent("join")}>{joinLabel}</button>
+            <button type="button" className="ghost" disabled={working} onClick={() => setImporting(true)}>{t("welcome.import", "Import notes…")}</button>
           </div>
           <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
             {!vaults && !message && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}
@@ -298,7 +283,6 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             </>}
             {message && <p role="alert" className="notice">{message}</p>}
           </section>
-          <footer>{WELCOME_COPY.footer}</footer>
         </>}
       </div>
       {!intent && <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
