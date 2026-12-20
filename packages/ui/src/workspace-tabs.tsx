@@ -10,13 +10,22 @@ export const AI: Tab = { id: "ai", label: t("workspace.ai", "AI"), icon: "chat" 
 export const GRAPH: Tab = { id: "graph", label: t("workspace.graph", "Graph"), icon: "graph" };
 export type Workspace = { tabs: Tab[]; active: string };
 
-export function readWorkspace(key: string): Workspace {
+export function readWorkspace(key: string, home: Tab = QUICK): Workspace {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? "null") as Workspace | null;
     if (value?.tabs?.length && value.tabs.every((tab) => typeof tab.id === "string" && typeof tab.label === "string") &&
       value.tabs.some((tab) => tab.id === value.active)) return value;
   } catch { /* Use the default workspace. */ }
-  return { tabs: [QUICK], active: QUICK.id };
+  return { tabs: [home], active: home.id };
+}
+
+export function applyHomeChoice(workspace: Workspace, home: Tab): Workspace {
+  const convert = (id: string) => id.replace(/^(quick|hearth)(?=:|$)/, home.id);
+  const tabs = workspace.tabs.map((tab) => {
+    const id = convert(tab.id);
+    return id === tab.id ? tab : { ...home, id };
+  });
+  return { tabs: tabs.filter((tab, index) => tabs.findIndex((other) => other.id === tab.id) === index), active: convert(workspace.active) };
 }
 
 export function activateTab(workspace: Workspace, tab: Tab): Workspace {
@@ -27,11 +36,11 @@ export function activateTab(workspace: Workspace, tab: Tab): Workspace {
   };
 }
 
-export function closeTab(workspace: Workspace, id: string): Workspace {
+export function closeTab(workspace: Workspace, id: string, home: Tab = QUICK): Workspace {
   const index = workspace.tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return workspace;
   const tabs = workspace.tabs.filter((tab) => tab.id !== id);
-  if (!tabs.length) return { tabs: [QUICK], active: QUICK.id };
+  if (!tabs.length) return { tabs: [home], active: home.id };
   return { tabs, active: workspace.active === id ? tabs[Math.min(index, tabs.length - 1)].id : workspace.active };
 }
 
