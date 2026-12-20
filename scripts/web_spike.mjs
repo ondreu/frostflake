@@ -4386,7 +4386,10 @@ async function markdownGrid(kind, url) {
     await opener.click();
     const dialog = page.getByRole("dialog", { name: "Table", exact: true });
     const table = dialog.getByRole("grid", { name: "Table" });
-    await table.locator('[data-grid-cell="A2"]').focus();
+    await table.locator('[data-grid-cell="A2"]').click();
+    await page.keyboard.press("Shift+ArrowRight");
+    assert.equal((await dialog.getByLabel("Selection sum").textContent())?.trim(), "Sum: 3");
+    await table.locator('[data-grid-cell="A2"]').click();
     await page.keyboard.type("=");
     const typed = dialog.getByRole("textbox", { name: "Cell contents" });
     assert.equal(await typed.inputValue(), "=", "typing replaces the selected cell in the editor");

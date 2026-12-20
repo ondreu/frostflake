@@ -56,6 +56,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const shownRows = useMemo(() => displayedOrder(rows, view), [rows, view]);
   const multi = selection.bottom !== selection.top || selection.right !== selection.left;
   const values = multi ? rangeValues(rows, selection) : columnValues(rows, shownRows, active.column);
+  const selectedValues = rangeValues(rows, selection);
   const sum = calculate(values, "sum");
   function write(value: string) {
     if (canWrite) edit(active, escapeCell(value));
@@ -351,6 +352,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
           })}
         </tbody>
       </table>
+    </div>
+    <div className="grid-selection-status" role="status">
+      <span aria-label={t("grid.selectionSum", "Selection sum")}>{t("grid.sum", "Sum")}: {calculate(selectedValues, "sum") || "0"}</span>
+      <span aria-label={t("grid.selectionCount", "Selection count")}>{t("grid.count", "Count")}: {calculate(selectedValues, "count")}</span>
     </div>
   </div>;
 }

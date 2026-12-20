@@ -1079,6 +1079,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .note-table { position: relative; }
 .grid-formula-hint { margin: 0; padding: 4px 12px; color: var(--text-secondary, var(--ink-2)); }
 .grid-convert-link { border: 0; padding: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; }
+.grid-selection-status { display: flex; justify-content: flex-end; gap: var(--space-3); padding: var(--space-1) var(--space-3);
+  color: var(--color-text-muted); font-size: var(--type-ui); }
 .u-table th { position: relative; }
 .table-grid-open, .table-formula-open {
   position: absolute; z-index: 4; inset: var(--space-1) var(--space-1) auto auto;
