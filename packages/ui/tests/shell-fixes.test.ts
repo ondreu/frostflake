@@ -28,3 +28,11 @@ test("navigation stores a history on the tab and commits the cursor only on open
   assert.match(tabs, /slice\(0, history.index \+ 1\)/);
   assert.match(source("editor.tsx"), /openPath\(target.path, undefined, index\)/);
 });
+
+test("the editable title commits on Enter or blur and cancels on Escape", () => {
+  const editor = source("editor.tsx");
+  assert.match(editor, /data-document-title/);
+  assert.match(editor, /onBlur=\{commit\}/);
+  assert.match(editor, /event.key === "Escape"/);
+  assert.match(editor, /host.moveNote\(path, revision, target\)/);
+});

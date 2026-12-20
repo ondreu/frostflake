@@ -10,7 +10,7 @@ import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
-import { retargetTabs } from "./note-actions-model";
+import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
@@ -44,7 +44,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 import { AgentWorkspace } from "./agent-dock";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
-import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
+import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings } from "./settings";
 import { resolveHomeView } from "./home-choice";
@@ -178,6 +178,17 @@ function noteName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
 }
 
+function retargetWorkspace(workspace: Workspace, from: string, to: string): Workspace {
+  const tabs = workspace.tabs.map((tab) => tab.history
+    ? { ...tab, history: { ...tab.history, entries: tab.history.entries.map((entry) => entry.path === from
+      ? { ...entry, path: to, id: `file:${to}`, label: noteName(to) } : entry) } }
+    : tab);
+  return {
+    tabs: retargetTabs(tabs, from, to, noteName(to)),
+    active: workspace.tabs.some((tab) => tab.id === workspace.active && tab.path === from) ? `file:${to}` : workspace.active,
+  };
+}
+
 /** The folder crumbs and the name above a note or an attachment. */
 /** Tags from a leading YAML block: inline, flow, or block lists. */
 function tagsOf(source: string): string[] {
@@ -203,7 +214,56 @@ function tagsOf(source: string): string[] {
   return [...new Set(tags)].slice(0, 6);
 }
 
-function DocHeader({ path, name, hideName = false, source }: { path: string; name: string; hideName?: boolean; source?: string }) {
+function DocumentTitle({ name, onRename }: {
+  name: string;
+  onRename?: (name: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  function cancel() {
+    submitting.current = true;
+    setDraft(null);
+    setError("");
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+
+  function commit() {
+    if (draft === null || submitting.current || !onRename) return;
+    if (draft.trim() === name) { cancel(); return; }
+    submitting.current = true;
+    setSaving(true);
+    setError("");
+    void onRename(draft).then(() => setDraft(null), (reason) => setError(errorMessage(reason))).finally(() => {
+      submitting.current = false;
+      setSaving(false);
+    });
+  }
+
+  if (draft === null) return onRename
+    ? <button type="button" className="document-title" data-document-title ref={trigger}
+      title={t("note.editTitle", "Edit title")} onClick={() => { submitting.current = false; setDraft(name); }}>{name}</button>
+    : <>{name}</>;
+  return <span className="document-title-edit">
+    <input value={draft} aria-label={t("note.title", "Title")} aria-invalid={Boolean(error)}
+      ref={(input) => { if (input && !input.value) input.focus(); }}
+      autoFocus onFocus={(event) => event.currentTarget.select()} readOnly={saving}
+      onChange={(event) => { setError(""); setDraft(event.currentTarget.value); }} onBlur={commit}
+      onKeyDown={(event) => {
+        if (saving || (event.key !== "Escape" && event.key !== "Enter")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") cancel();
+        else commit();
+      }} />
+    {error && <span className="document-title-error" role="alert">{error}</span>}
+  </span>;
+}
+
+function DocHeader({ path, name, hideName = false, source, onRename }: { path: string; name: string; hideName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
   const tags = source ? tagsOf(source) : [];
   return (
     <header className="note-header" data-path={path}>
@@ -214,7 +274,9 @@ function DocHeader({ path, name, hideName = false, source }: { path: string; nam
           ))}
         </p>
       )}
-      {!hideName && <h1>{name}</h1>}
+      {hideName
+        ? onRename && <div className="document-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></div>
+        : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
       </div>}
@@ -675,6 +737,35 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => {
     setWorkspace((previous) => applyHomeChoice(previous, homeTab));
   }, [homeTab]);
+
+  async function renameTitle(path: string, title: string) {
+    if (!host.moveNote || !canWrite || busy || savingSource.current || replacement || blockDrafts[path]?.length) {
+      throw new Error(t("note.renamePending", "Finish editing this file before renaming it."));
+    }
+    const compound = /\.excalidraw\.md$/i.test(path);
+    const entered = compound ? title.trim().replace(/(?:\.excalidraw)?\.md$/i, "").replace(/\.excalidraw$/i, "") : title;
+    const filename = compound && entered ? `${entered}.excalidraw` : entered;
+    const target = moveTargetPath(path, initialNoteFolder(path), filename);
+    if (!target) throw new Error(t("note.invalidTitle", "Enter a valid file name."));
+    if (target === path) return;
+    setBusy(true);
+    try {
+      const revision = note?.path === path ? note.revision : (await host.readNote(path)).revision;
+      const moved = await host.moveNote(path, revision, target);
+      setWorkspace((current) => retargetWorkspace(current, path, moved.path));
+      if (note?.path === path) setNote(moved);
+      setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
+      setRecent((paths) => [...new Set(paths.map((entry) => entry === path ? moved.path : entry))]);
+      refreshFiles();
+      setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+    } catch (reason) {
+      const code = (reason as { code?: string } | null)?.code ?? "";
+      if (/exists|taken|collision/i.test(code)) {
+        throw new Error(t("note.titleTaken", "A file with that name already exists."));
+      }
+      throw reason;
+    } finally { setBusy(false); }
+  }
 
   async function restoreMissingNote() {
     const target = missingNote;
@@ -1291,9 +1382,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onMoved={(moved, from) => {
-              setWorkspace((current) => ({ ...current,
-                tabs: retargetTabs(current.tabs, from, moved.path, noteName(moved.path)),
-                active: current.active === `file:${from}` ? `file:${moved.path}` : current.active }));
+              setWorkspace((current) => retargetWorkspace(current, from, moved.path));
               if (note?.path === from) { setNote(moved); setAttachment(null); }
               setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
               refreshFiles();
@@ -1548,7 +1637,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
               onMoved={(moved, from) => {
                 setOrganising(null);
-                setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, from, moved.path, noteName(moved.path)), active: current.active === `file:${from}` ? `file:${moved.path}` : current.active }));
+                setWorkspace((current) => retargetWorkspace(current, from, moved.path));
                 setNote(moved);
                 setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
                 refreshFiles();
@@ -1630,7 +1719,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }} />}
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
-          onOpen={(next) => void openPath(next)} onTarget={setBase} />
+          onOpen={(next) => void openPath(next)} onTarget={setBase}
+          title={base.base ? <h1 className="base-title"><DocumentTitle key={base.base} name={noteName(base.base)}
+            onRename={canWrite && host.moveNote ? (title) => renameTitle(base.base!, title) : undefined} /></h1> : undefined} />
       )}
       {showBodyStatus({ noteShown, attachmentShown: Boolean(shownAttachment), baseShown: Boolean(base),
         overlayShown: Boolean(overlay), trashShown: trashOn }) && <p className="instruction" role="status">
@@ -1654,7 +1745,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       {note && noteShown && (
         <section>
-          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source} />
+          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
+            onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
