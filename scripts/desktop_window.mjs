@@ -1686,6 +1686,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await t5.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await t5.goTo(DAILY);
   await t5.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
+  await t5.until("return document.querySelector('nav[aria-label=\"Files\"] button[data-open-path=\"T5 plain note.md\"]') !== null");
   const secondNote = await t5.css('nav[aria-label="Files"] button[data-open-path="T5 plain note.md"]');
   await t5.run("arguments[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));", { [ELEMENT]: secondNote });
   await t5.until("return !!document.querySelector('.beside-editor .preview [data-unit=paragraph]')");
@@ -1765,6 +1766,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await sheets.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
 
   // 1. The computed value is displayed; the CSV still holds the formula text.
+  // The Explorer shows once the host has said which kind of notebook this is.
+  await sheets.until(`return document.querySelector("nav[aria-label='Files'] button[title='${budgetPath}']") !== null`);
   await sheets.click(await sheets.css(`nav[aria-label='Files'] button[title='${budgetPath}']`));
   await sheets.until("return document.querySelector('table.sheet-grid') !== null");
   await sheets.until(`return document.querySelector('.sheet-formula-cell[title="=A2*B2"]') !== null`);
