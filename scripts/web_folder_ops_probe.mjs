@@ -89,6 +89,13 @@ async function dockExplorer(page) {
   if (await button.count()) await button.click();
   await filesRow(page).waitFor({ timeout: 15000 });
 }
+/** The phone note screen has no dock: history back is the way to the list. */
+async function backToList(page) {
+  await page.goBack();
+  await page.locator(".phone-list").waitFor({ timeout: 15000 });
+  await filesRow(page).waitFor({ timeout: 15000 });
+}
+
 async function expand(page, path) {
   const parts = path.split("/");
   for (let depth = 1; depth <= parts.length; depth += 1) {
@@ -187,21 +194,21 @@ try {
           await expand(page, "Projects/Alpha");
           await noteRow(page, "Projects/Alpha/One.md").click();
           await opened("Projects/Alpha/One.md").waitFor({ state: "attached" });
-          if (view.phone) await dockExplorer(page);
+          if (view.phone) await backToList(page);
           await renameFolder(page, "Projects/Alpha", "Beta");
           if (view.phone) {
             await expand(page, "Projects/Beta");
             await noteRow(page, "Projects/Beta/One.md").click();
           }
           await opened("Projects/Beta/One.md").waitFor({ state: "attached" });
-          if (view.phone) await dockExplorer(page);
+          if (view.phone) await backToList(page);
           await undo(page);
           if (view.phone) {
             await expand(page, "Projects/Alpha");
             await noteRow(page, "Projects/Alpha/One.md").click();
           }
           await opened("Projects/Alpha/One.md").waitFor({ state: "attached" });
-          if (view.phone) await dockExplorer(page);
+          if (view.phone) await backToList(page);
         });
 
         await check(`${prefix}: F2 renames the folder and updates only link ranges`, async () => {
