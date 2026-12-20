@@ -786,7 +786,8 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
     const shape = { rows: current.cells.length, columns: current.cells[0]?.length ?? 0 };
     const patch = await planExpandedTable(note.source, { start: current.start, end: current.end }, shape,
       cells.map(({ row, column, value }) => ({ at: { row, column }, value })),
-      (source, range, edit) => ctx.host.planTableEdit!(source, range, edit));
+      (source, range, edit) => ctx.host.planTableEdit!(source, range, edit),
+      async (source, start) => (await ctx.host.blocks(source)).find((candidate) => candidate.kind === "table" && candidate.start === start)?.cells ?? null);
     if (!patch) return;
     if (!await ctx.applyPatches([patch])) throw new Error("save failed");
   }
