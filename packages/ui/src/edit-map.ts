@@ -545,6 +545,11 @@ export function matchSavedPending<T extends UnitLike>(
 export function buildUnit(bytes: Uint8Array, unit: UnitLike): { pieces: Piece[]; map: CharMap } {
   const b = newBuilder(bytes);
   walk(b, unit.inline, []);
+  // An empty unit has nothing to anchor its caret: text typed into it belongs
+  // after its markers. The core reports an empty quote's content from its
+  // `>` ("> " is content 0..2), so inserting at content_start wrote the text
+  // before the marker.
+  if (b.text.length === 0) return finish(b, unit.content_end, unit.content_end);
   return finish(b, unit.content_start, unit.content_end);
 }
 

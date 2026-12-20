@@ -1094,3 +1094,13 @@ test("planUnit removes an inline code span's backticks when code is cleared (edi
   ];
   assert.equal(markPlan(source, inline, ["", "", "", "", "", "", "", ""]).note, "a code b");
 });
+
+test("typing into an empty quote lands after its marker (editor polish, finding 6)", () => {
+  // The core reports an empty quote's content from the `>` marker: "> \n" has
+  // content 0..2. Text typed into it used to be written before the marker.
+  const source = "> \n";
+  const { map } = buildUnit(bytesOf(source), unit({ kind: "quote", start: 0, end: 3, content_start: 0, content_end: 2, inline: [] }));
+  assert.equal(insertByte(map, 0, ""), 2);
+  const { steps } = planUnit(bytesOf(source), "h", map, "Hi", ["", ""]);
+  assert.equal(applySteps(source, steps, "\n"), "> Hi\n");
+});
