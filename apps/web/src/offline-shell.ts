@@ -1,0 +1,21 @@
+// Which built files the offline service worker may fetch and cache.
+// Self-contained so `node --test` and vite.config.ts both import it.
+
+/**
+ * Pages the worker must never fetch. `signed-out.html` belongs to web server
+ * mode: its origin serves it with `Clear-Site-Data: "storage"`, and a host
+ * that copies that header to the local-first origin turns a background
+ * precache of the page into a wipe of every notebook in this browser
+ * (localStorage list, OPFS, IndexedDB). It is never part of the offline shell.
+ */
+export const NEVER_PRECACHE: readonly string[] = ["signed-out.html"];
+
+const STATIC_FILE = /(\.html|\.m?js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.webmanifest)$/;
+
+/** Whether the build-relative `path` (forward slashes) belongs in sw-manifest.json. */
+export function inOfflineShell(path: string): boolean {
+  if (path === "sw.js" || path === "sw-manifest.json" || path.endsWith(".map")) return false;
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  if (NEVER_PRECACHE.includes(name)) return false;
+  return STATIC_FILE.test(name);
+}

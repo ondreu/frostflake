@@ -5,6 +5,11 @@
 const PREFIX = "frostflake-app-";
 const ACTIVE = `${PREFIX}active`;
 const MANIFEST = new URL("sw-manifest.json", self.registration.scope).href;
+// Never fetched, even when a manifest lists it: web server mode's signed-out
+// page is served with `Clear-Site-Data: "storage"` on the session origin, and
+// a host that sends that header here too would have this worker's background
+// precache wipe every notebook in the browser (src/offline-shell.ts).
+const NEVER_PRECACHE = /(^|\/)signed-out\.html$/;
 // Checks are queued, never dropped. The app posts one on load and another on
 // `online`, so a build deployed between those posts must still be announced.
 let checks = Promise.resolve();
@@ -37,7 +42,8 @@ async function commit(data) {
   const name = PREFIX + data.version;
   if (await caches.has(name)) return;
   const cache = await caches.open(name);
-  await cache.addAll(data.urls.map((path) => new URL(path, self.registration.scope).href));
+  const urls = data.urls.filter((path) => typeof path === "string" && !NEVER_PRECACHE.test(new URL(path, self.registration.scope).pathname));
+  await cache.addAll(urls.map((path) => new URL(path, self.registration.scope).href));
   // The new cache is complete before the marker moves; old caches are deleted
   // only after that, so a failed fetch never leaves the app without a shell.
   const marker = await caches.open(ACTIVE);
