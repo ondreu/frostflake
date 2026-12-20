@@ -127,7 +127,6 @@ async function run(browser, kind) {
         const expected = kindRow === "views" ? "table.base-grid"
           : kindRow === "files" ? "[data-file-object]" : ".doc-scroll, .note-header";
         await check(`${kindRow} ${path}`, expected);
-        await nav.locator(`[data-object-row="${kindRow}"]`).waitFor();
       }
       await nav.getByRole("button", { name: "All objects" }).click();
     }
@@ -137,7 +136,8 @@ async function run(browser, kind) {
     await nav.locator('[data-object-row="files"]').click();
     await nav.locator('button[data-open-path="Files/pixel.png.md"]').click();
     await check("File wrapper PNG", '[data-file-object="Attachments/pixel.png"]');
-    await nav.locator('[data-object-row="files"]').waitFor();
+    await nav.getByRole("button", { name: "All objects" }).click();
+    await nav.locator('[data-object-row="files"]').click();
     await nav.locator('button[data-open-path="Files/manual.pdf.md"]').click();
     await check("File wrapper PDF", '[data-file-object="Attachments/manual.pdf"]');
 
