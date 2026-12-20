@@ -14,3 +14,14 @@ test("a single number, gaps and irregular sequences repeat instead of extrapolat
   assert.equal(detectSeries(["1", "", "3"]), null);
   assert.equal(detectSeries(["1", "3", "6"]), null);
 });
+
+test("fill extends the selected cells without changing the source or exceeding the table", async () => {
+  const { fillSeriesCells } = await import("../src/grid-series.ts");
+  const rows = [["Item", "Qty"], ["Item 1", "2"], ["Item 2", "4"], ["", ""], ["", ""]];
+  assert.deepEqual(fillSeriesCells(rows, { top: 1, left: 0, bottom: 2, right: 1 }, { row: 4, column: 1 }), [
+    { at: { row: 3, column: 0 }, value: "Item 3" }, { at: { row: 4, column: 0 }, value: "Item 4" },
+    { at: { row: 3, column: 1 }, value: "6" }, { at: { row: 4, column: 1 }, value: "8" },
+  ]);
+  assert.deepEqual(fillSeriesCells(rows, { top: 1, left: 0, bottom: 2, right: 1 }, { row: 8, column: 1 }), []);
+  assert.equal(rows[3][0], "");
+});

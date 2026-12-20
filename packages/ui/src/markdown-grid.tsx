@@ -2,10 +2,11 @@ import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "r
 import { columnName, needsCsvForFormula } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
+import { fillSeriesCells } from "./grid-series";
 import {
   calculate, columnValues, displayedOrder, escapeCell, gridCommand, inRange, jumpFocus,
   moveFocus, normalizeRange, parseTsv, pasteCells, rangeCells, rangeValues, toTsv, unescapeCell,
-  usedBounds, type FilterMode, type Position, type Stat,
+  usedBounds, type FilterMode, type GridRange, type Position, type Stat,
 } from "./grid-parity";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
@@ -42,6 +43,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const [typing, setTyping] = useState<{ value: string; id: number } | null>(null);
   const typingId = useRef(0);
   const table = useRef<HTMLTableElement>(null);
+  const filling = useRef<GridRange | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
   const bounds = useMemo(() => usedBounds(rows), [rows]);
@@ -340,12 +342,34 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
                   aria-selected={inRange(position, selection)} tabIndex={rowIndex === row && columnIndex === column ? 0 : -1}
                   onFocus={() => { setAt(position); setTyping(null); setFormulaHint(false); }}
                   onClick={() => select(position)} onKeyDown={(event) => key(event, position)}
+                  onDragOver={(event) => { if (filling.current) event.preventDefault(); }}
+                  onDrop={(event) => {
+                    const source = filling.current;
+                    if (!source) return;
+                    event.preventDefault(); event.stopPropagation(); filling.current = null;
+                    const cells = fillSeriesCells(rows, source, position);
+                    if (!cells.length) return;
+                    editCells(cells);
+                    setAnchor({ row: source.top, column: source.left });
+                    select(position, true);
+                  }}
                   onContextMenu={plan && canWrite ? (event) => {
                     event.preventDefault();
                     select(position);
                     if (actions.current) { actions.current.open = true; actions.current.querySelector("summary")?.focus(); }
                   } : undefined}>
                   {render(position)}
+                  {canWrite && sort === null && !query.trim() && rowIndex === selection.bottom && columnIndex === selection.right &&
+                    <button type="button" className="grid-fill-handle" draggable
+                      aria-label={t("grid.fillHandle", "Fill selection")}
+                      title={t("grid.fillHandle", "Fill selection")}
+                      onClick={(event) => event.stopPropagation()}
+                      onDragStart={(event) => {
+                        event.stopPropagation(); filling.current = selection;
+                        event.dataTransfer.effectAllowed = "copy";
+                        event.dataTransfer.setData("text/plain", "fill");
+                      }}
+                      onDragEnd={() => { filling.current = null; }} />}
                 </td>;
               })}
             </tr>;

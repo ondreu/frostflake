@@ -199,6 +199,21 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("fill handle extends a numeric series inside existing Markdown cells", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await page.keyboard.press("Shift+ArrowDown");
+      await grid.getByRole("button", { name: "Fill selection" }).dragTo(grid.locator('[data-grid-cell="B4"]'));
+      const after = await waitSource(page, notePath, (text) => text.includes("| Book | 18 | 3 |"));
+      assert.equal(after, note.replace("| Book | 3 | 3 |", "| Book | 18 | 3 |"));
+    } finally { await context.close(); }
+  });
+
   await check("one-time calculation writes a plain value, never a live formula", async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     try {

@@ -22,7 +22,49 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
-import { numeric } from "./grid-parity.ts";
+import { escapeCell, numeric, unescapeCell, type GridRange, type Position } from "./grid-parity.ts";
+
+/** Plan a fill into existing cells. The source rectangle is never overwritten. */
+export function fillSeriesCells(rows: string[][], source: GridRange, target: Position): { at: Position; value: string }[] {
+  const width = rows[0]?.length ?? 0;
+  if (target.row < 0 || target.row >= rows.length || target.column < 0 || target.column >= width
+      || source.top < 0 || source.left < 0 || source.top > source.bottom || source.left > source.right
+      || source.bottom >= rows.length || source.right >= width) return [];
+  const vertical = target.column >= source.left && target.column <= source.right
+    && (target.row < source.top || target.row > source.bottom);
+  const horizontal = target.row >= source.top && target.row <= source.bottom
+    && (target.column < source.left || target.column > source.right);
+  if (!vertical && !horizontal) return [];
+  const result: { at: Position; value: string }[] = [];
+  const repeat = (values: string[], index: number) => values[((index % values.length) + values.length) % values.length];
+  if (vertical) {
+    for (let column = source.left; column <= source.right; column++) {
+      const values = rows.slice(source.top, source.bottom + 1).map((row) => unescapeCell(row[column] ?? ""));
+      const series = detectSeries(values);
+      const first = target.row < source.top ? target.row : source.bottom + 1;
+      const last = target.row < source.top ? source.top - 1 : target.row;
+      for (let row = first; row <= last; row++) {
+        if (rows[row]?.[column] === undefined) return [];
+        const index = row - source.top;
+        result.push({ at: { row, column }, value: escapeCell(series ? series(index) : repeat(values, index)) });
+      }
+    }
+  } else {
+    for (let row = source.top; row <= source.bottom; row++) {
+      const values = rows[row].slice(source.left, source.right + 1).map(unescapeCell);
+      if (values.length !== source.right - source.left + 1) return [];
+      const series = detectSeries(values);
+      const first = target.column < source.left ? target.column : source.right + 1;
+      const last = target.column < source.left ? source.left - 1 : target.column;
+      for (let column = first; column <= last; column++) {
+        if (rows[row]?.[column] === undefined) return [];
+        const index = column - source.left;
+        result.push({ at: { row, column }, value: escapeCell(series ? series(index) : repeat(values, index)) });
+      }
+    }
+  }
+  return result;
+}
 
 /**
  * Series recognition for the fill handle.
