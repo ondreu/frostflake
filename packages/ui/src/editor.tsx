@@ -117,6 +117,7 @@ export type EditorProps = {
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
+const SourceHighlight = lazy(() => import("./source-highlight-view"));
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const SchemaEditor = lazy(() => import("./object-dialogs").then((module) => ({ default: module.SchemaEditor })));
 const ChangeTypeDialog = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ChangeTypeDialog })));
@@ -1706,9 +1707,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 </div>
               </div>
             )}
-            <label>
-              Markdown
-              <textarea key={note.path + ":" + note.revision} value={source}
+            {/* Finding 3: the Source view looks like the editor (same font, column
+                and caret) with coloured Markdown; the field stays read-only. */}
+            <label className="source-field">
+              <span className="sr-only">Markdown</span>
+              <Suspense fallback={null}><SourceHighlight source={source} /></Suspense>
+              <textarea key={note.path + ":" + note.revision} value={source} className="source-input"
                 readOnly spellCheck={false} onSelect={select} onClick={select} onKeyUp={select} />
             </label>
             <span className="instruction" data-source-readonly-hint>
