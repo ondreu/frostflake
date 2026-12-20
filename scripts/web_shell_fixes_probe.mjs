@@ -75,20 +75,22 @@ const files = [
 async function seed(page) {
   await page.goto(`${origin}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike?.store.kind === "opfs");
-  await page.evaluate(async (fixtures) => {
+  const sketch = await page.evaluate(async (fixtures) => {
     const { core, store, host } = window.pkmSpike;
     for (const { path, source } of await core.seedPlan("2026-12-20", true, false)) {
       await store.put(path, new TextEncoder().encode(source));
     }
     for (const [path, bytes] of fixtures) await store.put(path, new Uint8Array(bytes));
-    await host.createDrawing("Sketch.excalidraw.md");
+    const drawing = await host.createDrawing("Sketch.excalidraw.md");
     const note = await host.readNote("Alpha.md");
     const start = new TextEncoder().encode(note.source.slice(0, note.source.indexOf("Original"))).length;
     await host.editNote({ path: note.path, revision: note.revision,
       patches: [{ startByte: start, endByte: start + "Original".length, replacement: "Current" }] });
+    return drawing.path;
   }, files);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.store.kind === "opfs");
+  return sketch;
 }
 
 async function chooseFile(page, title, path, shown = path) {
@@ -142,7 +144,7 @@ try {
           assert.equal(await page.locator(".welcome-head p, .quiet-welcome footer, .welcome-hint").count(), 0);
         });
 
-        await seed(page);
+        const sketch = await seed(page);
         await check("1 compact spacing applies without an explicit preference", async () => {
           await page.locator('html[data-density="compact"]').waitFor();
           assert.equal(await page.locator("html").getAttribute("data-theme"), mode);
@@ -235,12 +237,12 @@ try {
             for (const [title, path, next] of [
               ["Canvas", "Canvas.canvas", "Moved canvas"],
               ["Table", "Table.csv", "Moved table"],
-              ["Sketch", "Sketch.excalidraw.md", "Moved drawing"],
+              ["Sketch", sketch, "Moved drawing"],
               ["PDF Wrapper", "PDF Wrapper.md", "Moved PDF wrapper"],
             ]) {
               await chooseFile(page, title, path);
               await rename(page, path, next, "Enter");
-              const destination = path.replace(/^[^.]+/, next);
+              const destination = path.replace(/[^/]+?(?=\.(?:excalidraw\.)?[^./]+$)/, next);
               await page.locator(`.note-header[data-path="${destination}"]:visible`).waitFor();
               const [old, moved] = await page.evaluate(async ([from, to]) => {
                 const paths = await window.pkmSpike.store.list();
@@ -261,6 +263,8 @@ try {
         });
 
         await check("7 and 8 themed options, in-progress checkboxes and board cards", async () => {
+          const switcher = page.getByRole("dialog", { name: "Go to file" });
+          if (await switcher.isVisible()) await page.keyboard.press("Escape");
           const title = page.locator(".document-title-edit input");
           if (await title.count()) await title.press("Escape");
           if (phone) {
