@@ -81,6 +81,7 @@ async function seed(page) {
       await store.put(path, new TextEncoder().encode(source));
     }
     for (const [path, bytes] of fixtures) await store.put(path, new Uint8Array(bytes));
+    await host.createDrawing("Sketch.excalidraw.md");
     const note = await host.readNote("Alpha.md");
     const start = new TextEncoder().encode(note.source.slice(0, note.source.indexOf("Original"))).length;
     await host.editNote({ path: note.path, revision: note.revision,
@@ -156,7 +157,12 @@ try {
         await check("2 bases are reachable without a pinned strip", async () => {
           await page.locator(phone ? ".phone-shell" : ".glacier-shell").waitFor();
           assert.equal(await page.locator('.bases-nav, .side-pinned button[title="Example.base"]').count(), 0);
-          assert.ok(await page.evaluate(async () => (await window.pkmSpike.store.list()).includes("Example.base")));
+          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Objects", exact: true }).click();
+          const objects = page.getByRole("navigation", { name: "Objects", exact: true });
+          await objects.locator('[data-object-row="views"]').click();
+          await objects.locator('[data-open-path="Example.base"]').waitFor();
+          await objects.getByRole("button", { name: "All objects" }).click();
+          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Hearth", exact: true }).click();
         });
 
         await check("3 one setting controls Home and new desktop tabs", async () => {
@@ -216,17 +222,20 @@ try {
           if (!(await page.locator('.note-header[data-path="Alpha.md"]:visible').count())) await chooseFile(page, "Alpha", "Alpha.md");
           await rename(page, "Alpha.md", "Cancelled", "Escape");
           await rename(page, "Alpha.md", "Beta", "Enter");
-          await page.getByRole("alert").getByText("A file with that name already exists.").waitFor();
+          const collision = page.locator(".document-title-error");
+          await collision.waitFor();
+          assert.equal(await collision.textContent(), "A file with that name already exists.");
           const input = page.getByRole("textbox", { name: "Title", exact: true });
           await input.fill("Renamed Alpha");
           await input.blur();
           await page.locator('.note-header[data-path="Renamed Alpha.md"]:visible').waitFor();
           const source = await page.evaluate(() => window.pkmSpike.host.readNote("Beta.md").then((note) => note.source));
-          assert.match(source, /See \[\[Renamed Alpha\]\]\.\n$/);
+          assert.match(source, /See \[\[Renamed Alpha(?:\|[^\]]+)?\]\]\.\n$/);
           if (!phone) {
             for (const [title, path, next] of [
               ["Canvas", "Canvas.canvas", "Moved canvas"],
               ["Table", "Table.csv", "Moved table"],
+              ["Sketch", "Sketch.excalidraw.md", "Moved drawing"],
               ["PDF Wrapper", "PDF Wrapper.md", "Moved PDF wrapper"],
             ]) {
               await chooseFile(page, title, path);
@@ -239,10 +248,21 @@ try {
               }, [path, destination]);
               assert.deepEqual([old, moved], [false, true]);
             }
+            const objects = page.getByRole("navigation", { name: "Objects", exact: true });
+            await objects.locator('[data-object-row="views"]').click();
+            await objects.locator('[data-open-path="Example.base"]').click();
+            await page.locator(".base-title [data-document-title]").click();
+            const baseTitle = page.getByRole("textbox", { name: "Title", exact: true });
+            await baseTitle.fill("Moved base");
+            await baseTitle.press("Enter");
+            await page.locator(".base-title").getByText("Moved base", { exact: true }).waitFor();
+            await objects.getByRole("button", { name: "All objects" }).click();
           }
         });
 
         await check("7 and 8 themed options, in-progress checkboxes and board cards", async () => {
+          const title = page.locator(".document-title-edit input");
+          if (await title.count()) await title.press("Escape");
           if (phone) {
             for (let step = 0; step < 5 && !(await page.locator(".phone-dock").isVisible()); step += 1) {
               await page.locator(".phone-pill").getByRole("button", { name: "Back", exact: true }).click();
@@ -283,7 +303,8 @@ Tasks: ${await tasks.innerText()}`);
 
         await check("10 PDF canvas and audio load inside File wrappers", async () => {
           if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Quick access", exact: true }).click();
-          const wrapper = phone ? "PDF Wrapper" : "Moved PDF wrapper";
+          const paths = await page.evaluate(() => window.pkmSpike.store.list());
+          const wrapper = paths.includes("Moved PDF wrapper.md") ? "Moved PDF wrapper" : "PDF Wrapper";
           await chooseFile(page, wrapper, `${wrapper}.md`);
           const canvas = page.locator(".file-object-preview canvas");
           await canvas.waitFor();

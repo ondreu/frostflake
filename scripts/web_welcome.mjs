@@ -406,7 +406,7 @@ try {
           const primary = create.locator('button.welcome-choice[data-primary="true"]');
           await primary.waitFor();
           assert.equal(await primary.getAttribute("aria-label"), "New notebook", `${name}: primary action`);
-          assert.match(await primary.textContent(), /Every note is an object/, `${name}: plain explanation`);
+          assert.match(await primary.textContent(), /Start a notebook with typed notes\./, `${name}: plain explanation`);
           assert.equal(await create.getByRole("button", { name: "Open a folder", exact: true }).count(), 1, `${name}: secondary action`);
           assert.equal(await create.locator(".welcome-profile, .welcome-slider").count(), 0, `${name}: no presets or sliders`);
           const before = await create.evaluate(() => ({

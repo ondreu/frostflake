@@ -136,7 +136,7 @@ try {
   assert.equal(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.getAttribute('aria-label')"),
     "New notebook", "New notebook is the primary way in");
   assert.match(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.textContent"),
-    /Every note is an object/, "the primary choice says what a notebook is");
+    /Start a notebook with typed notes\./, "the primary choice says what a notebook is");
   assert.equal(await window.run("return !!document.querySelector('button.welcome-choice[aria-label=\"Open a folder\"]')"), true,
     "Open a folder is the secondary way in");
   await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
@@ -147,7 +147,7 @@ try {
   await window.until("return document.querySelector('.welcome-default')?.textContent.includes('Frostflake') === true");
   await window.click(await window.button("Choose a folder…"));
   const target = join(places, "Field notes");
-  await window.until("return document.querySelector('.welcome-location')?.textContent === `The vault will be the new folder ${arguments[0]}.`", target);
+  await window.until("return document.querySelector('.welcome-location')?.textContent === arguments[0]", target);
   assert.equal(await window.run("return !!document.querySelector('.welcome-profile, .welcome-slider')"), false);
   await snap(window, "desktop-create-vault");
   await window.click(await window.button("Create notebook"));
