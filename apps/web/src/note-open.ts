@@ -41,11 +41,10 @@ const SAFE_ERROR_NAMES = new Set([
 ]);
 
 /** The real DOMException name plus the call site — nothing else. */
-export function browserFailureDetail(error: unknown, site: string, elapsedMs?: number): { name: string; site: string; detail: string } {
+export function browserFailureDetail(error: unknown, site: string): { name: string; site: string } {
   const raw = (error && typeof error === "object" ? (error as { name?: unknown }).name : undefined);
   const name = typeof raw === "string" && SAFE_ERROR_NAMES.has(raw) ? raw : "Error";
-  const detail = `${name} at ${site}${elapsedMs === undefined ? "" : ` · ${elapsedLabel(elapsedMs)}`}`;
-  return { name, site, detail };
+  return { name, site };
 }
 
 /** Session time as a short, copyable label: seconds up to a minute, then minutes. */
@@ -59,7 +58,8 @@ export function elapsedLabel(ms: number): string {
 }
 
 export function formatBrowserDetail(error: unknown, site: string, elapsedMs?: number): string {
-  return browserFailureDetail(error, site, elapsedMs).detail;
+  const detail = browserFailureDetail(error, site);
+  return `${detail.name} at ${detail.site}${elapsedMs === undefined ? "" : ` · ${elapsedLabel(elapsedMs)}`}`;
 }
 
 /** Names that mean a cached OPFS handle was invalidated by the browser. */
