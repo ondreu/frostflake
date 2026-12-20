@@ -35,12 +35,22 @@ const { values: options } = parseArgs({
     tag: { type: "string", default: "run" },
     minutes: { type: "string", default: "12" },
     "idle-every": { type: "string", default: "5" },
+    "idle-min": { type: "string", default: "2" },
+    "idle-max": { type: "string", default: "5" },
+    "hidden-every": { type: "string", default: "4" },
+    "background-minutes": { type: "string", default: "0" },
+    screenshots: { type: "string", default: "" },
   },
 });
 const minutes = Number(options.minutes);
 const idleEvery = Number(options["idle-every"]);
-if (!Number.isFinite(minutes) || minutes <= 0 || !Number.isFinite(idleEvery) || idleEvery <= 0) {
-  throw new Error("--minutes and --idle-every must be positive numbers");
+const idleMin = Number(options["idle-min"]);
+const idleMax = Number(options["idle-max"]);
+const hiddenEvery = Number(options["hidden-every"]);
+const backgroundMinutes = Number(options["background-minutes"]);
+if (![minutes, idleEvery, idleMin, idleMax, hiddenEvery, backgroundMinutes].every((value) => Number.isFinite(value) && value >= 0)
+  || minutes <= 0 || idleMax < idleMin) {
+  throw new Error("--minutes must be positive and the other timings non-negative, with --idle-max >= --idle-min");
 }
 if (!/^[A-Za-z0-9._-]+$/.test(options.tag)) throw new Error("--tag must be a simple label");
 
@@ -70,7 +80,7 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 // the visible DOM: diagnostics stay in window.__ffProbe and the Node log.
 const INSTRUMENT = () => {
   const probe = {
-    t0: Date.now(), failures: [], calls: [], dom: [], timers: [], workers: [], marks: [],
+    t0: Date.now(), failures: [], calls: [], dom: [], timers: [], workers: [], marks: [], visibility: [],
   };
   window.__ffProbe = probe;
   const cap = (list, item, limit = 500) => { if (list.length < limit) list.push(item); };
@@ -148,6 +158,11 @@ const INSTRUMENT = () => {
     };
   }
 
+  // Tab visibility: "another app in front" is part of the reported session.
+  document.addEventListener("visibilitychange", () => {
+    cap(probe.visibility, { elapsedMs: elapsed(), hidden: document.hidden }, 200);
+  });
+
   // User-visible sentences: record the phrase and its first timestamp only.
   const phrases = ["A browser file is temporarily unavailable", "Could not refresh the file list"];
   const seen = new Set();
@@ -172,18 +187,20 @@ const summary = {
   minutes, viewport: "1440x900", store: null, starterFiles: 0,
   durationMs: 0, steps: [], stepFailures: [], failureCounts: {},
   firstDom: {}, domCount: 0, marks: [], workers: [], pageErrors: [], consoleErrors: [],
-  sampleFailures: [], stepCycles: 0, idles: 0,
+  sampleFailures: [], stepCycles: 0, idles: 0, visibility: [], idlePeriods: [], hiddenPeriods: [],
 };
 const collect = async (page) => {
   const seen = await page.evaluate(() => {
     const probe = window.__ffProbe;
-    if (!probe) return { failures: [], dom: [], calls: [], timers: [], workers: [], marks: [] };
+    if (!probe) return { failures: [], dom: [], calls: [], timers: [], workers: [], marks: [], visibility: [] };
     return {
       failures: probe.failures.splice(0), dom: probe.dom.splice(0), calls: probe.calls.splice(0),
       timers: probe.timers.splice(0), workers: probe.workers.splice(0), marks: probe.marks.splice(0),
+      visibility: probe.visibility.splice(0),
     };
   });
-  if (seen.failures.length || seen.dom.length || seen.timers.length || seen.workers.length || seen.marks.length) {
+  if (seen.failures.length || seen.dom.length || seen.timers.length || seen.workers.length || seen.marks.length
+    || seen.visibility.length) {
     await appendFile(eventsFile, `${JSON.stringify({ at: Date.now() - startWall, ...seen })}\n`);
   }
   for (const item of seen.failures) {
@@ -197,6 +214,7 @@ const collect = async (page) => {
   }
   for (const item of seen.marks) if (!summary.marks.some((m) => m.name === item.name)) summary.marks.push(item);
   for (const item of seen.workers) if (!summary.workers.some((m) => m.url === item.url)) summary.workers.push(item);
+  for (const item of seen.visibility) if (!summary.visibility.some((m) => m.elapsedMs === item.elapsedMs && m.hidden === item.hidden)) summary.visibility.push(item);
   summary.backgroundTicks = (summary.backgroundTicks ?? 0) + seen.timers.length;
   return seen;
 };
@@ -216,30 +234,29 @@ const step = async (name, fn) => {
     return false;
   }
 };
-const clickMode = async (page, name) => page.getByRole("group", { name: "Explorer mode" })
-  .getByRole("button", { name, exact: true }).dispatchEvent("click");
-const clickMain = async (page, name) => {
-  const selectors = {
-    Hearth: 'button[aria-label="Hearth"]',
-    Tasks: "button.tasks-open",
-    Views: 'nav[aria-label="Vault"] button:has-text("Bases")',
-  };
-  const selector = selectors[name];
-  if (!selector) throw new Error(`unknown view ${name}`);
-  await page.locator(selector).first().dispatchEvent("click");
+// An object notebook has no Files mode switch: Objects is the only panel.
+const objectsNav = (page) => page.getByRole("navigation", { name: "Objects" });
+const openObjectRow = async (page, row) => {
+  const nav = objectsNav(page);
+  await nav.locator(`[data-object-row="${row}"]`).click({ timeout: 5000 });
+  return nav;
 };
-const backToExplorer = async (page) => {
-  await page.getByRole("button", { name: "Files", exact: true }).first().dispatchEvent("click");
-  await page.locator('nav[aria-label="Files"]').waitFor({ timeout: 6000 });
+const openObjectFile = async (page, kind, path) => {
+  const nav = await openObjectRow(page, kind);
+  await nav.locator(`button[data-open-path="${path}"]`).click({ timeout: 5000 });
+  return nav;
+};
+const toObjects = async (page) => {
+  const back = page.getByRole("button", { name: "All objects" });
+  if (await back.isVisible().catch(() => false)) await back.dispatchEvent("click");
+  await objectsNav(page).locator('[data-object-row="type:Task"]').waitFor({ timeout: 6000 });
 };
 const openNote = async (page, path) => {
-  if (path.includes("/")) {
-    for (const folder of path.split("/").slice(0, -1)) {
-      const row = page.locator(`[data-explorer-folder="${folder}"]`);
-      if (await row.count() && await row.getAttribute("aria-expanded") === "false") await row.click({ timeout: 4000 });
-    }
-  }
-  await page.locator(`[data-explorer-note="${path}"]`).click({ timeout: 5000 });
+  const title = (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").last().fill(title);
+  await page.getByRole("option", { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).first()
+    .click({ timeout: 5000 });
   await page.locator(".doc-scroll:visible").first().waitFor({ timeout: 5000 });
 };
 const contextMenuOn = async (page, selector) => page.evaluate((target) => {
@@ -251,6 +268,53 @@ const contextMenuOn = async (page, selector) => page.evaluate((target) => {
     clientY: Math.min(rect.y + 10, innerHeight - 20),
   }));
 }, selector);
+
+const captureAndConvert = async (page, cycle) => {
+  await page.locator(".sidebar-shortcuts .inbox-open").click({ timeout: 5000 });
+  const inbox = page.locator("section.object-inbox");
+  await inbox.waitFor({ timeout: 6000 });
+  await inbox.getByRole("button", { name: "Capture", exact: true }).click();
+  await inbox.locator(".inbox-capture textarea").fill(`Long session ${cycle}\nConverted during the probe.`);
+  await inbox.getByRole("button", { name: "Save to inbox" }).click();
+  const row = inbox.locator('ul[aria-label="To process"] li[data-path]').last();
+  await row.waitFor({ timeout: 6000 });
+  await row.locator("[data-inbox-convert]").click();
+  const dialog = page.getByRole("dialog", { name: /^Convert / });
+  await dialog.locator("[data-mapping-type]").selectOption("Person");
+  await dialog.locator("[data-mapping-confirm]").click();
+  return "captured and converted";
+};
+const addPropertyAndUndo = async (page, cycle) => {
+  await page.getByRole("button", { name: "Settings" }).first().click({ timeout: 5000 });
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("button", { name: "Objects", exact: true }).click({ timeout: 5000 });
+  const editor = settings.getByRole("region", { name: "Properties of a type" });
+  await editor.waitFor({ timeout: 6000 });
+  await editor.getByLabel("Type", { exact: true }).selectOption("Task");
+  await editor.getByLabel("New property name").fill(`probe${cycle}`);
+  await editor.getByLabel("New property kind").selectOption("number");
+  await editor.getByRole("button", { name: "Add property" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a property to Task" });
+  await dialog.locator("[data-schema-apply]").click({ timeout: 6000 });
+  await editor.locator("[data-schema-undo]").waitFor({ timeout: 6000 });
+  await editor.locator("[data-schema-undo]").click();
+  await page.getByRole("button", { name: "Close settings" }).first().click({ timeout: 5000 });
+  return "property added and undone";
+};
+// A second tab in front stands in for another application: the app tab is
+// hidden while it stays open, so its idle work runs under a hidden document.
+const hideBehind = async (context, page, ms, label) => {
+  const other = await context.newPage();
+  try {
+    await other.goto("about:blank");
+    await other.bringToFront();
+    summary.hiddenPeriods.push({ label, atMs: Date.now() - startWall, plannedMs: ms });
+    await page.waitForTimeout(ms);
+  } finally {
+    await page.bringToFront();
+    await other.close().catch(() => undefined);
+  }
+};
 
 try {
   profile = await mkdtemp(join(tmpdir(), "unavailable-repro-"));
@@ -266,8 +330,8 @@ try {
   });
 
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Create a notebook" }).waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByRole("button", { name: "New notebook" }).waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name").fill(`Repro ${options.tag}`);
   await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store), null, { timeout: 30000 });
@@ -288,13 +352,9 @@ try {
   // later. Wait for real content before driving any view.
   await page.waitForFunction(() => (document.body?.innerText ?? "").trim().length > 0, null, { timeout: 15000 }).catch(() => undefined);
   await page.waitForTimeout(800);
-  await step("nav/explorer", async () => {
-    // Desktop shells already open Explorer; phone shells need the dock click.
-    if (await page.locator('nav[aria-label="Files"]').count()) return "already open";
-    const dock = page.getByRole("navigation", { name: "Main", exact: true });
-    if (await dock.count()) await dock.getByRole("button", { name: "Explorer" }).dispatchEvent("click");
-    await page.locator('nav[aria-label="Files"]').waitFor({ timeout: 8000 });
-    return "explorer";
+  await step("nav/objects", async () => {
+    await objectsNav(page).locator('[data-object-row="type:Task"]').waitFor({ timeout: 8000 });
+    return "objects panel";
   });
   const diag = await page.evaluate(() => ({
     text: document.body.innerText.slice(0, 260).replace(/\s+/g, " "),
@@ -304,15 +364,22 @@ try {
     editors: document.querySelectorAll(".ProseMirror").length,
   }));
   console.log(`DIAG ${JSON.stringify(diag)}`);
+  const typeRows = await objectsNav(page).locator("[data-object-row^='type:']")
+    .evaluateAll((items) => items.map((item) => item.dataset.objectRow));
 
   const budget = minutes * 60_000;
+  const backgroundMs = backgroundMinutes * 60_000;
   let cycle = 0;
   let idleAt = idleEvery;
+  if (backgroundMs > 0) {
+    await step("background", () => hideBehind(context, page, backgroundMs, `${backgroundMinutes}min`));
+    await collect(page);
+  }
   while (Date.now() - startWall < budget) {
     cycle += 1;
     summary.stepCycles = cycle;
     const target = paths[(cycle * 3) % Math.max(1, paths.length)];
-    await step(`c${cycle}/back`, () => backToExplorer(page));
+    await step(`c${cycle}/toObjects`, () => toObjects(page));
     await step(`c${cycle}/open`, () => openNote(page, target ?? "Start here.md"));
     await step(`c${cycle}/type`, async () => {
       const editor = page.locator(".ProseMirror:visible").first();
@@ -321,60 +388,50 @@ try {
       await page.waitForTimeout(1200);
       return "typed";
     });
-    await step(`c${cycle}/objects`, async () => { await clickMode(page, "Objects"); return "objects"; });
-    await step(`c${cycle}/files`, async () => { await clickMode(page, "Files"); return "files"; });
-    if (cycle % 2 === 0) await step(`c${cycle}/hearth`, async () => { await clickMain(page, "Hearth"); return "hearth"; });
-    if (cycle % 3 === 0) await step(`c${cycle}/tasks`, async () => { await clickMain(page, "Tasks"); return "tasks"; });
-    if (cycle % 4 === 0) await step(`c${cycle}/bases`, async () => { await clickMain(page, "Views"); return "views"; });
-    if (cycle % 3 === 1) await step(`c${cycle}/new-note`, async () => {
-      try {
-        await page.locator('[data-explorer-new]').click({ timeout: 4000 });
-        await page.locator('[data-command="newNote"]').click({ timeout: 4000 });
-        const input = page.locator("dialog[open] input").first();
-        await input.fill(`Probe ${cycle}`, { timeout: 4000 });
-        await input.press("Enter");
-        await page.waitForTimeout(500);
-        return "ui-created";
-      } catch {
-        // Keep the real host write in the loop even when a menu/dialog
-        // selector drifts between the two measured bundles.
-        const created = await page.evaluate(async (n) => {
-          const receipt = await window.pkmSpike.host.createNote({ title: `Probe ${n}`, folder: "" });
-          return typeof receipt?.path === "string" ? receipt.path.split("/").length : 0;
-        }, cycle);
-        return `host-created depth=${created}`;
-      }
+    await step(`c${cycle}/objectView`, async () => {
+      await toObjects(page);
+      const row = typeRows[cycle % Math.max(1, typeRows.length)] ?? "type:Task";
+      await openObjectRow(page, row);
+      return row;
     });
-    if (cycle % 3 === 2) await step(`c${cycle}/rename`, async () => {
-      const rows = page.locator("[data-explorer-note]");
-      const count = await rows.count();
-      if (!count) return "no rows";
-      const path = await rows.nth((cycle + 2) % count).getAttribute("data-explorer-note");
-      await contextMenuOn(page, `[data-explorer-note="${path}"]`);
-      await page.locator('[data-menu-command="rename"]').click({ timeout: 4000 });
-      const input = page.locator("[data-explorer-inline]");
-      await input.fill(`Renamed ${cycle}`);
-      await input.press("Enter");
-      return `from ${path.split("/").length} segments`;
+    await step(`c${cycle}/views`, async () => {
+      await toObjects(page);
+      const nav = await openObjectRow(page, "views");
+      const base = await nav.locator("button[data-open-path]").first().getAttribute("data-open-path");
+      if (base) await nav.locator(`button[data-open-path="${base}"]`).click({ timeout: 5000 });
+      return base ?? "no base files";
     });
-    if (cycle % 5 === 3) await step(`c${cycle}/drag`, async () => {
-      const note = page.locator("[data-explorer-note]").first();
-      const folder = page.locator('[data-explorer-folder]').first();
-      if (!(await note.count()) || !(await folder.count())) return "no rows";
-      await note.dragTo(folder, { timeout: 6000 });
-      return "dragged";
+    await step(`c${cycle}/files`, async () => {
+      await toObjects(page);
+      const nav = await openObjectRow(page, "files");
+      const wrapper = await nav.locator("button[data-open-path]").first().getAttribute("data-open-path");
+      if (wrapper) await nav.locator(`button[data-open-path="${wrapper}"]`).click({ timeout: 5000 });
+      return wrapper ?? "no File objects";
+    });
+    if (cycle % 2 === 1) await step(`c${cycle}/inbox`, () => captureAndConvert(page, cycle));
+    if (cycle % 3 === 0) await step(`c${cycle}/settings`, () => addPropertyAndUndo(page, cycle));
+    if (cycle % 4 === 0) await step(`c${cycle}/hidden`, () => hideBehind(context, page, 20_000, `cycle-${cycle}`));
+    if (cycle % 5 === 0) await step(`c${cycle}/tasks`, async () => {
+      await page.locator("button.tasks-open").first().dispatchEvent("click");
+      return "tasks";
     });
     const seen = await collect(page);
     const first = Object.entries(summary.firstDom).map(([phrase, ms]) => `${phrase.slice(0, 12)}=${Math.round(ms / 1000)}s`).join(",");
     console.log(`TICK ${cycle} elapsed=${Math.round((Date.now() - startWall) / 1000)}s failures=${seen.failures.length} dom=${first || "none"}`);
-    if (cycle >= idleAt && Date.now() - startWall < budget - 65_000) {
+    const idleMs = (idleMin + Math.floor(Math.random() * (idleMax - idleMin + 1))) * 60_000;
+    if (cycle >= idleAt && Date.now() - startWall < budget - idleMs - 30_000) {
       summary.idles += 1;
-      await step(`c${cycle}/idle60`, async () => { await page.waitForTimeout(60_000); return "idle"; });
+      summary.idlePeriods.push({ label: `c${cycle}`, atMs: Date.now() - startWall, plannedMs: idleMs });
+      await step(`c${cycle}/idle`, async () => { await page.waitForTimeout(idleMs); return `${idleMs}ms`; });
       await collect(page);
       idleAt += idleEvery;
     }
   }
   await collect(page);
+  if (options.screenshots) {
+    await mkdir(options.screenshots, { recursive: true });
+    await page.screenshot({ path: join(options.screenshots, `${options.tag}-end.png`) });
+  }
 } catch (error) {
   summary.fatal = String(error?.stack ?? error).slice(0, 1200);
   console.log(`FATAL ${summary.fatal}`);
@@ -387,7 +444,7 @@ try {
   if (profile) await rm(profile, { recursive: true, force: true }).catch(() => undefined);
 }
 const dom = Object.entries(summary.firstDom).map(([phrase, ms]) => `${JSON.stringify(phrase)}@${Math.round(ms / 1000)}s`).join(" ");
-console.log(`RESULT build=${options.build} tag=${options.tag} store=${summary.store} files=${summary.starterFiles} cycles=${summary.stepCycles} idles=${summary.idles} duration=${Math.round(summary.durationMs / 1000)}s dom=${dom || "none"} failures=${JSON.stringify(summary.failureCounts)} stepsFailed=${summary.stepFailures.length}`);
+console.log(`RESULT build=${options.build} tag=${options.tag} store=${summary.store} files=${summary.starterFiles} cycles=${summary.stepCycles} idles=${summary.idles} hidden=${summary.hiddenPeriods.length} visibilityEvents=${summary.visibility.length} duration=${Math.round(summary.durationMs / 1000)}s dom=${dom || "none"} failures=${JSON.stringify(summary.failureCounts)} stepsFailed=${summary.stepFailures.length}`);
 console.log(`EVIDENCE ${summaryFile} ${eventsFile}`);
 if (summary.fatal) process.exitCode = 1;
 

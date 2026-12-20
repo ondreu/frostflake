@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as noteOpenModule from "../src/note-open.ts";
-import { describeHostError, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
+import { describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
 
 const rawBrowserText = "A requested file or directory could not be found at the time an operation was processed.";
 const missing = () => new DOMException(rawBrowserText, "NotFoundError");
@@ -84,6 +84,27 @@ test("a base view reads attachment bytes without requiring them to be notes", ()
   assert.equal((make("Notes/Bad.md", png) as { text: string } | null), null);
   const note = make("Notes/One.md", new TextEncoder().encode("# One\n")) as { text: string };
   assert.equal(note.text, "# One\n");
+});
+
+test("a browser detail keeps the plain sentence but carries name, operation and elapsed time", () => {
+  const mod = noteOpenModule as unknown as {
+    elapsedLabel: unknown; formatBrowserDetail: unknown; isStaleHandleError: unknown; noteReadFailure: typeof noteOpenModule.noteReadFailure;
+  };
+  assert.equal(typeof mod.elapsedLabel, "function", "note-open exports elapsedLabel");
+  assert.equal(typeof mod.isStaleHandleError, "function", "note-open exports isStaleHandleError");
+  const label = mod.elapsedLabel as (ms: number) => string;
+  assert.equal(label(1_513_000), "25m 13s");
+  const format = mod.formatBrowserDetail as (error: unknown, site: string, elapsed: number) => string;
+  const detail = format(new DOMException("busy", "NotReadableError"), "host.readNote", 1_513_000);
+  assert.equal(detail, "NotReadableError at host.readNote · 25m 13s");
+  const failure = mod.noteReadFailure("Notes/One.md", true, new DOMException("busy", "NotReadableError"), "host.readNote", true, 1_513_000);
+  assert.equal(failure.code, "host_unavailable");
+  assert.equal(failure.message, HOST_UNAVAILABLE_MESSAGE);
+  assert.equal(failure.detail, detail);
+  const stale = mod.isStaleHandleError as (error: unknown) => boolean;
+  assert.equal(stale(new DOMException("gone", "InvalidStateError")), true);
+  assert.equal(stale(new DOMException("busy", "NotReadableError")), true);
+  assert.equal(stale(new DOMException("full", "QuotaExceededError")), false);
 });
 
 test("the host description never shows the raw browser NotFoundError text", () => {
