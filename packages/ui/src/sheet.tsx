@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { columnName } from "./grid";
+import { columnName, suggestGrid } from "./grid";
 import { GRID_TOOLS, filteredRowIndices, inferColumnType, sortedViewIndices } from "./grid-tools";
 import { errorMessage, type CsvBlockData, type NoteHost, type Patch, type SheetFormulas, type SheetGrid, type Snapshot } from "./host";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./grid-controls";
@@ -49,6 +49,16 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<boolean | null>(null);
   const [freeze, setFreeze] = useState(false);
+  const [suggestData, setSuggestData] = useState<{ paths: string[]; tags: string[] }>({ paths: [], tags: [] });
+  useEffect(() => {
+    let live = true;
+    const paths = typeof host.listPaths === "function" ? host.listPaths().catch(() => [] as string[]) : Promise.resolve([] as string[]);
+    const tags = typeof host.tagTree === "function"
+      ? host.tagTree().then((tree) => tree.tags.map((tag) => tag.name)).catch(() => [] as string[])
+      : Promise.resolve([] as string[]);
+    void Promise.all([paths, tags]).then(([paths, tags]) => { if (live) setSuggestData({ paths, tags }); });
+    return () => { live = false; };
+  }, [host]);
   /** The open edit, read by blur handlers that run after it closed. */
   const open = useRef(false);
   const setEditing = (next: { at: Position; draft: string } | null) => {
@@ -324,7 +334,11 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
         <span data-sheet-formula>{value(active)}</span>
         <small className="formula-status">{formulaStatus}</small>
       </div>
-      <CellBar key={gridAddress(active)} at={active} value={value(active)} canWrite={canWrite} onCommit={(draft) => void commit(active, draft)} />
+      <CellBar key={gridAddress(active)} at={active} value={value(active)} canWrite={canWrite} onCommit={(draft) => void commit(active, draft)}
+        suggest={(draft, caret, forced) => suggestGrid(draft, caret, {
+          paths: suggestData.paths, tags: suggestData.tags,
+          columnValues: rows.slice(1).map((row) => row[active.column] ?? "").filter(Boolean),
+        }, forced)} />
       <div className="sheet-wrap">
         <table className="base-grid sheet-grid" role="grid" aria-label="Sheet" ref={table}
         aria-rowcount={height} aria-colcount={columns} aria-readonly={!canWrite}>

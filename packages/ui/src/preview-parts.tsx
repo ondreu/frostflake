@@ -1,11 +1,12 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
-import { MarkdownGrid } from "./markdown-grid";
+import { nextInNoteCell, tableTabIndex } from "./grid";
+import { planExpandedTable } from "./grid-growth";
 import { FullScreen } from "./fullscreen";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
@@ -28,6 +29,8 @@ import { isDrawingPath } from "./drawing-model";
 import { TaskQueryBlock } from "./tasks-view";
 import type { Anchor } from "./preview";
 import { calloutSource } from "./callouts";
+
+const MarkdownGrid = lazy(() => import("./markdown-grid").then((module) => ({ default: module.MarkdownGrid })));
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -634,10 +637,12 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, onStructure, onPlanEdit, onUndo, onRedo }: {
+export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, onCellsEdit, waitForTableWrites, onPlanEdit, onUndo, onRedo }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
+  tableUnits?: Unit[];
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   onCellsEdit: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
+  waitForTableWrites?: () => Promise<void>;
   /** Table structure edits (add or remove a row or column); shown only when given. */
   onStructure?: (unit: Unit, op: TableOp) => void;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
@@ -649,9 +654,22 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
   const cellOpen = useRef(false);
   const cellToken = useRef(0);
   const [fullscreen, setFullscreen] = useState(false);
+  const [sheetRef, setSheetRef] = useState<{ start: number; hash: string } | null>(null);
+  const [sheetVersion, setSheetVersion] = useState(0);
   const [handleMenu, setHandleMenu] = useState<{ kind: "row" | "column"; index: number; x: number; y: number } | null>(null);
   const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
   const [convert, setConvert] = useState<Unit | null>(null);
+  const [noteSuggest, setNoteSuggest] = useState<{ paths: string[]; tags: string[] }>({ paths: [], tags: [] });
+  useEffect(() => {
+    if (!fullscreen) return;
+    let live = true;
+    const paths = typeof ctx.host.listPaths === "function" ? ctx.host.listPaths().catch(() => [] as string[]) : Promise.resolve([] as string[]);
+    const tags = typeof ctx.host.tagTree === "function"
+      ? ctx.host.tagTree().then((tree) => tree.tags.map((tag) => tag.name)).catch(() => [] as string[])
+      : Promise.resolve([] as string[]);
+    void Promise.all([paths, tags]).then(([paths, tags]) => { if (live) setNoteSuggest({ paths, tags }); });
+    return () => { live = false; };
+  }, [fullscreen, ctx.host]);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
     // A blur from the cell just left must not close the one Tab just opened.
@@ -668,13 +686,16 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
     const name = `Row ${row === 0 ? "header" : row}, column ${column + 1}`;
     if (editing) {
       const opened = cellToken.current;
-      const next = (draft: string, step: number) => {
+      const next = (draft: string, key?: "Tab" | "Enter", shift = false) => {
         setCell(null);
-        if (row > 0 && draft.startsWith("=")) { setConvert(unit); return; }
         void onCellEdit(unit, row, column, draft);
-        if (step) {
-          const index = row * width + column + step;
-          if (index >= 0) setCell({ start: unit.start, row: Math.floor(index / width), column: index % width, draft: "" });
+        if (key) {
+          const target = nextInNoteCell(unit.cells.map((line) => line.map((item) => text(item.start, item.end))),
+            { row, column }, key, shift);
+          if (target && (!target.insertRow || onPlanEdit)) {
+            if (target.insertRow) onPlanEdit?.(unit, { op: "insert_row", row: target.row });
+            setCell({ start: unit.start, row: target.row, column: target.column, draft: target.draft });
+          }
         }
       };
       // The cell itself is the editor: an input here changes the table's column widths.
@@ -684,14 +705,14 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
             if (node && document.activeElement !== node) node.focus();
           }}
           aria-label={name}
-          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current && opened === cellToken.current) next(event.currentTarget.textContent ?? "", 0); }}
+          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current && opened === cellToken.current) next(event.currentTarget.textContent ?? ""); }}
           onKeyDown={(event: ReactKeyboardEvent<HTMLTableCellElement>) => {
             event.stopPropagation();
             if (event.key === "Escape") { event.preventDefault(); setCell(null); }
-            if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.textContent ?? "", 0); }
+            if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.textContent ?? "", "Enter", event.shiftKey); }
             if (event.key === "Tab") {
               event.preventDefault();
-              next(event.currentTarget.textContent ?? "", event.shiftKey ? -1 : 1);
+              next(event.currentTarget.textContent ?? "", "Tab", event.shiftKey);
             }
           }}>{cell?.draft ?? ""}</Tag>
       );
@@ -751,28 +772,39 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
     }
   }
 
+  /** The full-screen grid may grow the Markdown table into empty spreadsheet cells atomically. */
+  async function writeGridCells(target: Unit, cells: { row: number; column: number; value: string }[]) {
+    const columns = target.cells[0]?.length ?? 0;
+    const grows = cells.some((cell) => cell.row >= target.cells.length || cell.column >= columns);
+    if (!grows || !ctx.applyPatches || typeof ctx.host.planTableEdit !== "function") return onCellsEdit(target, cells);
+    await waitForTableWrites?.();
+    const note = await ctx.host.readNote(ctx.notePath);
+    const units = await ctx.host.blocks(note.source);
+    const current = units.find((candidate) => candidate.kind === "table"
+      && (candidate.start === target.start || candidate.hash === target.hash));
+    if (!current) throw new Error(t("grid.changed", "The table changed. Review the current cells and try again."));
+    const shape = { rows: current.cells.length, columns: current.cells[0]?.length ?? 0 };
+    const patch = await planExpandedTable(note.source, { start: current.start, end: current.end }, shape,
+      cells.map(({ row, column, value }) => ({ at: { row, column }, value })),
+      (source, range, edit) => ctx.host.planTableEdit!(source, range, edit),
+      async (source, start) => (await ctx.host.blocks(source)).find((candidate) => candidate.kind === "table" && candidate.start === start)?.cells ?? null);
+    if (!patch) return;
+    if (!await ctx.applyPatches([patch])) throw new Error("save failed");
+  }
+
   const rows = unit.cells;
+  const tables = tableUnits ?? [unit];
+  const activeSheet = sheetRef ? tableTabIndex(tables, sheetRef) : tableTabIndex(tables, unit);
+  const sheet = activeSheet >= 0 ? tables[activeSheet] : null;
+  useEffect(() => {
+    if (fullscreen && sheet && sheetRef && (sheet.start !== sheetRef.start || sheet.hash !== sheetRef.hash)) {
+      setSheetRef({ start: sheet.start, hash: sheet.hash });
+    }
+  }, [fullscreen, sheet?.start, sheet?.hash, sheetRef]);
   const head = rows[0] ?? [];
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
   const bodyRows = rows.length - 1;
-  const tools = canWrite && onStructure ? (
-    <>
-      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addRow" })}>Add row</button>
-      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addColumn" })}>Add column</button>
-      {bodyRows > 0 && (
-        <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "removeRow", row: rows.length - 1 })}>
-          Remove row
-        </button>
-      )}
-      {head.length > 1 && (
-        <button type="button" className="secondary"
-          onClick={() => onStructure(unit, { kind: "removeColumn", column: head.length - 1 })}>
-          Remove column
-        </button>
-      )}
-    </>
-  ) : undefined;
   /** Opens the structure menu beside its handle, in a fixed layer above the table. */
   function openHandle(kind: "row" | "column", index: number, event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -842,11 +874,13 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
   return (
     <div className="note-table">
       <div className="table-tools">
-        {tools}
-        {canWrite && <button type="button" className="secondary" data-add-formula
-          onClick={() => setConvert(unit)}>Add formula</button>}
-        <button type="button" className="icobtn" aria-label={t("grid.fullScreen", "Full screen")}
-          title={t("grid.fullScreen", "Full screen")} onClick={() => setFullscreen(true)}><Icon name="table" /></button>
+        {canWrite && <button type="button" className="icobtn table-formula-open" data-add-formula
+          aria-label={t("grid.addFormula", "Add formula")} title={t("grid.addFormula", "Add formula")}
+          onClick={() => setConvert(unit)}><Icon name="code" /></button>}
+        <button type="button" className="icobtn table-grid-open" aria-label={t("grid.fullScreen", "Full screen")}
+          title={t("grid.fullScreen", "Full screen")} onClick={() => {
+            setSheetRef({ start: unit.start, hash: unit.hash }); setFullscreen(true);
+          }}><Icon name="table" /></button>
       </div>
       {canWrite && onPlanEdit && contextCell && <div className="table-context-actions" role="group" aria-label={t("grid.actions", "Cell actions")}>
         <button type="button" className="secondary" autoFocus onClick={() => {
@@ -865,6 +899,28 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
         <button type="button" className="secondary" disabled={head.length < 2} onClick={() => {
           onPlanEdit(unit, { op: "delete_column", column: contextCell.column }); setContextCell(null);
         }}>{t("grid.removeColumn", "Remove column")}</button>
+        {([[-1, "grid.moveRowUp", "Move row up"], [1, "grid.moveRowDown", "Move row down"]] as const).map(([step, key, label]) =>
+          <button key={key} type="button" className="secondary"
+            disabled={contextCell.row === 0 || contextCell.row + step < 1 || contextCell.row + step >= rows.length}
+            onClick={() => { onPlanEdit(unit, { op: "move_row", from: contextCell.row, to: contextCell.row + step }); setContextCell(null); }}>
+            {t(key, label)}</button>)}
+        {([[-1, "grid.moveColumnLeft", "Move column left"], [1, "grid.moveColumnRight", "Move column right"]] as const).map(([step, key, label]) =>
+          <button key={key} type="button" className="secondary"
+            disabled={contextCell.column + step < 0 || contextCell.column + step >= head.length}
+            onClick={() => { onPlanEdit(unit, { op: "move_column", from: contextCell.column, to: contextCell.column + step }); setContextCell(null); }}>
+            {t(key, label)}</button>)}
+        <label>{t("grid.alignment", "Column alignment")}
+          <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
+            const alignment = event.currentTarget.value as "none" | "left" | "center" | "right";
+            onPlanEdit(unit, { op: "set_alignment", column: contextCell.column, alignment }); setContextCell(null);
+          }}>
+            <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
+            <option value="none">{t("grid.unsetAlignment", "Default")}</option>
+            <option value="left">{t("grid.left", "Left")}</option>
+            <option value="center">{t("grid.center", "Center")}</option>
+            <option value="right">{t("grid.right", "Right")}</option>
+          </select>
+        </label>
         <button type="button" className="secondary" onClick={() => setContextCell(null)}>{t("common.cancel", "Cancel")}</button>
       </div>}
       {convert && <div className="banner" role="dialog" aria-label="Convert table">
@@ -891,6 +947,18 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
           </tbody>
         </table>
       </div>
+      {withHandles && <div className="table-edge-actions">
+        <button type="button" className="table-edge-add" aria-label={t("grid.addRow", "Add row")}
+          title={t("grid.addRow", "Add row")} onClick={() => onPlanEdit?.(unit, { op: "insert_row", row: rows.length })}>+</button>
+        <button type="button" className="table-edge-add" aria-label={t("grid.addColumn", "Add column")}
+          title={t("grid.addColumn", "Add column")} onClick={() => onPlanEdit?.(unit, { op: "insert_column", column: head.length })}>+</button>
+        <button type="button" className="table-edge-add" aria-label={t("grid.removeRow", "Remove row")}
+          title={t("grid.removeRow", "Remove row")} disabled={bodyRows <= 0}
+          onClick={() => onPlanEdit?.(unit, { op: "delete_row", row: rows.length - 1 })}>−</button>
+        <button type="button" className="table-edge-add" aria-label={t("grid.removeColumn", "Remove column")}
+          title={t("grid.removeColumn", "Remove column")} disabled={head.length <= 1}
+          onClick={() => onPlanEdit?.(unit, { op: "delete_column", column: head.length - 1 })}>−</button>
+      </div>}
       {handleMenu && (
         <div className="table-handle-menu floating" role="menu"
           style={{ left: handleMenu.x, top: handleMenu.y }}
@@ -899,26 +967,60 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
             {structure(t("grid.insertRowAbove", "Insert row above"), { op: "insert_row", row: handleMenu.index })}
             {structure(t("grid.insertRowBelow", "Insert row below"), { op: "insert_row", row: handleMenu.index + 1 })}
             {structure(t("grid.deleteRow", "Delete row"), { op: "delete_row", row: handleMenu.index }, bodyRows <= 1)}
+            {structure(t("grid.moveRowUp", "Move row up"), { op: "move_row", from: handleMenu.index, to: handleMenu.index - 1 }, handleMenu.index <= 1)}
+            {structure(t("grid.moveRowDown", "Move row down"), { op: "move_row", from: handleMenu.index, to: handleMenu.index + 1 }, handleMenu.index >= rows.length - 1)}
           </> : <>
             {structure(t("grid.insertColumnLeft", "Insert column left"), { op: "insert_column", column: handleMenu.index })}
             {structure(t("grid.insertColumnRight", "Insert column right"), { op: "insert_column", column: handleMenu.index + 1 })}
             {structure(t("grid.deleteColumn", "Delete column"), { op: "delete_column", column: handleMenu.index }, head.length <= 1)}
+            {structure(t("grid.moveColumnLeft", "Move column left"), { op: "move_column", from: handleMenu.index, to: handleMenu.index - 1 }, handleMenu.index === 0)}
+            {structure(t("grid.moveColumnRight", "Move column right"), { op: "move_column", from: handleMenu.index, to: handleMenu.index + 1 }, handleMenu.index >= head.length - 1)}
+            <label>{t("grid.alignment", "Column alignment")}
+              <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
+                const alignment = event.currentTarget.value as "none" | "left" | "center" | "right";
+                onPlanEdit?.(unit, { op: "set_alignment", column: handleMenu.index, alignment });
+                setHandleMenu(null);
+              }}>
+                <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
+                <option value="none">{t("grid.unsetAlignment", "Default")}</option>
+                <option value="left">{t("grid.left", "Left")}</option>
+                <option value="center">{t("grid.center", "Center")}</option>
+                <option value="right">{t("grid.right", "Right")}</option>
+              </select>
+            </label>
           </>}
         </div>
       )}
       {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
-        <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
-          markdown={text(unit.start, unit.end)} canWrite={canWrite}
-          onFormula={canWrite ? () => setConvert(unit) : undefined}
-          render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
-          edit={({ row, column }, value) => {
-            if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
-            else void onCellEdit(unit, row, column, value);
+        <Suspense fallback={<p role="status">{t("grid.loading", "Loading table…")}</p>}>
+        {sheet ? <MarkdownGrid key={sheetVersion} rows={sheet.cells.map((row) => row.map((cell) => text(cell.start, cell.end)))}
+          markdown={text(sheet.start, sheet.end)} canWrite={canWrite}
+          sheets={tables.map((table, index) => ({ label: table.cells[0]?.map((cell) => text(cell.start, cell.end).trim()).filter(Boolean).join(" · ")
+            || t("grid.tableNumber", "Table {number}", { number: index + 1 }) }))}
+          activeSheet={activeSheet} onSheetChange={(index) => {
+            const target = tables[index];
+            if (target) { setSheetRef({ start: target.start, hash: target.hash }); setSheetVersion((value) => value + 1); }
           }}
-          editCells={(cells) => void onCellsEdit(unit, cells.map(({ at, value }) => ({ ...at, value })))}
-          plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
+          waitForWrites={waitForTableWrites}
+          notePaths={noteSuggest.paths} tags={noteSuggest.tags}
+          onFormula={canWrite ? () => { setFullscreen(false); setConvert(sheet); } : undefined}
+          render={({ row, column }) => <InlineView nodes={sheet.cells[row]?.[column]?.inline ?? []} ctx={ctx} />}
+          edit={({ row, column }, value) => writeGridCells(sheet, [{ row, column, value }])}
+          verifyEdits={async (cells) => {
+            const note = await ctx.host.readNote(ctx.notePath);
+            const units = await ctx.host.blocks(note.source);
+            const current = units.find((candidate) => candidate.kind === "table" && candidate.start === sheet.start);
+            return cells.every(({ at, value }) => {
+              const target = current?.cells[at.row]?.[at.column];
+              return !!target && sliceBytes(note.source, target.start, target.end) === value;
+            });
+          }}
+          editCells={(cells) => writeGridCells(sheet, cells.map(({ at, value }) => ({ ...at, value })))}
+          plan={onPlanEdit && ((edit) => onPlanEdit(sheet, edit))}
           undo={onUndo} redo={onRedo}
           exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
+          : <p role="alert">{t("grid.tableMoved", "This table changed or moved. Close the grid and open it again.")}</p>}
+        </Suspense>
       </FullScreen>}
     </div>
   );

@@ -473,6 +473,7 @@ type ViewState = {
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   editCells: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
+  waitForTableWrites: () => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
   /** Table→CSV writes go through the controller so the open note follows the file. */
@@ -505,8 +506,10 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   if (unit) {
     if (kind === "table") {
       body = (
-        <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
+        <TableGrid unit={unit} tableUnits={view.units.filter((candidate) => candidate.kind === "table")}
+          text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell} onCellsEdit={view.editCells}
+          waitForTableWrites={view.waitForTableWrites}
           onStructure={view.canWrite ? view.structure : undefined}
           onPlanEdit={view.canWrite ? view.planTable : undefined}
           onUndo={view.undo} onRedo={view.redo} />
@@ -2011,6 +2014,12 @@ class NoteController {
     });
     this.queue = run;
     return run;
+  }
+
+  /** Wait for queued table edits and flush any editor draft before changing tables. */
+  async waitForTableWrites(): Promise<void> {
+    await this.queue;
+    await this.flush();
   }
 
   /** Where the caret is, as an entry plus offset, or null outside a text node. */
@@ -4193,6 +4202,7 @@ export default function RichEditor(props: PreviewProps) {
     onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     editCells: (unit, cells) => controller.editCells(unit, cells),
+    waitForTableWrites: () => controller.waitForTableWrites(),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
     mermaid: undefined,

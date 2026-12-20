@@ -29,7 +29,7 @@ const browserType = playwright[options.browser];
 assert.ok(browserType, `Unknown browser ${options.browser}`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const mcpBinary = resolve(positionals[0] ?? "target/debug/pkm-mcp");
-const dist = join(root, "apps/web/dist");
+const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
 const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
 const DAILY = "Daily/2026-12-05.md";
 const ACCENTS = "Inbox/Decomposed accents.md";
@@ -2077,7 +2077,7 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
-  await page.getByLabel("Row 1, column 2").press("Enter");
+  await page.getByLabel("Row 1, column 2").press("Tab");
   slice = slice.replace("| Valve | 2 |", "| Valve | 5 |");
   await waitForBytes(page, SLICE, encode(slice));
   // Enter splits the paragraph at the caret; typing goes on in the new one.
@@ -2133,9 +2133,14 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, TABLE, "preview");
+  assert.equal(await page.locator(".preview .table-tools button.secondary").count(), 0,
+    "the in-note table does not show large action buttons");
+  await page.getByRole("button", { name: "Add row", exact: true }).waitFor({ state: "attached" });
+  await page.getByRole("button", { name: "Add column", exact: true }).waitFor({ state: "attached" });
   await page.locator('.preview [data-cell="2:1"]').click();
   await page.getByLabel("Row 2, column 2").fill("1");
-  await page.getByLabel("Row 2, column 2").press("Enter");
+  // Tab at the last cell commits without inserting a row. Enter now moves down.
+  await page.getByLabel("Row 2, column 2").press("Tab");
   const oneCell = tableText.replace("| Pump |  |", "| Pump | 1 |");
   await waitForBytes(page, TABLE, encode(oneCell));
   // Tab saves and moves to the next cell; a pipe is escaped.
@@ -2161,13 +2166,41 @@ async function scenario(kind, url, workspace) {
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
   assert.equal(await fullGrid.getAttribute("aria-readonly"), "false");
-  assert.deepEqual(await fullGrid.locator("thead th.sheet-letter").allTextContents(), ["A", "B"]);
-  assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Part", "Qty", "Valve | big", "3", "Pump", "1"]);
+  // The flat grid shows empty spreadsheet cells past the used range (the plugin's infinite grid).
+  assert.deepEqual((await fullGrid.locator("thead th.sheet-letter").allTextContents()).slice(0, 2), ["A", "B"]);
+  assert.deepEqual(await fullGrid.locator("tbody tr").evaluateAll((rows) => rows.slice(0, 3)
+    .map((row) => [...row.querySelectorAll("td")].slice(0, 2).map((cell) => cell.textContent))),
+  [["Part", "Qty"], ["Valve | big", "3"], ["Pump", "1"]]);
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
   assert.equal(await fullGrid.locator("input").count(), 0, "the cell bar is the single cell editor");
   assert.equal(await tableView.getByRole("textbox", { name: "Cell contents" }).isEditable(), true);
   await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
+  // A Markdown value beginning with '=' is literal text, and navigation must
+  // retain the destination's contents. Enter at the end adds a row.
+  await page.locator('.preview [data-cell="1:0"]').click();
+  await page.getByLabel("Row 1, column 1").fill("=literal");
+  await page.getByLabel("Row 1, column 1").press("Tab");
+  assert.equal(await page.getByLabel("Row 1, column 2").textContent(), "3");
+  await page.getByLabel("Row 1, column 2").press("Enter");
+  assert.equal(await page.getByLabel("Row 2, column 2").textContent(), "1");
+  await page.getByLabel("Row 2, column 2").press("Enter");
+  await page.getByLabel("Row 3, column 2").waitFor();
+  const withRow = await page.evaluate((path) => window.pkmSpike.host.readNote(path).then((note) => note.source), TABLE);
+  assert.ok(withRow.includes("| =literal | 3 |"));
+  assert.ok(withRow.startsWith("\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n"));
+  assert.ok(withRow.endsWith("\r\nAfter.\r\n"));
+  await page.getByRole("button", { name: "Full screen" }).click();
+  const formulaGrid = page.getByRole("dialog", { name: "Table", exact: true });
+  await formulaGrid.locator('[data-grid-cell="B3"]').click();
+  await formulaGrid.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
+  await formulaGrid.getByText("Markdown tables store this as text. Formulas work in CSV.").waitFor();
+  await formulaGrid.getByRole("button", { name: "Convert to CSV", exact: true }).click();
+  await formulaGrid.waitFor({ state: "detached" });
+  const conversion = page.getByRole("dialog", { name: "Convert table" });
+  await conversion.waitFor();
+  await conversion.getByRole("button", { name: "Cancel" }).click();
+  await page.waitForFunction(async (path) => (await window.pkmSpike.host.readNote(path)).source.includes("=2+2"), TABLE);
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
@@ -2207,7 +2240,7 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row 2, column 1").fill("Pump big");
   await page.getByLabel("Row 2, column 1").press("Tab");
   await page.getByLabel("Row 2, column 2").fill("4");
-  await page.getByLabel("Row 2, column 2").press("Enter");
+  await page.getByLabel("Row 2, column 2").press("Tab");
   await page.evaluate(() => window.releaseEdit());
   await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")
     .replace("| Pump | 1 |", "| Pump big | 4 |")));
@@ -3224,6 +3257,8 @@ async function tasksQuery(kind, url) {
     })) + "]");
     await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
+    // The query clears its old results while it refreshes after the write.
+    await live.getByRole("button", { name: "Repair pump #ops", exact: true }).waitFor();
     assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
@@ -4399,6 +4434,15 @@ async function markdownGrid(kind, url) {
     await opener.click();
     const dialog = page.getByRole("dialog", { name: "Table", exact: true });
     const table = dialog.getByRole("grid", { name: "Table" });
+    await table.locator('[data-grid-cell="A2"]').click();
+    await page.keyboard.press("Shift+ArrowRight");
+    assert.equal((await dialog.getByLabel("Selection sum").textContent())?.trim(), "Sum: 3");
+    await table.locator('[data-grid-cell="A2"]').click();
+    await page.keyboard.type("=");
+    const typed = dialog.getByRole("textbox", { name: "Cell contents" });
+    assert.equal(await typed.inputValue(), "=", "typing replaces the selected cell in the editor");
+    await dialog.getByText("Markdown tables store this as text. Formulas work in CSV.").waitFor();
+    await typed.press("Escape");
     await table.locator('[data-grid-cell="A2"]').focus();
     await page.keyboard.press("ArrowRight");
     assert.equal(await dialog.getByLabel("Cell reference").textContent(), "B2");
