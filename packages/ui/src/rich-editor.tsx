@@ -16,7 +16,7 @@ import type { MermaidParts } from "./mermaid-editor";
 import { MermaidEditor } from "./mermaid-editor";
 import { FullScreen } from "./fullscreen";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
-import { PropertiesCard, conflictLines } from "./properties";
+import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
@@ -4228,11 +4228,9 @@ export default function RichEditor(props: PreviewProps) {
   );
   // On a phone the note must read first: the properties stay reachable, but
   // behind a single control below the document instead of a wall of selects.
+  const propertyCount = properties?.properties?.length ?? 0;
   const phonePropertyCard = phone && propertyCard ? (
-    <details className="phone-properties">
-      <summary>{t("properties.summary", "Properties")} ({properties?.properties?.length ?? 0})</summary>
-      {propertyCard}
-    </details>
+    <PropertiesFold count={propertyCount} className="phone-properties">{propertyCard}</PropertiesFold>
   ) : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
   // Finding 9: comments float beside the text, level with their anchors (a
@@ -4408,7 +4406,8 @@ export default function RichEditor(props: PreviewProps) {
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
       {!phone && formatting}
-      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : phone ? null : propertyCard}
+      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null)
+        : phone || !propertyCard ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />

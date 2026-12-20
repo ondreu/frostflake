@@ -4333,10 +4333,13 @@ async function blockControls(kind, url) {
     const placement = settings.getByRole("group", { name: "Properties placement" });
     await placement.getByRole("button", { name: "Below title" }).click();
     await settings.getByRole("button", { name: "Close settings" }).click();
+    // Editor polish (finding 10): in the note, properties fold to one line, closed by default.
+    await page.locator(".preview .props-fold > summary", { hasText: "Properties · " }).click();
     await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
     await page.reload();
     await page.locator("html[data-line-mode=full]").waitFor({ state: "attached" });
     assert.equal(await page.locator("html").getAttribute("data-line-mode"), "full");
+    await page.locator(".preview .props-fold > summary", { hasText: "Properties · " }).click();
     await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
     assert.deepEqual(page.errors, []);
   } finally {
@@ -4958,7 +4961,8 @@ async function commentWorkspace(kind, url) {
     await comments.getByLabel("Comment options").press("Enter");
     await comments.getByRole("button", { name: "Delete comment", exact: true }).click();
     await waitForBytes(page, path, encode(source));
-    await comments.getByText("No comments yet.", { exact: true }).waitFor();
+    // Editor polish (finding 9): comments float beside the text; with none left the rail is gone.
+    await comments.waitFor({ state: "detached" });
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();

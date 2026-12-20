@@ -1448,3 +1448,28 @@ th:hover > .table-col-handle .table-handle-trigger,
 .comment-sheet-close { position: absolute; inset: var(--space-2) var(--space-2) auto auto; width: 44px; height: 44px; }
 .comment-sheet li.focused { outline: 2px solid var(--color-accent-ink); outline-offset: 2px; border-radius: var(--radius-subtle); }
 .preview:has(> .comment-markers) { padding-inline-end: 30px; }
+
+/* Properties (editor polish, finding 10): Obsidian-like key/value rows with a
+   type icon; in the note they fold to one quiet line. */
+.props-fold { margin: 0 0 var(--space-3); }
+.props-fold > summary {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-1);
+  color: var(--color-text-muted); font-size: 12.5px; cursor: pointer; list-style: none; border-radius: var(--radius-subtle);
+}
+.props-fold > summary::-webkit-details-marker { display: none; }
+.props-fold > summary::before { content: "\25B8"; font-size: 10px; transition: transform .12s ease; }
+.props-fold[open] > summary::before { transform: rotate(90deg); }
+.props-fold > summary:hover, .props-fold > summary:focus-visible { color: var(--color-text); background: var(--color-surface-2); }
+.u-props { grid-template-columns: minmax(120px, max-content) minmax(0, 1fr) auto; background: transparent; padding: 4px 0; row-gap: 2px; }
+.u-props dt { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--color-text-muted); }
+.u-props .prop-key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prop-type { position: relative; display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: var(--radius-subtle); color: var(--color-text-muted); }
+.prop-type .icon { width: 14px; height: 14px; }
+.prop-type select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; opacity: 0; cursor: pointer; }
+.prop-type:hover, .prop-type:focus-within { background: var(--color-surface-2); color: var(--color-text); }
+.prop-type:focus-within { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.u-props dd :is(input:not([type="checkbox"]), select) { border-color: transparent; background: transparent; min-height: 28px; }
+.u-props dd :is(input:not([type="checkbox"]), select):hover { background: var(--color-surface-2); }
+.u-props dd :is(input:not([type="checkbox"]), select):focus { border-color: var(--color-focus); background: var(--color-surface); }
+@media (prefers-reduced-motion: reduce) { .props-fold > summary::before { transition: none; } }
+.phone-shell .preview .phone-properties > summary::after { content: none; }
