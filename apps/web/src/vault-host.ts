@@ -7,6 +7,7 @@ import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-histor
 import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
+import { requestPersistence } from "./persistence.ts";
 import {
   directoryById, directoryPickerSupported, directoryUnavailableMessage, pickDirectory,
 } from "./directory-fs.ts";
@@ -32,6 +33,10 @@ export function webVaultHost(
       return list.list();
     },
     async createVault(_folder, name, options) {
+      // Asked first, while the click still counts as a user gesture (Firefox
+      // may prompt). Not awaited: a refusal or an open prompt never blocks
+      // creating the notebook, and opening it asks again.
+      void requestPersistence();
       const vault = list.create(name, opfsUnavailableReason() ? "indexeddb" : "opfs");
       // Seed a new vault from the shared core plan; the host only writes
       // bytes through the store. A store that was already used is refused
