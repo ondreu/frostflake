@@ -334,10 +334,10 @@ try {
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "source folder is intact");
           assert.ok((await bytesOf(page, "Archive/Gamma/A.md")) !== null, "occupied folder is intact");
           assert.equal(await textOf(page, "Outside.md"), before);
-          const status = await page.locator("p.status").textContent().catch(() => "");
+          const status = await page.locator("p.status").textContent({ timeout: 1500 }).catch(() => "");
           let sawMessage = /already exists/i.test(`${status} ${await allText(page)}`);
-          for (let attempt = 0; attempt < 40 && !sawMessage; attempt += 1) {
-            const current = await page.locator("p.status").textContent().catch(() => "");
+          for (let attempt = 0; attempt < 10 && !sawMessage; attempt += 1) {
+            const current = await page.locator("p.status").textContent({ timeout: 1500 }).catch(() => "");
             sawMessage = /already exists/i.test(current);
             if (!sawMessage) await page.waitForTimeout(100);
           }
