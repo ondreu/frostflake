@@ -82,7 +82,8 @@ export function renameTitle(value: string, path: string): PlannedTitle {
 
 /** The last Explorer action is what Undo reverses. The label is shown in the
  *  context menu and on the notice button, so the scope is never ambiguous. */
-export type ExplorerUndoKind = "delete" | "move" | "rename" | "create";
+export type ExplorerUndoKind = "delete" | "move" | "rename" | "create"
+  | "folder-delete" | "folder-move" | "folder-rename";
 export type ExplorerUndo = {
   kind: ExplorerUndoKind;
   path: string;
@@ -90,14 +91,155 @@ export type ExplorerUndo = {
   to?: string;
   revision?: string;
   trashPath?: string;
+  /** Folder writes are reversed by receipt, never by guessing a path. */
+  receiptId?: string;
+  /** Notes that moved with the folder, for tab retargeting on undo. */
+  entries?: { from: string; to: string }[];
 };
+
+export function folderUndoLabel(kind: ExplorerUndoKind): string {
+  if (kind === "folder-rename") return t("explorer.undoRenameFolder", "Undo rename folder");
+  if (kind === "folder-move") return t("explorer.undoMoveFolder", "Undo move folder");
+  if (kind === "folder-delete") return t("explorer.undoDeleteFolder", "Undo delete folder");
+  return "";
+}
 
 export function explorerUndoLabel(kind: ExplorerUndoKind | null): string {
   if (!kind) return "";
+  const folder = folderUndoLabel(kind);
+  if (folder) return folder;
   if (kind === "delete") return t("explorer.undoDelete", "Undo delete");
   if (kind === "move") return t("explorer.undoMoveAction", "Undo move");
   if (kind === "rename") return t("explorer.undoRename", "Undo rename");
   return t("explorer.undoCreate", "Undo create");
+}
+
+/** A write finishes after an await; a newer action recorded meanwhile is
+ *  the one Undo must still reverse. Identity, not timing, decides. */
+export function undoAfterWrite<T>(current: T | null, applied: T | null): T | null {
+  return current === applied ? null : current;
+}
+
+export function folderUndoCall(kind: ExplorerUndoKind, id: string | undefined):
+  { method: "undoFolder"; id: string } | null {
+  if (kind !== "folder-rename" && kind !== "folder-move" && kind !== "folder-delete") return null;
+  return id ? { method: "undoFolder", id } : null;
+}
+
+// --- Whole-folder operations -------------------------------------------------
+
+/** A folder write exists only when every step is real. A partial host gets
+ *  the same disabled rows as a read-only vault, never an action that fails
+ *  half way through. */
+export type FolderHostCaps = {
+  planFolder?: unknown;
+  moveFolder?: unknown;
+  deleteFolder?: unknown;
+  undoFolder?: unknown;
+} | null | undefined;
+export function folderWriteAvailable(canWrite: boolean, host: FolderHostCaps): boolean {
+  return !!canWrite && typeof host?.planFolder === "function"
+    && typeof host?.moveFolder === "function" && typeof host?.deleteFolder === "function"
+    && typeof host?.undoFolder === "function";
+}
+
+export type FolderActionShape =
+  | { kind: "move"; path: string; new_path: string }
+  | { kind: "delete"; path: string };
+export type FolderOp = "rename" | "move" | "delete";
+
+/** Delete always has a Trash destination chosen by the host; the UI never
+ *  supplies a new path or a byte-delete flag. */
+export function folderAction(op: FolderOp, path: string, newPath?: string): FolderActionShape {
+  return op === "delete" ? { kind: "delete", path }
+    : { kind: "move", path, new_path: newPath ?? "" };
+}
+
+export type FolderPlanView = {
+  action: FolderActionShape;
+  from: string;
+  to: string;
+  entries: readonly { path: string; revision: string | null }[];
+  links: readonly unknown[];
+  problems: readonly unknown[];
+  collisions: readonly string[];
+};
+
+export function folderNoteCount(plan: FolderPlanView): number {
+  return plan.entries.filter((entry) => entry.revision !== null
+    && /\.(md|base|csv|tsv|canvas|excalidraw)$/i.test(entry.path)).length;
+}
+
+/** A dropped folder is planned only for a real target: itself and its own
+ *  descendants can never be destinations. */
+export function folderDropTarget(from: string, target: string | null): string | null {
+  if (target === null) return null;
+  if (target === from || target.startsWith(`${from}/`)) return null;
+  return target;
+}
+
+export function folderMovePath(from: string, target: string): { path: string } {
+  const name = from.slice(from.lastIndexOf("/") + 1);
+  const clean = target.replace(/\/+$/, "");
+  return { path: clean ? `${clean}/${name}` : name };
+}
+
+/** One plain name, no separators: the host plans the actual path and decides
+ *  about name collisions. */
+export function folderRenamePath(path: string, value: string): { path: string } | { error: string } {
+  const name = value.trim();
+  if (!name || name.startsWith(".") || /[\\/\u0000-\u001f]/.test(name) || name.length > 120) {
+    return { error: t("explorer.folderInvalidName", "Use one plain name (no slashes).") };
+  }
+  const folder = parentFolder(path);
+  const to = folder ? `${folder}/${name}` : name;
+  if (to === path) return { error: t("explorer.alreadyThere", "It is already in that folder.") };
+  return { path: to };
+}
+
+export function folderApplyDecision(plan: FolderPlanView, confirmed: boolean): "apply" | "confirm" | "block" {
+  // The core refuses to apply a plan with link problems (folders.rs
+  // apply_folder), so the UI blocks it up front instead of offering a
+  // Continue that can only fail.
+  if (plan.collisions.length > 0 || plan.problems.length > 0) return "block";
+  if (plan.action.kind === "delete" && folderNoteCount(plan) > 0 && !confirmed) return "confirm";
+  return "apply";
+}
+
+function leaf(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** Why a folder action cannot be applied: a collision, or links the move would break. */
+export function folderBlockMessage(plan: FolderPlanView): string {
+  if (plan.collisions.length) return folderCollisionMessage(plan);
+  if (!plan.problems.length) return "";
+  return t("explorer.folderLinksBlock", "{count} links could not be updated safely, so nothing was moved. Fix those links first.",
+    { count: plan.problems.length });
+}
+
+export function folderCollisionMessage(plan: FolderPlanView): string {
+  if (!plan.collisions.length) return "";
+  return t("explorer.folderCollision", 'A folder or note named "{name}" already exists there.',
+    { name: leaf(plan.collisions[0]) });
+}
+
+/** The confirmation says what actually happens: the Trash destination and
+ *  note count for a delete, the links that break or change for a move. A
+ *  plain move or rename has no dialog at all. */
+export function folderConfirmText(plan: FolderPlanView, op: FolderOp): string {
+  const lines: string[] = [];
+  if (op === "delete") {
+    lines.push(t("explorer.folderDeleteConfirm", 'Move folder "{folder}" and its {count} notes to Trash?',
+      { folder: leaf(plan.from), count: folderNoteCount(plan) }));
+  } else if (!plan.problems.length) return "";
+  if (plan.problems.length) {
+    lines.push(t("explorer.folderLinksBroken", "{count} links will stop working.", { count: plan.problems.length }));
+  }
+  if (plan.links.length) {
+    lines.push(t("explorer.folderLinksUpdated", "{count} links will be updated.", { count: plan.links.length }));
+  }
+  return lines.join(" ");
 }
 
 /** Touch dragging shares the mouse move path, but the gesture is its own

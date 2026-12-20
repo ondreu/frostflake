@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
-import { errorMessage, type FolderEntry, type NoteHost, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
+import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, type FolderReceipt, type NoteHost,
+  type NoteDraft, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
 import { explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
-  parentFolder, renameTitle, targetFolder, type ListingState, type ExplorerUndo,
-  type ExplorerRow, type ExplorerSelection } from "./explorer-model.ts";
+  parentFolder, renameTitle, targetFolder, folderAction, folderApplyDecision, folderBlockMessage, folderCollisionMessage,
+  folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
+  folderUndoCall, folderWriteAvailable, undoAfterWrite, type ListingState, type ExplorerUndo,
+  type ExplorerRow, type ExplorerSelection, type FolderOp, type FolderPlanView } from "./explorer-model.ts";
 import { announceNewBase, createNewBase, NEW_BASE_CREATED } from "./new-base.ts";
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
-import { ExplorerInlineRow, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
+import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -64,9 +67,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const [listings, setListings] = useState<Map<string, Listing>>(() => new Map(lastGoodListings.get(host) ?? []));
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
   const [selection, setSelection] = useState<ExplorerSelection>(null);
-  const [inline, setInline] = useState<{ kind: "folder" | "rename"; parent: string; path: string; value: string } | null>(null);
+  const [inline, setInline] = useState<{ kind: "folder" | "rename" | "folder-rename"; parent: string; path: string; value: string } | null>(null);
   const [inlineProblem, setInlineProblem] = useState("");
   const [making, setMaking] = useState(false);
+  const [folderConfirm, setFolderConfirm] = useState<{ plan: FolderPlan; op: FolderOp; held: Map<string, NoteDraft>; problem: string } | null>(null);
   const [templateFolder, setTemplateFolder] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -78,6 +82,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const suppressClickUntil = useRef(0);
   const folderInput = useRef<HTMLInputElement | null>(null);
   const editable = canWrite && !disabled;
+  const hasFolderWrite = folderWriteAvailable(editable, host);
 
   function rowLabel(path: string): string {
     return [...listings.values()].flatMap((listing) => listing.entries)
@@ -103,11 +108,11 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     onEnd: (path, target) => {
       clearDrag();
       setTouchGhost(null);
-      if (target !== null) void moveTo(path, target);
+      if (target !== null) void moveRow(path, target);
     },
     onCancel: () => { clearDrag(); setTouchGhost(null); },
     onMenu: (path, x, y) => {
-      const row = document.querySelector<HTMLElement>(`[data-explorer-note="${CSS.escape(path)}"]`);
+      const row = document.querySelector<HTMLElement>(`[data-explorer-note="${CSS.escape(path)}"], [data-explorer-folder="${CSS.escape(path)}"]`);
       row?.dispatchEvent(new MouseEvent("contextmenu", {
         bubbles: true, cancelable: true, clientX: x, clientY: y,
       }));
@@ -263,7 +268,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       }
       return;
     }
-    void moveTo(internal, folder);
+    void moveRow(internal, folder);
     clearDrag();
   }
 
@@ -278,6 +283,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   function dragOver(event: React.DragEvent, folder: string) {
     if (event.dataTransfer?.files?.length || !draggingRef.current || !editable) return;
+    // A folder cannot land on itself or inside itself: no highlight, no drop.
+    const source = draggingRef.current;
+    if (isFolderPath(source) && folderDropTarget(source, folder) === null) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dropFolder !== folder) {
@@ -348,6 +356,137 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
   }
 
+  function isFolderPath(path: string): boolean {
+    return [...listings.values()].some((listing) => listing.entries.some(
+      (entry) => entry.path === path && entry.kind === "folder"));
+  }
+
+  function noteMoves(plan: FolderPlan): { from: string; to: string }[] {
+    return plan.entries.filter((entry) => entry.revision !== null).map((entry) => ({
+      from: entry.path, to: plan.to + entry.path.slice(plan.from.length),
+    }));
+  }
+
+  /** Unsaved words are flushed to the host draft store before the plan is
+   *  made; a store that refuses them stops the whole folder operation. */
+  async function draftsBefore(paths: string[]): Promise<Map<string, NoteDraft> | null> {
+    const held = new Map<string, NoteDraft>();
+    if (!host.getDraft) return held;
+    try {
+      for (const path of paths) {
+        const draft = await host.getDraft(path);
+        if (draft) {
+          if (!host.putDraft) throw new Error("no draft store");
+          await host.putDraft(draft);
+          held.set(path, draft);
+        }
+      }
+    } catch {
+      onImported?.(t("explorer.folderDraftFailed", "The folder was not changed: an unsaved draft could not be kept."));
+      return null;
+    }
+    return held;
+  }
+
+  async function moveDrafts(held: Map<string, NoteDraft>, moves: { from: string; to: string }[]) {
+    if (!host.putDraft || !host.clearDraft) return;
+    for (const { from, to } of moves) {
+      const draft = held.get(from);
+      if (!draft) continue;
+      try {
+        await host.putDraft({ ...draft, path: to });
+        await host.clearDraft(from);
+      } catch { /* Keep the old draft rather than lose unsaved words. */ }
+    }
+  }
+
+  /** One apply for all three folder operations. Tabs and drafts use the same
+   *  note-move callbacks a single note rename uses; no second tab path. */
+  async function applyFolderPlan(plan: FolderPlan, op: FolderOp, held: Map<string, NoteDraft>) {
+    const apply = op === "delete" ? host.deleteFolder : op === "rename" ? host.renameFolder : host.moveFolder;
+    if (!apply) return;
+    setMaking(true);
+    try {
+      const receipt: FolderReceipt = await apply(plan);
+      const moves = noteMoves(plan);
+      if (op === "delete") {
+        for (const { from } of moves) onDeleted?.(from);
+      } else {
+        for (const { from, to } of moves) {
+          try { onMoved?.(await host.readNote(to), from); }
+          catch { /* A non-note file has no tab to retarget. */ }
+        }
+        await moveDrafts(held, moves);
+      }
+      onUndoChange?.({ kind: `folder-${op}`, path: plan.from, from: plan.from, to: plan.to,
+        receiptId: receipt.id, entries: moves });
+      setInline(null);
+      setSelection({ kind: "folder", path: op === "delete" ? parentFolder(plan.from) : plan.to });
+      setExpanded((all) => new Set([...all, parentFolder(plan.from), parentFolder(plan.to)]));
+      void load(parentFolder(plan.from));
+      if (op !== "delete") void load(parentFolder(plan.to));
+      if (op === "delete") {
+        onImported?.(t("explorer.folderTrashed", "Moved folder {folder} and its {count} notes to Trash.",
+          { folder: plan.from.slice(plan.from.lastIndexOf("/") + 1), count: folderNoteCount(plan) }));
+      } else {
+        onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: plan.to }));
+      }
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    } finally {
+      setMaking(false);
+      setFolderConfirm(null);
+    }
+  }
+
+  /** Plan first, preview the plan, then apply only what the plan says is safe. */
+  async function beginFolderOp(op: FolderOp, path: string, newPath?: string, onProblem?: (message: string) => void) {
+    if (!hasFolderWrite || !host.planFolder || making) return;
+    const report = onProblem ?? ((message: string) => onImported?.(message));
+    let plan: FolderPlan;
+    try {
+      plan = await host.planFolder(folderAction(op, path, newPath) as FolderAction);
+    } catch (error) {
+      report(errorMessage(error));
+      return;
+    }
+    const collision = folderCollisionMessage(plan);
+    if (collision) { report(collision); return; }
+    const held = await draftsBefore(noteMoves(plan).map((move) => move.from));
+    if (!held) return;
+    const decision = folderApplyDecision(plan, false);
+    if (decision === "block") { report(folderBlockMessage(plan)); return; }
+    if (decision === "confirm") { setFolderConfirm({ plan, op, held, problem: "" }); return; }
+    await applyFolderPlan(plan, op, held);
+  }
+
+  async function confirmFolderOp() {
+    if (!folderConfirm || making) return;
+    if (folderApplyDecision(folderConfirm.plan, true) !== "apply") {
+      setFolderConfirm(null);
+      return;
+    }
+    await applyFolderPlan(folderConfirm.plan, folderConfirm.op, folderConfirm.held);
+  }
+
+  function startFolderRename(path: string) {
+    if (!hasFolderWrite) return;
+    const entry = [...listings.values()].flatMap((listing) => listing.entries).find((item) => item.path === path);
+    if (!entry) return;
+    setInline({ kind: "folder-rename", parent: parentFolder(path), path, value: entry.name });
+    setInlineProblem("");
+    setSelection({ kind: "folder", path });
+  }
+
+  /** A row drag is a note move as before, or a whole-folder move. */
+  async function moveRow(path: string, folder: string) {
+    if (!isFolderPath(path)) { await moveTo(path, folder); return; }
+    if (!hasFolderWrite) return;
+    const target = folderDropTarget(path, folder);
+    if (target === null) return;
+    await beginFolderOp("move", path, folderMovePath(path, target).path);
+  }
+
   async function createNoteIn(folder: string) {
     if (!host.createNote || !editable) return;
     try {
@@ -395,6 +534,12 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   async function commitInline(value: string) {
     if (!inline || making) return;
+    if (inline.kind === "folder-rename") {
+      const target = folderRenamePath(inline.path, value);
+      if ("error" in target) { setInlineProblem(target.error); return; }
+      await beginFolderOp("rename", inline.path, target.path, setInlineProblem);
+      return;
+    }
     if (inline.kind === "folder") {
       if (!host.createNote) return;
       let taken: string[] = [];
@@ -446,9 +591,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     switch (command) {
       case "open": open(path); break;
       case "openBeside": openBeside?.(path); break;
-      case "rename": startRename(path); break;
+      case "rename": if (isFolderPath(path) && hasFolderWrite) startFolderRename(path); else startRename(path); break;
       case "copyPath": void navigator.clipboard?.writeText(path); break;
-      case "delete": void deleteFromRow(path); break;
+      case "delete": if (isFolderPath(path) && hasFolderWrite) void beginFolderOp("delete", path); else void deleteFromRow(path); break;
       case "duplicate": onImported?.(t("explorer.duplicateUnavailable", "This host cannot duplicate a note yet.")); break;
       case "newNote": void createNoteIn(target); break;
       case "newNoteHere": void createNoteIn(path); break;
@@ -512,8 +657,18 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       else open(target.path);
       return;
     }
-    if (key === "F2" && target?.kind === "note") { event.preventDefault(); startRename(target.path); return; }
-    if (key === "Delete" && target?.kind === "note") { event.preventDefault(); void deleteFromRow(target.path); return; }
+    if (key === "F2" && target) {
+      event.preventDefault();
+      if (target.kind === "folder") { if (hasFolderWrite) startFolderRename(target.path); }
+      else startRename(target.path);
+      return;
+    }
+    if (key === "Delete" && target) {
+      event.preventDefault();
+      if (target.kind === "folder") { if (hasFolderWrite) void beginFolderOp("delete", target.path); }
+      else void deleteFromRow(target.path);
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "n") {
       event.preventDefault();
       void createNoteIn(targetFolder(target, current));
@@ -555,7 +710,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               problem={inlineProblem} onCommit={(value) => void commitInline(value)}
               onCancel={() => { setInline(null); setInlineProblem(""); }} /></li>;
           }
-          if (inline?.kind === "rename" && entry.path === inline.path) {
+          if ((inline?.kind === "rename" || inline?.kind === "folder-rename") && entry.path === inline.path) {
             return <li key={entry.path}><ExplorerInlineRow value={inline.value} depth={depth + 1}
               problem={inlineProblem} onCommit={(value) => void commitInline(value)}
               onCancel={() => { setInline(null); setInlineProblem(""); }} /></li>;
@@ -566,8 +721,19 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               <button type="button" className={`row tree-row${selected ? " is-selected" : ""}${dropFolder === entry.path ? " is-drop-target" : ""}`}
                 aria-expanded={expanded.has(entry.path)} title={entry.path} data-explorer-folder={entry.path}
                 data-note-count={folderCount(entry.path)} data-drop-folder={entry.path}
+                draggable={hasFolderWrite}
                 style={{ paddingLeft: depth * 14 + 6 }}
                 onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
+                onDragStart={(event) => {
+                  if (!hasFolderWrite) { event.preventDefault(); return; }
+                  dragCancelled.current = false;
+                  draggingRef.current = entry.path;
+                  setDragging(entry.path);
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("application/x-frostflake-path", entry.path);
+                  event.dataTransfer.setData("text/plain", entry.path);
+                }}
+                onDragEnd={() => clearDrag()}
                 onDragEnter={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
                 onDragOver={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
                 onDragLeave={(event) => dragOut(event, entry.path)}
@@ -625,7 +791,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   const caps: ExplorerMenuCaps = {
     canWrite: editable, hasDrawing: !!newDrawing, hasBeside: !!openBeside,
-    noteCount: 0, hasFolderWrite: false, hasDuplicate: false,
+    noteCount: 0, hasFolderWrite, hasDuplicate: false,
   };
   return (
     <>
@@ -653,7 +819,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         </div>
       )}
       <nav aria-label="Files" className={dragging || touchGhost ? "is-dragging" : ""}
-        data-explorer-caps={JSON.stringify(caps)} data-explorer-undo-label={undoLabel ?? ""}
+        data-explorer-caps={JSON.stringify(caps)} data-explorer-folder-write={hasFolderWrite ? "true" : "false"}
+        data-explorer-undo-label={undoLabel ?? ""}
         {...touch}
         onKeyDown={onTreeKey}
         onDragOver={(event) => dragOver(event, "")}
@@ -668,6 +835,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         <div className={`explorer-empty${dropFolder === "" ? " is-drop-target" : ""}`}
           data-explorer-empty="root" aria-label={t("explorer.emptyArea", "Empty area")} />
       </nav>
+      {folderConfirm && <FolderConfirmDialog text={folderConfirmText(folderConfirm.plan, folderConfirm.op)}
+        problem={folderConfirm.problem} busy={making}
+        onConfirm={() => void confirmFolderOp()} onCancel={() => setFolderConfirm(null)} />}
       {touchGhost && <div className="touch-drag-ghost" data-touch-drag-ghost aria-hidden="true"
         style={{ left: touchGhost.x, top: touchGhost.y }}>
         <Icon name="file" />
@@ -886,15 +1056,33 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
     if (!action || disabled || undoing.current) return;
     undoing.current = true;
     try {
+      // Folder writes reverse by receipt. A failure leaves the receipt's
+      // action visible: the tree changed, so nothing was retried silently.
+      const call = folderUndoCall(action.kind, action.receiptId);
+      if (call && host.undoFolder) {
+        const receipt = await host.undoFolder(call.id);
+        setUndo((current) => undoAfterWrite(current, action));
+        if (action.kind !== "folder-delete" && receipt.from === action.to) {
+          for (const entry of action.entries ?? []) {
+            if (!entry.to.startsWith(receipt.from)) continue;
+            const back = receipt.to + entry.to.slice(receipt.from.length);
+            try { onMoved?.(await host.readNote(back), entry.to); }
+            catch { /* A non-note file has no tab to retarget. */ }
+          }
+        }
+        onImported?.(t("explorer.folderUndone", "{label}: {path}.",
+          { label: explorerUndoLabel(action.kind), path: receipt.to }));
+        return;
+      }
       if (action.kind === "delete" && host.restoreFromTrash && action.trashPath) {
         const restored = await host.restoreFromTrash(action.trashPath);
-        setUndo(null);
+        setUndo((current) => undoAfterWrite(current, action));
         onImported?.(t("trash.restored", "Restored {path}.", { path: restored.path }));
         return;
       }
       if (action.kind === "create" && host.deleteNote && action.revision) {
         const deleted = await host.deleteNote({ path: action.path, expectedRevision: action.revision });
-        setUndo(null);
+        setUndo((current) => undoAfterWrite(current, action));
         onDeleted?.(action.path, deleted.trashPath);
         onImported?.(t("explorer.createUndone", "Removed the new note {path} to Trash.", { path: action.path }));
         return;
@@ -902,7 +1090,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
       if ((action.kind === "move" || action.kind === "rename") && host.moveNote
         && action.from && action.to && action.revision) {
         const moved = await host.moveNote(action.to, action.revision, action.from);
-        setUndo(null);
+        setUndo((current) => undoAfterWrite(current, action));
         onMoved?.(moved, action.to);
         onImported?.(t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path }));
       }

@@ -14,7 +14,7 @@ type LinkTarget = { target: string; element: HTMLElement };
 function capsFrom(root: HTMLElement | null, noteCount: number): ExplorerMenuCaps {
   const fallback: ExplorerMenuCaps = {
     canWrite: false, hasDrawing: false, hasBeside: false,
-    noteCount, hasFolderWrite: false, hasDuplicate: false,
+    noteCount, hasFolderWrite: root?.dataset.explorerFolderWrite === "true", hasDuplicate: false,
   };
   try { return { ...fallback, ...JSON.parse(root?.dataset.explorerCaps ?? "{}"), noteCount }; }
   catch { return fallback; }

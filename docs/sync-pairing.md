@@ -209,10 +209,9 @@ is proven.
 
 ## Merge algorithm version
 
-`MERGE_ALGORITHM` in `crates/pkm-mesh/src/lib.rs` is 5 after the syntax-tree
-merge. A peer still on 4 is refused during Hello with the existing
-`MergeAlgorithm` error, as designed: both sides must merge with the same
-rules before any note moves.
+`MERGE_ALGORITHM` in `crates/pkm-mesh/src/lib.rs` is 15. A peer on an
+older version is refused during Hello with the existing `MergeAlgorithm`
+error. Both sides must use the same merge rules before any note moves.
 
 ## Sans-IO setup layer
 

@@ -136,15 +136,17 @@ export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps
     { id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"), disabled: !editable,
       shortcut: "Delete" },
   ];
+  const readOnly = t("common.readOnly", "The vault is read-only.");
+  const unavailable = t("explorer.notAvailableYet", "Not available yet");
   if (kind === "folder") return [
     { id: "newNoteHere", label: t("explorer.newNoteHere", "New note here"), disabled: !editable },
     { id: "newFolderHere", label: t("files.newFolder", "New folder"), disabled: !editable },
     { id: "newDrawing", label: t("explorer.newDrawing", "New drawing"), disabled: !editable || !caps.hasDrawing },
     { id: "rename", label: t("common.rename", "Rename"), disabled: !editable || !caps.hasFolderWrite,
-      hint: t("explorer.folderWriteNotYet", "Folder changes are not available yet.") },
+      hint: !editable ? readOnly : !caps.hasFolderWrite ? unavailable : undefined, shortcut: "F2" },
     { id: "delete", label: t("explorer.deleteFolderCount", "Delete folder · {count} note(s)", { count: caps.noteCount }),
-      disabled: !editable || !caps.hasFolderWrite,
-      hint: t("explorer.folderWriteNotYet", "Folder changes are not available yet.") },
+      disabled: !editable || !caps.hasFolderWrite, shortcut: "Delete",
+      hint: !editable ? readOnly : !caps.hasFolderWrite ? unavailable : undefined },
   ];
   if (kind === "empty") return [
     { id: "newNote", label: t("explorer.newNote", "New note"), disabled: !editable },

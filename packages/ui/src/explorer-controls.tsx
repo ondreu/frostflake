@@ -231,9 +231,9 @@ export function useExplorerTouchDrag(handlers: TouchDragHandlers) {
   function down(event: TouchEvent<HTMLElement>) {
     const touch = event.touches[0];
     if (!touch) return;
-    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-explorer-note]");
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-explorer-note], [data-explorer-folder]");
     if (!row || row.hasAttribute("disabled")) return;
-    const path = row.dataset.explorerNote ?? "";
+    const path = row.dataset.explorerNote ?? row.dataset.explorerFolder ?? "";
     root.current = row.closest<HTMLElement>("[data-explorer-caps]");
     clearTimer();
     state.current = touchDragDown(path, touch.clientX, touch.clientY);
@@ -278,4 +278,40 @@ export function useExplorerTouchDrag(handlers: TouchDragHandlers) {
     if (active) current.current.onCancel();
   };
   return { onTouchStart: down, onTouchMove: move, onTouchEnd: end, onTouchCancel: cancel };
+}
+
+/**
+ * The one confirmation for a folder plan the host could not make safe on its
+ * own: a non-empty folder going to Trash, or links that will stop working.
+ * Its text comes from the plan, so no raw path or browser message is shown.
+ */
+export function FolderConfirmDialog({ text, problem, busy, onConfirm, onCancel }: {
+  text: string;
+  problem: string;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const trigger = document.activeElement;
+    dialog.current?.showModal();
+    return () => { if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
+  }, []);
+  return <dialog ref={dialog} className="new-object" data-folder-confirm
+    aria-label={t("explorer.folderConfirmTitle", "Confirm folder change")}
+    onClose={onCancel} onCancel={(event) => { if (busy) event.preventDefault(); }}>
+    <form className="new-object-box" onSubmit={(event) => { event.preventDefault(); onConfirm(); }}>
+      <h2>{t("explorer.folderConfirmTitle", "Confirm folder change")}</h2>
+      <p className="instruction" data-folder-confirm-text>{text}</p>
+      {problem && <p className="notice" role="alert">{problem}</p>}
+      <div className="actions">
+        <button type="submit" data-folder-confirm-apply disabled={busy}>
+          {busy ? t("common.working", "Working…") : t("common.continue", "Continue")}
+        </button>
+        <button type="button" className="secondary" disabled={busy}
+          onClick={() => dialog.current?.close()}>{t("common.cancel", "Cancel")}</button>
+      </div>
+    </form>
+  </dialog>;
 }
