@@ -928,10 +928,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
           markdown={text(unit.start, unit.end)} canWrite={canWrite}
           onFormula={canWrite ? () => { setFullscreen(false); setConvert(unit); } : undefined}
           render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
-          edit={({ row, column }, value) => {
-            if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
-            else void onCellEdit(unit, row, column, value);
-          }}
+          edit={({ row, column }, value) => onCellsEdit(unit, [{ row, column, value }])}
           editCells={(cells) => void onCellsEdit(unit, cells.map(({ at, value }) => ({ ...at, value })))}
           plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
           undo={onUndo} redo={onRedo}

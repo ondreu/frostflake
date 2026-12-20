@@ -214,6 +214,31 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("conversion waits for the current Markdown cell edit to be saved", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      await page.evaluate(() => {
+        const store = window.pkmSpike.store;
+        const edit = store.edit.bind(store);
+        const held = new Promise((resolve) => { window.releaseGridEdit = resolve; });
+        store.edit = async (request) => { await held; return edit(request); };
+      });
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await dialog.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
+      await dialog.getByRole("button", { name: "Convert to CSV", exact: true }).click();
+      await page.waitForTimeout(200);
+      const beforeSave = await page.getByRole("dialog", { name: "Convert table" }).count();
+      await page.evaluate(() => window.releaseGridEdit());
+      assert.equal(beforeSave, 0, "conversion must wait for the pending edit");
+      await page.getByRole("dialog", { name: "Convert table" }).waitFor();
+      await waitSource(page, notePath, (text) => text.includes("| Řepa | =2+2 | 2,5 |"));
+    } finally { await context.close(); }
+  });
+
   await check("one-time calculation writes a plain value, never a live formula", async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     try {

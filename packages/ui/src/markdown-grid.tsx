@@ -17,7 +17,7 @@ type Props = {
   markdown: string;
   canWrite: boolean;
   render: (at: GridPosition) => ReactNode;
-  edit: (at: GridPosition, value: string) => void;
+  edit: (at: GridPosition, value: string) => void | Promise<void>;
   /** Writes a whole pasted block as one undoable edit. */
   editCells: (cells: { at: GridPosition; value: string }[]) => void;
   plan?: (edit: TableEdit) => void;
@@ -40,9 +40,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const [freeze, setFreeze] = useState(false);
   const [status, setStatus] = useState("");
   const [formulaHint, setFormulaHint] = useState(false);
+  const [converting, setConverting] = useState(false);
   const [typing, setTyping] = useState<{ value: string; id: number } | null>(null);
   const typingId = useRef(0);
   const table = useRef<HTMLTableElement>(null);
+  const pendingEdit = useRef<Promise<void>>(Promise.resolve());
   const filling = useRef<GridRange | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
@@ -61,7 +63,15 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const selectedValues = rangeValues(rows, selection);
   const sum = calculate(values, "sum");
   function write(value: string) {
-    if (canWrite) edit(active, escapeCell(value));
+    if (canWrite) pendingEdit.current = Promise.resolve(edit(active, escapeCell(value)));
+  }
+  function requestConversion() {
+    if (!onFormula || converting) return;
+    setConverting(true);
+    void pendingEdit.current.then(() => onFormula(), () => {
+      setConverting(false);
+      setStatus(t("grid.saveBeforeConvertFailed", "Could not save the cell. Try again before converting."));
+    });
   }
   // An undo/redo changes the order again, so a message from the earlier action
   // (such as "Writing this order to the note.") must not linger (R9).
@@ -188,7 +198,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
     label: (count, total) => t("grid.filteredCount", "Showing {count} of {total} rows.", { count, total }),
   });
 
-  return <div className={`markdown-grid${freeze ? " sheet-freeze" : ""}`}>
+  return <div className={`markdown-grid${freeze ? " sheet-freeze" : ""}`} aria-busy={converting}
+    onKeyDownCapture={(event) => { if (converting) { event.preventDefault(); event.stopPropagation(); } }}>
     <div className="grid-toolbar" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
       <div className="toolgroup">
         {canWrite && tool("undo", undefined, actUndo, undefined, !undo)}
@@ -202,7 +213,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
             write(wrapped ? input.slice(marker.length, -marker.length) : `${marker}${input}${marker}`);
           }}><Icon name={icon} /></button>)}
         {canWrite && (onFormula || !exportXlsx) && tool("formula", undefined, () => {
-          if (onFormula) onFormula();
+          if (onFormula) requestConversion();
           else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
         })}
       </div>
@@ -320,7 +331,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
       onDraftChange={(draft) => setFormulaHint(needsCsvForFormula(draft))} />
     {formulaHint && <p className="grid-formula-hint" role="status">
       {t("grid.markdownFormulaLiteral", "Markdown tables store this as text. Formulas work in CSV.")}{" "}
-      {onFormula && <button type="button" className="grid-convert-link" onClick={onFormula}>
+      {onFormula && <button type="button" className="grid-convert-link" onClick={requestConversion}>
         {t("grid.convertToCsv", "Convert to CSV")}</button>}
     </p>}
     <div className="base-scroll fullscreen-table">
