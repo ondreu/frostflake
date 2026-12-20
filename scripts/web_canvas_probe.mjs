@@ -293,6 +293,22 @@ for (const phone of [false, true]) {
     assert.match(edge.id, /^[0-9a-f]{16}$/);
   });
 
+  await check("Shift and a drag rectangle on the background select the cards it touches (6)", async () => {
+    const frame = await page.locator(".canvas-frame").boundingBox();
+    const note = center(await card(page, NOTE).boundingBox());
+    await drag(page, { x: frame.x + 24, y: frame.y + 24 }, note, {
+      before: () => page.keyboard.down("Shift"),
+      during: async () => assert.equal(await page.locator(".canvas-marquee").count(), 1, "the rectangle shows"),
+    });
+    await page.keyboard.up("Shift");
+    const picked = await page.locator(".canvas-node.selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.id));
+    assert.ok(picked.includes(GOALS) && picked.includes(NOTE), picked.join());
+    assert.equal(picked.includes("a1b2c3d4e5f60718"), false, "the group is not wholly inside");
+    assert.equal(await page.locator(".canvas-marquee").count(), 0);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".canvas-node.selected").count(), 0, "Escape clears the selection");
+  });
+
   await check("Shift-click selects several; Delete removes them; Undo and Redo restore the bytes (6)", async () => {
     const beforeDelete = current;
     await card(page, BLOCKED).click({ position: { x: 10, y: 10 } });
