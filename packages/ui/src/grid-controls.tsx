@@ -35,12 +35,13 @@ export function downloadBytes(name: string, bytes: Uint8Array, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange }: {
+export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, initialDraft }: {
   at: GridPosition; value: string; canWrite: boolean; formula?: boolean;
   onCommit: (value: string) => void;
   onDraftChange?: (value: string) => void;
+  initialDraft?: string;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(initialDraft ?? null);
   const label = formula ? t("grid.formula", "Formula bar") : t("grid.contents", "Cell contents");
   function commit() {
     if (draft !== null && draft !== value && canWrite) onCommit(draft);
@@ -51,7 +52,7 @@ export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange 
     commit();
   }}>
     <output aria-label={t("grid.reference", "Cell reference")}>{gridAddress(at)}</output>
-    <input aria-label={label} value={draft ?? value} readOnly={!canWrite} onChange={(event) => {
+    <input aria-label={label} value={draft ?? value} readOnly={!canWrite} autoFocus={initialDraft !== undefined} onChange={(event) => {
       setDraft(event.currentTarget.value);
       onDraftChange?.(event.currentTarget.value);
     }}

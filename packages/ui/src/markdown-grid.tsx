@@ -39,6 +39,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const [freeze, setFreeze] = useState(false);
   const [status, setStatus] = useState("");
   const [formulaHint, setFormulaHint] = useState(false);
+  const [typing, setTyping] = useState<{ value: string; id: number } | null>(null);
+  const typingId = useRef(0);
   const table = useRef<HTMLTableElement>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
@@ -64,6 +66,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   function actRedo() { setStatus(""); redo?.(); }
   function select(next: GridPosition, extend = false) {
     setFormulaHint(false);
+    setTyping(null);
     setAt(next);
     if (!extend) setAnchor(next);
     table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next)}"]`)?.focus();
@@ -123,6 +126,12 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
     if (ctrl && (event.key === "Home" || event.key === "End")) {
       event.preventDefault();
       select(jumpFocus(event.key as "Home" | "End", bounds), event.shiftKey);
+      return;
+    }
+    if (canWrite && !ctrl && !event.altKey && !event.nativeEvent.isComposing && event.key.length === 1) {
+      event.preventDefault();
+      setTyping({ value: event.key, id: ++typingId.current });
+      setFormulaHint(needsCsvForFormula(event.key));
       return;
     }
     const next = moveFocus(position, event.key, { shift: event.shiftKey, jump: ctrl }, bounds);
@@ -303,7 +312,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
       </details>
       {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
     </div>
-    <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} onCommit={write}
+    <CellBar key={`${gridAddress(active)}:${typing?.id ?? 0}`} at={active} value={input} canWrite={canWrite} onCommit={write}
+      initialDraft={typing?.value}
       onDraftChange={(draft) => setFormulaHint(needsCsvForFormula(draft))} />
     {formulaHint && <p className="grid-formula-hint" role="status">
       {t("grid.markdownFormulaLiteral", "Markdown tables store this as text. Formulas work in CSV.")}{" "}
@@ -327,7 +337,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
                 return <td key={columnIndex} role="gridcell" data-grid-cell={address}
                   aria-label={t("grid.cell", "{address}: {value}", { address, value: cells[columnIndex] || t("grid.empty", "empty") })}
                   aria-selected={inRange(position, selection)} tabIndex={rowIndex === row && columnIndex === column ? 0 : -1}
-                  onFocus={() => setAt(position)} onClick={() => select(position)} onKeyDown={(event) => key(event, position)}
+                  onFocus={() => { setAt(position); setTyping(null); setFormulaHint(false); }}
+                  onClick={() => select(position)} onKeyDown={(event) => key(event, position)}
                   onContextMenu={plan && canWrite ? (event) => {
                     event.preventDefault();
                     select(position);

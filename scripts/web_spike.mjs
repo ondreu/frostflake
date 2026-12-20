@@ -4387,6 +4387,12 @@ async function markdownGrid(kind, url) {
     const dialog = page.getByRole("dialog", { name: "Table", exact: true });
     const table = dialog.getByRole("grid", { name: "Table" });
     await table.locator('[data-grid-cell="A2"]').focus();
+    await page.keyboard.type("=");
+    const typed = dialog.getByRole("textbox", { name: "Cell contents" });
+    assert.equal(await typed.inputValue(), "=", "typing replaces the selected cell in the editor");
+    await dialog.getByText("Markdown tables store this as text. Formulas work in CSV.").waitFor();
+    await typed.press("Escape");
+    await table.locator('[data-grid-cell="A2"]').focus();
     await page.keyboard.press("ArrowRight");
     assert.equal(await dialog.getByLabel("Cell reference").textContent(), "B2");
     await page.keyboard.press("F2");
