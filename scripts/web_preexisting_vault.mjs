@@ -93,8 +93,14 @@ try {
   // note opens from the quick switcher, which lists every note but templates
   // (a type's definition is changed in Settings, never opened as a note).
   const switcherRow = async (path) => {
-    await page.keyboard.press("Control+k");
-    await page.getByRole("combobox").last().fill(path.split("/").pop().replace(/\.md$/i, ""));
+    // Right after a reload the shortcut can arrive before the app listens for it.
+    const search = page.getByRole("combobox").last();
+    for (let attempt = 0; ; attempt += 1) {
+      await page.keyboard.press("Control+k");
+      try { await search.waitFor({ timeout: 3_000 }); break; }
+      catch (error) { if (attempt >= 9) throw error; }
+    }
+    await search.fill(path.split("/").pop().replace(/\.md$/i, ""));
     const row = page.locator(`li[role="option"][title="${path}"]`).first();
     await row.waitFor();
     return row;
