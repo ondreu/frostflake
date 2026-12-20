@@ -42,8 +42,9 @@ try {
     window.__pendingGone = false;
     const storage = navigator.storage;
     if (storage && typeof storage.persist === "function") {
-      const persist = storage.persist.bind(storage);
-      storage.persist = () => { window.__persistCalls += 1; return persist(); };
+      const proto = Object.getPrototypeOf(storage);
+      const persist = proto.persist;
+      proto.persist = function (...args) { window.__persistCalls += 1; return persist.apply(this, args); };
     }
     if (window.FileSystemFileHandle) {
       const getFile = FileSystemFileHandle.prototype.getFile;
