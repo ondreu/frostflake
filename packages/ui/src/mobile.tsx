@@ -68,6 +68,7 @@ type MobileShellProps = {
   home?: MobileDockItem["render"];
   /** Which home surface the header icon opens; only one is shown at a time. */
   onDocumentBack?: () => boolean;
+  onDocumentForward?: () => void;
   homeView?: "hearth" | "quick";
   /** Home's explorer. */
   sidebar: ReactNode;
@@ -93,7 +94,7 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", onDocumentBack, panels = [], dock = [], menu = [], status, fab, explorerLabel }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", onDocumentBack, onDocumentForward, panels = [], dock = [], menu = [], status, fab, explorerLabel }: MobileShellProps) {
   const { open: openSettings } = useSettings();
   const listLabel = explorerLabel ?? t("workspace.explorer", "Explorer");
   const [nav, setNav] = useState<Nav>(HOME);
@@ -265,6 +266,8 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
               <button type="button" className="phone-icon" aria-label="Back" onClick={back}>
                 <Icon name="chevron" className="back-icon" />
               </button>
+              {onDocumentForward && <button type="button" className="phone-icon" aria-label={t("workspace.forward", "Forward")}
+                onClick={onDocumentForward}><Icon name="chevron" /></button>}
               <div className="phone-title" title={title}>{title}</div>
               {topRight}
               <PillMenu items={[

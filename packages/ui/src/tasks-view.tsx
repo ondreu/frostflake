@@ -582,11 +582,11 @@ export function TasksBoard({
           <div className="tboard" data-columns={showCancelled ? 4 : 3}>
             {boardColumns(tasks, showCancelled).map((column) => (
               <section key={column.key} className="tcol" aria-label={column.title}
-                onDragOver={(event) => { if (onMoveTask && event.dataTransfer.types.includes("application/x-frostflake-task")) event.preventDefault(); }}
+                onDragOver={(event) => { if (canWrite && onMoveTask && event.dataTransfer.types.includes("application/x-frostflake-task")) event.preventDefault(); }}
                 onDrop={(event) => {
                   const key = event.dataTransfer.getData("application/x-frostflake-task");
                   const task = tasks.find((candidate) => taskKey(candidate) === key);
-                  if (!task || !onMoveTask) return;
+                  if (!canWrite || !task || !onMoveTask) return;
                   event.preventDefault();
                   onMoveTask(task, column.key);
                 }}>

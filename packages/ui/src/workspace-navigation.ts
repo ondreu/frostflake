@@ -16,7 +16,11 @@ export function navigateTab(workspace: Workspace, target: Tab, index?: number): 
   const { history, ...location } = active;
   const { history: ignored, ...destination } = target;
   if (index === undefined && location.path === destination.path) {
-    return activateTab(workspace, { ...destination, id: active.id, history });
+    const updated = history && {
+      ...history,
+      entries: history.entries.map((entry, at) => at === history.index ? destination : entry),
+    };
+    return activateTab(workspace, { ...destination, id: active.id, history: updated });
   }
   const entries = history ? history.entries.slice(0, history.index + 1) : location.path ? [location] : [];
   const next = index !== undefined && history

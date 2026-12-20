@@ -755,6 +755,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setBusy(true);
     try {
       const revision = note?.path === path ? note.revision : (await host.readNote(path)).revision;
+      if ((await host.listPaths()).includes(target)) {
+        throw new Error(t("note.titleTaken", "A file with that name already exists."));
+      }
       const moved = await host.moveNote(path, revision, target);
       setWorkspace((current) => retargetWorkspace(current, path, moved.path));
       if (note?.path === path) setNote(moved);
@@ -1266,6 +1269,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileHome={({ showNote }) => homeView === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote)}
       mobileHomeView={homeView}
       mobileDocumentBack={() => goHistory(-1)}
+      mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
       mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")

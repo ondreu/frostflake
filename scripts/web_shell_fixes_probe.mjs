@@ -90,12 +90,12 @@ async function seed(page) {
   await page.waitForFunction(() => window.pkmSpike?.store.kind === "opfs");
 }
 
-async function chooseFile(page, title, path) {
+async function chooseFile(page, title, path, shown = path) {
   await page.keyboard.press("Control+K");
   const search = page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox");
   await search.fill(title);
   await page.getByRole("dialog", { name: "Go to file" }).locator(`[role="option"][title="${path}"]`).click();
-  await page.locator(`.note-header[data-path="${path}"]:visible`).waitFor();
+  await page.locator(`.note-header[data-path="${shown}"]:visible`).waitFor();
 }
 
 async function rename(page, path, title, commit) {
@@ -195,7 +195,7 @@ try {
 
         await check("9 a saved version renders read-only and restores through the existing action", async () => {
           if (!(await page.locator('.note-header[data-path="Alpha.md"]:visible').count())) await chooseFile(page, "Alpha", "Alpha.md");
-          if (phone) await page.getByRole("button", { name: "More", exact: true }).click();
+          if (phone) await page.locator(".phone-pill").getByRole("button", { name: "More", exact: true }).click();
           else await page.getByLabel("View options", { exact: true }).click();
           await page.getByRole(phone ? "menuitem" : "button", { name: "Version history", exact: true }).click();
           const dialog = page.getByRole("dialog", { name: "Version history" });
@@ -223,6 +223,23 @@ try {
           await page.locator('.note-header[data-path="Renamed Alpha.md"]:visible').waitFor();
           const source = await page.evaluate(() => window.pkmSpike.host.readNote("Beta.md").then((note) => note.source));
           assert.match(source, /See \[\[Renamed Alpha\]\]\.\n$/);
+          if (!phone) {
+            for (const [title, path, next] of [
+              ["Canvas", "Canvas.canvas", "Moved canvas"],
+              ["Table", "Table.csv", "Moved table"],
+              ["PDF Wrapper", "PDF Wrapper.md", "Moved PDF wrapper"],
+            ]) {
+              await chooseFile(page, title, path);
+              await rename(page, path, next, "Enter");
+              const destination = path.replace(/^[^.]+/, next);
+              await page.locator(`.note-header[data-path="${destination}"]:visible`).waitFor();
+              const [old, moved] = await page.evaluate(async ([from, to]) => {
+                const paths = await window.pkmSpike.store.list();
+                return [paths.includes(from), paths.includes(to)];
+              }, [path, destination]);
+              assert.deepEqual([old, moved], [false, true]);
+            }
+          }
         });
 
         await check("7 and 8 themed options, in-progress checkboxes and board cards", async () => {
@@ -265,7 +282,9 @@ Tasks: ${await tasks.innerText()}`);
         });
 
         await check("10 PDF canvas and audio load inside File wrappers", async () => {
-          await chooseFile(page, "PDF Wrapper", "PDF Wrapper.md");
+          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Quick access", exact: true }).click();
+          const wrapper = phone ? "PDF Wrapper" : "Moved PDF wrapper";
+          await chooseFile(page, wrapper, `${wrapper}.md`);
           const canvas = page.locator(".file-object-preview canvas");
           await canvas.waitFor();
           assert.equal(await canvas.evaluate((surface) => surface.getContext("2d").getImageData(40, 60, 1, 1).data[0]), 0);
@@ -273,6 +292,11 @@ Tasks: ${await tasks.innerText()}`);
           const player = page.locator(".file-object-preview audio[controls]");
           await player.waitFor();
           await page.waitForFunction(() => document.querySelector(".file-object-preview audio")?.duration > 0);
+          await page.evaluate(() => {
+            const audio = document.querySelector(".file-object-preview audio");
+            if (!(audio instanceof HTMLAudioElement)) throw new Error("Missing audio player");
+            return audio.play();
+          });
         });
 
         assert.deepEqual(errors, [], `${label} page errors`);
