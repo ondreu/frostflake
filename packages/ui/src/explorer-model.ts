@@ -198,14 +198,24 @@ export function folderRenamePath(path: string, value: string): { path: string } 
 }
 
 export function folderApplyDecision(plan: FolderPlanView, confirmed: boolean): "apply" | "confirm" | "block" {
-  if (plan.collisions.length > 0) return "block";
-  if (plan.problems.length > 0) return confirmed ? "apply" : "confirm";
+  // The core refuses to apply a plan with link problems (folders.rs
+  // apply_folder), so the UI blocks it up front instead of offering a
+  // Continue that can only fail.
+  if (plan.collisions.length > 0 || plan.problems.length > 0) return "block";
   if (plan.action.kind === "delete" && folderNoteCount(plan) > 0 && !confirmed) return "confirm";
   return "apply";
 }
 
 function leaf(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** Why a folder action cannot be applied: a collision, or links the move would break. */
+export function folderBlockMessage(plan: FolderPlanView): string {
+  if (plan.collisions.length) return folderCollisionMessage(plan);
+  if (!plan.problems.length) return "";
+  return t("explorer.folderLinksBlock", "{count} links could not be updated safely, so nothing was moved. Fix those links first.",
+    { count: plan.problems.length });
 }
 
 export function folderCollisionMessage(plan: FolderPlanView): string {
