@@ -108,39 +108,41 @@ async function run(browser, kind) {
       await page.screenshot({ path: join(shots, `${kind}-${opened.length}-${label.replace(/[^\w.-]+/g, "_")}.png`) });
     };
 
-    // 1. Every object type opens its base view.
+    // 1. Every object type opens its base view; its rows open the objects.
     const typeRows = await nav.locator("[data-object-row^='type:']").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
     for (const row of typeRows) {
       await nav.locator(`[data-object-row="${row}"]`).click();
       await check(`type ${row}`, "table.base-grid");
-      await nav.locator('[data-object-row="type:Task"]').waitFor();
+      const titles = page.locator("button.base-item-title");
+      if (await titles.count()) {
+        await titles.first().click();
+        await check(`type ${row} item`, ".doc-scroll, .note-header, [data-file-object]");
+      }
     }
 
-    // 2. Each file kind lists its files; each file opens in its own view.
-    for (const kindRow of ["tables", "drawings", "canvases", "views", "files"]) {
+    // 2. Tables, drawings, canvases and Views drill into a file list. The
+    // built-in File type is the Files row: it opens the File base view, whose
+    // rows are the File wrappers around binary attachments.
+    for (const kindRow of ["tables", "drawings", "canvases", "views"]) {
       await nav.locator(`[data-object-row="${kindRow}"]`).click();
-      await nav.locator("button[data-open-path]").first().waitFor({ timeout: 6000 });
+      try { await nav.locator("button[data-open-path]").first().waitFor({ timeout: 6000 }); }
+      catch { throw new Error(`${kind} ${kindRow}: no rows; nav="${(await nav.innerText()).slice(0, 600)}"`); }
       const paths = await nav.locator("button[data-open-path]").evaluateAll((items) => items.map((item) => item.dataset.openPath));
       assert.ok(paths.length > 0, `${kind} ${kindRow}: files listed`);
-      for (let index = 0; index < paths.length; index += 1) {
-        await nav.locator("button[data-open-path]").nth(index).click();
-        const path = paths[index];
-        const expected = kindRow === "views" ? "table.base-grid"
-          : kindRow === "files" ? "[data-file-object]" : ".doc-scroll, .note-header";
-        await check(`${kindRow} ${path}`, expected);
+      for (const path of paths) {
+        await nav.locator(`button[data-open-path="${path}"]`).click();
+        await check(`${kindRow} ${path}`, kindRow === "views" ? "table.base-grid" : ".doc-scroll, .note-header");
       }
       await nav.getByRole("button", { name: "All objects" }).click();
     }
-
-    // 3. Wrappers show the binary above and the note below. Both a PNG and a
-    // PDF wrapper are checked: a binary must be previewed, never note-decoded.
     await nav.locator('[data-object-row="files"]').click();
-    await nav.locator('button[data-open-path="Files/pixel.png.md"]').click();
-    await check("File wrapper PNG", '[data-file-object="Attachments/pixel.png"]');
-    await nav.getByRole("button", { name: "All objects" }).click();
-    await nav.locator('[data-object-row="files"]').click();
-    await nav.locator('button[data-open-path="Files/manual.pdf.md"]').click();
-    await check("File wrapper PDF", '[data-file-object="Attachments/manual.pdf"]');
+    await check("files base", "table.base-grid");
+    const wrappers = await page.locator("button.base-item-title").evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+    for (const wrapper of wrappers.filter((path) => /^Files\/.*\.md$/.test(path ?? ""))) {
+      await page.locator(`button.base-item-title[title="${wrapper}"]`).click();
+      await check(`File wrapper ${wrapper}`, `[data-file-object]`);
+      await nav.locator('[data-object-row="files"]').click();
+    }
 
     assert.deepEqual(pageErrors, [], `${kind}: no page errors`);
     console.log(`PASS ${kind}: ${opened.length} row opens, no UTF-8 error; screenshots ${shots}`);
