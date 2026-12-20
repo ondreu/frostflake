@@ -38,6 +38,7 @@ try {
   const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
   await writeFile(launcher, `#!/bin/sh
 export PKM_BATCH_STATE=${quote(state)}
+export PKM_CONFIG_DIR=${quote(join(workspace, "config"))}
 export XDG_DATA_HOME=${quote(join(workspace, "data"))}
 export XDG_CONFIG_HOME=${quote(join(workspace, "config"))}
 export XDG_CACHE_HOME=${quote(join(workspace, "cache"))}
@@ -73,6 +74,7 @@ exec ${quote(binary)} ${quote(vault)} --allow-write
   assert.equal(await readFile(path, "utf8"), original.replace("---\r\nOriginal", "score: 3\r\n---\r\nOriginal"));
   await invoke("undo_schema_change", { id: receipt.id });
   assert.equal(await readFile(path, "utf8"), original);
+  console.log("desktop object notebook: schema preview, apply and byte-exact Undo passed");
 } finally {
   if (session) await request("DELETE", `/session/${session}`);
   await rm(workspace, { recursive: true, force: true });
