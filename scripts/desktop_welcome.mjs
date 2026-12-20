@@ -93,6 +93,16 @@ async function files(directory) {
   return result;
 }
 
+/** Every entry, including empty folders: opening a folder must not add any. */
+async function tree(directory) {
+  const result = [];
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    result.push([relative(directory, join(entry.parentPath, entry.name)).replaceAll("\\", "/"),
+      entry.isDirectory() ? "dir" : "file"]);
+  }
+  return result.sort(([a], [b]) => a.localeCompare(b));
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-welcome-"));
 let session;
 async function launch(pick) {
@@ -118,11 +128,18 @@ try {
   await writeFile(join(obsidian, ".obsidian", "daily-notes.json"),
     JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" }));
   const before = await files(obsidian);
+  const beforeTree = await tree(obsidian);
 
   // 1. Create an object notebook at the chosen location.
   let window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
+  assert.equal(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.getAttribute('aria-label')"),
+    "New notebook", "New notebook is the primary way in");
+  assert.match(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.textContent"),
+    /Every note is an object/, "the primary choice says what a notebook is");
+  assert.equal(await window.run("return !!document.querySelector('button.welcome-choice[aria-label=\"Open a folder\"]')"), true,
+    "Open a folder is the secondary way in");
+  await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
   const name = await window.css("form.welcome-card input:not([type])");
   await window.clear(name);
   await window.type(name, "Field notes");
@@ -189,7 +206,7 @@ try {
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
   await snap(window, "desktop-welcome");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
   const again = await window.css("form.welcome-card input:not([type])");
   await window.clear(again);
   await window.type(again, "Obsidian vault");
@@ -211,10 +228,13 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder of notes…"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
   await window.until("return document.querySelector('.brand small')?.textContent === 'Read-only'");
   assert.deepEqual(await files(obsidian), before);
+  assert.deepEqual(await tree(obsidian), beforeTree, "opening a folder adds no file or folder");
+  assert.equal(await stat(join(obsidian, ".frostflake", "notebook.json")).then(() => true, () => false), false,
+    "an opened folder gets no notebook marker");
   known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   assert.deepEqual(known.map((vault) => [vault.name, vault.kind, vault.writable]).sort(),
     [["Field notes", "app", true], ["Obsidian vault", "external", false]]);
@@ -327,7 +347,7 @@ try {
   // Restart: the decision survived, and the vault opens writable with no
   // confirmation. Revoking makes it read-only again, byte for byte.
   window = await launch(obsidian);
-  // The plain "Open a folder of notes…" label is asserted in the welcome
+  // The plain "Open a folder" label is asserted in the welcome
   // flow above; after a restart this vault opens directly, so use the
   // Settings → Switch vault path.
   await window.until("return document.querySelector('header .subtitle') !== null");

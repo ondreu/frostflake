@@ -156,7 +156,7 @@ const probeScript = `(() => {
   } catch {}
   const targets = {
     shell: '[data-boot-shell]',
-    welcome: 'button[aria-label="Create a notebook"]',
+    welcome: 'button[aria-label="New notebook"]',
     form: '#create-heading',
     progress: '[data-create-stage="creating"], [data-create-stage="starters"], [data-create-stage="ready"]',
     // Load fixtures have root notes. A new object notebook's starter notes
@@ -270,7 +270,7 @@ try {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
     await page.goto(base, { waitUntil: "domcontentloaded", timeout: 90000 });
     await page.waitForFunction(() => window.__ffProbe?.hits?.welcome, null, { timeout: 90000 });
-    await page.getByRole("button", { name: "Create a notebook" }).click();
+    await page.getByRole("button", { name: "New notebook" }).click();
     await page.getByLabel("Name").fill(`Perf ${Date.now() % 100000}`);
     await page.getByRole("button", { name: "Create notebook" }).waitFor({ state: "visible", timeout: 30000 });
     assert.equal(await page.getByRole("button", { name: "Create notebook" }).isEnabled(), true);

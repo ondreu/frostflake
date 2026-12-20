@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { WELCOME_COPY } from "../src/welcome-copy.ts";
+
+/**
+ * Slice 2 of docs/design/object-notebook.md: two clear ways in, no presets,
+ * and a Welcome screen that needs no WASM before the first click. These
+ * assertions read the real copy module and the real source so they fail on
+ * the pre-slice tree.
+ */
+const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+const body = (text: string, start: string, end: string) => {
+  const from = text.indexOf(start);
+  assert.ok(from >= 0, `missing ${start}`);
+  const to = text.indexOf(end, from);
+  assert.ok(to > from, `missing ${end}`);
+  return text.slice(from, to);
+};
+
+test("New notebook is the primary way in and says what it is in plain words", () => {
+  assert.equal(WELCOME_COPY.newNotebook, "New notebook");
+  assert.match(WELCOME_COPY.newNotebookDescription, /typed notes/i);
+  assert.match(WELCOME_COPY.newNotebookDescription, /every note is an object/i);
+  const welcome = source("welcome.tsx");
+  assert.match(welcome, /WELCOME_COPY\.newNotebook/, "the primary choice uses the new copy");
+  assert.match(welcome, /primary/, "the primary choice is marked for the renderer");
+});
+
+test("Open a folder is a secondary way in and promises to leave files alone", () => {
+  assert.equal(WELCOME_COPY.openFolder, "Open a folder");
+  assert.match(WELCOME_COPY.openDescription, /Markdown/i);
+  assert.match(WELCOME_COPY.openDescription, /Obsidian/i);
+  assert.match(WELCOME_COPY.openHint, /changes nothing|adds nothing/i);
+  const welcome = source("welcome.tsx");
+  assert.match(welcome, /host\.openExternalFolder\s*\n?\s*\?\s*await host\.openExternalFolder\(\)/,
+    "the secondary choice uses the host's existing folder flow");
+  assert.doesNotMatch(body(welcome, "async function openOther()", "async function forget("), /seedPlan|createVault/,
+    "opening a folder never seeds or creates a notebook");
+});
+
+test("The create form keeps a name, a location and the starter-notes checkbox", () => {
+  const welcome = source("welcome.tsx");
+  const form = body(welcome, "function CreateVault(", "function WelcomeChoice(");
+  assert.match(form, /value=\{name\}/, "the name field stays");
+  assert.match(form, /welcome-vaultName|welcome\.vaultName/, "the Name label stays");
+  assert.match(form, /welcome-where|welcome\.privateStorage/, "the location stays (picker on desktop, private storage on web)");
+  assert.match(form, /welcome\.createSubmit", "Create notebook"/, "the plain create button stays");
+  assert.match(form, /type="checkbox"/, "Include starter notes stays");
+  assert.match(form, /host\.onProgress\?\.\("creating"\)/, "creation progress stays");
+  assert.match(form, /host\.onProgress\?\.\("error"\)/, "creation failure stays");
+  assert.match(form, /WELCOME_COPY\.newNotebookDescription/, "the create form says what a notebook is");
+});
+
+test("Creating a notebook writes the object marker through the shared seed plan", () => {
+  const host = readFileSync(new URL("../../../apps/web/src/vault-host.ts", import.meta.url), "utf8");
+  assert.match(host, /core\.seedPlan\(today, true,/, "the web host asks for the object seed");
+  const rust = readFileSync(new URL("../../../crates/pkm-vault-fs/src/seed.rs", import.meta.url), "utf8");
+  assert.match(rust, /fn seed_object_notebook\(&self, starter_content: bool\)/, "the native host has the object seed");
+});
+
+test("Welcome renders before core or template WASM is loaded", () => {
+  const main = readFileSync(new URL("../../../apps/web/src/main.tsx", import.meta.url), "utf8");
+  const start = body(main, "async function start(): Promise<void> {", "void start().catch(");
+  assert.match(start, /<SettingsProvider>[\s\S]*<Welcome host=\{host\}/, "the welcome screen renders in start()");
+  assert.doesNotMatch(start, /loadCoreOnce|import\("\.\/core\.ts"\)/, "start() does not load the core");
+  assert.match(main, /seedPlan: async[\s\S]*?loadCoreOnce\(\)\)?\.seedPlan/, "the core loads on Create through seedPlan");
+});
+
+test("No preset choice and no sliders remain on Welcome", () => {
+  const welcome = source("welcome.tsx");
+  assert.doesNotMatch(welcome, /welcome-profile|welcome-slider|startFrom|customize/, "no preset or slider controls");
+  const copy = source("welcome-copy.ts");
+  assert.doesNotMatch(copy, /PRESET_DESCRIPTIONS|presetDescription|welcomeHint/, "no preset copy is left");
+});
+
+test("The recent notebooks list stays", () => {
+  const welcome = source("welcome.tsx");
+  assert.match(welcome, /welcome\.recentVaults/, "recent notebooks remain on the welcome screen");
+  assert.match(welcome, /className="welcome-vault"/, "each recent notebook opens from the list");
+});

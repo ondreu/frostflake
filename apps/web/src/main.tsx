@@ -90,7 +90,7 @@ async function start(): Promise<void> {
   </SettingsProvider>);
   bootReady();
   performance.mark("ff:boot:welcome");
-  requestAnimationFrame(bootDone);
+  requestAnimationFrame(() => { bootDone(); performance.mark("ff:welcome:interactive"); });
 }
 
 void start().catch((error) => {
