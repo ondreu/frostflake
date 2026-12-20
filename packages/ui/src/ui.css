@@ -286,7 +286,41 @@ textarea { min-height: 120px; resize: vertical; }
 .editor { display: grid; gap: 18px; }
 .with-replacement { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
 .editor > label textarea { min-height: 380px; background: var(--panel-2); }
+/* Source view (finding 3): the editor's own look, coloured Markdown, no box.
+   The coloured layer and the transparent field share one grid cell, so the
+   field grows with its text and the page scrolls, not the field. */
+.editor > label.source-field { display: grid; position: relative; min-width: 0; }
+.source-field > .source-layer, .editor .source-field > textarea.source-input {
+  grid-area: 1 / 1; margin: 0; padding: 0 0 24px; border: 0; border-radius: 0;
+  font-family: inherit; font-size: var(--body-size, var(--type-editor)); line-height: var(--leading-editor);
+  /* One weight for both: the label's heavier weight made the coloured glyphs
+     wider than the field's, so the caret drifted from the visible text. */
+  font-weight: 400; letter-spacing: inherit; tab-size: 4; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+}
+.source-field > .source-layer { color: var(--color-text-secondary); pointer-events: none; }
+.editor .source-field > textarea.source-input {
+  min-height: 0; height: 100%; width: 100%; resize: none; overflow: hidden; outline: none; box-shadow: none;
+  background: transparent; color: transparent; caret-color: var(--color-text); -webkit-text-fill-color: transparent;
+}
+.editor .source-field > textarea.source-input::selection { background: color-mix(in srgb, var(--color-accent-ink) 22%, transparent); -webkit-text-fill-color: transparent; }
+/* Without the coloured layer (still loading) the field shows its own text. */
+.editor .source-field:not(:has(.source-layer)) > textarea.source-input { color: var(--color-text-secondary); -webkit-text-fill-color: currentColor; }
+/* Colours only: the layer must keep the field's exact glyph widths. */
+.source-layer .sx-heading, .source-layer .sx-strong { color: var(--color-text); }
+.source-layer :is(.sx-heading-mark, .sx-list-mark, .sx-quote-mark, .sx-fence, .sx-meta, .sx-rule) { color: var(--color-text-muted); }
+.source-layer .sx-em { color: var(--color-text); text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); }
+.source-layer .sx-del { text-decoration: line-through; }
+.source-layer .sx-mark { background: var(--color-accent-soft); }
+.source-layer :is(.sx-code, .sx-codeblock, .sx-math) { color: var(--color-text); background: var(--color-surface-2); }
+.source-layer :is(.sx-link, .sx-tag) { color: var(--accent-ink); }
+.source-layer :is(.sx-comment, .sx-html) { color: var(--color-text-muted); }
+.source-layer .sx-property { color: var(--color-text); }
 .replacement { display: grid; align-content: start; gap: 12px; }
+.with-replacement > .replacement { position: sticky; top: var(--space-3, 12px); align-self: start; }
+/* The field spans both rows: the read-only hint and the Replacement form sit
+   beside it instead of below the whole note. */
+.with-replacement > label.source-field { grid-row: span 2; }
+.with-replacement > [data-source-readonly-hint] { align-self: start; }
 .instruction { margin: 0; font-size: 12px; color: var(--muted); }
 .selection {
   max-height: 120px; overflow: auto; margin: 0; padding: 8px 12px;
@@ -709,6 +743,13 @@ figure.mermaid {
 .u-code .diagram-note { margin: 0 0 8px; padding: 0 12px; }
 
 /* HTML embeds (```artefact): a sandboxed frame at a fixed height. */
+/* A clean window: no caption, no settings row; Full screen appears on hover or focus. */
+.embed-window { position: relative; padding: 0; overflow: hidden; }
+.embed-window > .embed-full { position: absolute; z-index: 1; inset: 6px 6px auto auto; width: 28px; height: 28px; min-height: 0;
+  padding: 0; border-radius: var(--radius-subtle, 6px); background: var(--panel); opacity: 0; transition: opacity .12s ease; }
+.embed-window > .embed-full::before { content: "\2922"; font-size: 15px; line-height: 1; }
+.embed-window:is(:hover, :focus-within) > .embed-full { opacity: .92; }
+@media (hover: none) { .embed-window > .embed-full { opacity: .92; } }
 .artefact-tools, .table-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
 .table-tools { flex-wrap: wrap; gap: 4px; }
 .table-tools button { white-space: nowrap; }

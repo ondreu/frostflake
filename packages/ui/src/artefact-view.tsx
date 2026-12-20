@@ -26,16 +26,14 @@ function Frame({ srcDoc, className }: { srcDoc: string; className: string }) {
   );
 }
 
-/** An HTML embed in the preview, with a Full screen view of the same frame. */
+/** An HTML embed in the preview: a clean window, with Full screen as a quiet corner control. */
 export function ArtefactFrame({ html, id }: { html: string; id: string }) {
   const [full, setFull] = useState(false);
   const srcDoc = useMemo(() => artefactDocument(html), [html]);
   return (
-    <figure className="u-code artefact" data-artefact={id}>
-      <figcaption>HTML embed</figcaption>
-      <div className="artefact-tools">
-        <button type="button" className="secondary" onClick={() => setFull(true)}>Full screen</button>
-      </div>
+    <figure className="u-code artefact embed-window" data-artefact={id}>
+      <button type="button" className="icobtn embed-full" title="Full screen"
+        onClick={() => setFull(true)}><span className="sr-only">Full screen</span></button>
       <Frame srcDoc={srcDoc} className="artefact-frame" />
       {full && (
         <FullScreen title={FRAME_TITLE} onClose={() => setFull(false)}>

@@ -529,12 +529,12 @@ export function MarkdownToolbar() {
 
   useEffect(() => {
     if (!visible) return;
-    const field = document.querySelector<HTMLTextAreaElement>("textarea[data-markdown-replacement]");
+    const field = document.querySelector<HTMLTextAreaElement>("textarea[data-markdown-source]");
     field?.scrollIntoView({ block: "nearest" });
   }, [visible]);
 
   function apply(action: Action) {
-    const field = document.querySelector<HTMLTextAreaElement>("textarea[data-markdown-replacement]");
+    const field = document.querySelector<HTMLTextAreaElement>("textarea[data-markdown-source]");
     if (!field) return;
     const start = field.selectionStart;
     const end = field.selectionEnd;

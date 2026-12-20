@@ -908,55 +908,75 @@ summary.tag-row { list-style: none; cursor: pointer; }
   .grid-tools > * { flex: 0 0 auto; }
   .grid-pill { max-width: 100%; }
 }
+/* The block handle: a quiet grip in the left gutter, never over the text. */
 .block-tools {
   position: absolute;
-  inset: 2px auto auto -24px;
+  inset: 2px auto auto -28px;
   display: flex;
-  gap: 0;
   z-index: 1;
 }
-.block-tools > details[open] { z-index: 2; }
-.block-tools summary {
+.block-grip {
   display: grid;
   place-items: center;
   width: 20px;
-  min-height: 28px;
+  height: 24px;
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius-subtle);
   background: transparent;
   color: var(--color-text-muted);
   cursor: grab;
-  list-style: none;
   opacity: 1;
+  transition: opacity .12s ease, background-color .12s ease;
 }
-.block-tools summary::-webkit-details-marker { display: none; }
-.block-tools summary:hover, .block-tools summary:focus-visible {
+.block-grip:hover, .block-grip:focus-visible, .block-grip[aria-expanded="true"] {
   background: var(--color-surface-2);
   color: var(--color-text);
   opacity: 1;
 }
-.block-tools summary .icon { width: 14px; height: 14px; }
-.block-tools:has(details[open]) summary { opacity: 1; }
+.block-grip .icon { width: 16px; height: 16px; }
 @media (hover: hover) and (pointer: fine) {
-  .block-tools summary { opacity: 0; }
-  .unit:is(:hover, :focus-within) > .block-controls > .block-tools > details > summary,
-  .block-tools:has(details[open]) summary { opacity: 1; }
+  .block-grip { opacity: 0; }
+  .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip,
+  .block-grip:focus-visible, .block-grip[aria-expanded="true"] { opacity: 1; }
 }
-.preview .unit:has(> .block-controls details[open]) { z-index: 3; }
+.preview .unit:has(> .block-controls .block-menu) { z-index: 3; }
 .preview .unit:has(> .block-controls .block-source) > :not(.block-controls) { display: none; }
 .block-menu {
-  position: absolute;
-  inset: calc(100% + var(--space-1)) auto auto 0;
+  position: fixed;
+  z-index: 60;
   display: grid;
-  min-width: 190px;
-  max-width: min(260px, 76vw);
-  gap: var(--space-1);
-  padding: var(--space-2);
+  min-width: 176px;
+  max-width: min(240px, 76vw);
+  max-height: min(420px, calc(100vh - 16px));
+  overflow-y: auto;
+  gap: 0;
+  padding: var(--space-1);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   box-shadow: var(--elevation-popover);
+}
+.block-menu-item {
+  justify-content: flex-start;
+  min-height: 30px;
+  height: auto;
+  padding: 4px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-subtle);
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: start;
+}
+.block-menu-item:hover:not(:disabled), .block-menu-item:focus-visible { background: var(--color-surface-2); }
+.block-menu-item:disabled { color: var(--color-text-muted); opacity: .6; }
+.block-menu-item.danger { color: var(--color-danger, #b42318); background: transparent; box-shadow: none; border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-subtle) var(--radius-subtle); margin-top: 2px; }
+.block-menu-item.danger:hover:not(:disabled), .block-menu-item.danger:focus-visible { background: var(--color-danger-soft); }
+@media (pointer: coarse) {
+  .block-menu-item { min-height: 44px; }
+  .block-grip { width: 22px; height: 32px; }
 }
 .block-source { display: grid; min-width: 0; gap: var(--space-3); padding: var(--space-3) 0; }
 .block-source textarea { width: 100%; background: var(--color-surface); font-family: var(--mono); resize: vertical; }
@@ -986,12 +1006,12 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .task-query-row .ttl { min-height: var(--control-height); text-align: start; white-space: normal; overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
-  .block-tools { left: -18px; }
-  .block-tools summary { width: 16px; }
+  .block-tools { left: -22px; }
+  .block-grip { width: 18px; }
 }
 @media (max-width: 480px) {
-  .block-tools { left: -14px; }
-  .block-tools summary { width: 12px; }
+  .block-tools { left: -18px; }
+  .block-grip { width: 16px; }
 }
 .block-drop-indicator.after { inset: auto 0 0; border-top: 0; border-bottom: 2px solid var(--color-accent-ink); }
 
@@ -1383,3 +1403,76 @@ th:hover > .table-col-handle .table-handle-trigger,
   font-size: var(--type-ui); font-weight: 550;
   color: var(--color-text-secondary); margin: 0 0 var(--space-2);
 }
+/* Floating comments (editor polish, finding 9): a rail in the doc's right
+   margin, each card level with its anchor; the column widens to make room. */
+.doc-inner:has(.preview.has-comments) { max-width: min(100%, calc(var(--line-width, 760px) + 264px)); }
+.preview.has-comments { margin-inline-end: 264px; }
+.comment-rail {
+  position: absolute; inset: 0 -264px auto auto; width: 240px; min-height: 0; margin: 0; padding: 0;
+  border: 0; background: transparent; font-size: 13px;
+}
+.comment-rail ul { list-style: none; margin: 0; padding: 0; }
+.comment-rail [data-comment-card] {
+  position: absolute; inset: 0 0 auto 0; display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card);
+  box-shadow: var(--elevation-popover); transition: transform .18s ease;
+}
+.comment-rail li[data-comment-card] { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.comment-rail li[data-comment-card]:has(form) { grid-template-columns: minmax(0, 1fr); }
+.comment-rail .comment-jump { text-align: start; white-space: normal; overflow-wrap: anywhere; color: var(--color-text); text-decoration: none; }
+.comment-rail [data-comment-card]:focus-within { border-color: var(--color-accent-ink); z-index: 1; }
+.comment-rail details { position: relative; }
+.comment-rail details > .actions { position: absolute; inset: calc(100% + 4px) 0 auto auto; z-index: 2; display: grid; gap: 2px;
+  padding: var(--space-1); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card);
+  box-shadow: var(--elevation-popover); min-width: 150px; }
+.comment-rail > [role="alert"], .comment-rail > [role="status"] { position: absolute; inset: auto 0 100% 0; }
+@media (max-width: 1180px) {
+  .doc-inner:has(.preview.has-comments) { max-width: 100%; }
+  .preview.has-comments { margin-inline-end: 216px; }
+  .comment-rail { inset-inline-end: -216px; width: 200px; }
+}
+@media (prefers-reduced-motion: reduce) { .comment-rail [data-comment-card] { transition: none; } }
+/* Phone: a marker in the right margin opens the comment in a sheet. */
+.comment-markers { position: absolute; inset: 0 -6px auto auto; width: 0; pointer-events: none; }
+.comment-marker {
+  position: absolute; right: 0; width: 28px; height: 28px; min-height: 0; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 999px; background: var(--color-accent-soft); color: var(--color-accent-ink); pointer-events: auto;
+}
+.comment-marker::after { content: ""; position: absolute; inset: -8px; }
+.comment-marker .icon { width: 15px; height: 15px; }
+.comment-sheet {
+  position: fixed; z-index: 70; inset: auto 0 0 0; max-height: 70dvh; overflow-y: auto;
+  padding: var(--space-4) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  background: var(--color-surface); border-top: 1px solid var(--color-border);
+  border-radius: var(--radius-card) var(--radius-card) 0 0; box-shadow: var(--elevation-popover);
+}
+.comment-sheet-close { position: absolute; inset: var(--space-2) var(--space-2) auto auto; width: 44px; height: 44px; }
+.comment-sheet li.focused { outline: 2px solid var(--color-accent-ink); outline-offset: 2px; border-radius: var(--radius-subtle); }
+.preview:has(> .comment-markers) { padding-inline-end: 30px; }
+
+/* Properties (editor polish, finding 10): Obsidian-like key/value rows with a
+   type icon; in the note they fold to one quiet line. */
+.props-fold { margin: 0 0 var(--space-3); }
+.props-fold > summary {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-1);
+  color: var(--color-text-muted); font-size: 12.5px; cursor: pointer; list-style: none; border-radius: var(--radius-subtle);
+}
+.props-fold > summary::-webkit-details-marker { display: none; }
+.props-fold > summary::before { content: "\25B8"; font-size: 10px; transition: transform .12s ease; }
+.props-fold[open] > summary::before { transform: rotate(90deg); }
+.props-fold > summary:hover, .props-fold > summary:focus-visible { color: var(--color-text); background: var(--color-surface-2); }
+.u-props { grid-template-columns: minmax(120px, max-content) minmax(0, 1fr) auto; background: transparent; padding: 4px 0; row-gap: 2px; }
+.u-props dt { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--color-text-muted); }
+.u-props .prop-key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prop-type { position: relative; display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: var(--radius-subtle); color: var(--color-text-muted); }
+.prop-type .icon { width: 14px; height: 14px; }
+.prop-type select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; opacity: 0; cursor: pointer; }
+.prop-type:hover, .prop-type:focus-within { background: var(--color-surface-2); color: var(--color-text); }
+.prop-type:focus-within { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.u-props dd :is(input:not([type="checkbox"]), select) { border-color: transparent; background: transparent; min-height: 28px; }
+.u-props dd :is(input:not([type="checkbox"]), select):hover { background: var(--color-surface-2); }
+.u-props dd :is(input:not([type="checkbox"]), select):focus { border-color: var(--color-focus); background: var(--color-surface); }
+@media (prefers-reduced-motion: reduce) { .props-fold > summary::before { transition: none; } }
+.phone-shell .preview .phone-properties > summary::after { content: none; }
+.unit > .props-after-title { display: block; margin-top: var(--space-2); }
+.unit > .props-after-title .props-fold { margin-bottom: 0; }

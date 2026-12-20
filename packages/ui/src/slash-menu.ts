@@ -55,6 +55,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "A new drawing in the configured folder", keywords: ["excalidraw", "sketch", "diagram"], insert: "" },
   { id: "canvas", label: "Canvas", group: "Blocks", icon: "canvas",
     description: "A new JSON Canvas whiteboard", keywords: ["canvas", "whiteboard", "board"], insert: "" },
+  { id: "base", label: "Base", group: "Blocks", icon: "table",
+    description: "Embed a base, or create a new one", keywords: ["bases", "db", "view", "query", "embed"], insert: "" },
   { id: "template", label: "Insert template", group: "Templates", icon: "file",
     description: "Choose a vault template to insert here", keywords: ["template", "snippet", "boilerplate"], insert: "" },
 ];
@@ -89,7 +91,7 @@ export function insertFor(item: SlashItem, language?: string, taskFilter?: strin
     const tag = taskFilter.trim();
     if (tag) return `- [ ] ${tag} `;
   }
-  if (item.id === "template") return "";
+  if (item.id === "template" || item.id === "base") return "";
   if (item.id !== "code") return item.insert;
   return `\`\`\`${language ?? ""}\n\n\`\`\``;
 }
@@ -108,4 +110,20 @@ export function slashQuery(before: string): { from: number; query: string } | nu
 export function moveIndex(current: number, delta: number, length: number): number {
   if (length <= 0) return 0;
   return ((current + delta) % length + length) % length;
+}
+/** A row of the Base picker: an existing `.base` file, or `null` for "New base". */
+export type BaseChoice = { path: string | null; name: string };
+
+/** "New base" first, then the vault's `.base` files whose path contains the filter. */
+export function baseChoices(paths: readonly string[], query: string): BaseChoice[] {
+  const q = query.trim().toLowerCase();
+  const existing = paths.filter((path) => /\.base$/i.test(path) && path.toLowerCase().includes(q))
+    .sort((a, b) => a.localeCompare(b))
+    .map((path) => ({ path, name: path.slice(path.lastIndexOf("/") + 1).replace(/\.base$/i, "") }));
+  return [{ path: null, name: "New base" }, ...existing];
+}
+
+/** The embed a Base choice writes. */
+export function baseEmbed(path: string): string {
+  return `![[${path}]]`;
 }

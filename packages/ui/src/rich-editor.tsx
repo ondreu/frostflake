@@ -16,7 +16,7 @@ import type { MermaidParts } from "./mermaid-editor";
 import { MermaidEditor } from "./mermaid-editor";
 import { FullScreen } from "./fullscreen";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
-import { PropertiesCard, conflictLines } from "./properties";
+import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
@@ -24,9 +24,13 @@ import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
+import { infoWithHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
+import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
+import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
+import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
@@ -43,8 +47,9 @@ import { fenceKind } from "./fence-info";
 import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+  SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "./slash-menu";
+import { createNewBase } from "./new-base";
 
 // The live-preview editor. The note's units become a ProseMirror document with
 // one top-level node per shown unit; the core plans every write as byte patches
@@ -787,6 +792,14 @@ class NoteController {
           "Ctrl-Shift-z": () => ctl.redo(),
           "Mod-Shift-z": () => ctl.redo(),
           "Mod-y": () => ctl.redo(),
+          // Finding 4: Tab never leaves the editor while typing.
+          Tab: () => ctl.tab(1),
+          "Shift-Tab": () => ctl.tab(-1),
+          "Mod-b": () => { ctl.formatMark("strong"); return true; },
+          "Mod-i": () => { ctl.formatMark("em"); return true; },
+          "Mod-e": () => { ctl.formatMark("code"); return true; },
+          "Mod-Shift-x": () => { ctl.formatMark("del"); return true; },
+          "Mod-\\": () => { ctl.clearMarks(); return true; },
         };
       },
     });
@@ -1251,32 +1264,123 @@ class NoteController {
     const { selection, schema } = state;
     if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
     const mark = schema.marks[name];
-    const marked = selection.empty
-      ? Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()))
-      : state.doc.rangeHasMark(selection.from, selection.to, mark);
+    // Finding 5: a code span is never split; marks wrap it whole, and code at
+    // a bare caret inside a span removes the span (Obsidian behaviour).
+    const parent = selection.$from.parent;
+    const start = selection.$from.start();
+    const plan = planMark(textAndMarks(parent).marks, name, selection.$from.parentOffset, selection.$to.parentOffset);
+    if (plan.kind === "none") return;
     const tr = state.tr.setMeta("frostflake", "format");
-    if (selection.empty) {
+    if (plan.kind === "stored") {
+      const marked = Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()));
       if (marked) tr.removeStoredMark(mark);
       else tr.addStoredMark(mark.create());
-    } else if (marked) {
-      tr.removeMark(selection.from, selection.to, mark);
-    } else {
-      tr.addMark(selection.from, selection.to, mark.create());
+      view.dispatch(tr);
+      view.focus();
+      return;
     }
+    const from = start + plan.from;
+    const to = start + plan.to;
+    if (state.doc.rangeHasMark(from, to, mark)) tr.removeMark(from, to, mark);
+    else tr.addMark(from, to, mark.create());
     view.dispatch(tr);
     view.focus();
-    if (!selection.empty) void this.flush();
+    void this.flush();
   }
 
-  /** Removes every inline mark from the selection, writing the plain text back. */
+  /** Removes every inline mark from the selection (or the code span at the caret), writing the plain text back. */
   clearMarks(): void {
     const { state, view } = this.editor;
     const { selection, schema } = state;
-    if (!this.env.canWrite || selection.empty || !this.inOneBlock(selection)) return;
+    if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const keys = textAndMarks(selection.$from.parent).marks;
+    const range = selection.empty
+      ? codeSpanAt(keys, selection.$from.parentOffset)
+      : expandToCodeSpans(keys, selection.$from.parentOffset, selection.$to.parentOffset);
+    if (!range || range.from === range.to) return;
+    const start = selection.$from.start();
     const tr = state.tr.setMeta("frostflake", "format");
-    for (const mark of Object.values(schema.marks)) tr.removeMark(selection.from, selection.to, mark);
+    for (const mark of Object.values(schema.marks)) tr.removeMark(start + range.from, start + range.to, mark);
     view.dispatch(tr);
     view.focus();
+    void this.flush();
+  }
+
+  /**
+   * Tab / Shift+Tab: a list item or task indents or outdents with its
+   * children (byte patches at the note's revision, like the outliner); in a
+   * code block Tab inserts the block's indentation. Elsewhere the key is kept
+   * in the editor so focus never jumps out while typing.
+   */
+  tab(dir: 1 | -1): boolean {
+    if (this.menu) return true;
+    const { state, view } = this.editor;
+    const sel = state.selection;
+    if (!this.editor.isEditable || !view.hasFocus()) return false;
+    const { $from } = sel;
+    if ($from.depth !== 1) return true;
+    const parent = $from.parent;
+    if (parent.type.name === "codeUnit") {
+      const code = parent.textContent;
+      const unit = codeIndentUnit(code);
+      const start = $from.start();
+      const fromOffset = $from.parentOffset;
+      const toOffset = sel.$to.sameParent($from) ? sel.$to.parentOffset : fromOffset;
+      // Every line the selection touches (or the caret's line).
+      const lineStarts: number[] = [];
+      let at = code.lastIndexOf("\n", fromOffset - 1) + 1;
+      while (at <= toOffset) {
+        lineStarts.push(at);
+        const next = code.indexOf("\n", at);
+        if (next < 0 || next >= toOffset) break;
+        at = next + 1;
+      }
+      let tr = state.tr;
+      if (dir === 1 && sel.empty) {
+        tr = tr.insertText(unit, sel.from, sel.to);
+      } else {
+        for (const line of [...lineStarts].reverse()) {
+          if (dir === 1) tr = tr.insertText(unit, start + line);
+          else {
+            const cut = codeOutdent(code, line, unit);
+            if (cut) tr = tr.delete(start + line, start + line + cut);
+          }
+        }
+      }
+      if (tr.docChanged) view.dispatch(tr);
+      return true;
+    }
+    if (parent.type.name !== "textUnit" || String(parent.attrs.kind) !== "list_item" || !this.env.canWrite) return true;
+    const index = $from.index(0);
+    const entry = this.entries[index];
+    const offset = $from.parentOffset;
+    if (!entry?.unit) return true;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      const current = findUnit(base.units, entry.unit!.hash, entry.unit!.start) ?? entry.unit!;
+      const result = listIndent(base.source, current.content_start, dir);
+      if (!result) return;
+      const caret = this.cursorByte(entry, offset, base.units);
+      await this.commitPatches(result.patches, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."),
+        caret === undefined ? undefined : caret + result.shift);
+      this.editor.view.focus();
+    });
+    return true;
+  }
+
+  /** The handle's Clear formatting: every inline mark of one text block, written back as plain text. */
+  clearBlockMarks(unit: Unit): void {
+    const index = this.entries.findIndex((entry) => entry.unit === unit);
+    const { state, view } = this.editor;
+    if (index < 0 || !this.env.canWrite) return;
+    const from = offsetOf(state.doc, index) + 1;
+    const node = state.doc.child(index);
+    if (node.type.name !== "textUnit") return;
+    const tr = state.tr.setMeta("frostflake", "format");
+    for (const mark of Object.values(state.schema.marks)) tr.removeMark(from, from + node.content.size, mark);
+    view.dispatch(tr);
     void this.flush();
   }
 
@@ -1340,7 +1444,8 @@ class NoteController {
       if (item.anchor_start_byte === null || item.anchor_end_byte === null) return [];
       const start = positionAt(state.doc, this.entries, item.anchor_start_byte, base.bytes);
       const end = positionAt(state.doc, this.entries, item.anchor_end_byte, base.bytes);
-      return start !== null && end !== null && start < end ? [Decoration.inline(start, end, { class: "comment-range" })] : [];
+      return start !== null && end !== null && start < end
+        ? [Decoration.inline(start, end, { class: "comment-range", "data-comment-at": String(item.anchor_start_byte) })] : [];
     });
     const current = commentsKey.getState(state)?.find() ?? [];
     if (current.length === decorations.length &&
@@ -3010,7 +3115,10 @@ class NoteController {
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest("button, a[href], input, [role=button], .banner, .block-controls, .block-source")) return;
+    // Only a press on empty space below the text adds a paragraph: never one
+    // on a control under the note (the properties fold, the phone format
+    // bar, a comment), which would shift the control away mid-tap.
+    if (target.closest("button, a[href], input, select, textarea, label, details, [role=button], [role=dialog], [role=toolbar], .banner, .block-controls, .block-source, .format-stack, .comment-rail, .comment-markers")) return;
     const last = this.editor.view.dom.lastElementChild;
     if (!last) return;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
@@ -3454,6 +3562,7 @@ class NoteController {
     if (!menu) return false;
     const length = menu.kind === "items" ? filterItems(menu.query).length
       : menu.kind === "templates" ? (menu.templates ?? []).length
+      : menu.kind === "bases" ? (menu.bases ?? []).length
       : menu.kind === "mentions" ? filterMentions(menu.paths ?? [], menu.query).length
         : filterLanguages(menu.query).length;
     if (length > 0) {
@@ -3498,6 +3607,25 @@ class NoteController {
       this.menu = null;
       if (template) void this.insertTemplateAtCaret(template.path);
       else this.env.changed();
+      return true;
+    }
+    if (menu.kind === "bases") {
+      // Finding 7: a Base embeds like a drawing or canvas; "New base" creates
+      // the file first (next to the note), then embeds it.
+      const choice = (menu.bases ?? [])[menu.selected];
+      const at = { from: menu.from, to: menu.to };
+      this.menu = null;
+      if (!choice) { this.env.changed(); return true; }
+      if (choice.path) { this.insertMarkdownAt(baseEmbed(choice.path), at.from, at.to); return true; }
+      const notePath = this.base?.path ?? "";
+      const folder = notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
+      void createNewBase(this.env.host, folder).then((made) => {
+        this.env.onFilesImported?.();
+        if (this.editor.isEditable) this.insertMarkdownAt(baseEmbed(made.path), at.from, at.to);
+      }, (error) => {
+        this.env.onStatus(errorMessage(error));
+        this.env.changed();
+      });
       return true;
     }
     if (menu.kind === "languages") {
@@ -3552,6 +3680,14 @@ class NoteController {
       void this.createBlockAsset(item.id).then((path) => {
         if (path && this.editor.isEditable) this.insertMarkdownAt(`![[${path}]]`, at.from, at.to);
         else this.env.changed();
+      });
+      return true;
+    }
+    if (item.id === "base") {
+      void this.env.host.listPaths().catch(() => [] as string[]).then((paths) => {
+        if (!this.menu) return;
+        this.menu = { ...this.menu, kind: "bases", query: "", selected: 0, bases: baseChoices(paths, "") };
+        this.env.changed();
       });
       return true;
     }
@@ -3626,6 +3762,20 @@ class NoteController {
 }
 
 /** The raw text `start..end` of the note bytes (line endings kept). */
+/** The link name of a note path: its file name without `.md`. */
+function noteTitle(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+}
+
+/** A fence's raw text with the info string on its opening line replaced. */
+function withFenceInfo(raw: string, info: string, next: string): string {
+  const eol = raw.search(/\r?\n/);
+  const first = eol < 0 ? raw : raw.slice(0, eol);
+  const at = first.indexOf(info.trim());
+  if (at < 0) return raw;
+  return first.slice(0, at) + next + first.slice(at + info.trim().length) + (eol < 0 ? "" : raw.slice(eol));
+}
+
 function visibleRaw(bytes: Uint8Array, start: number, end: number): string {
   return decoder.decode(bytes.subarray(start, end));
 }
@@ -3662,7 +3812,8 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
   if (anchor.heading) {
     const key = headingKey(anchor.heading);
     return Array.from(root.querySelectorAll<HTMLElement>(".unit"))
-      .find((block) => block.dataset.unit === "heading" && headingKey(block.textContent ?? "") === key) ?? null;
+      .find((block) => block.dataset.unit === "heading"
+        && headingKey((block.querySelector(".u-heading") ?? block).textContent ?? "") === key) ?? null;
   }
   if (anchor.block) {
     const pattern = new RegExp(`\\^${anchor.block.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
@@ -3696,7 +3847,9 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
     editor.on("transaction", schedule);
     editor.on("focus", schedule);
     editor.on("blur", schedule);
-    window.addEventListener("scroll", schedule, true);
+    // No scroll listener: the caret is placed relative to the editor root,
+    // which scrolls with the text, so scrolling never moves it. Measuring on
+    // every scroll frame forced a layout and a React render per frame.
     window.addEventListener("resize", schedule);
     schedule();
     return () => {
@@ -3705,7 +3858,6 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
       editor.off("transaction", schedule);
       editor.off("focus", schedule);
       editor.off("blur", schedule);
-      window.removeEventListener("scroll", schedule, true);
       window.removeEventListener("resize", schedule);
     };
   }, [editor, root]);
@@ -3753,6 +3905,16 @@ export default function RichEditor(props: PreviewProps) {
   const [comments, setComments] = useState<{ items: Comment[]; revision: string } | null>(null);
   const [commentError, setCommentError] = useState("");
   const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
+  /** Phone: the comment whose margin marker opened the sheet (its start byte). */
+  const [commentSheet, setCommentSheet] = useState<number | null>(null);
+  const commentSheetRef = useRef<HTMLDivElement>(null);
+  // A sheet opened from a margin marker takes focus, so the keyboard (and
+  // Escape) reaches it; one opened while composing leaves focus in the draft.
+  useEffect(() => {
+    if (commentSheet === null) return;
+    const sheet = commentSheetRef.current;
+    if (sheet && !sheet.contains(document.activeElement)) sheet.focus();
+  }, [commentSheet]);
   const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
   const pendingBlockSource = useRef(blockDraft);
   pendingBlockSource.current = blockDraft;
@@ -4079,25 +4241,56 @@ export default function RichEditor(props: PreviewProps) {
   );
   // On a phone the note must read first: the properties stay reachable, but
   // behind a single control below the document instead of a wall of selects.
+  const propertyCount = properties?.properties?.length ?? 0;
+  // A note whose first shown block is a level-1 heading reads that heading as
+  // its title: the in-note properties go right under it.
+  const firstEntry = controller.entries.findIndex((entry) => entry.unit !== null);
+  const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
+  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
+    ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phonePropertyCard = phone && propertyCard ? (
-    <details className="phone-properties">
-      <summary>{t("properties.summary", "Properties")} ({properties?.properties?.length ?? 0})</summary>
-      {propertyCard}
-    </details>
+    <PropertiesFold count={propertyCount} className="phone-properties">{propertyCard}</PropertiesFold>
   ) : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
-  const commentPanel = host.listComments && <Comments items={comments?.revision === note.revision ? comments.items : null}
+  // Finding 9: comments float beside the text, level with their anchors (a
+  // rail in the doc's right margin); on a phone a marker in the margin opens
+  // them in a sheet. Anchor tops are read relative to the editor root.
+  const anchorTopOf = (byte: number, fallback: number): number | null => {
+    const host = root.current;
+    if (!host) return null;
+    const origin = host.getBoundingClientRect().top;
+    const range = host.querySelector<HTMLElement>(`[data-comment-at="${byte}"]`);
+    if (range) return range.getBoundingClientRect().top - origin;
+    const element = controller.domAt(controller.indexAtByte(fallback));
+    return element ? element.getBoundingClientRect().top - origin : null;
+  };
+  const shownComments = comments?.revision === note.revision ? comments.items : null;
+  const jumpTo = (comment: Comment) => {
+    const position = comment.anchor_start_byte ?? comment.block_start_byte;
+    const element = controller.domAt(controller.indexAtByte(position));
+    element?.scrollIntoView({ block: "center" });
+    if (element) {
+      element.classList.add("anchored");
+      window.setTimeout(() => element.classList.remove("anchored"), 1600);
+    }
+  };
+  const commentPanel = host.listComments && <Comments items={shownComments}
     selection={commentSelection} revision={note.revision} error={commentError} canWrite={canComment}
-    closeSelection={() => setCommentSelection(null)} change={(command) => controller.changeComment(command)}
-    jump={(comment) => {
-      const position = comment.anchor_start_byte ?? comment.block_start_byte;
-      const element = controller.domAt(controller.indexAtByte(position));
-      element?.scrollIntoView({ block: "center" });
-      if (element) {
-        element.classList.add("anchored");
-        window.setTimeout(() => element.classList.remove("anchored"), 1600);
-      }
-    }} />;
+    closeSelection={() => { setCommentSelection(null); if (phone) setCommentSheet(null); }}
+    change={(command) => controller.changeComment(command)}
+    layout={phone ? "panel" : "rail"} relayout={version} focus={phone ? commentSheet : null}
+    anchorTop={(comment) => anchorTopOf(comment.anchor_start_byte ?? comment.block_start_byte, comment.block_start_byte)}
+    draftTop={() => commentSelection ? anchorTopOf(commentSelection.start, commentSelection.start) : null}
+    jump={jumpTo} />;
+  const hasComments = !!shownComments?.length || !!commentSelection;
+  const commentMarkers = phone && !!shownComments?.length && <div className="comment-markers" aria-hidden={commentSheet !== null}>
+    {shownComments.map((comment) => {
+      const top = anchorTopOf(comment.anchor_start_byte ?? comment.block_start_byte, comment.block_start_byte);
+      return top === null ? null : <button key={comment.start_byte} type="button" className="comment-marker"
+        style={{ top }} aria-label={t("comments.open", "Comment: {text}", { text: comment.text })}
+        onClick={() => setCommentSheet(comment.start_byte)}><Icon name="comment" /></button>;
+    })}
+  </div>;
   const empty = base !== null && base.units.every((unit) => unit.kind === "bom" || unit.kind === "blank")
     && !controller.hasPending();
 
@@ -4105,7 +4298,23 @@ export default function RichEditor(props: PreviewProps) {
     const node = controller.domAt(index);
     const element = node?.matches(".unit") ? node : node?.querySelector<HTMLElement>(".unit");
     if (!entry.unit || !element) return [];
-    return [{ unit: entry.unit, element, source: entry.kind === "atom" || entry.unit.kind === "quote" }];
+    const pm = controller.editor.state.doc.maybeChild(index);
+    const nodeKind = String(pm?.attrs.kind ?? "");
+    const info = entry.unit.kind === "fence" && base ? fenceBody(base.bytes, entry.unit).info : undefined;
+    const heading = entry.unit.kind === "heading" ? (pm?.textContent ?? "").trim() : "";
+    const facts: BlockFacts = {
+      unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
+      hasUp: index > 0, hasDown: index + 1 < controller.entries.length,
+      marked: pm?.type.name === "textUnit" && textAndMarks(pm).marks.some((key) => key !== "" && key !== ATOM_KEY),
+      linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
+    };
+    let current: string | undefined;
+    if (pm?.type.name === "textUnit") {
+      current = nodeKind === "heading" ? `heading:${Number(pm.attrs.level) || 1}`
+        : nodeKind === "list_item" ? (pm.attrs.checked !== null ? "task" : pm.attrs.ordered ? "numberedList" : "bulletList")
+          : nodeKind === "quote" ? "quote" : "paragraph";
+    } else if (entry.kind === "code") current = "codeFence";
+    return [{ unit: entry.unit, element, facts, current, info }];
   });
   const draftBlock = blockDraft && blocks.find(({ unit }) =>
     unit.start === blockDraft.unit.start && unit.hash === blockDraft.unit.hash);
@@ -4146,11 +4355,10 @@ export default function RichEditor(props: PreviewProps) {
         return;
       }
       setCommentSelection(selection);
-      props.openComments?.();
     } : undefined} />;
 
   return (
-    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
+    <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
       onDragOver={(event) => {
         if (!draggedBlock.current) {
           if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault();
@@ -4217,21 +4425,37 @@ export default function RichEditor(props: PreviewProps) {
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
       {!phone && formatting}
-      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : phone ? null : propertyCard}
+      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null)
+        : phone || !propertyCard || titleBlock ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
       </ViewContext.Provider>
+      {/* The note's title (its first # heading) stays above the properties. */}
+      {titleBlock && propertyCard && !propertiesInSide && !phone && createPortal(
+        <div className="block-controls props-after-title" contentEditable={false}>
+          <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>
+        </div>, titleBlock)}
       {phonePropertyCard}
-      {canWrite && blocks.map(({ element, unit, source }, index) => {
+      {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>
           {unit === blockDropAt && <span className={blockDropBefore ? "block-drop-indicator" : "block-drop-indicator after"} aria-hidden="true" />}
           {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
             down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
-            canTransform={TEXT_KINDS.has(unit.kind) || unit.kind === "fence"}
+            facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current}
             onStep={(plan) => controller.editBlockStructure(plan)}
-            onSource={source && !blockDraft && base ? () => {
+            onClearFormatting={facts.marked ? () => controller.clearBlockMarks(unit) : undefined}
+            onCopyLink={facts.linkTarget ? () => {
+              void navigator.clipboard?.writeText(`[[${facts.linkTarget}]]`)
+                .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));
+            } : undefined}
+            onHeight={info !== undefined && base ? (height) => {
+              const raw = visibleRaw(base.bytes, unit.start, unit.end);
+              const next = withFenceInfo(raw, info, infoWithHeight(info, height));
+              if (next !== raw) void controller.editBlockSource(unit, raw, visible(next));
+            } : undefined}
+            onSource={!blockDraft && base ? () => {
               const raw = visibleRaw(base.bytes, unit.start, unit.end);
               sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
               setBlockProblem(false);
@@ -4248,8 +4472,22 @@ export default function RichEditor(props: PreviewProps) {
         </div>, element, `${unit.start}:${unit.hash}`);
       })}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}
-      {commentPanel && (props.commentsTarget ? createPortal(commentPanel, props.commentsTarget)
-        : commentSelection || (!props.openComments && !!comments?.items.length) ? commentPanel : null)}
+      {commentPanel && !phone && hasComments && commentPanel}
+      {commentMarkers}
+      {commentPanel && phone && (commentSheet !== null || commentSelection) && <div className="comment-sheet" role="dialog"
+        ref={commentSheetRef} tabIndex={-1} aria-label={t("comments.title", "Comments")}
+        onKeyDown={(event) => {
+          // Escape closes the sheet, as any dialog, unless a field inside
+          // handled it first (a comment being edited cancels its edit).
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          setCommentSheet(null);
+          setCommentSelection(null);
+        }}>
+        <button type="button" className="icobtn comment-sheet-close" aria-label={t("common.close", "Close")}
+          onClick={() => { setCommentSheet(null); setCommentSelection(null); }}><Icon name="x" /></button>
+        {commentPanel}
+      </div>}
       {phone && formatting}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}

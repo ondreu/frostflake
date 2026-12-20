@@ -155,32 +155,19 @@ async function openNote(window, path) {
   // A plain open is quiet (no "Note loaded."): wait for the header, then
   // for the mounted body, since the header alone can appear while busy.
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0] && document.querySelector('p.status')?.textContent !== 'Opening note…'", path);
-  await window.until("return document.querySelector('.editor textarea[readonly]') !== null || document.querySelector('.preview .ProseMirror') !== null");
-  // The byte-range tools live in the source view.
-  if (!await window.run("return !!document.querySelector('.editor textarea[readonly]')")) {
+  await window.until("return document.querySelector('.editor textarea.source-input') !== null || document.querySelector('.preview .ProseMirror') !== null");
+  // Edits here go through the Source view (directly editable, user decision December 20, 2026).
+  if (!await window.run("return !!document.querySelector('.editor textarea.source-input')")) {
     const options = await window.run("return !!document.querySelector('.editor-options summary')");
     if (options) await window.click(await window.css(".editor-options summary"));
     await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
   }
-  await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
+  await window.until("return document.querySelector('.editor textarea.source-input:not([readonly])') !== null");
 }
 
 async function replace(window, text, replacement) {
-  const field = await window.css(".editor textarea[readonly]");
-  await window.run(`
-    const field = arguments[0];
-    const start = field.value.indexOf(arguments[1]);
-    if (start < 0) throw new Error("Missing " + arguments[1]);
-    field.focus();
-    field.setSelectionRange(start, start + arguments[1].length);
-  `, { [ELEMENT]: field }, text);
-  await window.type(field, SHIFT);
-  await window.type(await window.css(".replacement textarea"), replacement);
-  // Wait until the button can actually save: clicking a still-disabled
-  // button submits nothing, and the status line then stays empty instead
-  // of reporting the refusal. Record the button state on timeout too.
-  await window.until(`return [...document.querySelectorAll('button')]
-    .find((b) => b.textContent.trim() === 'Save change')?.disabled === false;`);
+  // Watch the status line and the host calls from before the edit: the
+  // Source field saves shortly after typing stops, possibly before blur.
   await window.run(`
     window.__pkmStatusSeen = [];
     const el = document.querySelector('p.status');
@@ -193,7 +180,7 @@ async function replace(window, text, replacement) {
   `);
   await window.run(`
     window.__pkmCalls = [];
-    const orig = window.__TAURI_INTERNALS__.invoke;
+    const orig = window.__pkmOrigInvoke ?? window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
       const entry = { cmd, args: JSON.stringify(args)?.slice(0, 400) };
       window.__pkmCalls.push(entry);
@@ -204,27 +191,31 @@ async function replace(window, text, replacement) {
     };
     window.__pkmOrigInvoke = orig;
   `);
-  await window.click(await window.button("Save change"));
+  const field = await window.css(".editor textarea.source-input");
+  await window.run(`
+    const field = arguments[0];
+    const start = field.value.indexOf(arguments[1]);
+    if (start < 0) throw new Error("Missing " + arguments[1]);
+    field.focus();
+    field.setSelectionRange(start, start + arguments[1].length);
+  `, { [ELEMENT]: field }, text);
+  await window.type(field, SHIFT);
+  await window.type(field, replacement);
+  await window.run("document.querySelector('.editor textarea.source-input').blur(); return true");
   try {
-    await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
+    await window.until(`return document.querySelector('.editor textarea.source-input')?.dataset.state === 'clean'
+      && (window.__pkmStatusSeen ?? []).includes('Saved.')`);
   } catch (error) {
-    // The save never reported: record the editor state that explains why
-    // (a still-full replacement means save() returned early or hung; the
-    // setup state names a refused write).
+    // The save never reported: record the editor state that explains why.
     const state = await window.run(`return JSON.stringify({
       seen: window.__pkmStatusSeen ?? null,
       calls: window.__pkmCalls ?? null,
       notePath: document.querySelector('.note-header')?.dataset.path ?? null,
       statuses: [...document.querySelectorAll('p.status')].map((el) => el.textContent),
-      polls: [...document.querySelectorAll('p')].filter((el) => el.textContent.includes('loaded') || el.textContent.includes('Opening') || el.textContent.includes('changed')).map((el) => el.className + ":" + el.textContent.slice(0, 80)),
-      statusCount: document.querySelectorAll('p.status').length,
-      sourceHead: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 120) ?? null,
-      status: document.querySelector('p.status')?.textContent ?? null,
-      busy: document.querySelector('form.replacement textarea')?.disabled ?? null,
-      draft: document.querySelector('form.replacement textarea')?.value ?? null,
-      saveDisabled: [...document.querySelectorAll('button')]
-        .find((b) => b.textContent.trim() === 'Save change')?.disabled ?? null,
-      selected: document.querySelector('pre.selection')?.textContent ?? null,
+      sourceHead: document.querySelector('.editor textarea.source-input')?.value?.slice(0, 120) ?? null,
+      sourceState: document.querySelector('.editor textarea.source-input')?.dataset.state ?? null,
+      readOnly: document.querySelector('.editor textarea.source-input')?.readOnly ?? null,
+      banner: document.querySelector('.draft-conflict')?.textContent?.slice(0, 120) ?? null,
       sync: document.querySelector('.sync-state')?.textContent ?? null,
     })`).catch(() => "(unreadable)");
     throw new Error(`${error.message} editor state: ${state}`);
@@ -244,7 +235,7 @@ async function waitForPendingRecord(window, path, message) {
   const evidence = await window.run(`return JSON.stringify({
     sync: document.querySelector('.sync-state')?.textContent ?? null,
     status: document.querySelector('p.status')?.textContent ?? null,
-    note: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 160) ?? null,
+    note: document.querySelector('.editor textarea.source-input')?.value?.slice(0, 160) ?? null,
     calls: window.__pkmCalls ?? null,
   })`).catch(() => "(unreadable)");
   throw new Error(`${message}; last records: ${JSON.stringify(records)}; evidence: ${evidence}`);
@@ -357,7 +348,7 @@ try {
   await writeFile(join(laptop, DAILY), encode(daily));
   const started = Date.now();
   syncLaptop();
-  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
+  await window.until("return document.querySelector('.editor textarea.source-input')?.value"
     + ".includes('Draft the outline first')");
   const noticed = (Date.now() - started) / 1000;
 
@@ -433,7 +424,7 @@ try {
   const bothBase = (await readFile(join(desktop, DAILY))).toString("utf8");
   // Reopen the note: the editor still shows the pre-resolution text.
   await openNote(window, DAILY);
-  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
+  await window.until("return document.querySelector('.editor textarea.source-input')?.value"
     + ".includes('Draft the outline today')");
   // Keep the window's edit unpublished until the laptop has landed, exactly
   // as step 5 does. With the server up the window's background sync can win
@@ -456,7 +447,7 @@ try {
   // The open editor still shows the shown (incoming) text after the
   // resolve; reopen the note so the next edit replaces the resolved bytes.
   await openNote(window, DAILY);
-  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
+  await window.until("return document.querySelector('.editor textarea.source-input')?.value"
     + ".includes('Draft the outline tonight')");
   for (let tries = 0; ; tries += 1) {
     syncLaptop();
