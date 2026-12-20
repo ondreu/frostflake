@@ -103,8 +103,19 @@ test("a browser detail keeps the plain sentence but carries name, operation and 
   assert.equal(failure.detail, detail);
   const stale = mod.isStaleHandleError as (error: unknown) => boolean;
   assert.equal(stale(new DOMException("gone", "InvalidStateError")), true);
-  assert.equal(stale(new DOMException("busy", "NotReadableError")), true);
+  assert.equal(stale(new DOMException("busy", "NotReadableError")), false);
   assert.equal(stale(new DOMException("full", "QuotaExceededError")), false);
+});
+
+test("an absent path is never a stale OPFS handle", () => {
+  const stale = (noteOpenModule as unknown as { isStaleHandleError: (error: unknown) => boolean }).isStaleHandleError;
+  assert.equal(typeof stale, "function", "note-open exports isStaleHandleError");
+  // A missing folder/file is an expected NotFoundError from a speculative
+  // read. Re-acquiring the root for it changes the store mid-plan and makes
+  // an occupied-drop refusal read as a no-op move.
+  assert.equal(stale(new DOMException("absent", "NotFoundError")), false);
+  assert.equal(stale(new DOMException("busy", "NotReadableError")), false);
+  assert.equal(stale(new DOMException("invalid", "InvalidStateError")), true);
 });
 
 test("the host description never shows the raw browser NotFoundError text", () => {
