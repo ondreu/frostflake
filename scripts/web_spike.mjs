@@ -4292,7 +4292,7 @@ async function blockControls(kind, url) {
     await page.getByLabel("View options", { exact: true }).click();
     await page.getByRole("button", { name: "Version history", exact: true }).click();
     const history = page.getByRole("dialog", { name: "Version history", exact: true });
-    await history.getByText(/This vault has no retained versions for this note yet/).waitFor();
+    await history.getByText("No saved versions yet.", { exact: true }).waitFor();
     assert.equal(await history.getByRole("button", { name: "Restore this version" }).count(), 0);
     await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
     await history.waitFor({ state: "detached" });
