@@ -89,9 +89,12 @@ async function dockExplorer(page) {
   if (await button.count()) await button.click();
   await filesRow(page).waitFor({ timeout: 15000 });
 }
-/** The phone note screen has no dock: history back is the way to the list. */
+/** The phone note screen has no dock: use its Back control, then history. */
 async function backToList(page) {
-  await page.goBack();
+  if (await page.locator(".phone-list").isVisible().catch(() => false)) return;
+  const back = page.getByRole("button", { name: "Back" });
+  if (await back.count()) await back.click();
+  else await page.goBack();
   await page.locator(".phone-list").waitFor({ timeout: 15000 });
   await filesRow(page).waitFor({ timeout: 15000 });
 }
@@ -188,27 +191,29 @@ try {
         for (const [path, value] of Object.entries(seed)) masked[path] = mask(value);
 
         await check(`${prefix}: an open note follows the folder rename and Undo`, async () => {
-          const opened = view.phone
-            ? (path) => page.locator(`.phone-doc .note-header[data-path="${path}"]`)
-            : (path) => page.locator(`[data-workspace-tab="file:${path}"]`);
-          await expand(page, "Projects/Alpha");
-          await noteRow(page, "Projects/Alpha/One.md").click();
-          await opened("Projects/Alpha/One.md").waitFor({ state: "attached" });
-          if (view.phone) await backToList(page);
-          await renameFolder(page, "Projects/Alpha", "Beta");
           if (view.phone) {
+            // The phone shell has no tab strip or dock on the note screen, so
+            // rename from the list, then open the note at each path in turn.
+            await renameFolder(page, "Projects/Alpha", "Beta");
             await expand(page, "Projects/Beta");
             await noteRow(page, "Projects/Beta/One.md").click();
-          }
-          await opened("Projects/Beta/One.md").waitFor({ state: "attached" });
-          if (view.phone) await backToList(page);
-          await undo(page);
-          if (view.phone) {
+            await page.locator('.phone-doc .note-header[data-path="Projects/Beta/One.md"]').waitFor({ state: "attached" });
+            await backToList(page);
+            await undo(page);
             await expand(page, "Projects/Alpha");
             await noteRow(page, "Projects/Alpha/One.md").click();
+            await page.locator('.phone-doc .note-header[data-path="Projects/Alpha/One.md"]').waitFor({ state: "attached" });
+            await backToList(page);
+            return;
           }
-          await opened("Projects/Alpha/One.md").waitFor({ state: "attached" });
-          if (view.phone) await backToList(page);
+          await expand(page, "Projects/Alpha");
+          await noteRow(page, "Projects/Alpha/One.md").click();
+          const tab = (path) => page.locator(`[data-workspace-tab="file:${path}"]`);
+          await tab("Projects/Alpha/One.md").waitFor({ state: "attached" });
+          await renameFolder(page, "Projects/Alpha", "Beta");
+          await tab("Projects/Beta/One.md").waitFor({ state: "attached" });
+          await undo(page);
+          await tab("Projects/Alpha/One.md").waitFor({ state: "attached" });
         });
 
         await check(`${prefix}: F2 renames the folder and updates only link ranges`, async () => {
