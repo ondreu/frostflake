@@ -97,7 +97,7 @@ function EditCell({ value, label, onCommit, onCancel }: {
   );
 }
 
-export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false }: {
+export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle }: {
   host: NoteHost;
   target: BaseTarget;
   canWrite: boolean;
@@ -107,6 +107,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   onTarget: (target: BaseTarget) => void;
   applyProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
   embedded?: boolean;
+  documentTitle?: ReactNode;
 }) {
   const { settings } = useSettings();
   // A query result is kept together with the target it was requested for.
@@ -227,8 +228,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }
   }
 
-  if (error) return <p className="notice" role="alert">{error}</p>;
-  if (!result) return <p className="instruction">Loading…</p>;
+  if (!result || error) return <section aria-label="Base">
+    {!embedded && documentTitle}
+    {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction">Loading…</p>}
+  </section>;
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
   const hint = result.render ?? result.views[result.view]?.type;
   // A Gallery is a card layout with cover images; the core reports the
@@ -326,8 +329,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
   return (
     <section className="base-view" aria-label="Base">
-      {!embedded && <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "")
-        ?? t("bases.allNotes", "All notes")}</h1>}
+      {!embedded && (documentTitle ?? <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "")
+        ?? t("bases.allNotes", "All notes")}</h1>)}
       <header className="base-head">
         <div className="seg" role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;

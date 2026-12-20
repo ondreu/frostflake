@@ -47,6 +47,8 @@ export type ShellProps = {
   mobilePanels?: MobilePanel[];
   mobileDock?: MobileDockItem[];
   mobileHome?: MobileDockItem["render"];
+  mobileDocumentBack?: () => boolean;
+  mobileDocumentForward?: () => void;
   mobileHomeView?: "hearth" | "quick";
   mobileMenu?: MobileMenuItem[];
   mobileStatus?: string;
@@ -68,7 +70,8 @@ export function Shell(props: ShellProps) {
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
           sidebar={<>{props.sidebarTop2}{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
-          home={props.mobileHome} homeView={props.mobileHomeView} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
+          home={props.mobileHome} homeView={props.mobileHomeView} onDocumentBack={props.mobileDocumentBack}
+          onDocumentForward={props.mobileDocumentForward} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
           status={props.mobileStatus} fab={props.mobileFab} explorerLabel={props.explorerLabel}>
           {props.children}
         </MobileShell>
@@ -106,6 +109,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const right = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const offsets = useRef(new Map<string, number>());
+  const offsetFrame = useRef(0);
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const documentArea = useRef<HTMLElement>(null);
   const sideWidth = Math.min(layout.side, width <= 1050 ? 220 : LIMITS.side[1]);
@@ -129,6 +133,9 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     if (narrowContext) setNarrowOpen("ctx");
   }, [contextRequest]);
   useLayoutEffect(() => {
+    // A read still pending belongs to the tab being left: drop it.
+    cancelAnimationFrame(offsetFrame.current);
+    offsetFrame.current = 0;
     if (activeTab && scroll.current) scroll.current.scrollTop = offsets.current.get(activeTab) ?? 0;
   }, [activeTab]);
   useLayoutEffect(() => {
@@ -229,7 +236,17 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
         <div className="doc-head">{tabs?.(!!shown, closeSettings)}{!shown && docHead}</div>
         <div className="doc-scroll" ref={scroll} hidden={!!shown} id={tabPanelId} role={tabPanelId ? "tabpanel" : undefined}
           aria-label={tabLabel} tabIndex={tabPanelId ? 0 : undefined}
-          onScroll={(event) => { if (activeTab && !shown) offsets.current.set(activeTab, event.currentTarget.scrollTop); }}>
+          onScroll={(event) => {
+            // Read the offset once per frame, at its start, where layout is
+            // clean: reading it in every scroll event forced a layout each time.
+            if (!activeTab || shown || offsetFrame.current) return;
+            const target = event.currentTarget;
+            const tab = activeTab;
+            offsetFrame.current = requestAnimationFrame(() => {
+              offsetFrame.current = 0;
+              offsets.current.set(tab, target.scrollTop);
+            });
+          }}>
           <div className="doc-inner">{children}</div>
         </div>
         {shown && <div className="settings-tabpanel" id={`${tabPanelId}-settings`} role="tabpanel" aria-label={settingsLabel}>

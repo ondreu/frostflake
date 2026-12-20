@@ -136,7 +136,7 @@ try {
   assert.equal(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.getAttribute('aria-label')"),
     "New notebook", "New notebook is the primary way in");
   assert.match(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.textContent"),
-    /Every note is an object/, "the primary choice says what a notebook is");
+    /Start a notebook with typed notes\./, "the primary choice says what a notebook is");
   assert.equal(await window.run("return !!document.querySelector('button.welcome-choice[aria-label=\"Open a folder\"]')"), true,
     "Open a folder is the secondary way in");
   await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
@@ -144,10 +144,12 @@ try {
   await window.clear(name);
   await window.type(name, "Field notes");
   // New vaults default to a folder in Documents, shown before any picker.
-  await window.until("return document.querySelector('.welcome-default')?.textContent.includes('Frostflake') === true");
+  // The short Welcome no longer explains the default folder in a sentence;
+  // it shows the joined path itself before any picker.
+  await window.until("return document.querySelector('.welcome-location')?.textContent.includes('Frostflake') === true");
   await window.click(await window.button("Choose a folder…"));
   const target = join(places, "Field notes");
-  await window.until("return document.querySelector('.welcome-location')?.textContent === `The vault will be the new folder ${arguments[0]}.`", target);
+  await window.until("return document.querySelector('.welcome-location')?.textContent === arguments[0]", target);
   assert.equal(await window.run("return !!document.querySelector('.welcome-profile, .welcome-slider')"), false);
   await snap(window, "desktop-create-vault");
   await window.click(await window.button("Create notebook"));
@@ -400,7 +402,8 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
+  // Import moved to the secondary Welcome tools under the short copy.
+  await window.click(await window.button("Import notes…"));
   await window.until("return document.querySelector('[data-import-wizard]') !== null");
   await window.run(`const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     const inputs = document.querySelectorAll('[data-import-wizard] input');
@@ -430,7 +433,8 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
+  // Join is one of the two secondary Welcome tools under the short copy.
+  await window.click(await window.button("Join a synced notebook"));
   const localName = await window.css("form.welcome-card input:not([type])");
   await window.clear(localName);
   await window.type(localName, "Paired notes");

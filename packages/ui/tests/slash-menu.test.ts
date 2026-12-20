@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "../src/slash-menu.ts";
 
 /** The ids of the items a query offers, in menu order. */
@@ -9,7 +9,7 @@ const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
   assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Templates"]);
-  assert.equal(SLASH_ITEMS.length, 17);
+  assert.equal(SLASH_ITEMS.length, 18);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -22,7 +22,7 @@ test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
     "h1", "h2", "h3", "quote", "divider",
     "bulleted", "numbered", "task", "checkbox", "new-task",
-    "code", "table", "mermaid", "math", "drawing", "canvas", "template",
+    "code", "table", "mermaid", "math", "drawing", "canvas", "base", "template",
   ]);
 });
 
@@ -49,6 +49,7 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
     ["bulleted", "- "], ["numbered", "1. "], ["task", "- [ ] #task "], ["checkbox", "- [ ] "], ["new-task", ""],
     ["table", "|  |  |  |\n| --- | --- | --- |\n|  |  |  |"],
     ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n\n$$" ],
+    ["base", ""],
   ]);
   for (const item of SLASH_ITEMS) {
     if (item.id === "code" || item.id === "template" || item.id === "drawing" || item.id === "canvas") continue;
@@ -109,4 +110,16 @@ test("moveIndex wraps and keeps the selection inside the list", () => {
   assert.equal(moveIndex(1, 1, 3), 2);
   assert.equal(moveIndex(0, 1, 1), 0);
   assert.equal(moveIndex(0, 1, 0), 0);
+});
+
+test("Base sits with the other embeds and opens a picker with New base first (editor polish, finding 7)", () => {
+  assert.deepEqual(ids("base"), ["base"]);
+  const base = SLASH_ITEMS.find((item) => item.id === "base");
+  assert.equal(base?.group, "Blocks");
+  assert.equal(insertFor(base!), "");
+  const choices = baseChoices(["Notes/a.md", "Views/Tasks.base", "All.base", "Views/Books.BASE"], "");
+  assert.deepEqual(choices.map((choice) => choice.path), [null, "All.base", "Views/Books.BASE", "Views/Tasks.base"]);
+  assert.equal(choices[0].name, "New base");
+  assert.deepEqual(baseChoices(["Views/Tasks.base", "All.base"], "task").map((choice) => choice.path), [null, "Views/Tasks.base"]);
+  assert.equal(baseEmbed("Views/Tasks.base"), "![[Views/Tasks.base]]");
 });

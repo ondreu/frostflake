@@ -167,25 +167,27 @@ assert replacement.encode() in after, "the replacement is missing"
 print(f"byte check passed: {len(after)} bytes, sha256 {hashlib.sha256(after).hexdigest()}")
 PY
 
-say "conflict: save refused while a draft is unsaved"
+say "conflict: an edit over text changed elsewhere is held, not saved"
+# The Source field saves shortly after typing stops, so the external change
+# lands first and the stale edit then overlaps it (user decision, Dec 20, 2026).
 printf '\xEF\xBB\xBF# Smoke\r\n\r\nExternal change\r\n\r\nSecond line\r\n' > "$TMP/external.md"
-node scripts/android_smoke_cdp.mjs "$PORT" prepare-edit "Android smoke edit" "Conflict draft"
 write_note "$TMP/external.md"
+node scripts/android_smoke_cdp.mjs "$PORT" prepare-edit "Android smoke edit" "Conflict draft"
 node scripts/android_smoke_cdp.mjs "$PORT" save-change conflict
 "$ADB" exec-out run-as "$PACKAGE" cat "$NOTE" > "$TMP/conflict.md"
 cmp "$TMP/external.md" "$TMP/conflict.md" || die "a conflicted save changed the external bytes"
 printf 'conflict passed: external bytes kept, draft refused\n'
 
-say "reload: the note shows the external change"
+say "keep theirs: the note shows the external change"
 node scripts/android_smoke_cdp.mjs "$PORT" reload-note "External change"
 "$ADB" exec-out run-as "$PACKAGE" cat "$NOTE" > "$TMP/reloaded.md"
 cmp "$TMP/external.md" "$TMP/reloaded.md" || die "reload changed the external bytes"
 printf 'reload passed: external bytes still match\n'
 
-say "draft: the unsaved draft survives an app restart"
+say "restart: typed text survives an app restart"
 node scripts/android_smoke_cdp.mjs "$PORT" prepare-edit "External change" "Restart draft"
 restart_app
 node scripts/android_smoke_cdp.mjs "$PORT" check-draft "External change" "Restart draft"
-printf 'draft passed: unsaved replacement survived the restart\n'
+printf 'restart passed: the typed text survived the restart\n'
 
 say "smoke passed"

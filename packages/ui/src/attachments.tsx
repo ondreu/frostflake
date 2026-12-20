@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { t } from "./i18n";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type AttachmentUrl, type FileKind, type NoteHost } from "./host";
 
@@ -191,8 +192,32 @@ export function TextView({ host, path, language }: { host: NoteHost; path: strin
   );
 }
 
+const PdfView = lazy(() => import("./pdf-view"));
+
+export function hasMediaViewer(kind: FileKind): boolean {
+  return kind.kind === "pdf" || (kind.kind === "media" && kind.mime.startsWith("audio/"));
+}
+
+export function MediaAttachment({ host, path, kind }: { host: NoteHost; path: string; kind: FileKind }) {
+  const name = baseName(path);
+  const pdf = kind.kind === "pdf";
+  const { url, error } = useAttachmentUrl(host, path, pdf ? "application/pdf"
+    : kind.kind === "media" ? kind.mime : "application/octet-stream");
+  const [audioFailed, setAudioFailed] = useState(false);
+  const loading = t("attachments.loading", "Loading file…");
+  return <div className="attachment-media">
+    {error ? <p role="alert">{error}</p> : !url ? <p role="status">{loading}</p> : pdf
+      ? <Suspense fallback={<p role="status">{loading}</p>}>
+        <PdfView key={url} url={url} name={name} />
+      </Suspense>
+      : <audio controls preload="metadata" aria-label={name} src={url} onError={() => setAudioFailed(true)} />}
+    {audioFailed && <p role="alert">{t("attachments.audioError", "This audio could not be played.")}</p>}
+    <ExternalFile host={host} path={path} kind={kind} compact />
+  </div>;
+}
+
 /** A file the apps do not show: opened with another app, downloaded, or opened in a new tab. */
-export function ExternalFile({ host, path, kind }: { host: NoteHost; path: string; kind: FileKind }) {
+export function ExternalFile({ host, path, kind, compact }: { host: NoteHost; path: string; kind: FileKind; compact?: boolean }) {
   const name = baseName(path);
   const mime = kind.kind === "pdf" ? "application/pdf"
     : "mime" in kind ? kind.mime : "application/octet-stream";
@@ -216,8 +241,7 @@ export function ExternalFile({ host, path, kind }: { host: NoteHost; path: strin
   }
   return (
     <section className="att-external">
-      <p className="att-name">{name}</p>
-      <p className="att-type instruction">{mime}</p>
+      {!compact && <><p className="att-name">{name}</p><p className="att-type instruction">{mime}</p></>}
       <div className="att-actions">
         <button type="button" className="secondary" onClick={() => run(async () => {
           const result = await host.openExternal(path);
