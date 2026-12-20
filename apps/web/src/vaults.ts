@@ -38,15 +38,23 @@ export function newId(random: (bytes: Uint8Array) => Uint8Array = (bytes) => cry
   return [...random(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function parsedList(storage: ListStorage): BrowserVault[] {
-  let parsed: unknown;
+/** Where a list that could not be parsed is kept before the first write replaces it. */
+export const DAMAGED_KEY = "rust-pkm.vaults-damaged";
+
+/** The stored list as written, or the raw text when it is not a JSON array. */
+function storedEntries(storage: ListStorage): { entries: unknown[]; damaged: string | null } {
+  const raw = storage.getItem(LIST_KEY);
+  if (raw === null) return { entries: [], damaged: null };
   try {
-    parsed = JSON.parse(storage.getItem(LIST_KEY) ?? "[]");
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? { entries: parsed, damaged: null } : { entries: [], damaged: raw };
   } catch {
-    return [];
+    return { entries: [], damaged: raw };
   }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter(valid);
+}
+
+function parsedList(storage: ListStorage): BrowserVault[] {
+  return storedEntries(storage).entries.filter(valid);
 }
 
 function forgottenIds(storage: ListStorage): Set<string> {
@@ -141,7 +149,15 @@ export class VaultList {
         throw new Error(`This browser already has a vault named ${vault.name}. Choose another name.`);
       }
     }
+    // Only the user's Delete (forget) unlists a vault. An entry this build
+    // cannot read (another build's shape, a hand edit) is kept as written,
+    // and a list that is not JSON at all is copied aside before it is
+    // replaced, so no write here can silently drop a notebook.
+    const { entries, damaged } = storedEntries(this.storage);
+    const kept = entries.filter((entry) => !valid(entry)
+      && !(typeof (entry as { id?: unknown })?.id === "string" && gone.has((entry as { id: string }).id)));
+    if (damaged !== null && this.storage.getItem(DAMAGED_KEY) === null) this.storage.setItem(DAMAGED_KEY, damaged);
     this.storage.setItem(FORGOTTEN_KEY, JSON.stringify([...gone]));
-    this.storage.setItem(LIST_KEY, JSON.stringify([...merged.values()]));
+    this.storage.setItem(LIST_KEY, JSON.stringify([...merged.values(), ...kept]));
   }
 }

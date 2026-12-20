@@ -179,3 +179,37 @@ test("vaults opened in the same second are listed the most recently opened first
   list.touch(second.id);
   assert.deepEqual(list.list().map((vault) => vault.name), ["Second", "First"]);
 });
+
+test("a write never drops a list entry it cannot read; only forget() unlists", () => {
+  // December 20: nothing but the user's Delete may unlist a notebook. An
+  // entry from another build's shape must survive touch() and create().
+  const storage = memoryStorage();
+  const id = "0123456789abcdef0123456789abcdef";
+  const good: BrowserVault = {
+    id, name: "Good", kind: "app", writable: true, last_opened: 10, location: `notes-${id}`, store: "opfs",
+  };
+  const other = { id: "33333333333333333333333333333333", name: "Future", kind: "app", writable: true,
+    last_opened: "2026-12-20", location: "notes-33333333333333333333333333333333", store: "opfs" };
+  const junk = "not a vault";
+  storage.map.set(LIST_KEY, JSON.stringify([good, other, junk]));
+  const list = new VaultList(storage, () => 20);
+
+  list.touch(id);
+  list.create("Second", "opfs");
+  const stored = JSON.parse(storage.map.get(LIST_KEY)!);
+  assert.deepEqual(stored.filter((entry: unknown) => entry === junk || (entry as { id?: string }).id === other.id),
+    [other, junk], "unreadable entries are kept as written");
+  assert.equal(list.list().length, 2, "the readable vaults are listed");
+
+  list.forget(other.id);
+  assert.ok(!JSON.parse(storage.map.get(LIST_KEY)!).some((entry: { id?: string }) => entry?.id === other.id),
+    "forget() still removes it");
+});
+
+test("a list that is not JSON is copied aside before a write replaces it", () => {
+  const storage = memoryStorage();
+  storage.map.set(LIST_KEY, "[{\"id\":\"0123");
+  new VaultList(storage, () => 20).create("Fresh", "opfs");
+  assert.equal(storage.map.get("rust-pkm.vaults-damaged"), "[{\"id\":\"0123");
+  assert.equal(new VaultList(storage).list().length, 1);
+});
