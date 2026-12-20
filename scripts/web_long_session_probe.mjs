@@ -397,14 +397,18 @@ try {
     await step(`c${cycle}/views`, async () => {
       await toObjects(page);
       const nav = await openObjectRow(page, "views");
-      const base = await nav.locator("button[data-open-path]").first().getAttribute("data-open-path");
+      const rows = nav.locator("button[data-open-path]");
+      if (!(await rows.count())) return "no base files";
+      const base = await rows.first().getAttribute("data-open-path");
       if (base) await nav.locator(`button[data-open-path="${base}"]`).click({ timeout: 5000 });
       return base ?? "no base files";
     });
     await step(`c${cycle}/files`, async () => {
       await toObjects(page);
       const nav = await openObjectRow(page, "files");
-      const wrapper = await nav.locator("button[data-open-path]").first().getAttribute("data-open-path");
+      const rows = nav.locator("button[data-open-path]");
+      if (!(await rows.count())) return "no File objects";
+      const wrapper = await rows.first().getAttribute("data-open-path");
       if (wrapper) await nav.locator(`button[data-open-path="${wrapper}"]`).click({ timeout: 5000 });
       return wrapper ?? "no File objects";
     });
