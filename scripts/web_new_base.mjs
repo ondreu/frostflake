@@ -99,6 +99,9 @@ async function check(name, fn) {
   }
 }
 async function openBases(page) {
+  // pkmSpike is published during render, before the editor's shortcut effect
+  // attaches; wait for a durable shell control after every reload.
+  await page.locator('nav[aria-label="Files"]').waitFor();
   await page.keyboard.press("Control+K");
   const switcher = page.getByRole("dialog", { name: "Go to file" });
   await switcher.getByRole("combobox").fill("/open all notes view");
