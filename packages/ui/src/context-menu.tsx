@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  editingMenuGroups, explorerMenuItems, linkMenuItems, menuPlacement, tabMenuItems,
+  editingMenuGroups, explorerMenuItems, linkMenuItems, menuPlacement, scrollClosesMenu, tabMenuItems,
   type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
 } from "./context-menu-model.ts";
 import { t } from "./i18n";
@@ -61,6 +61,7 @@ export function AppContextMenu() {
   // Editing Undo means text inside an editor and a named Explorer action
   // everywhere else; the right-click target decides which one this menu is.
   const editorFocus = useRef(false);
+  const openedAt = useRef(0);
 
   // Measure the menu's natural size once per open, before paint, then place it
   // inside the viewport and above the phone dock. scrollHeight keeps a capped
@@ -111,11 +112,15 @@ export function AppContextMenu() {
       const linkEl = target?.closest<HTMLElement>("[data-menu-link], a[href], button.wikilink, button.base-wikilink");
       const linkTarget = linkEl?.dataset.menuLink ?? linkEl?.getAttribute("title") ?? linkEl?.getAttribute("href") ?? "";
       link.current = linkEl && linkTarget ? { target: linkTarget, element: linkEl } : null;
+      openedAt.current = performance.now();
       setAt({ x: event.clientX, y: event.clientY });
     };
     const close = (event: Event) => {
       if (event instanceof PointerEvent && menu.current?.contains(event.target as Node)) return;
       if (event.type === "scroll" && menu.current?.contains(event.target as Node)) return;
+      // Focusing a right-clicked row near the panel's edge scrolls it into
+      // view just after the menu opens; that scroll must not close the menu.
+      if (event.type === "scroll" && !scrollClosesMenu(openedAt.current, performance.now())) return;
       setAt(null);
     };
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") setAt(null); };
