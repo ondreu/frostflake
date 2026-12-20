@@ -56,3 +56,8 @@ test("infoWithHeight sets, replaces and upgrades legacy fences", () => {
   assert.equal(infoWithHeight("artefact", 200), "artifact html height=200");
   assert.equal(infoWithHeight("js", 200), "js");
 });
+
+test("text with inline marks offers Clear formatting (removes inline code too)", () => {
+  assert.deepEqual(ids({ marked: true }), ["turnInto", "duplicate", "moveUp", "moveDown", "clearFormatting", "delete"]);
+  assert.ok(!ids({ marked: true, unitKind: "table", entryKind: "atom" }).includes("clearFormatting"));
+});

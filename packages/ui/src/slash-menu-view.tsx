@@ -1,16 +1,18 @@
 import { Icon, iconFor } from "./icons";
 import { anchorFloating } from "./menu-anchor";
-import { SLASH_GROUPS, filterItems, filterLanguages, type SlashItem } from "./slash-menu";
+import { SLASH_GROUPS, filterItems, filterLanguages, type BaseChoice, type SlashItem } from "./slash-menu";
 
 /** What the editor tells the card to draw. Positions are viewport pixels. */
 export type SlashMenuState = {
-  kind: "items" | "languages" | "templates" | "mentions";
+  kind: "items" | "languages" | "templates" | "mentions" | "bases";
   query: string;
   selected: number;
   x: number;
   y: number;
   /** Template choices for the templates picker (path + display name). */
   templates?: { path: string; name: string }[];
+  /** Base choices when kind is "bases" ("New base" first). */
+  bases?: BaseChoice[];
   /** Vault paths when kind is "mentions". */
   paths?: string[];
 };
@@ -68,10 +70,14 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const picker = state.kind === "languages";
   const templatePicker = state.kind === "templates";
   const mentionPicker = state.kind === "mentions";
+  const basePicker = state.kind === "bases";
   return (
-    <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : templatePicker ? "Insert template" : mentionPicker ? "Link note" : "Insert block"}
+    <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : templatePicker ? "Insert template" : mentionPicker ? "Link note" : basePicker ? "Embed base" : "Insert block"}
       data-slash-kind={state.kind} style={{ left, top }}>
-      {templatePicker
+      {basePicker
+        ? (state.bases ?? []).map((choice, index) => row(index, choice.path ? "table" : "plus", choice.name,
+          choice.path ?? "Create a base next to this note", choice.path ?? "new-base"))
+        : templatePicker
         ? (state.templates ?? []).map((template, index) => row(index, "file", template.name, template.path, template.path))
         : picker
         ? languages.map((language, index) => row(index, "file", language, "Code fence language", language))
@@ -89,7 +95,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
       {picker && languages.length === 0 && <p className="slash-empty">No matching language.</p>}
       {templatePicker && (state.templates ?? []).length === 0 && <p className="slash-empty">No templates yet.</p>}
       {mentionPicker && mentions.length === 0 && <p className="slash-empty">No matching note.</p>}
-      {!picker && !templatePicker && !mentionPicker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
+      {!picker && !templatePicker && !mentionPicker && !basePicker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
     </div>
   );
 }

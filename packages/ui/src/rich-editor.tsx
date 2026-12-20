@@ -28,6 +28,7 @@ import { infoWithHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
+import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
@@ -45,8 +46,9 @@ import { fenceKind } from "./fence-info";
 import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+  SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "./slash-menu";
+import { createNewBase } from "./new-base";
 
 // The live-preview editor. The note's units become a ProseMirror document with
 // one top-level node per shown unit; the core plans every write as byte patches
@@ -789,6 +791,9 @@ class NoteController {
           "Ctrl-Shift-z": () => ctl.redo(),
           "Mod-Shift-z": () => ctl.redo(),
           "Mod-y": () => ctl.redo(),
+          // Finding 4: Tab never leaves the editor while typing.
+          Tab: () => ctl.tab(1),
+          "Shift-Tab": () => ctl.tab(-1),
           "Mod-b": () => { ctl.formatMark("strong"); return true; },
           "Mod-i": () => { ctl.formatMark("em"); return true; },
           "Mod-e": () => { ctl.formatMark("code"); return true; },
@@ -1297,6 +1302,84 @@ class NoteController {
     for (const mark of Object.values(schema.marks)) tr.removeMark(start + range.from, start + range.to, mark);
     view.dispatch(tr);
     view.focus();
+    void this.flush();
+  }
+
+  /**
+   * Tab / Shift+Tab: a list item or task indents or outdents with its
+   * children (byte patches at the note's revision, like the outliner); in a
+   * code block Tab inserts the block's indentation. Elsewhere the key is kept
+   * in the editor so focus never jumps out while typing.
+   */
+  tab(dir: 1 | -1): boolean {
+    if (this.menu) return true;
+    const { state, view } = this.editor;
+    const sel = state.selection;
+    if (!this.editor.isEditable || !view.hasFocus()) return false;
+    const { $from } = sel;
+    if ($from.depth !== 1) return true;
+    const parent = $from.parent;
+    if (parent.type.name === "codeUnit") {
+      const code = parent.textContent;
+      const unit = codeIndentUnit(code);
+      const start = $from.start();
+      const fromOffset = $from.parentOffset;
+      const toOffset = sel.$to.sameParent($from) ? sel.$to.parentOffset : fromOffset;
+      // Every line the selection touches (or the caret's line).
+      const lineStarts: number[] = [];
+      let at = code.lastIndexOf("\n", fromOffset - 1) + 1;
+      while (at <= toOffset) {
+        lineStarts.push(at);
+        const next = code.indexOf("\n", at);
+        if (next < 0 || next >= toOffset) break;
+        at = next + 1;
+      }
+      let tr = state.tr;
+      if (dir === 1 && sel.empty) {
+        tr = tr.insertText(unit, sel.from, sel.to);
+      } else {
+        for (const line of [...lineStarts].reverse()) {
+          if (dir === 1) tr = tr.insertText(unit, start + line);
+          else {
+            const cut = codeOutdent(code, line, unit);
+            if (cut) tr = tr.delete(start + line, start + line + cut);
+          }
+        }
+      }
+      if (tr.docChanged) view.dispatch(tr);
+      return true;
+    }
+    if (parent.type.name !== "textUnit" || String(parent.attrs.kind) !== "list_item" || !this.env.canWrite) return true;
+    const index = $from.index(0);
+    const entry = this.entries[index];
+    const offset = $from.parentOffset;
+    if (!entry?.unit) return true;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      const current = findUnit(base.units, entry.unit!.hash, entry.unit!.start) ?? entry.unit!;
+      const result = listIndent(base.source, current.content_start, dir);
+      if (!result) return;
+      const caret = this.cursorByte(entry, offset, base.units);
+      await this.commitPatches(result.patches, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."),
+        caret === undefined ? undefined : caret + result.shift);
+      this.editor.view.focus();
+    });
+    return true;
+  }
+
+  /** The handle's Clear formatting: every inline mark of one text block, written back as plain text. */
+  clearBlockMarks(unit: Unit): void {
+    const index = this.entries.findIndex((entry) => entry.unit === unit);
+    const { state, view } = this.editor;
+    if (index < 0 || !this.env.canWrite) return;
+    const from = offsetOf(state.doc, index) + 1;
+    const node = state.doc.child(index);
+    if (node.type.name !== "textUnit") return;
+    const tr = state.tr.setMeta("frostflake", "format");
+    for (const mark of Object.values(state.schema.marks)) tr.removeMark(from, from + node.content.size, mark);
+    view.dispatch(tr);
     void this.flush();
   }
 
@@ -3474,6 +3557,7 @@ class NoteController {
     if (!menu) return false;
     const length = menu.kind === "items" ? filterItems(menu.query).length
       : menu.kind === "templates" ? (menu.templates ?? []).length
+      : menu.kind === "bases" ? (menu.bases ?? []).length
       : menu.kind === "mentions" ? filterMentions(menu.paths ?? [], menu.query).length
         : filterLanguages(menu.query).length;
     if (length > 0) {
@@ -3518,6 +3602,25 @@ class NoteController {
       this.menu = null;
       if (template) void this.insertTemplateAtCaret(template.path);
       else this.env.changed();
+      return true;
+    }
+    if (menu.kind === "bases") {
+      // Finding 7: a Base embeds like a drawing or canvas; "New base" creates
+      // the file first (next to the note), then embeds it.
+      const choice = (menu.bases ?? [])[menu.selected];
+      const at = { from: menu.from, to: menu.to };
+      this.menu = null;
+      if (!choice) { this.env.changed(); return true; }
+      if (choice.path) { this.insertMarkdownAt(baseEmbed(choice.path), at.from, at.to); return true; }
+      const notePath = this.base?.path ?? "";
+      const folder = notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
+      void createNewBase(this.env.host, folder).then((made) => {
+        this.env.onFilesImported?.();
+        if (this.editor.isEditable) this.insertMarkdownAt(baseEmbed(made.path), at.from, at.to);
+      }, (error) => {
+        this.env.onStatus(errorMessage(error));
+        this.env.changed();
+      });
       return true;
     }
     if (menu.kind === "languages") {
@@ -3572,6 +3675,14 @@ class NoteController {
       void this.createBlockAsset(item.id).then((path) => {
         if (path && this.editor.isEditable) this.insertMarkdownAt(`![[${path}]]`, at.from, at.to);
         else this.env.changed();
+      });
+      return true;
+    }
+    if (item.id === "base") {
+      void this.env.host.listPaths().catch(() => [] as string[]).then((paths) => {
+        if (!this.menu) return;
+        this.menu = { ...this.menu, kind: "bases", query: "", selected: 0, bases: baseChoices(paths, "") };
+        this.env.changed();
       });
       return true;
     }
@@ -4146,6 +4257,7 @@ export default function RichEditor(props: PreviewProps) {
     const facts: BlockFacts = {
       unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
       hasUp: index > 0, hasDown: index + 1 < controller.entries.length,
+      marked: pm?.type.name === "textUnit" && textAndMarks(pm).marks.some((key) => key !== "" && key !== ATOM_KEY),
       linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
     };
     let current: string | undefined;
@@ -4280,6 +4392,7 @@ export default function RichEditor(props: PreviewProps) {
             down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
             facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current}
             onStep={(plan) => controller.editBlockStructure(plan)}
+            onClearFormatting={facts.marked ? () => controller.clearBlockMarks(unit) : undefined}
             onCopyLink={facts.linkTarget ? () => {
               void navigator.clipboard?.writeText(`[[${facts.linkTarget}]]`)
                 .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));

@@ -13,13 +13,15 @@ export type BlockFacts = {
   callout?: boolean;
   hasUp: boolean;
   hasDown: boolean;
+  /** Editable text that carries inline marks (bold, code, ...). */
+  marked?: boolean;
   /** A target for "Copy link" (a heading link), or null when the block has none. */
   linkTarget: string | null;
 };
 
 export type BlockMenuEntry =
   | { id: "turnInto" }
-  | { id: "duplicate" | "moveUp" | "moveDown" | "copyLink" | "editSource" | "delete"; disabled?: boolean }
+  | { id: "duplicate" | "moveUp" | "moveDown" | "copyLink" | "editSource" | "clearFormatting" | "delete"; disabled?: boolean }
   | { id: "height"; value: number };
 
 /** The embed heights offered in the menu of an artifact block. */
@@ -64,6 +66,7 @@ export function blockMenu(facts: BlockFacts): BlockMenuEntry[] {
   entries.push({ id: "moveUp", disabled: !facts.hasUp });
   entries.push({ id: "moveDown", disabled: !facts.hasDown });
   if (facts.linkTarget) entries.push({ id: "copyLink" });
+  if (facts.entryKind === "text" && facts.marked) entries.push({ id: "clearFormatting" });
   if (needsSource(facts)) entries.push({ id: "editSource" });
   if (facts.unitKind === "fence" && isArtifactInfo(facts.info)) {
     for (const { value } of EMBED_HEIGHTS) entries.push({ id: "height", value });

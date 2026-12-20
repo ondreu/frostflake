@@ -27,6 +27,7 @@ type Props = {
   onStep: (plan: BlockPlan) => void;
   onSource?: () => void;
   onCopyLink?: () => void;
+  onClearFormatting?: () => void;
   onHeight?: (height: number) => void;
   onDrag: (event: DragEvent) => void;
   onDragEnd: () => void;
@@ -37,7 +38,7 @@ type Props = {
  * always reachable by keyboard) that drags the block and opens a short menu.
  * The menu also provides the full keyboard path for a move.
  */
-export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onHeight, onDrag, onDragEnd }: Props) {
+export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onHeight, onDrag, onDragEnd }: Props) {
   const grip = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -129,6 +130,8 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
             case "moveDown": return item("moveDown", t("block.moveDown", "Move down"),
               () => down !== undefined && apply({ op: "move", units: [unit], before: down }), down === undefined);
             case "copyLink": return item("copyLink", t("block.copyLink", "Copy link"), () => { close(); onCopyLink?.(); }, !onCopyLink);
+            case "clearFormatting": return item("clearFormatting", t("format.clear", "Clear formatting"),
+              () => { close(false); onClearFormatting?.(); }, !onClearFormatting);
             case "editSource": return item("editSource", t("block.editSource", "Edit source"), () => { close(false); onSource?.(); }, !onSource);
             case "height": {
               const label = EMBED_HEIGHTS.find(({ value }) => value === entry.value)?.label ?? String(entry.value);
