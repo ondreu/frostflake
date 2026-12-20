@@ -309,7 +309,7 @@ try {
   await context.close();
 
   // New objects on the phone: the floating button on Home (the sidebar's own
-  // button stays hidden), the explorer's Files / Tags / Objects switch, and a
+  // button stays hidden), the explorer's Files / Tags / Databases switch, and a
   // sheet that creates a Person from the fixture's synthetic type.
   const objects = await openPhone(browser, url);
   await importFixture(objects.page);
@@ -326,7 +326,8 @@ try {
   await phoneTags.locator('[data-tag="task"]').waitFor();
   assert.equal(await switcher.getByRole("button", { name: "Tags", exact: true }).getAttribute("aria-pressed"), "true");
   await switcher.getByRole("button", { name: "Databases" }).click();
-  await home.locator('nav[aria-label="Databases"] button[data-base="People/Person.base"]').waitFor();
+  // A folder notebook lists its .base files under Databases; the fixture has none yet.
+  await home.locator('nav[aria-label="Databases"]').getByText(/No databases yet/).waitFor();
   await switcher.getByRole("button", { name: "Files" }).click();
   await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });
