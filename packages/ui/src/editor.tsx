@@ -17,7 +17,7 @@ import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
 import { newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
-import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
+import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer } from "./attachments";
 import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./artifact-view";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
@@ -527,7 +527,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (!host.listPinned || pinBusy) return;
     let active = true;
     void host.listPinned().then((items) => {
-      if (active) setPins(items);
+      if (active) setPins(items.filter((entry) => !/\.base$/i.test(entry.path)));
     }, (error) => {
       if (active) setPinError(errorMessage(error));
     });
@@ -583,6 +583,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     id: "new-task", label: t("tasks.newCommand", "New task…"), icon: "tasks", run: () => openTaskDialog(),
   });
   switcherCommands.push(
+    { id: "all-notes-view", label: t("bases.openAllNotes", "Open all notes view"), icon: "table",
+      run: () => setBase({ base: null, view: 0 }) },
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
   );
@@ -1174,6 +1176,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
+    ...(host.listLocalVersions || host.listNoteVersions ? [{
+      id: "history", label: t("history.title", "Version history"), icon: "history" as const,
+      onSelect: () => setHistoryPath(note.path),
+    }] : []),
     ...(canPin && pins && /\.md$/i.test(note.path) ? [{
       id: "pin", label: pinLabel, icon: "pin" as const, disabled: pinBusy, onSelect: () => togglePin(note.path),
     }] : []),
@@ -1352,7 +1358,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <>
           {host.listPinned && (!mobile || !!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
             <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
-            {pins?.map((pin, index) => !/\.base$/i.test(pin.path) && <div className="pin-row" key={pin.path}>
+            {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
               <button type="button" className="row" title={pin.path} disabled={busy || pin.missing}
                 aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
                 <Icon name="pin" /><span>{noteName(pin.path)}</span>

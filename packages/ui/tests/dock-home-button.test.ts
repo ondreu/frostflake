@@ -14,7 +14,7 @@ test("D1: the shell's home control beside Search follows the chosen home only", 
   const at = editor.indexOf(marker);
   assert.ok(at >= 0, "the home control next to the sidebar Search button must exist");
   const around = editor.slice(Math.max(0, at - 500), at + 500);
-  assert.match(around, /desktopView === "hearth"/,
+  assert.match(around, /homeView === "hearth"/,
     "the control beside Search must open Hearth or Quick access according to the setting");
   assert.doesNotMatch(editor, /className="row hearth-open"/,
     "the always-Hearth sidebar shortcut is a second entry point and must be gone");
@@ -39,6 +39,6 @@ test("D3: Settings offers a two-way home button choice with Hearth as the defaul
   assert.match(choices[0], /value:\s*"quick"/);
   assert.doesNotMatch(choices[0], /value:\s*"auto"/,
     "the settings choice is Hearth or Quick access, not an ambiguous third option");
-  assert.match(settings, /t\("hearth\.settings\.buttonHint",\s*"[^"]*Home button[^"]*"\)/,
-    "the new hint uses a stable key with an English default naming the Home button");
+  assert.match(settings, /t\("hearth\.settings\.home", "Home page"\)/);
+  assert.match(settings, /value=\{settings.home\}/);
 });

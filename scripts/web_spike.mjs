@@ -1375,7 +1375,9 @@ async function scenario(kind, url, workspace) {
 
   // Bases: the automatic view lists every note, typed; a cell edit is one
   // property edit planned by the core, and a row opens its note.
-  await page.getByRole("navigation", { name: "Bases" }).getByRole("button", { name: "Bases" }).click();
+  await page.keyboard.press("Control+K");
+  await page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox").fill("/open all notes view");
+  await page.getByRole("option", { name: "Open all notes view", exact: true }).click();
   const grid = page.locator("table.base-grid");
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
@@ -2284,7 +2286,9 @@ async function scenario(kind, url, workspace) {
   // Bases: one cell's save is in flight while another cell is typed in.
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.getByRole("navigation", { name: "Bases" }).getByRole("button", { name: "Bases" }).click();
+  await page.keyboard.press("Control+K");
+  await page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox").fill("/open all notes view");
+  await page.getByRole("option", { name: "Open all notes view", exact: true }).click();
   const baseGrid = page.locator("table.base-grid");
   await baseGrid.waitFor();
   await holdWrites(page);
