@@ -58,11 +58,12 @@ test("folder collisions block the apply and name the occupying folder or note", 
     "a clean move needs no dialog");
 });
 
-test("link problems require confirmation and count the links that stop working", () => {
+test("link problems block the apply (the core refuses them) and say how many links", () => {
   const broken = plan({ problems: [{ path: "Outside.md", start_byte: 0, end_byte: 4, reason: "ambiguous" }],
     links: [{ path: "One.md", start_byte: 1, end_byte: 2, removed: "a", inserted: "b" }] });
-  assert.equal(model.folderApplyDecision(broken, false), "confirm");
-  assert.equal(model.folderApplyDecision(broken, true), "apply");
+  assert.equal(model.folderApplyDecision(broken, false), "block");
+  assert.equal(model.folderApplyDecision(broken, true), "block", "no Continue that the core would refuse");
+  assert.match(model.folderBlockMessage(broken), /1 links? could not be updated safely, so nothing was moved/i);
   assert.match(model.folderConfirmText(broken, "move"), /1 link.*stop working/i);
   assert.match(model.folderConfirmText(broken, "move"), /1 link.*updated/i);
   assert.equal(model.folderConfirmText(plan({ links: [{ path: "One.md", start_byte: 1, end_byte: 2, removed: "a", inserted: "b" }] }), "rename"), "",

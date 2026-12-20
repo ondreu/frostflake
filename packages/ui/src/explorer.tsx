@@ -7,7 +7,7 @@ import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
 import { explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
-  parentFolder, renameTitle, targetFolder, folderAction, folderApplyDecision, folderCollisionMessage,
+  parentFolder, renameTitle, targetFolder, folderAction, folderApplyDecision, folderBlockMessage, folderCollisionMessage,
   folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
   folderUndoCall, folderWriteAvailable, undoAfterWrite, type ListingState, type ExplorerUndo,
   type ExplorerRow, type ExplorerSelection, type FolderOp, type FolderPlanView } from "./explorer-model.ts";
@@ -455,7 +455,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     const held = await draftsBefore(noteMoves(plan).map((move) => move.from));
     if (!held) return;
     const decision = folderApplyDecision(plan, false);
-    if (decision === "block") { report(folderCollisionMessage(plan)); return; }
+    if (decision === "block") { report(folderBlockMessage(plan)); return; }
     if (decision === "confirm") { setFolderConfirm({ plan, op, held, problem: "" }); return; }
     await applyFolderPlan(plan, op, held);
   }
