@@ -260,6 +260,29 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("column letters and Markdown header stay visible while scrolling", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      const path = "Long table.md";
+      const text = "| Item | Qty |\n| --- | --- |\n" + Array.from({ length: 60 }, (_, i) => `| Item ${i} | ${i} |\n`).join("");
+      await seed(page, path, text);
+      await openNote(page, path);
+      const { dialog, grid } = await fullGrid(page);
+      const header = grid.locator('[data-grid-cell="B1"]');
+      const letters = grid.locator("thead th.sheet-letter").first();
+      const before = await header.boundingBox();
+      assert.ok(before);
+      await dialog.locator(".fullscreen-table").evaluate((element) => { element.scrollTop = 500; });
+      await page.waitForTimeout(100);
+      const after = await header.boundingBox();
+      const letter = await letters.boundingBox();
+      assert.ok(after && letter && Math.abs(after.y - before.y) < 3, "the Markdown header stays pinned");
+      assert.ok(after.y >= letter.y + letter.height - 2, "the header stays below column letters");
+      assert.equal(await source(page, path), text);
+    } finally { await context.close(); }
+  });
+
   await check("sheet tabs switch between tables and edit only the chosen table", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
