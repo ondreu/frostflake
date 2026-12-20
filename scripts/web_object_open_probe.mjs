@@ -119,6 +119,7 @@ async function run(browser, kind) {
     // 2. Each file kind lists its files; each file opens in its own view.
     for (const kindRow of ["tables", "drawings", "canvases", "views", "files"]) {
       await nav.locator(`[data-object-row="${kindRow}"]`).click();
+      await nav.locator("button[data-open-path]").first().waitFor({ timeout: 6000 });
       const paths = await nav.locator("button[data-open-path]").evaluateAll((items) => items.map((item) => item.dataset.openPath));
       assert.ok(paths.length > 0, `${kind} ${kindRow}: files listed`);
       for (let index = 0; index < paths.length; index += 1) {
