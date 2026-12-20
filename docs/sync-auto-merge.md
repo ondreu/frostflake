@@ -245,10 +245,16 @@ refuses and becomes the pending-conflict prompt instead of a file.
   clean -- an insertion inside a fence opposite an edit to a different
   fence line (line-disjoint edits inside opaque blocks merge by lines,
   never by words), and base lines both sides deleted no longer block
-  disjoint edits on the remaining lines. **10 of 36** still prompt: the
-  true same-word / same-cell / same-key / syntax-touch / code-and-math
-  same-line overlaps, plus delete-words against an edit of the same
-  words. Those stay pending-conflict prompts by design.
+  disjoint edits on the remaining lines. **10 of 36** still prompted.
+- December 19 (merge algorithm 15): word edits on a prose line may
+  change inline Markdown when an unchanged token separates the edits.
+  Inline nodes are indivisible. The merged note must parse to exactly the
+  inline nodes copied from the sources, with each node's kind and bytes
+  intact. Link target versus word, link label versus word, and plain
+  words around an inline code span now merge. **7 of 36** still prompt:
+  same paragraph word, same heading word, same table cell, same frontmatter
+  key, deletion versus edit of the same words, both sides editing the same
+  code, and both sides editing the same math.
 
 The corpus test also pins, for every clean case: swapping the sides gives the
 same bytes, and merging twice gives the same bytes (deterministic).

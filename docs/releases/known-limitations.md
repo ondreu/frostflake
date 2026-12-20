@@ -62,10 +62,11 @@ run id in [docs/verification.md](../verification.md).
   but not editable (README, Apps; comparison section 1). Relations, reverse
   columns and rollups have no on-disk contract yet
   (`crates/pkm-retrieval/src/bases.rs`).
-- Automatic conflict merging is "In progress (55%)". Same words, the same
-  table cell, the same frontmatter key, syntax-touching word changes, inline
-  code/math on the same line and delete-words-vs-edit stay pending-conflict
-  prompts (README, Sync).
+- Seven of 36 automatic merge corpus cases still prompt. They cover edits
+  to the same prose or heading word, table cell, frontmatter key, code or
+  math span, and edits to words deleted by the other side. Disjoint edits
+  on a line with inline Markdown merge when they preserve the parsed
+  structure (README, Sync).
 - Windows is "In progress (45%)": tests run under Wine and CI, not by hand on
   a Windows machine (README, Apps). macOS and iOS builds are not part of this
   branch's local verification. Android is "In progress (35%)"; web server mode

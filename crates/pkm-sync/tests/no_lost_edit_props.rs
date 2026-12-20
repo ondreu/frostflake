@@ -88,6 +88,27 @@ proptest! {
     }
 
     #[test]
+    fn same_line_inline_edits_keep_both_sides_and_are_canonical(
+        a in "[a-z]{2,8}",
+        b in "[a-z]{2,8}",
+        syntax in 0..3,
+    ) {
+        let render = |label: &str, when: &str| match syntax {
+            0 => format!("See [the {label}](/docs) again {when}.\n"),
+            1 => format!("See [[Docs|the {label}]] again {when}.\n"),
+            _ => format!("See `the {label}` again {when}.\n"),
+        };
+        let base = render("original", "today");
+        let ours = render(&a, "today");
+        let theirs = render("original", &b);
+        let expected = Merge::Clean(render(&a, &b));
+        prop_assert_eq!(merge3(&base, &ours, &theirs), expected.clone());
+        prop_assert_eq!(merge3(&base, &theirs, &ours), expected);
+        prop_assert_eq!(merge3(&base, &ours, &ours), Merge::Clean(ours));
+        prop_assert_eq!(merge3(&base, &base, &theirs), Merge::Clean(theirs));
+    }
+
+    #[test]
     fn one_side_edits_and_the_other_appends_keep_both(
         i in 0usize..N_LINES,
         a in 0u32..1000,
