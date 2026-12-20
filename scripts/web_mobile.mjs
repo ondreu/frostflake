@@ -320,13 +320,13 @@ try {
   assert.equal(await home.locator(".phone-list .new-object-row:visible").count(), 0,
     "Home shows the floating button, not the sidebar's");
   const switcher = home.getByRole("group", { name: "Explorer mode" });
-  assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
+  assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Databases"]);
   await switcher.getByRole("button", { name: "Tags", exact: true }).tap();
   const phoneTags = home.getByRole("navigation", { name: "Tags", exact: true });
   await phoneTags.locator('[data-tag="task"]').waitFor();
   assert.equal(await switcher.getByRole("button", { name: "Tags", exact: true }).getAttribute("aria-pressed"), "true");
-  await switcher.getByRole("button", { name: "Objects" }).click();
-  await home.locator('nav[aria-label="Objects"] button[data-base="People/Person.base"]').waitFor();
+  await switcher.getByRole("button", { name: "Databases" }).click();
+  await home.locator('nav[aria-label="Databases"] button[data-base="People/Person.base"]').waitFor();
   await switcher.getByRole("button", { name: "Files" }).click();
   await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });

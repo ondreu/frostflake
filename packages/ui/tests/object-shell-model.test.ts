@@ -171,4 +171,6 @@ test("a converted object gets the captured text below its own body", async () =>
   assert.equal(convertBodyText("# Ada", "x\r\ny"), "\n\nx\ny\n");
   assert.equal(convertBodyText("# Ada\r\n", "x\ny"), "\r\nx\r\ny\r\n");
   assert.equal(convertBodyText("# Ada\n", "  \n"), "");
+  assert.equal(convertBodyText("# Welcome capture\n", "# Welcome capture\n\nAn item.\n", "Welcome capture"), "\nAn item.\n");
+  assert.equal(convertBodyText("# Other\n", "# Welcome capture\n\nAn item.\n", "Other"), "\n# Welcome capture\n\nAn item.\n");
 });

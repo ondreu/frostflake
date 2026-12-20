@@ -396,9 +396,15 @@ export function appendText(target: string, body: string, day: Date): string {
 }
 
 /** The captured text added below a converted object's own body, keeping its line endings. */
-export function convertBodyText(target: string, body: string): string {
+export function convertBodyText(target: string, body: string, title = ""): string {
   const eol = target.includes("\r\n") ? "\r\n" : "\n";
-  const content = body.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "").split("\n").join(eol);
+  let lines = body.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "").split("\n");
+  // The new object already opens with its own `# Title`: the capture's same heading is not repeated.
+  if (title && lines[0]?.replace(/^#\s+/, "").trim() === title.trim() && /^#\s/.test(lines[0])) {
+    lines = lines.slice(1);
+    while (lines.length && !lines[0].trim()) lines.shift();
+  }
+  const content = lines.join(eol);
   if (!content.trim()) return "";
   const lead = !target ? "" : target.endsWith("\n") ? eol : `${eol}${eol}`;
   return `${lead}${content}${eol}`;

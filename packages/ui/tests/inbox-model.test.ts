@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Json } from "../src/host.ts";
 import {
   DEFAULT_INBOX_SETTINGS,
   inboxGroups,
@@ -143,5 +144,13 @@ test("an object notebook's unprocessed Inbox item counts as a capture by its sou
   assert.equal(inboxGroups([
     { path: "Inbox/A.md", properties: [["type", "Inbox item"], ["processed", false], ["source", "web"]] },
     { path: "Inbox/B.md", properties: [["type", "Inbox item"], ["processed", true], ["source", "web"]] },
+  ]).reduce((sum, group) => sum + group.notes.length, 0), 1);
+});
+
+test("the Inbox item template is not counted as a capture", () => {
+  const item: [string, Json][] = [["type", "Inbox item"], ["processed", false], ["processed_to", null]];
+  assert.equal(inboxGroups([
+    { path: "Templates/Inbox item.md", properties: item },
+    { path: "Inbox/Welcome capture.md", properties: [...item, ["source", "welcome"]] },
   ]).reduce((sum, group) => sum + group.notes.length, 0), 1);
 });

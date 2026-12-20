@@ -3651,8 +3651,8 @@ async function objects(kind, url) {
 
     // The type's list is pinned in the Objects explorer and opens the base.
     const explorer = page.getByRole("group", { name: "Explorer mode" });
-    await explorer.getByRole("button", { name: "Objects" }).click();
-    const objectsNav = page.getByRole("navigation", { name: "Objects" });
+    await explorer.getByRole("button", { name: "Databases" }).click();
+    const objectsNav = page.getByRole("navigation", { name: "Databases" });
     await objectsNav.getByRole("button", { name: "Book" }).click();
     const grid = page.locator("table.base-grid");
     await grid.waitFor();
@@ -3693,8 +3693,8 @@ async function objects(kind, url) {
     // in Obsidian's format gains the entry and no note bytes change.
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
-    await explorer.getByRole("button", { name: "Objects" }).click();
-    await page.getByRole("navigation", { name: "Objects" }).getByRole("button", { name: "Volume" }).click();
+    await explorer.getByRole("button", { name: "Databases" }).click();
+    await page.getByRole("navigation", { name: "Databases" }).getByRole("button", { name: "Volume" }).click();
     await page.locator("table.base-grid").waitFor();
     await page.locator('tr[data-path="Volumes/New Book.md"] button.base-open').click();
     await page.locator('.note-header[data-path="Volumes/New Book.md"]').waitFor();

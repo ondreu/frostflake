@@ -1,4 +1,5 @@
 import { useEffect, useState, type DragEvent } from "react";
+import "./object-shell.css";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";

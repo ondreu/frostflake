@@ -433,7 +433,7 @@ export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate, 
           </button>
         </div>
       )}
-      {edit && !editing && adoptableCandidates(candidates, state.types).length > 0 && (
+      {edit && !editing && !objectNotebook && adoptableCandidates(candidates, state.types).length > 0 && (
         <section aria-label={t("objects.fromVault", "Looks like types in this vault")}>
           <h3 className="obj-sub">{t("objects.fromVault", "Looks like types in this vault")}</h3>
           <p className="instruction">{t("objects.fromVaultHint", "These folders already look like object types. Turning one into a type adds it here and changes no existing notes.")}</p>

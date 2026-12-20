@@ -1383,8 +1383,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const second = "People/New Person 2.md";
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${second}"]') !== null`);
   assert.match(await readFile(join(objectsVault, second), "utf8"), /type: Person\n/);
-  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
-  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='People/Person.base']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Databases']"));
+  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Databases'] button[data-base='People/Person.base']"));
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
   // Add a field: the template gains its line and the base its column.

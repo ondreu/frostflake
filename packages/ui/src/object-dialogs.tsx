@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import "./object-shell.css";
 import { errorMessage, type Json, type NoteHost, type NotebookPropertyKind, type ObjectOperationReceipt, type ObjectType,
   type SchemaChange, type SchemaChangePlan, type Snapshot, type TypeChangePlan } from "./host";
 import { t } from "./i18n";
@@ -125,7 +126,7 @@ export function SchemaEditor({ host, types, canWrite, onChanged }: {
       <h3 className="obj-sub">{t("objects.schemaTitle", "Properties of a type")}</h3>
       <p className="instruction">{t("objects.schemaIntro", "A property added here is added to every object of the type and to the ones you create later. Rename and remove change them all at once, and you can undo it.")}</p>
       <label>{t("objects.schemaType", "Type")}
-        <select value={type.name} disabled={busy} onChange={(event) => { setTypeName(event.currentTarget.value); setRenaming(null); setProblem(""); }}>
+        <select aria-label={t("objects.schemaType", "Type")} value={type.name} disabled={busy} onChange={(event) => { setTypeName(event.currentTarget.value); setRenaming(null); setProblem(""); }}>
           {types.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
         </select>
       </label>
@@ -244,7 +245,7 @@ export function TypeMappingDialog({ title, types, from, properties, initialType,
       {choices.length === 0 && <p className="instruction">{t("objects.noOtherType", "There is no other type to choose.")}</p>}
       {choices.length > 0 && <>
         <label>{t("objects.newTypeLabel", "New type")}
-          <select value={typeName} disabled={busy} data-mapping-type onChange={(event) => setTypeName(event.currentTarget.value)}>
+          <select aria-label={t("objects.newTypeLabel", "New type")} value={typeName} disabled={busy} data-mapping-type onChange={(event) => setTypeName(event.currentTarget.value)}>
             {choices.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
           </select>
         </label>
@@ -455,7 +456,7 @@ export function ObjectInbox({ host, types, canWrite, refresh, onOpen, onProcesse
     const receipt = await host.createObject({ type: type.name, title: convertTitle(item), properties: mappedProperties(state, type) });
     let object = await host.readNote(receipt.path);
     try {
-      const body = convertBodyText(object.source, captureBody(before.source));
+      const body = convertBodyText(object.source, captureBody(before.source), convertTitle(item));
       if (body) {
         const end = byteLength(object.source);
         object = await host.editNote({ path: object.path, revision: object.revision, patches: [{ startByte: end, endByte: end, replacement: body }] });
