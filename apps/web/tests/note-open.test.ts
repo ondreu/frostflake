@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeHostError, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
+import * as noteOpenModule from "../src/note-open.ts";
+import { describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
 
 const rawBrowserText = "A requested file or directory could not be found at the time an operation was processed.";
 const missing = () => new DOMException(rawBrowserText, "NotFoundError");
@@ -70,6 +71,51 @@ test("the stable missing-file failure keeps the NotFoundError name for callers",
   const name = await readFileOrMissing(async () => { throw missing(); }, "Gone.md")
     .then(() => "resolved", (error) => (error as Error).name);
   assert.equal(name, "NotFoundError");
+});
+
+test("a base view reads attachment bytes without requiring them to be notes", () => {
+  const helper = (noteOpenModule as unknown as { baseViewRow?: unknown }).baseViewRow;
+  assert.equal(typeof helper, "function", "note-open exports baseViewRow");
+  const make = (helper as (path: string, bytes: Uint8Array) => unknown);
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
+  assert.deepEqual(make("Attachments/pixel.png", png), {
+    path: "Attachments/pixel.png", size: png.length, mtime_ms: null, ctime_ms: null, text: "",
+  });
+  assert.equal((make("Notes/Bad.md", png) as { text: string } | null), null);
+  const note = make("Notes/One.md", new TextEncoder().encode("# One\n")) as { text: string };
+  assert.equal(note.text, "# One\n");
+});
+
+test("a browser detail keeps the plain sentence but carries name, operation and elapsed time", () => {
+  const mod = noteOpenModule as unknown as {
+    elapsedLabel: unknown; formatBrowserDetail: unknown; isStaleHandleError: unknown; noteReadFailure: typeof noteOpenModule.noteReadFailure;
+  };
+  assert.equal(typeof mod.elapsedLabel, "function", "note-open exports elapsedLabel");
+  assert.equal(typeof mod.isStaleHandleError, "function", "note-open exports isStaleHandleError");
+  const label = mod.elapsedLabel as (ms: number) => string;
+  assert.equal(label(1_513_000), "25m 13s");
+  const format = mod.formatBrowserDetail as (error: unknown, site: string, elapsed: number) => string;
+  const detail = format(new DOMException("busy", "NotReadableError"), "host.readNote", 1_513_000);
+  assert.equal(detail, "NotReadableError at host.readNote · 25m 13s");
+  const failure = mod.noteReadFailure("Notes/One.md", true, new DOMException("busy", "NotReadableError"), "host.readNote", true, 1_513_000);
+  assert.equal(failure.code, "host_unavailable");
+  assert.equal(failure.message, HOST_UNAVAILABLE_MESSAGE);
+  assert.equal(failure.detail, detail);
+  const stale = mod.isStaleHandleError as (error: unknown) => boolean;
+  assert.equal(stale(new DOMException("gone", "InvalidStateError")), true);
+  assert.equal(stale(new DOMException("busy", "NotReadableError")), false);
+  assert.equal(stale(new DOMException("full", "QuotaExceededError")), false);
+});
+
+test("an absent path is never a stale OPFS handle", () => {
+  const stale = (noteOpenModule as unknown as { isStaleHandleError: (error: unknown) => boolean }).isStaleHandleError;
+  assert.equal(typeof stale, "function", "note-open exports isStaleHandleError");
+  // A missing folder/file is an expected NotFoundError from a speculative
+  // read. Re-acquiring the root for it changes the store mid-plan and makes
+  // an occupied-drop refusal read as a no-op move.
+  assert.equal(stale(new DOMException("absent", "NotFoundError")), false);
+  assert.equal(stale(new DOMException("busy", "NotReadableError")), false);
+  assert.equal(stale(new DOMException("invalid", "InvalidStateError")), true);
 });
 
 test("the host description never shows the raw browser NotFoundError text", () => {

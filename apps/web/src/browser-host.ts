@@ -15,7 +15,7 @@ import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
-import { describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
+import { baseViewRow, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -24,6 +24,9 @@ import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/sr
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
 const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
+/** Session start for diagnostic detail: elapsed time since this page loaded. */
+const SESSION_STARTED = Date.now();
+const sessionElapsed = () => Date.now() - SESSION_STARTED;
 
 /** Web Safety choices live beside the vault in browser storage, never in it. */
 type WebBackupPrefs = { keep: number; includeTrash: boolean; lastAt: string; lastResult: string };
@@ -93,11 +96,11 @@ function shapeHostError(error: unknown, site?: string): unknown {
   // Safe diagnostic for the dev console: real browser name and call site,
   // never the browser message (it can carry a vault path) or note content.
   if (error instanceof DOMException && site) {
-    console.debug(`[frostflake] browser storage failure: ${formatBrowserDetail(error, site)}`);
+    console.debug(`[frostflake] browser storage failure: ${formatBrowserDetail(error, site, sessionElapsed())}`);
   }
   const shape = failed("host_unavailable", describeHostError(error, site));
   if (error instanceof DOMException && site) {
-    return { ...shape, detail: formatBrowserDetail(error, site) };
+    return { ...shape, detail: formatBrowserDetail(error, site, sessionElapsed()) };
   }
   return shape;
 }
@@ -943,8 +946,10 @@ export function browserHost(
           if (!exists) exists = (await store.readBytes(path)) !== null;
           verified = true;
         } catch { /* the store itself is unavailable: never claim the note is gone */ }
-        const failure = noteReadFailure(path, exists, error, "host.readNote", verified);
-        throw failed(failure.code, failure.message);
+        const failure = noteReadFailure(path, exists, error, "host.readNote", verified, sessionElapsed());
+        // The plain sentence stays the message; the safe detail travels in
+        // its own field so the app can show it on demand, copyably.
+        throw { ...failed(failure.code, failure.message), ...(failure.detail ? { detail: failure.detail } : {}) };
       }
     },
     async readArtifact(path, selection) {
@@ -3021,23 +3026,19 @@ export function browserHost(
         !path.split("/").some((part) => part.startsWith(".")) && !isTemplatePath(path, templatesFolder));
       const notes = [];
       for (const path of paths) {
-        const { bytes } = await store.read(path);
-        if (!/\.md$/i.test(path)) {
-          notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" });
-          continue;
-        }
-        let text: string;
-        try {
-          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-        } catch {
-          continue; // Not UTF-8: not a note, as on the desktop.
-        }
-        notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text });
+        // Read exact bytes, not a note snapshot: `store.read` requires UTF-8
+        // and would make every view fail as soon as the vault holds a binary
+        // File attachment. Base rows take text only from notes.
+        const bytes = await store.readBytes(path);
+        if (bytes === null) continue;
+        const row = baseViewRow(path, bytes);
+        if (row) notes.push(row);
       }
       let source: string | null = null;
       if (base !== null) {
         try {
-          source = new TextDecoder().decode((await store.read(base)).bytes);
+          const bytes = await store.readBytes(base);
+          source = bytes === null ? null : new TextDecoder().decode(bytes);
         } catch (error) {
           throw failed("note_not_found", `The base ${base} could not be read: ${describe(error)}`);
         }
