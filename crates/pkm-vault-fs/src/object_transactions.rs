@@ -957,7 +957,11 @@ impl Vault {
 }
 
 fn preview_id(fingerprint: &str) -> String {
-    format!("{fingerprint}-{}", uuid::Uuid::new_v4().simple())
+    format!(
+        "{fingerprint}-{:016x}{:016x}",
+        crate::staging::random(),
+        crate::staging::random()
+    )
 }
 
 fn validate_id(id: &str) -> Result<(), VaultError> {
