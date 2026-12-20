@@ -1,39 +1,16 @@
 import { useId, useRef, type KeyboardEvent } from "react";
-import { Icon, type IconName } from "./icons";
+import { Icon } from "./icons";
 import { t } from "./i18n";
 
-type TabLocation = { id: string; label: string; icon: IconName; path?: string; baseView?: number };
-export type Tab = TabLocation & { history?: { entries: TabLocation[]; index: number } };
+import type { Tab, Workspace } from "./workspace-navigation";
+export { activateTab, applyHomeChoice, historyTarget, navigateTab } from "./workspace-navigation";
+export type { Tab, Workspace } from "./workspace-navigation";
 
-export function historyTarget(tab: Tab, delta: number) {
-  return tab.history?.entries[tab.history.index + delta];
-}
-
-export function navigateTab(workspace: Workspace, target: Tab, index?: number): Workspace {
-  const active = workspace.tabs.find((tab) => tab.id === workspace.active);
-  if (!active) return activateTab(workspace, target);
-  if (index === undefined && workspace.tabs.some((tab) => tab !== active && tab.id === target.id)) {
-    return activateTab(workspace, target);
-  }
-  const { history, ...location } = active;
-  const { history: ignored, ...destination } = target;
-  if (index === undefined && location.path === destination.path) {
-    return activateTab(workspace, { ...target, history });
-  }
-  const entries = history ? history.entries.slice(0, history.index + 1) : location.path ? [location] : [];
-  const next = index !== undefined && history
-    ? { entries: history.entries, index }
-    : { entries: [...entries, destination], index: entries.length };
-  const id = workspace.tabs.some((tab) => tab !== active && tab.id === destination.id) ? active.id : destination.id;
-  return { tabs: workspace.tabs.map((tab) => tab === active ? { ...destination, id, history: next } : tab), active: id };
-}
 export const QUICK: Tab = { id: "quick", label: t("workspace.quick", "Quick access"), icon: "spark" };
 export const SEARCH: Tab = { id: "search", label: t("workspace.deepSearch", "Deep search"), icon: "search" };
 export const AI: Tab = { id: "ai", label: t("workspace.ai", "AI"), icon: "chat" };
 /** Shared with the phone dock: Graph is a view, not a document tab. */
 export const GRAPH: Tab = { id: "graph", label: t("workspace.graph", "Graph"), icon: "graph" };
-export type Workspace = { tabs: Tab[]; active: string };
-
 export function readWorkspace(key: string, home: Tab = QUICK): Workspace {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? "null") as Workspace | null;
@@ -41,23 +18,6 @@ export function readWorkspace(key: string, home: Tab = QUICK): Workspace {
       value.tabs.some((tab) => tab.id === value.active)) return value;
   } catch { /* Use the default workspace. */ }
   return { tabs: [home], active: home.id };
-}
-
-export function applyHomeChoice(workspace: Workspace, home: Tab): Workspace {
-  const convert = (id: string) => id.replace(/^(quick|hearth)(?=:|$)/, home.id);
-  const tabs = workspace.tabs.map((tab) => {
-    const id = convert(tab.id);
-    return id === tab.id ? tab : { ...home, id };
-  });
-  return { tabs: tabs.filter((tab, index) => tabs.findIndex((other) => other.id === tab.id) === index), active: convert(workspace.active) };
-}
-
-export function activateTab(workspace: Workspace, tab: Tab): Workspace {
-  const existing = workspace.tabs.some(({ id }) => id === tab.id);
-  return {
-    tabs: existing ? workspace.tabs.map((entry) => entry.id === tab.id ? { ...tab, history: tab.history ?? entry.history } : entry) : [...workspace.tabs, tab],
-    active: tab.id,
-  };
 }
 
 export function closeTab(workspace: Workspace, id: string, home: Tab = QUICK): Workspace {

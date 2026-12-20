@@ -28,8 +28,8 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   useEffect(() => {
     let active = true;
     const sync = (host.listNoteVersions?.(path) ?? Promise.resolve([])).catch((failure) => {
-      if ((failure as { code?: string } | null)?.code === "no_history") return [];
-      throw failure;
+      if ((failure as { code?: string } | null)?.code !== "no_history" && active) setError(errorMessage(failure));
+      return [];
     });
     const local = (host.listLocalVersions?.(path) ?? Promise.resolve([])).catch(() => []);
     void Promise.all([sync, local]).then(([syncVersions, localVersions]) => {
@@ -122,9 +122,11 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
             {!diff
               ? <Preview key={comparison.previous.revision} host={host} note={comparison.previous} canWrite={false}
                 onNote={() => {}} onStatus={setError} onRecovery={() => {}} openPath={() => {}} />
-              : !changed
-                ? <p>{t("history.same", "This version has the same text as the note now.")}</p>
-            : <ol className="compare" aria-label={t("history.differences", "Differences")}>
+              : lines === null
+                ? <p>{t("history.diffTooLarge", "This version is too large to compare.")}</p>
+                : !changed
+                  ? <p>{t("history.same", "This version has the same text as the note now.")}</p>
+                  : <ol className="compare" aria-label={t("history.differences", "Differences")}>
               {foldUnchanged(lines).map((row, index) => row.kind === "gap" ? (
                 <li key={index} className="compare-gap">{row.count === 1 ? t("history.oneUnchanged", "1 unchanged line") : t("history.unchanged", "{count} unchanged lines", { count: row.count })}</li>
               ) : (
@@ -136,16 +138,16 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
                 </li>
               ))}
             </ol>}
-        {canWrite && comparison.previous.source !== comparison.current.source && !confirming &&
-          <button type="button" disabled={saving} onClick={() => setConfirming(true)}>{saving
-            ? t("history.restoring", "Restoring…") : t("history.restore", "Restore as new version")}</button>}
-        {canWrite && confirming && <div className="conflict-actions">
-          <p className="instruction">{t("history.confirmRestore", "Replace the note now with this version? The current text stays in history, so this can be undone.")}</p>
-          <button type="button" disabled={saving} onClick={() => void restore()}>{saving
-            ? t("history.restoring", "Restoring…") : t("history.confirm", "Yes, restore this version")}</button>
-          <button type="button" className="secondary" disabled={saving} onClick={() => setConfirming(false)}>{t("history.cancel", "Cancel")}</button>
-        </div>}
-        {!canWrite && <p className="instruction">{t("history.readOnly", "This app opened the vault read-only, so this version cannot be restored here.")}</p>}
+            {canWrite && comparison.previous.source !== comparison.current.source && !confirming &&
+              <button type="button" disabled={saving} onClick={() => setConfirming(true)}>{saving
+                ? t("history.restoring", "Restoring…") : t("history.restore", "Restore as new version")}</button>}
+            {canWrite && confirming && <div className="conflict-actions">
+              <p className="instruction">{t("history.confirmRestore", "Replace the note now with this version? The current text stays in history, so this can be undone.")}</p>
+              <button type="button" disabled={saving} onClick={() => void restore()}>{saving
+                ? t("history.restoring", "Restoring…") : t("history.confirm", "Yes, restore this version")}</button>
+              <button type="button" className="secondary" disabled={saving} onClick={() => setConfirming(false)}>{t("history.cancel", "Cancel")}</button>
+            </div>}
+            {!canWrite && <p className="instruction">{t("history.readOnly", "This app opened the vault read-only, so this version cannot be restored here.")}</p>}
           </>}
         </section>
       </div>}

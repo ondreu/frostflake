@@ -22,11 +22,23 @@ test("the shell leaves base discovery to Objects and links", () => {
   assert.doesNotMatch(source("editor.tsx"), /<BasesNav\b/);
 });
 
-test("navigation stores a history on the tab and commits the cursor only on open", () => {
-  const tabs = source("workspace-tabs.tsx");
-  assert.match(tabs, /export function historyTarget/);
-  assert.match(tabs, /slice\(0, history.index \+ 1\)/);
-  assert.match(source("editor.tsx"), /openPath\(target.path, undefined, index\)/);
+test("navigation walks the active tab and truncates its forward stack", async () => {
+  const { navigateTab, historyTarget } = await import("../src/workspace-navigation.ts");
+  const file = (path: string) => ({ id: `file:${path}`, path, label: path, icon: "file" as const });
+  const a = file("A.md");
+  const b = file("B.md");
+  const c = file("C.md");
+  const other = file("Already open.md");
+  let workspace = { tabs: [a, other], active: a.id };
+  workspace = navigateTab(workspace, b);
+  assert.equal(historyTarget(workspace.tabs[0], -1)?.path, a.path);
+  workspace = navigateTab(workspace, a, 0);
+  assert.equal(historyTarget(workspace.tabs[0], 1)?.path, b.path);
+  workspace = navigateTab(workspace, c);
+  assert.equal(historyTarget(workspace.tabs[0], 1), undefined);
+  workspace = navigateTab(workspace, other);
+  assert.equal(historyTarget(workspace.tabs[0], -1)?.path, c.path);
+  assert.equal(workspace.tabs[1], other);
 });
 
 test("the editable title commits on Enter or blur and cancels on Escape", () => {

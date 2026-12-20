@@ -235,8 +235,13 @@ try {
             await page.locator(".sidebar-shortcuts").getByRole("button", { name: /^Tasks/ }).click();
           }
           const tasks = page.locator(".tasks-view:visible");
-          await tasks.getByRole("checkbox", { name: /Active sample: In progress/ }).waitFor();
-          assert.equal(await tasks.getByRole("checkbox", { name: /Active sample: In progress/ }).getAttribute("aria-checked"), "mixed");
+          await tasks.waitFor();
+          const progress = tasks.getByRole("checkbox", { name: /Active sample.*In progress/ });
+          await progress.waitFor().catch(async (error) => {
+            throw new Error(`${error.message}
+Tasks: ${await tasks.innerText()}`);
+          });
+          assert.equal(await tasks.getByRole("checkbox", { name: /Active sample.*In progress/ }).getAttribute("aria-checked"), "mixed");
           const colors = await page.evaluate(() => {
             const select = document.createElement("select");
             const option = new Option("Theme");
@@ -254,6 +259,8 @@ try {
             const card = tasks.locator(".tcard").getByText(/Active sample/);
             await card.waitFor();
             assert.equal(await tasks.locator(".tcard select").count(), 0);
+            await card.dragTo(tasks.getByRole("region", { name: "Done", exact: true }));
+            await tasks.getByRole("region", { name: "Done", exact: true }).getByText(/Active sample/).waitFor();
           }
         });
 

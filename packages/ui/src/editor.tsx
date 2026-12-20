@@ -764,7 +764,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
     } catch (reason) {
       const code = (reason as { code?: string } | null)?.code ?? "";
-      if (/exists|taken|collision/i.test(code)) {
+      if (/exists|taken|collision/i.test(code) || /already exists|name is taken/i.test(errorMessage(reason))) {
         throw new Error(t("note.titleTaken", "A file with that name already exists."));
       }
       throw reason;
@@ -960,7 +960,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const next = closeTab(workspace, id, homeTab);
     if (workspace.active === id && next.active !== id) {
       const target = next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
-      if (note && replacement && id === `file:${note.path}`) {
+      if (note && replacement && activeTab.path === note.path) {
         if (!window.confirm(t("workspace.closeDraft", "Discard the draft replacement and close this tab?"))) return;
         setReplacement("");
         dropSourceDraft(note.path);
@@ -1404,7 +1404,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               // document-head undo bar stays for deletes started in the editor.
               setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
               refreshFiles();
-              if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(`file:${path}`); }
+              if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(activeTab.id); }
             }}
             tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
               <Icon name="graph" />{GRAPH.label}
@@ -1625,14 +1625,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <ChangeTypeDialog host={host} types={objects.types} note={note} onClose={() => setChangingType(false)}
                 onChanged={({ from, to, type, undo }) => {
                   setChangingType(false);
-                  setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, from, to, noteName(to)),
-                    active: current.active === `file:${from}` ? `file:${to}` : current.active }));
+                  setWorkspace((current) => retargetWorkspace(current, from, to));
                   setRecent((paths) => [to, ...paths.filter((path) => path !== from && path !== to)].slice(0, RECENT));
                   refreshFiles();
                   setTypeUndo({ label: t("objects.changeTypeUndo", "Undo type change"), run: async () => {
                     const message = await undo();
-                    setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, to, from, noteName(from)),
-                      active: current.active === `file:${to}` ? `file:${from}` : current.active }));
+                    setWorkspace((current) => retargetWorkspace(current, to, from));
                     await loadNote(from, { request: ++request.current });
                     return message;
                   } });
@@ -1657,7 +1655,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onDeleted={(path, broken, trashPath) => {
                 setOrganising(null);
                 setTrashUndo(trashPath ? { trashPath, path } : null);
-                const next = closeTab(workspace, `file:${path}`);
+                const next = closeTab(workspace, activeTab.id, homeTab);
                 setWorkspace(next);
                 setNote(undefined);
                 setRecent((paths) => paths.filter((item) => item !== path));
