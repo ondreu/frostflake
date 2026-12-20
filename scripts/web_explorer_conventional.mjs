@@ -140,14 +140,16 @@ try {
     assert.deepEqual(await menuIds("[data-explorer-empty]"), ["newNote", "newFolder", "newDrawing"]);
   });
 
-  await check("folder rename/delete stay disabled: the host has no folder write API", async () => {
+  await check("folder rename/delete are live on a host with the folder write API", async () => {
     await page.locator('[data-explorer-folder="Inbox"]').click({ button: "right" });
     const menu = page.locator(".app-context-menu");
     await menu.waitFor();
-    const disabled = await menu.locator('[data-explorer-command="rename"]').isDisabled();
-    const removal = await menu.locator('[data-explorer-command="delete"]').isDisabled();
-    assert.ok(disabled && removal, "folder rename and delete must be visibly disabled");
-    skipped.push("folder drag/rename/delete: host.moveNote/renameNote/deleteNote accept one file with a revision, not a folder");
+    const rename = menu.locator('[data-explorer-command="rename"]');
+    const removal = menu.locator('[data-explorer-command="delete"]');
+    assert.equal(await rename.isDisabled(), false, "folder rename is enabled");
+    assert.equal(await removal.isDisabled(), false, "folder delete is enabled");
+    assert.equal(await rename.getAttribute("aria-keyshortcuts"), "F2");
+    assert.equal(await removal.getAttribute("aria-keyshortcuts"), "Delete");
     await page.keyboard.press("Escape");
   });
 
@@ -337,7 +339,7 @@ try {
     await page.keyboard.press("Escape");
   });
 
-  await check("R11 finding 4: disabled folder actions explain themselves in the row", async () => {
+  await check("folder writes are enabled on a writable host; no stale 'not available yet' hint", async () => {
     await page.locator('[data-explorer-folder="Inbox"]').click({ button: "right" });
     const menu = page.locator(".app-context-menu");
     await menu.waitFor();
@@ -354,9 +356,8 @@ try {
       return { rename: pick("rename"), delete: pick("delete") };
     });
     for (const id of ["rename", "delete"]) {
-      assert.equal(rows[id]?.disabled, true, `${id} stays disabled`);
-      assert.match(rows[id]?.hint ?? "", /not available yet/i, `${id} has a visible reason`);
-      assert.match(rows[id]?.text ?? "", /not available yet/i);
+      assert.equal(rows[id]?.disabled, false, `${id} is enabled with a folder-capable host`);
+      assert.doesNotMatch(rows[id]?.hint ?? "", /not available yet/i, `${id} has no stale hint`);
       assert.equal(rows[id]?.title, null, "the hover-only tooltip is gone");
     }
     await page.keyboard.press("Escape");

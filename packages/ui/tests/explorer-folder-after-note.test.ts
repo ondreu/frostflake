@@ -40,4 +40,9 @@ test("R11 finding 4: disabled folder actions explain themselves in the menu row"
   assert.equal(removal?.disabled, true);
   assert.match(rename?.hint ?? "", /not available yet/i, "the reason is visible, not hover-only");
   assert.match(removal?.hint ?? "", /not available yet/i);
+  // The same rows become live once the host proves every folder method.
+  const enabled = model.explorerMenuItems("folder", { ...caps, hasFolderWrite: true });
+  assert.equal(enabled.find((item) => item.id === "rename")?.disabled, false);
+  assert.equal(enabled.find((item) => item.id === "delete")?.disabled, false);
+  assert.equal(enabled.find((item) => item.id === "delete")?.shortcut, "Delete");
 });
