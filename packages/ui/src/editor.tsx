@@ -44,7 +44,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 import { AgentWorkspace } from "./agent-dock";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
-import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
+import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings } from "./settings";
 import { resolveHomeView } from "./home-choice";
@@ -624,21 +624,47 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   /** Navigation replaces the current tab; a new tab comes from + or a middle click. */
-  function openFileTab(tab: Tab) {
-    setWorkspace((current) => {
-      if (current.tabs.some((entry) => entry.id === tab.id)) return activateTab(current, tab);
-      const index = current.tabs.findIndex((entry) => entry.id === current.active);
-      if (index < 0) return activateTab(current, tab);
-      const tabs = [...current.tabs];
-      tabs[index] = tab;
-      return { tabs, active: tab.id };
-    });
+  function openFileTab(tab: Tab, index?: number, restoring?: Tab) {
+    setWorkspace((current) => restoring
+      ? activateTab(current, restoring)
+      : navigateTab(current, tab, index));
   }
 
+  function goHistory(delta: number) {
+    const target = historyTarget(activeTab, delta);
+    if (!target?.path || busy || savingSource.current) return false;
+    const index = activeTab.history!.index + delta;
+    void openPath(target.path, undefined, index);
+    return true;
+  }
+
+  const historyControls = useRef(goHistory);
+  historyControls.current = goHistory;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      historyControls.current(event.key === "ArrowLeft" ? -1 : 1);
+    };
+    const onMouse = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return;
+      event.preventDefault();
+      if (event.type === "mouseup") historyControls.current(event.button === 3 ? -1 : 1);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onMouse);
+    window.addEventListener("mouseup", onMouse);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onMouse);
+      window.removeEventListener("mouseup", onMouse);
+    };
+  }, []);
+
   function setBase(target: BaseTarget) {
-    selectView(target.base ? fileTab(target.base, "table", target.view) : {
-      id: "bases", label: t("workspace.views", "Views"), icon: "table", baseView: target.view,
-    });
+    if (target.base) openFileTab(fileTab(target.base, "table", target.view));
+    else selectView({ id: "bases", label: t("workspace.views", "Views"), icon: "table", baseView: target.view });
   }
 
   useEffect(() => {
@@ -664,7 +690,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     finally { setBusy(false); }
   }
 
-  async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor }) {
+  async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor; index?: number; restoring?: Tab }) {
     const id = options?.request ?? ++request.current;
     setBusy(true);
     try {
@@ -747,7 +773,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       if (options) {
         setNoteActivation(id);
         openFileTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
-          isDrawingPath(current.path) ? "drawing" : "file"));
+          isDrawingPath(current.path) ? "drawing" : "file"), options.index, options.restoring);
         setAnchor(options.anchor ? { ...options.anchor, nonce: Date.now() } : undefined);
       }
     } catch (error) {
@@ -771,7 +797,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
-  async function openPath(nextPath: string, at?: Anchor) {
+  async function openPath(nextPath: string, at?: Anchor, index?: number, restoring?: Tab) {
     if (busy || savingSource.current) return;
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
@@ -785,12 +811,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
-      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "table", 0));
+      openFileTab(fileTab(nextPath, "table", index === undefined ? 0 : activeTab.history?.entries[index]?.baseView ?? 0), index, restoring);
       setBusy(false);
       return;
     }
     if (nextPath === note?.path && at && !attachment) {
-      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"));
+      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"), index, restoring);
       setAnchor({ ...at, nonce: Date.now() });
       setView("preview");
       setBusy(false);
@@ -802,14 +828,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       return;
     }
     if (NOTE_LIKE.test(nextPath)) {
-      await loadNote(nextPath, { request: id, anchor: at });
+      await loadNote(nextPath, { request: id, anchor: at, index, restoring });
       return;
     }
     if (objectShell && host.findFileWrapper) {
       // A File object opens as its wrapper: the file above, the notes about it below.
       const wrapper = await host.findFileWrapper(nextPath).catch(() => null);
       if (wrapper && id === request.current) {
-        await loadNote(wrapper, { request: id, anchor: at });
+        await loadNote(wrapper, { request: id, anchor: at, index, restoring });
         return;
       }
     }
@@ -821,7 +847,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setAttachment({ path: nextPath, kind });
       setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
       setStatus("");
-      openFileTab(fileTab(nextPath, "file"));
+      openFileTab(fileTab(nextPath, "file"), index, restoring);
     } catch (error) {
       if (id === request.current) setStatus(errorMessage(error));
     } finally {
@@ -830,7 +856,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   async function restoreTab(tab: Tab) {
-    if (tab.path && tab.baseView === undefined) await openPath(tab.path);
+    if (tab.path && tab.baseView === undefined) await openPath(tab.path, undefined, undefined, tab);
     else selectTab(tab);
   }
 
@@ -846,8 +872,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }
       setWorkspace(next);
       if (target.path && target.baseView === undefined) {
-        if (NOTE_LIKE.test(target.path)) await loadNote(target.path, { request: ++request.current });
-        else await openPath(target.path);
+        if (NOTE_LIKE.test(target.path)) await loadNote(target.path, { request: ++request.current, restoring: target });
+        else await openPath(target.path, undefined, undefined, target);
       }
     } else setWorkspace(next);
   }
@@ -1140,6 +1166,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDock={phoneDock}
       mobileHome={({ showNote }) => homeView === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote)}
       mobileHomeView={homeView}
+      mobileDocumentBack={() => goHistory(-1)}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
       mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
@@ -1306,6 +1333,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </button>}
       docHead={(
         <div className="document-actions">
+          {activeTab.path && <div className="document-navigation">
+            <button type="button" className="icobtn" aria-label={t("workspace.back", "Back")} title={t("workspace.back", "Back")}
+              disabled={busy || !historyTarget(activeTab, -1)} onClick={() => goHistory(-1)}><Icon name="chevron" className="back-icon" /></button>
+            <button type="button" className="icobtn" aria-label={t("workspace.forward", "Forward")} title={t("workspace.forward", "Forward")}
+              disabled={busy || !historyTarget(activeTab, 1)} onClick={() => goHistory(1)}><Icon name="chevron" /></button>
+          </div>}
           {/* The status line keeps a single text child: a live region with a
               button inside reads poorly, and replacing its text must not
               strand a separate text node (the desktop sync check clears it). */}

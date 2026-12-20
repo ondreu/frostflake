@@ -21,3 +21,10 @@ test("one home choice drives every new tab and the phone home", () => {
 test("the shell leaves base discovery to Objects and links", () => {
   assert.doesNotMatch(source("editor.tsx"), /<BasesNav\b/);
 });
+
+test("navigation stores a history on the tab and commits the cursor only on open", () => {
+  const tabs = source("workspace-tabs.tsx");
+  assert.match(tabs, /export function historyTarget/);
+  assert.match(tabs, /slice\(0, history.index \+ 1\)/);
+  assert.match(source("editor.tsx"), /openPath\(target.path, undefined, index\)/);
+});

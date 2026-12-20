@@ -1383,3 +1383,5 @@ th:hover > .table-col-handle .table-handle-trigger,
   font-size: var(--type-ui); font-weight: 550;
   color: var(--color-text-secondary); margin: 0 0 var(--space-2);
 }
+.document-navigation { display: flex; gap: var(--space-1); }
+.document-navigation .back-icon { transform: rotate(180deg); }
