@@ -550,6 +550,15 @@ try {
           // desktop and phone widths, with the desktop-app note.
           await app.getByRole("button", { name: "Create notebook", exact: true }).click();
           await app.waitForFunction(() => window.pkmSpike?.store);
+          // A newly opened note hides the phone dock; reload into the vault's
+          // list view and return to Home before looking for Settings.
+          if (width <= 820) {
+            await app.reload();
+            await app.waitForFunction(() => window.pkmSpike?.store);
+            const dock = app.getByRole("navigation", { name: "Main" });
+            await dock.waitFor({ state: "visible" });
+            await dock.getByRole("button").first().click();
+          }
           await app.getByRole("button", { name: "Settings" }).click();
           // Phones open Settings as a dialog and start on Appearance; desktop
           // uses the settings workspace with its section navigation visible.
