@@ -47,4 +47,3 @@ export function activateTab(workspace: Workspace, tab: Tab): Workspace {
     active: tab.id,
   };
 }
-
