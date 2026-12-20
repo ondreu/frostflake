@@ -309,7 +309,7 @@ try {
   await context.close();
 
   // New objects on the phone: the floating button on Home (the sidebar's own
-  // button stays hidden), the explorer's Files / Tags / Objects switch, and a
+  // button stays hidden), the explorer's Files / Tags / Databases switch, and a
   // sheet that creates a Person from the fixture's synthetic type.
   const objects = await openPhone(browser, url);
   await importFixture(objects.page);
@@ -320,13 +320,14 @@ try {
   assert.equal(await home.locator(".phone-list .new-object-row:visible").count(), 0,
     "Home shows the floating button, not the sidebar's");
   const switcher = home.getByRole("group", { name: "Explorer mode" });
-  assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
+  assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Databases"]);
   await switcher.getByRole("button", { name: "Tags", exact: true }).tap();
   const phoneTags = home.getByRole("navigation", { name: "Tags", exact: true });
   await phoneTags.locator('[data-tag="task"]').waitFor();
   assert.equal(await switcher.getByRole("button", { name: "Tags", exact: true }).getAttribute("aria-pressed"), "true");
-  await switcher.getByRole("button", { name: "Objects" }).click();
-  await home.locator('nav[aria-label="Objects"] button[data-base="People/Person.base"]').waitFor();
+  await switcher.getByRole("button", { name: "Databases" }).click();
+  // A folder notebook lists its .base files under Databases; the fixture has none yet.
+  await home.locator('nav[aria-label="Databases"]').getByText(/No databases yet/).waitFor();
   await switcher.getByRole("button", { name: "Files" }).click();
   await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });

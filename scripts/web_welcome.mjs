@@ -242,7 +242,9 @@ try {
   assert.equal(await page.evaluate(() => window.pkmSpike.store.name), "rust-pkm-spike");
   assert.equal(await page.locator("header .subtitle").textContent(), "Browser vault");
 
-  // 8. New note uses the host in an empty vault and can open a chosen Markdown template.
+  // 8. A Welcome notebook is an object notebook: New is a typed menu (Note first),
+  // picking a type writes the note through the host, and there is no untyped
+  // "New note" or Markdown template picker.
   await page.goto(url);
   await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Scratch");
@@ -258,37 +260,22 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.store);
   const sidebar = page.getByRole("navigation", { name: "Vault", exact: true });
-  const openNewNote = async () => {
-    const trigger = sidebar.getByRole("button", { name: /^(New note|New object)$/ });
-    const opensMenu = await trigger.getAttribute("aria-haspopup") === "menu";
-    await trigger.click();
-    if (opensMenu) await page.getByRole("menuitem", { name: "New note", exact: true }).click();
-  };
-  await openNewNote();
-  const note = page.getByRole("dialog", { name: "New note" });
-  await note.getByLabel("Title", { exact: true }).fill("Field entry");
-  await note.getByRole("button", { name: "Create note" }).click();
-  await page.getByRole("tab", { name: "Field entry", selected: true }).waitFor();
-  await page.locator('.note-header[data-path="Notes/Field entry.md"]').waitFor({ state: "attached" });
-  const fieldEntry = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Notes/Field entry.md")).bytes));
-  assert.match(fieldEntry, /^---\ntype: Note\n[\s\S]*?\n---\n# Field entry\n/);
-  await openNewNote();
-  await note.getByLabel("Title", { exact: true }).fill("Field entry");
-  await note.getByRole("button", { name: "Create note" }).click();
-  await note.getByRole("alert").waitFor();
-  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...filesWithoutStarters, "Notes/Field entry.md", "Templates/Entry.md"].sort());
-  await note.getByRole("button", { name: "Cancel" }).click();
-  await note.waitFor({ state: "detached" });
-  await openNewNote();
-  await note.getByLabel("Title", { exact: true }).fill("From template");
-  await note.locator("details > summary").click();
-  await note.getByLabel("Folder", { exact: true }).selectOption("Templates");
-  await note.getByLabel("Template", { exact: true }).selectOption("Templates/Entry.md");
-  await note.getByRole("button", { name: "Create note" }).click();
-  await page.getByRole("tab", { name: "From template", selected: true }).waitFor();
-  await page.locator('.note-header[data-path="Notes/From template.md"]').waitFor({ state: "attached" });
-  const templateBytes = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Notes/From template.md")).bytes));
-  assert.equal(templateBytes, "---\r\ntype: Note\r\n---\r\n# From template\r\n\r\nTemplate body.\r\n");
+  const newMenu = page.getByRole("menu", { name: "Object types" });
+  await sidebar.getByRole("button", { name: "New", exact: true }).click();
+  await newMenu.getByRole("menuitem", { name: "New Note", exact: true }).waitFor();
+  const entries = await newMenu.getByRole("menuitem").allTextContents();
+  assert.equal(entries[0], "New Note", `Note is the default New entry, got ${JSON.stringify(entries)}`);
+  assert.ok(entries.every((entry) => /^New /.test(entry)), `every New entry is typed: ${JSON.stringify(entries)}`);
+  assert.ok(!entries.includes("New note") && !entries.includes("New folder") && !entries.some((entry) => /Entry/.test(entry)),
+    `no untyped note, folder or template entry: ${JSON.stringify(entries)}`);
+  await newMenu.getByRole("menuitem", { name: "New Note", exact: true }).click();
+  const header = page.locator('.note-header[data-path^="Notes/"]');
+  await header.waitFor({ state: "attached" });
+  const created = await header.getAttribute("data-path");
+  const fieldEntry = await page.evaluate(async (path) => new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes), created);
+  assert.match(fieldEntry, /^---\ntype: Note\n/);
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...filesWithoutStarters, created, "Templates/Entry.md"].sort());
+  assert.equal(await page.getByRole("dialog", { name: "New note" }).count(), 0, "no untyped New note dialog");
 
   // 9. Join makes a local copy only after confirmation and enters the real pairing form.
   await page.goto(url);

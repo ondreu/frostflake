@@ -171,7 +171,7 @@ try {
         } catch { /* recorded by the instrumented wrapper */ }
       }
     })();
-    await switchTo("Objects");
+    await switchTo("Databases");
     await switchTo("Files");
     const rows = first.locator('nav[aria-label="Files"] button[title]');
     await rows.first().waitFor({ timeout: 20_000 }).catch(() => {});
@@ -220,7 +220,7 @@ try {
       return original.apply(store, args);
     };
   });
-  await switchTo("Objects");
+  await switchTo("Databases");
   await switchTo("Files");
   const faultText = await first.locator('nav[aria-label="Files"]').innerText();
   // A 3,000-note listing under 4x CPU throttling takes seconds; wait for the

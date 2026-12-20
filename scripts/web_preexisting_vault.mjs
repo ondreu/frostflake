@@ -89,15 +89,24 @@ try {
   await ready();
   await check("reload seeded vault");
 
-  const files = page.locator('nav[aria-label="Files"]');
-  for (const path of notes) {
-    const parts = path.split("/");
-    for (let depth = 1; depth < parts.length; depth += 1) {
-      const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
-      if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+  // A Welcome notebook is an object notebook: it has no Files tree, so each
+  // note opens from the quick switcher, which lists every note but templates
+  // (a type's definition is changed in Settings, never opened as a note).
+  const switcherRow = async (path) => {
+    // Right after a reload the shortcut can arrive before the app listens for it.
+    const search = page.getByRole("combobox").last();
+    for (let attempt = 0; ; attempt += 1) {
+      await page.keyboard.press("Control+k");
+      try { await search.waitFor({ timeout: 3_000 }); break; }
+      catch (error) { if (attempt >= 9) throw error; }
     }
-    const row = files.locator(`button[title="${path}"]`);
-    await row.click();
+    await search.fill(path.split("/").pop().replace(/\.md$/i, ""));
+    const row = page.locator(`li[role="option"][title="${path}"]`).first();
+    await row.waitFor();
+    return row;
+  };
+  for (const path of notes.filter((note) => !note.startsWith("Templates/"))) {
+    await (await switcherRow(path)).click();
     await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached", timeout: 10_000 });
     await page.waitForFunction((wanted) => document.querySelector(".note-header")?.dataset.path === wanted
       && document.querySelector("p.status")?.textContent !== "Opening note…", path, { timeout: 10_000 });
@@ -186,7 +195,7 @@ try {
     || /no longer exists|moved or deleted|requested file|NotFoundError/i.test(transient.message)) {
     findings.push({ step: "existing note with a transient browser NotFoundError", raw: JSON.stringify(transient) });
   }
-  await files.locator('button[title="Inbox/Welcome capture.md"]').click();
+  await (await switcherRow("Inbox/Welcome capture.md")).click();
   await check("existing note with a transient browser NotFoundError");
   const transientStatus = await page.locator("p.status").textContent();
   if (/no longer exists|moved to Trash/i.test(transientStatus ?? "")) {
@@ -201,12 +210,10 @@ try {
 
   // A path that really vanished must get plain words, not the app's generic
   // "no longer exists" line, and the file list must drop it on the next load.
+  // The switcher keeps the list it loaded when it opened, so its row is stale.
+  const vanished = await switcherRow("Projects/Deep/Old.md");
   await page.evaluate(() => window.pkmSpike.store.remove("Projects/Deep/Old.md"));
-  for (const folder of ["Projects", "Projects/Deep"]) {
-    const row = files.locator(`button[title="${folder}"]`);
-    if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
-  }
-  await files.locator('button[title="Projects/Deep/Old.md"]').click();
+  await vanished.click();
   await page.waitForFunction(() => /moved or deleted|temporarily unavailable|no longer exists/i
     .test(document.querySelector("p.status")?.textContent ?? ""), null, { timeout: 10_000 });
   await check("truly vanished note");

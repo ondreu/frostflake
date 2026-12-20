@@ -61,6 +61,10 @@ function scalarText(value: Json | undefined): string {
 
 /** The capture's source, or null when the note is not an unprocessed capture. */
 export function inboxSourceOf(properties: [string, Json][]): string | null {
+  // An object notebook's capture is an Inbox item: its origin is `source`.
+  if (scalarText(property(properties, "type")) === "Inbox item") {
+    return isProcessed(properties) ? null : scalarText(property(properties, "source")) || "capture";
+  }
   const source = scalarText(property(properties, "inbox"));
   if (!source || source.toLowerCase() === "processed") return null;
   if (isProcessed(properties)) return null;
@@ -109,6 +113,9 @@ export function previewLine(source: string): string {
 
 /** The candidate as a shown capture, or null when it is not one. */
 export function toInboxNote(candidate: InboxCandidate): InboxNote | null {
+  // Only items in the Inbox folder are captures; the type's template (and any
+  // copy elsewhere) is not, as in the core's own listing.
+  if (scalarText(property(candidate.properties, "type")) === "Inbox item" && !candidate.path.startsWith("Inbox/")) return null;
   const source = inboxSourceOf(candidate.properties);
   if (source === null) return null;
   return {

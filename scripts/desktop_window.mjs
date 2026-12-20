@@ -1383,8 +1383,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const second = "People/New Person 2.md";
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${second}"]') !== null`);
   assert.match(await readFile(join(objectsVault, second), "utf8"), /type: Person\n/);
-  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
-  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='People/Person.base']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Databases']"));
+  // The Databases list is a lazy chunk: wait for its row before clicking it.
+  await objectsWindow.until("return document.querySelector(\"nav[aria-label='Databases'] button[data-base='People/Person.base']\") !== null");
+  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Databases'] button[data-base='People/Person.base']"));
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
   // Add a field: the template gains its line and the base its column.
@@ -1684,6 +1686,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await t5.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await t5.goTo(DAILY);
   await t5.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
+  await t5.until("return document.querySelector('nav[aria-label=\"Files\"] button[data-open-path=\"T5 plain note.md\"]') !== null");
   const secondNote = await t5.css('nav[aria-label="Files"] button[data-open-path="T5 plain note.md"]');
   await t5.run("arguments[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));", { [ELEMENT]: secondNote });
   await t5.until("return !!document.querySelector('.beside-editor .preview [data-unit=paragraph]')");
@@ -1763,6 +1766,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await sheets.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
 
   // 1. The computed value is displayed; the CSV still holds the formula text.
+  // The Explorer shows once the host has said which kind of notebook this is.
+  await sheets.until(`return document.querySelector("nav[aria-label='Files'] button[title='${budgetPath}']") !== null`);
   await sheets.click(await sheets.css(`nav[aria-label='Files'] button[title='${budgetPath}']`));
   await sheets.until("return document.querySelector('table.sheet-grid') !== null");
   await sheets.until(`return document.querySelector('.sheet-formula-cell[title="=A2*B2"]') !== null`);

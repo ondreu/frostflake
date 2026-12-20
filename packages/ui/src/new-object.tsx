@@ -4,22 +4,25 @@ import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { createdSentence, directCreateRequest, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
+import type { NewEntry } from "./object-shell-model.ts";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
 
 /** The V9 type picker, anchored to the New object button on every surface. */
-export function NewObjectButton({ types, plain, disabled, floating = false, onPick, onNote }: {
+export function NewObjectButton({ types, plain, disabled, floating = false, onPick, onNote, entries, onEntry }: {
   types: ObjectType[]; plain: boolean; disabled?: boolean; floating?: boolean;
   onPick: (type: string) => void; onNote: () => void;
+  /** An object notebook's New menu ("New <type>", table, drawing, canvas); replaces `types` and `plain`. */
+  entries?: NewEntry[]; onEntry?: (entry: NewEntry) => void;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
-  const hasTypes = types.length > 0;
-  const label = hasTypes ? t("workspace.newObject", "New object") : t("note.new", "New note");
+  const hasTypes = types.length > 0 || (entries?.length ?? 0) > 0;
+  const label = entries ? t("objects.new", "New") : hasTypes ? t("workspace.newObject", "New object") : t("note.new", "New note");
 
   function close(restore = false) {
     setOpen(false);
@@ -66,12 +69,19 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
               : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
             items[next]?.focus();
           }}>
-          {types.map((type) => (
+          {entries?.map((entry) => (
+            <button key={entry.kind === "type" ? `type:${entry.type}` : entry.kind} type="button" role="menuitem" tabIndex={-1}
+              data-new-entry={entry.kind === "type" ? entry.type : entry.kind}
+              onClick={() => { close(true); onEntry?.(entry); }}>
+              <Icon name={iconFor(entry.icon)} /><span>{entry.label}</span>
+            </button>
+          ))}
+          {!entries && types.map((type) => (
             <button key={type.name} type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onPick(type.name); }}>
               <Icon name={iconFor(type.icon)} /><span>{type.name}</span>
             </button>
           ))}
-          {plain && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onNote(); }}>
+          {plain && !entries && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onNote(); }}>
             <Icon name="file" />{t("note.new", "New note")}
           </button>}
         </div>

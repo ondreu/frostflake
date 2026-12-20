@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Json } from "../src/host.ts";
 import {
   DEFAULT_INBOX_SETTINGS,
   inboxGroups,
@@ -133,4 +134,23 @@ test("the body strips frontmatter and appends with one blank line", () => {
   assert.equal(appendCaptureBody("# Notes", capture), "\n\nIdea body.\n");
   assert.equal(appendCaptureBody("# Notes\r\n", capture), "\r\nIdea body.\n");
   assert.equal(captureBody("# No frontmatter\n"), "# No frontmatter\n");
+});
+
+test("an object notebook's unprocessed Inbox item counts as a capture by its source; a processed one does not", () => {
+  // Object captures carry `type: Inbox item` and `source:` instead of `inbox:`.
+  assert.equal(inboxSourceOf([["type", "Inbox item"], ["processed", false], ["processed_to", null], ["source", "web"]]), "web");
+  assert.equal(inboxSourceOf([["type", "Inbox item"], ["processed", false]]), "capture");
+  assert.equal(inboxSourceOf([["type", "Inbox item"], ["processed", true], ["source", "web"]]), null);
+  assert.equal(inboxGroups([
+    { path: "Inbox/A.md", properties: [["type", "Inbox item"], ["processed", false], ["source", "web"]] },
+    { path: "Inbox/B.md", properties: [["type", "Inbox item"], ["processed", true], ["source", "web"]] },
+  ]).reduce((sum, group) => sum + group.notes.length, 0), 1);
+});
+
+test("the Inbox item template is not counted as a capture", () => {
+  const item: [string, Json][] = [["type", "Inbox item"], ["processed", false], ["processed_to", null]];
+  assert.equal(inboxGroups([
+    { path: "Templates/Inbox item.md", properties: item },
+    { path: "Inbox/Welcome capture.md", properties: [...item, ["source", "welcome"]] },
+  ]).reduce((sum, group) => sum + group.notes.length, 0), 1);
 });

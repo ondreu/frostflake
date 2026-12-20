@@ -47,3 +47,12 @@ test("R11 finding 7: a phone menu stays above the dock and still reaches its las
     `menu covers the phone dock: ${JSON.stringify(result)}`);
   assert.ok(result.maxHeight >= 34 * 3, "at least three rows remain visible while scrolling");
 });
+
+test("the scroll that brings a right-clicked row into view does not close its menu; a later scroll does", () => {
+  assert.equal(typeof menu.scrollClosesMenu, "function", "one shared rule decides when a scroll closes the menu");
+  // Measured in the browser: the side panel scrolled 13 ms after the right-click.
+  assert.equal(menu.scrollClosesMenu(2049, 2062), false);
+  assert.equal(menu.scrollClosesMenu(2049, 2049 + menu.MENU_OPEN_SCROLL_GRACE_MS - 1), false);
+  assert.equal(menu.scrollClosesMenu(2049, 2049 + menu.MENU_OPEN_SCROLL_GRACE_MS), true);
+  assert.equal(menu.scrollClosesMenu(2049, 5000), true);
+});

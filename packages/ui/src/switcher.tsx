@@ -36,8 +36,10 @@ export function matchCommands(commands: SwitcherCommand[], query: string): Switc
 }
 
 export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, actions, refresh = 0, anchored = false,
-  onDeepSearch, shortcutLabel }: {
+  onDeepSearch, shortcutLabel, typeOf }: {
   host: NoteHost;
+  /** An object notebook names each path's type instead of its folder; null hides the path (a template). */
+  typeOf?: (path: string) => string | null;
   recent: string[];
   commands?: SwitcherCommand[];
   onOpen: (path: string) => void;
@@ -77,7 +79,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   useEffect(() => {
     let live = true;
     host.listPaths().then(
-      (next) => { if (live) setPaths(next); },
+      (next) => { if (live) setPaths(typeOf ? next.filter((path) => typeOf(path) !== null) : next); },
       (problem) => { if (live) setError(errorMessage(problem)); },
     );
     return () => { live = false; };
@@ -101,7 +103,8 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
 
   const names = !onClose && !query.trim() ? recent.filter((path) => paths?.includes(path)) : paths;
   const merged = names ? mergeBodyHits(rankPaths(names, query, recent), bodyHits as BodyHit[]) : [];
-  const files: Item[] = merged.map((entry) => ({ kind: "file", path: entry.path, excerpt: entry.excerpt }));
+  const files: Item[] = merged.filter((entry) => !typeOf || typeOf(entry.path) !== null)
+    .map((entry) => ({ kind: "file", path: entry.path, excerpt: entry.excerpt }));
   const commandMode = query.startsWith("/");
   const found: Item[] = (!onClose && !anchored && !query ? [] : matchCommands(commands, commandMode ? query.slice(1) : query)).map((command) => ({ kind: "command", command }));
   // Typing "new ..." asks for a command; otherwise files come first.
@@ -186,7 +189,8 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
                 onMouseMove={() => setActive(at)} onClick={() => run(item)}>
                 <Icon name={kindIcon(path)} />
                 <span className="switcher-name">{path.slice(slash + 1).replace(/\.excalidraw\.md$|\.(md|csv|base|canvas|excalidraw)$/i, "")}</span>
-                {slash > 0 && <span className="switcher-folder">{path.slice(0, slash)}</span>}
+                {typeOf ? <span className="switcher-folder" data-object-type>{typeOf(path)}</span>
+                  : slash > 0 && <span className="switcher-folder">{path.slice(0, slash)}</span>}
                 {item.excerpt && <span className="switcher-folder">{item.excerpt}</span>}
               </li>
             );

@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { writeProperty } from "./bases";
-import { errorMessage, type NoteHost } from "./host";
+import { errorMessage, type NoteHost, type ObjectType } from "./host";
+
+// An object notebook's Inbox (Convert, Append, Mark processed) loads on demand.
+const ObjectInbox = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ObjectInbox })));
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import {
@@ -169,8 +172,10 @@ export function InboxNav({ count, current, onOpen }: {
   );
 }
 
-export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onOpen, onProcessed }: {
+export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onOpen, onProcessed, objectTypes }: {
   host: NoteHost;
+  /** An object notebook's types: its Inbox processes items into objects instead of today's modes. */
+  objectTypes?: ObjectType[] | null;
   canWrite: boolean;
   refresh: number;
   selectedPath: string | null;
@@ -232,6 +237,12 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
     } finally {
       setSavingCapture(false);
     }
+  }
+
+  if (objectTypes && settings.inboxEnabled) {
+    return <Suspense fallback={<p role="status">{t("inbox.loading", "Loading…")}</p>}>
+      <ObjectInbox host={host} types={objectTypes} canWrite={canWrite} refresh={refresh} onOpen={onOpen} onProcessed={onProcessed} />
+    </Suspense>;
   }
 
   if (!settings.inboxEnabled) {

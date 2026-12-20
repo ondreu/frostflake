@@ -155,3 +155,14 @@ export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps
   ];
   return [];
 }
+/**
+ * How long after a context menu opens a scroll is taken to be the browser
+ * bringing the right-clicked row into view (focus on pointerdown), not the
+ * person scrolling away. Such a scroll must not close the menu it belongs to.
+ */
+export const MENU_OPEN_SCROLL_GRACE_MS = 300;
+
+/** Whether a scroll at `now` closes a menu that opened at `openedAt` (both in ms). */
+export function scrollClosesMenu(openedAt: number, now: number): boolean {
+  return now - openedAt >= MENU_OPEN_SCROLL_GRACE_MS;
+}
