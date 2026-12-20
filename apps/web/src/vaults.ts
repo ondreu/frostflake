@@ -10,6 +10,44 @@ export const LIST_KEY = "rust-pkm.vaults";
 /** Ids removed in any tab, so a stale list from another tab cannot revive them. */
 const FORGOTTEN_KEY = "rust-pkm.vaults-forgotten";
 
+/** The part of `navigator.storage` the persistence request needs. */
+export type StoragePersistence = {
+  persist?: () => Promise<boolean>;
+  persisted?: () => Promise<boolean>;
+};
+
+/**
+ * Ask the browser to keep this origin's storage across eviction. Firefox shows
+ * a permission prompt, so the request is deliberately bounded: boot and the
+ * create flow never wait on a prompt the user has not answered yet. A later
+ * `persisted()` read reports the answer once it is granted.
+ */
+export async function requestStoragePersistence(
+  storage?: StoragePersistence, timeoutMs = 2500,
+): Promise<boolean> {
+  if (!storage?.persist) return false;
+  let granted = false;
+  try {
+    granted = await Promise.race([
+      storage.persist(),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs)),
+    ]) === true;
+  } catch {
+    return false;
+  }
+  if (granted) return true;
+  try { return (await storage.persisted?.()) === true; } catch { return false; }
+}
+
+export function requestPersistenceOnFirstGesture(storage?: StoragePersistence): void {
+  if (!storage?.persist || typeof window === "undefined") return;
+  const run = () => {
+    for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, run, true);
+    void requestStoragePersistence(storage);
+  };
+  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, run, true);
+}
+
 /** Where a vault's notes are: OPFS, or IndexedDB where OPFS is missing. */
 export type StoreKind = "opfs" | "indexeddb";
 

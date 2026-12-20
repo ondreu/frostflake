@@ -6,7 +6,7 @@ import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome.tsx
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history.ts";
 import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
-import { VaultList, type BrowserVault } from "./vaults.ts";
+import { requestStoragePersistence, VaultList, type BrowserVault } from "./vaults.ts";
 import {
   directoryById, directoryPickerSupported, directoryUnavailableMessage, pickDirectory,
 } from "./directory-fs.ts";
@@ -33,6 +33,10 @@ export function webVaultHost(
     },
     async createVault(_folder, name, options) {
       const vault = list.create(name, opfsUnavailableReason() ? "indexeddb" : "opfs");
+      // Creating a notebook is a user gesture: ask the browser to keep this
+      // origin's storage. The request is bounded, so a permission prompt in
+      // Firefox never delays the notebook that was just created.
+      void requestStoragePersistence(navigator.storage);
       // Seed a new vault from the shared core plan; the host only writes
       // bytes through the store. A store that was already used is refused
       // by the empty check, as on desktop, and the vault is not listed.

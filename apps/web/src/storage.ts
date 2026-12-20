@@ -6,7 +6,7 @@ import type { Patch } from "../../../packages/ui/src/units.ts";
 import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
 import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
-import { isBrowserSwapFile, isMissingFile, isStaleHandleError, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
+import { isBrowserSwapFile, isMissingFile, isStaleHandleError, missingJournalAllowsRead, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
 
@@ -143,7 +143,14 @@ export class OpfsStore implements NoteStore {
       const side = await origin.getDirectoryHandle(`${this.name}-snapshots`);
       const directory = await side.getDirectoryHandle(FOLDER_JOURNAL_DIR);
       state.directory = directory;
-      state.pending = await directory.getFileHandle(FOLDER_PENDING_FILE);
+      // A journal removed by another tab or a recreated vault is not
+      // re-created here: recovery must never invent user files. Reads
+      // proceed without the journal; writes still fail through its gate.
+      try {
+        state.pending = await directory.getFileHandle(FOLDER_PENDING_FILE);
+      } catch (error) {
+        if (!isMissingFile(error)) throw error;
+      }
     }
   }
 
@@ -169,14 +176,21 @@ export class OpfsStore implements NoteStore {
     return navigator.locks.request(`rust-pkm-vault:opfs:${this.name}`, { mode }, run) as unknown as Promise<T>;
   }
 
-  private async lock<T>(run: () => Promise<T>): Promise<T> {
+  private async lock<T>(run: () => Promise<T>, readOnly = false): Promise<T> {
     const state = this.folderState;
     if (!state) return run();
     // Ordinary file operations can overlap on different paths. A pending
     // journal requires an exclusive lock before any of them may proceed.
-    const result = await this.vaultLock("shared", async () =>
-      (await state.pending.getFile()).size === 0 ? { value: await run() } : null,
-    );
+    const result = await this.vaultLock("shared", async () => {
+      try {
+        return (await state.pending.getFile()).size === 0 ? { value: await run() } : null;
+      } catch (error) {
+        // A journal that vanished after this store opened must not make every
+        // note read fail. Writes keep the gate and their revision check.
+        if (missingJournalAllowsRead(error, readOnly)) return { value: await run() };
+        throw error;
+      }
+    });
     if (result !== null) return result.value;
     return this.vaultLock("exclusive", async () => {
       await this.recoverFolder();
@@ -200,7 +214,7 @@ export class OpfsStore implements NoteStore {
 
   list(): Promise<string[]> {
     // Names only: a file being written (or its swap file) must not fail the listing.
-    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => visiblePaths(this.root))), readRetry);
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => visiblePaths(this.root), true)), readRetry);
   }
 
   private async folderRecord(id: string): Promise<FolderTransaction | null> {
@@ -340,7 +354,7 @@ export class OpfsStore implements NoteStore {
   }
 
   read(path: string) {
-    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.readUnlocked(path)))), readRetry);
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.readUnlocked(path)), true)), readRetry);
   }
 
   put(path: string, bytes: Uint8Array) {
@@ -350,12 +364,12 @@ export class OpfsStore implements NoteStore {
   /** Every file with its size, without reading it. */
   files(): Promise<{ path: string; size: number; modified: number }[]> {
     return retryBrowserCall(() => this.withFreshHandles(() => this.lock(async () => (await visibleFiles(this.root))
-      .map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified })))), readRetry);
+      .map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified })), true)), readRetry);
   }
 
   /** The exact bytes, also of files that are not UTF-8 (attachments). */
   readBytes(path: string) {
-    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.bytesUnlocked(path)))), readRetry);
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.bytesUnlocked(path)), true)), readRetry);
   }
 
   private async bytesUnlocked(path: string): Promise<Uint8Array | null> {

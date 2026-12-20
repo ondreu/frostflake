@@ -9,7 +9,7 @@ import { Welcome, type VaultHost } from "../../../packages/ui/src/welcome.tsx";
 import { setImportHost } from "../../../packages/ui/src/import-host.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { webImportHost } from "./import-host.ts";
-import { VaultList } from "./vaults.ts";
+import { VaultList, requestPersistenceOnFirstGesture } from "./vaults.ts";
 import { webVaultHost } from "./vault-host.ts";
 import { bootDone, bootReady, bootStage } from "./boot-ui.ts";
 import type { Core } from "./core.ts";
@@ -85,8 +85,10 @@ async function start(): Promise<void> {
     await mountVault();
     return;
   }
+  const persisted = (await navigator.storage?.persisted?.()) ?? false;
+  if (!persisted) requestPersistenceOnFirstGesture(navigator.storage);
   root.render(<SettingsProvider>
-    <Welcome host={host} onOpened={() => {}} />
+    <Welcome host={host} onOpened={() => {}} storagePersisted={persisted} />
   </SettingsProvider>);
   bootReady();
   performance.mark("ff:boot:welcome");

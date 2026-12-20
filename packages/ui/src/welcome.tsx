@@ -167,7 +167,7 @@ const snow = Array.from({ length: 48 }, (_, index) => ({
   opacity: 0.045 + (index * 7 % 10) / 100,
 } satisfies CSSProperties));
 
-export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent?: VaultIntent) => void }) {
+export function Welcome({ host, onOpened, storagePersisted }: { host: VaultHost; onOpened: (intent?: VaultIntent) => void; storagePersisted?: boolean }) {
   const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
   const [intent, setIntent] = useState<VaultIntent | null>(null);
@@ -254,6 +254,9 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             <button type="button" className="ghost" disabled={working} onClick={() => setIntent("join")}>{joinLabel}</button>
             <button type="button" className="ghost" disabled={working} onClick={() => setImporting(true)}>{t("welcome.import", "Import notes…")}</button>
           </div>
+          {storagePersisted === false && <p className="welcome-storage-warning" role="status">
+            {t("welcome.storageNotPersisted", "This browser may clear this notebook's storage. Allow persistent storage in Settings → Safety.")}
+          </p>}
           <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
             {!vaults && !message && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}
             {vaults && vaults.length > 0 && <>

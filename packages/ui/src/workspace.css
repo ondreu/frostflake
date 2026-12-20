@@ -608,6 +608,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .native-titlebar + .quiet-welcome { min-height: 0; overflow-y: auto; }
 .quiet-welcome .welcome-head { display: grid; justify-items: center; gap: var(--space-3); }
 .quiet-welcome .welcome-head h1 { font-size: clamp(32px, 6vw, 46px); }
+.quiet-welcome .welcome-storage-warning { margin: 0; padding: var(--space-3); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-meta); }
 .quiet-welcome .welcome-head p { margin: 0; font-size: var(--type-subheading); color: var(--color-text-secondary); }
 .welcome-mark svg { display: block; width: clamp(64px, 12dvh, 88px); height: auto; }
 .welcome-mark svg > g path { animation: welcome-facet 350ms backwards; animation-delay: calc(var(--facet, 0ms) + var(--blade, 0ms)); }

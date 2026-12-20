@@ -16,11 +16,12 @@ import type { NoteHost } from "./host";
 
 const REMINDER_KEY = "pkm-backup-reminder";
 
-export function SafetySettings({ host, onRecentlyDeleted, native = false, canPick = false }: {
+export function SafetySettings({ host, onRecentlyDeleted, native = false, canPick = false, persisted }: {
   host: NoteHost;
   onRecentlyDeleted: () => void;
   native?: boolean;
   canPick?: boolean;
+  persisted?: boolean;
 }) {
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [error, setError] = useState("");
@@ -126,6 +127,12 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
         {t("safety.weeklyReminder", "A local backup keeps your notes if sync carries a bad write to every device.")}
         <button type="button" onClick={() => setReminded(true)}>{t("safety.dismiss", "Dismiss")}</button>
       </p>}
+      {persisted !== undefined && <Row title={t("safety.storagePersistence", "Browser storage")}
+        hint={t("safety.storagePersistenceHint", "Persistent storage keeps this notebook until you clear this site's data.")}>
+        <span>{persisted
+          ? t("safety.storagePersistent", "Persistent")
+          : t("safety.storageBestEffort", "Best effort — the browser may clear it")}</span>
+      </Row>}
       <Row title={t("safety.dailyBackup", "Daily backup")}
         hint={native ? t("safety.dailyHint", "A verified ZIP of this vault, written outside it. Off until you choose a folder.")
           : t("safety.webDailyHint", "A browser cannot schedule a file outside its storage; use Back up now and the weekly reminder.")}>

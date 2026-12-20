@@ -62,6 +62,16 @@ export function formatBrowserDetail(error: unknown, site: string, elapsedMs?: nu
   return `${detail.name} at ${detail.site}${elapsedMs === undefined ? "" : ` · ${elapsedLabel(elapsedMs)}`}`;
 }
 
+/**
+ * A journal file can disappear while a store stays readable: another tab may
+ * replace the folder-operations directory, or a vault with the same name may
+ * have been recreated. A read must not depend on that journal, but a write
+ * still needs its gate and revision check.
+ */
+export function missingJournalAllowsRead(error: unknown, readOnly: boolean): boolean {
+  return readOnly && isMissingFile(error);
+}
+
 /** Names that mean the browser invalidated a cached handle, not a missing file. */
 export function isStaleHandleError(error: unknown): boolean {
   const name = error && typeof error === "object" ? (error as { name?: unknown }).name : undefined;
