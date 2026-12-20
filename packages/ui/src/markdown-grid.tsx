@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { columnName, gridDisplayShape, needsCsvForFormula, suggestGrid } from "./grid";
+import { columnName, gridDisplayShape, needsCsvForFormula, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
@@ -63,7 +63,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
   const viewActive = sort !== null || query.trim() !== "";
-  const shape = gridDisplayShape(rows, viewActive);
+  const [reach, setReach] = useState<GridReach>({ row: 0, column: 0 });
+  const shape = gridDisplayShape(rows, viewActive, reach);
   const bounds = viewActive ? usedBounds(rows) : shape;
   const active = { row: Math.min(at.row, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
   const raw = rows[active.row]?.[active.column] ?? "";
@@ -128,6 +129,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     setFormulaHint(false);
     setTyping(null);
     setAt(next);
+    setReach((current) => next.row > current.row || next.column > current.column
+      ? { row: Math.max(current.row, next.row), column: Math.max(current.column, next.column) } : current);
     if (!extend) setAnchor(next);
     table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next)}"]`)?.focus();
   }
@@ -398,7 +401,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
       {onFormula && <button type="button" className="grid-convert-link" onClick={requestConversion}>
         {t("grid.convertToCsv", "Convert to CSV")}</button>}
     </p>}
-    <div className="base-scroll fullscreen-table">
+    <div className="base-scroll fullscreen-table" onScroll={viewActive ? undefined : (event) => {
+      const box = event.currentTarget;
+      setReach((current) => reachAfterScroll(current, shape, {
+        top: box.scrollTop, left: box.scrollLeft, height: box.clientHeight, width: box.clientWidth,
+        scrollHeight: box.scrollHeight, scrollWidth: box.scrollWidth,
+      }));
+    }}>
       <table className="base-grid sheet-grid" role="grid" aria-label={t("grid.table", "Table")} aria-readonly={!canWrite} ref={table}>
         <colgroup><col className="grid-row-label" />{Array.from({ length: shape.columns }, (_, index) =>
           <col className="grid-column" key={index} style={columnWidths[index] ? { width: columnWidths[index] } : undefined} />)}</colgroup>

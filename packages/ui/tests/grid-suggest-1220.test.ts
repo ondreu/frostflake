@@ -61,3 +61,17 @@ test("the full-screen grid expands Markdown tables through the atomic byte plan"
   const grid = await readFile(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
   assert.match(grid, /suggestGrid\(value, caret/, "the cell bar shows suggestions");
 });
+
+test("the flat grid always keeps a margin past the furthest cell reached and grows near the scroll edge", () => {
+  const rows = [["A", "B"], ["1", "2"]];
+  assert.deepEqual(grid.gridDisplayShape(rows, false, { row: 29, column: 7 }), { rows: 42, columns: 14 },
+    "moving to the last shown cell shows more rows and columns past it");
+  assert.deepEqual(grid.gridDisplayShape(rows, false, { row: 5000, column: 500 }), { rows: 2000, columns: 128 },
+    "the growth limits only guard the size");
+  const shape = { rows: 30, columns: 8 };
+  const far = { top: 0, left: 0, height: 600, width: 900, scrollHeight: 2000, scrollWidth: 3000 };
+  assert.deepEqual(grid.reachAfterScroll({ row: 0, column: 0 }, shape, far), { row: 0, column: 0 }, "no growth away from the edges");
+  const atEdge = { top: 1400, left: 2100, height: 600, width: 900, scrollHeight: 2000, scrollWidth: 3000 };
+  const reach = grid.reachAfterScroll({ row: 0, column: 0 }, shape, atEdge);
+  assert.deepEqual(grid.gridDisplayShape(rows, false, reach), { rows: 80, columns: 18 }, "a scroll at the edge adds a step of rows and columns");
+});
