@@ -44,7 +44,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   const [formulaHint, setFormulaHint] = useState(false);
   const [converting, setConverting] = useState(false);
   const [typing, setTyping] = useState<{ value: string; id: number } | null>(null);
+  const [columnWidths, setColumnWidths] = useState<Record<number, number>>({});
   const typingId = useRef(0);
+  const resizing = useRef<{ column: number; pointer: number; x: number; width: number } | null>(null);
   const table = useRef<HTMLTableElement>(null);
   const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true));
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
@@ -374,9 +376,32 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     </p>}
     <div className="base-scroll fullscreen-table">
       <table className="base-grid sheet-grid" role="grid" aria-label={t("grid.table", "Table")} aria-readonly={!canWrite} ref={table}>
-        <colgroup><col className="grid-row-label" />{Array.from({ length: width }, (_, index) => <col className="grid-column" key={index} />)}</colgroup>
+        <colgroup><col className="grid-row-label" />{Array.from({ length: width }, (_, index) =>
+          <col className="grid-column" key={index} style={columnWidths[index] ? { width: columnWidths[index] } : undefined} />)}</colgroup>
         <thead><tr><th className="sheet-corner" aria-hidden="true" />
-          {Array.from({ length: width }, (_, index) => <th key={index} className="sheet-letter" scope="col">{columnName(index)}</th>)}
+          {Array.from({ length: width }, (_, index) => <th key={index} className="sheet-letter" scope="col">{columnName(index)}
+            <span className="grid-column-resizer" role="separator" tabIndex={0} aria-orientation="vertical"
+              aria-label={t("grid.resizeColumn", "Resize column {column}", { column: columnName(index) })}
+              aria-valuemin={72} aria-valuemax={640} aria-valuenow={Math.round(columnWidths[index] ?? 164)}
+              onPointerDown={(event) => {
+                event.preventDefault(); event.stopPropagation();
+                const measured = event.currentTarget.parentElement?.getBoundingClientRect().width ?? 164;
+                resizing.current = { column: index, pointer: event.pointerId, x: event.clientX, width: measured };
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                const drag = resizing.current;
+                if (!drag || drag.pointer !== event.pointerId || drag.column !== index) return;
+                setColumnWidths((old) => ({ ...old, [index]: Math.max(72, Math.min(640, drag.width + event.clientX - drag.x)) }));
+              }}
+              onPointerUp={() => { resizing.current = null; }} onPointerCancel={() => { resizing.current = null; }}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault(); event.stopPropagation();
+                const measured = event.currentTarget.parentElement?.getBoundingClientRect().width ?? 164;
+                setColumnWidths((old) => ({ ...old, [index]: Math.max(72, Math.min(640, measured + (event.key === "ArrowRight" ? 16 : -16))) }));
+              }} />
+          </th>)}
         </tr></thead>
         <tbody>
           {shownRows.map((rowIndex) => {

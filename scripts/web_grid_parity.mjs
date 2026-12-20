@@ -238,6 +238,28 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("column widths can be changed without writing the note", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { grid } = await fullGrid(page);
+      const header = grid.locator("thead th.sheet-letter").first();
+      const before = await header.boundingBox();
+      const handle = grid.getByRole("separator", { name: "Resize column A" });
+      const box = await handle.boundingBox();
+      assert.ok(before && box);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2, { steps: 4 });
+      await page.mouse.up();
+      const after = await header.boundingBox();
+      assert.ok(after && after.width >= before.width + 60, `column width changed from ${before.width} to ${after?.width}`);
+      assert.equal(await source(page, notePath), note);
+    } finally { await context.close(); }
+  });
+
   await check("conversion waits for the current Markdown cell edit to be saved", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
