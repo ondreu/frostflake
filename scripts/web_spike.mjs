@@ -2641,6 +2641,11 @@ async function seeded(kind, url) {
   const browser = await browserType.launch();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    if (kind === "indexeddb") {
+      await context.addInitScript(() => {
+        Object.defineProperty(navigator.storage, "getDirectory", { value: undefined });
+      });
+    }
     const page = await context.newPage();
     page.on("pageerror", (error) => { throw error; });
     await page.goto(url);
@@ -2654,7 +2659,8 @@ async function seeded(kind, url) {
       const pad = (value) => String(value).padStart(2, "0");
       return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     });
-    const plan = await page.evaluate(async (day) => await window.pkmSpike.core.seedPlan(day), today);
+    const plan = await page.evaluate((day) => window.pkmSpike.core.seedPlan(day, true), today);
+    assert.equal(plan.length, 33, "object notebook starter plan");
     const byPath = new Map(Object.entries(await exportStore(page)));
     assert.equal(byPath.size, plan.length, `store holds the ${plan.length} seeded files`);
     for (const file of plan) {
@@ -2662,9 +2668,22 @@ async function seeded(kind, url) {
       assert.ok(stored, `seeded file ${file.path} is in the store`);
       assert.equal(Buffer.from(stored).toString("utf8"), file.source, `seeded bytes of ${file.path}`);
     }
-    const startHere = Buffer.from(byPath.get("Start here.md")).toString("utf8");
+    const startHere = Buffer.from(byPath.get("Notes/Start here.md")).toString("utf8");
     assert.ok(startHere.includes("Welcome to your new vault"));
     assert.ok(byPath.has(`Daily/${today}.md`), "today's daily note seeded");
+    for (const path of [".frostflake/notebook.json", "Templates/File.md", "Templates/Inbox item.md",
+      "Views/Files.base", "Views/Daily.base"]) {
+      assert.ok(byPath.has(path), `seeded object notebook file ${path}`);
+    }
+
+    // Keep the entire folder-notebook plan pinned independently of Welcome.
+    const folderPlan = await page.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20"));
+    const folderHash = createHash("sha256");
+    for (const { path, source } of folderPlan.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
+      folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
+    }
+    assert.equal(folderPlan.length, 29);
+    assert.equal(folderHash.digest("hex"), "d5353982b03f1909387907a4eff4e06f75f542eace172925a8bdcc44db4f4eff");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {

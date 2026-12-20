@@ -278,12 +278,13 @@ try {
   assert.equal(await joining.exited, 0, joining.errors());
   const laptopKey = joining.lines.find((line) => line.startsWith("joined; this device is ")).slice(-64);
   assert.equal(shown, laptopKey.slice(0, 16).match(/.{4}/g).join(" "));
-  assert.deepEqual(await files(laptop.vault), await files(vault));
-  // A new vault starts seeded (Start here, templates, ...); the two notes
-  // written above must be among the files that reached the laptop.
-  const laptopFiles = Object.keys(await files(laptop.vault));
-  for (const path of ["Inbox.md", "Projects/Pump.md", "Start here.md"]) {
-    assert.ok(laptopFiles.includes(path), `${path} reached the laptop: ${laptopFiles.join(", ")}`);
+  const desktopFiles = await files(vault);
+  const laptopFiles = await files(laptop.vault);
+  assert.deepEqual(laptopFiles, desktopFiles);
+  // Check the typed starter note's path as well as both probe-created notes.
+  for (const path of ["Inbox.md", "Projects/Pump.md", "Notes/Start here.md"]) {
+    assert.ok(Object.hasOwn(desktopFiles, path), `${path} exists on the desktop`);
+    assert.equal(laptopFiles[path], desktopFiles[path], `${path} reached the laptop byte for byte`);
   }
   await window.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status]\")?.textContent === 'Laptop was added. It now syncs with your devices.'");
   await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Laptop')");
