@@ -202,7 +202,7 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
 export function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <div className="set-row">
-      <div className="txt"><b>{title}</b><span>{hint}</span></div>
+      <div className="txt"><b>{title}</b>{hint && <span>{hint}</span>}</div>
       <div className="set-control">{children}</div>
     </div>
   );

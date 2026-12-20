@@ -145,6 +145,7 @@ function FileObjectPreview({ host, path }: { host: NoteHost; path: string }) {
   useEffect(() => {
     let live = true;
     setKind(null);
+    setProblem("");
     host.fileKind(path).then((next) => { if (live) setKind(next); }, (error) => { if (live) setProblem(errorMessage(error)); });
     return () => { live = false; };
   }, [host, path]);
@@ -152,7 +153,9 @@ function FileObjectPreview({ host, path }: { host: NoteHost; path: string }) {
     {problem && <p className="notice" role="alert">{problem}</p>}
     {kind?.kind === "image" && <ImageView host={host} path={path} mime={kind.mime} />}
     {kind?.kind === "text" && <TextView host={host} path={path} language={kind.language} />}
-    {kind && kind.kind !== "image" && kind.kind !== "text" && <ExternalFile host={host} path={path} kind={kind} />}
+    {kind && kind.kind !== "image" && kind.kind !== "text" && (hasMediaViewer(kind)
+      ? <MediaAttachment key={path} host={host} path={path} kind={kind} />
+      : <ExternalFile host={host} path={path} kind={kind} />)}
   </section>;
 }
 
@@ -1738,7 +1741,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               : <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
           )}
           {shownAttachment.kind.kind !== "image" && shownAttachment.kind.kind !== "text" && (
-            <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
+            hasMediaViewer(shownAttachment.kind)
+              ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
+              : <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
           )}
         </section>
       )}

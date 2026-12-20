@@ -53,3 +53,10 @@ test("in-progress checkboxes are mixed and board cards have no status switcher",
   assert.match(view, /onStatus=\{mode === "matrix" \?/);
   assert.match(source("ui.css"), /\.tcheck\.progress::after/);
 });
+
+test("PDF and audio share the in-app attachment renderer", () => {
+  const attachment = source("attachments.tsx");
+  assert.match(attachment, /lazy\(\(\) => import\("\.\/pdf-view"\)\)/);
+  assert.match(attachment, /<audio controls/);
+  assert.equal((source("editor.tsx").match(/<MediaAttachment\b/g) ?? []).length, 2);
+});
