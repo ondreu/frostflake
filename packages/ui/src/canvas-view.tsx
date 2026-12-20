@@ -103,6 +103,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   /** Positions and sizes shown before the file has them. */
   const [drafts, setDrafts] = useState<Record<string, Rect>>({});
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   const [selection, setSelection] = useState<Selection>(NOTHING);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [pending, setPending] = useState<{ from: string; fromSide: Side; point: Point; target?: { id: string; side: Side } } | null>(null);
@@ -212,7 +214,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     const element = frame.current;
     if (!element) return;
     const onWheel = (event: globalThis.WheelEvent) => {
-      if ((event.target as HTMLElement).closest(".canvas-popover, .canvas-text-editor, .canvas-card.scrolls")) return;
+      if ((event.target as HTMLElement).closest(".canvas-popover, .canvas-text-editor")) return;
       event.preventDefault();
       const rect = element.getBoundingClientRect();
       if (event.ctrlKey || event.metaKey) {
@@ -367,6 +369,12 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       if (touches.current.size === 2) {
         // A second finger turns whatever began into a pinch.
         const [a, b] = [...touches.current.values()];
+        const held = gesture.current;
+        if (held?.kind === "move" || held?.kind === "resize") {
+          // The drag is dropped unsaved: its cards go back to the file's places.
+          const ids = held.kind === "move" ? held.along.map((item) => item.id) : [held.id];
+          setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
+        }
         gesture.current = null;
         setGuides([]);
         setPending(null);
@@ -621,7 +629,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const { problems } = parsed.canvas;
 
   const finishText = (commit: boolean) => {
-    const current = editing;
+    // Escape moves focus to the card, which blurs the editor: commit once.
+    const current = editingRef.current;
+    editingRef.current = null;
     setEditing(null);
     if (!current || !commit) return;
     const node = byId.get(current.id);
