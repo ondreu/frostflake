@@ -433,7 +433,8 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
+  // Join is one of the two secondary Welcome tools under the short copy.
+  await window.click(await window.button("Join a synced notebook"));
   const localName = await window.css("form.welcome-card input:not([type])");
   await window.clear(localName);
   await window.type(localName, "Paired notes");
