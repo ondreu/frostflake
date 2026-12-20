@@ -29,7 +29,7 @@ const browserType = playwright[options.browser];
 assert.ok(browserType, `Unknown browser ${options.browser}`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const mcpBinary = resolve(positionals[0] ?? "target/debug/pkm-mcp");
-const dist = join(root, "apps/web/dist");
+const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
 const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
 const DAILY = "Daily/2026-12-05.md";
 const ACCENTS = "Inbox/Decomposed accents.md";

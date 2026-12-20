@@ -20,6 +20,10 @@ type Props = {
   edit: (at: GridPosition, value: string) => void | Promise<void>;
   /** Confirms that a completed edit is present before conversion can proceed. */
   verifyEdits?: (cells: { at: GridPosition; value: string }[]) => Promise<boolean>;
+  sheets?: { label: string }[];
+  activeSheet?: number;
+  onSheetChange?: (index: number) => void;
+  waitForWrites?: () => Promise<void>;
   /** Writes a whole pasted block as one undoable edit. */
   editCells: (cells: { at: GridPosition; value: string }[]) => void | Promise<void>;
   plan?: (edit: TableEdit) => void;
@@ -32,7 +36,8 @@ type Props = {
 };
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdits, editCells, plan, undo, redo, onFormula, exportXlsx }: Props) {
+export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdits, editCells, plan, undo, redo, onFormula, exportXlsx,
+  sheets, activeSheet, onSheetChange, waitForWrites }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
@@ -81,14 +86,16 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     try { pendingEdit.current = Promise.resolve(editCells(cells)).then(() => true, () => false); }
     catch { pendingEdit.current = Promise.resolve(false); }
   }
-  function requestConversion() {
-    if (!onFormula || converting) return;
+  function afterPendingEdit(action: () => void, switching: boolean) {
+    if (converting) return;
     setConverting(true);
     void (async () => {
       await pendingClipboard.current;
+      await waitForWrites?.();
       const last = lastEdits.current;
       if (!await pendingEdit.current || (last.length && verifyEdits && !await verifyEdits(last))) throw new Error("save failed");
-      onFormula();
+      action();
+      setConverting(false);
     })().catch(() => {
       setConverting(false);
       const last = lastEdits.current;
@@ -98,11 +105,14 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
         setTyping({ value: cell.draft, id: ++typingId.current });
         setFormulaHint(needsCsvForFormula(cell.draft));
       }
-      setStatus(last.length > 1
-        ? t("grid.saveCellsBeforeConvertFailed", "Could not save the cells. Try again before converting.")
-        : t("grid.saveBeforeConvertFailed", "Could not save the cell. Try again before converting."));
+      setStatus(switching
+        ? t("grid.saveBeforeSwitchFailed", "Could not save the cells. Try again before switching tables.")
+        : last.length > 1
+          ? t("grid.saveCellsBeforeConvertFailed", "Could not save the cells. Try again before converting.")
+          : t("grid.saveBeforeConvertFailed", "Could not save the cell. Try again before converting."));
     });
   }
+  function requestConversion() { if (onFormula) afterPendingEdit(onFormula, false); }
   // An undo/redo changes the order again, so a message from the earlier action
   // (such as "Writing this order to the note.") must not linger (R9).
   function actUndo() { setStatus(""); undo?.(); }
@@ -455,5 +465,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
       <span aria-label={t("grid.selectionSum", "Selection sum")}>{t("grid.sum", "Sum")}: {calculate(selectedValues, "sum") || "0"}</span>
       <span aria-label={t("grid.selectionCount", "Selection count")}>{t("grid.count", "Count")}: {calculate(selectedValues, "count")}</span>
     </div>
+    {sheets && sheets.length > 1 && <div className="grid-sheet-tabs" role="tablist" aria-label={t("grid.tablesInNote", "Tables in this note")}>
+      {sheets.map((sheet, index) => <button key={index} type="button" role="tab" aria-selected={index === activeSheet}
+        onClick={() => { if (index !== activeSheet && onSheetChange) afterPendingEdit(() => onSheetChange(index), true); }}>
+        {sheet.label}</button>)}
+    </div>}
   </div>;
 }

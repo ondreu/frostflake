@@ -33,3 +33,13 @@ test("the full-screen Markdown grid is loaded only when opened", async () => {
   assert.match(source, /lazy\(\(\) => import\("\.\/markdown-grid"\)/);
   assert.doesNotMatch(source, /import\s+\{\s*MarkdownGrid\s*\}\s+from/);
 });
+
+test("table tabs follow a uniquely moved table and refuse ambiguous duplicates", async () => {
+  const { tableTabIndex } = await import("../src/grid.ts");
+  const tables = [{ start: 10, hash: "first" }, { start: 50, hash: "second" }];
+  assert.equal(tableTabIndex(tables, { start: 50, hash: "second" }), 1);
+  assert.equal(tableTabIndex(tables, { start: 40, hash: "second" }), 1);
+  assert.equal(tableTabIndex(tables, { start: 50, hash: "old" }), 1);
+  assert.equal(tableTabIndex([{ start: 10, hash: "same" }, { start: 50, hash: "same" }], { start: 30, hash: "same" }), -1);
+  assert.equal(tableTabIndex(tables, { start: 80, hash: "gone" }), -1);
+});

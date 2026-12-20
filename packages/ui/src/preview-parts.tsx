@@ -5,7 +5,7 @@ import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
-import { nextInNoteCell } from "./grid";
+import { nextInNoteCell, tableTabIndex } from "./grid";
 import { FullScreen } from "./fullscreen";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
@@ -636,10 +636,12 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, onPlanEdit, onUndo, onRedo }: {
+export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, onCellsEdit, waitForTableWrites, onPlanEdit, onUndo, onRedo }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
+  tableUnits?: Unit[];
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   onCellsEdit: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
+  waitForTableWrites?: () => Promise<void>;
   /** Table structure edits (add or remove a row or column); shown only when given. */
   onStructure?: (unit: Unit, op: TableOp) => void;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
@@ -651,6 +653,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
   const cellOpen = useRef(false);
   const cellToken = useRef(0);
   const [fullscreen, setFullscreen] = useState(false);
+  const [sheetRef, setSheetRef] = useState<{ start: number; hash: string } | null>(null);
+  const [sheetVersion, setSheetVersion] = useState(0);
   const [handleMenu, setHandleMenu] = useState<{ kind: "row" | "column"; index: number; x: number; y: number } | null>(null);
   const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
   const [convert, setConvert] = useState<Unit | null>(null);
@@ -757,6 +761,14 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
   }
 
   const rows = unit.cells;
+  const tables = tableUnits ?? [unit];
+  const activeSheet = sheetRef ? tableTabIndex(tables, sheetRef) : tableTabIndex(tables, unit);
+  const sheet = activeSheet >= 0 ? tables[activeSheet] : null;
+  useEffect(() => {
+    if (fullscreen && sheet && sheetRef && (sheet.start !== sheetRef.start || sheet.hash !== sheetRef.hash)) {
+      setSheetRef({ start: sheet.start, hash: sheet.hash });
+    }
+  }, [fullscreen, sheet?.start, sheet?.hash, sheetRef]);
   const head = rows[0] ?? [];
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
@@ -834,7 +846,9 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
           aria-label={t("grid.addFormula", "Add formula")} title={t("grid.addFormula", "Add formula")}
           onClick={() => setConvert(unit)}><Icon name="code" /></button>}
         <button type="button" className="icobtn table-grid-open" aria-label={t("grid.fullScreen", "Full screen")}
-          title={t("grid.fullScreen", "Full screen")} onClick={() => setFullscreen(true)}><Icon name="table" /></button>
+          title={t("grid.fullScreen", "Full screen")} onClick={() => {
+            setSheetRef({ start: unit.start, hash: unit.hash }); setFullscreen(true);
+          }}><Icon name="table" /></button>
       </div>
       {canWrite && onPlanEdit && contextCell && <div className="table-context-actions" role="group" aria-label={t("grid.actions", "Cell actions")}>
         <button type="button" className="secondary" autoFocus onClick={() => {
@@ -924,24 +938,32 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
       )}
       {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
         <Suspense fallback={<p role="status">{t("grid.loading", "Loading table…")}</p>}>
-        <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
-          markdown={text(unit.start, unit.end)} canWrite={canWrite}
-          onFormula={canWrite ? () => { setFullscreen(false); setConvert(unit); } : undefined}
-          render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
-          edit={({ row, column }, value) => onCellsEdit(unit, [{ row, column, value }])}
+        {sheet ? <MarkdownGrid key={sheetVersion} rows={sheet.cells.map((row) => row.map((cell) => text(cell.start, cell.end)))}
+          markdown={text(sheet.start, sheet.end)} canWrite={canWrite}
+          sheets={tables.map((table, index) => ({ label: table.cells[0]?.map((cell) => text(cell.start, cell.end).trim()).filter(Boolean).join(" · ")
+            || t("grid.tableNumber", "Table {number}", { number: index + 1 }) }))}
+          activeSheet={activeSheet} onSheetChange={(index) => {
+            const target = tables[index];
+            if (target) { setSheetRef({ start: target.start, hash: target.hash }); setSheetVersion((value) => value + 1); }
+          }}
+          waitForWrites={waitForTableWrites}
+          onFormula={canWrite ? () => { setFullscreen(false); setConvert(sheet); } : undefined}
+          render={({ row, column }) => <InlineView nodes={sheet.cells[row]?.[column]?.inline ?? []} ctx={ctx} />}
+          edit={({ row, column }, value) => onCellsEdit(sheet, [{ row, column, value }])}
           verifyEdits={async (cells) => {
             const note = await ctx.host.readNote(ctx.notePath);
             const units = await ctx.host.blocks(note.source);
-            const current = units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start);
+            const current = units.find((candidate) => candidate.kind === "table" && candidate.start === sheet.start);
             return cells.every(({ at, value }) => {
               const target = current?.cells[at.row]?.[at.column];
               return !!target && sliceBytes(note.source, target.start, target.end) === value;
             });
           }}
-          editCells={(cells) => onCellsEdit(unit, cells.map(({ at, value }) => ({ ...at, value })))}
-          plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
+          editCells={(cells) => onCellsEdit(sheet, cells.map(({ at, value }) => ({ ...at, value })))}
+          plan={onPlanEdit && ((edit) => onPlanEdit(sheet, edit))}
           undo={onUndo} redo={onRedo}
           exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
+          : <p role="alert">{t("grid.tableMoved", "This table changed or moved. Close the grid and open it again.")}</p>}
         </Suspense>
       </FullScreen>}
     </div>

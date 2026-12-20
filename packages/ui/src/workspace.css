@@ -847,6 +847,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
 .fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
 .markdown-grid, .sheet-layout { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; height: 100%; }
+.markdown-grid { display: flex; flex-direction: column; }
+.markdown-grid > .fullscreen-table { flex: 1 1 0; min-height: 0; }
 .sheet-layout.sheet-formulas { grid-template-rows: auto auto auto minmax(0, 1fr); }
 .formula-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4);
   background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); font-family: var(--mono); min-width: 0; }
@@ -1088,6 +1090,11 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .grid-convert-link { border: 0; padding: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; }
 .grid-selection-status { display: flex; justify-content: flex-end; gap: var(--space-3); padding: var(--space-1) var(--space-3);
   color: var(--color-text-muted); font-size: var(--type-ui); }
+.grid-sheet-tabs { display: flex; gap: var(--space-1); overflow-x: auto; padding: var(--space-1) var(--space-2);
+  border-block-start: 1px solid var(--color-border); }
+.grid-sheet-tabs button { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: transparent; color: var(--color-text-muted); }
+.grid-sheet-tabs button[aria-selected="true"] { color: var(--color-text); border-block-end: 2px solid var(--color-focus); }
 .markdown-grid[aria-busy="true"] { pointer-events: none; }
 .u-table th { position: relative; }
 .table-grid-open, .table-formula-open {

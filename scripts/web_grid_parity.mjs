@@ -90,7 +90,7 @@ async function waitSource(page, path, test) {
   throw new Error(`the note never reached the expected bytes: ${JSON.stringify((await source(page, path)).slice(0, 180))}`);
 }
 async function fullGrid(page) {
-  await page.getByRole("button", { name: "Full screen", exact: true }).click();
+  await page.getByRole("button", { name: "Full screen", exact: true }).first().click();
   const dialog = page.getByRole("dialog", { name: "Table" });
   await dialog.waitFor();
   return { dialog, grid: dialog.getByRole("grid", { name: "Table" }) };
@@ -257,6 +257,88 @@ try {
       const after = await header.boundingBox();
       assert.ok(after && after.width >= before.width + 60, `column width changed from ${before.width} to ${after?.width}`);
       assert.equal(await source(page, notePath), note);
+    } finally { await context.close(); }
+  });
+
+  await check("sheet tabs switch between tables and edit only the chosen table", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      const path = "Two tables.md";
+      const sourceText = "# Tables\r\n\r\n| Fruit | Qty |\r\n| --- | --- |\r\n| Pear | 2 |\r\n\r\nBetween.\r\n\r\n| Tool | Count |\r\n| --- | --- |\r\n| Pump | 3 |\r\n\r\nEnd.\r\n";
+      await seed(page, path, sourceText);
+      await openNote(page, path);
+      const { dialog, grid } = await fullGrid(page);
+      await grid.waitFor();
+      const tabs = dialog.getByRole("tablist", { name: "Tables in this note" });
+      assert.equal(await tabs.getByRole("tab").count(), 2);
+      await tabs.getByRole("tab", { name: "Tool · Count" }).click();
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Tool · Count" }).waitFor();
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await dialog.getByRole("textbox", { name: "Cell contents" }).fill("8");
+      await dialog.getByRole("textbox", { name: "Cell contents" }).press("Enter");
+      const after = await waitSource(page, path, (text) => text.includes("| Pump | 8 |"));
+      assert.equal(after, sourceText.replace("| Pump | 3 |", "| Pump | 8 |"));
+      await tabs.getByRole("tab", { name: "Fruit · Qty" }).click();
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Fruit · Qty" }).waitFor();
+      assert.equal((await grid.locator('[data-grid-cell="B2"]').textContent())?.trim(), "2");
+      await page.evaluate(() => {
+        const store = window.pkmSpike.store;
+        const edit = store.edit.bind(store);
+        const held = new Promise((resolve) => { window.releaseTabEdit = resolve; });
+        store.edit = async (request) => { window.tabEditStarted = true; await held; return edit(request); };
+      });
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await dialog.getByRole("textbox", { name: "Cell contents" }).fill("7");
+      await tabs.getByRole("tab", { name: "Tool · Count" }).click();
+      await page.waitForFunction(() => window.tabEditStarted);
+      assert.equal(await tabs.getByRole("tab", { name: "Fruit · Qty" }).getAttribute("aria-selected"), "true");
+      await page.evaluate(() => window.releaseTabEdit());
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Tool · Count" }).waitFor();
+      const saved = sourceText.replace("| Pump | 3 |", "| Pump | 8 |").replace("| Pear | 2 |", "| Pear | 7 |");
+      assert.equal(await source(page, path), saved);
+      // An external edit above the open table must not be overwritten by a stale grid edit.
+      const external = "External change.\r\n\r\n" + saved;
+      await page.evaluate(async ([name, bytes]) => {
+        delete window.pkmSpike.store.edit;
+        await window.pkmSpike.store.put(name, Uint8Array.from(bytes));
+      }, [path, Array.from(new TextEncoder().encode(external))]);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await dialog.getByRole("textbox", { name: "Cell contents" }).fill("99");
+      await dialog.getByRole("textbox", { name: "Cell contents" }).press("Enter");
+      await page.getByText("The note changed elsewhere. The latest version is shown; change the cell again if it still applies.").waitFor();
+      assert.equal(await source(page, path), external);
+    } finally { await context.close(); }
+  });
+
+  await check("sheet switching waits for a pending structure edit", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      const path = "Tables with pending row.md";
+      const text = "| Fruit | Qty |\n| --- | --- |\n| Pear | 2 |\n\nBetween.\n\n| Tool | Count |\n| --- | --- |\n| Pump | 3 |\n";
+      await seed(page, path, text);
+      await openNote(page, path);
+      await page.evaluate(() => {
+        const store = window.pkmSpike.store;
+        const edit = store.edit.bind(store);
+        const held = new Promise((resolve) => { window.releaseStructure = resolve; });
+        store.edit = async (request) => { window.structureStarted = true; await held; return edit(request); };
+      });
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="A2"]').click();
+      await dialog.getByRole("button", { name: "Add row", exact: true }).click();
+      await page.waitForFunction(() => window.structureStarted);
+      const tabs = dialog.getByRole("tablist", { name: "Tables in this note" });
+      await tabs.getByRole("tab", { name: "Tool · Count" }).click();
+      await page.waitForTimeout(200);
+      const selected = await tabs.getByRole("tab", { name: "Fruit · Qty" }).getAttribute("aria-selected");
+      await page.evaluate(() => window.releaseStructure());
+      assert.equal(selected, "true", "the first table remains selected while its row is saving");
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Tool · Count" }).waitFor();
+      const after = await source(page, path);
+      assert.ok(after.startsWith("| Fruit | Qty |\n| --- | --- |\n| Pear | 2 |\n"));
+      assert.ok(after.endsWith("\nBetween.\n\n| Tool | Count |\n| --- | --- |\n| Pump | 3 |\n"));
     } finally { await context.close(); }
   });
 

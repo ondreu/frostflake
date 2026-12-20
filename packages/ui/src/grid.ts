@@ -31,3 +31,13 @@ export function nextInNoteCell(rows: string[][], at: { row: number; column: numb
 export function needsCsvForFormula(draft: string): boolean {
   return draft.startsWith("=");
 }
+
+/** Resolve a table after it changes or moves; never guess among equal hashes. */
+export function tableTabIndex(tables: { start: number; hash: string }[], selected: { start: number; hash: string }): number {
+  const exact = tables.findIndex((table) => table.start === selected.start && table.hash === selected.hash);
+  if (exact >= 0) return exact;
+  const matches = tables.map((table, index) => table.hash === selected.hash ? index : -1).filter((index) => index >= 0);
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) return -1;
+  return tables.findIndex((table) => table.start === selected.start);
+}
