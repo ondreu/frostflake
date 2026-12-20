@@ -144,7 +144,9 @@ try {
   await window.clear(name);
   await window.type(name, "Field notes");
   // New vaults default to a folder in Documents, shown before any picker.
-  await window.until("return document.querySelector('.welcome-default')?.textContent.includes('Frostflake') === true");
+  // The short Welcome no longer explains the default folder in a sentence;
+  // it shows the joined path itself before any picker.
+  await window.until("return document.querySelector('.welcome-location')?.textContent.includes('Frostflake') === true");
   await window.click(await window.button("Choose a folder…"));
   const target = join(places, "Field notes");
   await window.until("return document.querySelector('.welcome-location')?.textContent === arguments[0]", target);

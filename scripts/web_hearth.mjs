@@ -61,6 +61,10 @@ try {
   await page.evaluate(async () => {
     await window.pkmSpike.store.put("Hearth fixture.md", new TextEncoder().encode("# Hearth fixture\n\nSynthetic note.\n"));
   });
+  // Hearth is the default home now, so it mounts before this seed. Reload
+  // once so its file list includes the fixture before the search assertions.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
   await page.getByRole("button", { name: "Hearth", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".hearth")?.dataset.empty === "true");
   await capture("desktop-empty-dark");
@@ -503,7 +507,9 @@ try {
     assert.match(safetyText, /stopped/i, `a hung card must report that it stopped: ${safetyText.slice(-500)}`);
     // The single home button opens the chosen home (Hearth by default), so
     // close Hearth to check that every card worker unmounts on leaving it.
-    await spage.getByRole("button", { name: "Close Hearth", exact: true }).click();
+    // Closing the Hearth tab reopens the exclusive home. Leave for another
+    // view so the card workers really unmount.
+    await spage.locator('button[aria-label="Deep search"]').first().click();
     await spage.waitForFunction(() => !document.querySelector(".hearth-card"));
     assert.ok(true, "leaving Hearth unmounts every card worker");
   } finally { await safety.close(); }

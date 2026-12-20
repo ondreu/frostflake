@@ -1956,8 +1956,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   // Remount the cards in this same session so the new grants take effect
   // without losing the just-saved layout or restarting the app.
-  // Close the Hearth tab to leave the cards, then reopen from the home button.
-  await habits.click(await habits.css("button.workspace-tab-close[aria-label='Close Hearth']"));
+  // Closing the Hearth tab reopens the exclusive home; switch to another
+  // view to unmount the cards, then reopen from the home button.
+  await habits.click(await habits.css("button[aria-label='Deep search']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
   await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");

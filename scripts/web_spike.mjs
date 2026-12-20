@@ -330,6 +330,20 @@ async function holdWrites(page) {
   });
 }
 
+// pkmSpike is published during render, before the editor's shortcut effect
+// attaches. After a reload, wait for a durable shell control before sending
+// Ctrl+K, and report the page state if the switcher did not open.
+async function openSwitcher(page) {
+  await page.waitForFunction(() => !!document.querySelector('button[aria-label="Deep search"]'));
+  await page.keyboard.press("Control+K");
+  const dialog = page.getByRole("dialog", { name: "Go to file" });
+  try { await dialog.waitFor(); }
+  catch (error) {
+    throw new Error(`Ctrl+K did not open the switcher; page: ${(await page.locator("body").innerText()).slice(0, 300)}`, { cause: error });
+  }
+  return dialog.getByRole("combobox");
+}
+
 // Waits until the stored text of a file satisfies `ready`, and returns it.
 async function waitForStored(page, path, ready) {
   const deadline = Date.now() + 10_000;
@@ -1375,8 +1389,7 @@ async function scenario(kind, url, workspace) {
 
   // Bases: the automatic view lists every note, typed; a cell edit is one
   // property edit planned by the core, and a row opens its note.
-  await page.keyboard.press("Control+K");
-  await page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox").fill("/open all notes view");
+  await (await openSwitcher(page)).fill("/open all notes view");
   await page.getByRole("option", { name: /^Open all notes view/ }).click();
   const grid = page.locator("table.base-grid");
   await grid.waitFor();
@@ -2286,8 +2299,7 @@ async function scenario(kind, url, workspace) {
   // Bases: one cell's save is in flight while another cell is typed in.
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.keyboard.press("Control+K");
-  await page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox").fill("/open all notes view");
+  await (await openSwitcher(page)).fill("/open all notes view");
   await page.getByRole("option", { name: /^Open all notes view/ }).click();
   const baseGrid = page.locator("table.base-grid");
   await baseGrid.waitFor();
