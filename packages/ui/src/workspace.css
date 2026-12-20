@@ -1080,14 +1080,20 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .grid-formula-hint { margin: 0; padding: 4px 12px; color: var(--text-secondary, var(--ink-2)); }
 .grid-convert-link { border: 0; padding: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; }
 .u-table th { position: relative; }
-.table-grid-open {
+.table-grid-open, .table-formula-open {
   position: absolute; z-index: 4; inset: var(--space-1) var(--space-1) auto auto;
   width: 26px; height: 26px; padding: 0; border-radius: var(--radius-control);
   background: var(--color-surface); color: var(--color-text-muted); opacity: 0;
   box-shadow: none;
 }
-.note-table:hover .table-grid-open, .table-grid-open:focus-visible { opacity: 1; }
-.table-grid-open:hover { background: var(--color-surface-2); color: var(--color-text); }
+.table-formula-open { inset-inline-end: calc(var(--space-1) + 30px); }
+.note-table:hover :is(.table-grid-open, .table-formula-open), :is(.table-grid-open, .table-formula-open):focus-visible { opacity: 1; }
+:is(.table-grid-open, .table-formula-open):hover { background: var(--color-surface-2); color: var(--color-text); }
+.table-edge-actions { display: flex; justify-content: flex-end; gap: var(--space-1); }
+.table-edge-add { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: var(--radius-control);
+  background: var(--color-surface); color: var(--color-text-muted); opacity: 0; }
+.note-table:hover .table-edge-add, .table-edge-add:focus-visible { opacity: 1; }
+@media (hover: none) { .table-grid-open, .table-formula-open, .table-edge-add { opacity: 1; } }
 .table-handle { position: absolute; z-index: 5; }
 .table-handle-trigger {
   display: grid; place-items: center; width: 18px; height: 18px; padding: 0;

@@ -636,7 +636,7 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, onStructure, onPlanEdit, onUndo, onRedo }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, onPlanEdit, onUndo, onRedo }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   onCellsEdit: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
@@ -761,23 +761,6 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
   const bodyRows = rows.length - 1;
-  const tools = canWrite && onStructure ? (
-    <>
-      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addRow" })}>Add row</button>
-      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addColumn" })}>Add column</button>
-      {bodyRows > 0 && (
-        <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "removeRow", row: rows.length - 1 })}>
-          Remove row
-        </button>
-      )}
-      {head.length > 1 && (
-        <button type="button" className="secondary"
-          onClick={() => onStructure(unit, { kind: "removeColumn", column: head.length - 1 })}>
-          Remove column
-        </button>
-      )}
-    </>
-  ) : undefined;
   /** Opens the structure menu beside its handle, in a fixed layer above the table. */
   function openHandle(kind: "row" | "column", index: number, event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -847,10 +830,10 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
   return (
     <div className="note-table">
       <div className="table-tools">
-        {tools}
-        {canWrite && <button type="button" className="secondary" data-add-formula
-          onClick={() => setConvert(unit)}>Add formula</button>}
-        <button type="button" className="icobtn" aria-label={t("grid.fullScreen", "Full screen")}
+        {canWrite && <button type="button" className="icobtn table-formula-open" data-add-formula
+          aria-label={t("grid.addFormula", "Add formula")} title={t("grid.addFormula", "Add formula")}
+          onClick={() => setConvert(unit)}><Icon name="code" /></button>}
+        <button type="button" className="icobtn table-grid-open" aria-label={t("grid.fullScreen", "Full screen")}
           title={t("grid.fullScreen", "Full screen")} onClick={() => setFullscreen(true)}><Icon name="table" /></button>
       </div>
       {canWrite && onPlanEdit && contextCell && <div className="table-context-actions" role="group" aria-label={t("grid.actions", "Cell actions")}>
@@ -870,6 +853,28 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
         <button type="button" className="secondary" disabled={head.length < 2} onClick={() => {
           onPlanEdit(unit, { op: "delete_column", column: contextCell.column }); setContextCell(null);
         }}>{t("grid.removeColumn", "Remove column")}</button>
+        {([[-1, "grid.moveRowUp", "Move row up"], [1, "grid.moveRowDown", "Move row down"]] as const).map(([step, key, label]) =>
+          <button key={key} type="button" className="secondary"
+            disabled={contextCell.row === 0 || contextCell.row + step < 1 || contextCell.row + step >= rows.length}
+            onClick={() => { onPlanEdit(unit, { op: "move_row", from: contextCell.row, to: contextCell.row + step }); setContextCell(null); }}>
+            {t(key, label)}</button>)}
+        {([[-1, "grid.moveColumnLeft", "Move column left"], [1, "grid.moveColumnRight", "Move column right"]] as const).map(([step, key, label]) =>
+          <button key={key} type="button" className="secondary"
+            disabled={contextCell.column + step < 0 || contextCell.column + step >= head.length}
+            onClick={() => { onPlanEdit(unit, { op: "move_column", from: contextCell.column, to: contextCell.column + step }); setContextCell(null); }}>
+            {t(key, label)}</button>)}
+        <label>{t("grid.alignment", "Column alignment")}
+          <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
+            const alignment = event.currentTarget.value as "none" | "left" | "center" | "right";
+            onPlanEdit(unit, { op: "set_alignment", column: contextCell.column, alignment }); setContextCell(null);
+          }}>
+            <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
+            <option value="none">{t("grid.unsetAlignment", "Default")}</option>
+            <option value="left">{t("grid.left", "Left")}</option>
+            <option value="center">{t("grid.center", "Center")}</option>
+            <option value="right">{t("grid.right", "Right")}</option>
+          </select>
+        </label>
         <button type="button" className="secondary" onClick={() => setContextCell(null)}>{t("common.cancel", "Cancel")}</button>
       </div>}
       {convert && <div className="banner" role="dialog" aria-label="Convert table">
@@ -896,6 +901,12 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
           </tbody>
         </table>
       </div>
+      {withHandles && <div className="table-edge-actions">
+        <button type="button" className="table-edge-add" aria-label={t("grid.addRow", "Add row")}
+          title={t("grid.addRow", "Add row")} onClick={() => onPlanEdit?.(unit, { op: "insert_row", row: rows.length })}>+</button>
+        <button type="button" className="table-edge-add" aria-label={t("grid.addColumn", "Add column")}
+          title={t("grid.addColumn", "Add column")} onClick={() => onPlanEdit?.(unit, { op: "insert_column", column: head.length })}>+</button>
+      </div>}
       {handleMenu && (
         <div className="table-handle-menu floating" role="menu"
           style={{ left: handleMenu.x, top: handleMenu.y }}

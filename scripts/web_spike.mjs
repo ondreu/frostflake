@@ -2093,6 +2093,10 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, TABLE, "preview");
+  assert.equal(await page.locator(".preview .table-tools button.secondary").count(), 0,
+    "the in-note table does not show large action buttons");
+  await page.getByRole("button", { name: "Add row", exact: true }).waitFor({ state: "attached" });
+  await page.getByRole("button", { name: "Add column", exact: true }).waitFor({ state: "attached" });
   await page.locator('.preview [data-cell="2:1"]').click();
   await page.getByLabel("Row 2, column 2").fill("1");
   // Tab at the last cell commits without inserting a row. Enter now moves down.
