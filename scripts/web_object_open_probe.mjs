@@ -85,13 +85,25 @@ async function run(browser, kind) {
 
     const opened = [];
     const check = async (label, expected) => {
+      // Base views render a table, an empty-state sentence, or an error. Wait
+      // for any of those before reading status, so the assertion sees the
+      // settled state rather than the boot shell.
+      await page.waitForFunction((selector) => {
+        const body = document.body?.innerText ?? "";
+        return Boolean(document.querySelector(`${selector}, .base-scroll, .notice[role="alert"]`))
+          || /Not valid UTF-8|not valid UTF-8|No notes match this view/.test(body);
+      }, expected ?? ".doc-scroll", { timeout: 15_000 }).catch(() => undefined);
       const messages = [
         ...await page.locator('[role="status"]').allTextContents(),
         ...await page.locator('[role="alert"]').allTextContents(),
       ].join(" | ");
       assert.doesNotMatch(messages, /not valid UTF-8/i, `${kind} ${label}: status was "${messages}"`);
       assert.doesNotMatch(messages, /temporarily unavailable|could not be read/i, `${kind} ${label}: status was "${messages}"`);
-      if (expected) await page.locator(expected).first().waitFor({ timeout: 6000 });
+      if (expected) {
+        const body = await page.locator("body").innerText();
+        const shown = await page.locator(expected).count() > 0 || /No notes match this view/.test(body);
+        assert.ok(shown, `${kind} ${label}: expected ${expected} or the empty-state sentence; body "${body.slice(0, 400)}"`);
+      }
       opened.push(`${label} -> ${expected ?? "opened"}`);
       await page.screenshot({ path: join(shots, `${kind}-${opened.length}-${label.replace(/[^\w.-]+/g, "_")}.png`) });
     };

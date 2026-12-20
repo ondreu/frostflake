@@ -9,6 +9,25 @@ export const MISSING_NOTE_MESSAGE = "This note was moved or deleted. Refresh the
 export const HOST_UNAVAILABLE_MESSAGE = "A browser file is temporarily unavailable. Refresh the file list and try again.";
 
 /**
+ * One row for a base view, from exact stored bytes. A file that is not a note
+ * contributes its facts only: it must never be read through the note revision
+ * path (which requires UTF-8) or decoded, or a single binary attachment would
+ * break every view of the vault.
+ */
+export function baseViewRow(path: string, bytes: Uint8Array): {
+  path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string;
+} | null {
+  const row = { path, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" };
+  if (!/\.md$/i.test(path)) return row;
+  try {
+    // A note with invalid UTF-8 is not a note, as on the desktop host.
+    return { ...row, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A failed read says "missing" only when the path is really gone. A stale OPFS
  * handle or a concurrent write can fail on a note that still exists; that is
  * a browser failure, not a deleted note.

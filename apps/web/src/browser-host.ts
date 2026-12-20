@@ -15,7 +15,7 @@ import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
-import { describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
+import { baseViewRow, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -3021,23 +3021,19 @@ export function browserHost(
         !path.split("/").some((part) => part.startsWith(".")) && !isTemplatePath(path, templatesFolder));
       const notes = [];
       for (const path of paths) {
-        const { bytes } = await store.read(path);
-        if (!/\.md$/i.test(path)) {
-          notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" });
-          continue;
-        }
-        let text: string;
-        try {
-          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-        } catch {
-          continue; // Not UTF-8: not a note, as on the desktop.
-        }
-        notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text });
+        // Read exact bytes, not a note snapshot: `store.read` requires UTF-8
+        // and would make every view fail as soon as the vault holds a binary
+        // File attachment. Base rows take text only from notes.
+        const bytes = await store.readBytes(path);
+        if (bytes === null) continue;
+        const row = baseViewRow(path, bytes);
+        if (row) notes.push(row);
       }
       let source: string | null = null;
       if (base !== null) {
         try {
-          source = new TextDecoder().decode((await store.read(base)).bytes);
+          const bytes = await store.readBytes(base);
+          source = bytes === null ? null : new TextDecoder().decode(bytes);
         } catch (error) {
           throw failed("note_not_found", `The base ${base} could not be read: ${describe(error)}`);
         }
