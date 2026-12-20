@@ -1377,7 +1377,7 @@ async function scenario(kind, url, workspace) {
   // property edit planned by the core, and a row opens its note.
   await page.keyboard.press("Control+K");
   await page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox").fill("/open all notes view");
-  await page.getByRole("option", { name: "Open all notes view", exact: true }).click();
+  await page.getByRole("option", { name: /^Open all notes view/ }).click();
   const grid = page.locator("table.base-grid");
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
@@ -2288,7 +2288,7 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   await page.keyboard.press("Control+K");
   await page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox").fill("/open all notes view");
-  await page.getByRole("option", { name: "Open all notes view", exact: true }).click();
+  await page.getByRole("option", { name: /^Open all notes view/ }).click();
   const baseGrid = page.locator("table.base-grid");
   await baseGrid.waitFor();
   await holdWrites(page);

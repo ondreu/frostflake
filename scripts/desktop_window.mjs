@@ -348,7 +348,7 @@ try {
   // lists every note; reading it writes nothing.
   await openSwitcher(window);
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), "/open all notes view");
-  await window.click(await window.find("xpath", "//dialog[@aria-label='Go to file']//*[@role='option'][normalize-space()='Open all notes view']"));
+  await window.click(await window.find("xpath", "//dialog[@aria-label='Go to file']//*[@role='option'][.//span[normalize-space()='Open all notes view']]"));
   // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
   await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),

@@ -89,7 +89,7 @@ async function openBases(page) {
   await page.keyboard.press("Control+K");
   const switcher = page.getByRole("dialog", { name: "Go to file" });
   await switcher.getByRole("combobox").fill("/open all notes view");
-  await switcher.getByRole("option", { name: "Open all notes view", exact: true }).click();
+  await switcher.getByRole("option", { name: /^Open all notes view/ }).click();
   await page.locator("section.base-view").waitFor();
 }
 async function seedPage(page) {
