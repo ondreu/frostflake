@@ -1384,6 +1384,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${second}"]') !== null`);
   assert.match(await readFile(join(objectsVault, second), "utf8"), /type: Person\n/);
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Databases']"));
+  // The Databases list is a lazy chunk: wait for its row before clicking it.
+  await objectsWindow.until("return document.querySelector(\"nav[aria-label='Databases'] button[data-base='People/Person.base']\") !== null");
   await objectsWindow.click(await objectsWindow.css("nav[aria-label='Databases'] button[data-base='People/Person.base']"));
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
