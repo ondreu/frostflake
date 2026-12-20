@@ -1,86 +1,144 @@
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { anchorFloating } from "./menu-anchor";
+import { EMBED_HEIGHTS, blockMenu, type BlockFacts } from "./block-menu-model";
 import type { BlockId, BlockKindTarget, BlockPlan } from "./host";
 
-const transforms: { kind: BlockKindTarget; label: string }[] = [
-  { kind: "paragraph", label: t("block.paragraph", "Text") },
-  { kind: { heading: 1 }, label: t("block.heading1", "Heading 1") },
-  { kind: { heading: 2 }, label: t("block.heading2", "Heading 2") },
-  { kind: { heading: 3 }, label: t("block.heading3", "Heading 3") },
-  { kind: "bulletList", label: t("block.bullets", "Bulleted list") },
-  { kind: "numberedList", label: t("block.numbers", "Numbered list") },
-  { kind: "task", label: t("block.task", "Task") },
-  { kind: "quote", label: t("block.quote", "Quote") },
-  { kind: "codeFence", label: t("block.code", "Code block") },
+const transforms: { kind: BlockKindTarget; key: string; label: string }[] = [
+  { kind: "paragraph", key: "paragraph", label: t("block.paragraph", "Text") },
+  { kind: { heading: 1 }, key: "heading:1", label: t("block.heading1", "Heading 1") },
+  { kind: { heading: 2 }, key: "heading:2", label: t("block.heading2", "Heading 2") },
+  { kind: { heading: 3 }, key: "heading:3", label: t("block.heading3", "Heading 3") },
+  { kind: "bulletList", key: "bulletList", label: t("block.bullets", "Bulleted list") },
+  { kind: "numberedList", key: "numberedList", label: t("block.numbers", "Numbered list") },
+  { kind: "task", key: "task", label: t("block.task", "Task") },
+  { kind: "quote", key: "quote", label: t("block.quote", "Quote") },
+  { kind: "codeFence", key: "codeFence", label: t("block.code", "Code block") },
 ];
 
 type Props = {
   unit: BlockId;
   up?: BlockId;
   down?: BlockId | null;
-  canTransform: boolean;
+  facts: BlockFacts;
+  /** The block's current kind key (see `transforms`), left out of "Turn into". */
+  current?: string;
   onStep: (plan: BlockPlan) => void;
   onSource?: () => void;
+  onCopyLink?: () => void;
+  onHeight?: (height: number) => void;
   onDrag: (event: DragEvent) => void;
   onDragEnd: () => void;
 };
 
-/** The block handle also provides the full keyboard path for a move. */
-export function BlockControls({ unit, up, down, canTransform, onStep, onSource, onDrag, onDragEnd }: Props) {
-  const menu = useRef<HTMLDetailsElement>(null);
-  const summary = useRef<HTMLElement>(null);
+/**
+ * The block handle: a quiet grip in the left gutter (shown on hover or focus,
+ * always reachable by keyboard) that drags the block and opens a short menu.
+ * The menu also provides the full keyboard path for a move.
+ */
+export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onHeight, onDrag, onDragEnd }: Props) {
+  const grip = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const editSource = t("block.editSource", "Edit source");
+  const [turning, setTurning] = useState(false);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const entries = blockMenu(facts);
+
+  function close(refocus = true) {
+    setOpen(false);
+    setTurning(false);
+    if (refocus) grip.current?.focus();
+  }
   function apply(plan: BlockPlan) {
-    if (menu.current) menu.current.open = false;
-    summary.current?.focus();
+    close();
     onStep(plan);
   }
+
+  // The menu is fixed to the viewport under the grip, flipped above near the bottom.
+  useLayoutEffect(() => {
+    if (!open || !grip.current || !menu.current) return;
+    const rect = grip.current.getBoundingClientRect();
+    const placed = anchorFloating(
+      { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+      { width: menu.current.offsetWidth, height: menu.current.offsetHeight },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    setAt({ left: placed.left, top: placed.top });
+  }, [open, turning]);
+
+  useEffect(() => {
+    if (!open) return;
+    menu.current?.querySelector<HTMLElement>("[role=menuitem]:not([disabled])")?.focus();
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && !menu.current?.contains(target) && !grip.current?.contains(target)) close(false);
+    };
+    const away = () => close(false);
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("scroll", away, { capture: true, passive: true });
+    window.addEventListener("resize", away);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("scroll", away, { capture: true });
+      window.removeEventListener("resize", away);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  function keys(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (turning) setTurning(false);
+      else close();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    const items = Array.from(menu.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not([disabled])") ?? []);
+    if (!items.length) return;
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items[next].focus();
+  }
+
+  const item = (id: string, label: string, run: () => void, disabled = false, danger = false) => (
+    <button key={id} type="button" role="menuitem" className={danger ? "block-menu-item danger" : "block-menu-item"}
+      disabled={disabled} onClick={run}>{label}</button>
+  );
+
   return (
     <div className="block-tools" contentEditable={false}>
-      <details ref={menu} onToggle={(event) => setOpen(event.currentTarget.open)} onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget) && menu.current) menu.current.open = false;
-      }} onKeyDown={(event) => {
-        if (event.key !== "Escape" || !menu.current?.open) return;
-        event.preventDefault();
-        event.stopPropagation();
-        menu.current.open = false;
-        summary.current?.focus();
-      }}>
-        <summary ref={summary} className="icobtn" aria-label={t("block.options", "Block options")}
-          draggable="true" onDragStart={onDrag} onDragEnd={onDragEnd}><Icon name="dots" /></summary>
-        {open && <div className="block-menu">
-          <button type="button" className="secondary" disabled={!up} onClick={() => up && apply({ op: "move", units: [unit], before: up })}>
-            {t("block.moveUp", "Move up")}
-          </button>
-          <button type="button" className="secondary" disabled={down === undefined}
-            onClick={() => down !== undefined && apply({ op: "move", units: [unit], before: down })}>
-            {t("block.moveDown", "Move down")}
-          </button>
-          <button type="button" className="secondary" onClick={() => apply({ op: "duplicate", units: [unit] })}>
-            {t("block.duplicate", "Duplicate")}
-          </button>
-          <button type="button" className="secondary" onClick={() => apply({ op: "delete", units: [unit] })}>
-            {t("block.delete", "Delete block")}
-          </button>
-          {canTransform && <label>{t("block.turnInto", "Turn into")}
-            <select aria-label={t("block.turnInto", "Turn into")} value="" onChange={(event) => {
-              const transform = transforms[Number(event.currentTarget.value)];
-              if (transform) apply({ op: "transform", unit, kind: transform.kind });
-            }}>
-              <option value="" disabled>{t("block.chooseKind", "Choose a block kind")}</option>
-              {transforms.map(({ label }, index) => <option key={label} value={index}>{label}</option>)}
-            </select>
-          </label>}
-          {onSource && <button type="button" className="secondary" onClick={() => {
-            if (menu.current) menu.current.open = false;
-            onSource();
-          }}>{editSource}</button>}
-        </div>}
-      </details>
-      {onSource && <button type="button" className="icobtn block-source-open"
-        aria-label={editSource} title={editSource} onClick={onSource}><Icon name="code" /></button>}
+      <button ref={grip} type="button" className="block-grip" aria-label={t("block.options", "Block options")}
+        title={t("block.handle", "Drag to move, click for options")}
+        aria-haspopup="menu" aria-expanded={open} draggable="true" onDragStart={onDrag} onDragEnd={onDragEnd}
+        onClick={() => (open ? close() : setOpen(true))}><Icon name="grip" /></button>
+      {open && <div ref={menu} className="block-menu" role="menu" aria-label={t("block.options", "Block options")}
+        style={at ? { left: at.left, top: at.top } : { visibility: "hidden" }} onKeyDown={keys}>
+        {turning ? <>
+          {item("back", `‹ ${t("block.turnInto", "Turn into")}`, () => setTurning(false))}
+          {transforms.filter(({ key }) => key !== current).map(({ kind, key, label }) =>
+            item(`turn-${key}`, label, () => apply({ op: "transform", unit, kind })))}
+        </> : entries.map((entry, index) => {
+          switch (entry.id) {
+            case "turnInto": return item("turnInto", `${t("block.turnInto", "Turn into")} ›`, () => setTurning(true));
+            case "duplicate": return item("duplicate", t("block.duplicate", "Duplicate"), () => apply({ op: "duplicate", units: [unit] }));
+            case "moveUp": return item("moveUp", t("block.moveUp", "Move up"), () => up && apply({ op: "move", units: [unit], before: up }), !up);
+            case "moveDown": return item("moveDown", t("block.moveDown", "Move down"),
+              () => down !== undefined && apply({ op: "move", units: [unit], before: down }), down === undefined);
+            case "copyLink": return item("copyLink", t("block.copyLink", "Copy link"), () => { close(); onCopyLink?.(); }, !onCopyLink);
+            case "editSource": return item("editSource", t("block.editSource", "Edit source"), () => { close(false); onSource?.(); }, !onSource);
+            case "height": {
+              const label = EMBED_HEIGHTS.find(({ value }) => value === entry.value)?.label ?? String(entry.value);
+              return item(`height-${index}`, t("block.height", "Height: {size}", { size: t(`block.height${label}`, label) }),
+                () => { close(); onHeight?.(entry.value); }, !onHeight);
+            }
+            case "delete": return item("delete", t("block.delete", "Delete block"), () => apply({ op: "delete", units: [unit] }), false, true);
+          }
+        })}
+      </div>}
     </div>
   );
 }

@@ -4019,7 +4019,9 @@ async function rendering(kind, url) {
     await fold.press("Enter");
     await detail.waitFor();
     await unchanged();
-    await callout.getByRole("button", { name: "Edit source" }).press("Enter");
+    // Editor polish: "Edit source" lives only in the block handle's menu.
+    await callout.getByLabel("Block options").press("Enter");
+    await callout.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const draft = callout.getByRole("textbox", { name: "Block Markdown" });
     await draft.fill((await draft.inputValue()).replace("nested detail", "new detail"));
     await callout.getByRole("button", { name: "Done", exact: true }).click();
@@ -4293,8 +4295,8 @@ async function blockControls(kind, url) {
     await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
     await history.waitFor({ state: "detached" });
     assert.equal(await page.getByLabel("View options", { exact: true }).evaluate((control) => control === document.activeElement), true);
-    await html.getByRole("button", { name: "Edit source" }).focus();
-    await html.getByRole("button", { name: "Edit source" }).press("Enter");
+    await html.getByLabel("Block options").press("Enter");
+    await html.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const source = html.getByRole("textbox", { name: "Block Markdown" });
     assert.match(await source.inputValue(), /^<div><strong>Original<\/strong><\/div>/);
     await source.fill((await source.inputValue()).replace("Original", "Revised"));
@@ -4304,8 +4306,8 @@ async function blockControls(kind, url) {
     assert.deepEqual((await exportStore(page))[path], encode(expected), "leaving the block edits only its source bytes");
 
     const math = page.locator(".preview [data-unit=math_block]");
-    await math.getByRole("button", { name: "Edit source" }).focus();
-    await math.getByRole("button", { name: "Edit source" }).press("Enter");
+    await math.getByLabel("Block options").press("Enter");
+    await math.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const formula = math.getByRole("textbox", { name: "Block Markdown" });
     assert.match(await formula.inputValue(), /x \+ 1/);
     await formula.fill((await formula.inputValue()).replace("1", "3"));
@@ -4315,7 +4317,7 @@ async function blockControls(kind, url) {
 
     const paragraph = page.locator(".preview [data-unit=paragraph]").filter({ hasText: "A nearby note." });
     await paragraph.getByLabel("Block options").press("Enter");
-    await paragraph.getByRole("button", { name: "Duplicate" }).click();
+    await paragraph.getByRole("menuitem", { name: "Duplicate" }).click();
     await page.waitForFunction(() => [...document.querySelectorAll(".preview [data-unit=paragraph]")]
       .filter((block) => block.querySelector("p")?.textContent === "A nearby note.").length === 2);
     const duplicated = (await exportStore(page))[path].toString("utf8");

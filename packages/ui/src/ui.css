@@ -709,6 +709,13 @@ figure.mermaid {
 .u-code .diagram-note { margin: 0 0 8px; padding: 0 12px; }
 
 /* HTML embeds (```artefact): a sandboxed frame at a fixed height. */
+/* A clean window: no caption, no settings row; Full screen appears on hover or focus. */
+.embed-window { position: relative; padding: 0; overflow: hidden; }
+.embed-window > .embed-full { position: absolute; z-index: 1; inset: 6px 6px auto auto; width: 28px; height: 28px; min-height: 0;
+  padding: 0; border-radius: var(--radius-subtle, 6px); background: var(--panel); opacity: 0; transition: opacity .12s ease; }
+.embed-window > .embed-full::before { content: "\2922"; font-size: 15px; line-height: 1; }
+.embed-window:is(:hover, :focus-within) > .embed-full { opacity: .92; }
+@media (hover: none) { .embed-window > .embed-full { opacity: .92; } }
 .artefact-tools, .table-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
 .table-tools { flex-wrap: wrap; gap: 4px; }
 .table-tools button { white-space: nowrap; }

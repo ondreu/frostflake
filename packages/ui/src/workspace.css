@@ -908,55 +908,74 @@ summary.tag-row { list-style: none; cursor: pointer; }
   .grid-tools > * { flex: 0 0 auto; }
   .grid-pill { max-width: 100%; }
 }
+/* The block handle: a quiet grip in the left gutter, never over the text. */
 .block-tools {
   position: absolute;
-  inset: 2px auto auto -24px;
+  inset: 2px auto auto -28px;
   display: flex;
-  gap: 0;
   z-index: 1;
 }
-.block-tools > details[open] { z-index: 2; }
-.block-tools summary {
+.block-grip {
   display: grid;
   place-items: center;
   width: 20px;
-  min-height: 28px;
+  height: 24px;
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius-subtle);
   background: transparent;
   color: var(--color-text-muted);
   cursor: grab;
-  list-style: none;
   opacity: 1;
+  transition: opacity .12s ease, background-color .12s ease;
 }
-.block-tools summary::-webkit-details-marker { display: none; }
-.block-tools summary:hover, .block-tools summary:focus-visible {
+.block-grip:hover, .block-grip:focus-visible, .block-grip[aria-expanded="true"] {
   background: var(--color-surface-2);
   color: var(--color-text);
   opacity: 1;
 }
-.block-tools summary .icon { width: 14px; height: 14px; }
-.block-tools:has(details[open]) summary { opacity: 1; }
+.block-grip .icon { width: 16px; height: 16px; }
 @media (hover: hover) and (pointer: fine) {
-  .block-tools summary { opacity: 0; }
-  .unit:is(:hover, :focus-within) > .block-controls > .block-tools > details > summary,
-  .block-tools:has(details[open]) summary { opacity: 1; }
+  .block-grip { opacity: 0; }
+  .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip,
+  .block-grip:focus-visible, .block-grip[aria-expanded="true"] { opacity: 1; }
 }
-.preview .unit:has(> .block-controls details[open]) { z-index: 3; }
+.preview .unit:has(> .block-controls .block-menu) { z-index: 3; }
 .preview .unit:has(> .block-controls .block-source) > :not(.block-controls) { display: none; }
 .block-menu {
-  position: absolute;
-  inset: calc(100% + var(--space-1)) auto auto 0;
+  position: fixed;
+  z-index: 60;
   display: grid;
-  min-width: 190px;
-  max-width: min(260px, 76vw);
-  gap: var(--space-1);
-  padding: var(--space-2);
+  min-width: 176px;
+  max-width: min(240px, 76vw);
+  max-height: min(420px, calc(100vh - 16px));
+  overflow-y: auto;
+  gap: 0;
+  padding: var(--space-1);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   box-shadow: var(--elevation-popover);
+}
+.block-menu-item {
+  justify-content: flex-start;
+  min-height: 30px;
+  height: auto;
+  padding: 4px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-subtle);
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: start;
+}
+.block-menu-item:hover:not(:disabled), .block-menu-item:focus-visible { background: var(--color-surface-2); }
+.block-menu-item:disabled { color: var(--color-text-muted); opacity: .6; }
+.block-menu-item.danger { color: var(--color-danger, #b42318); border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-subtle) var(--radius-subtle); margin-top: 2px; }
+@media (pointer: coarse) {
+  .block-menu-item { min-height: 44px; }
+  .block-grip { width: 22px; height: 32px; }
 }
 .block-source { display: grid; min-width: 0; gap: var(--space-3); padding: var(--space-3) 0; }
 .block-source textarea { width: 100%; background: var(--color-surface); font-family: var(--mono); resize: vertical; }
@@ -986,12 +1005,12 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .task-query-row .ttl { min-height: var(--control-height); text-align: start; white-space: normal; overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
-  .block-tools { left: -18px; }
-  .block-tools summary { width: 16px; }
+  .block-tools { left: -22px; }
+  .block-grip { width: 18px; }
 }
 @media (max-width: 480px) {
-  .block-tools { left: -14px; }
-  .block-tools summary { width: 12px; }
+  .block-tools { left: -18px; }
+  .block-grip { width: 16px; }
 }
 .block-drop-indicator.after { inset: auto 0 0; border-top: 0; border-bottom: 2px solid var(--color-accent-ink); }
 

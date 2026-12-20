@@ -24,6 +24,7 @@ import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
+import { infoWithHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
@@ -3645,6 +3646,20 @@ class NoteController {
 }
 
 /** The raw text `start..end` of the note bytes (line endings kept). */
+/** The link name of a note path: its file name without `.md`. */
+function noteTitle(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+}
+
+/** A fence's raw text with the info string on its opening line replaced. */
+function withFenceInfo(raw: string, info: string, next: string): string {
+  const eol = raw.search(/\r?\n/);
+  const first = eol < 0 ? raw : raw.slice(0, eol);
+  const at = first.indexOf(info.trim());
+  if (at < 0) return raw;
+  return first.slice(0, at) + next + first.slice(at + info.trim().length) + (eol < 0 ? "" : raw.slice(eol));
+}
+
 function visibleRaw(bytes: Uint8Array, start: number, end: number): string {
   return decoder.decode(bytes.subarray(start, end));
 }
@@ -4124,7 +4139,22 @@ export default function RichEditor(props: PreviewProps) {
     const node = controller.domAt(index);
     const element = node?.matches(".unit") ? node : node?.querySelector<HTMLElement>(".unit");
     if (!entry.unit || !element) return [];
-    return [{ unit: entry.unit, element, source: entry.kind === "atom" || entry.unit.kind === "quote" }];
+    const pm = controller.editor.state.doc.maybeChild(index);
+    const nodeKind = String(pm?.attrs.kind ?? "");
+    const info = entry.unit.kind === "fence" && base ? fenceBody(base.bytes, entry.unit).info : undefined;
+    const heading = entry.unit.kind === "heading" ? (pm?.textContent ?? "").trim() : "";
+    const facts: BlockFacts = {
+      unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
+      hasUp: index > 0, hasDown: index + 1 < controller.entries.length,
+      linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
+    };
+    let current: string | undefined;
+    if (pm?.type.name === "textUnit") {
+      current = nodeKind === "heading" ? `heading:${Number(pm.attrs.level) || 1}`
+        : nodeKind === "list_item" ? (pm.attrs.checked !== null ? "task" : pm.attrs.ordered ? "numberedList" : "bulletList")
+          : nodeKind === "quote" ? "quote" : "paragraph";
+    } else if (entry.kind === "code") current = "codeFence";
+    return [{ unit: entry.unit, element, facts, current, info }];
   });
   const draftBlock = blockDraft && blocks.find(({ unit }) =>
     unit.start === blockDraft.unit.start && unit.hash === blockDraft.unit.hash);
@@ -4242,15 +4272,24 @@ export default function RichEditor(props: PreviewProps) {
         <SmoothCaret editor={controller.editor} root={root} />
       </ViewContext.Provider>
       {phonePropertyCard}
-      {canWrite && blocks.map(({ element, unit, source }, index) => {
+      {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>
           {unit === blockDropAt && <span className={blockDropBefore ? "block-drop-indicator" : "block-drop-indicator after"} aria-hidden="true" />}
           {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
             down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
-            canTransform={TEXT_KINDS.has(unit.kind) || unit.kind === "fence"}
+            facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current}
             onStep={(plan) => controller.editBlockStructure(plan)}
-            onSource={source && !blockDraft && base ? () => {
+            onCopyLink={facts.linkTarget ? () => {
+              void navigator.clipboard?.writeText(`[[${facts.linkTarget}]]`)
+                .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));
+            } : undefined}
+            onHeight={info !== undefined && base ? (height) => {
+              const raw = visibleRaw(base.bytes, unit.start, unit.end);
+              const next = withFenceInfo(raw, info, infoWithHeight(info, height));
+              if (next !== raw) void controller.editBlockSource(unit, raw, visible(next));
+            } : undefined}
+            onSource={!blockDraft && base ? () => {
               const raw = visibleRaw(base.bytes, unit.start, unit.end);
               sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
               setBlockProblem(false);
