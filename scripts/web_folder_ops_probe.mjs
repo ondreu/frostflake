@@ -29,8 +29,9 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 const scratch = await mkdtemp(join(tmpdir(), "folder-ops-1219-"));
 const only = process.env.WEB_FOLDER_OPS_ONLY;
 const failures = [];
+const skipped = [];
 const screenshots = [];
-const report = { store: [], checks: [], screenshots };
+const report = { store: [], checks: [], screenshots, skipped };
 
 // Every byte tension in this probe is synthetic. Links are the only text a
 // folder plan may rewrite; masking their interiors proves nothing outside a
