@@ -545,6 +545,7 @@ jobs:
           sudo bash scripts/ci_apt_prepare.sh
           npm install --global playwright@1
           playwright install --with-deps chromium
+          playwright install --with-deps firefox
       - uses: actions/download-artifact@v4
         with:
           name: web-build-output
@@ -552,6 +553,8 @@ jobs:
         run: tar -xf web-build.tar
       - name: Run the browser storage spike
         run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=spike
+      - name: Run the Firefox storage persistence probe
+        run: NODE_PATH="$(npm root --global)" node scripts/web_storage_persistence.mjs --browser=firefox
 
   web-rest1:
     needs: web-build
