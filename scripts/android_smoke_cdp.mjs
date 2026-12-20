@@ -110,8 +110,8 @@ const setInput = (selector, value, prototype = "HTMLInputElement") => `(() => {
 
 async function createVault(name) {
   await waitFor("document.querySelector('.welcome') !== null", "the welcome screen");
-  if (!(await evaluate(clickByText("Create a notebook")))) {
-    throw new Error("the welcome screen has no Create a notebook button");
+  if (!(await evaluate(clickByText("New notebook")))) {
+    throw new Error("the welcome screen has no New notebook button");
   }
   await waitFor("document.querySelector('form.welcome-card') !== null", "the create form");
   if (!(await evaluate(setInput("form.welcome-card input", name)))) {

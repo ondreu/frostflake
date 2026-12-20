@@ -215,7 +215,7 @@ try {
 
   // --- Pre-existing vault: its bytes stay untouched and its name is refused.
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Notebook");
   await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store));
@@ -315,7 +315,7 @@ try {
   const pageB = await context.newPage();
   pageB.on("pageerror", (error) => errors.push(error.stack ?? error.message));
   await pageB.goto(url);
-  await pageB.getByRole("button", { name: "Create a notebook" }).click();
+  await pageB.getByRole("button", { name: "New notebook" }).click();
   await pageB.getByLabel("Name", { exact: true }).fill("Race notes");
   await pageB.getByRole("button", { name: "Create notebook" }).click();
   await pageB.waitForFunction(() => Boolean(window.pkmSpike?.store));

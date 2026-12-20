@@ -61,7 +61,7 @@ try {
   }
 
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Old notebook");
   await page.getByRole("button", { name: "Create notebook" }).click();
   await ready();
