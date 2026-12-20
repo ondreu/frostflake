@@ -126,7 +126,7 @@ export function gridDisplayShape(rows: string[][], viewActive: boolean): { rows:
   for (const row of rows) width = Math.max(width, row.length);
   if (viewActive) return { rows: Math.max(1, rows.length), columns: Math.max(1, width) };
   return {
-    rows: Math.min(2000, Math.max(13, rows.length + 12)),
+    rows: Math.min(2000, Math.max(30, rows.length + 12)),
     columns: Math.min(128, Math.max(8, width + 6)),
   };
 }

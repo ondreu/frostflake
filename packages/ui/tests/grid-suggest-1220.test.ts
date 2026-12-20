@@ -48,9 +48,9 @@ test("the Markdown grid shows empty spreadsheet cells beyond the used range only
     gridDisplayShape?: (rows: string[][], viewActive: boolean) => { rows: number; columns: number };
   }).gridDisplayShape;
   assert.equal(typeof shape, "function", "display shape is a pure part of the grid model");
-  assert.deepEqual(shape!([["A", "B"], ["1", "2"]], false), { rows: 14, columns: 8 });
+  assert.deepEqual(shape!([["A", "B"], ["1", "2"]], false), { rows: 30, columns: 8 });
   assert.deepEqual(shape!([["A", "B"], ["1", "2"]], true), { rows: 2, columns: 2 });
-  assert.deepEqual(shape!([], false), { rows: 13, columns: 8 });
+  assert.deepEqual(shape!([], false), { rows: 30, columns: 8 });
 });
 
 test("the full-screen grid expands Markdown tables through the atomic byte plan", async () => {

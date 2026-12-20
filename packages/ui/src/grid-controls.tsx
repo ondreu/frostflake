@@ -100,6 +100,7 @@ export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange,
           onDraftChange?.(event.currentTarget.value);
           refresh();
         }}
+        onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" && event.altKey && suggest && canWrite) {
             event.preventDefault();
