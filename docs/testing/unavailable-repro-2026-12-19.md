@@ -114,5 +114,5 @@ so the visible sentence stays the stable plain-English one.
   23 per main run); the loop still continued and wrote through the host fallback.
 - Builds: both bundles built through `scripts/run_heavy.sh --wait`; the desktop
   checkouts `unavail-repro-base-1219` and `unavail-repro-main-1219` are my own.
-- Cleanup: TBD after the final gate.
+- Cleanup: removed my own desktop build output (`$FF_ROOT/target/unavail-repro-base-1219-960d0f572bb1`, 363 MB, and `$FF_ROOT/target/unavail-repro-main-1219-0559ffd5547b`, 4 KB) and the launcher/proof scripts under `/tmp`; no process held those targets. The two checkouts and their `test-results/unavailable-repro` evidence (12 MB / 9.4 MB) were kept. Desktop free space after cleanup: Data disk 60 GiB, `/var/home` 57 GiB.
 - Refused commands: none.
