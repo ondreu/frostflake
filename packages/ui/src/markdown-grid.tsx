@@ -19,9 +19,9 @@ type Props = {
   render: (at: GridPosition) => ReactNode;
   edit: (at: GridPosition, value: string) => void | Promise<void>;
   /** Confirms that a completed edit is present before conversion can proceed. */
-  verifyEdit?: (at: GridPosition, value: string) => Promise<boolean>;
+  verifyEdits?: (cells: { at: GridPosition; value: string }[]) => Promise<boolean>;
   /** Writes a whole pasted block as one undoable edit. */
-  editCells: (cells: { at: GridPosition; value: string }[]) => void;
+  editCells: (cells: { at: GridPosition; value: string }[]) => void | Promise<void>;
   plan?: (edit: TableEdit) => void;
   undo?: () => void;
   redo?: () => void;
@@ -32,7 +32,7 @@ type Props = {
 };
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdit, editCells, plan, undo, redo, onFormula, exportXlsx }: Props) {
+export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdits, editCells, plan, undo, redo, onFormula, exportXlsx }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
@@ -47,7 +47,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   const typingId = useRef(0);
   const table = useRef<HTMLTableElement>(null);
   const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true));
-  const lastEdit = useRef<{ at: GridPosition; draft: string; value: string } | null>(null);
+  const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
+  const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
   const filling = useRef<GridRange | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
@@ -68,24 +69,36 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   function write(value: string) {
     if (!canWrite) return;
     const stored = escapeCell(value);
-    lastEdit.current = { at: active, draft: value, value: stored };
-    pendingEdit.current = Promise.resolve(edit(active, stored)).then(() => true, () => false);
+    lastEdits.current = [{ at: active, draft: value, value: stored }];
+    try { pendingEdit.current = Promise.resolve(edit(active, stored)).then(() => true, () => false); }
+    catch { pendingEdit.current = Promise.resolve(false); }
+  }
+  function writeCells(cells: { at: GridPosition; value: string }[]) {
+    if (!canWrite || !cells.length) return;
+    lastEdits.current = cells.map(({ at, value }) => ({ at, value, draft: unescapeCell(value) }));
+    try { pendingEdit.current = Promise.resolve(editCells(cells)).then(() => true, () => false); }
+    catch { pendingEdit.current = Promise.resolve(false); }
   }
   function requestConversion() {
     if (!onFormula || converting) return;
     setConverting(true);
-    const last = lastEdit.current;
     void (async () => {
-      if (!await pendingEdit.current || (last && verifyEdit && !await verifyEdit(last.at, last.value))) throw new Error("save failed");
+      await pendingClipboard.current;
+      const last = lastEdits.current;
+      if (!await pendingEdit.current || (last.length && verifyEdits && !await verifyEdits(last))) throw new Error("save failed");
       onFormula();
     })().catch(() => {
       setConverting(false);
-      if (last) {
-        setAt(last.at);
-        setTyping({ value: last.draft, id: ++typingId.current });
-        setFormulaHint(needsCsvForFormula(last.draft));
+      const last = lastEdits.current;
+      if (last.length === 1) {
+        const [cell] = last;
+        setAt(cell.at);
+        setTyping({ value: cell.draft, id: ++typingId.current });
+        setFormulaHint(needsCsvForFormula(cell.draft));
       }
-      setStatus(t("grid.saveBeforeConvertFailed", "Could not save the cell. Try again before converting."));
+      setStatus(last.length > 1
+        ? t("grid.saveCellsBeforeConvertFailed", "Could not save the cells. Try again before converting.")
+        : t("grid.saveBeforeConvertFailed", "Could not save the cell. Try again before converting."));
     });
   }
   // An undo/redo changes the order again, so a message from the earlier action
@@ -105,7 +118,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
       if (mode === "paste") {
         const pasted = parseTsv(await navigator.clipboard.readText());
         const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
-        editCells(cells.map((at) => ({
+        writeCells(cells.map((at) => ({
           at,
           value: escapeCell(pasted[at.row - selection.top]?.[at.column - selection.left] ?? ""),
         })));
@@ -121,11 +134,15 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
         lines.push(line);
       }
       await navigator.clipboard.writeText(toTsv(lines));
-      if (mode === "cut") for (const at of rangeCells(selection)) edit(at, "");
+      if (mode === "cut") writeCells(rangeCells(selection).map((at) => ({ at, value: "" })));
       setStatus(t("grid.copied", "Copied {count} cells.", { count: rangeCells(selection).length }));
     } catch {
       setStatus(t("grid.clipboardBlocked", "The browser blocked clipboard access; use the cell bar instead."));
     }
+  }
+  function runClipboard(mode: "copy" | "cut" | "paste") {
+    const operation = clipboard(mode);
+    if (mode !== "copy") pendingClipboard.current = operation;
   }
   function key(event: KeyboardEvent, position: GridPosition) {
     const ctrl = event.ctrlKey || event.metaKey;
@@ -140,7 +157,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     if (ctrl && ["c", "x", "v"].includes(event.key.toLowerCase())) {
       event.preventDefault();
       const name = event.key.toLowerCase();
-      void clipboard(name === "v" ? "paste" : name === "x" ? "cut" : "copy");
+      runClipboard(name === "v" ? "paste" : name === "x" ? "cut" : "copy");
       return;
     }
     if (event.key === "Escape") {
@@ -174,7 +191,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     }
     if (canWrite && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
-      for (const at of rangeCells(selection)) edit(at, "");
+      writeCells(rangeCells(selection).map((at) => ({ at, value: "" })));
       setStatus(t("grid.cleared", "Cleared {count} cells.", { count: rangeCells(selection).length }));
     }
   }
@@ -326,9 +343,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
             {t("grid.exportCsv", "Export CSV")}
           </button>
           <button type="button" className="secondary" data-grid-copy
-            onClick={() => void clipboard("copy")}>{t("grid.copy", "Copy selection as TSV")}</button>
+            onClick={() => runClipboard("copy")}>{t("grid.copy", "Copy selection as TSV")}</button>
           <button type="button" className="secondary" data-grid-paste
-            disabled={!canWrite} onClick={() => void clipboard("paste")}>{t("grid.paste", "Paste TSV")}</button>
+            disabled={!canWrite} onClick={() => runClipboard("paste")}>{t("grid.paste", "Paste TSV")}</button>
           <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
           {exportXlsx && <button type="button" className="secondary" onClick={() => {
             const cells = rows.map((line) => line.map((cell) => ({
@@ -375,7 +392,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
                     event.preventDefault(); event.stopPropagation(); filling.current = null;
                     const cells = fillSeriesCells(rows, source, position);
                     if (!cells.length) return;
-                    editCells(cells);
+                    writeCells(cells);
                     setAnchor({ row: source.top, column: source.left });
                     select(position, true);
                   }}

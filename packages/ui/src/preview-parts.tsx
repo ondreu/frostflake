@@ -929,14 +929,16 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
           onFormula={canWrite ? () => { setFullscreen(false); setConvert(unit); } : undefined}
           render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
           edit={({ row, column }, value) => onCellsEdit(unit, [{ row, column, value }])}
-          verifyEdit={async ({ row, column }, value) => {
+          verifyEdits={async (cells) => {
             const note = await ctx.host.readNote(ctx.notePath);
             const units = await ctx.host.blocks(note.source);
             const current = units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start);
-            const target = current?.cells[row]?.[column];
-            return !!target && sliceBytes(note.source, target.start, target.end) === value;
+            return cells.every(({ at, value }) => {
+              const target = current?.cells[at.row]?.[at.column];
+              return !!target && sliceBytes(note.source, target.start, target.end) === value;
+            });
           }}
-          editCells={(cells) => void onCellsEdit(unit, cells.map(({ at, value }) => ({ ...at, value })))}
+          editCells={(cells) => onCellsEdit(unit, cells.map(({ at, value }) => ({ ...at, value })))}
           plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
           undo={onUndo} redo={onRedo}
           exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />

@@ -36,8 +36,10 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 await mkdir(evidence, { recursive: true });
 const browser = await playwright.chromium.launch();
 const failures = [];
+const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice("--only=".length);
 
 async function check(name, run) {
+  if (only && !name.includes(only)) return;
   try { await run(); console.log(`PASS ${name}`); }
   catch (error) { failures.push({ name, message: error?.message ?? String(error) }); console.log(`FAIL ${name}: ${error?.message ?? error}`); }
 }
@@ -259,6 +261,33 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("conversion waits for a pending pasted range", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      await page.evaluate(() => {
+        const store = window.pkmSpike.store;
+        const edit = store.edit.bind(store);
+        const held = new Promise((resolve) => { window.releaseGridPaste = resolve; });
+        store.edit = async (request) => { window.gridPasteStarted = true; await held; return edit(request); };
+      });
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await page.evaluate(() => navigator.clipboard.writeText("7\t8"));
+      await page.keyboard.press("Control+v");
+      await page.waitForFunction(() => window.gridPasteStarted);
+      await dialog.getByRole("button", { name: "Formula", exact: true }).click();
+      await page.waitForTimeout(200);
+      const beforeSave = await page.getByRole("dialog", { name: "Convert table" }).count();
+      await page.evaluate(() => window.releaseGridPaste());
+      assert.equal(beforeSave, 0, "conversion must wait for the pasted cells");
+      await page.getByRole("dialog", { name: "Convert table" }).waitFor();
+      await waitSource(page, notePath, (text) => text.includes("| Řepa | 7 | 8 |"));
+    } finally { await context.close(); }
+  });
+
   await check("one-time calculation writes a plain value, never a live formula", async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     try {
@@ -326,5 +355,5 @@ if (failures.length) {
   console.log(`\n${failures.length} scenario(s) failed:\n${failures.map(({ name, message }) => `- ${name}: ${message}`).join("\n")}`);
   process.exitCode = 1;
 } else {
-  console.log(`All grid parity web scenarios passed. Screenshots: ${evidence}`);
+  console.log(`${only ? `Grid parity scenarios matching ${only}` : "All grid parity web scenarios"} passed. Screenshots: ${evidence}`);
 }
