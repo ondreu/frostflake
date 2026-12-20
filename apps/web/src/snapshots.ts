@@ -4,6 +4,7 @@
 // the exact bytes a host write replaced.
 
 import type { NoteStore, StoredNote } from "./storage.ts";
+import { isBrowserSwapFile } from "./note-open.ts";
 
 export type SnapshotRow = {
   id: string;
@@ -140,7 +141,7 @@ export class OpfsBackend implements SnapshotBackend {
     const index = await this.root.getDirectoryHandle("index");
     const paths: string[] = [];
     for await (const [name, handle] of index.entries()) {
-      if (handle.kind === "file") paths.push(decodePath(name));
+      if (handle.kind === "file" && !isBrowserSwapFile(name)) paths.push(decodePath(name));
     }
     return paths;
   }

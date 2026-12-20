@@ -213,6 +213,7 @@ try {
   await first.evaluate(() => {
     const store = window.pkmSpike.store;
     const original = store.list;
+    window.__ffRestoreList = () => { store.list = original; };
     let left = 8;
     store.list = async (...args) => {
       if (left-- > 0) throw new DOMException("stage file is locked", "NotReadableError");
@@ -232,6 +233,9 @@ try {
   // A raw OPFS writable held open while the store lists and reads the same
   // file: this is the real browser conflict behind the reported message.
   const handleConflict = await first.evaluate(async () => {
+    // Drop the injected fault first: unused injected failures would otherwise
+    // be reported here as if the browser had refused the listing.
+    window.__ffRestoreList?.();
     const store = window.pkmSpike.store;
     if (store.kind !== "opfs") return "skipped: indexeddb";
     const origin = await navigator.storage.getDirectory();
@@ -248,12 +252,20 @@ try {
       ["host.listFolder", () => window.pkmSpike.host.listFolder("")],
       ["store.read", () => store.read("Projects/Alpha/large-1.md")],
     ]) {
-      try { await call(); out[label] = "ok"; } catch (error) { out[label] = error?.name ?? "Error"; }
+      try {
+        const value = await call();
+        out[label] = Array.isArray(value) && value.some((path) => String(path).endsWith(".crswap")) ? "swap-listed" : "ok";
+      } catch (error) { out[label] = error?.name ?? "Error"; }
     }
     await writable.abort();
     return out;
   });
   console.log(`FAULT held-writable: ${JSON.stringify(handleConflict)}`);
+  if (typeof handleConflict === "object") {
+    // A note being written must never fail or pollute the listing (user report, December 19).
+    assert.equal(handleConflict["store.list"], "ok", "listing failed while one note was being written");
+    assert.equal(handleConflict["host.listFolder"], "ok", "Explorer listing failed while one note was being written");
+  }
 
   const names = [...new Set(summary.failures.map((item) => `${item.name}@${item.site}`))];
   console.log(`RESULT store=${options.store} runs=${summary.runs} notes=${seeded}`);

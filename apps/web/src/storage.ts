@@ -6,7 +6,7 @@ import type { Patch } from "../../../packages/ui/src/units.ts";
 import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
 import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
-import { isMissingFile, readFileOrMissing, visibleFiles } from "./note-open.ts";
+import { isBrowserSwapFile, isMissingFile, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
 
@@ -164,6 +164,7 @@ export class OpfsStore implements NoteStore {
     const paths: FolderNode[] = [];
     const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
       for await (const [name, handle] of directory.entries()) {
+        if (handle.kind === "file" && isBrowserSwapFile(name)) continue;
         const path = `${prefix}${name}`;
         paths.push({ path, directory: handle.kind === "directory" });
         if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${path}/`);
@@ -174,8 +175,8 @@ export class OpfsStore implements NoteStore {
   }
 
   list(): Promise<string[]> {
-    // Match the tree to the files whose handles are still readable.
-    return retryBrowserCall(() => this.lock(async () => (await visibleFiles(this.root)).map(({ path }) => path)), readRetry);
+    // Names only: a file being written (or its swap file) must not fail the listing.
+    return retryBrowserCall(() => this.lock(() => visiblePaths(this.root)), readRetry);
   }
 
   private async folderRecord(id: string): Promise<FolderTransaction | null> {

@@ -7,7 +7,7 @@
 //! -conflict wiring it becomes a prompt with no file, and every case that
 //! merges clean needs neither.
 
-use pkm_core::merge::{Merge, merge3};
+use pkm_core::merge::{Merge, conflict_info, merge3};
 
 struct Case {
     name: &'static str,
@@ -235,7 +235,7 @@ const CASES: &[Case] = &[
         "See [the docs](https://example.com/b) today.\n",
         "See [the docs](https://example.com/a) tomorrow.\n",
         true,
-        true,
+        false,
     ),
     case(
         "link-text-and-word",
@@ -243,7 +243,7 @@ const CASES: &[Case] = &[
         "See [the guide](https://example.com/a) today.\n",
         "See [the docs](https://example.com/a) tomorrow.\n",
         true,
-        true,
+        false,
     ),
     case(
         "inline-code-and-plain-words",
@@ -251,7 +251,7 @@ const CASES: &[Case] = &[
         "Start the `pump check` now.\n",
         "Run the `pump check` today.\n",
         true,
-        true,
+        false,
     ),
     case(
         "heading-other-words",
@@ -329,7 +329,7 @@ const CASES: &[Case] = &[
 
 #[test]
 fn corpus_outcomes_match_expectations_and_counts() {
-    assert!(CASES.len() >= 30, "the corpus keeps at least 30 cases");
+    assert_eq!(CASES.len(), 36);
     let mut before = 0;
     let mut after = 0;
     for case in CASES {
@@ -348,7 +348,10 @@ fn corpus_outcomes_match_expectations_and_counts() {
                 "clean"
             }
         );
-        if !conflict {
+        if conflict {
+            let info = conflict_info(case.base, case.ours, case.theirs).unwrap();
+            assert!(!info.ranges.is_empty(), "{}: missing overlap", case.name);
+        } else {
             // Swapping the sides of a clean merge changes nothing -- except
             // the long-standing both-insertions order (theirs first), which
             // is deterministic, not symmetric. Determinism is pinned below.
@@ -377,7 +380,35 @@ fn corpus_outcomes_match_expectations_and_counts() {
         "conflict-copy count before the structured merge"
     );
     assert_eq!(
-        after, 10,
-        "conflict-copy count after the structured merge plus the December 2026 sync-gaps closures"
+        after, 7,
+        "pending conflicts after structurally checked inline merges"
     );
+}
+
+#[test]
+fn original_inline_cases_merge_to_exact_bytes_in_both_orders() {
+    let expected = [
+        (
+            "link-target-and-word",
+            "See [the docs](https://example.com/b) tomorrow.\n",
+        ),
+        (
+            "link-text-and-word",
+            "See [the guide](https://example.com/a) tomorrow.\n",
+        ),
+        (
+            "inline-code-and-plain-words",
+            "Start the `pump check` today.\n",
+        ),
+    ];
+    for (name, bytes) in expected {
+        let case = CASES.iter().find(|case| case.name == name).unwrap();
+        for (ours, theirs) in [(case.ours, case.theirs), (case.theirs, case.ours)] {
+            assert_eq!(
+                merge3(case.base, ours, theirs),
+                Merge::Clean(bytes.into()),
+                "{name}"
+            );
+        }
+    }
 }
