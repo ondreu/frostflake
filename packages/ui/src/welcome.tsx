@@ -65,7 +65,7 @@ export interface VaultHost {
   onProgress?(stage: "creating" | "error"): void;
 }
 
-const createLabel = WELCOME_COPY.create;
+const createLabel = WELCOME_COPY.newNotebook;
 const joinLabel = WELCOME_COPY.join;
 
 function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void }) {
@@ -121,7 +121,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       </button>
       <h1 id="create-heading">{joining ? joinLabel : createLabel}</h1>
       <p className="instruction">{joining ? t("welcome.joinLocal", "Create a local copy for your notes, then pair it in Sync.")
-        : t("welcome.createIntro", "Start a new notebook for your notes.")}</p>
+        : WELCOME_COPY.newNotebookDescription}</p>
       <label>
         {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
@@ -152,10 +152,15 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
   );
 }
 
-function WelcomeChoice({ icon, label, description, hint, onClick, disabled }: {
-  icon: IconName; label: string; description: string; hint?: string; onClick?: () => void; disabled?: boolean;
+function WelcomeChoice({ icon, label, description, hint, onClick, disabled, primary }: {
+  icon: IconName; label: string; description: string; hint?: string; onClick?: () => void;
+  disabled?: boolean; primary?: boolean;
 }) {
-  return <button type="button" className="welcome-choice" aria-label={label} title={hint} disabled={disabled} onClick={onClick}>
+  // The shared card has no primary variant yet; semantic Glacier tokens give
+  // the recommended way in a distinct, theme-aware weight without new CSS.
+  return <button type="button" className="welcome-choice" data-primary={primary ? "true" : undefined}
+    style={primary ? { background: "var(--color-accent-soft)", borderColor: "var(--color-accent-ink)" } : undefined}
+    aria-label={label} title={hint} disabled={disabled} onClick={onClick}>
     <Icon name={icon} /><span><b>{label}</b><small>{description}</small>{hint && <small className="welcome-hint">{hint}</small>}</span><Icon name="chevron" />
   </button>;
 }
@@ -251,8 +256,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         }} onDone={() => onOpened(intent)} />
         </div> : <>
           <div className="welcome-choices">
-            <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.createDescription}
-              hint={WELCOME_COPY.createHint} disabled={working} onClick={() => setIntent("create")} />
+            <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription}
+              hint={WELCOME_COPY.newNotebookHint} primary disabled={working} onClick={() => setIntent("create")} />
             <WelcomeChoice icon="folder" label={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
               hint={WELCOME_COPY.openHint}
               description={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openDescription

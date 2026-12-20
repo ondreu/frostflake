@@ -54,7 +54,7 @@ try {
     const copyContext = await browser.newContext({ viewport });
     const copyPage = await copyContext.newPage();
     await copyPage.goto(url.replace("?store=opfs", ""));
-    await copyPage.getByRole("button", { name: "Create a notebook" }).click();
+    await copyPage.getByRole("button", { name: "New notebook" }).click();
     await copyPage.locator("form.welcome-card").waitFor({ timeout: 15000 });
     const formCopy = await copyPage.evaluate(() => {
       const card = document.querySelector("form.welcome-card");

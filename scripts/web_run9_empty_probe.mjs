@@ -92,8 +92,8 @@ try {
   for (const page of [first, second]) page.on("pageerror", (error) => errors.push(error.message));
 
   first.goto(url);
-  await first.getByRole("button", { name: "Create a notebook" }).waitFor();
-  await first.getByRole("button", { name: "Create a notebook" }).click();
+  await first.getByRole("button", { name: "New notebook" }).waitFor();
+  await first.getByRole("button", { name: "New notebook" }).click();
   await first.getByLabel("Name", { exact: true }).fill("Notes");
   await first.getByRole("checkbox", { name: "Include starter notes for your notebook" }).uncheck();
   await first.getByRole("button", { name: "Create notebook" }).click();
@@ -216,7 +216,7 @@ try {
 
   async function secondCreate() {
     await second.goto(url);
-    await second.getByRole("button", { name: "Create a notebook" }).click();
+    await second.getByRole("button", { name: "New notebook" }).click();
     await second.getByLabel("Name", { exact: true }).fill("Notes");
     await second.getByRole("button", { name: "Create notebook" }).click();
     const alert = second.getByRole("alert");

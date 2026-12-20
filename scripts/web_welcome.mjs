@@ -53,7 +53,7 @@ try {
   const recent = page.getByRole("region", { name: "Vaults" });
 
   async function create(name) {
-    await page.getByRole("button", { name: "Create a notebook" }).click();
+    await page.getByRole("button", { name: "New notebook" }).click();
     await page.getByLabel("Name").fill(name);
     // No folder picker on the web: the vault lives in the browser's storage.
     assert.equal(await page.getByRole("button", { name: /Choose a folder/ }).count(), 0);
@@ -73,8 +73,8 @@ try {
   // through the File System Access API; other browsers say why they cannot.
   const canPick = options.browser === "chromium";
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Open a folder of notes…" }).count(), canPick ? 1 : 0);
+  await page.getByRole("button", { name: "New notebook" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Open a folder" }).count(), canPick ? 1 : 0);
   assert.deepEqual(await vaultList(), []);
   if (!canPick) {
     assert.equal(await page.getByRole("button", { name: "Open a folder · Planned" }).isDisabled(), true);
@@ -102,7 +102,7 @@ try {
       };
     });
     await page.goto(url);
-    await page.getByRole("button", { name: "Open a folder of notes…" }).click();
+    await page.getByRole("button", { name: "Open a folder" }).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
     await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
         assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), false);
@@ -215,7 +215,7 @@ try {
 
   // 5. An unknown vault in the address shows the list instead.
   await page.goto(`${url}?vault=${"0".repeat(32)}`);
-  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
+  await page.getByRole("button", { name: "New notebook" }).waitFor();
 
   // 6. Deleting asks first; Keep changes nothing, Delete removes the entry
   // and the vault's notes, and leaves the other vault alone.
@@ -244,7 +244,7 @@ try {
 
   // 8. New note uses the host in an empty vault and can open a chosen Markdown template.
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Scratch");
   await page.getByRole("checkbox", { name: "Include starter notes for your notebook" }).uncheck();
   await page.getByRole("button", { name: "Create notebook" }).click();
@@ -303,7 +303,7 @@ try {
 
   // 10. Object notebooks retain their marker when starter notes are off.
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name").fill("Notebook without starters");
   await page.getByLabel("Include starter notes for your notebook").uncheck();
   assert.equal(await page.getByRole("button", { name: "Create notebook" }).isEnabled(), true);
@@ -322,7 +322,7 @@ try {
   // On the web the wizard offers both pickers, keeps the source read-only and
   // says nothing about a desktop app: the browser host writes into a new vault.
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
+  await page.getByRole("button", { name: "New notebook" }).waitFor();
   await page.getByRole("button", { name: "Import notes…" }).click();
   await page.getByRole("heading", { name: "Import notes…" }).waitFor();
   const importText = await page.locator("[data-import-wizard]").textContent();
@@ -334,10 +334,184 @@ try {
   assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
   assert.equal(await page.getByRole("button", { name: "Run import" }).isDisabled(), true);
   await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
+  await page.getByRole("button", { name: "New notebook" }).waitFor();
+
+  // 12. Slice 2: both ways in, on both stores, at both viewports, in both
+  // themes. Each cell uses a fresh browser context, so storage and the
+  // no-WASM-before-click proof are independent. The fixture folder is made
+  // through the same picker the app uses, then compared byte for byte and
+  // tree for tree after it is opened.
+  const stores = ["opfs", "indexeddb"];
+  const screens = [[1440, 900], [412, 915]];
+  const themes = ["light", "dark"];
+  const shots = join(root, "test-results", "ui-b-welcome-slice2");
+  if (options.screenshots) await mkdir(shots, { recursive: true });
+  const matrix = [];
+  for (const store of stores) {
+    for (const [width, height] of screens) {
+      for (const theme of themes) {
+        const name = `${store}-${width}x${height}-${theme}`;
+        const fixture = `slice2-${store}-${theme}`;
+        const context = await browser.newContext({
+          viewport: { width, height }, colorScheme: theme, reducedMotion: "reduce",
+        });
+        await context.addInitScript(({ store: mode, theme: modeTheme, fixture: folder }) => {
+          try { localStorage.setItem("pkm-settings", JSON.stringify({ mode: modeTheme, density: "comfortable" })); } catch { /* about:blank */ }
+          const getDirectory = navigator.storage?.getDirectory?.bind(navigator.storage);
+          window.__ffGetDirectory = getDirectory;
+          // Force the created vault into IndexedDB by hiding OPFS, while the
+          // picker still uses the saved OPFS function for the folder fixture.
+          if (mode === "indexeddb" && getDirectory) {
+            Object.defineProperty(navigator.storage, "getDirectory", { value: undefined, configurable: true });
+          }
+          window.__ffSnapshot = async (dir) => {
+            const out = {};
+            const walk = async (handle, prefix) => {
+              for await (const [entry, child] of handle.entries()) {
+                const path = prefix + entry;
+                if (child.kind === "directory") {
+                  out[`${path}/`] = "dir";
+                  await walk(child, `${path}/`);
+                } else {
+                  const file = await child.getFile();
+                  const bytes = new Uint8Array(await file.arrayBuffer());
+                  out[path] = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+                }
+              }
+            };
+            await walk(dir, "");
+            return out;
+          };
+          if (!getDirectory) return;
+          window.showDirectoryPicker = async () => {
+            const root = await getDirectory();
+            const dir = await root.getDirectoryHandle(folder, { create: true });
+            const note = await dir.getFileHandle("Note.md", { create: true });
+            const writable = await note.createWritable();
+            await writable.write("# Existing note\r\n\r\nKeep me byte for byte.\r\n");
+            await writable.close();
+            const sub = await dir.getDirectoryHandle("Sub", { create: true });
+            const inner = await sub.getFileHandle("Other.md", { create: true });
+            const nested = await inner.createWritable();
+            await nested.write("# Nested\r\n");
+            await nested.close();
+            return dir;
+          };
+        }, { store, theme, fixture });
+        try {
+          // 12a. New notebook: the primary choice, no WASM before the click.
+          const create = await context.newPage();
+          const createErrors = [];
+          create.on("pageerror", (error) => createErrors.push(error.message));
+          let createClicked = false;
+          const earlyWasm = [];
+          create.on("request", (request) => {
+            if (!createClicked && /\.wasm($|\?)/.test(request.url())) earlyWasm.push(request.url().split("/").pop());
+          });
+          await create.addInitScript(() => {
+            new MutationObserver(() => {
+              if (!window.__ffWelcomeAt && document.querySelector('button.welcome-choice[data-primary="true"]')) {
+                window.__ffWelcomeAt = performance.now();
+              }
+            }).observe(document, { subtree: true, childList: true, attributes: true });
+          });
+          await create.goto(url);
+          const primary = create.locator('button.welcome-choice[data-primary="true"]');
+          await primary.waitFor();
+          assert.equal(await primary.getAttribute("aria-label"), "New notebook", `${name}: primary action`);
+          assert.match(await primary.textContent(), /Every note is an object/, `${name}: plain explanation`);
+          assert.equal(await create.getByRole("button", { name: "Open a folder", exact: true }).count(), 1, `${name}: secondary action`);
+          assert.equal(await create.locator(".welcome-profile, .welcome-slider").count(), 0, `${name}: no presets or sliders`);
+          const before = await create.evaluate(() => ({
+            interactive: performance.getEntriesByName("ff:welcome:interactive")[0]?.startTime ?? null,
+            seen: window.__ffWelcomeAt ?? null,
+            bytes: performance.getEntriesByType("resource")
+              .filter((entry) => entry.name.startsWith(location.origin))
+              .reduce((sum, entry) => sum + (entry.transferSize || entry.encodedBodySize || entry.decodedBodySize || 0), 0),
+            wasm: performance.getEntriesByType("resource").filter((entry) => /\.wasm/.test(entry.name)).length,
+          }));
+          assert.deepEqual(earlyWasm, [], `${name}: no WASM request before the first click`);
+          assert.equal(before.wasm, 0, `${name}: no WASM in the resource timeline before the first click`);
+          assert.ok(before.interactive !== null && before.interactive >= 0 && before.interactive < 15000,
+            `${name}: Welcome interactive in ${before.interactive} ms`);
+          matrix.push({ name, action: "new notebook", interactiveMs: Math.round(before.interactive),
+            seenMs: Math.round(before.seen), bytesBeforeClick: before.bytes, wasmBeforeClick: 0 });
+          if (options.screenshots) await create.screenshot({ path: join(shots, `${name}-welcome.png`), animations: "disabled" });
+          createClicked = true;
+          await primary.click();
+          await create.getByLabel("Name", { exact: true }).fill(`Slice2 ${store} ${theme}`);
+          const submit = create.getByRole("button", { name: "Create notebook", exact: true });
+          await submit.waitFor({ state: "visible" });
+          assert.equal(await submit.isEnabled(), true, `${name}: create is enabled`);
+          if (options.screenshots) await create.screenshot({ path: join(shots, `${name}-form.png`), animations: "disabled" });
+          await submit.click();
+          await create.waitForFunction(() => window.pkmSpike?.store);
+          const made = await create.evaluate(async () => ({
+            kind: window.pkmSpike.store.kind,
+            marker: JSON.parse(new TextDecoder().decode(await window.pkmSpike.store.readBytes(".frostflake/notebook.json"))),
+            wasm: performance.getEntriesByType("resource").filter((entry) => /\.wasm/.test(entry.name))
+              .map((entry) => entry.name.split("/").pop().split("?")[0]),
+          }));
+          assert.deepEqual(made.marker, { version: 1, kind: "objects" }, `${name}: object notebook marker`);
+          assert.equal(made.kind, store, `${name}: store is ${store}`);
+          assert.ok(made.wasm.includes("pkm_web.wasm"), `${name}: core loads on Create`);
+          assert.deepEqual(createErrors, [], `${name}: no page errors creating`);
+          await create.close();
+
+          // 12b. Open a folder: no write of any kind, no marker, no WASM
+          // before the click. The same fixture is compared tree and bytes.
+          const open = await context.newPage();
+          const openErrors = [];
+          open.on("pageerror", (error) => openErrors.push(error.message));
+          let openClicked = false;
+          const openEarlyWasm = [];
+          open.on("request", (request) => {
+            if (!openClicked && /\.wasm($|\?)/.test(request.url())) openEarlyWasm.push(request.url().split("/").pop());
+          });
+          await open.goto(url);
+          const secondary = open.getByRole("button", { name: "Open a folder", exact: true });
+          await secondary.waitFor();
+          assert.equal(await secondary.getAttribute("data-primary"), null, `${name}: open is secondary`);
+          const openBefore = await open.evaluate(() => performance.getEntriesByType("resource")
+            .filter((entry) => entry.name.startsWith(location.origin))
+            .reduce((sum, entry) => sum + (entry.transferSize || entry.encodedBodySize || entry.decodedBodySize || 0), 0));
+          assert.deepEqual(openEarlyWasm, [], `${name}: no WASM request before opening`);
+          matrix.push({ name, action: "open a folder", interactiveMs: null,
+            seenMs: null, bytesBeforeClick: openBefore, wasmBeforeClick: 0 });
+          if (options.screenshots) await open.screenshot({ path: join(shots, `${name}-welcome-open.png`), animations: "disabled" });
+          await open.evaluate(() => { window.__ffFixture = null; });
+          await open.evaluate(async () => { window.__ffFixture = await window.showDirectoryPicker(); });
+          const beforeTree = await open.evaluate(async () => await window.__ffSnapshot(window.__ffFixture));
+          openClicked = true;
+          await secondary.click();
+          await open.waitForFunction(() => window.pkmSpike?.host?.capabilities);
+          await open.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
+          const afterTree = await open.evaluate(async (folder) => window.__ffSnapshot(
+            await (await window.__ffGetDirectory()).getDirectoryHandle(folder)), fixture);
+          assert.deepEqual(afterTree, beforeTree, `${name}: opening a folder changes no byte and creates no file`);
+          assert.equal(Object.keys(afterTree).some((path) => path.startsWith(".frostflake/")), false,
+            `${name}: no notebook marker in an opened folder`);
+          assert.equal(await open.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), false,
+            `${name}: an opened folder stays read-only`);
+          assert.match(await open.evaluate(async () => (await window.pkmSpike.host.readNote("Note.md")).source), /Existing note/,
+            `${name}: existing notes read in place`);
+          if (options.screenshots) await open.screenshot({ path: join(shots, `${name}-opened.png`), animations: "disabled" });
+          assert.deepEqual(openErrors, [], `${name}: no page errors opening`);
+          await open.close();
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  }
+  for (const row of matrix) {
+    console.log(`welcome matrix ${row.name} ${row.action}: interactive=${row.interactiveMs ?? "n/a"} ms, `
+      + `bytes before click=${row.bytesBeforeClick}, wasm before click=${row.wasmBeforeClick}`);
+  }
+  assert.equal(matrix.length, stores.length * screens.length * themes.length * 2, "every store × viewport × theme × action ran");
 
   assert.deepEqual(errors, []);
-  console.log(`web welcome: 11 scenarios passed (${options.browser})`);
+  console.log(`web welcome: 12 scenarios passed (${options.browser})`);
   if (options.screenshots) {
     const evidence = join(root, "test-results", "ui-b-welcome");
     await mkdir(evidence, { recursive: true });
@@ -350,7 +524,7 @@ try {
             localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
           }, { theme, density });
           await app.goto(url);
-          const createButton = app.getByRole("button", { name: "Create a notebook", exact: true });
+          const createButton = app.getByRole("button", { name: "New notebook", exact: true });
           await createButton.waitFor();
           const v9 = await sample.newPage();
           await v9.goto(`${url}v9.html?page=welcome&surface=app&theme=${theme}&density=${density}`);
@@ -366,7 +540,7 @@ try {
           await app.reload();
           await createButton.waitFor();
           await createButton.click();
-          await v9.locator('[data-welcome="Create a notebook"], [data-w-action="welcome:create"]').first().click();
+          await v9.locator('[data-w-action="welcome:create"]').first().click();
           assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "create vault overflows horizontally");
           await app.screenshot({ path: join(evidence, `${name}-create-app.png`), animations: "disabled" });
           await v9.screenshot({ path: join(evidence, `${name}-create-v9.png`), animations: "disabled" });

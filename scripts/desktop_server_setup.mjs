@@ -173,7 +173,7 @@ exec '${desktopBinary}' 2>>'${join(config + ".log")}'
 
 async function createVault(window, name) {
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
   // The name field starts with the default "Notes"; clear()+typed keys can
   // lose a race with a late React render and append to it ("NotesSecond").
   await setControlledInput(window, "form.welcome-card input:not([type])", name);

@@ -57,7 +57,7 @@ async function defaults(page) {
 function card(page, title) { return page.locator(".hearth").getByRole("article", { name: title, exact: true }); }
 async function createNotebook(page) {
   await page.goto(base);
-  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Dana's Classroom");
   await page.getByRole("button", { name: "Create notebook", exact: true }).click();
   await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);

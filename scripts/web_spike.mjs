@@ -2649,8 +2649,8 @@ async function seeded(kind, url) {
     const page = await context.newPage();
     page.on("pageerror", (error) => { throw error; });
     await page.goto(url);
-    await page.getByRole("button", { name: "Create a notebook" }).waitFor();
-    await page.getByRole("button", { name: "Create a notebook" }).click();
+    await page.getByRole("button", { name: "New notebook" }).waitFor();
+    await page.getByRole("button", { name: "New notebook" }).click();
     await page.getByLabel("Name").fill("Seeded vault");
     await page.getByRole("button", { name: "Create notebook" }).click();
     await page.waitForFunction(() => window.pkmSpike?.store);
