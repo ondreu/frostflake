@@ -4,13 +4,14 @@
 
 /* The canvas fills the document panel, as the drawing editor does. */
 .glacier-shell .doc-scroll:has(> .doc-inner .canvas-view) { padding: 0; overflow: hidden; }
-.glacier-shell .doc-inner:has(.canvas-view) { max-width: 100%; height: calc(100dvh - 96px); }
+.glacier-shell .doc-inner:has(.canvas-view) { max-width: 100%; height: 100%; }
 .glacier-shell .doc-inner > section:has(.canvas-view) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .glacier-shell .doc-inner > section:has(.canvas-view) .canvas-view { flex: 1; }
 
 .canvas-view { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 60vh; }
 .canvas-frame {
   --canvas-dot: color-mix(in oklab, var(--ink) 13%, transparent);
+  --canvas-edge: color-mix(in oklab, var(--ink) 45%, transparent);
   position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; touch-action: none; cursor: default;
   background-color: var(--color-canvas, var(--panel-2));
   background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.2px);
@@ -46,8 +47,9 @@
 .canvas-md h3 { font-size: 1.15em; }
 .canvas-md h4, .canvas-md h5, .canvas-md h6 { font-size: 1em; }
 .canvas-md ul, .canvas-md ol { padding-inline-start: 1.3em; }
-.canvas-md li.task { list-style: none; margin-inline-start: -1.3em; }
-.canvas-md li.task input { margin: 0 .45em 0 0; vertical-align: -1px; }
+.canvas-md li.task { list-style: none; margin-inline-start: -1.3em; display: flex; align-items: baseline; gap: .45em; }
+.canvas-md li.task input { appearance: auto; flex: none; width: .95em; height: .95em; min-width: 0; min-height: 0; margin: 0; padding: 0;
+  position: relative; top: .12em; accent-color: var(--color-accent-ink); }
 .canvas-md blockquote { padding-left: .8em; border-left: 3px solid var(--line-2, var(--line)); color: var(--ink-2, var(--ink)); }
 .canvas-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .88em; padding: .1em .3em;
   border-radius: 4px; background: color-mix(in oklab, var(--ink) 7%, transparent); }
@@ -118,7 +120,7 @@ span.canvas-file { color: var(--muted); cursor: default; }
 
 /* Edges. */
 .canvas-edges { position: absolute; overflow: visible; pointer-events: none; }
-.canvas-edge { color: color-mix(in oklab, var(--ink) 45%, transparent); outline: none; }
+.canvas-edge { color: var(--canvas-edge); outline: none; }
 .canvas-edge-line { fill: none; stroke: currentColor; stroke-width: 2.5; }
 .canvas-edge-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
 .canvas-edge text { fill: var(--ink-2, var(--ink)); font-size: 14px; paint-order: stroke; stroke: var(--color-canvas, var(--panel-2)); stroke-width: 6px; pointer-events: none; }

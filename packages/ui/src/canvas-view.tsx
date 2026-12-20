@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent,
 } from "react";
 import {
@@ -45,6 +45,9 @@ const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
 const DRAG = 3;
 /** How close an edge must come to snap, in screen pixels. */
 const SNAP = 6;
+/** The paints of an edge: the default, and the selection's accent. */
+const EDGE = "var(--canvas-edge)";
+const ACCENT = "var(--color-accent, var(--color-accent-ink))";
 
 const boxOf = (node: Rect): Rect => ({ x: node.x, y: node.y, width: node.width, height: node.height });
 
@@ -88,6 +91,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   onOpen: (path: string) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
+  /** Marker ids stay unique when two canvases are open. */
+  const uid = useId().replace(/[^\w-]/g, "");
   const gesture = useRef<Gesture | null>(null);
   /** Touch points on the frame, for a two-finger pinch. */
   const touches = useRef(new Map<number, Point>());
@@ -298,7 +303,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   /** Adds a node centred on `at` (the view's middle by default) and selects it. */
   function addNode(kind: NodeKind, at = viewCenter()) {
     const id = newCanvasId(takenIds());
-    const node = { ...kind, id, x: onGrid(at.x - kind.width / 2), y: onGrid(at.y - kind.height / 2) } as CanvasNewNode;
+    let [x, y] = [onGrid(at.x - kind.width / 2), onGrid(at.y - kind.height / 2)];
+    // A card added where another starts goes down and right, so it is seen.
+    while (nodes.some((node) => node.x === x && node.y === y)) { x += 2 * GRID; y += 2 * GRID; }
+    const node = { ...kind, id, x, y } as CanvasNewNode;
     save([{ op: "add", node }]);
     setSelection({ nodes: [id], edges: [] });
     return id;
@@ -745,7 +753,14 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       ...selectedEdges.map((edge): CanvasChange => ({ op: "edit_edge", id: edge.id, color })),
     ]);
   };
-  const counts = t("canvas.counts", "{cards} cards, {edges} connections", { cards: nodes.length, edges: edges.length });
+  // One arrowhead marker per paint: a marker does not take its edge's color.
+  const arrows = new Map<string, string>();
+  const arrowFor = (paint: string) => {
+    if (!arrows.has(paint)) arrows.set(paint, `canvas-arrow-${uid}-${arrows.size}`);
+    return `url(#${arrows.get(paint)})`;
+  };
+  const counts = `${nodes.length === 1 ? t("canvas.oneCard", "1 card") : t("canvas.cards", "{count} cards", { count: nodes.length })}, ${
+    edges.length === 1 ? t("canvas.oneConnection", "1 connection") : t("canvas.connections", "{count} connections", { count: edges.length })}`;
   const spacing = gridSpacing(view.scale);
   const stack = history.current;
 
@@ -766,25 +781,21 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
             <svg className="canvas-edges" style={{ left: layer.x, top: layer.y }}
               width={layer.width} height={layer.height}
               viewBox={`${layer.x} ${layer.y} ${layer.width} ${layer.height}`}>
-              <defs>
-                <marker id="canvas-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M0 0L10 5L0 10z" fill="context-stroke" />
-                </marker>
-              </defs>
               {edges.map((edge) => {
                 const [from, to] = [byId.get(edge.fromNode)!, byId.get(edge.toNode)!];
                 const sides = edgeSides(edge, from, to);
                 const { path, middle } = edgeGeometry(from, to, sides.fromSide, sides.toSide);
                 const color = canvasColor(edge.color);
                 const selected = selection.edges.includes(edge.id);
+                const arrow = arrowFor(selected ? ACCENT : color ?? EDGE);
                 return (
                   <g key={edge.id} className={`canvas-edge${selected ? " selected" : ""}`} data-id={edge.id}
                     style={color ? { color } : undefined} tabIndex={0} role="img" aria-selected={selected}
                     aria-label={`${t("canvas.connection", "Connection")}: ${nodeLabel(from)} → ${nodeLabel(to)}${edge.label ? ` (${edge.label})` : ""}`}
                     onFocus={() => { if (!pressing.current && !selected) select({ nodes: [], edges: [edge.id] }); }}>
                     <path className="canvas-edge-hit" d={path} />
-                    <path className="canvas-edge-line" d={path} markerEnd={edge.toArrow ? "url(#canvas-arrow)" : undefined}
-                      markerStart={edge.fromArrow ? "url(#canvas-arrow)" : undefined} />
+                    <path className="canvas-edge-line" d={path} markerEnd={edge.toArrow ? arrow : undefined}
+                      markerStart={edge.fromArrow ? arrow : undefined} />
                     {edge.label && (
                       <text x={middle.x} y={middle.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>
                     )}
@@ -792,10 +803,17 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
                 );
               })}
               {pending && pendingFrom && (
-                <path className="canvas-edge-pending" markerEnd="url(#canvas-arrow)"
+                <path className="canvas-edge-pending" markerEnd={arrowFor(ACCENT)}
                   d={pendingEdgePath(pendingFrom, pending.fromSide, pending.target
                     ? anchor(byId.get(pending.target.id)!, pending.target.side) : pending.point, pending.target?.side)} />
               )}
+              <defs>
+                {[...arrows].map(([paint, id]) => (
+                  <marker key={id} id={id} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M0 0L10 5L0 10z" style={{ fill: paint }} />
+                  </marker>
+                ))}
+              </defs>
               {guides.map((guide, index) => guide.axis === "x"
                 ? <line key={index} className="canvas-guide" x1={guide.at} x2={guide.at} y1={guide.from - 20} y2={guide.to + 20} />
                 : <line key={index} className="canvas-guide" y1={guide.at} y2={guide.at} x1={guide.from - 20} x2={guide.to + 20} />)}

@@ -1553,16 +1553,18 @@ async function scenario(kind, url, workspace) {
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Canvas" }).click();
   const board = page.getByRole("region", { name: "Canvas" });
   await board.locator('.canvas-node[data-id="t"]').waitFor();
-  assert.equal(await board.locator(".canvas-h1").textContent(), "Pump");
+  assert.equal(await board.locator('.canvas-node[data-id="t"] h1').textContent(), "Pump");
   assert.equal(await board.locator(".canvas-group-label").textContent(), "Plant");
   assert.equal(await board.locator('.canvas-edge[data-id="e"] text').textContent(), "see");
   assert.match(await board.locator(".notice").textContent(), /does not draw/);
-  assert.match(await board.locator(".base-count").textContent(), /^3 cards, 1 connection$/);
+  // Counts live only in the zoom-to-fit tooltip; no instructional text.
+  assert.match(await board.getByRole("button", { name: "Zoom to fit" }).getAttribute("title"), /3 cards, 1 connection$/);
+  assert.equal(await board.locator(".canvas-hint, .base-count").count(), 0);
   // The fitted canvas is inside the frame.
   const [frameBox, cardBox] = [await board.locator(".canvas-frame").boundingBox(), await board.locator('.canvas-node[data-id="f"]').boundingBox()];
   assert.ok(cardBox.x >= frameBox.x && cardBox.x + cardBox.width <= frameBox.x + frameBox.width + 1, "fitted");
   await board.getByRole("button", { name: "Zoom in" }).click();
-  await board.getByRole("button", { name: "Fit" }).click();
+  await board.getByRole("button", { name: "Zoom to fit" }).click();
   // Dragging a card changes only its x and y in the file.
   const card = board.locator('.canvas-node[data-id="t"]');
   const cardBox0 = await card.boundingBox();
@@ -1597,7 +1599,7 @@ async function scenario(kind, url, workspace) {
   const insidePlant = (node) => node.id !== "g" && node.x >= plant.x && node.y >= plant.y &&
     node.x + node.width <= plant.x + plant.width && node.y + node.height <= plant.y + plant.height;
   assert.ok(beforeGroup.nodes.some(insidePlant), "a card starts inside the group");
-  await board.getByRole("group", { name: "Edit canvas" }).waitFor();
+  await board.getByRole("toolbar", { name: "Canvas tools" }).waitFor();
   await board.locator('.canvas-node[data-id="g"]').focus();
   await page.keyboard.press("ArrowDown");
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
@@ -1610,7 +1612,7 @@ async function scenario(kind, url, workspace) {
   assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
   // Add a card, give it text, and connect it to the pump; the file keeps
   // its layout and gains one node and one edge.
-  await board.getByRole("button", { name: "Add card" }).click();
+  await board.getByRole("button", { name: "Add text card" }).click();
   await board.getByLabel("Card text").fill("Gasket");
   await board.getByLabel("Card text").press("Control+Enter");
   const gasket = board.getByRole("application").getByLabel("Card: Gasket");
@@ -1620,14 +1622,18 @@ async function scenario(kind, url, workspace) {
   const added = onCanvas.nodes.find((node) => node.text === "Gasket");
   assert.match(added.id, /^[0-9a-f]{16}$/);
   assert.equal(onCanvas.nodes.length, 5);
-  await gasket.focus();
-  await board.getByRole("button", { name: "Connect" }).click();
-  await board.getByText("Choose the card to connect to").waitFor();
-  // Inside the card at any fitted scale (the context panel narrows the board).
+  // A connection is drawn from a dot on the card's side to another card,
+  // inside it at any fitted scale (the context panel narrows the board).
+  const gasketBox = await gasket.boundingBox();
+  await page.mouse.move(gasketBox.x + gasketBox.width / 2, gasketBox.y + gasketBox.height / 2);
+  await page.waitForFunction(() => [...document.querySelectorAll(".canvas-node .canvas-dot.left")]
+    .some((dot) => getComputedStyle(dot).opacity === "1"));
+  const dot = await gasket.locator(".canvas-dot.left").boundingBox();
   const target = await board.locator('.canvas-node[data-id="t"]').boundingBox();
-  await board.locator('.canvas-node[data-id="t"]').click({
-    position: { x: Math.min(20, target.width / 4), y: Math.round(target.height * 0.75) },
-  });
+  await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + Math.min(20, target.width / 4), target.y + Math.round(target.height * 0.75), { steps: 8 });
+  await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll(".canvas-edge").length === 2);
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
   onCanvas = JSON.parse(await storedCanvas());
@@ -1636,6 +1642,7 @@ async function scenario(kind, url, workspace) {
   // A connection gets a label and a card a color from the toolbar; the file
   // keeps its layout.
   await board.locator('.canvas-edge[data-id="e"]').focus();
+  await board.getByRole("toolbar", { name: "Selection" }).getByRole("button", { name: "Edit label" }).click();
   await board.getByLabel("Label", { exact: true }).fill("check");
   await board.getByLabel("Label", { exact: true }).press("Enter");
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
@@ -1643,7 +1650,8 @@ async function scenario(kind, url, workspace) {
   assert.equal(onCanvas.edges.find((edge) => edge.id === "e").label, "check");
   assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
   await board.locator('.canvas-node[data-id="t"]').focus();
-  await board.getByLabel("Color", { exact: true }).selectOption("4");
+  await board.getByRole("toolbar", { name: "Selection" }).getByRole("button", { name: "Color", exact: true }).click();
+  await board.getByRole("toolbar", { name: "Selection" }).getByRole("button", { name: "Green" }).click();
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
   onCanvas = JSON.parse(await storedCanvas());
   assert.equal(onCanvas.nodes.find((node) => node.id === "t").color, "4");
