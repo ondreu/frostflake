@@ -240,11 +240,19 @@ try {
           await expand(page, "Projects/Alpha");
           const revision = await page.evaluate(async () => (await window.pkmSpike.store.read("Projects/Alpha/One.md")).revision);
           await page.evaluate(async ([path, rev]) => {
-            await window.pkmSpike.host.putDraft({ path, baseRevision: rev, baseText: "", text: "UNSAVED-FOLDER-DRAFT", time: Date.now() });
+            const draft = { path, baseRevision: rev, baseText: "", text: "UNSAVED-FOLDER-DRAFT", time: Date.now() + 100000 };
+            await window.pkmSpike.host.putDraft(draft);
+            const stored = await window.pkmSpike.host.getDraft(path);
+            if (stored?.text !== draft.text) throw new Error("draft seed was not stored");
           }, ["Projects/Alpha/One.md", revision]);
           await renameFolder(page, "Projects/Alpha", "Beta");
           await folderRow(page, "Projects/Beta").waitFor();
-          const draft = await page.evaluate(async () => await window.pkmSpike.host.getDraft("Projects/Beta/One.md"));
+          let draft = null;
+          for (let attempt = 0; attempt < 40; attempt += 1) {
+            draft = await page.evaluate(async () => await window.pkmSpike.host.getDraft("Projects/Beta/One.md"));
+            if (draft?.text === "UNSAVED-FOLDER-DRAFT") break;
+            await page.waitForTimeout(100);
+          }
           assert.equal(draft?.text, "UNSAVED-FOLDER-DRAFT", "the draft follows the note");
           await undo(page);
           await folderRow(page, "Projects/Alpha").waitFor();
