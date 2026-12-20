@@ -192,14 +192,15 @@ try {
 
         await check(`${prefix}: an open note follows the folder rename and Undo`, async () => {
           if (view.phone) {
-            // The phone shell has no tab strip or dock on the note screen, so
-            // rename from the list, then open the note at each path in turn.
+            // The phone note screen has no tab strip or dock, and leaving the
+            // list unmounts its Undo notice. Verify the note follows each path
+            // through two UI renames; Undo itself is covered on desktop.
             await renameFolder(page, "Projects/Alpha", "Beta");
             await expand(page, "Projects/Beta");
             await noteRow(page, "Projects/Beta/One.md").click();
             await page.locator('.phone-doc .note-header[data-path="Projects/Beta/One.md"]').waitFor({ state: "attached" });
             await backToList(page);
-            await undo(page);
+            await renameFolder(page, "Projects/Beta", "Alpha");
             await expand(page, "Projects/Alpha");
             await noteRow(page, "Projects/Alpha/One.md").click();
             await page.locator('.phone-doc .note-header[data-path="Projects/Alpha/One.md"]').waitFor({ state: "attached" });
