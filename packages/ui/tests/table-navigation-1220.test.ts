@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { nextInNoteCell } from "../src/grid.ts";
+
+const rows = [["Name", "Qty"], ["Pump", "6"], ["Valve", "8"]];
+
+test("in-note Tab preserves the destination cell's existing text", () => {
+  assert.deepEqual(nextInNoteCell(rows, { row: 1, column: 0 }, "Tab", false),
+    { row: 1, column: 1, draft: "6", insertRow: false });
+  assert.deepEqual(nextInNoteCell(rows, { row: 2, column: 0 }, "Tab", true),
+    { row: 1, column: 1, draft: "6", insertRow: false });
+});
+
+test("in-note Enter moves down and requests a new row at the end", () => {
+  assert.deepEqual(nextInNoteCell(rows, { row: 1, column: 1 }, "Enter", false),
+    { row: 2, column: 1, draft: "8", insertRow: false });
+  assert.deepEqual(nextInNoteCell(rows, { row: 2, column: 1 }, "Enter", false),
+    { row: 3, column: 1, draft: "", insertRow: true });
+  assert.equal(nextInNoteCell(rows, { row: 0, column: 0 }, "Tab", true), null);
+});

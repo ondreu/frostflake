@@ -13,3 +13,16 @@ export function columnName(index: number): string {
   }
   return name;
 }
+
+/** Locate the next in-note cell without losing its existing contents. */
+export function nextInNoteCell(rows: string[][], at: { row: number; column: number }, key: "Tab" | "Enter", shift: boolean):
+  { row: number; column: number; draft: string; insertRow: boolean } | null {
+  const width = rows[0]?.length ?? 0;
+  if (!width || !rows[at.row] || at.column < 0 || at.column >= width) return null;
+  const index = at.row * width + at.column + (key === "Tab" ? (shift ? -1 : 1) : (shift ? -width : width));
+  if (index < 0) return null;
+  const row = Math.floor(index / width);
+  const column = index % width;
+  if (row > rows.length || (row === rows.length && key !== "Enter")) return null;
+  return { row, column, draft: rows[row]?.[column] ?? "", insertRow: row === rows.length };
+}

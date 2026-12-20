@@ -6,6 +6,7 @@ import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
 import { MarkdownGrid } from "./markdown-grid";
+import { nextInNoteCell } from "./grid";
 import { FullScreen } from "./fullscreen";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
@@ -668,13 +669,16 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
     const name = `Row ${row === 0 ? "header" : row}, column ${column + 1}`;
     if (editing) {
       const opened = cellToken.current;
-      const next = (draft: string, step: number) => {
+      const next = (draft: string, key?: "Tab" | "Enter", shift = false) => {
         setCell(null);
-        if (row > 0 && draft.startsWith("=")) { setConvert(unit); return; }
         void onCellEdit(unit, row, column, draft);
-        if (step) {
-          const index = row * width + column + step;
-          if (index >= 0) setCell({ start: unit.start, row: Math.floor(index / width), column: index % width, draft: "" });
+        if (key) {
+          const target = nextInNoteCell(unit.cells.map((line) => line.map((item) => text(item.start, item.end))),
+            { row, column }, key, shift);
+          if (target && (!target.insertRow || onPlanEdit)) {
+            if (target.insertRow) onPlanEdit?.(unit, { op: "insert_row", row: target.row });
+            setCell({ start: unit.start, row: target.row, column: target.column, draft: target.draft });
+          }
         }
       };
       // The cell itself is the editor: an input here changes the table's column widths.
@@ -684,14 +688,14 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
             if (node && document.activeElement !== node) node.focus();
           }}
           aria-label={name}
-          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current && opened === cellToken.current) next(event.currentTarget.textContent ?? "", 0); }}
+          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current && opened === cellToken.current) next(event.currentTarget.textContent ?? ""); }}
           onKeyDown={(event: ReactKeyboardEvent<HTMLTableCellElement>) => {
             event.stopPropagation();
             if (event.key === "Escape") { event.preventDefault(); setCell(null); }
-            if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.textContent ?? "", 0); }
+            if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.textContent ?? "", "Enter", event.shiftKey); }
             if (event.key === "Tab") {
               event.preventDefault();
-              next(event.currentTarget.textContent ?? "", event.shiftKey ? -1 : 1);
+              next(event.currentTarget.textContent ?? "", "Tab", event.shiftKey);
             }
           }}>{cell?.draft ?? ""}</Tag>
       );

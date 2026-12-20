@@ -2037,7 +2037,7 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
-  await page.getByLabel("Row 1, column 2").press("Enter");
+  await page.getByLabel("Row 1, column 2").press("Tab");
   slice = slice.replace("| Valve | 2 |", "| Valve | 5 |");
   await waitForBytes(page, SLICE, encode(slice));
   // Enter splits the paragraph at the caret; typing goes on in the new one.
@@ -2095,7 +2095,8 @@ async function scenario(kind, url, workspace) {
   await openNote(page, TABLE, "preview");
   await page.locator('.preview [data-cell="2:1"]').click();
   await page.getByLabel("Row 2, column 2").fill("1");
-  await page.getByLabel("Row 2, column 2").press("Enter");
+  // Tab at the last cell commits without inserting a row. Enter now moves down.
+  await page.getByLabel("Row 2, column 2").press("Tab");
   const oneCell = tableText.replace("| Pump |  |", "| Pump | 1 |");
   await waitForBytes(page, TABLE, encode(oneCell));
   // Tab saves and moves to the next cell; a pipe is escaped.
@@ -2128,6 +2129,20 @@ async function scenario(kind, url, workspace) {
   assert.equal(await tableView.getByRole("textbox", { name: "Cell contents" }).isEditable(), true);
   await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
+  // A Markdown value beginning with '=' is literal text, and navigation must
+  // retain the destination's contents. Enter at the end adds a row.
+  await page.locator('.preview [data-cell="1:0"]').click();
+  await page.getByLabel("Row 1, column 1").fill("=literal");
+  await page.getByLabel("Row 1, column 1").press("Tab");
+  assert.equal(await page.getByLabel("Row 1, column 2").textContent(), "3");
+  await page.getByLabel("Row 1, column 2").press("Enter");
+  assert.equal(await page.getByLabel("Row 2, column 2").textContent(), "1");
+  await page.getByLabel("Row 2, column 2").press("Enter");
+  await page.getByLabel("Row 3, column 2").waitFor();
+  const withRow = await page.evaluate((path) => window.pkmSpike.host.readNote(path).then((note) => note.source), TABLE);
+  assert.ok(withRow.includes("| =literal | 3 |"));
+  assert.ok(withRow.startsWith("\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n"));
+  assert.ok(withRow.endsWith("\r\nAfter.\r\n"));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
@@ -2167,7 +2182,7 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row 2, column 1").fill("Pump big");
   await page.getByLabel("Row 2, column 1").press("Tab");
   await page.getByLabel("Row 2, column 2").fill("4");
-  await page.getByLabel("Row 2, column 2").press("Enter");
+  await page.getByLabel("Row 2, column 2").press("Tab");
   await page.evaluate(() => window.releaseEdit());
   await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")
     .replace("| Pump | 1 |", "| Pump big | 4 |")));
