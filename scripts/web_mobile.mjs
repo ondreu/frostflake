@@ -106,6 +106,8 @@ async function chooseMenu(page, role, name) {
   await page.getByRole("menu", { name: "More" }).getByRole(role, { name, exact: true }).click();
 }
 
+// The Source field is directly editable (user decision, December 20, 2026):
+// select the text and type over it; the field saves on blur.
 async function selectText(page, text, replacement) {
   const markdown = page.getByRole("textbox", { name: "Markdown", exact: true });
   await markdown.evaluate((field, text) => {
@@ -114,13 +116,13 @@ async function selectText(page, text, replacement) {
     field.focus();
     field.setSelectionRange(start, start + text.length);
   }, text);
-  await page.keyboard.press("Shift");
-  await page.getByRole("textbox", { name: "Replacement", exact: true }).fill(replacement);
+  await page.keyboard.insertText(replacement);
 }
 
 async function save(page) {
-  await page.getByRole("button", { name: "Save change" }).click();
-  await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Change saved.", null, { timeout: 10_000 });
+  await page.getByRole("textbox", { name: "Markdown", exact: true }).evaluate((field) => field.blur());
+  await page.waitForFunction(() => document.querySelector("textarea.source-input")?.dataset.state === "clean"
+    && document.querySelector("p.status")?.textContent === "Saved.", null, { timeout: 10_000 });
 }
 
 const { server, url } = await serve();
@@ -235,6 +237,8 @@ try {
 
   // Source mode: the toolbar appears with focus and does not overlap the field.
   await chooseMenu(page, "menuitemradio", "Source");
+  // The editable field (not the placeholder shown while its chunk loads).
+  await page.locator("textarea.source-input[data-state]").waitFor();
   await page.getByRole("textbox", { name: "Markdown", exact: true }).focus();
   const toolbar = page.locator("[data-markdown-toolbar]");
   await toolbar.waitFor();

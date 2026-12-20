@@ -249,7 +249,6 @@ async function openPage(context, url, kind) {
 const status = (page) => page.locator("p.status");
 const statusIs = (page, text) => page.waitForFunction((wanted) => document.querySelector("p.status")?.textContent === wanted, text);
 const markdown = (page) => page.getByLabel("Markdown");
-const replacementField = (page) => page.getByLabel("Replacement");
 
 // Opens a note in the given view: "source" (the byte-range tools) or "preview".
 async function openNote(page, path, view = "source") {
@@ -279,6 +278,10 @@ async function openNote(page, path, view = "source") {
   if ((await selected.textContent()) !== wanted) {
     await page.getByLabel("View options", { exact: true }).click();
     await page.getByRole("group", { name: "View" }).getByRole("button", { name: wanted }).click();
+  }
+  // The editable Source field, not the placeholder shown while its chunk loads.
+  if (view === "source" && !isDrawingFile(path) && !/\.(csv|tsv|canvas)$/i.test(path)) {
+    await page.locator("textarea.source-input[data-state]").waitFor();
   }
   if (view !== "preview") return;
   if (isDrawingFile(path)) await page.locator(".drawing-editor .excalidraw").waitFor();
@@ -912,33 +915,34 @@ async function slice5(page) {
   await slice5Latency(page);
 }
 
-// A save ends with a new status, or with a new revision, which remounts the Markdown field.
+// The Source view is directly editable (user decision, December 20, 2026):
+// it saves shortly after typing stops and on blur. A save is done when the
+// field reports it is clean again (or failed); the status line says how.
 async function save(page) {
-  const before = await status(page).textContent();
+  await page.waitForFunction(() => document.querySelector("textarea.source-input")?.dataset.state !== undefined);
+  await markdown(page).evaluate((field) => field.blur());
   await page.waitForFunction(() => {
-    const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "Save change");
-    return b !== undefined && !b.disabled;
-  });
-  await markdown(page).evaluate((field) => (field.dataset.beforeSave = "true"));
-  await page.getByRole("button", { name: "Save change" }).click();
-  await page.waitForFunction((before) => {
-    const text = document.querySelector("p.status").textContent;
-    const remounted = !document.querySelector("textarea[data-before-save]");
-    return text !== "" && (text !== before || remounted);
-  }, before, { timeout: 10_000 });
+    const state = document.querySelector("textarea.source-input")?.dataset.state;
+    return state === "clean" || state === "error";
+  }, null, { timeout: 10_000 });
   return status(page).textContent();
+}
+
+// Types over the selection in the Source field (an empty replacement deletes it).
+async function typeOver(page, replacement) {
+  if (replacement === "") await page.keyboard.press("Backspace");
+  else await page.keyboard.insertText(replacement);
 }
 
 async function replaceSelection(page, text, replacement) {
   await selectText(page, text);
-  await replacementField(page).fill("");
-  await replacementField(page).pressSequentially(replacement);
+  await typeOver(page, replacement);
   return save(page);
 }
 
 // Selects the grapheme cluster at the start of text with one Shift+ArrowRight and saves.
-// WebKit leaves this selection collapsed in a read-only field, so the cluster is then
-// selected from Intl.Segmenter and the keyboard result is reported instead of failing.
+// If the browser leaves this selection collapsed, the cluster is then selected
+// from Intl.Segmenter and the keyboard result is reported instead of failing.
 const keyboardGraphemes = [];
 
 async function replaceOneGrapheme(page, text, replacement) {
@@ -957,8 +961,8 @@ async function replaceOneGrapheme(page, text, replacement) {
     assert.deepEqual([selection.from, selection.to], [selection.start, selection.start + selection.cluster]);
   }
   keyboardGraphemes.push({ text, keyboard });
-  await replacementField(page).fill(replacement);
-  assert.equal(await save(page), "Change saved.");
+  await typeOver(page, replacement);
+  assert.equal(await save(page), "Saved.");
   return selection.cluster;
 }
 
@@ -970,7 +974,7 @@ async function boundedStorageCall(page, method) {
   ]), method);
 }
 
-const CONFLICT = "The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.";
+const BROKEN_CHARACTER = "The text holds a broken character (half of a surrogate pair). Fix it before saving.";
 
 /**
  * The six Markdown rendering items from docs/ui-review-2026-12-10.md, chunk D.
@@ -1253,15 +1257,31 @@ async function scenario(kind, url, workspace) {
   assert.equal(combiningUnits, 2);
   assert.equal(familyUnits, 8);
 
-  // A selection that splits a surrogate pair is refused, unless the browser snaps it.
+  // Typing into the middle of a surrogate pair leaves half a character in
+  // the field: the save is refused, unless the browser snaps the selection.
   await openNote(page, DAILY);
   const split = await selectText(page, "👋🏽", { from: 1, length: 1 });
   let surrogateSelection = "snapped by the browser";
   if (split.start === split.wanted) {
-    await replacementField(page).fill("x");
-    assert.equal(await save(page), "The selection must start and end at character boundaries.");
-    surrogateSelection = "refused by the editor";
-    await replacementField(page).fill("");
+    const before = await markdown(page).inputValue();
+    await page.keyboard.insertText("x");
+    const broken = await markdown(page).evaluate((field) =>
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(field.value));
+    if (broken) {
+      assert.equal(await save(page), BROKEN_CHARACTER);
+      surrogateSelection = "refused by the editor";
+    } else {
+      // The browser replaced the whole character instead (Chromium snaps an
+      // insertion to the cluster): nothing broken can reach the note.
+      surrogateSelection = "snapped by the browser on input";
+    }
+    await markdown(page).evaluate((field, text) => {
+      if (field.value === text) return;
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      set.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }, before);
+    await save(page);
   }
   assert.deepEqual((await exportStore(page))[DAILY], encode(fixture[DAILY]));
   const skinToneUnits = await replaceOneGrapheme(page, "👋🏽", "👋");
@@ -1270,7 +1290,7 @@ async function scenario(kind, url, workspace) {
 
   // English input into a selected range of a BOM and CRLF note matches MCP byte for byte.
   await writeFile(join(vault, DAILY), encode(daily));
-  assert.equal(await replaceSelection(page, "plan the review", "outline the weekly review with Zoë"), "Change saved.");
+  assert.equal(await replaceSelection(page, "plan the review", "outline the weekly review with Zoë"), "Saved.");
   const webEdited = (await exportStore(page))[DAILY];
   const start = byteOffset(daily, "plan the review");
   const mcpEdit = await mcp.tool("edit_note", {
@@ -1283,35 +1303,27 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(await readFile(join(vault, DAILY)), webEdited);
   assert.equal(mcpEdit.structuredContent.revision, sha256(webEdited));
 
-  // A second tab changes the note; the stale save is rejected and the draft kept.
+  // A second tab changes another part of the note while this edit is unsaved:
+  // the revision check refuses the stale save, and the edit is replayed on
+  // the latest bytes, so both changes survive.
   const otherTab = await openPage(context, url, kind);
   await selectText(page, "Draft the outline");
-  await replacementField(page).fill("Draft the outline and the summary");
+  await typeOver(page, "Draft the outline and the summary");
   const external = encode(daily + "Added in another tab.\r\n");
   await putExternal(otherTab, DAILY, external);
-  assert.equal(await save(page), CONFLICT);
-  assert.equal(await replacementField(page).inputValue(), "Draft the outline and the summary");
-  assert.ok(await page.getByRole("button", { name: "Save change" }).isDisabled());
-  assert.deepEqual((await exportStore(page))[DAILY], external);
-  await page.getByRole("button", { name: "Reload latest version" }).click();
-  // The reload remounts the source field and clears the selection; wait for
-  // the new field (its value holds the reloaded text), then reselect.
-  await page.waitForFunction(() => {
-    const field = [...document.querySelectorAll("textarea")].find((f) => f.closest("label")?.textContent.trim().startsWith("Markdown"));
-    return field !== undefined && field.value.includes("Added in another tab.");
-  });
-  assert.equal(await replacementField(page).inputValue(), "Draft the outline and the summary");
-  await selectText(page, "Draft the outline");
-  assert.equal(await save(page), "Change saved.");
+  assert.equal(await save(page), "Saved.");
   daily = daily.replace("Draft the outline", "Draft the outline and the summary") + "Added in another tab.\r\n";
   const afterTabs = (await exportStore(page))[DAILY];
   assert.deepEqual(afterTabs, encode(daily));
+  assert.equal(await markdown(page).inputValue(), daily.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"));
 
-  // Web edit -> MCP read, then MCP edit -> browser import rejects the old draft.
+  // Web edit -> MCP read, then an MCP edit at the same place as an unsaved
+  // Source edit: the overlap cannot merge, so the banner holds both
+  // versions and the note keeps the agent's bytes until the user chooses.
   await writeFile(join(vault, DAILY), afterTabs);
   assert.equal((await mcp.tool("read_note", { path: DAILY })).structuredContent.revision, sha256(afterTabs));
-  await selectText(page, "Thursday");
-  await replacementField(page).fill("Thursday review");
+  // The agent edits the vault copy first; its bytes reach the browser store
+  // right after the typing, before the Source field's autosave runs.
   const agentStart = afterTabs.indexOf(encode("- [x]"));
   const agentEdit = await mcp.tool("edit_note", {
     path: DAILY, expected_revision: sha256(afterTabs), start_byte: agentStart, end_byte: agentStart,
@@ -1319,8 +1331,14 @@ async function scenario(kind, url, workspace) {
   });
   const agentBytes = await readFile(join(vault, DAILY));
   assert.equal(agentEdit.structuredContent.revision, sha256(agentBytes));
+  await selectText(page, "- [x]", { length: 0 });
+  await typeOver(page, "Mine ");
   await putExternal(page, DAILY, agentBytes);
-  assert.equal(await save(page), CONFLICT);
+  await save(page);
+  await page.locator(".draft-conflict").waitFor();
+  assert.deepEqual((await exportStore(page))[DAILY], agentBytes);
+  await page.getByRole("button", { name: "Keep theirs" }).click();
+  await page.locator(".draft-conflict").waitFor({ state: "detached" });
   assert.deepEqual((await exportStore(page))[DAILY], agentBytes);
   await mcp.close();
 
@@ -3769,7 +3787,7 @@ async function ephemeral(kind, url) {
     const page = await openPage(context, url, kind);
     await importFixture(page);
     await openNote(page, DAILY);
-    assert.equal(await replaceSelection(page, "Thursday", "Thursday notes"), "Change saved.");
+    assert.equal(await replaceSelection(page, "Thursday", "Thursday notes"), "Saved.");
     const saved = (await exportStore(page))[DAILY];
     assert.deepEqual(saved, encode(fixture[DAILY].replace("Thursday", "Thursday notes")));
 
@@ -3777,7 +3795,7 @@ async function ephemeral(kind, url) {
     if (cdp) {
       await selectText(page, "Thursday notes");
       const large = "Large draft. ".repeat(200_000);
-      await replacementField(page).fill(large);
+      await typeOver(page, large);
       const message = await save(page);
       // Chromium names the refusal QuotaExceededError for IDB-backed
       // stores, but an OPFS writable aborted by quota surfaces as
@@ -3786,10 +3804,11 @@ async function ephemeral(kind, url) {
       // exception name (the draft side store's own usage only makes the
       // abort surface first).
       assert.match(message, /^The browser could not save the note\. The draft is kept\. (QuotaExceededError|AbortError)/);
-      assert.equal(await replacementField(page).inputValue(), large);
+      assert.ok((await markdown(page).inputValue()).includes(large), "the typed text stays in the field");
       assert.deepEqual((await exportStore(page))[DAILY], saved);
-      await replacementField(page).fill("Thursday");
-      assert.equal(await save(page), "Change saved.");
+      await selectText(page, large);
+      await typeOver(page, "Thursday");
+      assert.equal(await save(page), "Saved.");
       quota = "a 2.6 MB save under a 512 KB quota failed (QuotaExceededError or AbortError), the note and draft were kept, and a small save then succeeded";
     }
     assert.deepEqual(page.errors, []);
@@ -4035,7 +4054,9 @@ async function rendering(kind, url) {
     await fold.press("Enter");
     await detail.waitFor();
     await unchanged();
-    await callout.getByRole("button", { name: "Edit source" }).press("Enter");
+    // Editor polish: "Edit source" lives only in the block handle's menu.
+    await callout.getByLabel("Block options").press("Enter");
+    await callout.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const draft = callout.getByRole("textbox", { name: "Block Markdown" });
     await draft.fill((await draft.inputValue()).replace("nested detail", "new detail"));
     await callout.getByRole("button", { name: "Done", exact: true }).click();
@@ -4087,10 +4108,9 @@ async function tagExplorer(kind, url) {
   }
 }
 
-// V9R-01: a Source-view draft must not survive a save from another view.
-// The stored selection indexes the old bytes; after a Preview autosave it
-// can point into different text. Save change must be disarmed until the
-// user selects the range in the new Source text again.
+// V9R-01, updated for the editable Source view (user decision, December 20,
+// 2026): leaving Source saves what was typed there, at the note's revision,
+// and an edit made in Preview afterwards is what Source shows on return.
 async function sourceStaleSelection(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4102,50 +4122,47 @@ async function sourceStaleSelection(kind, url) {
     await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, path, "source");
     await selectText(page, "Second");
-    await replacementField(page).fill("Third");
+    await typeOver(page, "Third");
     const switchView = async (name) => {
       await page.getByLabel("View options", { exact: true }).click();
       await page.getByRole("group", { name: "View" }).getByRole("button", { name }).click();
     };
     await switchView("Preview");
+    await waitForBytes(page, path, encode("Alpha\n\nThird paragraph\n"));
     await previewEdit(page, "Alpha", "X");
-    await waitForBytes(page, path, encode("AlphaX\n\nSecond paragraph\n"));
-    await switchView("Source");
-    // The draft text is kept, but the old byte offsets are not: the user
-    // must reselect before anything is written to the note.
-    assert.equal(await replacementField(page).inputValue(), "Third");
-    assert.equal(await page.getByRole("button", { name: "Save change" }).isEnabled(), false,
-      "a selection from the previous revision must not remain armed");
-    assert.deepEqual((await exportStore(page))[path], encode("AlphaX\n\nSecond paragraph\n"),
-      "switching views must not write the stale range");
-    await selectText(page, "Second");
-    assert.equal(await save(page), "Change saved.");
     await waitForBytes(page, path, encode("AlphaX\n\nThird paragraph\n"));
+    await switchView("Source");
+    await page.waitForFunction(() => document.querySelector("textarea.source-input")?.value === "AlphaX\n\nThird paragraph\n");
+    assert.deepEqual((await exportStore(page))[path], encode("AlphaX\n\nThird paragraph\n"),
+      "returning to Source must not write anything");
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
   }
 }
 
-// WEB-09: the Source view's Markdown field is intentionally read-only; the
-// caret must say so and name the Replacement form as the edit path. Without
-// that hint a user who types into the field gets no feedback at all.
+// The Source view is directly editable (user decision, December 20, 2026;
+// it replaces WEB-09's read-only field and Replacement form): the Markdown
+// field takes typing, there is no separate Replacement field, and a save
+// changes only the typed bytes, keeping the BOM and CRLF line endings.
 async function sourceReadOnlyHint(kind, url) {
   const browser = await browserType.launch();
   try {
     const page = await openPage(await browser.newContext({ viewport: { width: 1280, height: 800 } }), url, kind);
-    const path = "Source read-only hint.md";
-    await putExternal(page, path, encode("# Hint\n\nBody.\n"));
+    const path = "Source editable.md";
+    const raw = "\uFEFF# Hint\r\n\r\nBody.\r\n";
+    await putExternal(page, path, encode(raw));
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, path, "source");
-    assert.equal(await markdown(page).evaluate((field) => field.readOnly), true,
-      "the Markdown field must stay read-only");
-    assert.equal(await page.getByLabel("Replacement").count(), 1,
-      "the hint must not also label the Markdown field as Replacement");
-    const pane = await page.locator("form.replacement").locator("xpath=..").innerText();
-    assert.match(pane, /read-only/i, "the read-only Source field must say it is read-only at the caret");
-    assert.match(pane, /use Replacement below/i, "the hint must name the edit path");
+    await page.waitForFunction(() => document.querySelector("textarea.source-input:not([readonly])") !== null);
+    assert.equal(await page.getByLabel("Replacement").count(), 0, "no separate Replacement field");
+    await selectText(page, "Body.", { from: 5, length: 0 });
+    await page.keyboard.type(" More");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Next");
+    assert.equal(await save(page), "Saved.");
+    assert.deepEqual((await exportStore(page))[path], encode("\uFEFF# Hint\r\n\r\nBody. More\r\nNext\r\n"));
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
@@ -4309,8 +4326,8 @@ async function blockControls(kind, url) {
     await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
     await history.waitFor({ state: "detached" });
     assert.equal(await page.getByLabel("View options", { exact: true }).evaluate((control) => control === document.activeElement), true);
-    await html.getByRole("button", { name: "Edit source" }).focus();
-    await html.getByRole("button", { name: "Edit source" }).press("Enter");
+    await html.getByLabel("Block options").press("Enter");
+    await html.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const source = html.getByRole("textbox", { name: "Block Markdown" });
     assert.match(await source.inputValue(), /^<div><strong>Original<\/strong><\/div>/);
     await source.fill((await source.inputValue()).replace("Original", "Revised"));
@@ -4320,8 +4337,8 @@ async function blockControls(kind, url) {
     assert.deepEqual((await exportStore(page))[path], encode(expected), "leaving the block edits only its source bytes");
 
     const math = page.locator(".preview [data-unit=math_block]");
-    await math.getByRole("button", { name: "Edit source" }).focus();
-    await math.getByRole("button", { name: "Edit source" }).press("Enter");
+    await math.getByLabel("Block options").press("Enter");
+    await math.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const formula = math.getByRole("textbox", { name: "Block Markdown" });
     assert.match(await formula.inputValue(), /x \+ 1/);
     await formula.fill((await formula.inputValue()).replace("1", "3"));
@@ -4331,7 +4348,7 @@ async function blockControls(kind, url) {
 
     const paragraph = page.locator(".preview [data-unit=paragraph]").filter({ hasText: "A nearby note." });
     await paragraph.getByLabel("Block options").press("Enter");
-    await paragraph.getByRole("button", { name: "Duplicate" }).click();
+    await paragraph.getByRole("menuitem", { name: "Duplicate" }).click();
     await page.waitForFunction(() => [...document.querySelectorAll(".preview [data-unit=paragraph]")]
       .filter((block) => block.querySelector("p")?.textContent === "A nearby note.").length === 2);
     const duplicated = (await exportStore(page))[path].toString("utf8");
@@ -4347,10 +4364,13 @@ async function blockControls(kind, url) {
     const placement = settings.getByRole("group", { name: "Properties placement" });
     await placement.getByRole("button", { name: "Below title" }).click();
     await settings.getByRole("button", { name: "Close settings" }).click();
+    // Editor polish (finding 10): in the note, properties fold to one line, closed by default.
+    await page.locator(".preview .props-fold > summary", { hasText: "Properties · " }).click();
     await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
     await page.reload();
     await page.locator("html[data-line-mode=full]").waitFor({ state: "attached" });
     assert.equal(await page.locator("html").getAttribute("data-line-mode"), "full");
+    await page.locator(".preview .props-fold > summary", { hasText: "Properties · " }).click();
     await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
     assert.deepEqual(page.errors, []);
   } finally {
@@ -4972,7 +4992,8 @@ async function commentWorkspace(kind, url) {
     await comments.getByLabel("Comment options").press("Enter");
     await comments.getByRole("button", { name: "Delete comment", exact: true }).click();
     await waitForBytes(page, path, encode(source));
-    await comments.getByText("No comments yet.", { exact: true }).waitFor();
+    // Editor polish (finding 9): comments float beside the text; with none left the rail is gone.
+    await comments.waitFor({ state: "detached" });
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();

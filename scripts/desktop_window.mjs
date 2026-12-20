@@ -193,11 +193,11 @@ async function files(directory) {
 
 const ESCAPE = "\uE00C";
 
-/** Shows the source view with the byte-range tools. */
+/** Shows the source view: the raw Markdown, directly editable (user decision, December 20, 2026). */
 async function sourceView(window) {
   await window.click(await window.css(".editor-options summary"));
   await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
-  await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
+  await window.until("return document.querySelector('.editor textarea.source-input:not([readonly])') !== null");
 }
 
 /** Shows the live preview (the mirror of sourceView above). */
@@ -210,28 +210,27 @@ async function previewView(window) {
   await window.until("return document.querySelector('.preview .ProseMirror') !== null");
 }
 
-async function select(window, text) {
-  const field = await window.css(".editor textarea[readonly]");
+/** Selects text in the Source field (or puts the caret at its start), ready for typing over it. */
+async function select(window, text, length = text.length) {
+  const field = await window.css(".editor textarea.source-input");
   await window.run(`
     const field = arguments[0];
     const start = field.value.indexOf(arguments[1]);
     if (start < 0) throw new Error("Missing " + arguments[1]);
     field.focus();
-    field.setSelectionRange(start, start + arguments[1].length);
-  `, { [ELEMENT]: field }, text);
+    field.setSelectionRange(start, start + arguments[2]);
+  `, { [ELEMENT]: field }, text, length);
   await window.type(field, SHIFT);
+  return field;
 }
 
+/** Leaves the Source field (it saves on blur) and waits until it is clean or failed. */
 async function save(window) {
-  const before = await window.status();
-  await window.until("return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save change' && !b.disabled)");
-  await window.run("document.querySelector('.editor textarea[readonly]').dataset.beforeSave = 'true'");
-  await window.click(await window.button("Save change"));
+  await window.run("document.querySelector('.editor textarea.source-input').blur(); return true");
   return window.until(`
-    const text = document.querySelector('p.status').textContent;
-    const remounted = !document.querySelector('textarea[data-before-save]');
-    return text !== '' && (text !== arguments[0] || remounted) && text;
-  `, before);
+    const state = document.querySelector('.editor textarea.source-input')?.dataset.state;
+    return (state === 'clean' || state === 'error') && document.querySelector('p.status').textContent;
+  `);
 }
 
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-window-"));
@@ -707,22 +706,21 @@ try {
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
 
   await sourceView(window);
-  await select(window, "plan the review");
-  await window.type(await window.css(".replacement textarea"), "outline the weekly review with Zoë");
-  assert.equal(await save(window), "Change saved.");
+  await window.type(await select(window, "plan the review"), "outline the weekly review with Zoë");
+  assert.equal(await save(window), "Saved.");
   daily = daily.replace("plan the review", "outline the weekly review with Zoë");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
   const afterSave = await files(vault);
   for (const path of Object.keys(original).filter((path) => path !== DAILY)) assert.equal(afterSave[path], original[path]);
   assert.ok(await window.run("return [...document.querySelectorAll('a')].some((a) => a.textContent === 'Review recovery record')"));
 
-  // MCP reads the desktop revision, then its edit makes the desktop draft stale.
+  // MCP reads the desktop revision, then edits the place an unsaved Source
+  // edit also changed: the overlap cannot merge, so the banner holds both
+  // versions and the file keeps the agent's bytes until the user chooses.
   const mcp = await new Mcp(vault, state).init();
   const read = await mcp.tool("read_note", { path: DAILY });
   assert.equal(read.revision, sha256(encode(daily)));
-  await select(window, "Draft the outline");
-  const draft = await window.css(".replacement textarea");
-  await window.type(draft, "Draft the outline and the summary");
+  await window.type(await select(window, "- [x]", 0), "Mine ");
   const at = encode(daily).indexOf(encode("- [x]"));
   const agent = await mcp.tool("edit_note", {
     path: DAILY, expected_revision: read.revision, start_byte: at, end_byte: at,
@@ -730,17 +728,16 @@ try {
   });
   daily = daily.replace("- [x]", "- [ ] Agent task [due:: 2026-12-07]\r\n- [x]");
   assert.equal(agent.revision, sha256(encode(daily)));
-  assert.equal(await save(window), "The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.");
-  assert.equal(await window.run("return arguments[0].value", { [ELEMENT]: draft }), "Draft the outline and the summary");
+  await save(window);
+  await window.until("return document.querySelector('.draft-conflict') !== null");
+  assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
+  await window.click(await window.button("Keep theirs"));
+  await window.until("return document.querySelector('.draft-conflict') === null && document.querySelector('.editor textarea.source-input:not([readonly])') !== null");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
 
-  // Reload, reselect, and apply the kept draft on top of the agent edit.
-  await window.click(await window.button("Reload latest version"));
-  // The reload remounts the source field and clears the selection; wait
-  // for the mounted field (source view is open here) before reselecting.
-  await window.until("return document.querySelector('.editor textarea[readonly]') !== null || document.querySelector('.preview .ProseMirror') !== null");
-  await select(window, "Draft the outline");
-  assert.equal(await save(window), "Change saved.");
+  // Edit again on top of the agent's change.
+  await window.type(await select(window, "Draft the outline"), "Draft the outline and the summary");
+  assert.equal(await save(window), "Saved.");
   daily = daily.replace("Draft the outline", "Draft the outline and the summary");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
   assert.equal((await mcp.tool("read_note", { path: DAILY })).revision, sha256(encode(daily)));
