@@ -25,3 +25,16 @@ test("fill extends the selected cells without changing the source or exceeding t
   assert.deepEqual(fillSeriesCells(rows, { top: 1, left: 0, bottom: 2, right: 1 }, { row: 8, column: 1 }), []);
   assert.equal(rows[3][0], "");
 });
+
+test("fill down copies the first selected row or the row above a single cell", async () => {
+  const { fillDownCells } = await import("../src/grid-series.ts");
+  const rows = [["Name", "Qty"], ["Pump", "2"], ["Valve", "4"], ["Desk", "9"]];
+  assert.deepEqual(fillDownCells(rows, { top: 1, left: 0, bottom: 3, right: 1 }), [
+    { at: { row: 2, column: 0 }, value: "Pump" }, { at: { row: 2, column: 1 }, value: "2" },
+    { at: { row: 3, column: 0 }, value: "Pump" }, { at: { row: 3, column: 1 }, value: "2" },
+  ]);
+  assert.deepEqual(fillDownCells(rows, { top: 2, left: 1, bottom: 2, right: 1 }), [
+    { at: { row: 2, column: 1 }, value: "2" },
+  ]);
+  assert.deepEqual(fillDownCells(rows, { top: 0, left: 0, bottom: 0, right: 0 }), []);
+});

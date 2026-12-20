@@ -35,10 +35,11 @@ export function downloadBytes(name: string, bytes: Uint8Array, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, initialDraft }: {
+export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, onFill, initialDraft }: {
   at: GridPosition; value: string; canWrite: boolean; formula?: boolean;
   onCommit: (value: string) => void;
   onDraftChange?: (value: string) => void;
+  onFill?: (value: string) => void;
   initialDraft?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(initialDraft ?? null);
@@ -57,6 +58,13 @@ export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange,
       onDraftChange?.(event.currentTarget.value);
     }}
       onBlur={commit} onKeyDown={(event) => {
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && canWrite && onFill) {
+          event.preventDefault();
+          event.stopPropagation();
+          onFill(draft ?? value);
+          setDraft(null);
+          return;
+        }
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();

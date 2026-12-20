@@ -24,6 +24,25 @@ SOFTWARE.
 */
 import { escapeCell, numeric, unescapeCell, type GridRange, type Position } from "./grid-parity.ts";
 
+/** Copy the first selected row down, or copy the row above a single-row selection. */
+export function fillDownCells(rows: string[][], selection: GridRange): { at: Position; value: string }[] {
+  const width = rows[0]?.length ?? 0;
+  if (selection.top < 0 || selection.left < 0 || selection.top > selection.bottom || selection.left > selection.right
+      || selection.bottom >= rows.length || selection.right >= width) return [];
+  const from = selection.top === selection.bottom ? selection.top - 1 : selection.top;
+  const first = selection.top === selection.bottom ? selection.top : selection.top + 1;
+  if (from < 0) return [];
+  const result: { at: Position; value: string }[] = [];
+  for (let row = first; row <= selection.bottom; row++) {
+    for (let column = selection.left; column <= selection.right; column++) {
+      const value = rows[from]?.[column];
+      if (value === undefined || rows[row]?.[column] === undefined) return [];
+      result.push({ at: { row, column }, value });
+    }
+  }
+  return result;
+}
+
 /** Plan a fill into existing cells. The source rectangle is never overwritten. */
 export function fillSeriesCells(rows: string[][], source: GridRange, target: Position): { at: Position; value: string }[] {
   const width = rows[0]?.length ?? 0;

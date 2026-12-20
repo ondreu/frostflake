@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "r
 import { columnName, needsCsvForFormula } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
-import { fillSeriesCells } from "./grid-series";
+import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   calculate, columnValues, displayedOrder, escapeCell, gridCommand, inRange, jumpFocus,
   moveFocus, normalizeRange, parseTsv, pasteCells, rangeCells, rangeValues, toTsv, unescapeCell,
@@ -158,6 +158,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
       event.preventDefault();
       const name = event.key.toLowerCase();
       runClipboard(name === "v" ? "paste" : name === "x" ? "cut" : "copy");
+      return;
+    }
+    if (canWrite && ctrl && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      writeCells(fillDownCells(rows, selection));
       return;
     }
     if (event.key === "Escape") {
@@ -360,6 +365,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     </div>
     <CellBar key={`${gridAddress(active)}:${typing?.id ?? 0}`} at={active} value={input} canWrite={canWrite} onCommit={write}
       initialDraft={typing?.value}
+      onFill={(value) => writeCells(rangeCells(selection).map((at) => ({ at, value: escapeCell(value) })))}
       onDraftChange={(draft) => setFormulaHint(needsCsvForFormula(draft))} />
     {formulaHint && <p className="grid-formula-hint" role="status">
       {t("grid.markdownFormulaLiteral", "Markdown tables store this as text. Formulas work in CSV.")}{" "}

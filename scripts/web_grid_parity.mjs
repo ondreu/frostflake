@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
-const dist = resolve(root, "apps/web/dist");
+const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
 const evidence = join(root, "test-results", "grid-parity");
 const notePath = "Grid parity.md";
 const csvPath = "Grid formulas.csv";
@@ -213,6 +213,28 @@ try {
       await grid.getByRole("button", { name: "Fill selection" }).dragTo(grid.locator('[data-grid-cell="B4"]'));
       const after = await waitSource(page, notePath, (text) => text.includes("| Book | 18 | 3 |"));
       assert.equal(after, note.replace("| Book | 3 | 3 |", "| Book | 18 | 3 |"));
+    } finally { await context.close(); }
+  });
+
+  await check("Ctrl+Enter fills a selection and Ctrl+D copies the row above", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await page.keyboard.press("Shift+ArrowDown");
+      const input = dialog.getByRole("textbox", { name: "Cell contents" });
+      await input.fill("7");
+      await input.press("Control+Enter");
+      await waitSource(page, notePath, (text) => text.includes("| Řepa | 7 | 2,5 |") && text.includes("| Desk | 7 | 12 |"));
+      await grid.locator('[data-grid-cell="B4"]').click();
+      await page.keyboard.press("Control+d");
+      const after = await waitSource(page, notePath, (text) => text.includes("| Book | 7 | 3 |"));
+      assert.equal(after, note.replace("| Řepa | 2 | 2,5 |", "| Řepa | 7 | 2,5 |")
+        .replace("| Desk | 10 | 12 |", "| Desk | 7 | 12 |")
+        .replace("| Book | 3 | 3 |", "| Book | 7 | 3 |"));
     } finally { await context.close(); }
   });
 
