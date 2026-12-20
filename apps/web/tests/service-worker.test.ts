@@ -75,3 +75,52 @@ test("a check arriving during another check is not dropped", async () => {
   assert.ok(sw.messages.some((message) => message.type === "FF_UPDATE_AVAILABLE"),
     "the worker must announce the new version to the open page");
 });
+
+/**
+ * Drives the worker's install with a manifest that lists `urls`; returns
+ * every URL the worker fetched or handed to `cache.addAll`.
+ */
+async function install(urls) {
+  const source = await readFile(swPath, "utf8");
+  const handlers = {};
+  const requested = [];
+  const cache = {
+    async addAll(list) { requested.push(...list.map(String)); },
+    async add(request) { requested.push(String(request)); },
+    async put() {},
+    async match() { return undefined; },
+  };
+  const caches = {
+    async keys() { return []; },
+    async open() { return cache; },
+    async has() { return false; },
+    async delete() { return true; },
+  };
+  const fetch = async (request) => {
+    const url = String(request?.url ?? request);
+    requested.push(url);
+    return { ok: true, async json() { return { version: "v2", urls }; } };
+  };
+  const self = {
+    registration: { scope: "https://app.example/" },
+    location: { origin: "https://app.example" },
+    clients: { async matchAll() { return []; } },
+    addEventListener(type, handler) { handlers[type] = handler; },
+  };
+  vm.runInNewContext(source, { self, caches, fetch, URL, Response, console });
+  let waited;
+  handlers.install({ waitUntil: (promise) => { waited = promise; } });
+  await waited;
+  return requested;
+}
+
+test("the worker never fetches the signed-out page, even when a manifest lists it", async () => {
+  // December 20: app.frostflake.dev served /signed-out.html with
+  // Clear-Site-Data: "storage" and the manifest listed it, so the background
+  // precache wiped the vault list and every notebook ~20 s after page load.
+  const requested = await install(["index.html", "assets/app.js", "signed-out.html", "sub/signed-out.html"]);
+  assert.ok(requested.includes("https://app.example/index.html"), "the shell is still cached");
+  assert.ok(requested.includes("https://app.example/assets/app.js"));
+  assert.deepEqual(requested.filter((url) => url.includes("signed-out")), [],
+    "a page that may clear the origin's storage must never be fetched by the worker");
+});

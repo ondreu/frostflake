@@ -4,6 +4,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
+import { inOfflineShell } from "./src/offline-shell.ts";
 
 /**
  * The Content Security Policy of the built app. The page holds the vault,
@@ -55,7 +56,6 @@ function contentSecurityPolicy(): Plugin {
 /** Lists the built app files the offline worker may cache, with a content version. */
 function offlineShell(): Plugin {
   let outDir = "";
-  const staticFile = /(\.html|\.m?js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.webmanifest)$/;
   return {
     name: "offline-shell",
     apply: "build",
@@ -68,7 +68,7 @@ function offlineShell(): Plugin {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
           const full = join(dir, entry.name);
           if (entry.isDirectory()) walk(full);
-          else if (entry.isFile() && staticFile.test(entry.name)) files.push(full);
+          else if (entry.isFile()) files.push(full);
         }
       };
       walk(outDir);
@@ -76,7 +76,7 @@ function offlineShell(): Plugin {
       const urls: string[] = [];
       for (const file of files.sort()) {
         const path = relative(outDir, file).split(sep).join("/");
-        if (path === "sw.js" || path === "sw-manifest.json" || path.endsWith(".map")) continue;
+        if (!inOfflineShell(path)) continue;
         const bytes = readFileSync(file);
         hash.update(path).update(bytes);
         urls.push(path);

@@ -16,11 +16,49 @@ import type { NoteHost } from "./host";
 
 const REMINDER_KEY = "pkm-backup-reminder";
 
-export function SafetySettings({ host, onRecentlyDeleted, native = false, canPick = false }: {
+/** Whether the browser keeps this app's storage (web only). */
+export type PersistenceState = "persisted" | "best-effort" | "unsupported";
+export type StoragePersistence = {
+  state(): Promise<PersistenceState>;
+  request(): Promise<PersistenceState>;
+};
+
+function PersistenceRow({ persistence }: { persistence: StoragePersistence }) {
+  const [state, setState] = useState<PersistenceState | null>(null);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void persistence.state().then((value) => { if (live) setState(value); });
+    return () => { live = false; };
+  }, [persistence]);
+  const hint = state === "persisted"
+    ? t("safety.persistentOn", "The browser keeps this app's notebooks and will not clear them to free space. Clearing site data in the browser still removes them.")
+    : state === "unsupported"
+      ? t("safety.persistentUnsupported", "This browser cannot keep storage persistently; it may clear the notebooks when space runs low. Back up regularly.")
+      : t("safety.persistentOff", "The browser may clear this app's notebooks when space runs low. Back up regularly.");
+  return (
+    <Row title={t("safety.persistent", "Persistent storage")} hint={state ? hint : undefined}>
+      <span className="safety-persistence"><span role="status" data-persistence={state ?? "loading"}>{state === null ? ""
+        : state === "persisted" ? t("safety.persistentGranted", "On")
+          : state === "unsupported" ? t("safety.persistentNone", "Not available")
+            : t("safety.persistentNotGranted", "Not granted")}</span>
+      {state === "best-effort" && <button type="button" className="secondary" disabled={asking}
+        onClick={() => void (async () => {
+          setAsking(true);
+          try { setState(await persistence.request()); } finally { setAsking(false); }
+        })()}>{t("safety.persistentAsk", "Ask the browser")}</button>}
+      </span>
+    </Row>
+  );
+}
+
+export function SafetySettings({ host, onRecentlyDeleted, native = false, canPick = false, persistence }: {
   host: NoteHost;
   onRecentlyDeleted: () => void;
   native?: boolean;
   canPick?: boolean;
+  /** Web: the browser's persistent-storage state for this app's notebooks. */
+  persistence?: StoragePersistence;
 }) {
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [error, setError] = useState("");
@@ -126,6 +164,7 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
         {t("safety.weeklyReminder", "A local backup keeps your notes if sync carries a bad write to every device.")}
         <button type="button" onClick={() => setReminded(true)}>{t("safety.dismiss", "Dismiss")}</button>
       </p>}
+      {persistence && <PersistenceRow persistence={persistence} />}
       <Row title={t("safety.dailyBackup", "Daily backup")}
         hint={native ? t("safety.dailyHint", "A verified ZIP of this vault, written outside it. Off until you choose a folder.")
           : t("safety.webDailyHint", "A browser cannot schedule a file outside its storage; use Back up now and the weekly reminder.")}>

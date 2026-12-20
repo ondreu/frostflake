@@ -112,6 +112,7 @@ rest2() {
   NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_rotation.mjs target/debug
   NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_large.mjs target/debug --notes 2000
   node scripts/web_offline.mjs "$@"
+  node --experimental-strip-types scripts/web_clear_site_data.mjs
   node scripts/web_conflict_resolver.mjs target/debug --store opfs
 }
 

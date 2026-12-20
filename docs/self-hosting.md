@@ -582,6 +582,18 @@ from `/` to `/?mode=server`, and `Clear-Site-Data` on `/signed-out.html`.
 Set `SESSION_HOST` to that origin's name (or remove the block if you do not
 serve web server mode); both sites default `root` to `{$WEB_ROOT:/srv/rust-pkm-web}`.
 
+**Never send `Clear-Site-Data` from the local-first site** (`WEB_HOST`), on
+any path, and do not copy the session site's headers to it. On that origin the
+header deletes every notebook in the browser: the vault list in
+`localStorage`, every OPFS store and IndexedDB. On December 20, 2026
+app.frostflake.dev served `/signed-out.html` with it, and the offline service
+worker's background precache of that page wiped the user's notebooks about
+20 seconds after load. The build now leaves the page out of the offline shell
+and the worker refuses to fetch it, but any other request to it (a link, a
+typed URL) still clears the origin. Check a deployment with
+`curl -sI https://<WEB_HOST>/signed-out.html | grep -i clear-site-data`,
+which must print nothing.
+
 The site sends `Content-Security-Policy: frame-ancestors 'none'` as a header.
 The policy also exists as a meta tag in the built page, but browsers ignore
 `frame-ancestors` there, so the header is required. `vite dev` and

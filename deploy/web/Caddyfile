@@ -1,6 +1,10 @@
 # Static hosting for the built web app. Point the DNS name at this host and
 # copy apps/web/dist here (or set WEB_ROOT to that folder). The page holds the
 # vault, a device token, and the vault key, so it must not be framed.
+# Never send Clear-Site-Data from this site, on any path: it deletes every
+# notebook in the browser (vault list, OPFS, IndexedDB). The header below on
+# /signed-out.html belongs to the session origin only; copying it here let
+# the offline worker's precache wipe app.frostflake.dev (December 20).
 {$WEB_HOST} {
 	# The page's own meta CSP allows `frame-src https: http:` for web embeds;
 	# this header only forbids framing the app. The session origin keeps

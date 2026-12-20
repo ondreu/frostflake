@@ -562,6 +562,7 @@ dialog.phone-settings {
 .safety-settings .safety-status { color: var(--muted); font-size: calc(var(--type-ui) * .86); }
 .safety-settings .safety-reminder { border: 1px solid var(--line); border-radius: 8px; padding: var(--space-2); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .safety-settings .safety-folder { min-width: 0; width: min(260px, 100%); }
+.safety-settings .safety-persistence { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .safety-settings .safety-restore { border-top: 1px solid var(--line); margin-top: var(--space-3); padding-top: var(--space-2); }
 .safety-settings .safety-restore h3 { font-size: var(--type-ui); margin: 0 0 var(--space-1); }
 .safety-settings .safety-note { color: var(--muted); font-size: calc(var(--type-ui) * .86); }

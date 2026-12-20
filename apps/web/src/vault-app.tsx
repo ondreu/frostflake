@@ -34,6 +34,7 @@ import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
 import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool.tsx";
 import { BackupGuidance } from "../../../packages/ui/src/backup-guidance.tsx";
 import { VaultList, type BrowserVault } from "./vaults.ts";
+import { persistenceState, requestPersistence } from "./persistence.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
 import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
 import { createStarter, type SyncStarter } from "./sync-start.ts";
@@ -406,7 +407,12 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
     : null;
   const store = snapshots ? withSnapshots(rawStore, snapshots) : rawStore;
   if (vault) document.title = `${vault.name} – Frostflake`;
-  const persisted = (await navigator.storage?.persisted?.()) ?? false;
+  // Ask the browser to keep the notebook's storage (eviction under pressure).
+  // Not awaited: Firefox may prompt, and the notebook opens regardless.
+  // Settings → Safety shows the browser's answer.
+  const persisted = (await persistenceState()) === "persisted";
+  if (vault) void requestPersistence();
+  const persistence = directory ? undefined : { state: () => persistenceState(), request: () => requestPersistence() };
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
   // The sidebar header carries the vault's name; where the notes are kept
   // (and why, when the primary storage was unavailable) is a Settings detail.
@@ -460,7 +466,8 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
         },
         {
           id: "safety", name: t("safety.title", "Safety"), icon: "shield" as const,
-          render: () => <SafetySettings host={host} onRecentlyDeleted={context.openTrash} />,
+          render: () => <SafetySettings host={host} onRecentlyDeleted={context.openTrash}
+            persistence={persistence} />,
         },
       ]} />,
   );
