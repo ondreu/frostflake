@@ -216,7 +216,7 @@ function Check({ task, canWrite, busy, onToggle }: {
     return <span className={`tcheck ${kind} static`} role="img" aria-label={label} />;
   }
   return (
-    <button type="button" className={`tcheck ${kind}`} role="checkbox" aria-checked={kind === "done"}
+    <button type="button" className={`tcheck ${kind}`} role="checkbox" aria-checked={kind === "progress" ? "mixed" : kind === "done"}
       aria-label={`${task.text}: ${label}`} disabled={busy}
       onClick={(event) => { event.stopPropagation(); onToggle?.(); }} />
   );
@@ -505,7 +505,7 @@ export function TasksBoard({
     <Card key={taskKey(task)} task={task} today={today} selected={taskKey(task) === selectedKey}
       canWrite={canWrite} busy={pending === taskKey(task)}
       onSelect={() => onSelect(task)} onOpen={() => onOpen(task)}
-      onStatus={(item, status) => onCardStatusOrToggle(item, status)}
+      onStatus={mode === "matrix" ? onCardStatusOrToggle : undefined}
       onDragStart={onMoveTask && canWrite ? (event) => {
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("application/x-frostflake-task", taskKey(task));

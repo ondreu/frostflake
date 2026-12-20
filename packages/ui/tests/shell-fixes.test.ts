@@ -36,3 +36,20 @@ test("the editable title commits on Enter or blur and cancels on Escape", () => 
   assert.match(editor, /event.key === "Escape"/);
   assert.match(editor, /host.moveNote\(path, revision, target\)/);
 });
+
+test("welcome presents two choices without button hints", () => {
+  const view = source("welcome.tsx");
+  assert.equal((view.match(/<WelcomeChoice\b/g) ?? []).length, 2);
+  assert.doesNotMatch(view, /welcome-hint|welcome.slogan|WELCOME_COPY.footer/);
+});
+
+test("dropdown options and popovers use the active theme surface", () => {
+  assert.match(source("ui.css"), /:is\(select option, select optgroup, \[popover\], \[role="menu"\], \[role="listbox"\]\)/);
+});
+
+test("in-progress checkboxes are mixed and board cards have no status switcher", () => {
+  const view = source("tasks-view.tsx");
+  assert.match(view, /aria-checked=\{kind === "progress" \? "mixed"/);
+  assert.match(view, /onStatus=\{mode === "matrix" \?/);
+  assert.match(source("ui.css"), /\.tcheck\.progress::after/);
+});
