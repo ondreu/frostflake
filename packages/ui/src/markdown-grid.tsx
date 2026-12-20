@@ -48,6 +48,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   const [status, setStatus] = useState("");
   const [formulaHint, setFormulaHint] = useState(false);
   const [converting, setConverting] = useState(false);
+  const [rangeMode, setRangeMode] = useState(false);
   const [typing, setTyping] = useState<{ value: string; id: number } | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<number, number>>({});
   const typingId = useRef(0);
@@ -425,7 +426,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
                   aria-label={t("grid.cell", "{address}: {value}", { address, value: cells[columnIndex] || t("grid.empty", "empty") })}
                   aria-selected={inRange(position, selection)} tabIndex={rowIndex === row && columnIndex === column ? 0 : -1}
                   onFocus={() => { setAt(position); setTyping(null); setFormulaHint(false); }}
-                  onClick={() => select(position)} onKeyDown={(event) => key(event, position)}
+                  onClick={() => select(position, rangeMode)} onKeyDown={(event) => key(event, position)}
                   onDragOver={(event) => { if (filling.current) event.preventDefault(); }}
                   onDrop={(event) => {
                     const source = filling.current;
@@ -470,5 +471,39 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
         onClick={() => { if (index !== activeSheet && onSheetChange) afterPendingEdit(() => onSheetChange(index), true); }}>
         {sheet.label}</button>)}
     </div>}
+    <div className="grid-touchbar" role="toolbar" aria-label={t("grid.touchActions", "Grid actions")}
+      onPointerDown={(event) => event.preventDefault()}>
+      <button type="button" disabled={!canWrite} onClick={() => {
+        table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
+      }}><Icon name="drawing" /><span>{t("grid.touchEdit", "Edit")}</span></button>
+      <button type="button" aria-pressed={rangeMode} onClick={() => setRangeMode(!rangeMode)}>
+        <Icon name="matrix" /><span>{t("grid.touchRange", "Range")}</span></button>
+      <button type="button" disabled={!canWrite || !undo} onClick={actUndo}>
+        <Icon name="undo" /><span>{t("grid.undo", "Undo")}</span></button>
+      <button type="button" disabled={!canWrite || !redo} onClick={actRedo}>
+        <Icon name="redo" /><span>{t("grid.redo", "Redo")}</span></button>
+      <button type="button" onClick={() => runClipboard("copy")}>
+        <Icon name="file" /><span>{t("grid.touchCopy", "Copy")}</span></button>
+      <button type="button" disabled={!canWrite} onClick={() => runClipboard("paste")}>
+        <Icon name="file" /><span>{t("grid.touchPaste", "Paste")}</span></button>
+      <button type="button" disabled={!canWrite || !plan} onClick={() => plan?.({ op: "insert_row", row: row + 1 })}>
+        <Icon name="plus" /><span>{t("grid.addRow", "Add row")}</span></button>
+      <details className="grid-touch-more">
+        <summary role="button" aria-label={t("grid.touchMore", "More")}><Icon name="dots" /><span>{t("grid.touchMore", "More")}</span></summary>
+        <div className="grid-action-menu">
+          <button type="button" disabled={!canWrite} onClick={(event) => {
+            writeCells(fillDownCells(rows, selection)); event.currentTarget.closest("details")?.removeAttribute("open");
+          }}>{t("grid.touchFillDown", "Fill down")}</button>
+          {([[-24, "grid.narrowColumn", "Narrow column"], [24, "grid.widenColumn", "Widen column"]] as const).map(([step, key, label]) =>
+            <button key={key} type="button" onClick={(event) => {
+              const measured = table.current?.querySelectorAll<HTMLElement>("th.sheet-letter")[column]?.getBoundingClientRect().width ?? 164;
+              setColumnWidths((old) => ({ ...old, [column]: Math.max(72, Math.min(640, measured + step)) }));
+              event.currentTarget.closest("details")?.removeAttribute("open");
+            }}>{t(key, label)}</button>)}
+          {plan && items.map((item) => <button key={item.label} type="button" disabled={!canWrite || item.disabled}
+            onClick={(event) => { plan(item.edit); event.currentTarget.closest("details")?.removeAttribute("open"); }}>{item.label}</button>)}
+        </div>
+      </details>
+    </div>
   </div>;
 }

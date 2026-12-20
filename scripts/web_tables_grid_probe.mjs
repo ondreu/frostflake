@@ -104,6 +104,26 @@ try {
         const dialog = page.getByRole("dialog", { name: "Table", exact: true });
         const grid = dialog.getByRole("grid", { name: "Table" });
         await grid.waitFor();
+        if (device === "phone") {
+          const ribbon = dialog.getByRole("toolbar", { name: "Grid formatting" });
+          const ribbonBox = await ribbon.boundingBox();
+          assert.ok(ribbonBox && ribbonBox.height <= 68, "phone grid tools fit one scrollable row");
+          const actions = dialog.getByRole("toolbar", { name: "Grid actions" });
+          for (const label of ["Edit", "Range", "Undo", "Redo", "Copy", "Paste", "Add row", "More"]) {
+            const box = await actions.getByRole("button", { name: label, exact: true }).boundingBox();
+            assert.ok(box && box.width >= 44 && box.height >= 44, `${label} needs a touch-sized target`);
+          }
+          await actions.getByRole("button", { name: "More", exact: true }).click();
+          await actions.getByRole("button", { name: "Fill down", exact: true }).waitFor();
+          await actions.getByRole("button", { name: "Widen column", exact: true }).waitFor();
+          await actions.getByRole("button", { name: "More", exact: true }).click();
+          await grid.locator('[data-grid-cell="B2"]').click();
+          await actions.getByRole("button", { name: "Range", exact: true }).click();
+          await grid.locator('[data-grid-cell="A2"]').click();
+          assert.equal(await grid.locator('[data-grid-cell="A2"]').getAttribute("aria-selected"), "true");
+          assert.equal(await grid.locator('[data-grid-cell="B2"]').getAttribute("aria-selected"), "true");
+          await actions.getByRole("button", { name: "Range", exact: true }).click();
+        }
         assert.equal((await grid.locator('[data-grid-cell="A2"]').textContent())?.trim(), "Pear fresh");
         await grid.locator('[data-grid-cell="B2"]').click();
         await page.keyboard.type("=2+2");
