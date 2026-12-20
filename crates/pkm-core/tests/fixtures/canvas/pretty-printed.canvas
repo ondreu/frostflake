@@ -1,0 +1,64 @@
+{
+  "nodes": [
+    {
+      "id": "g1",
+      "type": "group",
+      "x": -1000.5,
+      "y": -400,
+      "width": 900,
+      "height": 640,
+      "label": "Ideas",
+      "color": "5"
+    },
+    {
+      "id": "n1",
+      "type": "text",
+      "text": "Inside the group",
+      "x": -960,
+      "y": -360,
+      "width": 300,
+      "height": 120
+    },
+    {
+      "id": "n2",
+      "type": "text",
+      "text": "Outside",
+      "x": 100,
+      "y": -360,
+      "width": 260,
+      "height": 100,
+      "custom": [
+        1,
+        2,
+        {
+          "deep": true
+        }
+      ]
+    },
+    {
+      "id": "n3",
+      "type": "link",
+      "url": "https://example.org/",
+      "x": 100,
+      "y": 0,
+      "width": 400,
+      "height": 240
+    }
+  ],
+  "edges": [
+    {
+      "id": "x1",
+      "fromNode": "n1",
+      "toNode": "n2"
+    },
+    {
+      "id": "x2",
+      "fromNode": "n2",
+      "fromSide": "bottom",
+      "toNode": "n3",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "fromEnd": "none"
+    }
+  ]
+}

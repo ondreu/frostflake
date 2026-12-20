@@ -21,7 +21,6 @@ import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaV
 import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./artifact-view";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
-import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
@@ -116,6 +115,8 @@ export type EditorProps = {
 };
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
+// The canvas editor is its own chunk, loaded when a canvas opens.
+const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 const loadSourceEditor = () => import("./source-highlight-view");
 const SourceEditor = lazy(loadSourceEditor);
@@ -1683,8 +1684,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} />
           )}
           {view === "preview" && isCanvas(note.path) && (
-            <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={acceptNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
+            <Suspense fallback={null}>
+              <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
+                onNote={acceptNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
+            </Suspense>
           )}
           {view === "preview" && drawing && (
             <Suspense fallback={<p className="instruction">Opening the drawing…</p>}>

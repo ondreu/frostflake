@@ -1,0 +1,14 @@
+{
+	"nodes":[
+		{"id":"a1b2c3d4e5f60718","type":"group","x":-520,"y":-340,"width":760,"height":520,"color":"4","label":"Sprint 12"},
+		{"id":"0f1e2d3c4b5a6978","type":"text","text":"# Goals\n\n- Ship the **canvas** editor\n- [ ] Write tests\n- [x] Fix the grid","x":-480,"y":-300,"width":320,"height":200},
+		{"id":"98a7b6c5d4e3f201","type":"file","file":"Projects/Canvas editor.md","x":-120,"y":-300,"width":320,"height":400,"color":"#2A9DB0"},
+		{"id":"1122334455667788","type":"link","url":"https://jsoncanvas.org/spec/1.0/","x":340,"y":-300,"width":400,"height":300},
+		{"id":"aabbccddeeff0011","type":"text","text":"Blocked by `planner` review","x":-480,"y":-60,"width":320,"height":80,"color":"1"}
+	],
+	"edges":[
+		{"id":"e1e2e3e4e5e6e7e8","fromNode":"0f1e2d3c4b5a6978","fromSide":"right","toNode":"98a7b6c5d4e3f201","toSide":"left"},
+		{"id":"f1f2f3f4f5f6f7f8","fromNode":"98a7b6c5d4e3f201","fromSide":"right","toNode":"1122334455667788","toSide":"left","label":"spec"},
+		{"id":"0a0b0c0d0e0f1011","fromNode":"aabbccddeeff0011","fromSide":"top","toNode":"0f1e2d3c4b5a6978","toSide":"bottom","color":"1","toEnd":"none"}
+	]
+}

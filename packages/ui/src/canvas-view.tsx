@@ -1,109 +1,60 @@
 import {
-  useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type PointerEvent, type WheelEvent,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent,
 } from "react";
 import {
-  bounds, canvasColor, edgeGeometry, fit, movedWith, newCanvasId, parseCanvas, type Canvas, type CanvasNode,
+  GRID, NOTHING, anchor, bounds, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, fit,
+  gridSpacing, isSelected, movedWith, nearestSide, newCanvasId, nodeAt, parseCanvas, pendingEdgePath, rectBetween,
+  rectSelect, snapMove, snapResize, type Canvas, type CanvasNode, type Corner, type Guide, type Point, type Rect,
+  type Selection, type Side,
 } from "./canvas";
-import { errorMessage, type CanvasChange, type NoteHost, type Snapshot } from "./host";
+import { errorMessage, type CanvasChange, type CanvasNewNode, type NoteHost, type Snapshot } from "./host";
+import { UndoStack } from "./history";
+import { t } from "./i18n";
+import type { PartsContext } from "./preview-parts";
 import { useSettings } from "./settings";
 import { embedForUrl } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
+import { CardMarkdown, FileCard, GroupBackground, fileName } from "./canvas-card";
+import {
+  ColorSwatches, EdgeLabelField, LinkPicker, PathPicker, ToolButton,
+} from "./canvas-tools";
+import "./canvas.css";
 
-// A JSON Canvas: cards, files, links, and groups where the file places
-// them, joined by its edges. Drag the background to pan, wheel or buttons
-// to zoom; a file card opens the file. With writes on, a card moves by
-// dragging (or arrow keys when focused), a group with every card inside
-// it; a card resizes from its corner, and a text card's text edits on
-// double-click or Enter. Cards and groups are added from the toolbar,
-// connected with Connect, and a focused card or connection is deleted with
-// Delete. The shared core plans each change list as one byte patch that
-// touches only those values.
+// A JSON Canvas editor (jsoncanvas.org/spec/1.0) in the manner of Obsidian's:
+// the canvas fills the panel; a floating icon toolbar adds cards and groups,
+// zooms and undoes; a selected card shows resize corners and every hovered or
+// selected card shows connection dots to draw edges from; drags snap to other
+// cards and the grid (Alt turns snapping off); Shift or a drag rectangle
+// selects several; Delete removes the selection. Every write is one change
+// list planned by the shared core, which touches only the values it changes,
+// so a file made elsewhere keeps its bytes. Undo and redo restore the bytes
+// of one write and refuse when the file changed elsewhere.
 //
-// A link card to a page that embeds (YouTube, X) or any other web page shows
-// the page in a frame (web-embed.tsx). The frame ignores the pointer, so
-// dragging, panning, and wheel zoom work over it. It becomes interactive once
-// its card is selected (with writes) or, without writes, after a click on the
-// card. A click on the canvas background or Escape makes it inert again.
-
-/** The names of the color presets "1" to "6", in order. */
-const PRESET_NAMES = ["Red", "Orange", "Yellow", "Green", "Cyan", "Purple"];
-
-/** A color select: None (null) or a preset. A hex color shows as None. */
-function ColorField({ color, onChange }: { color: string | undefined; onChange: (color: string | null) => void }) {
-  return (
-    <label className="canvas-field">
-      Color
-      <select aria-label="Color" value={/^[1-6]$/.test(color ?? "") ? color : ""}
-        onChange={(event) => onChange(event.currentTarget.value || null)}>
-        <option value="">None</option>
-        {PRESET_NAMES.map((name, index) => <option key={name} value={String(index + 1)}>{name}</option>)}
-      </select>
-    </label>
-  );
-}
-
-/**
- * A label input that saves on Enter or when it loses focus. While the user
- * types, the file's label does not replace the text (a save in flight lands
- * later), and a label is never saved twice.
- */
-function LabelField({ label, onSave }: { label: string; onSave: (label: string) => void }) {
-  const [text, setText] = useState(label);
-  /** Typed and not saved yet. */
-  const typing = useRef(false);
-  /** The label last saved, or the file's label last shown. */
-  const shown = useRef(label);
-  useEffect(() => {
-    shown.current = label;
-    if (!typing.current) setText(label);
-  }, [label]);
-  return (
-    <label className="canvas-field">
-      Label
-      <input aria-label="Label" value={text}
-        onChange={(event) => { typing.current = true; setText(event.currentTarget.value); }}
-        onBlur={() => {
-          typing.current = false;
-          if (text === shown.current) return;
-          shown.current = text;
-          onSave(text);
-        }}
-        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-    </label>
-  );
-}
+// A link card to a page that embeds shows the page in a frame (web-embed.tsx)
+// that ignores the pointer until its card is selected, so dragging, panning
+// and zooming work over it.
 
 type View = { scale: number; x: number; y: number };
-type Box = { x: number; y: number; width: number; height: number };
+/** A new node without its id and position, which addNode chooses. */
+type NodeKind = CanvasNewNode extends infer N ? N extends unknown ? Omit<N, "id" | "x" | "y"> : never : never;
+
+const SIDES: Side[] = ["top", "right", "bottom", "left"];
+const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
+/** How far a pointer moves before a press becomes a drag, in screen pixels. */
+const DRAG = 3;
+/** How close an edge must come to snap, in screen pixels. */
+const SNAP = 6;
+/** The paints of an edge: the default, and the selection's accent. */
+const EDGE = "var(--canvas-edge)";
+const ACCENT = "var(--color-accent, var(--color-accent-ink))";
+
+const boxOf = (node: Rect): Rect => ({ x: node.x, y: node.y, width: node.width, height: node.height });
 
 /** How a card is named to assistive technology and in connection labels. */
 function nodeLabel(node: CanvasNode): string {
-  return node.type === "text" ? node.text.split("\n")[0].replace(/^#+\s*/, "") || "Text card"
-    : node.type === "file" ? fileName(node.file) : node.type === "link" ? node.url : node.label ?? "Group";
-}
-
-/** File types this app opens; other files are shown by name only. */
-const OPENS = /\.(md|csv|base|canvas)$/i;
-
-function fileName(path: string) {
-  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
-}
-
-/** A text card's Markdown, lightly: headings, list items, and paragraphs. */
-function CardText({ text }: { text: string }) {
-  const blocks = text.split(/\r?\n\s*\r?\n/).filter((block) => block.trim() !== "");
-  return (
-    <>
-      {blocks.map((block, index) => {
-        const heading = /^(#{1,6})\s+(.*)$/.exec(block.trim());
-        if (heading && !block.trim().includes("\n")) {
-          return <p key={index} className={`canvas-h${Math.min(heading[1].length, 3)}`}>{heading[2]}</p>;
-        }
-        return <p key={index}>{block.replace(/^\s*[-*]\s+(\[[ xX]\]\s+)?/gm, "• ")}</p>;
-      })}
-    </>
-  );
+  return node.type === "text" ? node.text.split("\n")[0].replace(/^#+\s*/, "") || t("canvas.textCard", "Text card")
+    : node.type === "file" ? fileName(node.file) : node.type === "link" ? node.url : node.label ?? t("canvas.group", "Group");
 }
 
 /** Writes one change list, planning it again on a newer version of the file. */
@@ -119,8 +70,17 @@ async function writeChanges(host: NoteHost, note: Snapshot, changes: CanvasChang
       latest = await host.readNote(latest.path);
     }
   }
-  throw { kind: "failed", code: "conflict", message: "The canvas keeps changing; try again." };
+  throw { kind: "failed", code: "conflict", message: t("canvas.keepsChanging", "The canvas keeps changing; try again.") };
 }
+
+/** A press or drag in progress. */
+type Gesture =
+  | { kind: "pan"; x: number; y: number; view: View; moved: boolean }
+  | { kind: "move"; x: number; y: number; moved: boolean; ids: string[]; along: { id: string; box: Rect }[];
+      lead: Rect; dx: number; dy: number; narrowTo?: string }
+  | { kind: "resize"; x: number; y: number; moved: boolean; id: string; corner: Corner; box: Rect; last?: Rect }
+  | { kind: "link"; from: string; fromSide: Side }
+  | { kind: "marquee"; start: Point; base: Selection };
 
 export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   host: NoteHost;
@@ -131,29 +91,37 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   onOpen: (path: string) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
-  const pan = useRef<{ x: number; y: number; view: View } | null>(null);
-  /**
-   * A card being dragged or resized: where the pointer and the card started,
-   * and, for a move, every card it takes along with where each started.
-   */
-  const grab = useRef<{
-    id: string; resize: boolean; x: number; y: number; box: Box; moved: boolean; last?: Box;
-    along: { id: string; box: Box }[];
-  } | null>(null);
+  /** Marker ids stay unique when two canvases are open. */
+  const uid = useId().replace(/[^\w-]/g, "");
+  const gesture = useRef<Gesture | null>(null);
+  /** Touch points on the frame, for a two-finger pinch. */
+  const touches = useRef(new Map<number, Point>());
+  const pinch = useRef<{ distance: number; center: Point; view: View } | null>(null);
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
   /** Positions and sizes shown before the file has them. */
-  const [drafts, setDrafts] = useState<Record<string, Box>>({});
+  const [drafts, setDrafts] = useState<Record<string, Rect>>({});
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-  /** Connect mode: the card a new connection starts from. */
-  const [connecting, setConnecting] = useState<string | null>(null);
-  /** The focused card or connection, for the toolbar's Delete and Connect. */
-  const [selected, setSelected] = useState<{ kind: "node" | "edge"; id: string } | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const [selection, setSelection] = useState<Selection>(NOTHING);
+  const [guides, setGuides] = useState<Guide[]>([]);
+  const [pending, setPending] = useState<{ from: string; fromSide: Side; point: Point; target?: { id: string; side: Side } } | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
+  const [panel, setPanel] = useState<"note" | "file" | "link" | "color" | null>(null);
   /** The link card whose web embed was clicked, so it takes pointer input. */
   const [activeLink, setActiveLink] = useState<string | null>(null);
   const { settings } = useSettings();
   const latest = useRef(note);
   latest.current = note;
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const history = useRef(new UndoStack());
+  const [, setHistoryTick] = useState(0);
+  /** A pointer press is choosing the selection, so a card's focus does not. */
+  const pressing = useRef(false);
+  /** The offset of an arrow-key move not yet saved. */
+  const nudge = useRef<{ dx: number; dy: number } | null>(null);
 
   const parsed = useMemo((): { canvas: Canvas } | { error: string } => {
     try { return { canvas: parseCanvas(note.source) }; } catch (error) { return { error: (error as Error).message }; }
@@ -162,16 +130,41 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const nodes = useMemo(
     () => (canvas?.nodes ?? []).map((node) => (drafts[node.id] ? { ...node, ...drafts[node.id] } : node)),
     [canvas, drafts]);
+  const edges = useMemo(() => canvas?.edges ?? [], [canvas]);
   const box = useMemo(() => bounds(nodes), [nodes]);
   const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   /** The nodes as the file has them, without drafts. */
   const saved = useMemo(() => new Map((canvas?.nodes ?? []).map((node) => [node.id, node])), [canvas]);
-  const boxOf = (node: CanvasNode): Box => ({ x: node.x, y: node.y, width: node.width, height: node.height });
 
-  const fitView = () => {
+  // A selection keeps only what still exists in the file.
+  useEffect(() => {
+    setSelection((current) => {
+      const kept = {
+        nodes: current.nodes.filter((id) => saved.has(id)),
+        edges: current.edges.filter((id) => edges.some((edge) => edge.id === id)),
+      };
+      return kept.nodes.length === current.nodes.length && kept.edges.length === current.edges.length ? current : kept;
+    });
+  }, [saved, edges]);
+
+  const ctx = useMemo<PartsContext>(() => ({
+    host,
+    notePath: note.path,
+    settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
+    follow: (target: string) => {
+      void host.resolveLink(latest.current.path, target).then((found) => {
+        if (found) onOpen(found.path + (found.heading ? `#${found.heading}` : ""));
+        else onStatus(t("canvas.noLinkTarget", "No file named {target} yet.", { target }));
+      }, (error) => onStatus(errorMessage(error)));
+    },
+    openPath: (path: string) => onOpen(path),
+  }), [host, note.path, settings.relativeDates, settings.loadRemote, onOpen, onStatus]);
+
+  const fitTo = (target: Rect | null) => {
     const element = frame.current;
-    if (element) setView(fit(bounds(nodes), element.clientWidth, element.clientHeight));
+    if (element) setView(fit(target, element.clientWidth, element.clientHeight, 48));
   };
+  const fitView = () => fitTo(bounds(nodes));
   // Fit when the canvas opens and when the frame first gets its size; not
   // after each edit, so the view stays where the user put it.
   const fitted = useRef(false);
@@ -189,18 +182,70 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** A point on the screen in canvas coordinates. */
+  const toCanvas = useCallback((clientX: number, clientY: number): Point => {
+    const rect = frame.current?.getBoundingClientRect();
+    const current = viewRef.current;
+    return {
+      x: (clientX - (rect?.left ?? 0) - current.x) / current.scale,
+      y: (clientY - (rect?.top ?? 0) - current.y) / current.scale,
+    };
+  }, []);
+
+  const zoom = useCallback((factor: number, at?: Point) => {
+    const element = frame.current;
+    const point = at ?? { x: (element?.clientWidth ?? 0) / 2, y: (element?.clientHeight ?? 0) / 2 };
+    setView((current) => {
+      const scale = Math.min(4, Math.max(0.05, current.scale * factor));
+      const ratio = scale / current.scale;
+      return { scale, x: point.x - (point.x - current.x) * ratio, y: point.y - (point.y - current.y) * ratio };
+    });
+  }, []);
+
+  const resetZoom = () => {
+    const element = frame.current;
+    zoom(1 / viewRef.current.scale, { x: (element?.clientWidth ?? 0) / 2, y: (element?.clientHeight ?? 0) / 2 });
+  };
+
+  // The wheel pans, and zooms with Ctrl or Cmd (a trackpad pinch sends
+  // Ctrl). A native listener, so the page and the browser do not scroll or
+  // zoom instead.
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    const onWheel = (event: globalThis.WheelEvent) => {
+      if ((event.target as HTMLElement).closest(".canvas-popover, .canvas-text-editor")) return;
+      event.preventDefault();
+      const rect = element.getBoundingClientRect();
+      if (event.ctrlKey || event.metaKey) {
+        zoom(Math.exp(-event.deltaY * 0.01), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+      } else {
+        const [dx, dy] = event.shiftKey && event.deltaX === 0 ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
+        setView((current) => ({ ...current, x: current.x - dx, y: current.y - dy }));
+      }
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [zoom]);
+
   /**
-   * Saves one change list after any earlier one; the drafts of `drafted`
-   * go once it is saved (or refused).
+   * Saves one change list after any earlier one, as one undo step; the
+   * drafts of `drafted` go once it is saved (or refused).
    */
   function save(changes: CanvasChange[], drafted: string[] = []) {
-    onStatus("Saving…");
+    if (!changes.length) return;
+    onStatus(t("canvas.saving", "Saving…"));
     queue.current = queue.current.then(async () => {
       try {
-        const written = await writeChanges(host, latest.current, changes);
+        const before = latest.current;
+        const written = await writeChanges(host, before, changes);
+        if (written.source !== before.source) {
+          history.current.record(before.source, written.source, Date.now(), false);
+          setHistoryTick((tick) => tick + 1);
+        }
         latest.current = written;
         onNote(written);
-        onStatus("Saved.");
+        onStatus(t("canvas.saved", "Saved."));
       } catch (error) {
         onStatus(errorMessage(error));
       } finally {
@@ -211,46 +256,97 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     });
   }
 
+  /** Undo (or redo) one write: its bytes go back only if the file still holds what it wrote. */
+  function step(direction: "undo" | "redo") {
+    queue.current = queue.current.then(async () => {
+      const stack = history.current;
+      const entry = direction === "undo" ? stack.peekUndo() : stack.peekRedo();
+      if (!entry) return;
+      const check = (source: string) => (direction === "undo" ? stack.checkUndo(source) : stack.checkRedo(source)).ok;
+      try {
+        let current = latest.current;
+        if (!check(current.source)) {
+          current = await host.readNote(current.path);
+          if (!check(current.source)) {
+            onStatus(direction === "undo"
+              ? t("canvas.undoRefused", "The canvas changed elsewhere, so this step cannot be undone.")
+              : t("canvas.redoRefused", "The canvas changed elsewhere, so this step cannot be redone."));
+            return;
+          }
+        }
+        const written = await host.editNote({
+          path: current.path, revision: current.revision,
+          patches: direction === "undo" ? entry.inverse : entry.forward,
+        });
+        if (direction === "undo") { stack.popUndo(); stack.pushRedo(entry); } else { stack.popRedo(); stack.pushUndo(entry); }
+        setHistoryTick((tick) => tick + 1);
+        latest.current = written;
+        onNote(written);
+        onStatus(direction === "undo" ? t("canvas.undone", "Undone.") : t("canvas.redone", "Redone."));
+      } catch (error) {
+        onStatus(errorMessage(error));
+      }
+    });
+  }
+
   /** Every id in the file, so new ones never collide. */
-  const takenIds = () => new Set([...(canvas?.nodes ?? []).map((node) => node.id), ...(canvas?.edges ?? []).map((edge) => edge.id)]);
+  const takenIds = () => new Set([...(canvas?.nodes ?? []).map((node) => node.id), ...edges.map((edge) => edge.id)]);
 
   /** The middle of what the frame shows, in canvas coordinates. */
-  const viewCenter = () => {
+  const viewCenter = (): Point => {
     const element = frame.current;
     return {
       x: ((element?.clientWidth ?? 0) / 2 - view.x) / view.scale,
       y: ((element?.clientHeight ?? 0) / 2 - view.y) / view.scale,
     };
   };
+  const onGrid = (value: number) => Math.round(value / GRID) * GRID;
 
-  function addCard() {
+  /** Adds a node centred on `at` (the view's middle by default) and selects it. */
+  function addNode(kind: NodeKind, at = viewCenter()) {
     const id = newCanvasId(takenIds());
-    const center = viewCenter();
-    save([{ op: "add", node: { id, type: "text", text: "", x: Math.round(center.x - 125), y: Math.round(center.y - 30), width: 250, height: 60 } }]);
+    let [x, y] = [onGrid(at.x - kind.width / 2), onGrid(at.y - kind.height / 2)];
+    // A card added where another starts goes down and right, so it is seen.
+    while (nodes.some((node) => node.x === x && node.y === y)) { x += 2 * GRID; y += 2 * GRID; }
+    const node = { ...kind, id, x, y } as CanvasNewNode;
+    save([{ op: "add", node }]);
+    setSelection({ nodes: [id], edges: [] });
+    return id;
+  }
+
+  function addText(at?: Point) {
+    const id = addNode({ type: "text", text: "", width: 260, height: 140 }, at);
     setEditing({ id, text: "" });
   }
 
   function addGroup() {
+    // A group goes around the selected cards, or in the middle of the view.
+    const picked = selection.nodes.map((id) => byId.get(id)).filter((node): node is CanvasNode => !!node);
+    const around = bounds(picked);
     const id = newCanvasId(takenIds());
-    const center = viewCenter();
-    save([{ op: "add", node: { id, type: "group", label: "Group", x: Math.round(center.x - 200), y: Math.round(center.y - 150), width: 400, height: 300 } }]);
+    const node: CanvasNewNode = around
+      ? { id, type: "group", x: around.x - 40, y: around.y - 40, width: around.width + 80, height: around.height + 80 }
+      : { id, type: "group", x: onGrid(viewCenter().x - 200), y: onGrid(viewCenter().y - 150), width: 400, height: 300 };
+    save([{ op: "add", node }]);
+    setSelection({ nodes: [id], edges: [] });
   }
 
-  function remove(target: { kind: "node" | "edge"; id: string }) {
-    setSelected(null);
-    setConnecting(null);
-    save([target.kind === "node" ? { op: "remove", id: target.id } : { op: "disconnect", id: target.id }]);
+  function removeSelection() {
+    const changes = deleteChanges(selection, edges);
+    setSelection(NOTHING);
+    setPanel(null);
+    save(changes);
     frame.current?.focus();
   }
 
-  function connect(from: string, to: string) {
-    setConnecting(null);
-    if (from === to) return;
-    save([{ op: "connect", edge: { id: newCanvasId(takenIds()), fromNode: from, toNode: to } }]);
-  }
+  /** What a move of `ids` takes along, with where each starts (the file's positions). */
+  const alongWith = (ids: string[]) => [...movedWith(canvas?.nodes ?? [], ids)]
+    .map((item) => saved.get(item))
+    .filter((node): node is CanvasNode => !!node)
+    .map((node) => ({ id: node.id, box: boxOf(node) }));
 
-  /** Shows a move of `id` by (`dx`, `dy`) on it and everything it takes along. */
-  function draftMove(along: { id: string; box: Box }[], dx: number, dy: number) {
+  /** Shows a move by (`dx`, `dy`) on every card it takes along. */
+  function draftMove(along: { id: string; box: Rect }[], dx: number, dy: number) {
     setDrafts((current) => {
       const next = { ...current };
       for (const item of along) next[item.id] = { ...item.box, x: item.box.x + dx, y: item.box.y + dy };
@@ -258,145 +354,287 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     });
   }
 
-  /** What a move of `id` takes along, with where each starts (the file's positions). */
-  const alongWith = (id: string) => [...movedWith(canvas?.nodes ?? [], [id])]
-    .map((item) => saved.get(item))
-    .filter((node): node is CanvasNode => !!node)
-    .map((node) => ({ id: node.id, box: boxOf(node) }));
+  const select = (next: Selection) => {
+    setSelection(next);
+    setPanel(null);
+  };
 
-  const zoom = (factor: number, at?: { x: number; y: number }) => {
-    const element = frame.current;
-    const point = at ?? { x: (element?.clientWidth ?? 0) / 2, y: (element?.clientHeight ?? 0) / 2 };
-    setView((current) => {
-      const scale = Math.min(4, Math.max(0.05, current.scale * factor));
-      const ratio = scale / current.scale;
-      return { scale, x: point.x - (point.x - current.x) * ratio, y: point.y - (point.y - current.y) * ratio };
-    });
-  };
-  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    zoom(Math.exp(-event.deltaY * 0.0015), { x: event.clientX - rect.left, y: event.clientY - rect.top });
-  };
+  // ---- Pointer input -------------------------------------------------------
+
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    if (target.closest("a, button, textarea")) return;
+    if (target.closest(".canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, textarea, input")) return;
+    // A label typed in the selection bar saves before the bar goes away.
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && active.closest(".canvas-selbar")) active.blur();
+    if (event.pointerType === "touch") {
+      touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touches.current.size === 2) {
+        // A second finger turns whatever began into a pinch.
+        const [a, b] = [...touches.current.values()];
+        const held = gesture.current;
+        if (held?.kind === "move" || held?.kind === "resize") {
+          // The drag is dropped unsaved: its cards go back to the file's places.
+          const ids = held.kind === "move" ? held.along.map((item) => item.id) : [held.id];
+          setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
+        }
+        gesture.current = null;
+        setGuides([]);
+        setPending(null);
+        setMarquee(null);
+        pinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, view: viewRef.current };
+        return;
+      }
+    }
+    if (event.button !== 0) return;
+    if (target.closest("a, button")) return;
+    const point = toCanvas(event.clientX, event.clientY);
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    const dot = target.closest<HTMLElement>(".canvas-dot");
+    const corner = target.closest<HTMLElement>(".canvas-corner");
     const card = target.closest<HTMLElement>(".canvas-node");
-    const node = card && byId.get(card.dataset.id ?? "");
+    const node = card ? byId.get(card.dataset.id ?? "") : undefined;
+    const edgeElement = (event.target as Element).closest?.(".canvas-edge");
+    const edgeId = edgeElement instanceof SVGElement ? edgeElement.dataset.id : undefined;
     if (!card) setActiveLink(null);
-    if (connecting && node && event.button === 0) {
-      connect(connecting, node.id);
+    pressing.current = true;
+
+    if (canWrite && dot && node) {
+      const side = dot.dataset.side as Side;
+      gesture.current = { kind: "link", from: node.id, fromSide: side };
+      setPending({ from: node.id, fromSide: side, point });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.preventDefault();
       return;
     }
-    const edge = (event.target as Element).closest?.(".canvas-edge");
-    if (edge instanceof SVGElement && edge.dataset.id) {
-      edge.focus();
+    if (canWrite && corner && node) {
+      select({ nodes: [node.id], edges: [] });
+      gesture.current = { kind: "resize", x: event.clientX, y: event.clientY, moved: false, id: node.id,
+        corner: corner.dataset.corner as Corner, box: boxOf(node) };
+      event.preventDefault();
       return;
     }
-    if (canWrite && node && event.button === 0) {
-      const resize = !!target.closest(".canvas-resize");
-      grab.current = {
-        id: node.id, resize, x: event.clientX, y: event.clientY, moved: false, box: boxOf(node),
-        along: resize ? [] : alongWith(node.id),
-      };
-    } else {
-      pan.current = { x: event.clientX, y: event.clientY, view };
-    }
-    // The pointer is captured only once a drag starts, so clicks and
-    // double-clicks still reach the card under it.
-  };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const held = grab.current;
-    if (held) {
-      const dx = (event.clientX - held.x) / view.scale;
-      const dy = (event.clientY - held.y) / view.scale;
-      if (!held.moved && Math.hypot(event.clientX - held.x, event.clientY - held.y) < 3) return;
-      if (!held.moved) event.currentTarget.setPointerCapture(event.pointerId);
-      held.moved = true;
-      if (held.resize) {
-        const next = { ...held.box, width: Math.max(40, Math.round(held.box.width + dx)), height: Math.max(30, Math.round(held.box.height + dy)) };
-        held.last = next;
-        setDrafts((current) => ({ ...current, [held.id]: next }));
+    if (node) {
+      const wasSelected = isSelected(selection, { kind: "node", id: node.id });
+      const next = clickSelect(selection, { kind: "node", id: node.id }, additive);
+      if (next !== selection) select(next);
+      if (canWrite && next.nodes.includes(node.id)) {
+        const ids = next.nodes.filter((id) => saved.has(id));
+        const leads = ids.map((id) => saved.get(id)!).map(boxOf);
+        gesture.current = {
+          kind: "move", x: event.clientX, y: event.clientY, moved: false, ids, along: alongWith(ids),
+          lead: bounds(leads) ?? boxOf(node), dx: 0, dy: 0,
+          narrowTo: wasSelected && !additive && next.nodes.length + next.edges.length > 1 ? node.id : undefined,
+        };
       } else {
-        const next = { ...held.box, x: Math.round(held.box.x + dx), y: Math.round(held.box.y + dy) };
-        held.last = next;
-        draftMove(held.along, next.x - held.box.x, next.y - held.box.y);
+        gesture.current = { kind: "pan", x: event.clientX, y: event.clientY, view: viewRef.current, moved: false };
       }
       return;
     }
-    const start = pan.current;
-    if (start && !event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
-    if (start) setView({ ...start.view, x: start.view.x + event.clientX - start.x, y: start.view.y + event.clientY - start.y });
+    if (edgeId) {
+      select(clickSelect(selection, { kind: "edge", id: edgeId }, additive));
+      (edgeElement as SVGElement).focus();
+      gesture.current = null;
+      return;
+    }
+    // The background: Shift drags a selection rectangle; otherwise a drag pans
+    // and a click clears the selection.
+    if (event.shiftKey) {
+      gesture.current = { kind: "marquee", start: point, base: selection };
+      setMarquee({ ...point, width: 0, height: 0 });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (selection.nodes.length || selection.edges.length) select(NOTHING);
+    gesture.current = { kind: "pan", x: event.clientX, y: event.clientY, view: viewRef.current, moved: false };
   };
-  const onPointerUp = () => {
-    const held = grab.current;
-    grab.current = null;
-    pan.current = null;
-    const draft = held?.moved ? held.last : undefined;
-    if (!held || !draft) return;
-    if (held.resize) {
-      save([{ op: "edit", id: held.id, width: draft.width, height: draft.height }], [held.id]);
-    } else {
-      save([{ op: "move", ids: [held.id], dx: draft.x - held.box.x, dy: draft.y - held.box.y }],
-        held.along.map((item) => item.id));
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch" && touches.current.has(event.pointerId)) {
+      touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const start = pinch.current;
+      if (start && touches.current.size >= 2) {
+        const [a, b] = [...touches.current.values()];
+        const rect = frame.current!.getBoundingClientRect();
+        const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const scale = Math.min(4, Math.max(0.05, start.view.scale * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, start.distance)));
+        const origin = { x: start.center.x - rect.left, y: start.center.y - rect.top };
+        const ratio = scale / start.view.scale;
+        setView({
+          scale,
+          x: origin.x - (origin.x - start.view.x) * ratio + (center.x - start.center.x),
+          y: origin.y - (origin.y - start.view.y) * ratio + (center.y - start.center.y),
+        });
+        return;
+      }
+    }
+    const held = gesture.current;
+    if (!held) return;
+    const scale = viewRef.current.scale;
+    if (held.kind === "link") {
+      const point = toCanvas(event.clientX, event.clientY);
+      const over = nodeAt(nodes, point, held.from);
+      setPending({ from: held.from, fromSide: held.fromSide, point,
+        target: over ? { id: over.id, side: nearestSide(over, point) } : undefined });
+      return;
+    }
+    if (held.kind === "marquee") {
+      const rect = rectBetween(held.start, toCanvas(event.clientX, event.clientY));
+      setMarquee(rect);
+      setSelection(rectSelect(nodes, rect, held.base));
+      return;
+    }
+    if (!held.moved && Math.hypot(event.clientX - held.x, event.clientY - held.y) < DRAG) return;
+    if (!held.moved) event.currentTarget.setPointerCapture(event.pointerId);
+    held.moved = true;
+    const options = { enabled: !event.altKey, threshold: SNAP / scale, grid: GRID };
+    if (held.kind === "pan") {
+      setView({ ...held.view, x: held.view.x + event.clientX - held.x, y: held.view.y + event.clientY - held.y });
+      return;
+    }
+    const dx = (event.clientX - held.x) / scale;
+    const dy = (event.clientY - held.y) / scale;
+    if (held.kind === "resize") {
+      const others = nodes.filter((node) => node.id !== held.id).map(boxOf);
+      const result = snapResize(held.box, held.corner, dx, dy, others, options);
+      const next = { x: Math.round(result.box.x), y: Math.round(result.box.y), width: Math.round(result.box.width), height: Math.round(result.box.height) };
+      held.last = next;
+      setGuides(result.guides);
+      setDrafts((current) => ({ ...current, [held.id]: next }));
+      return;
+    }
+    const moving = new Set(held.along.map((item) => item.id));
+    const others = nodes.filter((node) => !moving.has(node.id)).map(boxOf);
+    const result = snapMove({ ...held.lead, x: held.lead.x + dx, y: held.lead.y + dy }, others, options);
+    held.dx = Math.round(result.box.x - held.lead.x);
+    held.dy = Math.round(result.box.y - held.lead.y);
+    setGuides(result.guides);
+    draftMove(held.along, held.dx, held.dy);
+  };
+
+  const endGesture = (event: PointerEvent<HTMLDivElement>, cancelled = false) => {
+    touches.current.delete(event.pointerId);
+    if (touches.current.size < 2) pinch.current = null;
+    pressing.current = false;
+    const held = gesture.current;
+    gesture.current = null;
+    setGuides([]);
+    if (!held) return;
+    if (held.kind === "link") {
+      const target = pending?.target;
+      setPending(null);
+      if (cancelled || !target) return;
+      const change = connectChange(newCanvasId(takenIds()), held.from, held.fromSide, target.id, target.side);
+      if (change) save([change]);
+      return;
+    }
+    if (held.kind === "marquee") {
+      setMarquee(null);
+      return;
+    }
+    if (held.kind === "move" && !held.moved && held.narrowTo) {
+      select({ nodes: [held.narrowTo], edges: [] });
+      return;
+    }
+    if (cancelled || !held.moved) {
+      if (held.kind === "move" || held.kind === "resize") {
+        const ids = held.kind === "move" ? held.along.map((item) => item.id) : [held.id];
+        if (held.moved) setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
+      }
+      return;
+    }
+    if (held.kind === "resize" && held.last) {
+      const { x, y, width, height } = held.last;
+      const start = held.box;
+      const edit: CanvasChange = { op: "edit", id: held.id, width, height };
+      if (x !== start.x) edit.x = x;
+      if (y !== start.y) edit.y = y;
+      save([edit], [held.id]);
+    } else if (held.kind === "move") {
+      const ids = held.along.map((item) => item.id);
+      if (held.dx === 0 && held.dy === 0) setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
+      else save([{ op: "move", ids: held.ids, dx: held.dx, dy: held.dy }], ids);
     }
   };
+
+  const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (!canWrite || target.closest(".canvas-node, .canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, .canvas-edge")) return;
+    addText(toCanvas(event.clientX, event.clientY));
+  };
+
+  // ---- Keyboard ------------------------------------------------------------
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("textarea")) return;
-    const card = (event.target as HTMLElement).closest<HTMLElement>(".canvas-node");
-    const node = card && byId.get(card.dataset.id ?? "");
-    const edge = (event.target as Element).closest(".canvas-edge");
-    const edgeId = edge instanceof SVGElement ? edge.dataset.id : undefined;
-    if (event.key === "Escape" && activeLink) setActiveLink(null);
-    if (event.key === "Escape" && connecting) {
-      setConnecting(null);
+    if ((event.target as HTMLElement).closest("textarea, input, .canvas-popover")) return;
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key;
+    if (key === "Escape") {
+      if (gesture.current?.kind === "link") { gesture.current = null; setPending(null); }
+      setActiveLink(null);
+      setPanel(null);
+      select(NOTHING);
       event.preventDefault();
       return;
     }
-    if (canWrite && (event.key === "Delete" || event.key === "Backspace") && (node || edgeId)) {
+    if (canWrite && mod && (key === "z" || key === "Z")) {
       event.preventDefault();
-      remove(node ? { kind: "node", id: node.id } : { kind: "edge", id: edgeId! });
+      step(event.shiftKey ? "redo" : "undo");
+      return;
+    }
+    if (canWrite && mod && (key === "y" || key === "Y")) {
+      event.preventDefault();
+      step("redo");
+      return;
+    }
+    if (mod && (key === "a" || key === "A")) {
+      event.preventDefault();
+      select({ nodes: nodes.map((node) => node.id), edges: [] });
+      return;
+    }
+    if (canWrite && (key === "Delete" || key === "Backspace") && (selection.nodes.length || selection.edges.length)) {
+      event.preventDefault();
+      removeSelection();
       return;
     }
     const arrows: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
     };
-    if (canWrite && node && arrows[event.key]) {
-      // A focused card moves; the move is saved when the key is let go.
-      const step = event.shiftKey ? 50 : 10;
-      const [dx, dy] = arrows[event.key];
-      const start = saved.get(node.id);
-      if (start) {
-        // The offset so far, from the file's position, grows by one step.
-        draftMove(alongWith(node.id), node.x - start.x + dx * step, node.y - start.y + dy * step);
-      }
-    } else if (canWrite && node?.type === "text" && event.key === "Enter") {
-      setEditing({ id: node.id, text: node.text });
-    } else if (arrows[event.key]) {
-      const [dx, dy] = arrows[event.key];
+    const only = selection.nodes.length === 1 && !selection.edges.length ? byId.get(selection.nodes[0]) : undefined;
+    if (canWrite && selection.nodes.length && arrows[key]) {
+      // The selection moves; the move is saved when the key is let go.
+      const stepSize = event.shiftKey ? 5 * GRID : GRID / 2;
+      const [dx, dy] = arrows[key];
+      const offset = nudge.current ?? { dx: 0, dy: 0 };
+      nudge.current = { dx: offset.dx + dx * stepSize, dy: offset.dy + dy * stepSize };
+      draftMove(alongWith(selection.nodes), nudge.current.dx, nudge.current.dy);
+    } else if (canWrite && only?.type === "text" && key === "Enter") {
+      setEditing({ id: only.id, text: only.text });
+    } else if (arrows[key]) {
+      const [dx, dy] = arrows[key];
       setView((current) => ({ ...current, x: current.x - dx * 60, y: current.y - dy * 60 }));
-    } else if (event.key === "+" || event.key === "=") zoom(1.25);
-    else if (event.key === "-") zoom(0.8);
-    else if (event.key === "0") fitView();
+    } else if (key === "+" || key === "=") zoom(1.25);
+    else if (key === "-") zoom(0.8);
+    else if (key === "0") fitView();
     else return;
     event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!canWrite || !event.key.startsWith("Arrow")) return;
-    const card = (event.target as HTMLElement).closest<HTMLElement>(".canvas-node");
-    const id = card?.dataset.id;
-    const draft = id ? drafts[id] : undefined;
-    const start = id ? saved.get(id) : undefined;
-    if (!id || !draft || !start) return;
-    save([{ op: "move", ids: [id], dx: draft.x - start.x, dy: draft.y - start.y }], alongWith(id).map((item) => item.id));
+    if (!canWrite || !event.key.startsWith("Arrow") || !nudge.current) return;
+    const { dx, dy } = nudge.current;
+    nudge.current = null;
+    const ids = selection.nodes.filter((id) => saved.has(id));
+    if (!ids.length || (dx === 0 && dy === 0)) return;
+    save([{ op: "move", ids, dx, dy }], alongWith(ids).map((item) => item.id));
   };
 
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
-  const { edges, problems } = parsed.canvas;
-  const selectedNode = selected?.kind === "node" ? byId.get(selected.id) : undefined;
-  const selectedEdge = selected?.kind === "edge" ? edges.find((edge) => edge.id === selected.id) : undefined;
+  const { problems } = parsed.canvas;
 
   const finishText = (commit: boolean) => {
-    const current = editing;
+    // Escape moves focus to the card, which blurs the editor: commit once.
+    const current = editingRef.current;
+    editingRef.current = null;
     setEditing(null);
     if (!current || !commit) return;
     const node = byId.get(current.id);
@@ -404,174 +642,269 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     frame.current?.querySelector<HTMLElement>(`.canvas-node[data-id="${CSS.escape(current.id)}"]`)?.focus();
   };
 
+  const selectedNodes = selection.nodes.map((id) => byId.get(id)).filter((node): node is CanvasNode => !!node);
+  const selectedEdges = selection.edges.map((id) => edges.find((edge) => edge.id === id)).filter((edge) => !!edge);
+  const single = selectedNodes.length + selectedEdges.length === 1;
+
   const card = (node: CanvasNode) => {
     const color = canvasColor(node.color);
+    const selected = selection.nodes.includes(node.id);
     const style = {
       left: node.x, top: node.y, width: node.width, height: node.height,
       ...(color ? { "--card": color } : {}),
     } as CSSProperties;
+    const target = pending?.target?.id === node.id;
     const className = `canvas-node ${node.type}${color ? " colored" : ""}${drafts[node.id] ? " moving" : ""}` +
-      `${connecting === node.id ? " connecting" : ""}`;
+      `${selected ? " selected" : ""}${target ? " link-target" : ""}${editing?.id === node.id ? " editing" : ""}`;
     const label = nodeLabel(node);
     const common = {
-      className, style, "data-id": node.id,
-      ...(canWrite ? {
-        tabIndex: 0, "aria-label": `${node.type === "group" ? "Group" : "Card"}: ${label}`,
-        onFocus: () => setSelected({ kind: "node", id: node.id }),
-      } : {}),
+      className, style, "data-id": node.id, tabIndex: 0,
+      "aria-label": `${node.type === "group" ? t("canvas.groupNamed", "Group") : t("canvas.cardNamed", "Card")}: ${label}`,
+      "aria-selected": selected,
+      onFocus: () => {
+        if (!pressing.current && !selection.nodes.includes(node.id)) select({ nodes: [node.id], edges: [] });
+      },
     };
-    const handle = canWrite && <span className="canvas-resize" aria-hidden="true" />;
+    const handles = canWrite && (
+      <>
+        {SIDES.map((side) => (
+          <span key={side} className={`canvas-dot ${side}${target && pending?.target?.side === side ? " hot" : ""}`}
+            data-side={side} aria-hidden="true" />
+        ))}
+        {selected && single && CORNERS.map((corner) => (
+          <span key={corner} className={`canvas-corner ${corner}`} data-corner={corner} aria-hidden="true" />
+        ))}
+      </>
+    );
     switch (node.type) {
       case "group":
         return (
           <div key={node.id} {...common}>
+            {node.background && <GroupBackground host={host} path={node.background} fill={node.backgroundStyle} />}
             {node.label && <span className="canvas-group-label">{node.label}</span>}
-            {handle}
+            {handles}
           </div>
         );
       case "text":
         return (
           <div key={node.id} {...common} onDoubleClick={canWrite ? () => setEditing({ id: node.id, text: node.text }) : undefined}>
-            {editing?.id === node.id ? (
-              <textarea className="canvas-text-editor" aria-label="Card text" autoFocus value={editing.text}
-                onChange={(event) => setEditing({ id: node.id, text: event.currentTarget.value })}
-                onBlur={() => finishText(true)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") { event.preventDefault(); finishText(false); }
-                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); finishText(true); }
-                }} />
-            ) : <CardText text={node.text} />}
-            {handle}
+            <div className="canvas-card">
+              {editing?.id === node.id ? (
+                <textarea className="canvas-text-editor" aria-label={t("canvas.cardText", "Card text")} autoFocus value={editing.text}
+                  onChange={(event) => setEditing({ id: node.id, text: event.currentTarget.value })}
+                  onBlur={() => finishText(true)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finishText(true); }
+                    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); finishText(true); }
+                  }} />
+              ) : <CardMarkdown text={node.text} ctx={ctx} />}
+            </div>
+            {handles}
           </div>
         );
       case "link": {
         const embed = embedForUrl(node.url, location.origin);
-        if (!embed) {
-          return (
-            <div key={node.id} {...common}>
-              <a href={node.url} target="_blank" rel="noopener noreferrer">{node.url}</a>
-              {handle}
-            </div>
-          );
-        }
-        const interactive = (selected?.kind === "node" && selected.id === node.id) || activeLink === node.id;
+        const interactive = selected || activeLink === node.id;
         return (
           <div key={node.id} {...common} onClick={() => setActiveLink(node.id)}>
-            <WebEmbed embed={embed} load={settings.loadRemote} openUrl={(url) => void host.openUrl(url)}
-              interactive={interactive} className="canvas-web" />
-            {handle}
+            <div className="canvas-card">
+              {embed ? (
+                <WebEmbed embed={embed} load={settings.loadRemote} openUrl={(url) => void host.openUrl(url)}
+                  interactive={interactive} className="canvas-web" />
+              ) : (
+                <a className="canvas-link" href={node.url} target="_blank" rel="noopener noreferrer"
+                  onClick={(event) => { event.preventDefault(); void host.openUrl(node.url); }}>{node.url}</a>
+              )}
+            </div>
+            {handles}
           </div>
         );
       }
-      case "file": {
-        const opens = OPENS.test(node.file);
+      case "file":
         return (
           <div key={node.id} {...common}>
-            {opens ? (
-              <button type="button" className="canvas-file" onClick={() => onOpen(node.file + (node.subpath ?? ""))} title={node.file}>
-                {fileName(node.file)}{node.subpath ?? ""}
-              </button>
-            ) : (
-              <span className="canvas-file" title={node.file}>{fileName(node.file)}</span>
-            )}
-            {handle}
+            <div className="canvas-card"><FileCard path={node.file} subpath={node.subpath} ctx={ctx} /></div>
+            {handles}
           </div>
         );
-      }
     }
   };
 
+  // The edges layer covers every card and the edge being drawn, with room.
+  const pendingFrom = pending ? byId.get(pending.from) : undefined;
+  const layer = (() => {
+    const all = bounds(nodes) ?? { x: 0, y: 0, width: 0, height: 0 };
+    const left = Math.min(all.x, pending?.point.x ?? all.x) - 600;
+    const top = Math.min(all.y, pending?.point.y ?? all.y) - 600;
+    const right = Math.max(all.x + all.width, pending?.point.x ?? all.x) + 600;
+    const bottom = Math.max(all.y + all.height, pending?.point.y ?? all.y) + 600;
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  })();
+
+  // Where the selection bar floats: above the selection, on the screen.
+  const selectionBox = (() => {
+    if (!selectedNodes.length && !selectedEdges.length) return null;
+    const boxes: Rect[] = selectedNodes.map(boxOf);
+    for (const edge of selectedEdges) {
+      const [from, to] = [byId.get(edge.fromNode), byId.get(edge.toNode)];
+      if (!from || !to) continue;
+      const { middle } = edgeGeometry(from, to, edge.fromSide, edge.toSide);
+      boxes.push({ x: middle.x, y: middle.y, width: 0, height: 0 });
+    }
+    const around = bounds(boxes);
+    if (!around) return null;
+    return {
+      left: view.x + (around.x + around.width / 2) * view.scale,
+      top: view.y + around.y * view.scale,
+      around,
+    };
+  })();
+  const selectionColor = selectedNodes.length ? selectedNodes[0].color : selectedEdges[0]?.color;
+  const applyColor = (color: string | null) => {
+    save([
+      ...selectedNodes.map((node): CanvasChange => ({ op: "edit", id: node.id, color })),
+      ...selectedEdges.map((edge): CanvasChange => ({ op: "edit_edge", id: edge.id, color })),
+    ]);
+  };
+  // One arrowhead marker per paint: a marker does not take its edge's color.
+  const arrows = new Map<string, string>();
+  const arrowFor = (paint: string) => {
+    if (!arrows.has(paint)) arrows.set(paint, `canvas-arrow-${uid}-${arrows.size}`);
+    return `url(#${arrows.get(paint)})`;
+  };
+  const counts = `${nodes.length === 1 ? t("canvas.oneCard", "1 card") : t("canvas.cards", "{count} cards", { count: nodes.length })}, ${
+    edges.length === 1 ? t("canvas.oneConnection", "1 connection") : t("canvas.connections", "{count} connections", { count: edges.length })}`;
+  const spacing = gridSpacing(view.scale);
+  const stack = history.current;
+
   return (
-    <section className="canvas-view" aria-label="Canvas">
-      <header className="base-head">
-        <p className="base-count">
-          {nodes.length === 1 ? "1 card" : `${nodes.length} cards`}, {edges.length === 1 ? "1 connection" : `${edges.length} connections`}
-        </p>
-        {canWrite && !connecting && (
-          <p className="canvas-hint">Drag a card to move it (a group takes its cards along), its corner to resize; double-click text to edit; Delete removes the focused card or connection.</p>
-        )}
-        {connecting && <p className="canvas-hint" role="status">Choose the card to connect to, or press Escape.</p>}
-        <span className="grow" />
-        {canWrite && (
-          <div className="seg" role="group" aria-label="Edit canvas">
-            <button type="button" onClick={addCard}>Add card</button>
-            <button type="button" onClick={addGroup}>Add group</button>
-            <button type="button" disabled={selected?.kind !== "node" || !byId.has(selected.id)}
-              aria-pressed={!!connecting}
-              onClick={() => setConnecting(connecting ? null : selected?.kind === "node" ? selected.id : null)}>
-              Connect
-            </button>
-            {selectedNode && (
-              <ColorField color={selectedNode.color}
-                onChange={(color) => save([{ op: "edit", id: selectedNode.id, color }])} />
-            )}
-            {selectedEdge && (
-              <>
-                <ColorField color={selectedEdge.color}
-                  onChange={(color) => save([{ op: "edit_edge", id: selectedEdge.id, color }])} />
-                <LabelField key={selectedEdge.id} label={selectedEdge.label ?? ""}
-                  onSave={(label) => save([{ op: "edit_edge", id: selectedEdge.id, label: label === "" ? null : label }])} />
-              </>
-            )}
-            <button type="button" disabled={!selected} onClick={() => selected && remove(selected)}>Delete</button>
-          </div>
-        )}
-        <div className="seg" role="group" aria-label="Zoom">
-          <button type="button" onClick={() => zoom(0.8)} aria-label="Zoom out">−</button>
-          <button type="button" onClick={fitView}>Fit</button>
-          <button type="button" onClick={() => zoom(1.25)} aria-label="Zoom in">+</button>
-        </div>
-      </header>
-      {problems.length > 0 && problems.length <= 3 && (
-        <p className="notice">Some parts are not shown as in the file: {problems.join(" ")}</p>
-      )}
-      {problems.length > 3 && (
-        <details className="notice">
-          <summary>{problems.length} parts are not shown as in the file.</summary>
-          <ul>{problems.map((problem, index) => <li key={index}>{problem}</li>)}</ul>
-        </details>
-      )}
-      {nodes.length === 0 && <p className="instruction">This canvas is empty.</p>}
+    <section className="canvas-view" aria-label={t("canvas.region", "Canvas")}>
       <div ref={frame} className="canvas-frame" tabIndex={0} role="application"
-        aria-label="Canvas, arrow keys to move, plus and minus to zoom, 0 to fit"
-        onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp} onPointerCancel={() => { grab.current = null; pan.current = null; }}
-        onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
-        <div className="canvas-plane" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
+        aria-label={t("canvas.application", "Canvas")}
+        style={{ backgroundSize: `${spacing}px ${spacing}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+        onPointerUp={(event) => endGesture(event)} onPointerCancel={(event) => endGesture(event, true)}
+        onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+        <div className="canvas-plane" style={{
+          transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+          "--inv": 1 / view.scale,
+        } as CSSProperties}>
           {nodes.filter((node) => node.type === "group").map(card)}
-          {box && (
-            <svg className="canvas-edges" style={{ left: box.x - 400, top: box.y - 400 }}
-              width={box.width + 800} height={box.height + 800}
-              viewBox={`${box.x - 400} ${box.y - 400} ${box.width + 800} ${box.height + 800}`}>
-              <defs>
-                <marker id="canvas-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M0 0L10 5L0 10z" fill="currentColor" />
-                </marker>
-              </defs>
+          {(box || pending) && (
+            <svg className="canvas-edges" style={{ left: layer.x, top: layer.y }}
+              width={layer.width} height={layer.height}
+              viewBox={`${layer.x} ${layer.y} ${layer.width} ${layer.height}`}>
               {edges.map((edge) => {
                 const [from, to] = [byId.get(edge.fromNode)!, byId.get(edge.toNode)!];
-                const { path, middle } = edgeGeometry(from, to, edge.fromSide, edge.toSide);
+                const sides = edgeSides(edge, from, to);
+                const { path, middle } = edgeGeometry(from, to, sides.fromSide, sides.toSide);
                 const color = canvasColor(edge.color);
+                const selected = selection.edges.includes(edge.id);
+                const arrow = arrowFor(selected ? ACCENT : color ?? EDGE);
                 return (
-                  <g key={edge.id} className="canvas-edge" data-id={edge.id} style={color ? { color } : undefined}
-                    {...(canWrite ? {
-                      tabIndex: 0, role: "img",
-                      "aria-label": `Connection: ${nodeLabel(from)} to ${nodeLabel(to)}${edge.label ? ` (${edge.label})` : ""}`,
-                      onFocus: () => setSelected({ kind: "edge", id: edge.id }),
-                    } : {})}>
-                    <path d={path} markerEnd={edge.toArrow ? "url(#canvas-arrow)" : undefined}
-                      markerStart={edge.fromArrow ? "url(#canvas-arrow)" : undefined} />
+                  <g key={edge.id} className={`canvas-edge${selected ? " selected" : ""}`} data-id={edge.id}
+                    style={color ? { color } : undefined} tabIndex={0} role="img" aria-selected={selected}
+                    aria-label={`${t("canvas.connection", "Connection")}: ${nodeLabel(from)} → ${nodeLabel(to)}${edge.label ? ` (${edge.label})` : ""}`}
+                    onFocus={() => { if (!pressing.current && !selected) select({ nodes: [], edges: [edge.id] }); }}>
+                    <path className="canvas-edge-hit" d={path} />
+                    <path className="canvas-edge-line" d={path} markerEnd={edge.toArrow ? arrow : undefined}
+                      markerStart={edge.fromArrow ? arrow : undefined} />
                     {edge.label && (
                       <text x={middle.x} y={middle.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>
                     )}
                   </g>
                 );
               })}
+              {pending && pendingFrom && (
+                <path className="canvas-edge-pending" markerEnd={arrowFor(ACCENT)}
+                  d={pendingEdgePath(pendingFrom, pending.fromSide, pending.target
+                    ? anchor(byId.get(pending.target.id)!, pending.target.side) : pending.point, pending.target?.side)} />
+              )}
+              <defs>
+                {[...arrows].map(([paint, id]) => (
+                  <marker key={id} id={id} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M0 0L10 5L0 10z" style={{ fill: paint }} />
+                  </marker>
+                ))}
+              </defs>
+              {guides.map((guide, index) => guide.axis === "x"
+                ? <line key={index} className="canvas-guide" x1={guide.at} x2={guide.at} y1={guide.from - 20} y2={guide.to + 20} />
+                : <line key={index} className="canvas-guide" y1={guide.at} y2={guide.at} x1={guide.from - 20} x2={guide.to + 20} />)}
             </svg>
           )}
           {nodes.filter((node) => node.type !== "group").map(card)}
+          {marquee && <div className="canvas-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
         </div>
+
+        {problems.length > 0 && (
+          <details className="notice canvas-problems">
+            <summary>{problems.length === 1
+              ? t("canvas.problemOne", "1 part is not shown as in the file.")
+              : t("canvas.problemMany", "{count} parts are not shown as in the file.", { count: problems.length })}</summary>
+            <ul>{problems.map((problem, index) => <li key={index}>{problem}</li>)}</ul>
+          </details>
+        )}
+
+        {canWrite && selectionBox && !editing && !gesture.current && (
+          <div className="canvas-selbar" role="toolbar" aria-label={t("canvas.selectionTools", "Selection")}
+            style={{ left: selectionBox.left, top: selectionBox.top }}>
+            <ToolButton icon="trash" label={t("canvas.delete", "Delete")} onClick={removeSelection} />
+            <ToolButton icon="palette" label={t("canvas.color", "Color")} pressed={panel === "color"}
+              onClick={() => setPanel(panel === "color" ? null : "color")} />
+            <ToolButton icon="focus" label={t("canvas.zoomToSelection", "Zoom to selection")}
+              onClick={() => fitTo(selectionBox.around)} />
+            {single && selectedNodes[0]?.type === "text" && (
+              <ToolButton icon="edit" label={t("canvas.editText", "Edit text")}
+                onClick={() => { const node = selectedNodes[0]; if (node.type === "text") setEditing({ id: node.id, text: node.text }); }} />
+            )}
+            {single && selectedEdges[0] && (
+              <EdgeLabelField key={selectedEdges[0].id} label={selectedEdges[0].label ?? ""}
+                onSave={(label) => save([{ op: "edit_edge", id: selectedEdges[0]!.id, label: label === "" ? null : label }])} />
+            )}
+            {panel === "color" && <ColorSwatches color={selectionColor} onChange={applyColor} />}
+          </div>
+        )}
+
+        <div className="canvas-zoombar" role="group" aria-label={t("canvas.zoom", "Zoom")}>
+          <ToolButton icon="zoomIn" label={t("canvas.zoomIn", "Zoom in")} onClick={() => zoom(1.25)} />
+          <ToolButton icon="zoomOut" label={t("canvas.zoomOut", "Zoom out")} onClick={() => zoom(0.8)} />
+          <ToolButton icon="fit" label={t("canvas.zoomFit", "Zoom to fit")}
+            title={`${t("canvas.zoomFit", "Zoom to fit")} · ${counts}`} onClick={fitView} />
+          <ToolButton icon="reset" label={t("canvas.zoomReset", "Reset zoom")}
+            title={`${t("canvas.zoomReset", "Reset zoom")} · ${Math.round(view.scale * 100)}%`} onClick={resetZoom} />
+        </div>
+
+        {canWrite && (
+          <div className="canvas-toolbar" role="toolbar" aria-label={t("canvas.tools", "Canvas tools")}>
+            <ToolButton icon="text" label={t("canvas.addText", "Add text card")} onClick={() => addText()} />
+            <ToolButton icon="note" label={t("canvas.addNote", "Add note card")} pressed={panel === "note"}
+              onClick={() => setPanel(panel === "note" ? null : "note")} />
+            <ToolButton icon="media" label={t("canvas.addMedia", "Add media or file card")} pressed={panel === "file"}
+              onClick={() => setPanel(panel === "file" ? null : "file")} />
+            <ToolButton icon="group" label={t("canvas.addGroup", "Add group")} onClick={addGroup} />
+            <ToolButton icon="link" label={t("canvas.addLink", "Add link card")} pressed={panel === "link"}
+              onClick={() => setPanel(panel === "link" ? null : "link")} />
+            <span className="canvas-tool-sep" aria-hidden="true" />
+            <ToolButton icon="undo" label={t("canvas.undo", "Undo")} disabled={!stack.canUndo()} onClick={() => step("undo")} />
+            <ToolButton icon="redo" label={t("canvas.redo", "Redo")} disabled={!stack.canRedo()} onClick={() => step("redo")} />
+            {(panel === "note" || panel === "file") && (
+              <PathPicker host={host} kind={panel} onClose={() => setPanel(null)} onPick={(path) => {
+                setPanel(null);
+                const image = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(path);
+                addNode({ type: "file", file: path, width: 400, height: image ? 300 : 400 });
+              }} />
+            )}
+            {panel === "link" && (
+              <LinkPicker onClose={() => setPanel(null)} onPick={(url) => {
+                setPanel(null);
+                addNode({ type: "link", url, width: 400, height: 300 });
+              }} />
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
 }
+
+export default CanvasView;
