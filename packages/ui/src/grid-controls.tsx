@@ -35,9 +35,10 @@ export function downloadBytes(name: string, bytes: Uint8Array, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function CellBar({ at, value, canWrite, formula, onCommit }: {
+export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange }: {
   at: GridPosition; value: string; canWrite: boolean; formula?: boolean;
   onCommit: (value: string) => void;
+  onDraftChange?: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const label = formula ? t("grid.formula", "Formula bar") : t("grid.contents", "Cell contents");
@@ -50,12 +51,16 @@ export function CellBar({ at, value, canWrite, formula, onCommit }: {
     commit();
   }}>
     <output aria-label={t("grid.reference", "Cell reference")}>{gridAddress(at)}</output>
-    <input aria-label={label} value={draft ?? value} readOnly={!canWrite} onChange={(event) => setDraft(event.currentTarget.value)}
+    <input aria-label={label} value={draft ?? value} readOnly={!canWrite} onChange={(event) => {
+      setDraft(event.currentTarget.value);
+      onDraftChange?.(event.currentTarget.value);
+    }}
       onBlur={commit} onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
         setDraft(null);
+        onDraftChange?.("");
       }} />
   </form>;
 }

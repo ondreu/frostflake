@@ -18,3 +18,11 @@ test("in-note Enter moves down and requests a new row at the end", () => {
     { row: 3, column: 1, draft: "", insertRow: true });
   assert.equal(nextInNoteCell(rows, { row: 0, column: 0 }, "Tab", true), null);
 });
+
+test("Markdown formula guidance appears only for an equals-prefixed draft", async () => {
+  const { needsCsvForFormula } = await import("../src/grid.ts");
+  assert.equal(needsCsvForFormula("=SUM(A1:A2)"), true);
+  assert.equal(needsCsvForFormula("=literal"), true);
+  assert.equal(needsCsvForFormula("a=b"), false);
+  assert.equal(needsCsvForFormula(""), false);
+});

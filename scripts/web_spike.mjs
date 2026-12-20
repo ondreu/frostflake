@@ -2143,6 +2143,17 @@ async function scenario(kind, url, workspace) {
   assert.ok(withRow.includes("| =literal | 3 |"));
   assert.ok(withRow.startsWith("\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n"));
   assert.ok(withRow.endsWith("\r\nAfter.\r\n"));
+  await page.getByRole("button", { name: "Full screen" }).click();
+  const formulaGrid = page.getByRole("dialog", { name: "Table" });
+  await formulaGrid.locator('[data-grid-cell="B3"]').click();
+  await formulaGrid.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
+  await formulaGrid.getByText("Markdown tables store this as text. Formulas work in CSV.").waitFor();
+  await formulaGrid.getByRole("button", { name: "Convert to CSV", exact: true }).click();
+  await formulaGrid.waitFor({ state: "detached" });
+  const conversion = page.getByRole("dialog", { name: "Convert table" });
+  await conversion.waitFor();
+  await conversion.getByRole("button", { name: "Cancel" }).click();
+  await page.waitForFunction(async (path) => (await window.pkmSpike.host.readNote(path)).source.includes("=2+2"), TABLE);
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);

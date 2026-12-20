@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { columnName } from "./grid";
+import { columnName, needsCsvForFormula } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import {
@@ -38,6 +38,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const [sort, setSort] = useState<boolean | null>(null);
   const [freeze, setFreeze] = useState(false);
   const [status, setStatus] = useState("");
+  const [formulaHint, setFormulaHint] = useState(false);
   const table = useRef<HTMLTableElement>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
@@ -62,6 +63,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   function actUndo() { setStatus(""); undo?.(); }
   function actRedo() { setStatus(""); redo?.(); }
   function select(next: GridPosition, extend = false) {
+    setFormulaHint(false);
     setAt(next);
     if (!extend) setAnchor(next);
     table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next)}"]`)?.focus();
@@ -301,7 +303,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
       </details>
       {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
     </div>
-    <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} onCommit={write} />
+    <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} onCommit={write}
+      onDraftChange={(draft) => setFormulaHint(needsCsvForFormula(draft))} />
+    {formulaHint && <p className="grid-formula-hint" role="status">
+      {t("grid.markdownFormulaLiteral", "Markdown tables store this as text. Formulas work in CSV.")}{" "}
+      {onFormula && <button type="button" className="grid-convert-link" onClick={onFormula}>
+        {t("grid.convertToCsv", "Convert to CSV")}</button>}
+    </p>}
     <div className="base-scroll fullscreen-table">
       <table className="base-grid sheet-grid" role="grid" aria-label={t("grid.table", "Table")} aria-readonly={!canWrite} ref={table}>
         <colgroup><col className="grid-row-label" />{Array.from({ length: width }, (_, index) => <col className="grid-column" key={index} />)}</colgroup>

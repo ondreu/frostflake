@@ -1077,6 +1077,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 
 /* Table handles: drag rows and columns, click for insert/remove. */
 .note-table { position: relative; }
+.grid-formula-hint { margin: 0; padding: 4px 12px; color: var(--text-secondary, var(--ink-2)); }
+.grid-convert-link { border: 0; padding: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; }
 .u-table th { position: relative; }
 .table-grid-open {
   position: absolute; z-index: 4; inset: var(--space-1) var(--space-1) auto auto;

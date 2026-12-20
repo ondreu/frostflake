@@ -26,3 +26,8 @@ export function nextInNoteCell(rows: string[][], at: { row: number; column: numb
   if (row > rows.length || (row === rows.length && key !== "Enter")) return null;
   return { row, column, draft: rows[row]?.[column] ?? "", insertRow: row === rows.length };
 }
+
+/** Markdown stores an equals-prefixed cell literally; calculations belong in CSV. */
+export function needsCsvForFormula(draft: string): boolean {
+  return draft.startsWith("=");
+}

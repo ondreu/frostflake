@@ -913,7 +913,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
       {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
         <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
           markdown={text(unit.start, unit.end)} canWrite={canWrite}
-          onFormula={canWrite ? () => setConvert(unit) : undefined}
+          onFormula={canWrite ? () => { setFullscreen(false); setConvert(unit); } : undefined}
           render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
           edit={({ row, column }, value) => {
             if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
