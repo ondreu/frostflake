@@ -72,3 +72,8 @@ test("PDF and audio share the in-app attachment renderer", () => {
   assert.match(attachment, /<audio controls/);
   assert.equal((source("editor.tsx").match(/<MediaAttachment\b/g) ?? []).length, 2);
 });
+
+test("desktop object-notebook harness retries WebKit's shader-cache cleanup", () => {
+  const harness = readFileSync(new URL("../../../apps/desktop/src-tauri/tests/object-notebook.mjs", import.meta.url), "utf8");
+  assert.match(harness, /rm\(workspace, \{[^}]*maxRetries: [1-9]/, "WebKit can still be writing its shader cache when the session closes");
+});
