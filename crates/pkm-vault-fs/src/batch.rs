@@ -565,6 +565,17 @@ impl BatchStore {
         staged.replace(name)?;
         crate::durable::sync_directory_after(&self.directory, "journal_directory")
     }
+
+    /// Commits an already durable record in the same private directory.
+    pub(crate) fn publish_record(&self, pending: &str, receipt: &str) -> io::Result<()> {
+        crate::rename::rename_no_replace(
+            &self.directory,
+            pending.as_ref(),
+            &self.directory,
+            receipt.as_ref(),
+        )?;
+        crate::durable::sync_directory_after(&self.directory, "journal_directory")
+    }
 }
 
 #[derive(Deserialize, Serialize)]

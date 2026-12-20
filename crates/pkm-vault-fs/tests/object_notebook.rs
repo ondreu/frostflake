@@ -166,7 +166,13 @@ fn schema_change_plans_two_thousand_objects() {
         .apply_schema_change("Note", &action, &preview.id)
         .unwrap();
     let apply_elapsed = apply_start.elapsed();
-    eprintln!("2,000-object schema preview: {elapsed:?}; apply: {apply_elapsed:?}");
+    // Keep the measurements in CI logs even when both assertions pass.
+    use std::io::Write as _;
+    writeln!(
+        std::io::stderr(),
+        "2,000-object schema preview: {elapsed:?}; apply: {apply_elapsed:?}"
+    )
+    .unwrap();
     assert_eq!(receipt.files.len(), 2002);
     assert!(
         elapsed.as_secs_f64() < 2.0,

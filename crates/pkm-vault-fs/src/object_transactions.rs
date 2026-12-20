@@ -787,7 +787,7 @@ impl Vault {
             {
                 return Err(stale());
             }
-            store.save_record(&receipt_name(store, &transaction.receipt.id), transaction)?;
+            store.publish_record(&pending, &receipt_name(store, &transaction.receipt.id))?;
             crash_point("object_receipt_written");
             Ok(())
         })();
@@ -795,7 +795,6 @@ impl Vault {
             self.recover_object_locked(store)?;
             return Err(failure);
         }
-        store.save_record(&pending, &Option::<Transaction>::None)?;
         Ok(transaction.receipt.clone())
     }
 
@@ -824,12 +823,15 @@ impl Vault {
         if changed.is_empty() {
             return Ok(());
         }
-        // The journal is durable and these paths are distinct. Overlap file
-        // flushes, then sync each parent once before publishing the receipt.
-        const WRITE_WORKERS: usize = 8;
+        // The journal is durable and these paths are distinct. Windows
+        // needs both a file flush and a write-through rename per file,
+        // so allow more outstanding I/O there. Elsewhere, flush files
+        // concurrently and sync each parent once before the receipt.
+        const WRITE_WORKERS: usize = if cfg!(windows) { 64 } else { 8 };
+        let chunk_size = changed.len().div_ceil(WRITE_WORKERS).max(16);
         std::thread::scope(|scope| {
             let workers: Vec<_> = changed
-                .chunks(changed.len().div_ceil(WRITE_WORKERS))
+                .chunks(chunk_size)
                 .map(|chunk| {
                     scope.spawn(move || {
                         for change in chunk {
@@ -1028,12 +1030,23 @@ mod tests {
             }
         }
         store.save_record(&pending, &Some(&transaction)).unwrap();
-        for change in &transaction.changes {
+        vault.write_schema_files(&transaction.changes).unwrap();
+        store.publish_record(&pending, &receipt).unwrap();
+        assert!(
+            store
+                .load_record::<Transaction>(&pending, "pending")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
             vault
-                .write_change(&change.path, &change.before, &change.after)
-                .unwrap();
-        }
-        store.save_record(&receipt, &transaction).unwrap();
+                .object_receipt(store, &transaction.receipt.id, Operation::Schema)
+                .unwrap()
+                .unwrap()
+                .receipt
+                .id,
+            transaction.receipt.id
+        );
         vault.recover_object_operations().unwrap();
         for change in &transaction.changes {
             assert_eq!(vault.read_change(&change.path).unwrap(), change.after);
