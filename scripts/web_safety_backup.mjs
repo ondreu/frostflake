@@ -93,6 +93,11 @@ try {
     assert.match(await page.locator(".safety-settings").innerText(), /Keep backups/);
     assert.match(await page.locator(".safety-settings").innerText(), /Recently deleted/);
     assert.match(await page.locator(".safety-settings").innerText(), /Local version retention/);
+    // Persistent storage (December 20): the browser's answer is shown.
+    const persistence = page.locator(".safety-settings [data-persistence]");
+    await page.locator('.safety-settings [data-persistence]:not([data-persistence="loading"])').waitFor();
+    assert.match(await persistence.getAttribute("data-persistence"), /^(persisted|best-effort|unsupported)$/);
+    assert.match(await page.locator(".safety-settings").innerText(), /Persistent storage/);
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Back up now" }).click();
     const saved = await download;

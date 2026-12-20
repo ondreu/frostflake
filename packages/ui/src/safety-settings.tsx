@@ -38,7 +38,7 @@ function PersistenceRow({ persistence }: { persistence: StoragePersistence }) {
       : t("safety.persistentOff", "The browser may clear this app's notebooks when space runs low. Back up regularly.");
   return (
     <Row title={t("safety.persistent", "Persistent storage")} hint={state ? hint : undefined}>
-      <span role="status" data-persistence={state ?? "loading"}>{state === null ? ""
+      <span className="safety-persistence"><span role="status" data-persistence={state ?? "loading"}>{state === null ? ""
         : state === "persisted" ? t("safety.persistentGranted", "On")
           : state === "unsupported" ? t("safety.persistentNone", "Not available")
             : t("safety.persistentNotGranted", "Not granted")}</span>
@@ -47,6 +47,7 @@ function PersistenceRow({ persistence }: { persistence: StoragePersistence }) {
           setAsking(true);
           try { setState(await persistence.request()); } finally { setAsking(false); }
         })()}>{t("safety.persistentAsk", "Ask the browser")}</button>}
+      </span>
     </Row>
   );
 }
