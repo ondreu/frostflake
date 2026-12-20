@@ -1,8 +1,8 @@
 import { newId } from "./id.ts";
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
-import { errorMessage, type Capabilities, type FileKind, type NoteDraft, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
-import { byteRange, visibleSource, type Selection } from "./selection";
-import { item, type DraftItem } from "./batch-item";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { errorMessage, type Capabilities, type FileKind, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
+import { visibleSource } from "./selection";
+import { type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { ContextPanel } from "./context-panel";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
@@ -32,7 +32,7 @@ import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
-import { decideDraftAsync, DraftQueue, makeSourceDraft, sourceDraftForOpen, sourceDraftKey } from "./draft-store";
+import { decideDraftAsync } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
 
@@ -117,7 +117,8 @@ export type EditorProps = {
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
-const SourceHighlight = lazy(() => import("./source-highlight-view"));
+const loadSourceEditor = () => import("./source-highlight-view");
+const SourceEditor = lazy(loadSourceEditor);
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const SchemaEditor = lazy(() => import("./object-dialogs").then((module) => ({ default: module.SchemaEditor })));
 const ChangeTypeDialog = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ChangeTypeDialog })));
@@ -264,7 +265,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? readWorkspace(workspaceKey(vaultKey))
     : { tabs: [QUICK], active: QUICK.id });
   const request = useRef(0);
-  const savingSource = useRef(false);
   const startingTab = useRef(!mobile ? workspace.tabs.find((tab) => tab.id === workspace.active) : undefined);
   const activeTab = workspace.tabs.find((tab) => tab.id === workspace.active) ?? QUICK;
   const graphOn = activeTab.id === GRAPH.id;
@@ -314,28 +314,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
-  const [selection, setSelection] = useState<Selection>();
-  const [replacement, setReplacement] = useState("");
-  // AND-02: the Source replacement travels through the same host draft
-  // store the live-preview editor uses, under a distinct key. A process
-  // killed mid-typing then finds its unsaved words on the next open.
-  const sourceDraftQueue = useRef(new DraftQueue()).current;
-  const sourceDraftTouched = useRef(false);
-  function dropSourceDraft(path: string) {
-    if (!host.clearDraft) return;
-    sourceDraftQueue.enqueueClear((clearedAt: number) => host.clearDraft!(sourceDraftKey(path), clearedAt));
-  }
-  function rememberSourceDraft(value: string) {
-    if (!note || !host.putDraft) return;
-    sourceDraftQueue.enqueuePut(makeSourceDraft(note.path, note.revision, {
-      start: selection?.start ?? 0,
-      end: selection?.end ?? 0,
-      replacement: value,
-      baseRevision: note.revision,
-    }, Date.now()), (draft: NoteDraft) => host.putDraft!(draft));
-  }
   const [busy, setBusy] = useState(false);
-  const [conflict, setConflict] = useState(false);
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -489,7 +468,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const write = notePinned ? host.unpin : host.pin;
     if (write) void changePins(() => write.call(host, path));
   }
-  const canBatch = capabilities.batch;
   const canCreateNote = typeof host.createNote === "function";
   const canCapture = typeof host.captureNote === "function" && canWrite;
   const captureSource = mobile ? "mobile" : typeof (globalThis as { __TAURI_INVOKE__?: unknown }).__TAURI_INVOKE__ === "function" ? "desktop" : "web";
@@ -685,17 +663,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     try {
       const current = await host.readNote(notePath);
       if (id !== request.current) return;
-      if (current.path !== note?.path) {
-        setReplacement("");
-        sourceDraftTouched.current = false;
-      }
       setNote(current);
       if (options) recordNoteOpen(vaultKey, current.path);
       setAttachment(null);
       setMissingNote(null);
       setRecent((paths) => [current.path, ...paths.filter((path) => path !== current.path)].slice(0, RECENT));
-      setSelection(undefined);
-      setConflict(false);
       setDraftConflict(null);
       // A plain open stays quiet: the status line is for saves and trouble,
       // not for announcing that a note opened. It is cleared, though: a
@@ -740,25 +712,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         // a revision conflict here is benign, and an unhandled rejection
         // would surface as a page error in the browser checks.
       }
-      // AND-02: the Source replacement is persisted by the same host store
-      // under its own key. Restore it after a kill/reload only if the note
-      // is still at the revision it was typed against; a moved file makes
-      // the stored range meaningless, so that draft is invalidated.
-      if (host.getDraft && canWrite) {
-        void (async () => {
-          const key = sourceDraftKey(current.path);
-          const stored = await host.getDraft!(key).catch(() => null);
-          if (!stored || id !== request.current || sourceDraftTouched.current) return;
-          const payload = sourceDraftForOpen(stored, current.path, current.revision,
-            visibleSource(current.source).length);
-          if (!payload) {
-            if (stored) dropSourceDraft(current.path);
-            return;
-          }
-          setReplacement(payload.replacement);
-          setSelection({ start: payload.start, end: payload.end });
-        })().catch(() => undefined);
-      }
       if (options) {
         setNoteActivation(id);
         openFileTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
@@ -787,16 +740,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   async function openPath(nextPath: string, at?: Anchor) {
-    if (busy || savingSource.current) return;
+    if (busy) return;
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
     if (hash && !at) {
       nextPath = hash[1];
       at = hash[2].startsWith("^") ? { block: hash[2].slice(1) } : { heading: hash[2].split("#").pop() };
     }
-    if (nextPath !== note?.path && replacement &&
-      !window.confirm("Discard the draft replacement and open another note?")) return;
-    if (note && nextPath !== note.path && replacement) dropSourceDraft(note.path);
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
@@ -832,7 +782,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     try {
       const kind = await host.fileKind(nextPath);
       if (id !== request.current) return;
-      setReplacement("");
       setAttachment({ path: nextPath, kind });
       setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
       setStatus("");
@@ -854,11 +803,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const next = closeTab(workspace, id);
     if (workspace.active === id && next.active !== id) {
       const target = next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
-      if (note && replacement && id === `file:${note.path}`) {
-        if (!window.confirm(t("workspace.closeDraft", "Discard the draft replacement and close this tab?"))) return;
-        setReplacement("");
-        dropSourceDraft(note.path);
-      }
       setWorkspace(next);
       if (target.path && target.baseView === undefined) {
         if (NOTE_LIKE.test(target.path)) await loadNote(target.path, { request: ++request.current });
@@ -936,73 +880,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function acceptNote(saved: Snapshot) {
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
-    // V9R-01: the Source view's stored selection indexes the previous
-    // bytes. A Preview/beside edit that changes the note must not leave a
-    // stale range armed for the next Source save; require a fresh select.
-    setSelection(undefined);
   }
 
-  function enqueueEdit() {
-    if (!note || !selection || !canSave || queue.length >= 6) return;
-    let range: ReturnType<typeof byteRange>;
-    try {
-      range = byteRange(note.source, selection);
-    } catch {
-      setStatus(t("editor.selectionStale", "Select the range again: the note changed."));
-      return;
-    }
-    const { startByte, endByte } = range;
-    setQueue([...queue, item(note.path, {
-      kind: "edit", expected_revision: note.revision,
-      start_byte: startByte, end_byte: endByte, replacement,
-    })]);
-  }
-
-  function select(event: SyntheticEvent<HTMLTextAreaElement>) {
-    const { selectionStart, selectionEnd } = event.currentTarget;
-    setSelection({ start: selectionStart, end: selectionEnd });
-  }
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!note || !selection || !canSave || savingSource.current) return;
-
-    savingSource.current = true;
-    setBusy(true);
-    try {
-      const current = await host.editNote({
-        path: note.path,
-        revision: note.revision,
-        patches: [{ ...byteRange(note.source, selection), replacement }],
-      });
-      setNote(current);
-      rememberWorking(host, vaultKey, current);
-      setReplacement("");
-      sourceDraftTouched.current = false;
-      dropSourceDraft(note.path);
-      setSelection(undefined);
-      if (current.recovery_id) setRecoveryId(current.recovery_id);
-      setStatus("Change saved.");
-    } catch (error) {
-      const result = error as { kind?: string; recovery_id?: string } | null;
-      if (result?.kind === "conflict") {
-        setConflict(true);
-        setStatus("The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.");
-      } else if (result?.kind === "recovery_required" && result.recovery_id) {
-        setConflict(true);
-        setRecoveryId(result.recovery_id);
-        setStatus("Review the saved recovery versions before editing again.");
-      } else {
-        setStatus(errorMessage(error));
-      }
-    } finally {
-      savingSource.current = false;
-      setBusy(false);
-    }
-  }
 
   const source = note ? visibleSource(note.source) : "";
-  const selectedText = selection ? source.slice(selection.start, selection.end) : "";
   // An Excalidraw drawing (an `.excalidraw.md` note) is read-only here.
   const drawing = !!note && (isDrawingPath(note.path) || (/\.md$/i.test(note.path) && isDrawing(note.source)));
   // In Preview, a first H1 that repeats the file name is the title itself:
@@ -1011,8 +892,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     && firstBlockIsTitleHeading(note.source, noteName(note.path));
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
-  const canSave = canWriteSource && selection && !busy && !conflict &&
-    (selection.start !== selection.end || replacement.length > 0);
+
+  // Fetch the Source view's chunk once a note is open, while the page is
+  // idle: switching to Source then shows the editable field at once, not a
+  // read-only placeholder that would swallow the first tap or keystroke.
+  const hasNote = !!note;
+  useEffect(() => {
+    if (!hasNote) return;
+    const idle = (globalThis as { requestIdleCallback?: (run: () => void) => number }).requestIdleCallback;
+    const handle = idle ? idle(() => void loadSourceEditor()) : window.setTimeout(() => void loadSourceEditor(), 1500);
+    return () => {
+      const cancel = (globalThis as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      if (idle && cancel) cancel(handle); else window.clearTimeout(handle);
+    };
+  }, [hasNote]);
 
   const openPathRef = useRef(openPath);
   openPathRef.current = openPath;
@@ -1603,7 +1496,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </div>} />}
 
       {historyPath && <NoteHistory key={historyPath} host={host} path={historyPath}
-        canWrite={canWrite && !replacement && !blockDrafts[historyPath]?.length}
+        canWrite={canWrite && !blockDrafts[historyPath]?.length}
         onClose={() => setHistoryPath(null)} onRestore={(saved) => {
           acceptNote(saved);
           if (saved.recovery_id) setRecoveryId(saved.recovery_id);
@@ -1669,7 +1562,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}
-          {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>
+          {view === "source" && <div className="editor source-editor">
             {draftConflict && (
               <div className="banner draft-conflict" role="alert">
                 <p>This part of the note changed elsewhere, so your edit was not saved. Your text is kept below until you choose.</p>
@@ -1703,46 +1596,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 </div>
               </div>
             )}
-            {/* Finding 3: the Source view looks like the editor (same font, column
-                and caret) with coloured Markdown; the field stays read-only. */}
-            <label className="source-field">
-              <span className="sr-only">Markdown</span>
-              <Suspense fallback={null}><SourceHighlight source={source} /></Suspense>
-              <textarea key={note.path + ":" + note.revision} value={source} className="source-input"
-                readOnly spellCheck={false} onSelect={select} onClick={select} onKeyUp={select} />
-            </label>
-            <span className="instruction" data-source-readonly-hint>
-              {t("editor.sourceReadOnlyHint", "Read-only — use Replacement below.")}
-            </span>
-            {canWriteSource && (
-              <form className="replacement" onSubmit={save}>
-                <p className="instruction">
-                  {selection
-                    ? selection.start === selection.end
-                      ? "Text will be inserted at the cursor."
-                      : "Selected text"
-                    : "Select text or place the cursor in the Markdown source."}
-                </p>
-                {selectedText && <pre className="selection">{selectedText}</pre>}
-                <label>
-                  Replacement
-                  <textarea value={replacement} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
-                    const value = event.currentTarget.value;
-                    setReplacement(value);
-                    sourceDraftTouched.current = true;
-                    rememberSourceDraft(value);
-                  }}
-                    disabled={busy} spellCheck={false} data-markdown-replacement />
-                </label>
-                <div className="actions">
-                  <button disabled={!canSave}>Save change</button>
-                  {canBatch && (
-                    <button type="button" className="secondary" disabled={!canSave || queue.length >= 6}
-                      onClick={enqueueEdit}>Add edit to batch</button>
-                  )}
-                </div>
-              </form>
-            )}
+            {/* Findings 3 and the user's decision of December 20: the Source view
+                looks like the editor and is directly editable (no Replacement panel). */}
+            <Suspense fallback={<label className="source-field"><span className="sr-only">Markdown</span>
+              <textarea value={source} className="source-input" readOnly spellCheck={false} /></label>}>
+              <SourceEditor key={note.path} host={host} note={note} canWrite={canWriteSource && !draftConflict}
+                onSaved={(saved) => { acceptNote(saved); rememberWorking(host, vaultKey, saved); }}
+                onConflict={(mine, theirs) => setDraftConflict({ mine, theirs })}
+                onStatus={setStatus} onRecovery={setRecoveryId} />
+            </Suspense>
           </div>}
         </section>
       )}

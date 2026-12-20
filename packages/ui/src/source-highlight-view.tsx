@@ -1,12 +1,28 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { highlightMarkdownSource } from "./markdown-source-highlight";
+import { errorMessage, type NoteHost, type Snapshot } from "./host";
+import { applyPatch, lineEnding, sessionPatch, visible } from "./units";
+import { DraftQueue, nextDraftStamp } from "./draft-store";
+import { t } from "./i18n";
+import { hasLoneSurrogate, rebaseSourceEdit } from "./source-edit-model";
 
-/**
- * The coloured layer under the Source view's field (lazy chunk). It draws the
- * same text in the same grid cell; the field above it is transparent, so the
- * caret and selection stay the field's own.
- */
-export default function SourceHighlight({ source }: { source: string }) {
+// The Source view (lazy chunk). User decision, December 20, 2026: Source is
+// directly editable, as easy as the normal view (the separate Replacement
+// panel is gone). It looks like the editor: the same font, column and caret,
+// with coloured Markdown drawn in a layer under a transparent field.
+//
+// Writes: the edited text is diffed against the note's visible text and
+// mapped back onto the raw bytes with `sessionPatch`, so CRLF line endings,
+// the BOM and every byte outside the changed range stay as they were. A save
+// runs shortly after typing stops, and on blur, view switch and close, at the
+// note's revision; a change made elsewhere meanwhile is a conflict, shown with
+// both versions by the caller. Unsaved text is kept in the host draft store
+// under the note's own key, so the normal open-time restore finds it.
+
+const SAVE_AFTER_MS = 800;
+
+/** The coloured layer: the same text, in the same grid cell as the field. */
+export function SourceHighlight({ source }: { source: string }) {
   const tokens = useMemo(() => highlightMarkdownSource(source), [source]);
   return <pre className="source-layer" aria-hidden="true">
     {tokens.map((token, index) => token.kind === "text"
@@ -15,4 +31,189 @@ export default function SourceHighlight({ source }: { source: string }) {
     {/* A trailing newline needs a character after it to keep its line. */}
     {"\u200b"}
   </pre>;
+}
+
+export default function SourceEditor({ host, note, canWrite, onSaved, onConflict, onStatus, onRecovery }: {
+  host: NoteHost;
+  note: Snapshot;
+  canWrite: boolean;
+  onSaved: (note: Snapshot) => void;
+  /** The save met a change made elsewhere: both full texts (raw). */
+  onConflict: (mine: string, theirs: string) => void;
+  onStatus: (text: string) => void;
+  onRecovery: (id: string) => void;
+}) {
+  const [text, setText] = useState(() => visible(note.source));
+  const current = useRef(text);
+  const base = useRef(note);
+  const dirty = useRef(false);
+  const running = useRef<Promise<void> | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const drafts = useRef(new DraftQueue()).current;
+  // For probes and assistive status: clean, dirty, saving or error.
+  const [phase, setPhase] = useState<"clean" | "dirty" | "saving" | "error">("clean");
+
+  // Follow the note (a save here, or a change from elsewhere) unless the
+  // user has typed something not yet saved.
+  // The save base moves only while nothing is unsaved: unsaved text is
+  // relative to the old base, and its save must meet the revision check
+  // (and rebase) rather than silently undo the change made elsewhere.
+  useEffect(() => {
+    if (dirty.current) return;
+    base.current = note;
+    const next = visible(note.source);
+    current.current = next;
+    setText(next);
+  }, [note.path, note.revision, note.source]);
+
+  async function flush(): Promise<void> {
+    window.clearTimeout(timer.current);
+    if (running.current) await running.current;
+    if (!dirty.current || !canWrite) return;
+    const from = base.current;
+    const value = current.current;
+    if (hasLoneSurrogate(value)) {
+      setPhase("error");
+      onStatus(t("editor.brokenCharacter", "The text holds a broken character (half of a surrogate pair). Fix it before saving."));
+      return;
+    }
+    const patch = sessionPatch(0, from.source, value, lineEnding(from.source));
+    if (!patch) {
+      dirty.current = false;
+      setPhase("clean");
+      if (host.clearDraft) drafts.enqueueClear((at: number) => host.clearDraft!(from.path, at));
+      return;
+    }
+    const run = (async () => {
+      setPhase("saving");
+      const done = (saved: Snapshot, wrote: string) => {
+        base.current = saved;
+        if (current.current === wrote) {
+          dirty.current = false;
+          setPhase("clean");
+          if (host.clearDraft) drafts.enqueueClear((at: number) => host.clearDraft!(saved.path, at));
+        } else {
+          setPhase("dirty");
+        }
+        if (saved.recovery_id) onRecovery(saved.recovery_id);
+        onSaved(saved);
+        onStatus(t("editor.saved", "Saved."));
+      };
+      try {
+        done(await host.editNote({ path: from.path, revision: from.revision, patches: [patch] }), value);
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "conflict") {
+          try {
+            const latest = await host.readNote(from.path);
+            // A change elsewhere that does not touch this edit merges: the
+            // edit is replayed on the latest bytes, at the latest revision.
+            // Text typed while the save ran rebases with it.
+            const typed = current.current;
+            const merged = rebaseSourceEdit(visible(from.source), typed, visible(latest.source));
+            const again = merged === null ? null : sessionPatch(0, latest.source, merged, lineEnding(latest.source));
+            if (merged !== null) {
+              current.current = merged;
+              setText(merged);
+              if (!again) {
+                dirty.current = false;
+                base.current = latest;
+                setPhase("clean");
+                onSaved(latest);
+                return;
+              }
+              done(await host.editNote({ path: latest.path, revision: latest.revision, patches: [again] }), merged);
+              return;
+            }
+            const minePatch = sessionPatch(0, from.source, typed, lineEnding(from.source));
+            const mine = minePatch ? applyPatch(from.source, 0, minePatch) : from.source;
+            dirty.current = false;
+            base.current = latest;
+            current.current = visible(latest.source);
+            setText(current.current);
+            setPhase("clean");
+            onSaved(latest);
+            onConflict(mine, latest.source);
+          } catch (problem) {
+            setPhase("error");
+            onStatus(errorMessage(problem));
+          }
+        } else if (result?.kind === "recovery_required" && result.recovery_id) {
+          setPhase("error");
+          onRecovery(result.recovery_id);
+          onStatus(t("editor.recovery", "Review the saved recovery versions before editing again."));
+        } else {
+          setPhase("error");
+          onStatus(errorMessage(error));
+        }
+      }
+    })();
+    running.current = run;
+    await run;
+    running.current = null;
+    if (dirty.current && current.current !== value) schedule();
+  }
+
+  function schedule() {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void flushRef.current(), SAVE_AFTER_MS);
+  }
+
+  function change(value: string) {
+    current.current = value;
+    dirty.current = true;
+    setPhase("dirty");
+    setText(value);
+    const from = base.current;
+    const patch = sessionPatch(0, from.source, value, lineEnding(from.source));
+    if (host.putDraft && patch) {
+      drafts.enqueuePut({
+        path: from.path, baseRevision: from.revision, baseText: from.source,
+        text: applyPatch(from.source, 0, patch), time: nextDraftStamp(),
+      }, (draft) => host.putDraft!(draft));
+    }
+    schedule();
+  }
+
+  // Save on close, reload, switching notes or leaving Source view.
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => {
+    const save = () => { void flushRef.current(); };
+    const hidden = () => { if (document.visibilityState === "hidden") save(); };
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", hidden);
+      save();
+    };
+  }, []);
+
+  return <label className="source-field">
+    <span className="sr-only">Markdown</span>
+    <SourceHighlight source={text} />
+    <textarea value={text} className="source-input" readOnly={!canWrite} spellCheck={false} data-state={phase} data-markdown-source=""
+      onChange={(event) => change(event.currentTarget.value)}
+      onBlur={() => void flush()}
+      onKeyDown={(event) => {
+        // Tab indents in the source too; it never leaves the field while typing.
+        if (event.key !== "Tab" || !canWrite || event.altKey || event.ctrlKey || event.metaKey) return;
+        event.preventDefault();
+        const field = event.currentTarget;
+        const { selectionStart: start, selectionEnd: end, value } = field;
+        if (event.shiftKey) {
+          const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+          const cut = value.startsWith("\t", lineStart) ? 1 : Math.min(/^ */.exec(value.slice(lineStart))?.[0].length ?? 0, 4);
+          if (!cut) return;
+          const next = value.slice(0, lineStart) + value.slice(lineStart + cut);
+          change(next);
+          requestAnimationFrame(() => field.setSelectionRange(Math.max(lineStart, start - cut), Math.max(lineStart, end - cut)));
+          return;
+        }
+        const next = value.slice(0, start) + "\t" + value.slice(end);
+        change(next);
+        requestAnimationFrame(() => field.setSelectionRange(start + 1, start + 1));
+      }} />
+  </label>;
 }

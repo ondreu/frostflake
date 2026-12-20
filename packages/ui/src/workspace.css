@@ -1473,3 +1473,5 @@ th:hover > .table-col-handle .table-handle-trigger,
 .u-props dd :is(input:not([type="checkbox"]), select):focus { border-color: var(--color-focus); background: var(--color-surface); }
 @media (prefers-reduced-motion: reduce) { .props-fold > summary::before { transition: none; } }
 .phone-shell .preview .phone-properties > summary::after { content: none; }
+.unit > .props-after-title { display: block; margin-top: var(--space-2); }
+.unit > .props-after-title .props-fold { margin-bottom: 0; }

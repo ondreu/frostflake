@@ -82,7 +82,7 @@ async function sourceView(window) {
   if (gap) await sleep(gap);
   if (values.probe) console.log(`  probe-gap=${JSON.stringify(await diagnose(window))}`);
   await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
-  await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
+  await window.until("return document.querySelector('.editor textarea.source-input') !== null");
 }
 async function diagnose(window) {
   return window.run(`const details = document.querySelector('.editor-options');
@@ -94,7 +94,7 @@ async function diagnose(window) {
       hit: mid ? mid.outerHTML.slice(0, 160) : null,
       active: document.activeElement?.outerHTML?.slice(0, 160),
       status: document.querySelector('p.status')?.textContent,
-      sourceField: !!document.querySelector('.editor textarea[readonly]'),
+      sourceField: !!document.querySelector('.editor textarea.source-input'),
       focusCalls: (window.__focusCalls ?? []).slice(-8) };`).catch((e) => String(e));
 }
 const workspace = await mkdtemp(join(tmpdir(), "pkm-sourceview-loop-"));

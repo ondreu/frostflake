@@ -3809,7 +3809,8 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
   if (anchor.heading) {
     const key = headingKey(anchor.heading);
     return Array.from(root.querySelectorAll<HTMLElement>(".unit"))
-      .find((block) => block.dataset.unit === "heading" && headingKey(block.textContent ?? "") === key) ?? null;
+      .find((block) => block.dataset.unit === "heading"
+        && headingKey((block.querySelector(".u-heading") ?? block).textContent ?? "") === key) ?? null;
   }
   if (anchor.block) {
     const pattern = new RegExp(`\\^${anchor.block.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
@@ -4229,6 +4230,12 @@ export default function RichEditor(props: PreviewProps) {
   // On a phone the note must read first: the properties stay reachable, but
   // behind a single control below the document instead of a wall of selects.
   const propertyCount = properties?.properties?.length ?? 0;
+  // A note whose first shown block is a level-1 heading reads that heading as
+  // its title: the in-note properties go right under it.
+  const firstEntry = controller.entries.findIndex((entry) => entry.unit !== null);
+  const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
+  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
+    ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phonePropertyCard = phone && propertyCard ? (
     <PropertiesFold count={propertyCount} className="phone-properties">{propertyCard}</PropertiesFold>
   ) : null;
@@ -4407,11 +4414,16 @@ export default function RichEditor(props: PreviewProps) {
       {base === null && <p className="instruction">Reading the note…</p>}
       {!phone && formatting}
       {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null)
-        : phone || !propertyCard ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
+        : phone || !propertyCard || titleBlock ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
       </ViewContext.Provider>
+      {/* The note's title (its first # heading) stays above the properties. */}
+      {titleBlock && propertyCard && !propertiesInSide && !phone && createPortal(
+        <div className="block-controls props-after-title" contentEditable={false}>
+          <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>
+        </div>, titleBlock)}
       {phonePropertyCard}
       {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
         const active = draftBlock?.element === element;
