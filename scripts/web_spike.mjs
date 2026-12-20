@@ -2148,7 +2148,7 @@ async function scenario(kind, url, workspace) {
   assert.ok(withRow.startsWith("\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n"));
   assert.ok(withRow.endsWith("\r\nAfter.\r\n"));
   await page.getByRole("button", { name: "Full screen" }).click();
-  const formulaGrid = page.getByRole("dialog", { name: "Table" });
+  const formulaGrid = page.getByRole("dialog", { name: "Table", exact: true });
   await formulaGrid.locator('[data-grid-cell="B3"]').click();
   await formulaGrid.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
   await formulaGrid.getByText("Markdown tables store this as text. Formulas work in CSV.").waitFor();

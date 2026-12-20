@@ -18,6 +18,8 @@ type Props = {
   canWrite: boolean;
   render: (at: GridPosition) => ReactNode;
   edit: (at: GridPosition, value: string) => void | Promise<void>;
+  /** Confirms that a completed edit is present before conversion can proceed. */
+  verifyEdit?: (at: GridPosition, value: string) => Promise<boolean>;
   /** Writes a whole pasted block as one undoable edit. */
   editCells: (cells: { at: GridPosition; value: string }[]) => void;
   plan?: (edit: TableEdit) => void;
@@ -30,7 +32,7 @@ type Props = {
 };
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells, plan, undo, redo, onFormula, exportXlsx }: Props) {
+export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdit, editCells, plan, undo, redo, onFormula, exportXlsx }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
@@ -44,7 +46,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const [typing, setTyping] = useState<{ value: string; id: number } | null>(null);
   const typingId = useRef(0);
   const table = useRef<HTMLTableElement>(null);
-  const pendingEdit = useRef<Promise<void>>(Promise.resolve());
+  const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true));
+  const lastEdit = useRef<{ at: GridPosition; draft: string; value: string } | null>(null);
   const filling = useRef<GridRange | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
@@ -63,13 +66,25 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const selectedValues = rangeValues(rows, selection);
   const sum = calculate(values, "sum");
   function write(value: string) {
-    if (canWrite) pendingEdit.current = Promise.resolve(edit(active, escapeCell(value)));
+    if (!canWrite) return;
+    const stored = escapeCell(value);
+    lastEdit.current = { at: active, draft: value, value: stored };
+    pendingEdit.current = Promise.resolve(edit(active, stored)).then(() => true, () => false);
   }
   function requestConversion() {
     if (!onFormula || converting) return;
     setConverting(true);
-    void pendingEdit.current.then(() => onFormula(), () => {
+    const last = lastEdit.current;
+    void (async () => {
+      if (!await pendingEdit.current || (last && verifyEdit && !await verifyEdit(last.at, last.value))) throw new Error("save failed");
+      onFormula();
+    })().catch(() => {
       setConverting(false);
+      if (last) {
+        setAt(last.at);
+        setTyping({ value: last.draft, id: ++typingId.current });
+        setFormulaHint(needsCsvForFormula(last.draft));
+      }
       setStatus(t("grid.saveBeforeConvertFailed", "Could not save the cell. Try again before converting."));
     });
   }

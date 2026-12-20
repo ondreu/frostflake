@@ -239,6 +239,26 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("a failed cell save keeps the draft and prevents conversion", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      await page.evaluate(() => {
+        window.pkmSpike.store.edit = async () => { throw new Error("Synthetic write failure"); };
+      });
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await dialog.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
+      await dialog.getByRole("button", { name: "Convert to CSV", exact: true }).click();
+      await dialog.getByText("Could not save the cell. Try again before converting.").waitFor();
+      assert.equal(await dialog.getByRole("textbox", { name: "Cell contents" }).inputValue(), "=2+2");
+      assert.equal(await page.getByRole("dialog", { name: "Convert table" }).count(), 0);
+      assert.equal(await source(page, notePath), note);
+    } finally { await context.close(); }
+  });
+
   await check("one-time calculation writes a plain value, never a live formula", async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     try {
