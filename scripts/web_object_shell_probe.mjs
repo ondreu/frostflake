@@ -154,6 +154,9 @@ async function objectNotebook(browser, kind, viewport, theme) {
   try {
     const { page, errors } = await open(context, kind, { objects: true, extra: [{ path: BYTE_CHECK, source: BYTE_SOURCE }] });
     const phone = viewport.phone;
+    // The app sets the theme attribute once its settings are read.
+    await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme, { timeout: 10_000 })
+      .catch(() => undefined);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme, `${label}: theme`);
 
     // 1. No Files and no Tags mode: Objects is the only left panel.
