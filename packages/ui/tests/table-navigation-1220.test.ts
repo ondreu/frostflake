@@ -26,3 +26,10 @@ test("Markdown formula guidance appears only for an equals-prefixed draft", asyn
   assert.equal(needsCsvForFormula("a=b"), false);
   assert.equal(needsCsvForFormula(""), false);
 });
+
+test("the full-screen Markdown grid is loaded only when opened", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/preview-parts.tsx", import.meta.url), "utf8");
+  assert.match(source, /lazy\(\(\) => import\("\.\/markdown-grid"\)/);
+  assert.doesNotMatch(source, /import\s+\{\s*MarkdownGrid\s*\}\s+from/);
+});

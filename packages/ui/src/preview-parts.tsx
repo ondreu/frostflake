@@ -1,11 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
-import { MarkdownGrid } from "./markdown-grid";
 import { nextInNoteCell } from "./grid";
 import { FullScreen } from "./fullscreen";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
@@ -29,6 +28,8 @@ import { isDrawingPath } from "./drawing-model";
 import { TaskQueryBlock } from "./tasks-view";
 import type { Anchor } from "./preview";
 import { calloutSource } from "./callouts";
+
+const MarkdownGrid = lazy(() => import("./markdown-grid").then((module) => ({ default: module.MarkdownGrid })));
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -911,6 +912,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
         </div>
       )}
       {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
+        <Suspense fallback={<p role="status">{t("grid.loading", "Loading table…")}</p>}>
         <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
           markdown={text(unit.start, unit.end)} canWrite={canWrite}
           onFormula={canWrite ? () => { setFullscreen(false); setConvert(unit); } : undefined}
@@ -923,6 +925,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onCellsEdit, 
           plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
           undo={onUndo} redo={onRedo}
           exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
+        </Suspense>
       </FullScreen>}
     </div>
   );
