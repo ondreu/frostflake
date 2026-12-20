@@ -113,7 +113,8 @@ async function run(browser, kind) {
     for (const row of typeRows) {
       await nav.locator(`[data-object-row="${row}"]`).click();
       await check(`type ${row}`, "table.base-grid");
-      const titles = page.locator("button.base-item-title");
+      await page.waitForFunction(() => document.querySelectorAll("button.base-open").length > 0, null, { timeout: 5000 }).catch(() => undefined);
+      const titles = page.locator("button.base-open");
       if (await titles.count()) {
         await titles.first().click();
         await check(`type ${row} item`, ".doc-scroll, .note-header, [data-file-object]");
@@ -137,11 +138,15 @@ async function run(browser, kind) {
     }
     await nav.locator('[data-object-row="files"]').click();
     await check("files base", "table.base-grid");
-    const wrappers = await page.locator("button.base-item-title").evaluateAll((items) => items.map((item) => item.getAttribute("title")));
-    for (const wrapper of wrappers.filter((path) => /^Files\/.*\.md$/.test(path ?? ""))) {
-      await page.locator(`button.base-item-title[title="${wrapper}"]`).click();
+    await page.locator('tr[data-path="Files/pixel.png.md"] button.base-open').first().waitFor({ timeout: 8000 });
+    const wrappers = await page.locator('tr[data-path^="Files/"] button.base-open').evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+    assert.ok(wrappers.length >= 2, `${kind}: expected both File wrappers in the Files base, got ${JSON.stringify(wrappers)}`);
+    for (const wrapper of wrappers) {
+      await page.locator(`button.base-open[title="${wrapper}"]`).click();
+      await page.locator("section.file-object-preview").first().waitFor({ timeout: 8000 });
       await check(`File wrapper ${wrapper}`, `[data-file-object]`);
       await nav.locator('[data-object-row="files"]').click();
+      await page.locator(`button.base-open[title="${wrapper}"]`).waitFor({ timeout: 8000 });
     }
 
     assert.deepEqual(pageErrors, [], `${kind}: no page errors`);
