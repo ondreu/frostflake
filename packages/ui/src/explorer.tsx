@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
 import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, type FolderReceipt, type NoteHost,
   type NoteDraft, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
@@ -14,6 +14,12 @@ import { explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePa
 import { announceNewBase, createNewBase, NEW_BASE_CREATED } from "./new-base.ts";
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
+import type { NotebookKind } from "./host";
+import { panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
+
+// Objects (object notebooks) and Databases (folder notebooks) load on demand.
+const ObjectsPanel = lazy(() => import("./object-shell").then((module) => ({ default: module.ObjectsPanel })));
+const DatabasesList = lazy(() => import("./object-shell").then((module) => ({ default: module.DatabasesList })));
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -851,85 +857,12 @@ function inlineTitle(name: string): string {
   return name.replace(/\.excalidraw\.md$|(\.(md|base|csv|canvas|excalidraw))$/i, "");
 }
 
-export type ExplorerMode = "files" | "objects" | "tags";
+export type ExplorerMode = PanelMode;
 
 const MODE_KEY = "pkm-explorer-mode";
 
-function loadMode(): ExplorerMode {
-  try {
-    const mode = localStorage.getItem(MODE_KEY);
-    return mode === "objects" || mode === "tags" ? mode : "files";
-  } catch { return "files"; }
-}
-
-/** The object types, each opening its base; a type with no base yet can create its list. */
-function ObjectsList({ host, types, current, open, refresh }: {
-  host: NoteHost; types: ObjectType[]; current?: string; open: (path: string) => void; refresh: number;
-}) {
-  const [missing, setMissing] = useState<ObjectType | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [problem, setProblem] = useState("");
-  async function choose(type: ObjectType) {
-    setProblem("");
-    try {
-      if (!(await host.listPaths()).includes(type.base)) {
-        setMissing(type);
-        return;
-      }
-    } catch { /* open it and let the base view say what is wrong */ }
-    setMissing(null);
-    open(type.base);
-  }
-  async function createList(type: ObjectType) {
-    if (!host.ensureObjectBase || creating) return;
-    setCreating(true);
-    setProblem("");
-    try {
-      const base = await host.ensureObjectBase(type.name);
-      setCreating(false);
-      if (base.status === "failed") {
-        setMissing(type);
-        setProblem(base.message ?? t("objects.baseFailed", "The list could not be created."));
-        return;
-      }
-      setMissing(null);
-      if (base.status === "base_modified") {
-        setProblem(t("objects.baseHandEdited", "{name}'s list was edited by hand, so it was left as it is.", { name: type.name }));
-        open(type.base);
-        return;
-      }
-      open(type.base);
-    } catch (error) {
-      setCreating(false);
-      setMissing(type);
-      setProblem(errorMessage(error));
-    }
-  }
-  useEffect(() => { setMissing(null); setProblem(""); }, [refresh]);
-  return (
-    <nav aria-label="Objects">
-      {types.length === 0 && <p className="tree-note">No object types yet. Add one in Settings → Objects.</p>}
-      <ul className="tree">
-        {types.map((type) => (
-          <li key={type.name}>
-            <button type="button" className="row tree-row" data-base={type.base} aria-current={type.base === current}
-              style={{ paddingLeft: 10 }} onClick={() => void choose(type)}>
-              <Icon name={iconFor(type.icon)} /><span>{type.name}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {missing && <p className="tree-note" role="status">
-        {t("objects.noBaseYet", "{name} has no list yet.", { name: missing.name })}
-        {host.ensureObjectBase && <> <button type="button" className="secondary" disabled={creating}
-          onClick={() => void createList(missing)}>
-          {creating ? t("objects.creatingList", "Creating…") : t("objects.createList", "Create the {name} list", { name: missing.name })}
-        </button></>}
-        {!host.ensureObjectBase && <span> {t("objects.baseWithFirstObject", "It is created with the first object.")}</span>}
-      </p>}
-      {problem && <p className="tree-note" role="alert">{problem}</p>}
-    </nav>
-  );
+function loadMode(): string | null {
+  try { return localStorage.getItem(MODE_KEY); } catch { return null; }
 }
 
 function TagRows({ tags, selected, onSelect }: {
@@ -1012,8 +945,10 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, newDrawing, openBeside, tools, onImported, onInlineProblem, onDeleted, onMoved }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
+  /** The notebook's kind: an object notebook shows Objects only; null while the host answers. */
+  notebook?: NotebookKind | null;
   current?: string;
   open: (path: string) => void;
   openBeside?: (path: string) => void;
@@ -1035,7 +970,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   /** A note was moved or renamed in the tree. */
   onMoved?: (moved: Snapshot, from: string) => void;
 }) {
-  const [stored, setMode] = useState<ExplorerMode>(loadMode);
+  const [stored, setMode] = useState<string | null>(loadMode);
   // One last action for the whole Explorer: the menu and Ctrl+Z both reverse
   // it, and the label says which action it is. Deletes restore from Trash.
   const [undo, setUndo] = useState<ExplorerUndo | null>(null);
@@ -1043,7 +978,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   undoRef.current = undo;
   const undoing = useRef(false);
   const undoLabel = explorerUndoLabel(undo?.kind ?? null);
-  const mode = stored === "objects" && objects ? "objects" : stored === "tags" && host.tagTree ? "tags" : "files";
+  const objectShell = notebook === "objects";
+  const modes = panelModes(notebook, !!host.tagTree);
+  const mode = resolvePanelMode(stored, modes);
   function choose(next: ExplorerMode) {
     setMode(next);
     try { localStorage.setItem(MODE_KEY, next); } catch { /* not kept */ }
@@ -1124,15 +1061,32 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
       window.removeEventListener("pkm-explorer-undo", command);
     };
   }, [performUndo]);
+  const modeLabel = (each: PanelMode) => each === "files" ? t("explorer.files", "Files")
+    : each === "tags" ? t("explorer.tags", "Tags") : t("explorer.databases", "Databases");
+  // The host has not said which kind of notebook this is yet: show nothing
+  // rather than a file tree that an object notebook would then take away.
+  if (notebook === null) return <section className="explorer" aria-label="Explorer" aria-busy="true" />;
+  if (objectShell) {
+    return (
+      <section className="explorer object-shell" aria-label={t("objects.title", "Objects")}>
+        <div className="explorer-head">
+          <h2 className="cap">{t("objects.title", "Objects")}</h2>
+          {tools}
+        </div>
+        <Suspense fallback={<p className="tree-note" role="status">{t("objects.loading", "Loading objects…")}</p>}>
+          <ObjectsPanel host={host} types={objects ?? []} current={current} open={open} refresh={refresh}
+            canWrite={canWrite && !disabled} onImported={onImported} />
+        </Suspense>
+      </section>
+    );
+  }
   return (
     <section className="explorer" aria-label="Explorer">
       <div className="explorer-head">
         <h2 className="cap">Explorer</h2>
         <div className="seg" role="group" aria-label="Explorer mode">
-          <button type="button" aria-pressed={mode === "files"} onClick={() => choose("files")}>Files</button>
-          <button type="button" aria-pressed={mode === "tags"}
-            disabled={!host.tagTree} onClick={() => choose("tags")}>{t("explorer.tags", "Tags")}</button>
-          {objects && <button type="button" aria-pressed={mode === "objects"} onClick={() => choose("objects")}>Objects</button>}
+          {modes.map((each) => <button key={each} type="button" aria-pressed={mode === each}
+            data-explorer-mode={each} onClick={() => choose(each)}>{modeLabel(each)}</button>)}
         </div>
         {tools}
       </div>
@@ -1148,7 +1102,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
             if (trashPath && host.restoreFromTrash) setUndo({ kind: "delete", path, trashPath });
           }} />
         : mode === "tags" ? <TagExplorer host={host} refresh={refresh} open={open} />
-          : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
+          : <Suspense fallback={<p className="tree-note" role="status">{t("explorer.loadingDatabases", "Loading databases…")}</p>}>
+            <DatabasesList host={host} current={current} open={open} refresh={refresh} canWrite={canWrite && !disabled} />
+          </Suspense>}
     </section>
   );
 }

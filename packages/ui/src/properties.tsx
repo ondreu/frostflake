@@ -3,6 +3,7 @@ import type { Json, ObjectType, Properties, PropertyEdit } from "./host";
 import { declaredRows, linkSuggestions, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { useNotebook } from "./notebook-kind";
 import { dateLink, relativeDate } from "./units";
 import {
   PROPERTY_TYPE_CHOICES,
@@ -282,6 +283,9 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
 type PropKind = "text" | "number" | "date" | "checkbox" | "list";
 
 export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts }: Props) {
+  // In an object notebook a type owns its keys: values are edited here, keys
+  // are added, renamed and removed only in Settings → Objects.
+  const schemaLocked = useNotebook() === "objects";
   const [adding, setAdding] = useState(false);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
@@ -376,7 +380,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
                   </span>
                 )}
               </dd>
-              {canWrite && !row.missing && (
+              {canWrite && !row.missing && !schemaLocked && (
                 <button type="button" className="icobtn prop-remove" aria-label={`Remove property ${name}`}
                   onClick={() => void onEdit({ remove: [name] })}><Icon name="x" /></button>
               )}
@@ -385,12 +389,14 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
           })}
         </dl>
       )}
-      {canWrite && !adding && (
+      {schemaLocked && canWrite && <p className="prop-relative" data-schema-hint>
+        {t("properties.schemaInSettings", "Add or remove properties of this type in Settings → Objects.")}</p>}
+      {canWrite && !adding && !schemaLocked && (
         <button type="button" className="ghost add-prop" onClick={() => setAdding(true)}>
           <Icon name="plus" />Add property
         </button>
       )}
-      {canWrite && adding && (
+      {canWrite && adding && !schemaLocked && (
         <form className="prop-add" onSubmit={(event) => { event.preventDefault(); void add(); }}>
           <input aria-label="Property name" placeholder="Name" value={key} autoFocus disabled={saving}
             onChange={(event) => setKey(event.currentTarget.value)} />

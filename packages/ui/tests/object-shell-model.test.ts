@@ -164,3 +164,11 @@ test("Undo restores the exact earlier bytes over the current text", () => {
   assert.equal(patch.endByte, new TextEncoder().encode(current).length);
   assert.equal(patch.replacement, "earlier");
 });
+
+test("a converted object gets the captured text below its own body", async () => {
+  const { convertBodyText } = await import("../src/object-shell-model.ts");
+  assert.equal(convertBodyText("---\ntype: Person\n---\n# Ada\n", "\nMet at the fair\n"), "\nMet at the fair\n");
+  assert.equal(convertBodyText("# Ada", "x\r\ny"), "\n\nx\ny\n");
+  assert.equal(convertBodyText("# Ada\r\n", "x\ny"), "\r\nx\r\ny\r\n");
+  assert.equal(convertBodyText("# Ada\n", "  \n"), "");
+});

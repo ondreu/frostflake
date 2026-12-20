@@ -41,6 +41,8 @@ export type ShellProps = {
   contextRequest?: number;
   onOpenAi?: () => void;
   mobileTitle?: string;
+  /** The phone's list tab: "Objects" in an object notebook, else Explorer. */
+  explorerLabel?: string;
   mobileDocPath?: string | null;
   mobilePanels?: MobilePanel[];
   mobileDock?: MobileDockItem[];
@@ -67,7 +69,7 @@ export function Shell(props: ShellProps) {
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
           sidebar={<>{props.sidebarTop2}{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
           home={props.mobileHome} homeView={props.mobileHomeView} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
-          status={props.mobileStatus} fab={props.mobileFab}>
+          status={props.mobileStatus} fab={props.mobileFab} explorerLabel={props.explorerLabel}>
           {props.children}
         </MobileShell>
       ) : <Frame {...props} />}

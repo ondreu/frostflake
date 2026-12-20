@@ -395,6 +395,15 @@ export function appendText(target: string, body: string, day: Date): string {
   return `${lead}${appendHeading(day)}${eol}${eol}${content}${content ? eol : ""}`;
 }
 
+/** The captured text added below a converted object's own body, keeping its line endings. */
+export function convertBodyText(target: string, body: string): string {
+  const eol = target.includes("\r\n") ? "\r\n" : "\n";
+  const content = body.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "").split("\n").join(eol);
+  if (!content.trim()) return "";
+  const lead = !target ? "" : target.endsWith("\n") ? eol : `${eol}${eol}`;
+  return `${lead}${content}${eol}`;
+}
+
 /** What each Inbox action does to the item (and, for Append, to the target). */
 export function planInboxAction(action: InboxAction, result: { path?: string; body?: string; target?: string; day?: Date } = {}): InboxPlan {
   if (action.kind === "processed") return { mark: { set: { processed: true } } };

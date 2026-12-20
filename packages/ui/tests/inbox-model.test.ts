@@ -134,3 +134,14 @@ test("the body strips frontmatter and appends with one blank line", () => {
   assert.equal(appendCaptureBody("# Notes\r\n", capture), "\r\nIdea body.\n");
   assert.equal(captureBody("# No frontmatter\n"), "# No frontmatter\n");
 });
+
+test("an object notebook's unprocessed Inbox item counts as a capture by its source; a processed one does not", () => {
+  // Object captures carry `type: Inbox item` and `source:` instead of `inbox:`.
+  assert.equal(inboxSourceOf([["type", "Inbox item"], ["processed", false], ["processed_to", null], ["source", "web"]]), "web");
+  assert.equal(inboxSourceOf([["type", "Inbox item"], ["processed", false]]), "capture");
+  assert.equal(inboxSourceOf([["type", "Inbox item"], ["processed", true], ["source", "web"]]), null);
+  assert.equal(inboxGroups([
+    { path: "Inbox/A.md", properties: [["type", "Inbox item"], ["processed", false], ["source", "web"]] },
+    { path: "Inbox/B.md", properties: [["type", "Inbox item"], ["processed", true], ["source", "web"]] },
+  ]).reduce((sum, group) => sum + group.notes.length, 0), 1);
+});

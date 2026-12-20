@@ -13,6 +13,8 @@ import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
+import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
+import { newFileSeed, newMenuEntries, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
@@ -115,6 +117,44 @@ export type EditorProps = {
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
+// The object notebook's dialogs (schema, type change, its Inbox) load on demand.
+const SchemaEditor = lazy(() => import("./object-dialogs").then((module) => ({ default: module.SchemaEditor })));
+const ChangeTypeDialog = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ChangeTypeDialog })));
+
+/** The last object type created on this device, offered first in New. */
+const LAST_TYPE_KEY = "pkm-last-object-type";
+function lastObjectType(): string | null {
+  try { return localStorage.getItem(LAST_TYPE_KEY); } catch { return null; }
+}
+function rememberObjectType(name: string): void {
+  try { localStorage.setItem(LAST_TYPE_KEY, name); } catch { /* not kept */ }
+}
+
+/** A File object's attachment: the `file:` link of its properties, or null. */
+function fileObjectTarget(source: string): string | null {
+  const block = source.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!block || !/^type:\s*["']?File["']?\s*$/m.test(block[1])) return null;
+  const link = block[1].match(/^file:\s*["']?\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]["']?\s*$/m);
+  return link ? link[1].trim() : null;
+}
+
+/** The file a File object wraps, shown above its notes. */
+function FileObjectPreview({ host, path }: { host: NoteHost; path: string }) {
+  const [kind, setKind] = useState<Awaited<ReturnType<NoteHost["fileKind"]>> | null>(null);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    let live = true;
+    setKind(null);
+    host.fileKind(path).then((next) => { if (live) setKind(next); }, (error) => { if (live) setProblem(errorMessage(error)); });
+    return () => { live = false; };
+  }, [host, path]);
+  return <section className="att-view file-object-preview" aria-label={t("objects.filePreview", "The file")} data-file-object={path}>
+    {problem && <p className="notice" role="alert">{problem}</p>}
+    {kind?.kind === "image" && <ImageView host={host} path={path} mime={kind.mime} />}
+    {kind?.kind === "text" && <TextView host={host} path={path} language={kind.language} />}
+    {kind && kind.kind !== "image" && kind.kind !== "text" && <ExternalFile host={host} path={path} kind={kind} />}
+  </section>;
+}
 
 /** How many recently opened notes the sidebar lists. */
 const RECENT = 8;
@@ -326,6 +366,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Shell publishes the live Settings close callback here (N7). */
   const settingsBridge = useRef<{ close?: () => void }>({});
   const objects = useObjectTypes(host, filesVersion);
+  /** Object notebook (Objects only, typed New, schema in Settings) or folder notebook (Explorer). */
+  const notebook = useNotebookKind(host, filesVersion);
+  const objectShell = notebook === "objects";
+  /** Change type… for the open note (object notebooks). */
+  const [changingType, setChangingType] = useState(false);
+  /** The last type change, reversible once. */
+  const [typeUndo, setTypeUndo] = useState<{ label: string; run: () => Promise<string> } | null>(null);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
   /** The Insert template dialog (quick-switcher command), or closed. */
@@ -446,14 +493,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const captureSource = mobile ? "mobile" : typeof (globalThis as { __TAURI_INVOKE__?: unknown }).__TAURI_INVOKE__ === "function" ? "desktop" : "web";
   const [capturing, setCapturing] = useState(false);
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
+  const creatableTypes = objectShell ? objects.types.filter((type) => type.name !== "File") : objects.types;
   const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
-    ...objects.types.flatMap((type): SwitcherCommand[] => [
-      { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }) },
+    ...creatableTypes.flatMap((type): SwitcherCommand[] => [
+      { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => { rememberObjectType(type.name); setCreating({ type: type.name }); } },
       { id: `untitled:${type.name}`, label: `Untitled ${type.name}`, icon: "plus", run: () => void createUntitled(type.name) },
     ]),
   ] : [];
-  if (canCreateNote && canWrite) switcherCommands.push(
+  // An object notebook has no untyped note: every new note is a typed object.
+  if (canCreateNote && canWrite && !objectShell) switcherCommands.push(
     { id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true) },
     { id: "new-from-template", label: t("templates.newFrom", "New note from template…"), icon: "file", run: () => setCreatingNote(true) },
   );
@@ -474,7 +523,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canWrite && host.createDrawing) switcherCommands.push(
     { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(settingsState.excalidrawFolder || "Excalidraw") },
   );
-  if (canWrite) switcherCommands.push(
+  if (canWrite && objectShell && host.importAttachment) switcherCommands.push(
+    { id: "new-table", label: t("objects.newTable", "New table"), icon: "table", run: () => void newFileObject("table") },
+    { id: "new-canvas", label: t("objects.newCanvas", "New canvas"), icon: "canvas", run: () => void newFileObject("canvas") },
+  );
+  if (canWrite && note && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
+    { id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects", run: () => setChangingType(true) },
+  );
+  if (canWrite && !objectShell) switcherCommands.push(
     { id: "new-canvas", label: t("canvas.newPrepared", "New canvas · Prepared"), icon: "canvas",
       run: () => setStatus(t("canvas.notConnected", "Canvas creation is prepared; the host method is not connected yet.")) },
     { id: "new-base", label: t("bases.newPrepared", "New base · Prepared"), icon: "table",
@@ -490,6 +546,25 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     } catch (error) {
       setStatus(errorMessage(error));
     }
+  }
+
+  /** A new table or canvas in an object notebook: created like a dropped file, in its own folder. */
+  async function newFileObject(kind: "table" | "canvas") {
+    if (!host.importAttachment) return;
+    try {
+      const seed = newFileSeed(kind);
+      const created = await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name });
+      await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : t("objects.canvasCreated", "Canvas created."));
+    } catch (error) {
+      setStatus(errorMessage(error));
+    }
+  }
+
+  /** One entry of the object notebook's New menu. */
+  function newEntry(entry: NewEntry) {
+    if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type }); return; }
+    if (entry.kind === "drawing") { void newDrawingIn("Drawings"); return; }
+    void newFileObject(entry.kind);
   }
 
   /** Creates an object with a placeholder title; the person fills it in later. */
@@ -734,9 +809,22 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setBusy(false);
       return;
     }
+    if (objectShell && objects.types.some((type) => type.template === nextPath)) {
+      // The template is the type's definition: it is changed only in Settings → Objects.
+      setStatus(t("objects.templateInSettings", "This is the definition of a type. Change its properties in Settings → Objects."));
+      return;
+    }
     if (NOTE_LIKE.test(nextPath)) {
       await loadNote(nextPath, { request: id, anchor: at });
       return;
+    }
+    if (objectShell && host.findFileWrapper) {
+      // A File object opens as its wrapper: the file above, the notes about it below.
+      const wrapper = await host.findFileWrapper(nextPath).catch(() => null);
+      if (wrapper && id === request.current) {
+        await loadNote(wrapper, { request: id, anchor: at });
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -988,6 +1076,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "rename-move", label: t("note.renameMove", "Rename or move…"), icon: "file" as const,
       onSelect: () => setOrganising("rename"),
     }] : []),
+    ...(canWrite && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) ? [{
+      id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects" as const,
+      onSelect: () => setChangingType(true),
+    }] : []),
     ...(canWrite && host.deleteNote && /\.md$/i.test(note.path) ? [{
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
       onSelect: () => setOrganising("delete"),
@@ -998,7 +1090,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "inbox", label: "Inbox", icon: "inbox", visible: inboxStatus.enabled,
       badge: inboxStatus.count ?? undefined,
       render: ({ showNote }) => (
-        <InboxView host={host} canWrite={canWrite} refresh={filesVersion} selectedPath={null}
+        <InboxView host={host} canWrite={canWrite} refresh={filesVersion} objectTypes={objectShell ? objects.types : null} selectedPath={null}
           onSelect={() => {}}
           onOpen={(path) => { void openPath(path); showNote(); }}
           onProcessed={() => setFilesVersion((version) => version + 1)} />
@@ -1044,12 +1136,21 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   ];
   const creationAvailable = canCreateNote || canCreateObject;
   function newButton(floating = false) {
+    if (objectShell) {
+      // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
+      const entries = newMenuEntries(canCreateObject ? objects.types : [], lastObjectType(),
+        { drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
+      return entries.length > 0 && <NewObjectButton entries={entries} types={[]} plain={false}
+        disabled={busy || !canWrite} floating={floating} onEntry={newEntry} onPick={(type) => setCreating({ type })} onNote={() => {}} />;
+    }
     return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
       disabled={busy || !canWrite} floating={floating} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
   }
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
+    <NotebookKindContext.Provider value={notebook}>
     <Shell
+      explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
       mobileHome={({ showNote }) => phoneView === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote)}
       mobileHomeView={phoneView}
@@ -1176,7 +1277,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <>
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
-            objects={objects.available && !objects.error ? objects.types : null}
+            objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onMoved={(moved, from) => {
               setWorkspace((current) => ({ ...current,
                 tabs: retargetTabs(current.tabs, from, moved.path, noteName(moved.path)),
@@ -1226,6 +1327,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!base && <p className="status" role="status">{status}</p>}
           {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary trash-undo"
             disabled={busy} onClick={() => void restoreMissingNote()}>{t("note.restore", "Restore")}</button>}
+          {!base && typeUndo && (
+            <button type="button" className="secondary type-undo" data-type-undo disabled={busy} onClick={() => {
+              const action = typeUndo;
+              void action.run().then((message) => { setTypeUndo(null); refreshFiles(); setStatus(message); },
+                () => setStatus(t("objects.opChanged", "A note changed since this was prepared, so nothing was changed. Review it again.")));
+            }}>{typeUndo.label}</button>
+          )}
           {!base && trashUndo && host.restoreFromTrash && (
             <button type="button" className="secondary trash-undo" disabled={busy}
               onClick={() => void undoTrashDelete()}>{movedToTrashUndo(t)}</button>
@@ -1272,6 +1380,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setOrganising("rename");
                     }}>{t("note.renameMove", "Rename or move…")}</button>}
+                  {canWrite && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
+                    data-change-type onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      setChangingType(true);
+                    }}>{t("objects.changeTypeCommand", "Change type…")}</button>}
                   {canWrite && host.deleteNote && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -1323,7 +1437,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onOpen={(path) => void openPath(path)}
               onProcessed={() => setFilesVersion((version) => version + 1)} />
           )}
-          {inboxOn && !inboxSelected && <InboxSummary />}
+          {inboxOn && !inboxSelected && !objectShell && <InboxSummary />}
           {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
           {!noteShown && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
             <Icon name="file" />{t("workspace.context.empty", "No note selected")}
@@ -1356,7 +1470,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }] : []),
         ...(objects.available ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
-          render: () => <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} onOpenTemplate={(path) => { void openPath(path); }} />,
+          render: () => <>
+            <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
+              onOpenTemplate={objectShell ? undefined : (path) => { void openPath(path); }} />
+            {objectShell && objects.types.length > 0 && <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
+              <SchemaEditor host={host} types={objects.types} canWrite={canWrite} onChanged={() => { void objects.reload(); refreshFiles(); }} />
+            </Suspense>}
+          </>,
         }] : []),
         ...(settings?.(context) ?? []),
       ]}
@@ -1384,6 +1504,27 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
               onClose={() => setCreating(null)}
               onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
+          )}
+          {changingType && note && canWrite && objectShell && (
+            <Suspense fallback={null}>
+              <ChangeTypeDialog host={host} types={objects.types} note={note} onClose={() => setChangingType(false)}
+                onChanged={({ from, to, type, undo }) => {
+                  setChangingType(false);
+                  setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, from, to, noteName(to)),
+                    active: current.active === `file:${from}` ? `file:${to}` : current.active }));
+                  setRecent((paths) => [to, ...paths.filter((path) => path !== from && path !== to)].slice(0, RECENT));
+                  refreshFiles();
+                  setTypeUndo({ label: t("objects.changeTypeUndo", "Undo type change"), run: async () => {
+                    const message = await undo();
+                    setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, to, from, noteName(from)),
+                      active: current.active === `file:${to}` ? `file:${from}` : current.active }));
+                    await loadNote(from, { request: ++request.current });
+                    return message;
+                  } });
+                  void loadNote(to, { request: ++request.current }).then(() =>
+                    setStatus(t("objects.changedType", "Changed to {type}.", { type })));
+                }} />
+            </Suspense>
           )}
           {organising === "rename" && note && canWrite && host.moveNote && (
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
@@ -1425,7 +1566,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onOpen={(task) => void openPath(task.path, { byte: task.start_byte })} />
       )}
       {inboxOn && !graphOn && (
-        <InboxView host={host} canWrite={canWrite} refresh={filesVersion}
+        <InboxView host={host} canWrite={canWrite} refresh={filesVersion} objectTypes={objectShell ? objects.types : null}
           selectedPath={inboxSelected?.path ?? null}
           onSelect={setInboxSelected}
           onOpen={(path) => void openPath(path)}
@@ -1496,6 +1637,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {note && noteShown && (
         <section>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source} />
+          {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
           {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">
@@ -1603,6 +1745,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
+    </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>
   );
 }

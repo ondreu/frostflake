@@ -85,7 +85,9 @@ function KindDefault({ property, label, onChange }: { property: PropertyForm; la
   );
 }
 
-function TypeFormView({ editing, state, saving, problem, renameCount, onChange, onSave, onCancel, onRemove, onReload, onGenerateTemplate, templates }: {
+function TypeFormView({ editing, state, saving, problem, renameCount, onChange, onSave, onCancel, onRemove, onReload, onGenerateTemplate, templates, objectNotebook = false }: {
+  /** An object notebook edits properties in the schema editor below, never here. */
+  objectNotebook?: boolean;
   editing: Editing; state: ObjectTypesState; saving: boolean; problem: { text: string; conflict: boolean } | null;
   /** Notes carrying the original type name, counted when the name changes or removal is asked. */
   renameCount: number | null;
@@ -122,14 +124,15 @@ function TypeFormView({ editing, state, saving, problem, renameCount, onChange, 
           <textarea aria-label="Body template" rows={4} value={form.body} placeholder={"# {{title}}\n\n## Notes\n"}
             onChange={(event) => patch({ body: event.currentTarget.value })} />
         </label>
-        <label className="wide">Template note
+        {!objectNotebook && <label className="wide">Template note
           <input value={form.template} placeholder="Templates/Person.md" list="object-template-options" onChange={(event) => patch({ template: event.currentTarget.value })} />
           <datalist id="object-template-options">{(templates ?? []).map((template) => <option key={template.path} value={template.path} />)}</datalist>
-        </label>
+        </label>}
         {onGenerateTemplate && <button type="button" className="secondary wide" onClick={onGenerateTemplate}>
           {t("objects.customizeTemplate", "Customize template")}
         </button>}
       </div>
+      {objectNotebook && original ? <p className="instruction">{t("objects.propertiesBelow", "Add, rename or remove its properties under Properties of a type below.")}</p> : <>
       <h3 className="obj-sub">Properties</h3>
       <p className="instruction">{t("objects.propertiesHint", "A preset is pre-filled on every object; a variable is asked each time.")}</p>
       {form.properties.length === 0 && <p className="instruction">No properties yet. A property becomes a frontmatter key of every object.</p>}
@@ -159,6 +162,7 @@ function TypeFormView({ editing, state, saving, problem, renameCount, onChange, 
       <button type="button" className="secondary" onClick={() => patch({ properties: [...form.properties, emptyPropertyForm()] })}>
         Add a property
       </button>
+      </>}
       {original && form.name.trim() && form.name.trim() !== original.name && (
         <p className="obj-problem" role="alertdialog" aria-label={t("objects.renameTitle", "Rename {from} to {to}", { from: original.name, to: form.name.trim() })}>
           {renameCount === null
@@ -207,7 +211,7 @@ function TypeFormView({ editing, state, saving, problem, renameCount, onChange, 
  * one. Saving writes `.frostflake/types.json` through the core with the
  * revision read with the list; the core's answer is shown in words.
  */
-export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate }: { host: NoteHost; state: ObjectTypesState; canWrite: boolean; onOpenTemplate?: (path: string) => void }) {
+export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate, objectNotebook = false }: { host: NoteHost; state: ObjectTypesState; canWrite: boolean; onOpenTemplate?: (path: string) => void; objectNotebook?: boolean }) {
   const templates = useTemplates(host);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [saving, setSaving] = useState(false);
@@ -420,7 +424,7 @@ export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate }
           onChange={(form) => setEditing({ ...editing, form })} onSave={save} onRemove={remove}
           onCancel={() => { setEditing(null); setProblem(null); }}
           onReload={() => { void state.reload().then(() => { setProblem(null); setEditing(null); }); }}
-          onGenerateTemplate={edit && onOpenTemplate ? customizeTemplate : undefined} />
+          onGenerateTemplate={edit && onOpenTemplate ? customizeTemplate : undefined} objectNotebook={objectNotebook} />
       )}
       {edit && !editing && (
         <div className="set-actions">

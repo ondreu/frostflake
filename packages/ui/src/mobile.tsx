@@ -62,6 +62,8 @@ const HOME: Nav = { view: "list", panel: null, tab: "home" };
 
 type MobileShellProps = {
   title: string;
+  /** The list tab's name: "Objects" in an object notebook, else Explorer. */
+  explorerLabel?: string;
   docPath?: string | null;
   home?: MobileDockItem["render"];
   /** Which home surface the header icon opens; only one is shown at a time. */
@@ -90,8 +92,9 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", panels = [], dock = [], menu = [], status, fab, explorerLabel }: MobileShellProps) {
   const { open: openSettings } = useSettings();
+  const listLabel = explorerLabel ?? t("workspace.explorer", "Explorer");
   const [nav, setNav] = useState<Nav>(HOME);
   // The latest nav, readable in the same tick as a change (opening a note
   // from a tab fires both the document effect and the tab's own showNote).
@@ -153,7 +156,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
     homeView === "hearth"
       ? { id: "home", label: t("workspace.hearth", "Hearth"), icon: "home", render: () => null }
       : { id: "home", label: t("workspace.quick", "Quick access"), icon: "spark", render: () => null },
-    ...(home ? [{ id: "files", label: t("workspace.explorer", "Explorer"), icon: "folder" as const, render: () => null }] : []),
+    ...(home ? [{ id: "files", label: listLabel, icon: explorerLabel ? "objects" as const : "folder" as const, render: () => null }] : []),
     ...dock,
     { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },
   ]);
@@ -223,7 +226,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
               if (opened?.dataset.openPath === docPath) showNote();
             }}>
             <header className="phone-home">
-              <div className="phone-vault"><h1>{t("workspace.explorer", "Explorer")}</h1>{vault}</div>
+              <div className="phone-vault"><h1>{listLabel}</h1>{vault}</div>
               <div className="phone-actions">
                 {homeView === "hearth" && panels.some(({ id }) => id === "hearth")
                   ? <button type="button" className="phone-icon"

@@ -61,6 +61,10 @@ function scalarText(value: Json | undefined): string {
 
 /** The capture's source, or null when the note is not an unprocessed capture. */
 export function inboxSourceOf(properties: [string, Json][]): string | null {
+  // An object notebook's capture is an Inbox item: its origin is `source`.
+  if (scalarText(property(properties, "type")) === "Inbox item") {
+    return isProcessed(properties) ? null : scalarText(property(properties, "source")) || "capture";
+  }
   const source = scalarText(property(properties, "inbox"));
   if (!source || source.toLowerCase() === "processed") return null;
   if (isProcessed(properties)) return null;
