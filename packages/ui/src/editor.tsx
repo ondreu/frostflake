@@ -21,7 +21,6 @@ import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaV
 import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./artifact-view";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
-import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
@@ -116,6 +115,8 @@ export type EditorProps = {
 };
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
+// The canvas editor is its own chunk, loaded when a canvas opens.
+const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 const loadSourceEditor = () => import("./source-highlight-view");
 const SourceEditor = lazy(loadSourceEditor);
@@ -382,6 +383,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
+  // A failed open keeps its safe diagnostic beside the plain sentence, so it
+  // can be inspected and copied without putting browser text into status.
+  const [openFailure, setOpenFailure] = useState<{ message: string; detail: string } | null>(null);
+  const failedOpen = (message: string, detail: unknown) => {
+    setStatus(message);
+    setOpenFailure({ message, detail: typeof detail === "string" ? detail : "" });
+  };
   const [view, setView] = useState<"preview" | "source">("preview");
   const [filesVersion, setFilesVersion] = useState(0);
   const [pins, setPins] = useState<PinnedEntry[] | null>(null);
@@ -783,6 +791,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       // stale "Change saved." from the previous note would mislead, and an
       // unchanged status value would not re-render the next save's message.
       setStatus("");
+      setOpenFailure(null);
       // WEX-02: a draft held for this note (crash, reload, stale tab) is
       // restored, merged, or conflict-bannered here too, so Source view
       // never silently shows the saved text over an unsaved draft. The
@@ -841,7 +850,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             setMissingNote({ path: notePath, trashPath: trashed?.trashPath });
             setStatus(missingNoteCopy(t, Boolean(trashed)));
           })();
-        } else setStatus(text);
+        } else failedOpen(text, (error as { detail?: unknown } | null)?.detail);
       }
     } finally {
       if (id === request.current) setBusy(false);
@@ -850,6 +859,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   async function openPath(nextPath: string, at?: Anchor, index?: number, restoring?: Tab) {
     if (busy) return;
+    setOpenFailure(null);
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
     if (hash && !at) {
@@ -896,7 +906,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setStatus("");
       openFileTab(fileTab(nextPath, "file"), index, restoring);
     } catch (error) {
-      if (id === request.current) setStatus(errorMessage(error));
+      if (id === request.current) failedOpen(errorMessage(error), (error as { detail?: unknown } | null)?.detail);
     } finally {
       if (id === request.current) setBusy(false);
     }
@@ -1629,6 +1639,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         overlayShown: Boolean(overlay), trashShown: trashOn }) && <p className="instruction" role="status">
         {busy ? t("workspace.noteLoading", "Opening note…") : status}
       </p>}
+      {!busy && status === openFailure?.message && openFailure.detail && <details className="error-detail">
+        <summary>{t("error.details", "Error details")}</summary>
+        <code>{openFailure.detail}</code>
+        <button type="button" className="ghost" onClick={() => {
+          const detail = openFailure.detail;
+          if (navigator.clipboard) void navigator.clipboard.writeText(detail).catch(() => undefined);
+        }}>{t("common.copy", "Copy")}</button>
+      </details>}
       {shownAttachment && (
         <section className="att-view" key={shownAttachment.path}>
           <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />
@@ -1666,8 +1684,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} />
           )}
           {view === "preview" && isCanvas(note.path) && (
-            <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={acceptNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
+            <Suspense fallback={null}>
+              <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
+                onNote={acceptNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
+            </Suspense>
           )}
           {view === "preview" && drawing && (
             <Suspense fallback={<p className="instruction">Opening the drawing…</p>}>

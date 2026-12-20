@@ -1,0 +1,10 @@
+{
+	"nodes":[
+		{"id":"7777777777777777","type":"text","text":"Styled","styleAttributes":{"shape":"pill","border":"dashed"},"x":0,"y":0,"width":250,"height":60},
+		{"id":"8888888888888888","type":"text","text":"Portal","x":400,"y":0,"width":250,"height":60,"portalToFile":"Other.canvas","zIndex":3}
+	],
+	"edges":[
+		{"id":"9999999999999999","styleAttributes":{"path":"dotted","pathfindingMethod":"square"},"fromNode":"7777777777777777","fromSide":"right","toNode":"8888888888888888","toSide":"left"}
+	],
+	"metadata":{"version":"1.0-1.0","frontmatter":{}}
+}

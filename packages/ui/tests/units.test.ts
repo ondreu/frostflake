@@ -300,8 +300,10 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
   assert.equal(quiet.nodes[0].type === "text" && quiet.nodes[0].text, "");
   assert.equal(quiet.edges.length, 1);
   assert.equal(quiet.edges[0].toArrow, true);
-  assert.equal(quiet.problems.length, 4);
-  assert.match(quiet.problems.join(" "), /no text.*background image of the group G.*“triangle”.*share the id e/s);
+  assert.equal(quiet.problems.length, 3);
+  assert.match(quiet.problems.join(" "), /no text.*“triangle”.*share the id e/s);
+  // A group's background image is drawn now, so it is no longer a problem.
+  assert.deepEqual(quiet.nodes[1].type === "group" && [quiet.nodes[1].background, quiet.nodes[1].backgroundStyle], ["bg.png", "cover"]);
 });
 
 /** A synthetic Obsidian Excalidraw note (its packed block is the core's to unpack) and its scene JSON. */

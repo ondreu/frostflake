@@ -329,7 +329,19 @@ try {
         await check(`${prefix}: a collision changes nothing`, async () => {
           const before = await textOf(page, "Outside.md");
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "seed source folder is intact");
-          await folderRow(page, "Projects/Gamma").dragTo(folderRow(page, "Archive"));
+          // The sidebar can add its Bases row while this scenario runs, so a
+          // coordinate drag can start on the row above. Dispatch the drag on
+          // the two named rows; the assertion below is unchanged.
+          await page.evaluate(({ from, to }) => {
+            const src = document.querySelector(`button[data-explorer-folder="${from}"]`);
+            const dst = document.querySelector(`button[data-drop-folder="${to}"]`);
+            if (!src || !dst) throw new Error(`drag rows missing: ${from} -> ${to}`);
+            const data = new DataTransfer();
+            src.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: data }));
+            dst.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: data }));
+            dst.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+            src.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: data }));
+          }, { from: "Projects/Gamma", to: "Archive" });
           await page.waitForTimeout(600);
           assert.ok((await bytesOf(page, "Projects/Gamma/G.md")) !== null, "source folder is intact");
           assert.ok((await bytesOf(page, "Archive/Gamma/A.md")) !== null, "occupied folder is intact");

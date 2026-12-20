@@ -1,0 +1,9 @@
+{
+	"nodes":[
+		{"id":"4d5e6f708192a3b4","type":"text","text":"## Přehled\n\nŽluťoučký kůň — úpěl ďábelské ódy 🐎","x":-200,"y":-100,"width":400,"height":200,"color":"2"},
+		{"id":"5e6f708192a3b4c5","type":"text","text":"日本語のカード","x":300,"y":-100,"width":250,"height":60}
+	],
+	"edges":[
+		{"id":"6f708192a3b4c5d6","fromNode":"4d5e6f708192a3b4","fromSide":"right","toNode":"5e6f708192a3b4c5","toSide":"left","label":"překlad"}
+	]
+}

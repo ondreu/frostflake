@@ -6,7 +6,7 @@ import type { Patch } from "../../../packages/ui/src/units.ts";
 import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
 import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
-import { isBrowserSwapFile, isMissingFile, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
+import { isBrowserSwapFile, isMissingFile, isStaleHandleError, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
 
@@ -113,7 +113,7 @@ export class OpfsStore implements NoteStore {
       this.withFolders = (run) => this.vaultLock("exclusive", async () => {
         await this.recoverFolder();
         return run({
-          inventory: () => this.inventory(),
+          inventory: () => this.withFreshHandles(() => this.inventory()),
           readBytes: (path) => this.bytesUnlocked(path),
           receipt: (id) => this.readFolderRecord(id),
           commit: (transaction) => this.commitFolder(transaction),
@@ -132,6 +132,30 @@ export class OpfsStore implements NoteStore {
     const generation = await readGeneration(directory, name);
     const pending = await directory.getFileHandle(FOLDER_PENDING_FILE, { create: true });
     return new OpfsStore(root, core, name, { directory, pending, generation });
+  }
+
+  /** Re-acquire handles from the origin root when Chromium invalidates them. */
+  private async refreshHandles(): Promise<void> {
+    const origin = await navigator.storage.getDirectory();
+    this.root = await origin.getDirectoryHandle(this.name);
+    const state = this.folderState;
+    if (state) {
+      const side = await origin.getDirectoryHandle(`${this.name}-snapshots`);
+      const directory = await side.getDirectoryHandle(FOLDER_JOURNAL_DIR);
+      state.directory = directory;
+      state.pending = await directory.getFileHandle(FOLDER_PENDING_FILE);
+    }
+  }
+
+  /** One re-acquire and one retry for stale handles; writes keep one attempt. */
+  private async withFreshHandles<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (!isStaleHandleError(error)) throw error;
+      await this.refreshHandles();
+      return run();
+    }
   }
 
   private async parent(path: string, create: boolean) {
@@ -176,7 +200,7 @@ export class OpfsStore implements NoteStore {
 
   list(): Promise<string[]> {
     // Names only: a file being written (or its swap file) must not fail the listing.
-    return retryBrowserCall(() => this.lock(() => visiblePaths(this.root)), readRetry);
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => visiblePaths(this.root))), readRetry);
   }
 
   private async folderRecord(id: string): Promise<FolderTransaction | null> {
@@ -316,7 +340,7 @@ export class OpfsStore implements NoteStore {
   }
 
   read(path: string) {
-    return retryBrowserCall(() => this.lock(() => noteLock(path, () => this.readUnlocked(path))), readRetry);
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.readUnlocked(path)))), readRetry);
   }
 
   put(path: string, bytes: Uint8Array) {
@@ -325,13 +349,13 @@ export class OpfsStore implements NoteStore {
 
   /** Every file with its size, without reading it. */
   files(): Promise<{ path: string; size: number; modified: number }[]> {
-    return retryBrowserCall(() => this.lock(async () => (await visibleFiles(this.root))
-      .map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified }))), readRetry);
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(async () => (await visibleFiles(this.root))
+      .map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified })))), readRetry);
   }
 
   /** The exact bytes, also of files that are not UTF-8 (attachments). */
   readBytes(path: string) {
-    return retryBrowserCall(() => this.lock(() => noteLock(path, () => this.bytesUnlocked(path))), readRetry);
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.bytesUnlocked(path)))), readRetry);
   }
 
   private async bytesUnlocked(path: string): Promise<Uint8Array | null> {

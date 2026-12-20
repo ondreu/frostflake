@@ -9,6 +9,25 @@ export const MISSING_NOTE_MESSAGE = "This note was moved or deleted. Refresh the
 export const HOST_UNAVAILABLE_MESSAGE = "A browser file is temporarily unavailable. Refresh the file list and try again.";
 
 /**
+ * One row for a base view, from exact stored bytes. A file that is not a note
+ * contributes its facts only: it must never be read through the note revision
+ * path (which requires UTF-8) or decoded, or a single binary attachment would
+ * break every view of the vault.
+ */
+export function baseViewRow(path: string, bytes: Uint8Array): {
+  path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string;
+} | null {
+  const row = { path, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" };
+  if (!/\.md$/i.test(path)) return row;
+  try {
+    // A note with invalid UTF-8 is not a note, as on the desktop host.
+    return { ...row, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A failed read says "missing" only when the path is really gone. A stale OPFS
  * handle or a concurrent write can fail on a note that still exists; that is
  * a browser failure, not a deleted note.
@@ -28,9 +47,28 @@ export function browserFailureDetail(error: unknown, site: string): { name: stri
   return { name, site };
 }
 
-export function formatBrowserDetail(error: unknown, site: string): string {
+/** Session time as a short, copyable label: seconds up to a minute, then minutes. */
+export function elapsedLabel(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const seconds = total % 60;
+  const minutes = Math.floor(total / 60) % 60;
+  const hours = Math.floor(total / 3600);
+  const rest = `${minutes}m ${seconds}s`;
+  return hours ? `${hours}h ${rest}` : rest;
+}
+
+export function formatBrowserDetail(error: unknown, site: string, elapsedMs?: number): string {
   const detail = browserFailureDetail(error, site);
-  return `${detail.name} at ${detail.site}`;
+  return `${detail.name} at ${detail.site}${elapsedMs === undefined ? "" : ` · ${elapsedLabel(elapsedMs)}`}`;
+}
+
+/** Names that mean the browser invalidated a cached handle, not a missing file. */
+export function isStaleHandleError(error: unknown): boolean {
+  const name = error && typeof error === "object" ? (error as { name?: unknown }).name : undefined;
+  // NotFoundError is the normal answer for an absent path. Treating it as a
+  // stale handle re-acquires the root mid-plan and changes the store under a
+  // drag or a move. NotReadableError is a busy writable, not an invalid handle.
+  return typeof name === "string" && name === "InvalidStateError";
 }
 
 export function noteReadFailure(
@@ -39,6 +77,7 @@ export function noteReadFailure(
   error: unknown,
   site?: string,
   verified = true,
+  elapsedMs?: number,
 ): { code: string; message: string; detail?: string } {
   // When the store could not be checked, "missing" is a guess. Keep the
   // unavailable state instead of telling the user their note was deleted.
@@ -50,7 +89,7 @@ export function noteReadFailure(
   // The name and call site travel as a separate, safe detail field. The
   // visible sentence stays stable and never prints a browser error name.
   return site
-    ? { code: "host_unavailable", message: plain, detail: formatBrowserDetail(error, site) }
+    ? { code: "host_unavailable", message: plain, detail: formatBrowserDetail(error, site, elapsedMs) }
     : { code: "host_unavailable", message: plain };
 }
 
