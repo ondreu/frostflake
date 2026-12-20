@@ -359,12 +359,12 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "create_object_type", "update_object_type", "remove_object_type", "adopt_object_candidate",
                     "set_property_type",
                     "list_versions", "read_version", "recently_deleted", "restore_version",
-                    "preview_schema_change", "apply_schema_change", "undo_schema_change",
-                    "preview_type_change", "apply_type_change", "undo_type_change"}
+                    "preview_schema_change", "preview_type_change"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",
-                             "undo_batch", "extract_section", "delete_forever", "apply_folder", "undo_folder"})
+                             "undo_batch", "extract_section", "delete_forever", "apply_folder", "undo_folder",
+                             "apply_schema_change", "undo_schema_change", "apply_type_change", "undo_type_change"})
         # read_attachment is offered whenever read_note is; import only to a
         # writable client, then only under a free name, byte-exact.
         expected.add("read_attachment")
