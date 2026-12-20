@@ -228,8 +228,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }
   }
 
-  if (error) return <p className="notice" role="alert">{error}</p>;
-  if (!result) return <p className="instruction">Loading…</p>;
+  if (!result || error) return <section className="base-view" aria-label="Base">
+    {!embedded && documentTitle}
+    {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction">Loading…</p>}
+  </section>;
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
   const hint = result.render ?? result.views[result.view]?.type;
   // A Gallery is a card layout with cover images; the core reports the
