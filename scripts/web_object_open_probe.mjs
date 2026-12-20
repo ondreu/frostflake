@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+// Every row kind of an object notebook opens in its own view even when the
+// vault holds binary File attachments (red/green proof for the
+// "The note is not valid UTF-8." report). Serves the built app, seeds the
+// app's own starter plan plus a PNG and PDF File object on OPFS and
+// IndexedDB, then clicks every type, Views base, table, drawing, canvas and
+// File wrapper and watches the app's own status text.
+//
+//   node scripts/web_object_open_probe.mjs [--only=opfs|indexeddb] [--screenshots DIR]
+// Run through scripts/run_heavy.sh --exclusive --wait.
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const dist = join(root, "apps/web/dist");
+if (!(await stat(join(dist, "index.html")).catch(() => null))?.isFile()) {
+  throw new Error(`no built bundle at ${dist}; run npm --prefix apps/web run build first`);
+}
+const require = createRequire(join(root, "apps/web/package.json"));
+const { chromium } = require("playwright");
+const args = process.argv.slice(2);
+const only = args.find((arg) => arg.startsWith("--only="))?.slice(7);
+const stores = only ? [only] : ["opfs", "indexeddb"];
+const shotFlag = args.find((arg) => arg.startsWith("--screenshots="));
+const shots = shotFlag ? shotFlag.slice(14) : await mkdtemp(join(tmpdir(), "object-open-"));
+await mkdir(shots, { recursive: true });
+
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
+const server = createServer(async (request, response) => {
+  const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
+  if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) { response.writeHead(404).end(); return; }
+  response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+  createReadStream(path).pipe(response);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const today = (() => {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+})();
+const wrapper = (name, link) => `---\ntype: File\nfile: "[[${link}]]"\n---\n# ${name}\n`;
+const bytesOf = (text) => Array.from(new TextEncoder().encode(text));
+// Real binary bytes: a PNG signature and a PDF header followed by invalid
+// UTF-8, exactly what the app stores when a file is dropped on Objects.
+const png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 255, 254, 128, 64, 0, 0];
+const pdf = [...bytesOf("%PDF-1.4\n"), 0, 255, 254, 128, ...bytesOf("%%EOF\n")];
+const extra = [
+  { path: "Attachments/pixel.png", bytes: png },
+  { path: "Files/pixel.png.md", bytes: bytesOf(wrapper("pixel.png", "Attachments/pixel.png")) },
+  { path: "Attachments/manual.pdf", bytes: pdf },
+  { path: "Files/manual.pdf.md", bytes: bytesOf(wrapper("manual.pdf", "Attachments/manual.pdf")) },
+  { path: "Tables/Data.csv", bytes: bytesOf("Name,Count\nApples,12\n") },
+  { path: "Drawings/Sketch.excalidraw.md", bytes: bytesOf("---\ntype: Drawing\n---\n{\"type\":\"excalidraw\",\"elements\":[],\"appState\":{}}\n") },
+  { path: "Canvases/Map.canvas", bytes: bytesOf('{"nodes":[],"edges":[]}\n') },
+];
+
+async function run(browser, kind) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const pageErrors = [];
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.goto(`${origin}/?store=${kind}`);
+    await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
+    await page.evaluate(async ({ plan, extra, day }) => {
+      for (const file of plan) await window.pkmSpike.store.put(file.path, new TextEncoder().encode(file.source));
+      for (const file of extra) await window.pkmSpike.store.put(file.path, new Uint8Array(file.bytes));
+      void day;
+    }, { plan: await page.evaluate((day) => window.pkmSpike.core.seedPlan(day, true, true), today), extra, day: today });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
+    const stored = await page.evaluate(() => window.pkmSpike.store.list());
+    for (const file of extra) assert.ok(stored.includes(file.path), `${kind}: seeded ${file.path}`);
+    const nav = page.getByRole("navigation", { name: "Objects" });
+    await nav.locator('[data-object-row="type:Task"] .count').waitFor();
+
+    const opened = [];
+    const check = async (label, expected) => {
+      const messages = [
+        ...await page.locator('[role="status"]').allTextContents(),
+        ...await page.locator('[role="alert"]').allTextContents(),
+      ].join(" | ");
+      assert.doesNotMatch(messages, /not valid UTF-8/i, `${kind} ${label}: status was "${messages}"`);
+      assert.doesNotMatch(messages, /temporarily unavailable|could not be read/i, `${kind} ${label}: status was "${messages}"`);
+      if (expected) await page.locator(expected).first().waitFor({ timeout: 6000 });
+      opened.push(`${label} -> ${expected ?? "opened"}`);
+      await page.screenshot({ path: join(shots, `${kind}-${opened.length}-${label.replace(/[^\w.-]+/g, "_")}.png`) });
+    };
+
+    // 1. Every object type opens its base view.
+    const typeRows = await nav.locator("[data-object-row^='type:']").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
+    for (const row of typeRows) {
+      await nav.locator(`[data-object-row="${row}"]`).click();
+      await check(`type ${row}`, "table.base-grid");
+      await nav.locator('[data-object-row="type:Task"]').waitFor();
+    }
+
+    // 2. Each file kind lists its files; each file opens in its own view.
+    for (const kindRow of ["tables", "drawings", "canvases", "views", "files"]) {
+      await nav.locator(`[data-object-row="${kindRow}"]`).click();
+      const paths = await nav.locator("button[data-open-path]").evaluateAll((items) => items.map((item) => item.dataset.openPath));
+      assert.ok(paths.length > 0, `${kind} ${kindRow}: files listed`);
+      for (let index = 0; index < paths.length; index += 1) {
+        await nav.locator("button[data-open-path]").nth(index).click();
+        const path = paths[index];
+        const expected = kindRow === "views" ? "table.base-grid"
+          : kindRow === "files" ? "[data-file-object]" : ".doc-scroll, .note-header";
+        await check(`${kindRow} ${path}`, expected);
+        await nav.locator(`[data-object-row="${kindRow}"]`).waitFor();
+      }
+      await nav.getByRole("button", { name: "All objects" }).click();
+    }
+
+    // 3. Wrappers show the binary above and the note below. Both a PNG and a
+    // PDF wrapper are checked: a binary must be previewed, never note-decoded.
+    await nav.locator('[data-object-row="files"]').click();
+    await nav.locator('button[data-open-path="Files/pixel.png.md"]').click();
+    await check("File wrapper PNG", '[data-file-object="Attachments/pixel.png"]');
+    await nav.locator('[data-object-row="files"]').waitFor();
+    await nav.locator('button[data-open-path="Files/manual.pdf.md"]').click();
+    await check("File wrapper PDF", '[data-file-object="Attachments/manual.pdf"]');
+
+    assert.deepEqual(pageErrors, [], `${kind}: no page errors`);
+    console.log(`PASS ${kind}: ${opened.length} row opens, no UTF-8 error; screenshots ${shots}`);
+  } finally {
+    await context.close();
+  }
+}
+
+const browser = await chromium.launch(process.env.PKM_BROWSER_EXECUTABLE ? { executablePath: process.env.PKM_BROWSER_EXECUTABLE } : {});
+const failures = [];
+try {
+  for (const kind of stores) {
+    try { await run(browser, kind); }
+    catch (error) { failures.push(`${kind}: ${error.message}`); console.error(`FAIL ${kind}: ${error.stack ?? error.message}`); }
+  }
+} finally {
+  await browser.close();
+  server.close();
+}
+if (failures.length) { console.error(failures.join("\n")); process.exit(1); }
+console.log("web object open probe: OK");
