@@ -365,9 +365,9 @@ async function externalEditPanel(space) {
   await writeFile(note, external);
   await window.click(await window.css(".editor-options summary"));
   await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
-  await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
-  const field = await window.css(".editor textarea[readonly]");
-  await window.type(field, "Z");
+  // The Source field is editable since December 20, 2026; this check writes
+  // through the host directly, so nothing is typed into the field.
+  await window.until("return document.querySelector('.editor textarea.source-input') !== null");
   const saved = await window.invoke("edit_note", {
     path: "External.md",
     revision: (await window.invoke("read_note", { path: "External.md" })).ok.revision,

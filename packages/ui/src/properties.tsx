@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Json, ObjectType, Properties, PropertyEdit } from "./host";
 import { declaredRows, linkSuggestions, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
-import { Icon } from "./icons";
+import { Icon, iconFor } from "./icons";
+import { propertyIcon, propertiesSummary } from "./property-icon";
 import { useNotebook } from "./notebook-kind";
 import { dateLink, relativeDate } from "./units";
 import {
@@ -359,16 +360,22 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
             const mismatch = registered !== undefined && current !== null && current !== undefined && !valueFitsKind(current, registered);
             return (
             <div key={name} className="prop-row">
-              <dt>{name}
-                {canWrite && onSetPropertyType && (
-                  <select aria-label={`${name} type`} value={registered ?? ""}
-                    onChange={(event) => { void onSetPropertyType(name, event.currentTarget.value || null); }}>
-                    <option value="">{t("properties.typeAuto", "Type: auto")}</option>
-                    {PROPERTY_TYPE_CHOICES.map((choice) => (
-                      <option key={choice.value} value={choice.value}>{choice.label}</option>
-                    ))}
-                  </select>
-                )}
+              <dt>
+                {/* Finding 10: a type icon per key, as in Obsidian. The native type
+                    select lies over the icon, so it stays keyboard and screen reader friendly. */}
+                <span className="prop-type" title={registered ?? t("properties.typeAuto", "Type: auto")}>
+                  <Icon name={iconFor(propertyIcon(name, current as never, registered, row.declared?.kind))} />
+                  {canWrite && onSetPropertyType && (
+                    <select aria-label={`${name} type`} value={registered ?? ""}
+                      onChange={(event) => { void onSetPropertyType(name, event.currentTarget.value || null); }}>
+                      <option value="">{t("properties.typeAuto", "Type: auto")}</option>
+                      {PROPERTY_TYPE_CHOICES.map((choice) => (
+                        <option key={choice.value} value={choice.value}>{choice.label}</option>
+                      ))}
+                    </select>
+                  )}
+                </span>
+                <span className="prop-key">{name}</span>
               </dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
@@ -423,4 +430,20 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
       )}
     </div>
   );
+}
+
+/** Session memory of the in-note fold: closed until the user opens it. */
+let foldOpen = false;
+
+/**
+ * The in-note properties: one quiet line, "Properties · N", closed by default
+ * (finding 10). Opening it shows the card; the choice holds for the session.
+ */
+export function PropertiesFold({ count, children, className = "" }: { count: number; children: ReactNode; className?: string }) {
+  const [open, setOpen] = useState(foldOpen);
+  return <details className={`props-fold ${className}`.trim()} open={open}
+    onToggle={(event) => { foldOpen = event.currentTarget.open; setOpen(foldOpen); }}>
+    <summary>{propertiesSummary(count)}</summary>
+    {open && children}
+  </details>;
 }

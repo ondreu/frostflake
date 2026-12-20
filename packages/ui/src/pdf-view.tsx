@@ -1,0 +1,62 @@
+import { useEffect, useRef, useState } from "react";
+import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import { t } from "./i18n";
+
+GlobalWorkerOptions.workerSrc = workerUrl;
+
+export default function PdfView({ url, name }: { url: string; name: string }) {
+  const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
+  const [page, setPage] = useState(1);
+  const [error, setError] = useState(false);
+  const [rendering, setRendering] = useState(true);
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    const loading = getDocument({ url, useWasm: false, enableXfa: false });
+    void loading.promise.then((loaded) => {
+      if (live) setDocument(loaded);
+    }, () => { if (live) setError(true); });
+    return () => {
+      live = false;
+      void loading.destroy().catch(() => undefined);
+    };
+  }, [url]);
+
+  useEffect(() => {
+    if (!document || !canvas.current) return;
+    let live = true;
+    const surface = canvas.current;
+    let cancel: (() => void) | undefined;
+    setRendering(true);
+    setError(false);
+    void document.getPage(page).then(async (pdfPage) => {
+      if (!live) return;
+      const original = pdfPage.getViewport({ scale: 1 });
+      const scale = Math.min(2, 1600 / Math.max(original.width, original.height));
+      const viewport = pdfPage.getViewport({ scale });
+      surface.width = Math.ceil(viewport.width);
+      surface.height = Math.ceil(viewport.height);
+      const render = pdfPage.render({ canvas: surface, viewport });
+      cancel = () => render.cancel();
+      await render.promise;
+      if (live) setRendering(false);
+    }).catch(() => { if (live) setError(true); });
+    return () => { live = false; cancel?.(); };
+  }, [document, page]);
+
+  return <section className="attachment-pdf-pages" aria-label={name}>
+    {document && document.numPages > 1 && <div className="actions">
+      <button type="button" className="secondary" disabled={page === 1}
+        onClick={() => setPage((value) => value - 1)}>{t("attachments.previousPage", "Previous page")}</button>
+      <span>{t("attachments.pageCount", "{page} of {total}", { page, total: document.numPages })}</span>
+      <button type="button" className="secondary" disabled={page === document.numPages}
+        onClick={() => setPage((value) => value + 1)}>{t("attachments.nextPage", "Next page")}</button>
+    </div>}
+    {error ? <p role="alert">{t("attachments.pdfError", "This PDF could not be shown.")}</p>
+      : rendering && <p role="status">{t("attachments.pdfLoading", "Loading PDF…")}</p>}
+    <canvas ref={canvas} hidden={rendering || error} role="img"
+      aria-label={t("attachments.pdfPage", "{name}, page {page}", { name, page })} />
+  </section>;
+}

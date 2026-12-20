@@ -249,9 +249,11 @@ async function openSource(marker) {
     );
   }
   await evaluate(clickByText("Source"));
-  await waitFor("document.querySelector('.editor textarea') !== null", "the source textarea");
+  // The editable Source field (user decision, December 20, 2026), not the
+  // placeholder shown while its chunk loads.
+  await waitFor("document.querySelector('.editor textarea.source-input[data-state]') !== null", "the source textarea");
   const selection = await evaluate(`(() => {
-    const area = document.querySelector(".editor textarea");
+    const area = document.querySelector(".editor textarea.source-input");
     const start = area.value.indexOf(${JSON.stringify(marker)});
     if (start < 0) return { start, value: area.value };
     area.focus();
@@ -265,85 +267,60 @@ async function openSource(marker) {
   }
 }
 
+// Types over the selected marker in the Source field. The field saves
+// shortly after typing stops; a change made elsewhere that overlaps the
+// edit is held in the conflict banner (Keep mine / Keep theirs).
 async function prepareEdit(marker, replacement) {
   await openSource(marker);
-  const selector = "form.replacement textarea";
-  await waitFor(`document.querySelector(${JSON.stringify(selector)}) !== null`, "the replacement field");
-  if (!(await evaluate(setInput(selector, replacement, "HTMLTextAreaElement")))) {
-    throw new Error("the replacement field could not be filled");
-  }
-  await waitFor(
-    `(() => {
-      const button = [...document.querySelectorAll("button")].find(
-        (candidate) => candidate.textContent.trim() === "Save change"
-      );
-      return button && !button.disabled;
-    })()`,
-    "the Save change button to become enabled"
-  );
+  const typed = await evaluate(`(() => {
+    const area = document.querySelector(".editor textarea.source-input");
+    area.setRangeText(${JSON.stringify(replacement)}, area.selectionStart, area.selectionEnd, "end");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    return area.value.includes(${JSON.stringify(replacement)});
+  })()`);
+  if (!typed) throw new Error("the Source field did not take the typed text");
   console.log(JSON.stringify({ prepared: true, marker, replacement }));
 }
 
+// Waits for the typed text to be saved, or (expectConflict) for the banner.
 async function saveChange(expectConflict) {
-  if (!(await evaluate(clickByText("Save change")))) {
-    throw new Error("the editor has no Save change button");
+  await evaluate(`(() => { document.querySelector(".editor textarea.source-input")?.blur(); return true; })()`);
+  if (expectConflict) {
+    await waitFor("document.querySelector('.draft-conflict') !== null", "the conflict banner", 30000);
+  } else {
+    await waitFor("document.querySelector('.editor textarea.source-input')?.dataset.state === 'clean'", "the save to finish", 60000);
   }
-  await sleep(1000);
   const state = await evaluate(`({
     body: document.body.innerText,
-    draft: document.querySelector("form.replacement textarea")?.value ?? null,
-    source: document.querySelector(".editor textarea")?.value ?? null,
+    source: document.querySelector(".editor textarea.source-input")?.value ?? null,
   })`);
-  if (expectConflict && !state.body.includes("changed outside this editor")) {
-    throw new Error(`the save was not refused as a conflict: ${JSON.stringify(state.body.slice(-800))}`);
-  }
-  console.log(JSON.stringify({ saved: !expectConflict, conflict: expectConflict, draft: state.draft, source: state.source }));
+  console.log(JSON.stringify({ saved: !expectConflict, conflict: expectConflict, source: state.source }));
 }
 
+// After a conflict, keeps the version made elsewhere and checks it is shown.
 async function reloadNote(expected) {
   await waitFor(
-    `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Reload latest version")
-      || document.querySelector('button[aria-label="More"]') !== null`,
-    "the reload control", 30000
+    `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Keep theirs")`,
+    "the Keep theirs button", 30000
   );
-  if (!(await evaluate(`[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Reload latest version")`))) {
-    await evaluate("(() => { const button = document.querySelector('button[aria-label=\"More\"]'); if (button) button.click(); return !!button; })()");
-  }
-  await waitFor(
-    `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Reload latest version")`,
-    "the reload button", 10000
-  );
-  if (!(await evaluate(clickByText("Reload latest version")))) throw new Error("the reload button did not click");
-  await sleep(1000);
-  const source = await evaluate(`document.querySelector(".editor textarea")?.value ?? null`);
+  if (!(await evaluate(clickByText("Keep theirs")))) throw new Error("the Keep theirs button did not click");
+  await waitFor("document.querySelector('.draft-conflict') === null", "the banner to close", 10000);
+  const source = await evaluate(`document.querySelector(".editor textarea.source-input")?.value ?? null`);
   if (source === null || !source.includes(expected)) {
-    throw new Error(`reload did not show ${JSON.stringify(expected)}: ${JSON.stringify(source)}`);
+    throw new Error(`the latest version is not shown: ${JSON.stringify(expected)}: ${JSON.stringify(source)}`);
   }
   console.log(JSON.stringify({ reloaded: true, expected }));
 }
 
-async function checkDraft(marker, expected) {
-  await openSource(marker);
-  const draft = await evaluate(`document.querySelector("form.replacement textarea")?.value ?? null`);
-  if (draft !== expected) {
-    throw new Error(`the unsaved draft was not kept across restart: expected ${JSON.stringify(expected)}, got ${JSON.stringify(draft)}`);
-  }
+// Typed text survives an app restart: saved, or restored from the draft store.
+async function checkDraft(_marker, expected) {
+  await openSource(expected);
   console.log(JSON.stringify({ draftSurvived: true, expected }));
 }
 
 async function editNote(marker, replacement) {
   await prepareEdit(marker, replacement);
   await saveChange(false);
-  await waitFor(
-    `(() => {
-      const button = [...document.querySelectorAll("button")].find(
-        (candidate) => candidate.textContent.trim() === "Save change"
-      );
-      return !button || button.disabled;
-    })()`,
-    "the save to finish",
-    60000
-  );
   console.log(JSON.stringify({ edited: true, marker, replacement }));
 }
 

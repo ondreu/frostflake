@@ -99,7 +99,13 @@ async function check(name, fn) {
   }
 }
 async function openBases(page) {
-  await page.locator('nav[aria-label="Bases"] button').click();
+  // pkmSpike is published during render, before the editor's shortcut effect
+  // attaches; wait for a durable shell control after every reload.
+  await page.locator('nav[aria-label="Files"]').waitFor();
+  await page.keyboard.press("Control+K");
+  const switcher = page.getByRole("dialog", { name: "Go to file" });
+  await switcher.getByRole("combobox").fill("/open all notes view");
+  await switcher.getByRole("option", { name: /^Open all notes view/ }).click();
   await page.locator("section.base-view").waitFor();
 }
 async function seedPage(page) {

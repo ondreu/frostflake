@@ -50,6 +50,9 @@
       "katex/*": [
         "./node_modules/katex/*"
       ],
+      "pdfjs-dist/legacy/build/pdf.mjs": [
+        "./node_modules/pdfjs-dist/legacy/build/pdf.d.mts"
+      ],
       "lowlight": [
         "./node_modules/lowlight"
       ]

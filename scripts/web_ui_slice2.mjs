@@ -211,7 +211,7 @@ try {
   });
 
   await check("view tabs only offer the actions that apply to a view", async () => {
-    await contextMenuOn(page, '[data-workspace-tab^="quick"]', 120, 30);
+    await contextMenuOn(page, '[data-workspace-tab^="hearth"]', 120, 30);
     const ids = await appIds(page);
     assert.deepEqual(ids, ["close", "closeOthers"], "a last view tab has no tab to its right");
     await page.keyboard.press("Escape");

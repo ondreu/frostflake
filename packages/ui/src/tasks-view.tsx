@@ -216,7 +216,7 @@ function Check({ task, canWrite, busy, onToggle }: {
     return <span className={`tcheck ${kind} static`} role="img" aria-label={label} />;
   }
   return (
-    <button type="button" className={`tcheck ${kind}`} role="checkbox" aria-checked={kind === "done"}
+    <button type="button" className={`tcheck ${kind}`} role="checkbox" aria-checked={kind === "progress" ? "mixed" : kind === "done"}
       aria-label={`${task.text}: ${label}`} disabled={busy}
       onClick={(event) => { event.stopPropagation(); onToggle?.(); }} />
   );
@@ -505,7 +505,7 @@ export function TasksBoard({
     <Card key={taskKey(task)} task={task} today={today} selected={taskKey(task) === selectedKey}
       canWrite={canWrite} busy={pending === taskKey(task)}
       onSelect={() => onSelect(task)} onOpen={() => onOpen(task)}
-      onStatus={(item, status) => onCardStatusOrToggle(item, status)}
+      onStatus={mode === "matrix" ? onCardStatusOrToggle : undefined}
       onDragStart={onMoveTask && canWrite ? (event) => {
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("application/x-frostflake-task", taskKey(task));
@@ -582,11 +582,11 @@ export function TasksBoard({
           <div className="tboard" data-columns={showCancelled ? 4 : 3}>
             {boardColumns(tasks, showCancelled).map((column) => (
               <section key={column.key} className="tcol" aria-label={column.title}
-                onDragOver={(event) => { if (onMoveTask && event.dataTransfer.types.includes("application/x-frostflake-task")) event.preventDefault(); }}
+                onDragOver={(event) => { if (canWrite && onMoveTask && event.dataTransfer.types.includes("application/x-frostflake-task")) event.preventDefault(); }}
                 onDrop={(event) => {
                   const key = event.dataTransfer.getData("application/x-frostflake-task");
                   const task = tasks.find((candidate) => taskKey(candidate) === key);
-                  if (!task || !onMoveTask) return;
+                  if (!canWrite || !task || !onMoveTask) return;
                   event.preventDefault();
                   onMoveTask(task, column.key);
                 }}>

@@ -33,9 +33,10 @@ export const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https: http:",
   "frame-src https: http:",
+  "media-src blob:",
   "manifest-src 'self'",
   "font-src 'self'",
-  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  "connect-src 'self' blob: https: http://localhost:* http://127.0.0.1:*",
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",
@@ -54,7 +55,7 @@ function contentSecurityPolicy(): Plugin {
 /** Lists the built app files the offline worker may cache, with a content version. */
 function offlineShell(): Plugin {
   let outDir = "";
-  const staticFile = /(\.html|\.js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.webmanifest)$/;
+  const staticFile = /(\.html|\.m?js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.webmanifest)$/;
   return {
     name: "offline-shell",
     apply: "build",
@@ -105,7 +106,7 @@ export default defineConfig({
   build: { target: "es2022", assetsInlineLimit: 0 },
   plugins: [contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
-  resolve: { dedupe: ["react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
+  resolve: { dedupe: ["pdfjs-dist", "react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
   server: {
     headers: { "Content-Security-Policy": "frame-ancestors 'none'" },
     fs: { allow: ["../.."] },

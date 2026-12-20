@@ -541,15 +541,17 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     {runner}
     {permissionOverlay}
   </div>;
-  return <figure className="u-code artefact" data-artifact={instance}>
-    <figcaption>{title}</figcaption>
-    <div className="artefact-tools">
-      <button type="button" className="secondary" onClick={() => setFull(true)}>{t("artifact.fullScreen", "Full screen")}</button>
-      {undo && <button type="button" className="secondary" onClick={() => {
+  // A clean window into the artifact (editor polish, finding 8): no caption or
+  // settings row; height, source and permissions live in the block handle.
+  return <figure className="u-code artefact embed-window" data-artifact={instance} aria-label={title}>
+    <button type="button" className="icobtn embed-full"
+      title={t("artifact.fullScreen", "Full screen")} onClick={() => setFull(true)}><span className="sr-only">{t("artifact.fullScreen", "Full screen")}</span></button>
+    {undo && <div className="artefact-tools">
+      <button type="button" className="secondary" onClick={() => {
         setUndo(null);
         void undo().catch((error) => setMessage(errorMessage(error)));
-      }}>{t("artifact.undo", "Undo artifact action")}</button>}
-    </div>
+      }}>{t("artifact.undo", "Undo artifact action")}</button>
+    </div>}
     {message && snapshot && <p role="status">{message}</p>}
     {full ? <FullScreen title={title} onClose={() => setFull(false)}>{runner}</FullScreen> : runner}
     {permissionOverlay}
