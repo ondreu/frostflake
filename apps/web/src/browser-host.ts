@@ -24,6 +24,9 @@ import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/sr
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
 const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
+/** Session start for diagnostic detail: elapsed time since this page loaded. */
+const SESSION_STARTED = Date.now();
+const sessionElapsed = () => Date.now() - SESSION_STARTED;
 
 /** Web Safety choices live beside the vault in browser storage, never in it. */
 type WebBackupPrefs = { keep: number; includeTrash: boolean; lastAt: string; lastResult: string };
@@ -93,11 +96,11 @@ function shapeHostError(error: unknown, site?: string): unknown {
   // Safe diagnostic for the dev console: real browser name and call site,
   // never the browser message (it can carry a vault path) or note content.
   if (error instanceof DOMException && site) {
-    console.debug(`[frostflake] browser storage failure: ${formatBrowserDetail(error, site)}`);
+    console.debug(`[frostflake] browser storage failure: ${formatBrowserDetail(error, site, sessionElapsed())}`);
   }
   const shape = failed("host_unavailable", describeHostError(error, site));
   if (error instanceof DOMException && site) {
-    return { ...shape, detail: formatBrowserDetail(error, site) };
+    return { ...shape, detail: formatBrowserDetail(error, site, sessionElapsed()) };
   }
   return shape;
 }
@@ -943,8 +946,10 @@ export function browserHost(
           if (!exists) exists = (await store.readBytes(path)) !== null;
           verified = true;
         } catch { /* the store itself is unavailable: never claim the note is gone */ }
-        const failure = noteReadFailure(path, exists, error, "host.readNote", verified);
-        throw failed(failure.code, failure.message);
+        const failure = noteReadFailure(path, exists, error, "host.readNote", verified, sessionElapsed());
+        // The plain sentence stays the message; the safe detail travels in
+        // its own field so the app can show it on demand, copyably.
+        throw { ...failed(failure.code, failure.message), ...(failure.detail ? { detail: failure.detail } : {}) };
       }
     },
     async readArtifact(path, selection) {

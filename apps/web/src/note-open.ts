@@ -41,15 +41,31 @@ const SAFE_ERROR_NAMES = new Set([
 ]);
 
 /** The real DOMException name plus the call site — nothing else. */
-export function browserFailureDetail(error: unknown, site: string): { name: string; site: string } {
+export function browserFailureDetail(error: unknown, site: string, elapsedMs?: number): { name: string; site: string; detail: string } {
   const raw = (error && typeof error === "object" ? (error as { name?: unknown }).name : undefined);
   const name = typeof raw === "string" && SAFE_ERROR_NAMES.has(raw) ? raw : "Error";
-  return { name, site };
+  const detail = `${name} at ${site}${elapsedMs === undefined ? "" : ` · ${elapsedLabel(elapsedMs)}`}`;
+  return { name, site, detail };
 }
 
-export function formatBrowserDetail(error: unknown, site: string): string {
-  const detail = browserFailureDetail(error, site);
-  return `${detail.name} at ${detail.site}`;
+/** Session time as a short, copyable label: seconds up to a minute, then minutes. */
+export function elapsedLabel(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const seconds = total % 60;
+  const minutes = Math.floor(total / 60) % 60;
+  const hours = Math.floor(total / 3600);
+  const rest = `${minutes}m ${seconds}s`;
+  return hours ? `${hours}h ${rest}` : rest;
+}
+
+export function formatBrowserDetail(error: unknown, site: string, elapsedMs?: number): string {
+  return browserFailureDetail(error, site, elapsedMs).detail;
+}
+
+/** Names that mean a cached OPFS handle was invalidated by the browser. */
+export function isStaleHandleError(error: unknown): boolean {
+  const name = error && typeof error === "object" ? (error as { name?: unknown }).name : undefined;
+  return typeof name === "string" && (name === "NotFoundError" || name === "InvalidStateError" || name === "NotReadableError");
 }
 
 export function noteReadFailure(
@@ -58,6 +74,7 @@ export function noteReadFailure(
   error: unknown,
   site?: string,
   verified = true,
+  elapsedMs?: number,
 ): { code: string; message: string; detail?: string } {
   // When the store could not be checked, "missing" is a guess. Keep the
   // unavailable state instead of telling the user their note was deleted.
@@ -69,7 +86,7 @@ export function noteReadFailure(
   // The name and call site travel as a separate, safe detail field. The
   // visible sentence stays stable and never prints a browser error name.
   return site
-    ? { code: "host_unavailable", message: plain, detail: formatBrowserDetail(error, site) }
+    ? { code: "host_unavailable", message: plain, detail: formatBrowserDetail(error, site, elapsedMs) }
     : { code: "host_unavailable", message: plain };
 }
 
