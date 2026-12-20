@@ -1,0 +1,13 @@
+{
+	"nodes":[
+		{"id":"5d6e7f8091a2b3c4","type":"group","x":-800,"y":-600,"width":1200,"height":900,"label":"Literature","background":"Attachments/paper-texture.png","backgroundStyle":"repeat"},
+		{"id":"c4b3a29180f7e6d5","type":"group","x":-760,"y":-540,"width":520,"height":380,"color":"6","label":"Methods"},
+		{"id":"1a2b3c4d5e6f7a8b","type":"file","file":"Papers/Smith 2024.md","subpath":"#Results","x":-720,"y":-500,"width":440,"height":300},
+		{"id":"2b3c4d5e6f7a8b9c","type":"file","file":"Attachments/figure 3.png","x":-160,"y":-500,"width":480,"height":320},
+		{"id":"3c4d5e6f7a8b9cad","type":"text","text":"> Key claim: *edges keep sides*\n\n1. read\n2. annotate","x":-160,"y":-120,"width":360,"height":180,"color":"3"}
+	],
+	"edges":[
+		{"id":"9f8e7d6c5b4a3928","fromNode":"1a2b3c4d5e6f7a8b","fromSide":"right","toNode":"2b3c4d5e6f7a8b9c","toSide":"left","fromEnd":"arrow","toEnd":"arrow","label":"see figure"},
+		{"id":"8e7d6c5b4a392817","fromNode":"2b3c4d5e6f7a8b9c","fromSide":"bottom","toNode":"3c4d5e6f7a8b9cad","toSide":"top","color":"#8E5BD9"}
+	]
+}
