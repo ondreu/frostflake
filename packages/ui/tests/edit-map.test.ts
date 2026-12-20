@@ -1067,3 +1067,30 @@ test("planUnit leaves bytes outside the formatted span untouched", () => {
   const marks = visible.split("").map((_, index) => index >= visible.indexOf("two") ? "strong" : "");
   assert.equal(markPlan(source, inline, marks).note, "a \\* literal and **two**");
 });
+
+test("planUnit keeps bold around a whole inline code span (editor polish, finding 5)", () => {
+  // Bold applied to an inline code span used to drop the bold: wrapMarks
+  // returned only the code fence when a run carried code plus other marks.
+  const source = "a `code` b";
+  const inline: UnitLike["inline"] = [
+    { t: "text", text: "a ", start: 0, end: 2 },
+    { t: "code", text: "code", start: 2, end: 8 },
+    { t: "text", text: " b", start: 8, end: 10 },
+  ];
+  const marks = ["", "", "code+strong", "code+strong", "code+strong", "code+strong", "", ""];
+  assert.equal(markPlan(source, inline, marks).note, "a **`code`** b");
+});
+
+test("planUnit writes a new code span literally, without escapes (editor polish, finding 5)", () => {
+  assert.equal(markPlan("a_b", [{ t: "text", text: "a_b", start: 0, end: 3 }], ["code", "code", "code"]).note, "`a_b`");
+});
+
+test("planUnit removes an inline code span's backticks when code is cleared (editor polish, finding 5)", () => {
+  const source = "a `code` b";
+  const inline: UnitLike["inline"] = [
+    { t: "text", text: "a ", start: 0, end: 2 },
+    { t: "code", text: "code", start: 2, end: 8 },
+    { t: "text", text: " b", start: 8, end: 10 },
+  ];
+  assert.equal(markPlan(source, inline, ["", "", "", "", "", "", "", ""]).note, "a code b");
+});

@@ -861,14 +861,22 @@ function escapeInline(text: string): string {
 
 /** Wraps already-escaped text in the delimiters of its non-link marks. */
 function wrapMarks(text: string, marks: MarkSpec[]): string {
+  let inner = text;
   if (marks.some((mark) => mark.type === "code")) {
     // A code span is literal: choose a fence longer than any run in the text.
+    // Other marks wrap the whole span from outside (`**`code`**`), as in
+    // Obsidian; delimiters inside the fence would be literal text.
     let longest = 0;
     for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
     const fence = "`".repeat(longest + 1);
     const pad = /^[ `]|[ `]$/.test(text) ? " " : "";
-    return `${fence}${pad}${text}${pad}${fence}`;
+    inner = `${fence}${pad}${text}${pad}${fence}`;
   }
+  return wrapOuter(inner, marks);
+}
+
+/** The emphasis delimiters of `marks` around already-written text. */
+function wrapOuter(text: string, marks: MarkSpec[]): string {
   let prefix = "";
   let suffix = "";
   for (const type of MARK_ORDER) {
@@ -885,7 +893,9 @@ function writeMarkedRun(text: string, key: string): string {
   const marks = marksOf(key);
   if (!marks) throw new EditMapError("atom_inserted");
   const link = marks.find((mark) => mark.type === "link");
-  const styled = wrapMarks(escapeInline(text), marks.filter((mark) => mark.type !== "link"));
+  const code = marks.some((mark) => mark.type === "code");
+  // A code span is literal: escaping inside it would write the backslashes.
+  const styled = wrapMarks(code ? text : escapeInline(text), marks.filter((mark) => mark.type !== "link"));
   if (!link) return styled;
   const href = link.href ?? "";
   const destination = /[\s()<>]/.test(href) ? `<${href.replace(/>/g, "%3E")}>` : href;
@@ -959,7 +969,15 @@ function planMarkFormatting(
       patchText += writeMarkedRun(map.text.slice(p, end), newMarks[p]);
       p = end;
     }
-    const [startByte, endByte] = deleteBytes(map, span.from, span.to);
+    let [startByte, endByte] = deleteBytes(map, span.from, span.to);
+    // A code span's backticks sit outside its container: a mark change
+    // rewrites the whole span, so its fence goes with it.
+    for (const c of map.containers) {
+      if (span.from <= c.from && c.to <= span.to && c.syntaxStart !== undefined && c.syntaxEnd !== undefined) {
+        startByte = Math.min(startByte, c.syntaxStart);
+        endByte = Math.max(endByte, c.syntaxEnd);
+      }
+    }
     planned.push({
       change: { from: span.from, to: span.to, newFrom: span.from, newTo: span.to },
       startByte, endByte, text, key: newMarks[span.from] ?? "", patchText,

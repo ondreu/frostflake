@@ -26,6 +26,7 @@ import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
+import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
 import { useIsMobile } from "./mobile";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
@@ -787,6 +788,11 @@ class NoteController {
           "Ctrl-Shift-z": () => ctl.redo(),
           "Mod-Shift-z": () => ctl.redo(),
           "Mod-y": () => ctl.redo(),
+          "Mod-b": () => { ctl.formatMark("strong"); return true; },
+          "Mod-i": () => { ctl.formatMark("em"); return true; },
+          "Mod-e": () => { ctl.formatMark("code"); return true; },
+          "Mod-Shift-x": () => { ctl.formatMark("del"); return true; },
+          "Mod-\\": () => { ctl.clearMarks(); return true; },
         };
       },
     });
@@ -1251,30 +1257,43 @@ class NoteController {
     const { selection, schema } = state;
     if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
     const mark = schema.marks[name];
-    const marked = selection.empty
-      ? Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()))
-      : state.doc.rangeHasMark(selection.from, selection.to, mark);
+    // Finding 5: a code span is never split; marks wrap it whole, and code at
+    // a bare caret inside a span removes the span (Obsidian behaviour).
+    const parent = selection.$from.parent;
+    const start = selection.$from.start();
+    const plan = planMark(textAndMarks(parent).marks, name, selection.$from.parentOffset, selection.$to.parentOffset);
+    if (plan.kind === "none") return;
     const tr = state.tr.setMeta("frostflake", "format");
-    if (selection.empty) {
+    if (plan.kind === "stored") {
+      const marked = Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()));
       if (marked) tr.removeStoredMark(mark);
       else tr.addStoredMark(mark.create());
-    } else if (marked) {
-      tr.removeMark(selection.from, selection.to, mark);
-    } else {
-      tr.addMark(selection.from, selection.to, mark.create());
+      view.dispatch(tr);
+      view.focus();
+      return;
     }
+    const from = start + plan.from;
+    const to = start + plan.to;
+    if (state.doc.rangeHasMark(from, to, mark)) tr.removeMark(from, to, mark);
+    else tr.addMark(from, to, mark.create());
     view.dispatch(tr);
     view.focus();
-    if (!selection.empty) void this.flush();
+    void this.flush();
   }
 
-  /** Removes every inline mark from the selection, writing the plain text back. */
+  /** Removes every inline mark from the selection (or the code span at the caret), writing the plain text back. */
   clearMarks(): void {
     const { state, view } = this.editor;
     const { selection, schema } = state;
-    if (!this.env.canWrite || selection.empty || !this.inOneBlock(selection)) return;
+    if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const keys = textAndMarks(selection.$from.parent).marks;
+    const range = selection.empty
+      ? codeSpanAt(keys, selection.$from.parentOffset)
+      : expandToCodeSpans(keys, selection.$from.parentOffset, selection.$to.parentOffset);
+    if (!range || range.from === range.to) return;
+    const start = selection.$from.start();
     const tr = state.tr.setMeta("frostflake", "format");
-    for (const mark of Object.values(schema.marks)) tr.removeMark(selection.from, selection.to, mark);
+    for (const mark of Object.values(schema.marks)) tr.removeMark(start + range.from, start + range.to, mark);
     view.dispatch(tr);
     view.focus();
     void this.flush();
