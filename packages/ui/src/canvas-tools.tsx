@@ -21,7 +21,6 @@ const PATHS = {
   redo: "m15 14 5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3",
   trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
   palette: "M12 21a9 9 0 1 1 9-9c0 2.5-2 3.5-3.5 3.5H16a2 2 0 0 0-1.5 3.3A1.4 1.4 0 0 1 12 21z M7.5 11h.01 M10 7.5h.01 M14 7.5h.01 M16.5 11h.01",
-  label: "M4 12V5h7l9 9-7 7z M8 8.5h.01",
   edit: "M4 20l1-4L15 5l3 3L8 19z M13 7l3 3",
   focus: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
 } as const;
@@ -172,22 +171,40 @@ export function LinkPicker({ onPick, onClose }: { onPick: (url: string) => void;
   );
 }
 
-/** An edge label field that saves on Enter or blur, and only when it changed. */
-export function EdgeLabelField({ label, onSave, onClose }: { label: string; onSave: (label: string) => void; onClose: () => void }) {
+/**
+ * An edge label field that saves on Enter or when it loses focus, and only
+ * when it changed. While the user types, the file's label does not replace
+ * the text (a save in flight lands later), and a label is never saved twice.
+ */
+export function EdgeLabelField({ label, onSave }: { label: string; onSave: (label: string) => void }) {
   const [text, setText] = useState(label);
-  const saved = useRef(false);
-  const commit = () => {
-    if (saved.current) return;
-    saved.current = true;
-    if (text !== label) onSave(text);
-    onClose();
-  };
+  /** Typed and not saved yet. */
+  const typing = useRef(false);
+  /** The label last saved, or the file's label last shown. */
+  const shown = useRef(label);
+  useEffect(() => {
+    shown.current = label;
+    if (!typing.current) setText(label);
+  }, [label]);
   return (
-    <input className="canvas-label-field" autoFocus aria-label={t("canvas.edgeLabel", "Label")} value={text}
-      onChange={(event) => setText(event.currentTarget.value)} onBlur={commit}
+    <input className="canvas-label-field" aria-label={t("canvas.edgeLabel", "Label")} value={text}
+      placeholder={t("canvas.edgeLabel", "Label")}
+      onChange={(event) => { typing.current = true; setText(event.currentTarget.value); }}
+      onBlur={() => {
+        typing.current = false;
+        if (text === shown.current) return;
+        shown.current = text;
+        onSave(text);
+      }}
       onKeyDown={(event) => {
-        if (event.key === "Enter") { event.preventDefault(); commit(); }
-        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); saved.current = true; onClose(); }
+        if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          typing.current = false;
+          setText(shown.current);
+          event.currentTarget.blur();
+        }
       }} />
   );
 }

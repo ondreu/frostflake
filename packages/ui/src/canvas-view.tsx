@@ -109,7 +109,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const [guides, setGuides] = useState<Guide[]>([]);
   const [pending, setPending] = useState<{ from: string; fromSide: Side; point: Point; target?: { id: string; side: Side } } | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
-  const [panel, setPanel] = useState<"note" | "file" | "link" | "color" | "label" | null>(null);
+  const [panel, setPanel] = useState<"note" | "file" | "link" | "color" | null>(null);
   /** The link card whose web embed was clicked, so it takes pointer input. */
   const [activeLink, setActiveLink] = useState<string | null>(null);
   const { settings } = useSettings();
@@ -364,6 +364,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (target.closest(".canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, textarea, input")) return;
+    // A label typed in the selection bar saves before the bar goes away.
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && active.closest(".canvas-selbar")) active.blur();
     if (event.pointerType === "touch") {
       touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (touches.current.size === 2) {
@@ -855,15 +858,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
                 onClick={() => { const node = selectedNodes[0]; if (node.type === "text") setEditing({ id: node.id, text: node.text }); }} />
             )}
             {single && selectedEdges[0] && (
-              <ToolButton icon="label" label={t("canvas.editLabel", "Edit label")} pressed={panel === "label"}
-                onClick={() => setPanel(panel === "label" ? null : "label")} />
-            )}
-            {panel === "color" && <ColorSwatches color={selectionColor} onChange={applyColor} />}
-            {panel === "label" && selectedEdges[0] && (
               <EdgeLabelField key={selectedEdges[0].id} label={selectedEdges[0].label ?? ""}
-                onClose={() => setPanel(null)}
                 onSave={(label) => save([{ op: "edit_edge", id: selectedEdges[0]!.id, label: label === "" ? null : label }])} />
             )}
+            {panel === "color" && <ColorSwatches color={selectionColor} onChange={applyColor} />}
           </div>
         )}
 

@@ -1642,7 +1642,6 @@ async function scenario(kind, url, workspace) {
   // A connection gets a label and a card a color from the toolbar; the file
   // keeps its layout.
   await board.locator('.canvas-edge[data-id="e"]').focus();
-  await board.getByRole("toolbar", { name: "Selection" }).getByRole("button", { name: "Edit label" }).click();
   await board.getByLabel("Label", { exact: true }).fill("check");
   await board.getByLabel("Label", { exact: true }).press("Enter");
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
