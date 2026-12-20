@@ -81,7 +81,7 @@ try {
       await settings.waitFor({ state: "detached" });
     }
     // Quick access replaces Hearth when the preference is quick.
-    await setPrefs(page, { desktopHome: "quick", phoneHome: "quick" });
+    await setPrefs(page, { home: "quick" });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     if (shell === "phone") {
@@ -91,7 +91,7 @@ try {
     const quickLabels = await page.evaluate(() => [...document.querySelectorAll(".side.rail .side-rail-actions button, .phone-home .phone-actions button")]
       .map((el) => el.getAttribute("aria-label")).filter((l) => l === "Hearth" || l === "Quick access"));
     assert.deepEqual(quickLabels, ["Quick access"], `${shell}: quick preference must show Quick access only`);
-    await setPrefs(page, { desktopHome: "auto", phoneHome: "auto", mode: "light", density: "comfortable" });
+    await setPrefs(page, { home: "hearth", mode: "light", density: "comfortable" });
     await context.close();
   }
   // Normal motion: real ember drift, no reduced-motion emulation.
@@ -102,7 +102,7 @@ try {
     await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await page.evaluate(() => window.pkmSpike.store.put("UI verify.md", new TextEncoder().encode("# UI verify\r\nText.\r\n")));
     for (const mode of ["light", "dark"]) {
-      await setPrefs(page, { mode, density: "comfortable", desktopHome: "auto", phoneHome: "auto" });
+      await setPrefs(page, { mode, density: "comfortable", home: "hearth" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
       if (shell === "phone") {

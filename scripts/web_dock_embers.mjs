@@ -90,7 +90,7 @@ try {
       try {
         const page = await context.newPage();
         await seed(page);
-        await setPrefs(page, { desktopHome: choice, phoneHome: choice, mode: "light", density: "comfortable" });
+        await setPrefs(page, { home: choice, mode: "light", density: "comfortable" });
         await page.reload();
         await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
         if (mobile) await phoneExplorer(page);
@@ -116,7 +116,7 @@ try {
       try {
         const page = await context.newPage();
         await seed(page);
-        await setPrefs(page, { desktopHome: "hearth", phoneHome: "hearth", mode, density });
+        await setPrefs(page, { home: "hearth", mode, density });
         await page.reload();
         await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
         await openHearth(page, mobile);
@@ -157,7 +157,7 @@ try {
     try {
       const page = await reduced.newPage();
       await seed(page);
-      await setPrefs(page, { desktopHome: "hearth", phoneHome: "hearth", mode: "light", density: "comfortable" });
+      await setPrefs(page, { home: "hearth", mode: "light", density: "comfortable" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
       await openHearth(page, mobile);

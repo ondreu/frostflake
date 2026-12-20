@@ -77,6 +77,7 @@ rest2() {
   node scripts/web_mobile.mjs "$@"
   node scripts/web_editor_polish_probe.mjs "$@"
   node scripts/web_shell.mjs "$@"
+  node scripts/web_shell_fixes_probe.mjs "$@"
   node scripts/web_tags_search.mjs "$@"
   node scripts/web_attachments.mjs "$@"
   node scripts/web_folder_operations.mjs "$@"

@@ -67,6 +67,8 @@ type MobileShellProps = {
   docPath?: string | null;
   home?: MobileDockItem["render"];
   /** Which home surface the header icon opens; only one is shown at a time. */
+  onDocumentBack?: () => boolean;
+  onDocumentForward?: () => void;
   homeView?: "hearth" | "quick";
   /** Home's explorer. */
   sidebar: ReactNode;
@@ -92,13 +94,15 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", panels = [], dock = [], menu = [], status, fab, explorerLabel }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", onDocumentBack, onDocumentForward, panels = [], dock = [], menu = [], status, fab, explorerLabel }: MobileShellProps) {
   const { open: openSettings } = useSettings();
   const listLabel = explorerLabel ?? t("workspace.explorer", "Explorer");
   const [nav, setNav] = useState<Nav>(HOME);
   // The latest nav, readable in the same tick as a change (opening a note
   // from a tab fires both the document effect and the tab's own showNote).
   const navRef = useRef<Nav>(HOME);
+  const documentBack = useRef(onDocumentBack);
+  documentBack.current = onDocumentBack;
   const seenDoc = useRef<string | null>(null);
   // Where an open note came from. A dock tab switch is a history replace, so
   // the entry under the note can be Home even when the note opened from
@@ -119,6 +123,10 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
     const onPop = (event: PopStateEvent) => {
       const saved = (event.state as SavedView | null)?.pkmMobile;
       const target: Nav = { view: saved?.view ?? "list", panel: saved?.panel ?? null, tab: saved?.tab ?? "home" };
+      if (navRef.current.view === "note" && documentBack.current?.()) {
+        history.pushState({ pkmMobile: navRef.current } satisfies SavedView, "");
+        return;
+      }
       const origin = noteOrigin.current;
       if (navRef.current.view === "note" && origin) {
         // Browser and Android Back from a note use the same target as the
@@ -139,6 +147,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
     if (!docPath || docPath === seenDoc.current) return;
     seenDoc.current = docPath;
     const current = navRef.current;
+    if (current.view === "note") return;
     noteOrigin.current = noteBackTarget(current);
     const next: Nav = { view: "note", panel: null, tab: current.tab };
     // Opening a note from a panel replaces that panel with the note, so back
@@ -194,6 +203,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
   const current = items.find((item) => item.id === tab) ?? items[0];
   const activePanel = panels.find((item) => item.id === nav.panel);
   const back = () => {
+    if (navRef.current.view === "note" && onDocumentBack?.()) return;
     const origin = noteOrigin.current;
     if (navRef.current.view === "note" && origin) {
       // The header button and Android/browser Back agree: leave the note on
@@ -256,6 +266,8 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
               <button type="button" className="phone-icon" aria-label="Back" onClick={back}>
                 <Icon name="chevron" className="back-icon" />
               </button>
+              {onDocumentForward && <button type="button" className="phone-icon" aria-label={t("workspace.forward", "Forward")}
+                onClick={onDocumentForward}><Icon name="chevron" /></button>}
               <div className="phone-title" title={title}>{title}</div>
               {topRight}
               <PillMenu items={[

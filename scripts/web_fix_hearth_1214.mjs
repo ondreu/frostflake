@@ -70,7 +70,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });
     try {
       const page = await openApp(context);
-      await setSettings(page, { desktopHome: "quick" });
+      await setSettings(page, { home: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       await page.locator(".quick-access").waitFor();
@@ -162,7 +162,7 @@ try {
       const railLabels = await rail.locator("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
       assert.equal(railLabels.filter((label) => label === "Hearth").length, 1, `default rail icon is Hearth: ${JSON.stringify(railLabels)}`);
       assert.ok(!railLabels.includes("Quick access"), "the two homes are mutually exclusive");
-      await setSettings(page, { desktopHome: "quick", phoneHome: "quick" });
+      await setSettings(page, { home: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       if (await page.locator(".side.rail").count() === 0) await page.locator(".side-control").click();
@@ -177,7 +177,7 @@ try {
       await page.locator(".hearth").waitFor();
       assert.equal(await page.locator(".quick-access").count(), 0, "phone home defaults to Hearth");
       await capture(page, "phone-home-default-icon");
-      await setSettings(page, { phoneHome: "quick" });
+      await setSettings(page, { home: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       await page.locator(".quick-access").waitFor();

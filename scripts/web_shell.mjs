@@ -121,6 +121,9 @@ async function checkDesktop() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ home: "quick" }));
+  });
   await open(page);
   const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
   assert.equal(await navigation.locator('[aria-label="Dark theme"], [aria-label="Light theme"]').count(), 0);
@@ -300,7 +303,7 @@ async function captureMatrix() {
         const context = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce", colorScheme: theme, hasTouch: mobile });
         const app = await context.newPage();
         await app.addInitScript(({ theme, density }) => {
-          if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
+          if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density, home: "quick" }));
         }, { theme, density });
         await open(app);
         if (values["comment-screenshots"] || values["rendering-screenshots"]) {
