@@ -540,7 +540,9 @@ try {
           await app.reload();
           await createButton.waitFor();
           await createButton.click();
-          await v9.locator('[data-w-action="welcome:create"]').first().click();
+          // The design draft still uses its own earlier wording; its stable
+          // data-welcome attribute is the selector, not the app's new copy.
+          await v9.locator('[data-welcome="Create a notebook"]').first().click();
           assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "create vault overflows horizontally");
           await app.screenshot({ path: join(evidence, `${name}-create-app.png`), animations: "disabled" });
           await v9.screenshot({ path: join(evidence, `${name}-create-v9.png`), animations: "disabled" });
