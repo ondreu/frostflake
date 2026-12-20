@@ -60,9 +60,9 @@ async function handleScenario() {
       const store = window.pkmSpike.store;
       const bad = {
         kind: "directory", name: "stale-root",
-        async *entries() { throw new DOMException("stale", "NotFoundError"); },
-        async getDirectoryHandle() { throw new DOMException("stale", "InvalidStateError"); },
-        async getFileHandle() { throw new DOMException("stale", "NotReadableError"); },
+        async *entries() { throw new DOMException("invalid", "InvalidStateError"); },
+        async getDirectoryHandle() { throw new DOMException("invalid", "InvalidStateError"); },
+        async getFileHandle() { throw new DOMException("invalid", "InvalidStateError"); },
       };
       store.root = bad;
       return store.root === bad;

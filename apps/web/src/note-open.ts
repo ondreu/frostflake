@@ -62,10 +62,13 @@ export function formatBrowserDetail(error: unknown, site: string, elapsedMs?: nu
   return `${detail.name} at ${detail.site}${elapsedMs === undefined ? "" : ` · ${elapsedLabel(elapsedMs)}`}`;
 }
 
-/** Names that mean a cached OPFS handle was invalidated by the browser. */
+/** Names that mean the browser invalidated a cached handle, not a missing file. */
 export function isStaleHandleError(error: unknown): boolean {
   const name = error && typeof error === "object" ? (error as { name?: unknown }).name : undefined;
-  return typeof name === "string" && (name === "NotFoundError" || name === "InvalidStateError" || name === "NotReadableError");
+  // NotFoundError is the normal answer for an absent path. Treating it as a
+  // stale handle re-acquires the root mid-plan and changes the store under a
+  // drag or a move. NotReadableError is a busy writable, not an invalid handle.
+  return typeof name === "string" && name === "InvalidStateError";
 }
 
 export function noteReadFailure(
