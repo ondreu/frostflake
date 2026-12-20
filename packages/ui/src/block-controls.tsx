@@ -67,19 +67,33 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
     );
     setAt({ left: placed.left, top: placed.top });
   }, [open, turning]);
+  // Focus the first item once the menu is placed: it is hidden until then,
+  // and a hidden element cannot take focus (keyboard users were left on the grip).
+  useEffect(() => {
+    if (!open || !at || !menu.current) return;
+    if (menu.current.contains(document.activeElement)) return;
+    menu.current.querySelector<HTMLElement>("[role=menuitem]:not([disabled])")?.focus();
+  }, [open, at, turning]);
 
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLElement>("[role=menuitem]:not([disabled])")?.focus();
     const outside = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (target && !menu.current?.contains(target) && !grip.current?.contains(target)) close(false);
     };
     const away = () => close(false);
+    // Escape closes the menu wherever focus is (the grip included).
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || menu.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      close();
+    };
+    document.addEventListener("keydown", escape, true);
     document.addEventListener("pointerdown", outside);
     window.addEventListener("scroll", away, { capture: true, passive: true });
     window.addEventListener("resize", away);
     return () => {
+      document.removeEventListener("keydown", escape, true);
       document.removeEventListener("pointerdown", outside);
       window.removeEventListener("scroll", away, { capture: true });
       window.removeEventListener("resize", away);

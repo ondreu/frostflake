@@ -293,7 +293,9 @@ textarea { min-height: 120px; resize: vertical; }
 .source-field > .source-layer, .editor .source-field > textarea.source-input {
   grid-area: 1 / 1; margin: 0; padding: 0 0 24px; border: 0; border-radius: 0;
   font-family: inherit; font-size: var(--body-size, var(--type-editor)); line-height: var(--leading-editor);
-  letter-spacing: inherit; tab-size: 4; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+  /* One weight for both: the label's heavier weight made the coloured glyphs
+     wider than the field's, so the caret drifted from the visible text. */
+  font-weight: 400; letter-spacing: inherit; tab-size: 4; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
 }
 .source-field > .source-layer { color: var(--color-text-secondary); pointer-events: none; }
 .editor .source-field > textarea.source-input {

@@ -3115,7 +3115,10 @@ class NoteController {
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest("button, a[href], input, [role=button], .banner, .block-controls, .block-source")) return;
+    // Only a press on empty space below the text adds a paragraph: never one
+    // on a control under the note (the properties fold, the phone format
+    // bar, a comment), which would shift the control away mid-tap.
+    if (target.closest("button, a[href], input, select, textarea, label, details, [role=button], [role=dialog], [role=toolbar], .banner, .block-controls, .block-source, .format-stack, .comment-rail, .comment-markers")) return;
     const last = this.editor.view.dom.lastElementChild;
     if (!last) return;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
@@ -3844,7 +3847,9 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
     editor.on("transaction", schedule);
     editor.on("focus", schedule);
     editor.on("blur", schedule);
-    window.addEventListener("scroll", schedule, true);
+    // No scroll listener: the caret is placed relative to the editor root,
+    // which scrolls with the text, so scrolling never moves it. Measuring on
+    // every scroll frame forced a layout and a React render per frame.
     window.addEventListener("resize", schedule);
     schedule();
     return () => {
@@ -3853,7 +3858,6 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
       editor.off("transaction", schedule);
       editor.off("focus", schedule);
       editor.off("blur", schedule);
-      window.removeEventListener("scroll", schedule, true);
       window.removeEventListener("resize", schedule);
     };
   }, [editor, root]);
@@ -3903,6 +3907,14 @@ export default function RichEditor(props: PreviewProps) {
   const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
   /** Phone: the comment whose margin marker opened the sheet (its start byte). */
   const [commentSheet, setCommentSheet] = useState<number | null>(null);
+  const commentSheetRef = useRef<HTMLDivElement>(null);
+  // A sheet opened from a margin marker takes focus, so the keyboard (and
+  // Escape) reaches it; one opened while composing leaves focus in the draft.
+  useEffect(() => {
+    if (commentSheet === null) return;
+    const sheet = commentSheetRef.current;
+    if (sheet && !sheet.contains(document.activeElement)) sheet.focus();
+  }, [commentSheet]);
   const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
   const pendingBlockSource = useRef(blockDraft);
   pendingBlockSource.current = blockDraft;
@@ -4463,7 +4475,15 @@ export default function RichEditor(props: PreviewProps) {
       {commentPanel && !phone && hasComments && commentPanel}
       {commentMarkers}
       {commentPanel && phone && (commentSheet !== null || commentSelection) && <div className="comment-sheet" role="dialog"
-        aria-label={t("comments.title", "Comments")}>
+        ref={commentSheetRef} tabIndex={-1} aria-label={t("comments.title", "Comments")}
+        onKeyDown={(event) => {
+          // Escape closes the sheet, as any dialog, unless a field inside
+          // handled it first (a comment being edited cancels its edit).
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          setCommentSheet(null);
+          setCommentSelection(null);
+        }}>
         <button type="button" className="icobtn comment-sheet-close" aria-label={t("common.close", "Close")}
           onClick={() => { setCommentSheet(null); setCommentSelection(null); }}><Icon name="x" /></button>
         {commentPanel}
