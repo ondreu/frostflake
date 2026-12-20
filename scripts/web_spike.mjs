@@ -3213,6 +3213,8 @@ async function tasksQuery(kind, url) {
     })) + "]");
     await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
+    // The query clears its old results while it refreshes after the write.
+    await live.getByRole("button", { name: "Repair pump #ops", exact: true }).waitFor();
     assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
