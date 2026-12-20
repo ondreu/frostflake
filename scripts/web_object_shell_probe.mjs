@@ -288,8 +288,60 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await inbox.getByText("Undone.").waitFor();
     assert.equal(await text(page, later.path), laterBefore, `${label}: Undo mark processed restored the bytes`);
 
+    if (!phone) {
+      // 5. The switcher names each object's type and leaves templates out.
+      await page.keyboard.press("Control+k");
+      const switcher = page.locator("dialog.switcher, .switcher").filter({ has: page.getByRole("combobox") }).first();
+      await page.getByRole("combobox").last().fill("Byte check");
+      const option = page.getByRole("option", { name: /Byte check/ }).first();
+      await option.waitFor();
+      assert.equal(await option.locator("[data-object-type]").textContent(), "Task", `${label}: switcher shows the type`);
+      await page.getByRole("combobox").last().fill("Task");
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('li[role="option"][title^="Templates/"]').count(), 0, `${label}: no templates in the switcher`);
+      await page.getByRole("combobox").last().fill("Byte check");
+      await option.click();
+      void switcher;
+
+      // 6. Change type…: the mapping dialog, the core's preview, one Undo with the exact bytes.
+      await page.locator(`.note-header[data-path="${BYTE_CHECK}"]`).waitFor();
+      await page.locator('summary[aria-label="View options"]').click();
+      await page.locator("[data-change-type]").click();
+      const change = page.getByRole("dialog", { name: "Change type" });
+      await change.locator("[data-mapping-type]").selectOption("Project");
+      await change.locator("[data-mapping-confirm]").click();
+      await change.locator("[data-mapping-preview]").waitFor();
+      assert.match(await change.locator("[data-mapping-preview]").textContent(), /^It becomes a Project\. /);
+      await shot(page, `${label}-12-change-type`);
+      await change.locator("[data-mapping-confirm]").click();
+      const moved = "Projects/Byte check.md";
+      await until("the moved note", async () => (await list(page)).includes(moved));
+      const movedText = await text(page, moved);
+      assert.match(movedText, /^\uFEFF---\r\ntype: Project\r\n/);
+      assert.ok(movedText.endsWith("---\r\n# Byte check\r\n\r\nCafé — keep these bytes.\r\n"), `${label}: body bytes kept`);
+      await page.locator("[data-type-undo]").click();
+      await until("the Undo", async () => (await list(page)).includes(BYTE_CHECK));
+      assert.equal(await text(page, BYTE_CHECK), BYTE_SOURCE, `${label}: Undo type change restored the exact bytes`);
+      assert.ok(!(await list(page)).includes(moved));
+
+      // 7. A file dropped on Objects becomes a File object: bytes in Attachments/, wrapper in Files/.
+      await showObjects(page, phone);
+      await page.getByRole("navigation", { name: "Objects" }).evaluate((nav) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(["report body"], "report.txt", { type: "text/plain" }));
+        nav.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+        nav.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      });
+      await until("the File object", async () => (await list(page)).includes("Files/report.txt.md"));
+      assert.equal(await text(page, "Attachments/report.txt"), "report body");
+      assert.match(await text(page, "Files/report.txt.md"), /type: File\nfile: "\[\[Attachments\/report\.txt\]\]"\n/);
+      await page.locator('.note-header[data-path="Files/report.txt.md"]').waitFor();
+      await page.locator('[data-file-object="Attachments/report.txt"]').waitFor();
+      await shot(page, `${label}-13-file-object`);
+    }
+
     assert.deepEqual(errors, [], `${label}: no page errors`);
-    console.log(`PASS ${label}: object shell, typed New, schema add/undo, Inbox convert/append/mark`);
+    console.log(`PASS ${label}: object shell, typed New, schema add/undo, Inbox convert/append/mark${phone ? "" : ", switcher type, Change type, File drop"}`);
   } finally {
     await context.close();
   }

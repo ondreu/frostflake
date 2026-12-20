@@ -14,7 +14,7 @@ import { retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
-import { newFileSeed, newMenuEntries, type NewEntry } from "./object-shell-model.ts";
+import { newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
@@ -369,6 +369,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Object notebook (Objects only, typed New, schema in Settings) or folder notebook (Explorer). */
   const notebook = useNotebookKind(host, filesVersion);
   const objectShell = notebook === "objects";
+  /** The switcher names an object's type in an object notebook (and leaves templates out). */
+  const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
   const [changingType, setChangingType] = useState(false);
   /** The last type change, reversible once. */
@@ -1040,7 +1042,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       onVaultChanged={refreshFiles} />;
   }
   function renderPhoneQuick(showNote: () => void) {
-    return <QuickSwitcher host={host} recent={recent} commands={switcherCommands} refresh={filesVersion}
+    return <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} refresh={filesVersion}
       onOpen={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} />;
   }
   const phonePanels: MobilePanel[] = [
@@ -1051,7 +1053,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
           onRestored={(path) => afterTrashRestore(path, showNote)}
           onStatus={setStatus} />) }] : []),
-    { id: "quick", label: QUICK.label, render: (showNote) => <QuickSwitcher host={host} recent={recent}
+    { id: "quick", label: QUICK.label, render: (showNote) => <QuickSwitcher host={host} recent={recent} typeOf={switcherType}
       refresh={filesVersion} onOpen={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
     ...(statusSlot ? [{
       id: "sync", label: "Sync",
@@ -1483,7 +1485,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileFab={newButton(true)}
       probe={(
         <>
-          {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
+          {switching && <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <TaskDialog host={host} canWrite={canWrite} />
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />

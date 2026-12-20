@@ -103,6 +103,23 @@ export function objectFileTitle(path: string): string {
   return fileName(path).replace(/\.excalidraw\.md$|\.(md|csv|tsv|canvas|base|excalidraw)$/i, "");
 }
 
+/**
+ * What an object notebook's switcher shows beside a path: the object's type
+ * (by its type folder) or its file kind; null for a template, which is a
+ * type's definition and not an object to open.
+ */
+export function objectTypeLabel(path: string, types: readonly ObjectType[], t: Translate = plain): string | null {
+  if (TEMPLATES.test(path)) return null;
+  const kind = fileKindOf(path);
+  if (kind === "tables") return t("objects.table", "Table");
+  if (kind === "drawings") return t("objects.drawing", "Drawing");
+  if (kind === "canvases") return t("objects.canvas", "Canvas");
+  if (kind === "views") return t("objects.view", "View");
+  if (kind === "attachment") return t("objects.file", "File");
+  const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  return types.find((type) => type.folder === folder)?.name ?? t("objects.untyped", "Note");
+}
+
 // ---------- New menu ----------
 
 export type NewEntry =

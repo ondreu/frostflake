@@ -307,7 +307,7 @@ export function ChangeTypeDialog({ host, types, note, onClose, onChanged }: {
       plan.current = next;
       const counts = mappingCounts(state);
       return [
-        next.to !== next.from ? t("objects.changeTypeMoves", "It moves to {to}.", { to: objectFileTitle(next.to) }) : "",
+        t("objects.changeTypeBecomes", "It becomes a {type}.", { type: type.name }),
         next.links.length ? t("objects.changeTypeLinks", "{count} links to it are updated.", { count: next.links.length }) : "",
         state.mode === "template" ? t("objects.changeTypeFresh", "Its properties start from the {type} template.", { type: type.name })
           : t("objects.mappingCounts", "{kept} kept, {dropped} left out.", counts),

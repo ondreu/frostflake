@@ -174,3 +174,15 @@ test("a converted object gets the captured text below its own body", async () =>
   assert.equal(convertBodyText("# Welcome capture\n", "# Welcome capture\n\nAn item.\n", "Welcome capture"), "\nAn item.\n");
   assert.equal(convertBodyText("# Other\n", "# Welcome capture\n\nAn item.\n", "Other"), "\n# Welcome capture\n\nAn item.\n");
 });
+
+test("the switcher names each object's type and hides templates", async () => {
+  const { objectTypeLabel } = await import("../src/object-shell-model.ts");
+  assert.equal(objectTypeLabel("Tasks/Plan.md", [note, task, person]), "Task");
+  assert.equal(objectTypeLabel("People/Ada.md", [note, task, person]), "Person");
+  assert.equal(objectTypeLabel("Tables/Budget.csv", [note]), "Table");
+  assert.equal(objectTypeLabel("Drawings/S.excalidraw.md", [note]), "Drawing");
+  assert.equal(objectTypeLabel("Canvases/M.canvas", [note]), "Canvas");
+  assert.equal(objectTypeLabel("Views/Tasks.base", [note]), "View");
+  assert.equal(objectTypeLabel("Attachments/a.pdf", [note]), "File");
+  assert.equal(objectTypeLabel("Templates/Task.md", [task]), null);
+});
