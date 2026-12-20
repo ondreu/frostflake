@@ -87,6 +87,8 @@ rest1_scripts() {
   node scripts/desktop_csv_convert.mjs "$desktop"
   step "desktop full-grid parity"
   node scripts/desktop_grid_parity.mjs "$desktop"
+  step "desktop object notebook preview, apply and Undo"
+  node apps/desktop/src-tauri/tests/object-notebook.mjs "$desktop"
   # Moved here from rest2: rest2 (sync + welcome) was the long pole on the
   # desktop critical path while rest1 had the shortest harness list.
   step "desktop create vault"

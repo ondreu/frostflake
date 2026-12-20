@@ -46,7 +46,11 @@ mod note_cache;
 pub use note_cache::fill_counts as fill_counts_for_tests;
 mod backup;
 mod note_info;
+mod object_transactions;
 mod objects;
+pub use object_transactions::{
+    ObjectOperationReceipt, SchemaChangeFile, SchemaChangePlan, TypeChangePlan,
+};
 mod pinned;
 #[cfg(any(target_os = "linux", windows))]
 mod recovery;
@@ -166,6 +170,9 @@ pub const CRASH_POINTS: &[&str] = &[
     "recovery_exchanged",
     "move_renamed",
     "folder_link_written",
+    "object_journal_written",
+    "object_file_written",
+    "object_receipt_written",
     "folder_case_staged",
     "folder_renamed",
     "move_link_updated",
@@ -1299,6 +1306,17 @@ fn commit_note(
     name: &OsStr,
     expected_revision: Revision,
 ) -> Result<(), VaultError> {
+    replace_note(staged, directory, name, expected_revision)?;
+    durable::sync_directory_after(directory, "note_directory")?;
+    Ok(())
+}
+
+fn replace_note(
+    staged: StagedFile<'_>,
+    directory: &Dir,
+    name: &OsStr,
+    expected_revision: Revision,
+) -> Result<(), VaultError> {
     let (current, current_file) = load_note(directory, name)?;
     if current.revision() != expected_revision {
         return Err(EditError::StaleRevision {
@@ -1320,7 +1338,6 @@ fn commit_note(
     // Windows cannot rename over a file this process holds open.
     drop(current_file);
     staged.replace(name)?;
-    durable::sync_directory_after(directory, "note_directory")?;
     Ok(())
 }
 

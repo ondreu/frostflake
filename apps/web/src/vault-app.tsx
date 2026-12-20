@@ -172,7 +172,7 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
         </>
       )}
       {directory && <ConventionsPanel host={host} canWrite={canWrite} />}
-      <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage), async () => ({ presets: [], max: 0 })) : vaultHostStub} />
+      <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage)) : vaultHostStub} />
       {vault && (
         <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
           Switch vault…
@@ -444,7 +444,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   root.render(
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
-      vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets(), undefined, core, vault) : undefined}
+      vaultSwitcher={vault ? webVaultHost(vaults, undefined, core, vault) : undefined}
       sidebar={legacy !== null ? (context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} /> : undefined}
       status={(context) => (
         <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />

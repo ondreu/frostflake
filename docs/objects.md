@@ -11,6 +11,26 @@ template note, a property schema, an icon, and a base view. The type list and
 its bases are vault files, so Obsidian keeps working and nothing lives only in
 the app.
 
+## Object notebooks
+
+The vault reads `.frostflake/notebook.json` with `{"version":1,"kind":"objects"}`
+to identify an object notebook. Without the marker it opens as a folder
+notebook. New object notebooks install the marker and definitions with or
+without sample notes. The type's plural names its object folder and the base
+at `Views/<Plural>.base`. Tables, drawings and canvases go in `Tables/`,
+`Drawings/` and `Canvases/`. Other files go in `Attachments/` with a
+`File` note in `Files/` linking to the attachment. Quick capture creates
+an `Inbox item` with `processed: false` and an empty `processed_to:`.
+
+Previewing a schema change lists the template and every matching typed note,
+with their revisions, exact frontmatter byte replacements and any values
+at a removed or renamed key. Apply checks the entire plan and writes a
+private recovery record before the first vault write. The vault-wide property
+registry participates in the same transaction. Undo restores the previous
+bytes by receipt ID and refuses if a participating file was edited later.
+Changing an object's type uses the same transaction with the note's move,
+its link edits and its type and property mapping.
+
 ## Where definitions live
 
 The definition IS the template file in the vault's templates folder

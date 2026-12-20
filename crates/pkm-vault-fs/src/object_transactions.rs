@@ -1,0 +1,1055 @@
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    io::{self, Write},
+    path::Path,
+};
+
+use cap_fs_ext::MetadataExt;
+use pkm_core::Revision;
+use pkm_objects::{
+    notebook::NotebookKind,
+    schema::{
+        ByteSplice, SchemaChange, TypeChangeMode, plan_schema_edit, plan_template_schema_edit,
+        plan_type_frontmatter,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    SAVE_LOCK, Vault, VaultError,
+    batch::{BatchStore, batch_fingerprint},
+    crash_point,
+    objects::{
+        PROPERTY_TYPES_PATH, parse_property_types, property_kind_registry_word,
+        set_property_type_text,
+    },
+};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SchemaChangeFile {
+    pub path: String,
+    pub expected_revision: String,
+    pub splice: Option<ByteSplice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub former_value: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SchemaChangePlan {
+    pub id: String,
+    pub files: Vec<SchemaChangeFile>,
+    pub registry_revision: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TypeChangePlan {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub expected_revision: String,
+    pub frontmatter: ByteSplice,
+    pub links: Vec<crate::LinkEdit>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct ObjectOperationReceipt {
+    pub id: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Change {
+    path: String,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Operation {
+    Schema,
+    Type,
+    File,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Relocation {
+    from: String,
+    to: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct BinaryCreate {
+    path: String,
+    revision: String,
+    identity: (u64, u64),
+}
+
+#[derive(Deserialize, Serialize)]
+struct Transaction {
+    operation: Operation,
+    receipt: ObjectOperationReceipt,
+    changes: Vec<Change>,
+    relocation: Option<Relocation>,
+    binary: Option<BinaryCreate>,
+}
+
+fn error(code: &'static str, message: impl Into<String>) -> VaultError {
+    VaultError::Object {
+        code,
+        message: message.into(),
+        related_path: None,
+        detail: None,
+    }
+}
+
+fn stale() -> VaultError {
+    error(
+        "conflict",
+        "The notebook changed. Preview the operation again.",
+    )
+}
+
+fn pending_name(store: &BatchStore) -> String {
+    format!("object.{}.pending", store.namespace)
+}
+
+fn receipt_name(store: &BatchStore, id: &str) -> String {
+    format!("object.{}.{id}", store.namespace)
+}
+
+fn save_lock() -> Result<std::sync::MutexGuard<'static, ()>, VaultError> {
+    SAVE_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("vault save lock is poisoned").into())
+}
+
+impl Vault {
+    /// Previews the template, every matching object and their exact byte
+    /// edits. The ID binds the request to that inventory and its revisions.
+    pub fn preview_schema_change(
+        &self,
+        type_name: &str,
+        change: &SchemaChange,
+    ) -> Result<SchemaChangePlan, VaultError> {
+        let _guard = save_lock()?;
+        let _file = self
+            .batch_store
+            .as_ref()
+            .map(BatchStore::lock_for_reading)
+            .transpose()?;
+        let (mut plan, _) = self.build_schema_change(type_name, change)?;
+        plan.id = preview_id(&plan.id);
+        Ok(plan)
+    }
+
+    /// Rebuilds the plan under the write lock and refuses a stale preview
+    /// before writing. Retrying a committed ID returns its original receipt.
+    pub fn apply_schema_change(
+        &self,
+        type_name: &str,
+        change: &SchemaChange,
+        id: &str,
+    ) -> Result<ObjectOperationReceipt, VaultError> {
+        self.require_object_notebook()?;
+        let store = self.object_store()?;
+        validate_id(id)?;
+        let _guard = save_lock()?;
+        let _file = store.lock()?;
+        self.recover_object_locked(store)?;
+        if let Some(saved) = self.object_receipt(store, id, Operation::Schema)? {
+            return Ok(saved.receipt);
+        }
+        let (plan, mut transaction) = self.build_schema_change(type_name, change)?;
+        if !id.starts_with(&plan.id) {
+            return Err(stale());
+        }
+        transaction.receipt.id = id.to_owned();
+        self.run_object_transaction(store, &transaction, None)
+    }
+
+    /// Restores the exact original bytes if all affected files are still at
+    /// the revisions installed by the operation.
+    pub fn undo_schema_change(&self, id: &str) -> Result<ObjectOperationReceipt, VaultError> {
+        self.undo_object_transaction(Operation::Schema, id)
+    }
+
+    fn require_object_notebook(&self) -> Result<(), VaultError> {
+        if self.notebook_kind()? != NotebookKind::Objects {
+            return Err(error(
+                "not_object_notebook",
+                "This operation requires an object notebook.",
+            ));
+        }
+        if self.read_scope().is_some() || self.write_scope().is_some() {
+            return Err(VaultError::OutOfScope);
+        }
+        Ok(())
+    }
+
+    fn build_schema_change(
+        &self,
+        type_name: &str,
+        action: &SchemaChange,
+    ) -> Result<(SchemaChangePlan, Transaction), VaultError> {
+        self.require_object_notebook()?;
+        action
+            .validate()
+            .map_err(|code| error(code, "Invalid property action."))?;
+        // This transaction needs only the requested type's definition.
+        // Building the full registry would infer every unregistered property
+        // by walking the vault separately, even for an unrelated schema edit.
+        let (template, definition) = self
+            .definition_templates()
+            .into_iter()
+            .find_map(|(path, source)| {
+                let definition = pkm_objects::definition_of(&source)?;
+                (definition.name == type_name).then_some((path, definition))
+            })
+            .ok_or_else(|| error("unknown_type", "Unknown object type."))?;
+        let declared = definition
+            .properties
+            .iter()
+            .find(|property| property.key == action.key());
+        let registry_before = self.read_change(PROPERTY_TYPES_PATH)?;
+        let registry = registry_before
+            .as_deref()
+            .map(parse_property_types)
+            .transpose()?
+            .unwrap_or_default();
+        let kind_at_key = |key| registry.get(key).and_then(Value::as_str);
+        let entry = match action {
+            SchemaChange::Add { key, kind, .. } => {
+                if declared.is_some() {
+                    return Err(error(
+                        "property_exists",
+                        "This type already declares the property.",
+                    ));
+                }
+                Some((key.as_str(), property_kind_registry_word(*kind)))
+            }
+            SchemaChange::Rename { to, .. } => {
+                let property = declared.ok_or_else(|| {
+                    error(
+                        "unknown_property",
+                        "This type does not declare the property.",
+                    )
+                })?;
+                if definition
+                    .properties
+                    .iter()
+                    .any(|property| property.key == *to)
+                {
+                    return Err(error(
+                        "property_exists",
+                        "This type already declares the destination property.",
+                    ));
+                }
+                Some((
+                    to.as_str(),
+                    kind_at_key(action.key())
+                        .or_else(|| {
+                            (property.target.is_none() && property.preset.is_none())
+                                .then(|| self.infer_property_type(action.key()))
+                                .flatten()
+                        })
+                        .unwrap_or_else(|| property_kind_registry_word(property.kind)),
+                ))
+            }
+            SchemaChange::Remove { .. } => {
+                declared.ok_or_else(|| {
+                    error(
+                        "unknown_property",
+                        "This type does not declare the property.",
+                    )
+                })?;
+                None
+            }
+        };
+        let registry_after = if let Some((key, word)) = entry {
+            if let Some(existing) = registry.get(key) {
+                if existing.as_str() != Some(word) {
+                    return Err(error(
+                        "property_kind_conflict",
+                        "The vault already uses this key with another property kind.",
+                    ));
+                }
+                registry_before.clone()
+            } else {
+                Some(set_property_type_text(
+                    registry_before.as_deref(),
+                    key,
+                    Some(word),
+                ))
+            }
+        } else {
+            registry_before.clone()
+        };
+
+        let mut files = Vec::new();
+        let mut changes = Vec::new();
+        let mut paths = Vec::new();
+        crate::search::visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
+            paths.push(path.to_owned());
+            Ok(())
+        })?;
+        paths.sort();
+        for path in paths {
+            let note = self.read_note(&path)?;
+            let is_template = path == template;
+            if !is_template
+                && !pkm_retrieval::metadata::frontmatter(note.source())
+                    .and_then(|block| block.value)
+                    .and_then(|values| {
+                        values
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .is_some_and(|name| name == type_name)
+            {
+                continue;
+            }
+            let edit = if is_template {
+                plan_template_schema_edit(note.source(), action)
+            } else {
+                plan_schema_edit(note.source(), action)
+            }
+            .map_err(|code| error(code, format!("Could not edit frontmatter in {path}.")))?;
+            let mut after = note.source().to_owned();
+            if let Some(splice) = &edit.splice {
+                after.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
+            }
+            if is_template {
+                let definition = pkm_objects::definition_of(&after)
+                    .ok_or_else(|| error("invalid_template", "The edited template is invalid."))?;
+                if matches!(
+                    action,
+                    SchemaChange::Remove { .. } | SchemaChange::Rename { .. }
+                ) && definition
+                    .properties
+                    .iter()
+                    .any(|property| property.key == action.key())
+                {
+                    return Err(error(
+                        "unsupported_frontmatter_layout",
+                        "The property is also declared in the template's link metadata.",
+                    ));
+                }
+            }
+            files.push(SchemaChangeFile {
+                path: path.clone(),
+                expected_revision: note.revision().to_string(),
+                splice: edit.splice,
+                former_value: edit.former_value,
+            });
+            changes.push(Change {
+                path,
+                before: Some(note.source().to_owned()),
+                after: Some(after),
+            });
+        }
+        if !files.iter().any(|file| file.path == template) {
+            return Err(error(
+                "missing_template",
+                "The type's template is unavailable.",
+            ));
+        }
+        let registry_revision = registry_before
+            .as_deref()
+            .map(|text| Revision::of(text.as_bytes()).to_string());
+        changes.push(Change {
+            path: PROPERTY_TYPES_PATH.into(),
+            before: registry_before,
+            after: registry_after,
+        });
+        let id = batch_fingerprint(&("schema", type_name, action, &files, &registry_revision))?;
+        let transaction = Transaction {
+            operation: Operation::Schema,
+            relocation: None,
+            binary: None,
+            receipt: ObjectOperationReceipt {
+                id: id.clone(),
+                files: changes
+                    .iter()
+                    .filter(|change| change.before != change.after)
+                    .map(|change| change.path.clone())
+                    .collect(),
+            },
+            changes,
+        };
+        Ok((
+            SchemaChangePlan {
+                id,
+                files,
+                registry_revision,
+            },
+            transaction,
+        ))
+    }
+
+    pub fn preview_type_change(
+        &self,
+        path: &str,
+        new_type: &str,
+        mode: &TypeChangeMode,
+    ) -> Result<TypeChangePlan, VaultError> {
+        let _guard = save_lock()?;
+        let _file = self
+            .batch_store
+            .as_ref()
+            .map(BatchStore::lock_for_reading)
+            .transpose()?;
+        let (mut plan, _) = self.build_type_change(path, new_type, mode)?;
+        plan.id = preview_id(&plan.id);
+        Ok(plan)
+    }
+
+    pub fn apply_type_change(
+        &self,
+        path: &str,
+        new_type: &str,
+        mode: &TypeChangeMode,
+        id: &str,
+    ) -> Result<ObjectOperationReceipt, VaultError> {
+        self.require_object_notebook()?;
+        validate_id(id)?;
+        let store = self.object_store()?;
+        let _guard = save_lock()?;
+        let _file = store.lock()?;
+        self.recover_object_locked(store)?;
+        if let Some(saved) = self.object_receipt(store, id, Operation::Type)? {
+            return Ok(saved.receipt);
+        }
+        let (plan, mut transaction) = self.build_type_change(path, new_type, mode)?;
+        if !id.starts_with(&plan.id) {
+            return Err(stale());
+        }
+        transaction.receipt.id = id.to_owned();
+        self.run_object_transaction(store, &transaction, None)
+    }
+
+    pub fn undo_type_change(&self, id: &str) -> Result<ObjectOperationReceipt, VaultError> {
+        self.undo_object_transaction(Operation::Type, id)
+    }
+
+    fn build_type_change(
+        &self,
+        path: &str,
+        new_type: &str,
+        mode: &TypeChangeMode,
+    ) -> Result<(TypeChangePlan, Transaction), VaultError> {
+        self.require_object_notebook()?;
+        validate_path(path)?;
+        let types = self.object_types()?;
+        if types.types().iter().any(|kind| kind.template == path) {
+            return Err(error("invalid_object", "A template is a type definition."));
+        }
+        let kind = types
+            .get(new_type)
+            .ok_or_else(|| error("unknown_type", "Unknown object type."))?;
+        let note = self.read_note(path)?;
+        let to = NotebookKind::Objects.file_path(path, Some(&kind.plural));
+        validate_path(&to)?;
+        let relocation = if to == path {
+            None
+        } else {
+            if let Some((_, code)) = self.case_collision(Path::new(&to), None)? {
+                return Err(error(code, "The destination already exists."));
+            }
+            if self.read_change(&to)?.is_some() {
+                return Err(error("exists", "The destination already exists."));
+            }
+            Some(Relocation {
+                from: path.to_owned(),
+                to: to.clone(),
+            })
+        };
+        let link_plan = if relocation.is_some() {
+            self.plan_move_links(path, &to)?
+        } else {
+            crate::LinkPlan::default()
+        };
+        if !link_plan.problems.is_empty() {
+            return Err(error(
+                "link_problems",
+                "Moving the note would change existing link targets.",
+            ));
+        }
+        let original_splice = plan_type_frontmatter(note.source(), kind, mode)
+            .map_err(|code| error(code, "Could not map the object's frontmatter."))?;
+        let mut edits = BTreeMap::<&str, Vec<(usize, usize, &str)>>::new();
+        for link in &link_plan.edits {
+            let at = if link.path == to { path } else { &link.path };
+            edits
+                .entry(at)
+                .or_default()
+                .push((link.start_byte, link.end_byte, &link.inserted));
+        }
+
+        // Links carried inside mapped properties use their relocated target.
+        // Recompute the frontmatter after applying the existing link planner.
+        let mut changes = Vec::new();
+        let own = edits.remove(path).unwrap_or_default();
+        for link in link_plan.edits.iter().filter(|link| link.path == to) {
+            if note.source().get(link.start_byte..link.end_byte) != Some(link.removed.as_str()) {
+                return Err(stale());
+            }
+        }
+        let linked = crate::moves::apply_edits(note.source(), &own);
+        let splice = plan_type_frontmatter(&linked, kind, mode)
+            .map_err(|code| error(code, "Could not map the relocated frontmatter."))?;
+        let mut after = linked;
+        after.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
+        changes.push(Change {
+            path: path.into(),
+            before: Some(note.source().into()),
+            after: Some(after),
+        });
+        for (path, edits) in edits {
+            validate_path(path)?;
+            let before = self.read_change(path)?.ok_or_else(stale)?;
+            for link in link_plan.edits.iter().filter(|link| link.path == path) {
+                if before.get(link.start_byte..link.end_byte) != Some(link.removed.as_str()) {
+                    return Err(stale());
+                }
+            }
+            let after = crate::moves::apply_edits(&before, &edits);
+            changes.push(Change {
+                path: path.into(),
+                before: Some(before),
+                after: Some(after),
+            });
+        }
+        if relocation.is_some()
+            && let Some((revision, after)) = self.pinned_after(path, Some(&to))?
+        {
+            let before = self.read_change(pkm_core::pinned::PINNED_PATH)?;
+            if before.as_deref().map(|text| Revision::of(text.as_bytes())) != revision {
+                return Err(stale());
+            }
+            changes.push(Change {
+                path: pkm_core::pinned::PINNED_PATH.into(),
+                before,
+                after: Some(after),
+            });
+        }
+        let id = batch_fingerprint(&("type", path, &to, new_type, mode, &changes))?;
+        let plan = TypeChangePlan {
+            id: id.clone(),
+            from: path.into(),
+            to,
+            expected_revision: note.revision().to_string(),
+            frontmatter: ByteSplice {
+                replacement: splice.replacement,
+                ..original_splice
+            },
+            links: link_plan.edits,
+        };
+        let mut files: Vec<_> = changes.iter().map(|change| change.path.clone()).collect();
+        if let Some(relocation) = &relocation {
+            files.push(relocation.to.clone());
+        }
+        Ok((
+            plan,
+            Transaction {
+                operation: Operation::Type,
+                receipt: ObjectOperationReceipt { id, files },
+                changes,
+                relocation,
+                binary: None,
+            },
+        ))
+    }
+
+    /// Creates an attachment and its File wrapper under the same journal.
+    pub fn create_file_object(
+        &self,
+        attachment: &str,
+        bytes: &[u8],
+    ) -> Result<ObjectOperationReceipt, VaultError> {
+        self.require_object_notebook()?;
+        validate_path(attachment)?;
+        let (wrapper, source) =
+            pkm_objects::notebook::file_wrapper(attachment).ok_or_else(|| {
+                error(
+                    "invalid_attachment_name",
+                    "The attachment cannot be linked from a File object.",
+                )
+            })?;
+        validate_path(&wrapper)?;
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err(VaultError::TooLarge {
+                size: bytes.len() as u64,
+                limit: 64 * 1024 * 1024,
+            });
+        }
+        let store = self.object_store()?;
+        let _guard = save_lock()?;
+        let _file = store.lock()?;
+        self.recover_object_locked(store)?;
+        for path in [attachment, &wrapper] {
+            if let Some((_, code)) = self.case_collision(Path::new(path), None)? {
+                return Err(error(code, "The File object path is already taken."));
+            }
+        }
+        let (parent, _) = attachment
+            .rsplit_once('/')
+            .ok_or(VaultError::InvalidNotePath)?;
+        let directory = self.folder_directory(parent, true)?;
+        let mut staged = crate::staging::StagedFile::new_named(&directory)?;
+        staged.write_all(bytes)?;
+        crate::durable::sync_file(staged.as_file(), "created_file")?;
+        let metadata = staged.as_file().metadata()?;
+        let identity = (metadata.dev(), metadata.ino());
+        let revision = Revision::of(bytes).to_string();
+        let id = batch_fingerprint(&("file", attachment, &revision, &wrapper))?;
+        self.run_object_transaction(
+            store,
+            &Transaction {
+                operation: Operation::File,
+                receipt: ObjectOperationReceipt {
+                    id,
+                    files: vec![attachment.into(), wrapper.clone()],
+                },
+                changes: vec![Change {
+                    path: wrapper,
+                    before: None,
+                    after: Some(source),
+                }],
+                relocation: None,
+                binary: Some(BinaryCreate {
+                    path: attachment.into(),
+                    revision,
+                    identity,
+                }),
+            },
+            Some(staged),
+        )
+    }
+
+    /// Finds the File note by its link, even when its filename was changed.
+    pub fn find_file_wrapper(&self, attachment: &str) -> Result<Option<String>, VaultError> {
+        if self.notebook_kind()? != NotebookKind::Objects {
+            return Ok(None);
+        }
+        validate_path(attachment)?;
+        self.check_read(Path::new(attachment))?;
+        let target = format!("[[{attachment}]]");
+        for path in self.all_note_paths() {
+            if path.starts_with("Templates/") {
+                continue;
+            }
+            let Ok(note) = self.read_note(&path) else {
+                continue;
+            };
+            if pkm_retrieval::metadata::frontmatter(note.source())
+                .and_then(|block| block.value)
+                .is_some_and(|values| {
+                    values["type"].as_str() == Some("File")
+                        && values["file"].as_str() == Some(&target)
+                })
+            {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
+    }
+
+    fn object_store(&self) -> Result<&BatchStore, VaultError> {
+        self.batch_store
+            .as_ref()
+            .ok_or(VaultError::BatchUnavailable)
+    }
+
+    fn object_receipt(
+        &self,
+        store: &BatchStore,
+        id: &str,
+        operation: Operation,
+    ) -> Result<Option<Transaction>, VaultError> {
+        let transaction =
+            store.load_record::<Transaction>(&receipt_name(store, id), "object receipt")?;
+        if transaction
+            .as_ref()
+            .is_some_and(|saved| saved.operation != operation)
+        {
+            return Err(error(
+                "invalid_receipt",
+                "This receipt is for a different operation.",
+            ));
+        }
+        Ok(transaction)
+    }
+
+    fn undo_object_transaction(
+        &self,
+        operation: Operation,
+        id: &str,
+    ) -> Result<ObjectOperationReceipt, VaultError> {
+        self.require_object_notebook()?;
+        let store = self.object_store()?;
+        validate_id(id)?;
+        let _guard = save_lock()?;
+        let _file = store.lock()?;
+        self.recover_object_locked(store)?;
+        let saved = self
+            .object_receipt(store, id, operation)?
+            .ok_or_else(|| error("invalid_receipt", "No matching operation receipt."))?;
+        let undo_id = format!("{id}-undo");
+        if let Some(undo) = self.object_receipt(store, &undo_id, operation)? {
+            return Ok(undo.receipt);
+        }
+        let mut transaction = saved;
+        transaction.receipt.id = undo_id;
+        if let Some(relocation) = &mut transaction.relocation {
+            for change in &mut transaction.changes {
+                if change.path == relocation.from {
+                    change.path.clone_from(&relocation.to);
+                }
+            }
+            std::mem::swap(&mut relocation.from, &mut relocation.to);
+        }
+        for change in &mut transaction.changes {
+            std::mem::swap(&mut change.before, &mut change.after);
+        }
+        self.run_object_transaction(store, &transaction, None)
+    }
+
+    fn run_object_transaction(
+        &self,
+        store: &BatchStore,
+        transaction: &Transaction,
+        staged_attachment: Option<crate::staging::StagedFile<'_>>,
+    ) -> Result<ObjectOperationReceipt, VaultError> {
+        for change in &transaction.changes {
+            self.check_write(Path::new(&change.path))?;
+            if self.read_change(&change.path)? != change.before {
+                return Err(stale());
+            }
+        }
+        if let Some(relocation) = &transaction.relocation {
+            self.check_write(Path::new(&relocation.to))?;
+            if self.read_change(&relocation.to)?.is_some() {
+                return Err(stale());
+            }
+        }
+        if let Some(binary) = &transaction.binary {
+            self.check_write(Path::new(&binary.path))?;
+            if self
+                .read_vault_file(&binary.path, 64 * 1024 * 1024)?
+                .is_some()
+            {
+                return Err(stale());
+            }
+        }
+        let pending = pending_name(store);
+        store.save_record(&pending, &Some(transaction))?;
+        crash_point("object_journal_written");
+        let applied = (|| {
+            if let Some(binary) = &transaction.binary {
+                let staged = staged_attachment
+                    .ok_or_else(|| error("invalid_object", "Missing staged attachment."))?;
+                let (parent, name) = binary
+                    .path
+                    .rsplit_once('/')
+                    .ok_or(VaultError::InvalidNotePath)?;
+                staged.commit_new(OsStr::new(name))?;
+                let directory = self.folder_directory(parent, false)?;
+                crate::durable::sync_directory_after(&directory, "created_directory")?;
+                crash_point("object_file_written");
+            }
+            if transaction.operation == Operation::Schema {
+                self.write_schema_files(&transaction.changes)?;
+            } else {
+                for change in &transaction.changes {
+                    self.write_object_change(change, true)?;
+                }
+            }
+            if let Some(relocation) = &transaction.relocation {
+                self.relocate_object(&relocation.from, &relocation.to)?;
+                crash_point("object_file_written");
+            }
+            for change in &transaction.changes {
+                let path = transaction
+                    .relocation
+                    .as_ref()
+                    .filter(|relocation| relocation.from == change.path)
+                    .map_or(change.path.as_str(), |relocation| relocation.to.as_str());
+                if self.read_change(path)? != change.after {
+                    return Err(stale());
+                }
+            }
+            if let Some(binary) = &transaction.binary
+                && !self.attachment_is_installed(binary)?
+            {
+                return Err(stale());
+            }
+            store.publish_record(&pending, &receipt_name(store, &transaction.receipt.id))?;
+            crash_point("object_receipt_written");
+            Ok(())
+        })();
+        if let Err(failure) = applied {
+            self.recover_object_locked(store)?;
+            return Err(failure);
+        }
+        Ok(transaction.receipt.clone())
+    }
+
+    fn write_object_change(&self, change: &Change, sync_directory: bool) -> Result<(), VaultError> {
+        if change.before == change.after {
+            return Ok(());
+        }
+        if let Some(before) = &change.before {
+            self.snapshot_before_write(
+                &change.path,
+                before.as_bytes(),
+                "object_change",
+                change.after.is_none(),
+            );
+        }
+        self.write_journal_change(&change.path, &change.before, &change.after, sync_directory)?;
+        crash_point("object_file_written");
+        Ok(())
+    }
+
+    fn write_schema_files(&self, changes: &[Change]) -> Result<(), VaultError> {
+        let changed: Vec<_> = changes
+            .iter()
+            .filter(|change| change.after != change.before)
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        // The journal is durable and these paths are distinct. Windows
+        // needs both a file flush and a write-through rename per file,
+        // so allow more outstanding I/O there. Elsewhere, flush files
+        // concurrently and sync each parent once before the receipt.
+        const WRITE_WORKERS: usize = if cfg!(windows) { 64 } else { 8 };
+        let chunk_size = changed.len().div_ceil(WRITE_WORKERS).max(16);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = changed
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        for change in chunk {
+                            self.write_object_change(change, false)?;
+                        }
+                        Ok::<(), VaultError>(())
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker
+                    .join()
+                    .map_err(|_| io::Error::other("schema write worker stopped"))??;
+            }
+            Ok::<(), VaultError>(())
+        })?;
+        let parents: std::collections::BTreeSet<_> = changed
+            .iter()
+            .map(|change| {
+                change
+                    .path
+                    .rsplit_once('/')
+                    .map_or("", |(parent, _)| parent)
+            })
+            .collect();
+        for path in parents {
+            let directory = self.folder_directory(path, false)?;
+            crate::durable::sync_directory_after(&directory, "note_directory")?;
+        }
+        Ok(())
+    }
+
+    fn attachment_is_installed(&self, binary: &BinaryCreate) -> Result<bool, VaultError> {
+        let (parent, name) = binary
+            .path
+            .rsplit_once('/')
+            .ok_or(VaultError::InvalidNotePath)?;
+        let metadata = match self
+            .folder_directory(parent, false)
+            .and_then(|directory| directory.symlink_metadata(name))
+        {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if !metadata.is_file() || (metadata.dev(), metadata.ino()) != binary.identity {
+            return Ok(false);
+        }
+        Ok(self
+            .read_vault_file(&binary.path, 64 * 1024 * 1024)?
+            .is_some_and(|bytes| Revision::of(&bytes).to_string() == binary.revision))
+    }
+
+    fn relocate_object(&self, from: &str, to: &str) -> Result<(), VaultError> {
+        let (from_parent, from_name) = from.rsplit_once('/').unwrap_or(("", from));
+        let (to_parent, to_name) = to.rsplit_once('/').unwrap_or(("", to));
+        let source = self.folder_directory(from_parent, false)?;
+        let target = self.folder_directory(to_parent, true)?;
+        crate::rename::rename_no_replace(
+            &source,
+            OsStr::new(from_name),
+            &target,
+            OsStr::new(to_name),
+        )?;
+        crate::durable::sync_directory_after(&source, "move_directories")?;
+        crate::durable::sync_directory_after(&target, "move_directories")?;
+        Ok(())
+    }
+
+    /// Called by writable hosts before opening the notebook for edits.
+    pub fn recover_object_operations(&self) -> Result<(), VaultError> {
+        let Some(store) = &self.batch_store else {
+            return Ok(());
+        };
+        let _guard = save_lock()?;
+        let _file = store.lock_for_reading()?;
+        self.recover_object_locked(store)
+    }
+
+    fn recover_object_locked(&self, store: &BatchStore) -> Result<(), VaultError> {
+        let pending = pending_name(store);
+        let Some(Some(transaction)) =
+            store.load_record::<Option<Transaction>>(&pending, "object journal")?
+        else {
+            return Ok(());
+        };
+        if self
+            .object_receipt(store, &transaction.receipt.id, transaction.operation)?
+            .is_none()
+        {
+            if let Some(relocation) = &transaction.relocation
+                && self.read_change(&relocation.from)?.is_none()
+            {
+                let moved = transaction
+                    .changes
+                    .iter()
+                    .find(|change| change.path == relocation.from)
+                    .ok_or_else(|| error("invalid_receipt", "The journal has no source note."))?;
+                if self.read_change(&relocation.to)? != moved.after {
+                    return Err(stale());
+                }
+                self.relocate_object(&relocation.to, &relocation.from)?;
+            }
+            for change in transaction.changes.iter().rev() {
+                if change.before != change.after && self.read_change(&change.path)? == change.after
+                {
+                    self.write_change(&change.path, &change.after, &change.before)?;
+                }
+            }
+            if let Some(binary) = &transaction.binary
+                && self.attachment_is_installed(binary)?
+            {
+                let (parent, name) = binary
+                    .path
+                    .rsplit_once('/')
+                    .ok_or(VaultError::InvalidNotePath)?;
+                let directory = self.folder_directory(parent, false)?;
+                directory.remove_file(name)?;
+                crate::durable::sync_directory_after(&directory, "deleted_file_directory")?;
+            }
+        }
+        store.save_record(&pending, &Option::<Transaction>::None)?;
+        Ok(())
+    }
+}
+
+fn preview_id(fingerprint: &str) -> String {
+    format!(
+        "{fingerprint}-{:016x}{:016x}",
+        crate::staging::random(),
+        crate::staging::random()
+    )
+}
+
+fn validate_id(id: &str) -> Result<(), VaultError> {
+    if id.split_once('-').is_some_and(|(fingerprint, nonce)| {
+        fingerprint.len() == 64
+            && nonce.len() == 32
+            && fingerprint
+                .bytes()
+                .chain(nonce.bytes())
+                .all(|byte| byte.is_ascii_hexdigit())
+    }) {
+        Ok(())
+    } else {
+        Err(error("invalid_receipt", "Invalid object operation ID."))
+    }
+}
+
+fn validate_path(path: &str) -> Result<(), VaultError> {
+    pkm_core::portable::check_relative_path(path).map_err(|_| VaultError::InvalidNotePath)?;
+    if path.split('/').any(|part| part.starts_with('.')) {
+        return Err(VaultError::InvalidNotePath);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_journal_recovers_after_each_publication_step() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault.seed_object_notebook(false).unwrap();
+        std::fs::create_dir(root.path().join("Notes")).unwrap();
+        for index in 0..3 {
+            std::fs::write(
+                root.path().join(format!("Notes/{index}.md")),
+                "---\ntype: Note\n---\nbody",
+            )
+            .unwrap();
+        }
+        let action = SchemaChange::Add {
+            key: "weight".into(),
+            kind: pkm_objects::PropertyKind::Number,
+            preset: Some(3.into()),
+        };
+        let (_, transaction) = vault.build_schema_change("Note", &action).unwrap();
+        let store = vault.object_store().unwrap();
+        let pending = pending_name(store);
+        let receipt = receipt_name(store, &transaction.receipt.id);
+        for count in 0..=transaction.changes.len() {
+            store.save_record(&pending, &Some(&transaction)).unwrap();
+            for change in transaction.changes.iter().take(count) {
+                vault
+                    .write_change(&change.path, &change.before, &change.after)
+                    .unwrap();
+            }
+            vault.recover_object_operations().unwrap();
+            vault.recover_object_operations().unwrap();
+            for change in &transaction.changes {
+                assert_eq!(vault.read_change(&change.path).unwrap(), change.before);
+            }
+        }
+        store.save_record(&pending, &Some(&transaction)).unwrap();
+        vault.write_schema_files(&transaction.changes).unwrap();
+        store.publish_record(&pending, &receipt).unwrap();
+        assert!(
+            store
+                .load_record::<Transaction>(&pending, "pending")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            vault
+                .object_receipt(store, &transaction.receipt.id, Operation::Schema)
+                .unwrap()
+                .unwrap()
+                .receipt
+                .id,
+            transaction.receipt.id
+        );
+        vault.recover_object_operations().unwrap();
+        for change in &transaction.changes {
+            assert_eq!(vault.read_change(&change.path).unwrap(), change.after);
+        }
+    }
+}

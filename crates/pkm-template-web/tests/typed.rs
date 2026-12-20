@@ -1,7 +1,7 @@
 //! Typed creates through the lazy template boundary give exactly what
 //! desktop and MCP give for the same profile and time.
 
-use pkm_template_web::{new_note, note_types, profile_presets, status};
+use pkm_template_web::{new_note, note_types, status};
 use serde_json::{Value, json};
 
 fn profile() -> Value {
@@ -107,36 +107,4 @@ fn the_type_list() {
             .as_bytes(),
     );
     assert_eq!(code, status::PROFILE_ERROR);
-}
-
-#[test]
-fn the_web_offers_the_desktops_presets() {
-    let presets: Value = serde_json::from_str(&profile_presets()).unwrap();
-    let names: Vec<&str> = presets["presets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|preset| preset["preset"].as_str().unwrap())
-        .collect();
-    let expected: Vec<String> = pkm_profile::Preset::ALL
-        .iter()
-        .map(|preset| {
-            serde_json::to_value(preset)
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    assert_eq!(names, expected);
-    assert_eq!(presets["max"], pkm_profile::MAX_LEVEL);
-    for (preset, value) in pkm_profile::Preset::ALL
-        .iter()
-        .zip(presets["presets"].as_array().unwrap())
-    {
-        let profile = preset.profile();
-        assert_eq!(value["label"], preset.label());
-        assert_eq!(value["nesting"], profile.nesting);
-        assert_eq!(value["structure"], profile.structure);
-    }
 }

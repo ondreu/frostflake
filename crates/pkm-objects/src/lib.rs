@@ -9,6 +9,8 @@
 //! the vault layer reads the files and writes through its batch path, so the
 //! same rules serve desktop, web, Android, and MCP.
 
+pub mod notebook;
+pub mod schema;
 pub mod seed;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1354,6 +1356,52 @@ pub fn default_types() -> TypeSet {
         version: VERSION,
         types,
     }
+}
+
+/// Built-in definitions installed in a new object notebook.
+pub fn object_notebook_types() -> TypeSet {
+    let mut set = default_types();
+    let property = |key: &str, kind: PropertyKind, default: Option<Json>| Property {
+        key: key.into(),
+        kind,
+        default,
+        target: None,
+    };
+    for (name, plural, icon, properties) in [
+        (
+            "Inbox item",
+            "Inbox",
+            "inbox",
+            vec![
+                property("processed", PropertyKind::Checkbox, Some(Json::Bool(false))),
+                property("processed_to", PropertyKind::Text, None),
+            ],
+        ),
+        (
+            "File",
+            "Files",
+            "file",
+            vec![property("file", PropertyKind::Text, None)],
+        ),
+        ("Daily", "Daily", "calendar", Vec::new()),
+    ] {
+        set.types.push(ObjectType {
+            name: name.into(),
+            plural: plural.into(),
+            folder: plural.into(),
+            template: format!("Templates/{name}.md"),
+            icon: icon.into(),
+            properties,
+            file_name: default_file_name(),
+            base: String::new(),
+            view: BaseView::default(),
+            template_body: None,
+        });
+    }
+    for kind in &mut set.types {
+        kind.base = notebook::NotebookKind::Objects.type_base(kind);
+    }
+    set
 }
 
 /// The template text a new vault ships for `type_name` (`Templates/<name>.md`),

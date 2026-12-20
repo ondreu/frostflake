@@ -159,7 +159,9 @@ const probeScript = `(() => {
     welcome: 'button[aria-label="Create a notebook"]',
     form: '#create-heading',
     progress: '[data-create-stage="creating"], [data-create-stage="starters"], [data-create-stage="ready"]',
-    explorer: 'nav[aria-label="Files"] button[title$=".md"]',
+    // Load fixtures have root notes. A new object notebook's starter notes
+    // are inside collapsed type folders, so its Notes row is the ready signal.
+    explorer: 'nav[aria-label="Files"] button[title$=".md"], nav[aria-label="Files"] button[data-explorer-folder="Notes"]',
     editor: '.doc-scroll',
     failure: '[role="alert"]',
   };
@@ -271,11 +273,7 @@ try {
     await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill(`Perf ${Date.now() % 100000}`);
     await page.getByRole("button", { name: "Create notebook" }).waitFor({ state: "visible", timeout: 30000 });
-    // The submit button stays disabled until the lazy profile presets load.
-    await page.waitForFunction(() => {
-      const submit = document.querySelector("form.welcome-card button[type=submit]");
-      return submit instanceof HTMLButtonElement && !submit.disabled;
-    }, null, { timeout: 30000 });
+    assert.equal(await page.getByRole("button", { name: "Create notebook" }).isEnabled(), true);
     await page.evaluate(() => {
       const clickedAt = Date.now();
       sessionStorage.setItem("ff:createClickedAt", String(clickedAt));

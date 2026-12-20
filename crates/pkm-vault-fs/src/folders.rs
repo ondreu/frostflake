@@ -174,7 +174,7 @@ impl Vault {
         self.build_folder_plan(action).map(|(plan, _)| plan)
     }
 
-    fn folder_directory(&self, path: &str, create: bool) -> io::Result<Dir> {
+    pub(crate) fn folder_directory(&self, path: &str, create: bool) -> io::Result<Dir> {
         let mut directory = self.root.try_clone()?;
         for component in path.split('/').filter(|part| !part.is_empty()) {
             match directory.open_dir_nofollow(component) {
@@ -767,7 +767,7 @@ impl Vault {
         Ok(())
     }
 
-    fn read_change(&self, path: &str) -> Result<Option<String>, VaultError> {
+    pub(crate) fn read_change(&self, path: &str) -> Result<Option<String>, VaultError> {
         let (parent, name) = parent_and_name(path);
         let result = self
             .folder_directory(parent, false)
@@ -783,11 +783,23 @@ impl Vault {
         }
     }
 
-    fn write_change(
+    pub(crate) fn write_change(
         &self,
         path: &str,
         before: &Option<String>,
         after: &Option<String>,
+    ) -> Result<(), VaultError> {
+        self.write_journal_change(path, before, after, true)
+    }
+
+    /// The caller can defer syncing directories until all data files are
+    /// durable. It must sync every affected parent before publishing success.
+    pub(crate) fn write_journal_change(
+        &self,
+        path: &str,
+        before: &Option<String>,
+        after: &Option<String>,
+        sync_directory: bool,
     ) -> Result<(), VaultError> {
         let (parent, name) = parent_and_name(path);
         let directory = self.folder_directory(parent, before.is_none())?;
@@ -804,21 +816,29 @@ impl Vault {
                 }
                 let staged = stage_note(&directory, &Note::from_source(after.clone()), &original)?;
                 drop(original);
-                commit_note(staged, &directory, name, expected)?;
+                if sync_directory {
+                    commit_note(staged, &directory, name, expected)?;
+                } else {
+                    crate::replace_note(staged, &directory, name, expected)?;
+                }
             }
             (None, Some(after)) => {
                 let mut file = StagedFile::new_named(&directory)?;
                 file.write_all(after.as_bytes())?;
                 durable::sync_file(file.as_file(), "created_file")?;
                 file.commit_new(name)?;
-                durable::sync_directory_after(&directory, "created_file_directory")?;
+                if sync_directory {
+                    durable::sync_directory_after(&directory, "created_file_directory")?;
+                }
             }
             (Some(_), None) => {
                 if self.read_change(path)? != *before {
                     return Err(stale());
                 }
                 directory.remove_file(name)?;
-                durable::sync_directory_after(&directory, "deleted_file_directory")?;
+                if sync_directory {
+                    durable::sync_directory_after(&directory, "deleted_file_directory")?;
+                }
             }
             (None, None) => {}
         }

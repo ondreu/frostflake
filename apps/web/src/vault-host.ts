@@ -2,7 +2,7 @@
 // private storage (OPFS, or IndexedDB where OPFS is missing), listed by
 // `VaultList`. Opening a vault loads the page at `?vault=<id>`.
 
-import type { KnownVault, PresetChoice, ProfileChoice, VaultHost } from "../../../packages/ui/src/welcome.tsx";
+import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome.tsx";
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history.ts";
 import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
@@ -18,7 +18,6 @@ export function vaultUrl(vault: BrowserVault): string {
 
 export function webVaultHost(
   list: VaultList,
-  presets: () => Promise<{ presets: PresetChoice[]; max: number }>,
   go: (url: string) => void = (url) => location.assign(url),
   core?: Core,
   currentVault?: BrowserVault,
@@ -32,15 +31,12 @@ export function webVaultHost(
     async listVaults(): Promise<KnownVault[]> {
       return list.list();
     },
-    async presets() {
-      return await presets();
-    },
-    async createVault(_folder, name, profile: ProfileChoice, options) {
-      const vault = list.create(name, opfsUnavailableReason() ? "indexeddb" : "opfs", profile);
+    async createVault(_folder, name, options) {
+      const vault = list.create(name, opfsUnavailableReason() ? "indexeddb" : "opfs");
       // Seed a new vault from the shared core plan; the host only writes
       // bytes through the store. A store that was already used is refused
       // by the empty check, as on desktop, and the vault is not listed.
-      if (core && options?.intent !== "join" && options?.starterContent !== false) {
+      if (core && options?.intent !== "join") {
         const { store } = await openStore(core, vault.store, vault.location);
         if ((await store.list()).length > 0) {
           list.forget(vault.id);
@@ -49,7 +45,7 @@ export function webVaultHost(
         const now = new Date();
         const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
         const encoder = new TextEncoder();
-        for (const file of await core.seedPlan(today)) {
+        for (const file of await core.seedPlan(today, true, options?.starterContent !== false)) {
           await store.writeIf(file.path, encoder.encode(file.source), null);
         }
       }

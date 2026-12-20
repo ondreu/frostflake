@@ -89,7 +89,16 @@ pub(crate) fn retry_busy<T>(operation: impl FnMut() -> io::Result<T>) -> io::Res
 
 /// Moves `from` over `to` in `directory`, replacing it, written through.
 pub(crate) fn replace(directory: &Dir, from: &OsStr, to: &OsStr) -> io::Result<()> {
-    replace_across(directory, from, directory, to)
+    let path = final_path(directory.as_raw_handle())?;
+    let from = path.join(from);
+    let to = path.join(to);
+    retry_busy(|| {
+        move_file(
+            &from,
+            &to,
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    })
 }
 
 /// Moves `from_dir/from` over `to_dir/to`, replacing it, written through.
@@ -461,7 +470,11 @@ pub(crate) fn copy_metadata(original: &File, staged: &File) -> io::Result<()> {
         copy.write_all(&bytes)?;
         copy.sync_all()?;
     }
-    set_attributes(staged, attributes(original)?)
+    let original_attributes = attributes(original)?;
+    if attributes(staged)? != original_attributes {
+        set_attributes(staged, original_attributes)?;
+    }
+    Ok(())
 }
 
 /// Refuses a save when the note's attributes or streams changed after

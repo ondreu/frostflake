@@ -38,6 +38,14 @@ async function applyFolder(plan: FolderPlan, kind: FolderAction["kind"]): Promis
 }
 
 export const tauriHost: NoteHost = {
+  notebookKind: () => invoke("notebook_kind"),
+  findFileWrapper: (path) => invoke("find_file_wrapper", { path }),
+  previewSchemaChange: (typeName, change) => invoke("preview_schema_change", { typeName, change }),
+  applySchemaChange: (typeName, change, id) => invoke("apply_schema_change", { typeName, change, id }),
+  undoSchemaChange: (id) => invoke("undo_schema_change", { id }),
+  previewTypeChange: (path, newType, mode) => invoke("preview_type_change", { path, newType, mode }),
+  applyTypeChange: (path, newType, mode, id) => invoke("apply_type_change", { path, newType, mode, id }),
+  undoTypeChange: (id) => invoke("undo_type_change", { id }),
   planFolder: (action: FolderAction) => invoke<FolderPlan>("plan_folder", { action }),
   moveFolder: (plan) => applyFolder(plan, "move"),
   renameFolder: (plan) => applyFolder(plan, "move"),

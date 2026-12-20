@@ -10,8 +10,8 @@
 //   tauri-driver &   # listens on 127.0.0.1:4444
 //   node scripts/desktop_welcome.mjs apps/desktop/src-tauri/target/debug/pkm-desktop
 //
-// Checks: creating a vault (name, folder, a preset and a slider) makes the
-// folder, saves the profile in app config and the vault in the list as
+// Checks: creating a notebook puts its marker in the chosen folder and
+// saves the vault in the list as
 // writable, and opens the editor on it; after a restart the vault is under
 // Recent vaults and opens from there; a folder from another app opens
 // read-only and stays byte for byte as it was; a non-empty folder is
@@ -119,7 +119,7 @@ try {
     JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" }));
   const before = await files(obsidian);
 
-  // 1. Create a notebook: its name, where, and how notes are organized.
+  // 1. Create an object notebook at the chosen location.
   let window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
@@ -131,14 +131,7 @@ try {
   await window.click(await window.button("Choose a folder…"));
   const target = join(places, "Field notes");
   await window.until("return document.querySelector('.welcome-location')?.textContent === `The vault will be the new folder ${arguments[0]}.`", target);
-  await window.click(await window.css(".welcome-options summary"));
-  await window.run(`const select = document.querySelector('.welcome-profile select');
-    select.value = 'para'; select.dispatchEvent(new Event('change', { bubbles: true }));`);
-  await window.until("return document.querySelector('.welcome-slider strong')?.textContent === 'A few folders'");
-  await window.run(`const slider = document.querySelectorAll('.welcome-slider input')[0];
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '3');
-    slider.dispatchEvent(new Event('input', { bubbles: true }));`);
-  await window.until("return document.querySelector('.welcome-slider strong')?.textContent === 'Deep folders by type and date'");
+  assert.equal(await window.run("return !!document.querySelector('.welcome-profile, .welcome-slider')"), false);
   await snap(window, "desktop-create-vault");
   await window.click(await window.button("Create notebook"));
   // The page starts over on the new vault.
@@ -152,24 +145,24 @@ try {
   {
     const seeded = await files(target);
     const expectedPaths = [
-      ".frostflake/tasks.json",
+      ".frostflake/notebook.json", ".frostflake/tasks.json",
       ".frostflake/home/layout.json",
       ".frostflake/home/cards/tasks.html", ".frostflake/home/cards/notes.html",
       ".frostflake/home/cards/quick-capture.html", ".frostflake/home/cards/daily-note.html",
       "Templates/Note.md", "Templates/Person.md", "Templates/Project.md",
       "Templates/Meeting.md", "Templates/Book.md", "Templates/Idea.md",
-      "Templates/Task.md", "Templates/Daily.md",
-      "Notes.base", "People.base", "Projects.base", "Meetings.base",
-      "Books.base", "Ideas.base", "Tasks/Task.base",
-      "Inbox.base", "Tasks.base",
-      "Start here.md", "Inbox/Welcome capture.md", "Projects/Atlas.md",
+      "Templates/Task.md", "Templates/Daily.md", "Templates/Inbox item.md", "Templates/File.md",
+      "Views/Notes.base", "Views/People.base", "Views/Projects.base", "Views/Meetings.base",
+      "Views/Books.base", "Views/Ideas.base", "Views/Tasks.base",
+      "Views/Inbox.base", "Views/Daily.base", "Views/Files.base",
+      "Notes/Start here.md", "Inbox/Welcome capture.md", "Projects/Atlas.md",
       "People/Ada Example.md", "Tasks/Plan the week.md",
     ];
     assert.deepEqual(
       Object.keys(seeded).filter((path) => !path.startsWith("Daily/")).sort(),
       expectedPaths.sort(),
     );
-    const startHere = Buffer.from(seeded["Start here.md"], "hex").toString("utf8");
+    const startHere = Buffer.from(seeded["Notes/Start here.md"], "hex").toString("utf8");
     assert.ok(startHere.includes("Welcome to your new vault"), "starter note seeded");
     const dailyPath = Object.keys(seeded).find((path) => path.startsWith("Daily/"));
     assert.match(dailyPath, /^Daily\/\d{4}-\d{2}-\d{2}\.md$/, "today's daily note seeded");
@@ -179,10 +172,8 @@ try {
       assert.ok(template.includes("frostflake:"), `${name} definition seeded`);
     }
   }
-  const profiles = await readdir(join(workspace, "config", "profiles"));
-  assert.equal(profiles.length, 1);
-  const profile = JSON.parse(await readFile(join(workspace, "config", "profiles", profiles[0]), "utf8"));
-  assert.deepEqual(profile, { preset: "para", nesting: 3, structure: 2 });
+  const marker = JSON.parse(await readFile(join(target, ".frostflake", "notebook.json"), "utf8"));
+  assert.deepEqual(marker, { version: 1, kind: "objects" });
   let known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   assert.deepEqual(known.map((vault) => [vault.name, vault.kind, vault.writable, vault.location]),
     [["Field notes", "app", true, target]]);
@@ -429,7 +420,7 @@ try {
   await window.until("return document.querySelector('.sync-setup[aria-label=\"Join a synced vault\"]') !== null");
   assert.deepEqual(await files(join(places, "Paired notes")), {});
 
-  console.log("Desktop welcome checks passed: a vault created with a preset and a slider (folder, profile in app config, "
+  console.log("Desktop welcome checks passed: an object notebook created in the chosen folder (marker, "
     + "writable entry), reopened from Recent vaults after a restart; a non-empty folder refused with nothing written; "
     + "a folder from another app opened read-only and left byte for byte.");
 } finally {

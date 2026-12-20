@@ -267,26 +267,6 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     (status::OK, result.to_string())
 }
 
-/// The presets a new vault can start from, with where each puts the
-/// sliders, and the sliders' highest value, as JSON
-/// `{"presets": [{"preset", "label", "nesting", "structure"}], "max"}`:
-/// the same choices the desktop offers.
-pub fn profile_presets() -> String {
-    let presets: Vec<serde_json::Value> = pkm_profile::Preset::ALL
-        .iter()
-        .map(|preset| {
-            let profile = preset.profile();
-            serde_json::json!({
-                "preset": preset,
-                "label": preset.label(),
-                "nesting": profile.nesting,
-                "structure": profile.structure,
-            })
-        })
-        .collect();
-    serde_json::json!({ "presets": presets, "max": pkm_profile::MAX_LEVEL }).to_string()
-}
-
 /// The profile's object types and navigation as JSON, for the "new note"
 /// menu (`null` profile: the plain default).
 pub fn note_types(profile: &[u8]) -> (i32, String) {
@@ -310,7 +290,7 @@ pub fn note_types(profile: &[u8]) -> (i32, String) {
     (
         status::OK,
         serde_json::json!({
-            "preset": profile.preset.label(),
+            "preset": profile.layout_name(),
             "navigation": profile.navigation(),
             "variables": pkm_profile::VARIABLES,
             "types": profile.object_types(),
@@ -393,13 +373,6 @@ pub unsafe extern "C" fn pkm_note_types(ptr: *const u8, len: usize) -> i32 {
     let (code, json) = note_types(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
-}
-
-/// The presets a new vault can start from (see [`profile_presets`]).
-#[unsafe(no_mangle)]
-pub extern "C" fn pkm_profile_presets() -> i32 {
-    set_result(profile_presets().into_bytes());
-    status::OK
 }
 
 #[cfg(test)]

@@ -178,6 +178,8 @@ impl Vault {
                 "a base file is a vault path ending in .base".into(),
             ));
         }
+        let target = self.notebook_kind()?.file_path(path, None);
+        let path = target.as_str();
         // Materialise over the same rows the automatic query evaluates:
         // cached notes plus file facts for the rest.
         let empty_properties: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();

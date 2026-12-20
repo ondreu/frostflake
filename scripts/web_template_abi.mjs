@@ -50,13 +50,7 @@ assert.equal(error.code, "unknown_type");
 const [typesStatus, types] = call("pkm_note_types", profile);
 assert.equal(typesStatus, 0, JSON.stringify(types));
 assert.ok(types.types.some((kind) => kind.name === "Meeting"), JSON.stringify(types));
-const presetStatus = wasm.pkm_profile_presets();
-const presetOut = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
-const presets = JSON.parse(new TextDecoder().decode(presetOut));
-assert.equal(presetStatus, 0);
-assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "folders", "para", "johnny_decimal"]);
-assert.equal(presets.max, 3);
-assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
+assert.equal(wasm.pkm_profile_presets, undefined, "vault presets are no longer exported");
 
 // A Knap conditional and {{cursor}} rendered into a note, byte for byte.
 const template = "---\ntype: Person\n---\n\n# {{title}}\n\n{% if type %}Kind: {{type}}{% endif %}\n\n{{cursor}}Tail {{date}}.\n";

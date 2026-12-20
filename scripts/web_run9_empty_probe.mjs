@@ -101,6 +101,13 @@ try {
   const vaultId = new URL(first.url()).searchParams.get("vault");
   assert.match(vaultId ?? "", /^[0-9a-f]{32}$/, "synthetic notebook was not created");
   const location = `notes-${vaultId}`;
+  // With starter notes unchecked, only the marker and the ten type
+  // templates and views belong to the initial object notebook.
+  const seedPlan = await first.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20", true, false));
+  const seeded = seedPlan.map(({ path, source }) => [path, Buffer.from(source).toString("base64")]);
+  assert.equal(seeded.length, 21);
+  assert.equal(fingerprint(seeded), "7fd1dc151ddc15f9aa2ce05b3890836e6915b8adcf0b86172563ded182c6c4d8",
+    "mandatory object notebook seed bytes or paths changed");
 
   // Synthetic notes and a custom artifact folder. CRLF and non-UTF-8 bytes
   // make any truncation or byte rewrite visible in the fingerprint.
@@ -113,7 +120,8 @@ try {
   await first.evaluate(async (files) => {
     await Promise.all(files.map(([path, bytes]) => window.pkmSpike.store.put(path, new Uint8Array(bytes))));
   }, [...original].map(([path, bytes]) => [path, [...bytes]]));
-  const expected = new Map([...original].map(([path, bytes]) => [path, Buffer.from(bytes).toString("base64")]));
+  const expected = new Map(seeded);
+  for (const [path, bytes] of original) expected.set(path, Buffer.from(bytes).toString("base64"));
   baseline = fingerprint(expected);
 
   const snapshot = () => first.evaluate(async () => {

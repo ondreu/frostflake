@@ -103,11 +103,6 @@ async function defaultStore(core: Core, kind: "opfs" | "indexeddb", location: st
   return (await import("./storage.ts")).openStore(core, kind, location);
 }
 
-async function defaultProfile(core: Core) {
-  const { max } = await core.presets();
-  return { preset: "folders" as const, nesting: Math.min(1, max), structure: Math.min(2, max) };
-}
-
 export function webImportHost(
   core: Core,
   vaults: VaultList,
@@ -277,7 +272,7 @@ export function webImportHost(
         throw new Error("Could not write the import report. The new vault was not added.");
       }
 
-      const profile = await defaultProfile(core);
+      const profile = { preset: "folders" as const, nesting: 1, structure: 2 };
       let vault: BrowserVault;
       try {
         vault = vaults.create(target, kind, profile, id);

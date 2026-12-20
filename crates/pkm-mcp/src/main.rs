@@ -1668,6 +1668,42 @@ struct UndoFolder {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct PreviewSchemaChange {
+    type_name: String,
+    /// An add (action, key, kind and optional preset), remove (action and
+    /// key), or rename (action, key and to).
+    change: serde_json::Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ApplySchemaChange {
+    type_name: String,
+    /// The same action, key and action-specific fields passed to the preview.
+    change: serde_json::Value,
+    /// The ID returned by preview_schema_change.
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PreviewTypeChange {
+    path: String,
+    new_type: String,
+    /// Either {"mode":"template"} or {"mode":"map","mapping":{"old":"new"}}.
+    /// Map an old key to null to drop it.
+    mode: serde_json::Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ApplyTypeChange {
+    path: String,
+    new_type: String,
+    /// The same mode and mapping passed to the preview.
+    mode: serde_json::Value,
+    /// The ID returned by preview_type_change.
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PinNote {
     /// Path to an existing note relative to the vault root.
     path: String,
@@ -2914,13 +2950,13 @@ impl Server {
         _audit_log: Option<PathBuf>,
     ) -> Self {
         let allow_write = allow_write
-            && match vault.recover_folder_operations() {
+            && match vault
+                .recover_folder_operations()
+                .and_then(|()| vault.recover_object_operations())
+            {
                 Ok(()) => true,
                 Err(error) => {
-                    eprintln!(
-                        "pkm-mcp: folder operation recovery failed: {}",
-                        error.code()
-                    );
+                    eprintln!("pkm-mcp: vault operation recovery failed: {}", error.code());
                     false
                 }
             };
@@ -3002,6 +3038,10 @@ impl Server {
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_folder");
             tool_router.remove_route("undo_folder");
+            tool_router.remove_route("undo_type_change");
+            tool_router.remove_route("apply_type_change");
+            tool_router.remove_route("undo_schema_change");
+            tool_router.remove_route("apply_schema_change");
             tool_router.remove_route("rename_object_type");
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
@@ -5956,6 +5996,132 @@ impl Server {
     }
 
     #[tool(
+        description = "Preview an object notebook schema change and return its plan ID without writing.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_schema_change(
+        &self,
+        Parameters(input): Parameters<PreviewSchemaChange>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let change = serde_json::from_value(input.change)
+            .map_err(|_| ErrorData::invalid_params("Invalid object notebook change", None))?;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.preview_schema_change(&input.type_name, &change)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Apply a previewed object notebook schema change by its plan ID. Requires --allow-write.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn apply_schema_change(
+        &self,
+        Parameters(input): Parameters<ApplySchemaChange>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        let change = serde_json::from_value(input.change)
+            .map_err(|_| ErrorData::invalid_params("Invalid object notebook change", None))?;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.apply_schema_change(&input.type_name, &change, &input.id)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Undo an object notebook schema change by its receipt ID. Requires --allow-write.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn undo_schema_change(
+        &self,
+        Parameters(input): Parameters<UndoFolder>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.undo_schema_change(&input.id))
+            .await
+            .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Preview an object notebook type change and return its plan ID without writing.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_type_change(
+        &self,
+        Parameters(input): Parameters<PreviewTypeChange>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mode = serde_json::from_value(input.mode)
+            .map_err(|_| ErrorData::invalid_params("Invalid object notebook mode", None))?;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.preview_type_change(&input.path, &input.new_type, &mode)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Apply a previewed object notebook type change by its plan ID. Requires --allow-write.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn apply_type_change(
+        &self,
+        Parameters(input): Parameters<ApplyTypeChange>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        let mode = serde_json::from_value(input.mode)
+            .map_err(|_| ErrorData::invalid_params("Invalid object notebook mode", None))?;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.apply_type_change(&input.path, &input.new_type, &mode, &input.id)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Undo an object notebook type change by its receipt ID. Requires --allow-write.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn undo_type_change(
+        &self,
+        Parameters(input): Parameters<UndoFolder>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.undo_type_change(&input.id))
+            .await
+            .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
         description = "Preview moving or deleting a folder tree. Returns entries, link edits, problems, collisions, and revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -8340,6 +8506,59 @@ mod tests {
 
     fn server(root: &std::path::Path, allow_write: bool) -> Server {
         Server::new(Vault::open(root).unwrap(), allow_write, None, None)
+    }
+
+    #[tokio::test]
+    async fn object_notebook_mcp_preview_apply_and_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault.seed_object_notebook(false).unwrap();
+        std::fs::create_dir(root.path().join("Notes")).unwrap();
+        let path = root.path().join("Notes/One.md");
+        let before = "---\r\ntype: Note\r\n---\r\nOriginal";
+        fs_write(&path, before);
+        let change = json!({"action": "add", "key": "score", "kind": "number", "preset": 3});
+        let reader = server(root.path(), false);
+        let preview = structured(
+            &reader
+                .preview_schema_change(call_params::<PreviewSchemaChange>(
+                    json!({"type_name": "Note", "change": change}),
+                ))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(preview["files"].as_array().unwrap().len(), 2);
+        let request = json!({"type_name": "Note", "change": change, "id": preview["id"]});
+        let denied = structured(
+            &reader
+                .apply_schema_change(call_params::<ApplySchemaChange>(request.clone()))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(denied["error"], "read_only");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let writer = Server::new(vault, true, None, None);
+        let applied = structured(
+            &writer
+                .apply_schema_change(call_params::<ApplySchemaChange>(request))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(applied["id"], preview["id"]);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("score: 3\r\n")
+        );
+        let undone = structured(
+            &writer
+                .undo_schema_change(call_params::<UndoFolder>(json!({"id": applied["id"]})))
+                .await
+                .unwrap(),
+        );
+        assert!(undone["id"].as_str().unwrap().ends_with("-undo"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 
     #[tokio::test]

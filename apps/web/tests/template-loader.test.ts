@@ -15,7 +15,6 @@ type FakeExports = Record<string, unknown> & {
   pkm_plan_note(ptr: number, len: number): number;
   pkm_plan_template_insert(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
-  pkm_profile_presets(): number;
 };
 
 function fakeTemplateModule() {
@@ -44,11 +43,6 @@ function fakeTemplateModule() {
     },
     pkm_note_types() {
       result = new TextEncoder().encode(JSON.stringify({ types: [{ name: "Note" }] }));
-      new Uint8Array(memory.buffer, 2048, result.length).set(result);
-      return 0;
-    },
-    pkm_profile_presets() {
-      result = new TextEncoder().encode(JSON.stringify({ presets: [{ preset: "para" }], max: 3 }));
       new Uint8Array(memory.buffer, 2048, result.length).set(result);
       return 0;
     },
@@ -95,7 +89,6 @@ test("loadTemplate loads on first create, caches, and a failure is a typed error
       target: "# A\n", template: "Body\n", title: "A", date: "2026-12-09", time: "09:05", at_byte: 4,
     }).patches, []);
     assert.deepEqual(loader.noteTypes(null), { ok: true, types: { types: [{ name: "Note" }] } });
-    assert.equal(loader.presets().max, 3);
 
     // A second load reuses the one module: no extra fetch on later creates.
     await loadTemplate("http://x/pkm_template.wasm");

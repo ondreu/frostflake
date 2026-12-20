@@ -4,7 +4,7 @@
 // see each other's files. A vault made here is the app's and writable.
 // Self-contained (type imports only) so `node --test` runs it directly.
 
-import type { KnownVault, ProfileChoice } from "../../../packages/ui/src/welcome.tsx";
+import type { KnownVault } from "../../../packages/ui/src/welcome.tsx";
 
 export const LIST_KEY = "rust-pkm.vaults";
 /** Ids removed in any tab, so a stale list from another tab cannot revive them. */
@@ -14,7 +14,12 @@ const FORGOTTEN_KEY = "rust-pkm.vaults-forgotten";
 export type StoreKind = "opfs" | "indexeddb";
 
 /** A vault in this browser: the desktop's entry, plus its storage and profile. */
-export type BrowserVault = KnownVault & { store: StoreKind; profile: ProfileChoice };
+type FolderProfile = {
+  preset: "kepano" | "folders" | "para" | "johnny_decimal";
+  nesting: number;
+  structure: number;
+};
+export type BrowserVault = KnownVault & { store: StoreKind; profile?: FolderProfile };
 
 /** The part of `Storage` the list needs. */
 export type ListStorage = Pick<Storage, "getItem" | "setItem">;
@@ -77,14 +82,15 @@ export class VaultList {
   }
 
   /** Adds a new vault named `name` (trimmed, not empty), stored in `store`. */
-  create(name: string, store: StoreKind, profile: ProfileChoice, id = newId()): BrowserVault {
+  create(name: string, store: StoreKind, profile?: FolderProfile, id = newId()): BrowserVault {
     const trimmed = name.trim();
     if (!trimmed) throw new Error("Name the vault.");
     if (this.list().some((vault) => vault.name === trimmed)) {
       throw new Error(`This browser already has a vault named ${trimmed}. Choose another name.`);
     }
     const vault: BrowserVault = {
-      id, name: trimmed, kind: "app", writable: true, last_opened: this.now(), location: `notes-${id}`, store, profile,
+      id, name: trimmed, kind: "app", writable: true, last_opened: this.now(), location: `notes-${id}`, store,
+      ...(profile === undefined ? {} : { profile }),
     };
     this.save([vault, ...this.list()]);
     return vault;
