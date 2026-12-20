@@ -1249,16 +1249,24 @@ async function scenario(kind, url, workspace) {
   const split = await selectText(page, "👋🏽", { from: 1, length: 1 });
   let surrogateSelection = "snapped by the browser";
   if (split.start === split.wanted) {
+    const before = await markdown(page).inputValue();
     await page.keyboard.insertText("x");
-    assert.equal(await save(page), BROKEN_CHARACTER);
-    surrogateSelection = "refused by the editor";
-    await page.keyboard.press("Control+z");
+    const broken = await markdown(page).evaluate((field) =>
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(field.value));
+    if (broken) {
+      assert.equal(await save(page), BROKEN_CHARACTER);
+      surrogateSelection = "refused by the editor";
+    } else {
+      // The browser replaced the whole character instead (Chromium snaps an
+      // insertion to the cluster): nothing broken can reach the note.
+      surrogateSelection = "snapped by the browser on input";
+    }
     await markdown(page).evaluate((field, text) => {
       if (field.value === text) return;
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
       set.call(field, text);
       field.dispatchEvent(new Event("input", { bubbles: true }));
-    }, fixture[DAILY].replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"));
+    }, before);
     await save(page);
   }
   assert.deepEqual((await exportStore(page))[DAILY], encode(fixture[DAILY]));
@@ -1300,8 +1308,8 @@ async function scenario(kind, url, workspace) {
   // versions and the note keeps the agent's bytes until the user chooses.
   await writeFile(join(vault, DAILY), afterTabs);
   assert.equal((await mcp.tool("read_note", { path: DAILY })).structuredContent.revision, sha256(afterTabs));
-  await selectText(page, "- [x]", { length: 0 });
-  await typeOver(page, "Mine ");
+  // The agent edits the vault copy first; its bytes reach the browser store
+  // right after the typing, before the Source field's autosave runs.
   const agentStart = afterTabs.indexOf(encode("- [x]"));
   const agentEdit = await mcp.tool("edit_note", {
     path: DAILY, expected_revision: sha256(afterTabs), start_byte: agentStart, end_byte: agentStart,
@@ -1309,6 +1317,8 @@ async function scenario(kind, url, workspace) {
   });
   const agentBytes = await readFile(join(vault, DAILY));
   assert.equal(agentEdit.structuredContent.revision, sha256(agentBytes));
+  await selectText(page, "- [x]", { length: 0 });
+  await typeOver(page, "Mine ");
   await putExternal(page, DAILY, agentBytes);
   await save(page);
   await page.locator(".draft-conflict").waitFor();

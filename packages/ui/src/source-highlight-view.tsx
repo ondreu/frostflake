@@ -21,6 +21,12 @@ import { hasLoneSurrogate, rebaseSourceEdit } from "./source-edit-model";
 
 const SAVE_AFTER_MS = 800;
 
+// The BOM is not shown in the field (an invisible character a Backspace at
+// the very start would silently delete); every save writes it back.
+const bomOf = (raw: string) => raw.startsWith("\uFEFF") ? "\uFEFF" : "";
+const shown = (raw: string) => visible(raw).slice(bomOf(raw).length);
+const patchFor = (raw: string, value: string) => sessionPatch(0, raw, bomOf(raw) + value, lineEnding(raw));
+
 /** The coloured layer: the same text, in the same grid cell as the field. */
 export function SourceHighlight({ source }: { source: string }) {
   const tokens = useMemo(() => highlightMarkdownSource(source), [source]);
@@ -43,7 +49,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
 }) {
-  const [text, setText] = useState(() => visible(note.source));
+  const [text, setText] = useState(() => shown(note.source));
   const current = useRef(text);
   const base = useRef(note);
   const dirty = useRef(false);
@@ -61,7 +67,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
   useEffect(() => {
     if (dirty.current) return;
     base.current = note;
-    const next = visible(note.source);
+    const next = shown(note.source);
     current.current = next;
     setText(next);
   }, [note.path, note.revision, note.source]);
@@ -77,7 +83,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
       onStatus(t("editor.brokenCharacter", "The text holds a broken character (half of a surrogate pair). Fix it before saving."));
       return;
     }
-    const patch = sessionPatch(0, from.source, value, lineEnding(from.source));
+    const patch = patchFor(from.source, value);
     if (!patch) {
       dirty.current = false;
       setPhase("clean");
@@ -110,8 +116,8 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
             // edit is replayed on the latest bytes, at the latest revision.
             // Text typed while the save ran rebases with it.
             const typed = current.current;
-            const merged = rebaseSourceEdit(visible(from.source), typed, visible(latest.source));
-            const again = merged === null ? null : sessionPatch(0, latest.source, merged, lineEnding(latest.source));
+            const merged = rebaseSourceEdit(shown(from.source), typed, shown(latest.source));
+            const again = merged === null ? null : patchFor(latest.source, merged);
             if (merged !== null) {
               current.current = merged;
               setText(merged);
@@ -125,11 +131,11 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
               done(await host.editNote({ path: latest.path, revision: latest.revision, patches: [again] }), merged);
               return;
             }
-            const minePatch = sessionPatch(0, from.source, typed, lineEnding(from.source));
+            const minePatch = patchFor(from.source, typed);
             const mine = minePatch ? applyPatch(from.source, 0, minePatch) : from.source;
             dirty.current = false;
             base.current = latest;
-            current.current = visible(latest.source);
+            current.current = shown(latest.source);
             setText(current.current);
             setPhase("clean");
             onSaved(latest);
@@ -165,7 +171,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
     setPhase("dirty");
     setText(value);
     const from = base.current;
-    const patch = sessionPatch(0, from.source, value, lineEnding(from.source));
+    const patch = patchFor(from.source, value);
     if (host.putDraft && patch) {
       drafts.enqueuePut({
         path: from.path, baseRevision: from.revision, baseText: from.source,

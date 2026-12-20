@@ -39,3 +39,17 @@ test("half a surrogate pair is found; whole pairs and plain text are not", async
   assert.equal(hasLoneSurrogate("x\uDC4B"), true);
   assert.equal(hasLoneSurrogate("\uD83D"), true);
 });
+
+test("two changes on the same line are a conflict, even a few characters apart", () => {
+  // The case a character diff produced: the agent's new line was placed after
+  // "- [" of the next line, beside a Source edit at that line's start.
+  const base = "Intro\n- [x] Draft\n";
+  const mine = "Intro\nMine - [x] Draft\n";
+  const latest = "Intro\n- [ ] Agent task\n- [x] Draft\n";
+  assert.equal(rebaseSourceEdit(base, mine, latest), null);
+});
+
+test("changes on neighbouring lines still merge", () => {
+  const base = "One\nTwo\nThree\n";
+  assert.equal(rebaseSourceEdit(base, "One!\nTwo\nThree\n", "One\nTwo?\nThree\n"), "One!\nTwo?\nThree\n");
+});

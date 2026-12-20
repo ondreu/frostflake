@@ -366,6 +366,13 @@ async function run(browser, config) {
     assert.equal(look.sizes[0], look.sizes[1]);
     assert.equal(look.border, "0px", "no boxed field");
     assert.ok(await page.locator(".source-layer .sx-heading, .source-layer [class^='sx-']").count() > 0, "Markdown syntax colouring");
+    // The BOM is kept but never shown: Backspace at the very start changes nothing.
+    assert.ok(!(await field.inputValue()).startsWith("\uFEFF"), "the field does not show the BOM");
+    await field.evaluate((node) => { node.focus(); node.setSelectionRange(0, 0); });
+    await page.keyboard.press("Backspace");
+    await field.evaluate((node) => node.blur());
+    await page.waitForTimeout(300);
+    assert.equal(await read(page, "Tour.md"), tour, "Backspace at the start keeps the BOM");
     await field.evaluate((node) => {
       const at = node.value.indexOf("End.") + 4;
       node.focus();

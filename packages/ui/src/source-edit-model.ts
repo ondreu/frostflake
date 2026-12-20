@@ -12,11 +12,17 @@ export function rebaseSourceEdit(base: string, mine: string, latest: string): st
   if (latest === base) return mine;
   const ours = hunks(base, mine);
   const theirs = hunks(base, latest);
-  // Two hunks conflict when their ranges overlap or meet (an insertion at
-  // the edge of the other change counts: the order would be a guess).
-  for (const a of ours) {
-    for (const b of theirs) {
-      if (a.start <= b.end && b.start <= a.end) return null;
+  // Two changes conflict when they touch the same line, as in a line-based
+  // merge: a character diff can place an inserted line a few characters into
+  // the next one, and merging there would splice the two edits together.
+  const lines = (hunk: { start: number; end: number }) => {
+    const from = base.lastIndexOf("\n", hunk.start - 1) + 1;
+    const next = base.indexOf("\n", hunk.end);
+    return { from, to: next < 0 ? base.length : next };
+  };
+  for (const a of ours.map(lines)) {
+    for (const b of theirs.map(lines)) {
+      if (a.from <= b.to && b.from <= a.to) return null;
     }
   }
   const all = [...ours, ...theirs].sort((x, y) => x.start - y.start);
