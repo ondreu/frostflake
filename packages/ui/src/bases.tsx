@@ -228,7 +228,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }
   }
 
-  if (!result || error) return <section className="base-view" aria-label="Base">
+  if (!result || error) return <section aria-label="Base">
     {!embedded && documentTitle}
     {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction">Loading…</p>}
   </section>;
