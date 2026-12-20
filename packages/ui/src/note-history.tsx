@@ -3,7 +3,9 @@ import { diffLines, foldUnchanged } from "./conflicts";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
-import { mergeTimeline, type TimelineRow } from "./timeline";
+import { historyRows } from "./note-history-model";
+import { Preview } from "./preview";
+import type { TimelineRow } from "./timeline";
 import { utf8Length } from "./units";
 
 /** One note's timeline: local snapshots and retained sync versions merged. */
@@ -14,9 +16,10 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   onClose: () => void;
   onRestore: (saved: Snapshot) => void;
 }) {
-  const [rows, setRows] = useState<TimelineRow[] | null>(null);
+  const [rows, setRows] = useState<ReturnType<typeof historyRows> | null>(null);
   const [selected, setSelected] = useState<TimelineRow | null>(null);
   const [comparison, setComparison] = useState<{ current: Snapshot; previous: Snapshot } | null>(null);
+  const [diff, setDiff] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -30,7 +33,10 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
     });
     const local = (host.listLocalVersions?.(path) ?? Promise.resolve([])).catch(() => []);
     void Promise.all([sync, local]).then(([syncVersions, localVersions]) => {
-      if (active) setRows(mergeTimeline(localVersions, syncVersions));
+      if (!active) return;
+      const versions = historyRows(localVersions, syncVersions);
+      setRows(versions);
+      setSelected((previous) => versions.find((row) => row.revision === previous?.revision) ?? versions[0] ?? null);
     }, (failure) => {
       if (!active) return;
       setError(errorMessage(failure));
@@ -51,8 +57,8 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   }, [host, path, selected, retry]);
 
   const lines = useMemo(
-    () => comparison ? diffLines(comparison.current.source, comparison.previous.source) : null,
-    [comparison],
+    () => diff && comparison ? diffLines(comparison.current.source, comparison.previous.source) : null,
+    [diff, comparison],
   );
   const changed = lines !== null && lines.some((line) => line.side !== "same");
 
@@ -84,38 +90,40 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   const title = t("history.title", "Version history");
   return <FullScreen title={title} onClose={() => { if (!saving) onClose(); }}>
     <div className="note-history">
-      <p className="instruction">{t("history.timelineIntro", "Local snapshots and versions kept by sync, newest first. Pick one to see what changed, then restore it as a new version — nothing is overwritten.")}</p>
       {error && <p role="alert">{error} <button type="button" className="secondary" disabled={saving}
-        onClick={() => { setError(""); setLoadRetry((count) => count + 1); }}>{t("history.retry", "Try again")}</button></p>}
+        onClick={() => { setError(""); if (rows) setRetry((count) => count + 1); else setLoadRetry((count) => count + 1); }}>{t("history.retry", "Try again")}</button></p>}
       {!rows && !error && <p role="status">{t("history.loading", "Loading versions…")}</p>}
-      {rows?.length === 0 && <p>{t("history.empty", "This vault has no retained versions for this note yet. Versions appear here after the note syncs. Turning on sync keeps earlier versions of every note.")}</p>}
-      {!!rows?.length && <ul aria-label={t("history.retained", "Retained versions")}>
-        {rows.map((row) => <li key={row.revision}><button type="button" className="secondary"
-          data-revision={row.revision} aria-pressed={row.revision === selected?.revision} disabled={saving}
-          onClick={() => {
-            if (row.revision === selected?.revision) return;
-            setComparison(null);
-            setConfirming(false);
-            setError("");
-            setSelected(row);
-          }}>
-          {row.time && <time dateTime={row.time}>{row.time}</time>}
-          <span>{row.device || t("history.unknownDevice", "Unknown device")}</span>
-          <small data-version-source={row.source}>{row.source === "local"
-            ? t("history.localSource", "On this device") : t("history.syncSource", "Sync")} · {row.revision.slice(0, 8)} · {t("history.size", "{size} bytes", { size: row.size })}</small>
-        </button></li>)}
-      </ul>}
-      {selected && !comparison && !error && <p role="status">{t("history.comparing", "Loading comparison…")}</p>}
-      {comparison && <div className="history-comparison">
-        {lines === null
-          ? <div className="pending-comparison">
-            <section aria-label={t("history.current", "Current note")}><h3>{t("history.current", "Current note")}</h3>
-              <pre>{comparison.current.source}</pre></section>
-            <section aria-label={t("history.selected", "Selected version")}><h3>{t("history.selected", "Selected version")}</h3>
-              <pre>{comparison.previous.source}</pre></section>
-          </div>
-          : !changed
-            ? <p className="instruction">{t("history.same", "This version has the same text as the note now.")}</p>
+      {rows?.length === 0 && <p>{t("history.noVersions", "No saved versions yet.")}</p>}
+      {!!rows?.length && <div className="history-layout">
+        <div className="history-timeline">
+          <ul aria-label={t("history.retained", "Retained versions")}>
+            {rows.map((row) => <li key={row.revision}><button type="button" className="history-revision"
+              data-revision={row.revision} aria-pressed={row.revision === selected?.revision} disabled={saving}
+              onClick={() => {
+                if (row.revision === selected?.revision) return;
+                setComparison(null);
+                setConfirming(false);
+                setError("");
+                setSelected(row);
+              }}>
+              {row.time && <time dateTime={row.time}>{new Date(row.time).toLocaleString()}</time>}
+              <span>{row.device || t("history.unknownDevice", "Unknown device")}</span>
+              <small data-version-source={row.source}>{t("history.size", "{size} bytes", {
+                size: row.change === null ? row.size : `${row.change > 0 ? "+" : ""}${row.change}`,
+              })}</small>
+            </button></li>)}
+          </ul>
+        </div>
+        <section className="history-preview" aria-label={t("history.selected", "Selected version")}>
+          {selected && !comparison && !error && <p role="status">{t("history.loadingVersion", "Loading version…")}</p>}
+          {comparison && <>
+            <button type="button" className="secondary history-diff" aria-pressed={diff}
+              onClick={() => setDiff((value) => !value)}>{t("history.diff", "Show differences")}</button>
+            {!diff
+              ? <Preview key={comparison.previous.revision} host={host} note={comparison.previous} canWrite={false}
+                onNote={() => {}} onStatus={setError} onRecovery={() => {}} openPath={() => {}} />
+              : !changed
+                ? <p>{t("history.same", "This version has the same text as the note now.")}</p>
             : <ol className="compare" aria-label={t("history.differences", "Differences")}>
               {foldUnchanged(lines).map((row, index) => row.kind === "gap" ? (
                 <li key={index} className="compare-gap">{row.count === 1 ? t("history.oneUnchanged", "1 unchanged line") : t("history.unchanged", "{count} unchanged lines", { count: row.count })}</li>
@@ -138,6 +146,8 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
           <button type="button" className="secondary" disabled={saving} onClick={() => setConfirming(false)}>{t("history.cancel", "Cancel")}</button>
         </div>}
         {!canWrite && <p className="instruction">{t("history.readOnly", "This app opened the vault read-only, so this version cannot be restored here.")}</p>}
+          </>}
+        </section>
       </div>}
     </div>
   </FullScreen>;

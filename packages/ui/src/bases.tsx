@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type BaseResult, type Json, type NoteHost, type PropertyEdit } from "./host";
 import { BaseDefinitionEditor } from "./base-definition";
@@ -98,7 +97,7 @@ function EditCell({ value, label, onCommit, onCancel }: {
   );
 }
 
-export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, title }: {
+export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle }: {
   host: NoteHost;
   target: BaseTarget;
   canWrite: boolean;
@@ -108,7 +107,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   onTarget: (target: BaseTarget) => void;
   applyProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
   embedded?: boolean;
-  title?: ReactNode;
+  documentTitle?: ReactNode;
 }) {
   const { settings } = useSettings();
   // A query result is kept together with the target it was requested for.
@@ -328,7 +327,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
   return (
     <section className="base-view" aria-label="Base">
-      {!embedded && (title ?? <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "")
+      {!embedded && (documentTitle ?? <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "")
         ?? t("bases.allNotes", "All notes")}</h1>)}
       <header className="base-head">
         <div className="seg" role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {

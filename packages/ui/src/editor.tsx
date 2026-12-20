@@ -249,7 +249,6 @@ function DocumentTitle({ name, onRename }: {
     : <>{name}</>;
   return <span className="document-title-edit">
     <input value={draft} aria-label={t("note.title", "Title")} aria-invalid={Boolean(error)}
-      ref={(input) => { if (input && !input.value) input.focus(); }}
       autoFocus onFocus={(event) => event.currentTarget.select()} readOnly={saving}
       onChange={(event) => { setError(""); setDraft(event.currentTarget.value); }} onBlur={commit}
       onKeyDown={(event) => {
@@ -1720,7 +1719,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase}
-          title={base.base ? <h1 className="base-title"><DocumentTitle key={base.base} name={noteName(base.base)}
+          documentTitle={base.base ? <h1 className="base-title"><DocumentTitle key={base.base} name={noteName(base.base)}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(base.base!, title) : undefined} /></h1> : undefined} />
       )}
       {showBodyStatus({ noteShown, attachmentShown: Boolean(shownAttachment), baseShown: Boolean(base),
