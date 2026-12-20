@@ -2159,8 +2159,11 @@ async function scenario(kind, url, workspace) {
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
   assert.equal(await fullGrid.getAttribute("aria-readonly"), "false");
-  assert.deepEqual(await fullGrid.locator("thead th.sheet-letter").allTextContents(), ["A", "B"]);
-  assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Part", "Qty", "Valve | big", "3", "Pump", "1"]);
+  // The flat grid shows empty spreadsheet cells past the used range (the plugin's infinite grid).
+  assert.deepEqual((await fullGrid.locator("thead th.sheet-letter").allTextContents()).slice(0, 2), ["A", "B"]);
+  assert.deepEqual(await fullGrid.locator("tbody tr").evaluateAll((rows) => rows.slice(0, 3)
+    .map((row) => [...row.querySelectorAll("td")].slice(0, 2).map((cell) => cell.textContent))),
+  [["Part", "Qty"], ["Valve | big", "3"], ["Pump", "1"]]);
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
   assert.equal(await fullGrid.locator("input").count(), 0, "the cell bar is the single cell editor");
   assert.equal(await tableView.getByRole("textbox", { name: "Cell contents" }).isEditable(), true);

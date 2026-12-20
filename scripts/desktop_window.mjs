@@ -597,9 +597,10 @@ try {
   // A Markdown table's full screen: the grid exposes the same cells and an editable cell bar.
   await window.click(await window.css('.table-tools button[aria-label="Full screen"]'));
   await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
-  assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody td')].map((cell) => cell.textContent)"),
-    ["Part", "Qty", "Valve", "2", "Pump", "1"]);
-  assert.deepEqual(await window.run("return [...document.querySelectorAll('dialog[open] .sheet-letter')].map((cell) => cell.textContent)"),
+  // Slice the populated cells: the flat grid shows empty cells past the table.
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody tr')].slice(0, 3).map((row) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent))"),
+    [["Part", "Qty"], ["Valve", "2"], ["Pump", "1"]]);
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('dialog[open] .sheet-letter')].slice(0, 2).map((cell) => cell.textContent)"),
     ["A", "B"]);
   await window.until("return document.querySelector('dialog[open] .cell-bar input[aria-label=\"Cell contents\"]')?.readOnly === false");
   await window.click(await window.find("xpath", "//dialog[@aria-label='Table']//button[normalize-space()='Close']"));

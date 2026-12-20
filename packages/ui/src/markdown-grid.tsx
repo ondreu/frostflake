@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { columnName, needsCsvForFormula } from "./grid";
+import { columnName, gridDisplayShape, needsCsvForFormula, suggestGrid } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
@@ -21,6 +21,8 @@ type Props = {
   /** Confirms that a completed edit is present before conversion can proceed. */
   verifyEdits?: (cells: { at: GridPosition; value: string }[]) => Promise<boolean>;
   sheets?: { label: string }[];
+  notePaths?: string[];
+  tags?: string[];
   activeSheet?: number;
   onSheetChange?: (index: number) => void;
   waitForWrites?: () => Promise<void>;
@@ -37,7 +39,7 @@ type Props = {
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
 export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdits, editCells, plan, undo, redo, onFormula, exportXlsx,
-  sheets, activeSheet, onSheetChange, waitForWrites }: Props) {
+  sheets, notePaths, tags, activeSheet, onSheetChange, waitForWrites }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
@@ -60,8 +62,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   const filling = useRef<GridRange | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
-  const bounds = useMemo(() => usedBounds(rows), [rows]);
-  const active = { row: Math.min(at.row, Math.max(0, rows.length - 1)), column: Math.min(at.column, Math.max(0, width - 1)) };
+  const viewActive = sort !== null || query.trim() !== "";
+  const shape = gridDisplayShape(rows, viewActive);
+  const bounds = viewActive ? usedBounds(rows) : shape;
+  const active = { row: Math.min(at.row, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
   const raw = rows[active.row]?.[active.column] ?? "";
   const input = unescapeCell(raw);
   const selection = normalizeRange(anchor, active);
@@ -74,18 +78,20 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   const values = multi ? rangeValues(rows, selection) : columnValues(rows, shownRows, active.column);
   const selectedValues = rangeValues(rows, selection);
   const sum = calculate(values, "sum");
+  function trackEdit(run: () => void | Promise<void>) {
+    try { pendingEdit.current = Promise.resolve(run()).then(() => true, () => false); }
+    catch { pendingEdit.current = Promise.resolve(false); }
+  }
   function write(value: string) {
     if (!canWrite) return;
     const stored = escapeCell(value);
     lastEdits.current = [{ at: active, draft: value, value: stored }];
-    try { pendingEdit.current = Promise.resolve(edit(active, stored)).then(() => true, () => false); }
-    catch { pendingEdit.current = Promise.resolve(false); }
+    trackEdit(() => edit(active, stored));
   }
   function writeCells(cells: { at: GridPosition; value: string }[]) {
     if (!canWrite || !cells.length) return;
     lastEdits.current = cells.map(({ at, value }) => ({ at, value, draft: unescapeCell(value) }));
-    try { pendingEdit.current = Promise.resolve(editCells(cells)).then(() => true, () => false); }
-    catch { pendingEdit.current = Promise.resolve(false); }
+    trackEdit(() => editCells(cells));
   }
   function afterPendingEdit(action: () => void, switching: boolean) {
     if (converting) return;
@@ -131,10 +137,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
       if (mode === "paste") {
         const pasted = parseTsv(await navigator.clipboard.readText());
         const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
-        writeCells(cells.map((at) => ({
+        const batch = cells.map((at) => ({
           at,
           value: escapeCell(pasted[at.row - selection.top]?.[at.column - selection.left] ?? ""),
-        })));
+        }));
+        if (!canWrite || !batch.length) return;
+        lastEdits.current = batch.map(({ at, value }) => ({ at, value, draft: unescapeCell(value) }));
+        trackEdit(() => editCells(batch));
         setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));
         return;
       }
@@ -378,6 +387,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     </div>
     <CellBar key={`${gridAddress(active)}:${typing?.id ?? 0}`} at={active} value={input} canWrite={canWrite} onCommit={write}
       initialDraft={typing?.value}
+      suggest={(value, caret, forced) => suggestGrid(value, caret, {
+        paths: notePaths ?? [], tags: tags ?? [],
+        columnValues: columnValues(rows, viewActive ? shownRows : rows.map((_, index) => index), active.column),
+      }, forced)}
       onFill={(value) => writeCells(rangeCells(selection).map((at) => ({ at, value: escapeCell(value) })))}
       onDraftChange={(draft) => setFormulaHint(needsCsvForFormula(draft))} />
     {formulaHint && <p className="grid-formula-hint" role="status">
@@ -387,10 +400,23 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     </p>}
     <div className="base-scroll fullscreen-table">
       <table className="base-grid sheet-grid" role="grid" aria-label={t("grid.table", "Table")} aria-readonly={!canWrite} ref={table}>
-        <colgroup><col className="grid-row-label" />{Array.from({ length: width }, (_, index) =>
+        <colgroup><col className="grid-row-label" />{Array.from({ length: shape.columns }, (_, index) =>
           <col className="grid-column" key={index} style={columnWidths[index] ? { width: columnWidths[index] } : undefined} />)}</colgroup>
         <thead><tr><th className="sheet-corner" aria-hidden="true" />
-          {Array.from({ length: width }, (_, index) => <th key={index} className="sheet-letter" scope="col">{columnName(index)}
+          {Array.from({ length: shape.columns }, (_, index) => <th key={index} className="sheet-letter" scope="col"
+            draggable={canWrite && !!plan} data-column-header={index}
+            onDragStart={(event) => {
+              if ((event.target as HTMLElement).closest(".grid-column-resizer")) return;
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData("application/x-frostflake-grid-column", String(index));
+            }}
+            onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-grid-column")) event.preventDefault(); }}
+            onDrop={(event) => {
+              const from = Number(event.dataTransfer.getData("application/x-frostflake-grid-column"));
+              if (!Number.isInteger(from) || from === index || from < 0) return;
+              event.preventDefault(); event.stopPropagation();
+              plan?.({ op: "move_column", from, to: index });
+            }}>{columnName(index)}
             <span className="grid-column-resizer" role="separator" tabIndex={0} aria-orientation="vertical"
               aria-label={t("grid.resizeColumn", "Resize column {column}", { column: columnName(index) })}
               aria-valuemin={72} aria-valuemax={640} aria-valuenow={Math.round(columnWidths[index] ?? 164)}
@@ -415,11 +441,20 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
           </th>)}
         </tr></thead>
         <tbody>
-          {shownRows.map((rowIndex) => {
+          {(viewActive ? shownRows : Array.from({ length: shape.rows }, (_, index) => index)).map((rowIndex) => {
             const cells = rows[rowIndex] ?? [];
             return <tr key={rowIndex} className={rowIndex === 0 ? "sheet-head" : undefined}>
-              <th className="sheet-number" scope="row">{rowIndex + 1}</th>
-              {Array.from({ length: width }, (_, columnIndex) => {
+              <th className="sheet-number" scope="row" draggable={rowIndex > 0 && canWrite && !!plan}
+                data-row-header={rowIndex}
+                onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-frostflake-grid-row", String(rowIndex)); }}
+                onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-grid-row")) event.preventDefault(); }}
+                onDrop={(event) => {
+                  const from = Number(event.dataTransfer.getData("application/x-frostflake-grid-row"));
+                  if (!Number.isInteger(from) || from < 1 || from === rowIndex || rowIndex < 1) return;
+                  event.preventDefault(); event.stopPropagation();
+                  plan?.({ op: "move_row", from, to: rowIndex });
+                }}>{rowIndex + 1}</th>
+              {Array.from({ length: shape.columns }, (_, columnIndex) => {
                 const position = { row: rowIndex, column: columnIndex };
                 const address = gridAddress(position);
                 return <td key={columnIndex} role="gridcell" data-grid-cell={address}
