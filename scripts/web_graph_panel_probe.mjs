@@ -296,8 +296,11 @@ try {
     // The force layout is a separate chunk. When it cannot load (a dropped
     // connection, a navigation mid-load, or a deploy that removed it), the
     // graph says so instead of an uncaught error and a blank stage.
+    // The service worker precaches the chunk, and in Firefox a request the
+    // worker answers never reaches page.route, so block the worker here.
     const label = `${values.browser}/desktop`;
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+    const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     try {
@@ -326,7 +329,7 @@ try {
         return "says so, no page error, Try again recovers";
       });
     } finally {
-      await page.close();
+      await context.close();
     }
   }
   for (const line of [...results, ...problems]) console.log(line);
