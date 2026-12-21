@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// Browser probe for the Graph toolbar, the Graph-opened second editor and the
+// comment rail. Runs both viewports in one browser; CI calls it once per
+// browser from web_checks.sh.
+//
+//   node scripts/web_graph_panel_probe.mjs [--browser chromium|firefox]
+//     [--screenshots] [--store opfs|indexeddb]
+//
+// Set FROSTFLAKE_TEST_DIST to probe a bundle outside apps/web/dist. Locally a
+// browser executable can be supplied with FF_CHROMIUM_PATH / FF_FIREFOX_PATH.
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { mkdir, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { extname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({ options: {
+  browser: { type: "string", default: "chromium" },
+  store: { type: "string", default: "opfs" },
+  screenshots: { type: "boolean", default: false },
+} });
+assert.ok(["chromium", "firefox"].includes(values.browser), "bad browser");
+assert.ok(["opfs", "indexeddb"].includes(values.store), "bad store");
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const root = resolve(new URL("../", import.meta.url).pathname);
+const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
+const shotDir = join(root, "test-results", `graph-panel-${values.browser}`);
+if (values.screenshots) await mkdir(shotDir, { recursive: true });
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  const file = resolve(dist, `.${path === "/" ? "/index.html" : path}`);
+  const info = await stat(file).catch(() => null);
+  if (!file.startsWith(`${dist}/`) || !info?.isFile()) { response.writeHead(404).end(); return; }
+  response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
+  createReadStream(file).pipe(response);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const url = `http://127.0.0.1:${server.address().port}/?store=${values.store}`;
+const executablePath = values.browser === "chromium" ? process.env.FF_CHROMIUM_PATH : process.env.FF_FIREFOX_PATH;
+const browser = await playwright[values.browser].launch(executablePath ? { executablePath } : {});
+const results = [];
+const problems = [];
+const near = (a, b, tolerance, message) => assert.ok(Math.abs(a - b) <= tolerance,
+  `${message}: ${a.toFixed(1)} vs ${b.toFixed(1)} (tolerance ${tolerance})`);
+const shot = async (page, name) => {
+  if (values.screenshots) await page.screenshot({ path: join(shotDir, `${name}.png`) });
+};
+const settle = (page) => page.waitForTimeout(250);
+async function attempt(label, fn) {
+  try {
+    const detail = await fn();
+    results.push(`PASS ${label}${detail ? `: ${detail}` : ""}`);
+  } catch (error) {
+    problems.push(`FAIL ${label}: ${error.message}`);
+  }
+}
+
+const FILES = {
+  "Graph center.md": "# Graph center\n\nLinks to [[Leaf A]] and [[Leaf B]].\n",
+  "Leaf A.md": "# Leaf A\n\nBack to [[Graph center]].\n",
+  "Leaf B.md": "# Leaf B\n\nBack to [[Graph center]].\n",
+  "Commented.md": "# Commented\n\nFirst line with %%a note comment%% after it.\n\nSecond paragraph for layout.\n",
+};
+const rect = (page, selector) => page.evaluate((sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, cy: r.y + r.height / 2 };
+}, selector);
+
+async function seed(page, phone = false) {
+  await page.goto(url);
+  await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+  await page.evaluate(async (entries) => {
+    for (const [path, text] of Object.entries(entries)) {
+      await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+    }
+  }, FILES);
+  await page.reload();
+  await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+  if (!phone) await page.locator('[data-open-path="Graph center.md"]').first().waitFor({ timeout: 20000 });
+}
+async function phoneExplorer(page) {
+  await page.locator('nav[aria-label="Main"] button').filter({ hasText: "Explorer" }).first().click();
+  await page.locator('nav[aria-label="Files"]').waitFor({ timeout: 20000 });
+}
+async function openNote(page, path, phone = false) {
+  if (phone) await phoneExplorer(page);
+  await page.locator(`[data-open-path="${path}"]`).first().click();
+  const opened = phone ? `.phone-doc .note-header[data-path="${path}"]`
+    : `.workspace-tab[data-tab-path="${path}"][data-active="true"]`;
+  await page.locator(opened).first().waitFor({ timeout: 20000 });
+  if (!phone) await page.locator(".preview").first().waitFor({ timeout: 20000 });
+  await settle(page);
+}
+async function openGraph(page, phone = false) {
+  if (phone) await phoneExplorer(page);
+  await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+  await page.locator(".graph-tools").waitFor({ timeout: 20000 });
+  await page.locator(".graph-node").first().waitFor({ timeout: 20000 });
+  await settle(page);
+}
+async function clickNode(page, name) {
+  const node = page.getByRole("button", { name: `Open ${name}` }).first();
+  await node.waitFor({ timeout: 20000 });
+  // Graph nodes keep moving under the force simulation; a real click cannot
+  // wait for a stable box. Dispatch the click the component already handles.
+  await node.evaluate((el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  await settle(page);
+}
+function toolbarAssertions(bar, children, label) {
+  assert.ok(bar, `${label}: graph toolbar must be visible`);
+  assert.ok(Number(children.length) >= 5, `${label}: toolbar controls missing: ${JSON.stringify(children)}`);
+  for (const child of children) {
+    assert.ok(child.x >= bar.x - 1 && child.right <= bar.right + 1,
+      `${label}: toolbar control ${child.label ?? child.cls} escapes the bar: ${JSON.stringify(child)} vs ${JSON.stringify(bar)}`);
+  }
+  const summary = children.find((child) => child.cls?.includes("graph-filters-panel"));
+  assert.ok(summary?.icon, `${label}: filter summary icon missing`);
+  near(summary.icon.y, summary.y + (summary.h - summary.icon.h) / 2, 2,
+    `${label}: filter icon must be centred in its button`);
+  const status = children.filter((child) => child.cls?.includes("base-count") || child.cls?.includes("graph-fps"));
+  assert.equal(status.length, 2, `${label}: count and fps must be in the toolbar`);
+  near(status[0].cy, status[1].cy, 4, `${label}: count and fps share one row`);
+}
+
+try {
+  for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 412, height: 915 }]) {
+    const label = `${values.browser}/${viewport.name}`;
+    const page = await browser.newPage({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce" });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+      await attempt(`${label} toolbar`, async () => {
+        await seed(page, viewport.name === "phone");
+        await openGraph(page, viewport.name === "phone");
+        const bar = await page.evaluate(() => {
+          const el = document.querySelector(".graph-tools");
+          if (!el) return null;
+          const b = el.getBoundingClientRect();
+          const kids = Array.from(el.querySelectorAll(":scope > *")).map((child) => {
+            const summary = child.querySelector("summary");
+            const box = summary ?? child;
+            const r = box.getBoundingClientRect();
+            const svg = summary?.querySelector("svg")?.getBoundingClientRect() ?? null;
+            return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, cy: r.y + r.height / 2,
+              cls: String(child.className), label: child.getAttribute("aria-label"),
+              icon: svg ? { y: svg.y, h: svg.height } : null };
+          });
+          return { x: b.x, y: b.y, w: b.width, h: b.height, right: b.right, scrollW: el.scrollWidth, clientW: el.clientWidth, kids };
+        });
+        toolbarAssertions(bar, bar?.kids ?? [], label);
+        assert.ok(bar.scrollW <= bar.clientW + 1, `${label}: toolbar overflows horizontally: ${bar.scrollW} > ${bar.clientW}`);
+        await shot(page, `${viewport.name}-graph`);
+        return "geometry, wrap and alignment";
+      });
+
+      if (viewport.name === "desktop") {
+        await attempt(`${label} graph note panel`, async () => {
+          await seed(page);
+          await openNote(page, "Graph center.md");
+          await openGraph(page);
+          const max = Number(await page.locator('[aria-label="Resize context panel"]').getAttribute("aria-valuemax"));
+          assert.ok(max >= 380, `${label}: context panel max must not shrink (got ${max})`);
+          await clickNode(page, "Leaf A");
+          assert.ok(await page.locator(".beside-editor").count(), `${label}: graph node must open the second editor`);
+          const right = await rect(page, ".right-col");
+          assert.ok(right.w >= max - 1,
+            `${label}: graph-opened note must widen the side panel to its maximum (${right.w.toFixed(1)} < ${max})`);
+          await shot(page, `${viewport.name}-beside`);
+          await page.getByRole("tab", { name: "Graph center" }).click();
+          await settle(page);
+          assert.equal(await page.locator(".beside-editor").count(), 0,
+            `${label}: switching the main tab must return the side panel to Context`);
+          assert.ok(await page.locator('[aria-label="Backlinks"]').count(),
+            `${label}: Context view must return with the main note`);
+          // A hand-resized panel is the user's choice and must not be widened.
+          const grip = page.locator('[aria-label="Resize context panel"]');
+          await grip.focus();
+          await grip.press("Home");
+          await settle(page);
+          const manual = await rect(page, ".right-col");
+          await page.getByRole("tab", { name: "Graph" }).click();
+          await settle(page);
+          await clickNode(page, "Leaf B");
+          const kept = await rect(page, ".right-col");
+          near(kept.w, manual.w, 1, `${label}: hand-resized panel width must be kept`);
+          return `widened to ${max}px, Context restored, manual ${manual.w.toFixed(1)}px kept`;
+        });
+      } else {
+        await attempt(`${label} graph note panel`, async () => {
+          await seed(page, true);
+          await openGraph(page, true);
+          await clickNode(page, "Leaf A");
+          assert.ok(await page.locator(".phone-doc .note-header[data-path='Leaf A.md']").count(),
+            `${label}: a graph node must open the note in the main view`);
+          assert.equal(await page.locator(".beside-editor").count(), 0,
+            `${label}: there is no second editor panel on a phone`);
+          return "note opened in the main view, no second editor";
+        });
+      }
+
+      if (viewport.name === "desktop") {
+        await attempt(`${label} comment column`, async () => {
+          await seed(page);
+          await openNote(page, "Graph center.md");
+          const plain = await rect(page, ".preview");
+          await openNote(page, "Commented.md");
+          await page.locator(".comment-rail [data-comment-card]").first().waitFor({ timeout: 20000 });
+          await settle(page);
+          const withComments = await rect(page, ".preview");
+          const rail = await rect(page, ".comment-rail");
+          const scroll = await rect(page, ".doc-scroll");
+          assert.ok(withComments, `${label}: comment note preview missing`);
+          near(withComments.x, plain.x, 4, `${label}: comments must not shift the text column`);
+          near(withComments.w, plain.w, 4, `${label}: comments must not narrow the text column`);
+          assert.ok(rail.right <= scroll.right + 1,
+            `${label}: comment rail must stay inside the document pane (${rail.right} > ${scroll.right})`);
+          assert.ok(rail.x >= withComments.right - 4,
+            `${label}: comment rail must sit beside, not over, the text column`);
+          await shot(page, `${viewport.name}-comments`);
+          return `text column ${plain.w.toFixed(1)}px -> ${withComments.w.toFixed(1)}px`;
+        });
+      } else {
+        await attempt(`${label} comment column`, async () => {
+          await seed(page, true);
+          await openNote(page, "Commented.md", true);
+          const marker = page.locator(".comment-marker").first();
+          await marker.waitFor({ timeout: 20000 });
+          assert.equal(await page.locator(".comment-rail").count(), 0,
+            `${label}: comments must use the sheet, not a rail`);
+          await marker.click();
+          await page.locator(".comment-sheet[role='dialog']").waitFor({ timeout: 20000 });
+          await shot(page, `${viewport.name}-comment-sheet`);
+          return "marker opens a sheet, no rail";
+        });
+      }
+      assert.deepEqual(errors, [], `${label}: page errors`);
+    } finally {
+      await page.close();
+    }
+  }
+  for (const line of [...results, ...problems]) console.log(line);
+  if (problems.length) {
+    console.error(`FAIL ${values.browser}: ${problems.length} of ${results.length + problems.length} assertions failed`);
+    process.exitCode = 1;
+  } else console.log(`PASS ${values.browser}: ${results.length} graph-panel assertions`);
+} catch (error) {
+  for (const line of [...results, ...problems]) console.log(line);
+  console.error(`FAIL ${values.browser}: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  server.close();
+}
