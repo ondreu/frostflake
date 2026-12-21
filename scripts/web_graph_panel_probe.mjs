@@ -97,7 +97,7 @@ async function openNote(page, path, phone = false) {
   await page.locator(`[data-open-path="${path}"]`).first().click();
   const opened = phone ? `.phone-doc .note-header[data-path="${path}"]`
     : `.workspace-tab[data-tab-path="${path}"][data-active="true"]`;
-  await page.locator(opened).first().waitFor({ timeout: 20000 });
+  await page.locator(opened).first().waitFor({ state: phone ? "attached" : "visible", timeout: 20000 });
   if (!phone) await page.locator(".preview").first().waitFor({ timeout: 20000 });
   await settle(page);
 }

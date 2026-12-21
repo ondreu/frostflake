@@ -1477,7 +1477,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .document-title-edit { display: grid; gap: var(--space-3); }
 .document-title-edit input { font: inherit; }
 .document-title-error { color: var(--color-danger); font-size: var(--type-ui); }
-.document-file-name { color: var(--color-text-secondary); }
+
 
 .attachment-media audio { display: block; width: min(100%, 400px); }
 .attachment-pdf-pages canvas { display: block; max-width: 100%; height: auto; margin: var(--space-3) auto; }
