@@ -38,3 +38,20 @@ test("only a matching first-block H1 counts", () => {
   assert.equal(firstBlockIsTitleHeading("", "Café sources"), false);
   assert.equal(firstBlockIsTitleHeading("# Café sources\n", ""), false);
 });
+
+test("editing the title heading renames the note; an ordinary first H1 never does", async () => {
+  const { titleRenameTarget, firstTitleHeading, titleAsFileName } = await import("../src/note-title.ts");
+  assert.equal(titleRenameTarget("# Plan\n\nBody.\n", "# Plan 2026\n\nBody.\n", "Plan", false), "Plan 2026");
+  assert.equal(titleRenameTarget("---\ntags: [a]\n---\n# Plan\n", "---\ntags: [a]\n---\n# **New** plan\n", "Plan", false), "New plan");
+  // A first H1 that never was the title is just a heading.
+  assert.equal(titleRenameTarget("# Intro\n", "# Introduction\n", "Plan", false), null);
+  // ...unless a rename is already pending for it.
+  assert.equal(titleRenameTarget("# Pla\n", "# Plans\n", "Plan", true), "Plans");
+  // Deleting the heading, emptying it, or typing the same name back renames nothing.
+  assert.equal(titleRenameTarget("# Plan\n", "Body.\n", "Plan", false), null);
+  assert.equal(titleRenameTarget("# Plan\n", "# **\n", "Plan", false), null);
+  assert.equal(titleRenameTarget("# Plan x\n", "# plan\n", "Plan", true), null);
+  assert.equal(firstTitleHeading("\n\nTitle\n===\n"), "Title");
+  assert.equal(firstTitleHeading("## Two\n"), null);
+  assert.equal(titleAsFileName("a/b: c? [[Link|shown]] "), "a b c shown");
+});

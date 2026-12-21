@@ -28,7 +28,7 @@ import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxV
 import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading } from "./note-title";
+import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
 import { decideDraftAsync } from "./draft-store";
@@ -279,8 +279,9 @@ function DocHeader({ path, name, hideName = false, source, onRename }: { path: s
           ))}
         </p>
       )}
+      {/* The body's title heading is the one title: no second file-name line. */}
       {hideName
-        ? onRename && <div className="document-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></div>
+        ? null
         : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
@@ -380,6 +381,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The title typed into the body's title heading, renamed when the user leaves the note. */
+  const [titleRename, setTitleRename] = useState<{ path: string; title: string } | null>(null);
+  const titleRenameRef = useRef(titleRename);
+  titleRenameRef.current = titleRename;
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -728,6 +733,29 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setWorkspace((previous) => applyHomeChoice(previous, homeTab));
   }, [homeTab]);
 
+  const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
+  renameTitleRef.current = renameTitle;
+  /**
+   * Renames the note to the title typed into its heading. Never mid-typing:
+   * the rename remounts the editor, so it waits until focus leaves the note
+   * or another note opens, then lets the editor's blur save land before the
+   * move (which checks the revision, so a later save makes it fail safely).
+   */
+  function commitTitleRename() {
+    const pending = titleRenameRef.current;
+    if (!pending) return;
+    titleRenameRef.current = null;
+    setTitleRename(null);
+    window.setTimeout(() => {
+      void renameTitleRef.current(pending.path, pending.title).catch((reason) => setStatus(errorMessage(reason)));
+    }, 600);
+  }
+  useEffect(() => {
+    const pending = titleRenameRef.current;
+    if (pending && pending.path !== note?.path) commitTitleRename();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note?.path]);
+
   async function renameTitle(path: string, title: string) {
     if (!host.moveNote || !canWrite || busy || blockDrafts[path]?.length) {
       throw new Error(t("note.renamePending", "Finish editing this file before renaming it."));
@@ -997,6 +1025,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }, []);
 
   function acceptNote(saved: Snapshot) {
+    const previous = note?.path === saved.path ? note : undefined;
+    if (previous && canWrite && host.moveNote && view === "preview" && /\.md$/i.test(saved.path)
+      && !isDrawingPath(saved.path) && !isDrawing(saved.source)) {
+      const tracked = titleRenameRef.current?.path === saved.path;
+      const title = titleRenameTarget(previous.source, saved.source, noteName(saved.path), tracked);
+      if (title) setTitleRename({ path: saved.path, title });
+      else if (tracked) setTitleRename(null);
+    }
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
   }
@@ -1008,7 +1044,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // In Preview, a first H1 that repeats the file name is the title itself:
   // the separate page heading would show the same words twice.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
-    && firstBlockIsTitleHeading(note.source, noteName(note.path));
+    && (firstBlockIsTitleHeading(note.source, noteName(note.path))
+      || (titleRename?.path === note.path && firstTitleHeading(note.source) !== null));
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
@@ -1666,7 +1703,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
       {note && noteShown && (
-        <section>
+        <section onBlur={(event) => {
+          if (titleRenameRef.current?.path === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename();
+        }}>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
