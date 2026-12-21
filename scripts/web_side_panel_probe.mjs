@@ -98,17 +98,11 @@ async function phoneExplorer(page) {
 async function openNote(page, path, phone = false) {
   if (phone) await phoneExplorer(page);
   await page.locator(`[data-open-path="${path}"]`).first().click();
-  const opened = phone ? `.phone-doc .note-header[data-path="${path}"]`
-    : `.workspace-tab[data-tab-path="${path}"][data-active="true"]`;
-  await page.locator(opened).first().waitFor({ timeout: 20000 }).catch(async (error) => {
-    // Say what the phone screen shows instead, so a CI failure can be read from the log.
-    const shown = await page.evaluate(() => ({
-      doc: document.querySelector(".phone-doc")?.outerHTML.slice(0, 1200) ?? null,
-      status: [...document.querySelectorAll('[role="status"], [role="alert"]')].map((node) => node.textContent?.trim()).filter(Boolean).slice(0, 6),
-    })).catch(() => null);
-    throw new Error(`${error.message}\nshown: ${JSON.stringify(shown)}`);
-  });
-  if (!phone) await page.locator(".preview").first().waitFor({ timeout: 20000 });
+  // A note whose title heading is in the body has an empty header with no
+  // height, so the phone waits for the header to be attached, not visible.
+  if (phone) await page.locator(`.phone-doc .note-header[data-path="${path}"]`).first().waitFor({ state: "attached", timeout: 20000 });
+  else await page.locator(`.workspace-tab[data-tab-path="${path}"][data-active="true"]`).first().waitFor({ timeout: 20000 });
+  await page.locator(".preview").first().waitFor({ timeout: 20000 });
   await settle(page);
 }
 /** The panel's title and its sections, in order, as the user sees them. */
@@ -528,7 +522,7 @@ try {
           await chip.click();
           await sheet.waitFor({ timeout: 20000 });
           await sheet.locator(".ctx-backlink-title", { hasText: "Leaf" }).click();
-          await page.locator('.phone-doc .note-header[data-path="Leaf.md"]').waitFor({ timeout: 20000 });
+          await page.locator('.phone-doc .note-header[data-path="Leaf.md"]').waitFor({ state: "attached", timeout: 20000 });
           assert.equal(await sheet.count(), 0, `${label}: opening a backlink closes the sheet`);
           await page.locator(".phone-pill").getByRole("button", { name: "Back" }).click();
           await settle(page);
@@ -559,10 +553,7 @@ try {
           assert.match(await sheet.locator('[data-panel-section="info"]').innerText(), /70 bytes/);
           await shot(page, "phone-attachment");
           await sheet.locator(".ctx-backlink-title", { hasText: "Report" }).click();
-          await page.locator('.phone-doc .note-header[data-path="Report.md"]').waitFor({ timeout: 20000 }).catch(async (error) => {
-            const doc = await page.evaluate(() => document.querySelector(".phone-doc")?.outerHTML.slice(0, 1200) ?? null).catch(() => null);
-            throw new Error(`${error.message}\nshown: ${doc}`);
-          });
+          await page.locator('.phone-doc .note-header[data-path="Report.md"]').waitFor({ state: "attached", timeout: 20000 });
           return "menu opens Backlinks and Info; backlink opens";
         });
       }
