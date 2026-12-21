@@ -1313,3 +1313,9 @@ dialog.task-dialog::backdrop { background: rgba(26, 25, 22, .22); }
 .ctx ol.panel-outline li { padding-inline-start: calc(var(--outline-depth, 0) * var(--space-3)); }
 .ctx .panel-outline-row { min-height: calc(var(--control-height) - 4px); padding-block: var(--space-1); }
 .ctx .panel-outline-row[aria-current="location"] { color: var(--color-accent-ink); background: var(--color-accent-soft); font-weight: 550; }
+/* A section that does not fold (an attachment's Info): the title as a plain heading. */
+.ctx .panel-section-heading {
+  margin: 0; display: flex; align-items: center; min-height: var(--control-height); padding: 0 var(--space-2);
+  font-size: var(--type-label); line-height: 1.2; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--color-text-muted); font-weight: 600;
+}

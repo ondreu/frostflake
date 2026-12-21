@@ -4,7 +4,7 @@ import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Pin
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
-import { CustomiseSections, InfoSection, NoteSections, PeekMain, PropertiesSection } from "./context-panel";
+import { AttachmentSections, CustomiseSections, InfoSection, NoteSections, PeekMain, PropertiesSection } from "./context-panel";
 import { jumpInSource, OutlineSection } from "./outline-section";
 import { BacklinkChip, linksAndInfo, NoteSheet } from "./note-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
@@ -1457,6 +1457,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
+          {shownAttachment && <AttachmentSections key={shownAttachment.path} path={shownAttachment.path} kind={shownAttachment.kind} />}
           {note && noteShown && (() => {
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
             const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
@@ -1488,7 +1489,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {tasksOn && !tasks.selected && <p className="context-empty">
             <Icon name="tasks" />{t("panel.pickTask", "Select a task to see its details.")}
           </p>}
-          {!noteShown && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
+          {!noteShown && !shownAttachment && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
             <Icon name="file" />{activeTab.path || overlay
               ? t("panel.nothing", "Nothing to inspect in this view.")
               : t("workspace.context.empty", "No note selected")}
