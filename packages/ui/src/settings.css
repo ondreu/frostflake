@@ -59,7 +59,7 @@
 .set-row .txt span { display: block; max-width: 56ch; margin-block-start: var(--space-1); color: var(--color-text-muted); font-size: var(--type-meta); line-height: 1.45; }
 .set-control { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); min-width: 0; max-width: 100%; }
 .set-row[data-wide] > .txt, .set-row[data-wide] > .set-control { flex: 1 1 100%; justify-content: stretch; }
-.set-control :is(input:not([type="color"], [type="range"]), select) { width: 220px; max-width: 100%; }
+.set-control :is(input:not([type="color"], [type="range"], [type="checkbox"]), select) { width: 220px; max-width: 100%; }
 .set-control select:not([multiple]) { width: auto; min-width: 104px; }
 .set-control :is(input, select, textarea):disabled { opacity: .55; }
 .settings .swatch.custom .icon { position: absolute; inset: 0; margin: auto; }
@@ -247,7 +247,7 @@ dialog.phone-settings {
 .phone-settings .set-title { padding-inline: var(--space-2); font-size: var(--type-heading); }
 .phone-settings .set-nav-head { min-height: var(--target-touch); }
 .phone-settings .icobtn { flex: none; width: var(--target-touch); height: var(--target-touch); padding: 0; border-radius: 50%; }
-.phone-settings :is(input:not([type="range"], [type="color"]), select, .set-control button:not(.toggle, .swatch), .set-actions button, .set-page .secondary) { min-height: var(--target-touch); }
+.phone-settings :is(input:not([type="range"], [type="color"], [type="checkbox"]), select, .set-control button:not(.toggle, .swatch), .set-actions button, .set-page .secondary) { min-height: var(--target-touch); }
 .phone-settings .set-search input { height: var(--target-touch); background: var(--color-surface); }
 .phone-settings .set-group { gap: var(--space-2); }
 .phone-settings .set-group:not([aria-label]) { padding: 0; border: 0; }
@@ -267,7 +267,7 @@ dialog.phone-settings {
 .phone-settings .set-row:not(:has(> .set-control > .toggle)) > :is(.txt, .set-control) { flex: 1 1 100%; justify-content: flex-start; }
 .phone-settings .set-control :is(.seg, .set-width) { width: 100%; }
 .phone-settings .set-control .seg button { flex: 1 1 auto; }
-.phone-settings .set-control :is(input:not([type="color"], [type="range"]), select, textarea) { flex: 1 1 100%; width: 100%; font-size: 1rem; }
+.phone-settings .set-control :is(input:not([type="color"], [type="range"], [type="checkbox"]), select, textarea) { flex: 1 1 100%; width: 100%; font-size: 1rem; }
 .phone-settings .swatches { flex-wrap: wrap; gap: var(--space-4); }
 .phone-settings .swatch { width: 36px; height: 36px; }
 .phone-settings .scheme { flex-basis: 124px; }
