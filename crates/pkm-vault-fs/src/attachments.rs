@@ -34,6 +34,16 @@ pub struct AttachmentInfo {
     pub revision: String,
 }
 
+/// Size and modification time of one vault file, for the side panel's Info.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct FileInfo {
+    /// Bytes on disk.
+    pub size: u64,
+    /// Last modification, in milliseconds since the Unix epoch; `None` when
+    /// the file system keeps no such time.
+    pub modified: Option<i64>,
+}
+
 /// The outcome of an [`Vault::import_folder`]: every source path that
 /// landed and its final vault path, and every source path that did not
 /// with its reason (`hidden`, `invalid_path`, `too_large`).
@@ -398,6 +408,23 @@ impl Vault {
             return Err(VaultError::InvalidNotePath);
         }
         Ok(file)
+    }
+
+    /// Size and modification time of one file (any kind, notes included),
+    /// read from its metadata without reading its bytes. Same path, scope
+    /// and link rules as [`Vault::read_attachment`].
+    pub fn file_info(&self, path: &str) -> Result<FileInfo, VaultError> {
+        let metadata = self.open_attachment(path)?.metadata()?;
+        let modified = metadata
+            .modified()
+            .ok()
+            .map(cap_std::time::SystemTime::into_std)
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|since| i64::try_from(since.as_millis()).ok());
+        Ok(FileInfo {
+            size: metadata.len(),
+            modified,
+        })
     }
 
     /// Size, kind and revision of one attachment, without returning its

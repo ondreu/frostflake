@@ -71,6 +71,33 @@ pub async fn file_kind(
     vault_task(move || vault.file_kind(&path)).await
 }
 
+/// Size and modification time of a vault file, for the side panel's Info.
+#[tauri::command]
+pub async fn file_info(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<pkm_vault_fs::FileInfo, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.file_info(&path)).await
+}
+
+/// The most links `file_backlinks` returns.
+const MAX_FILE_BACKLINKS: usize = 200;
+
+/// The notes that link to or embed a vault file of any kind (an image, a
+/// PDF, a text file), each with the block around the link; notes outside
+/// the read scope are never searched.
+#[tauri::command]
+pub async fn file_backlinks(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<pkm_retrieval::file_backlinks::FileBacklinks, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.file_backlinks(&path, MAX_FILE_BACKLINKS)).await
+}
+
 /// The exact bytes of an attachment, as a raw IPC response. Files over 64 MiB
 /// fail with `too_large`.
 #[tauri::command]
