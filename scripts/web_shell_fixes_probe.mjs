@@ -61,6 +61,8 @@ function audio() {
 }
 
 const files = [
+  ["Roadmap.md", Buffer.from("# Roadmap\n\nBody.\n")],
+  ["Index.md", Buffer.from("See [[Roadmap]], [[Roadmap|shown]] and [[Roadmap#Roadmap]].\n")],
   ["Alpha.md", Buffer.from("---\ntype: Note\n---\n\n# Original\n\nSee [[Beta]].\n\n- [/] Active sample #task\n")],
   ["Beta.md", Buffer.from("---\ntype: Note\n---\n\n# Linked note\n\nSee [[Alpha]].\n\nOpen [[Standalone.pdf]] or [[Standalone.wav]].\n")],
   ["Example.base", Buffer.from("views:\n  - type: table\n    name: Table\n")],
@@ -229,6 +231,41 @@ try {
           await preview.getByRole("button", { name: "Yes, restore this version" }).click();
           await dialog.waitFor({ state: "hidden" });
           assert.match(await page.evaluate(() => window.pkmSpike.host.readNote("Alpha.md").then((note) => note.source)), /# Original/);
+        });
+
+        await check("5b the title heading is the one title; editing it renames the note on leave", async () => {
+          const paths = () => page.evaluate(() => window.pkmSpike.store.list());
+          const until = async (test, what) => {
+            for (let i = 0; i < 40; i += 1) { if (test(await paths())) return; await page.waitForTimeout(250); }
+            assert.fail(what);
+          };
+          const retitle = async (text) => {
+            const heading = page.locator(".preview h1:visible").first();
+            await heading.click({ clickCount: 3 });
+            await page.keyboard.type(text);
+          };
+          const leave = () => page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+          await chooseFile(page, "Roadmap", "Roadmap.md");
+          // One title: the page heading is hidden while the body's H1 is the title.
+          assert.equal(await page.locator('.note-header[data-path="Roadmap.md"] h1:visible').count(), 0);
+          // Typed and left at once, inside the editor's save debounce.
+          await retitle("Plan 2026");
+          await leave();
+          await until((list) => list.includes("Plan 2026.md") && !list.includes("Roadmap.md"), "the note was not renamed after leaving its title");
+          const index = await page.evaluate(() => window.pkmSpike.host.readNote("Index.md").then((note) => note.source));
+          assert.match(index, /\[\[Plan 2026\]\]/);
+          assert.doesNotMatch(index, /\[\[Roadmap/);
+          const moved = await page.evaluate(() => window.pkmSpike.host.readNote("Plan 2026.md").then((note) => note.source));
+          assert.match(moved, /^# Plan 2026\n\nBody\.\n$/);
+          // Typed away, saved, typed back, left: nothing is renamed.
+          await page.locator('.note-header[data-path="Plan 2026.md"]').waitFor({ state: "attached" });
+          await retitle("Temp 2026");
+          await page.waitForTimeout(1800);
+          await retitle("Plan 2026");
+          await leave();
+          await page.waitForTimeout(3500);
+          const after = await paths();
+          assert.ok(after.includes("Plan 2026.md") && !after.includes("Temp 2026.md"), `typed back: ${after.join(", ")}`);
         });
 
         await check("5 inline title handles Escape, collision, blur and link updates", async () => {

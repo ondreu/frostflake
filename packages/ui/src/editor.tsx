@@ -381,10 +381,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [busy, setBusy] = useState(false);
-  /** The title typed into the body's title heading, renamed when the user leaves the note. */
-  const [titleRename, setTitleRename] = useState<{ path: string; title: string } | null>(null);
-  const titleRenameRef = useRef(titleRename);
-  titleRenameRef.current = titleRename;
+  /**
+   * The note whose first H1 is its title (it matched the file name when the
+   * note was shown): editing that heading renames the note when the user
+   * leaves it. `titleCommit` is the note being renamed, so the page heading
+   * stays hidden until the move lands.
+   */
+  const [titled, setTitled] = useState<string | null>(null);
+  const titledRef = useRef(titled);
+  titledRef.current = titled;
+  const [titleCommit, setTitleCommit] = useState<string | null>(null);
+  const noteRef = useRef(note);
+  noteRef.current = note;
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -741,18 +749,32 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
    * or another note opens, then lets the editor's blur save land before the
    * move (which checks the revision, so a later save makes it fail safely).
    */
-  function commitTitleRename() {
-    const pending = titleRenameRef.current;
-    if (!pending) return;
-    titleRenameRef.current = null;
-    setTitleRename(null);
+  function commitTitleRename(path: string) {
+    titledRef.current = null;
+    setTitled(null);
+    setTitleCommit(path);
+    // The editor saves on blur (and its debounce may still be pending):
+    // wait for that save, then rename from the heading the vault now holds,
+    // so a title typed back to the old name renames nothing.
     window.setTimeout(() => {
-      void renameTitleRef.current(pending.path, pending.title).catch((reason) => setStatus(errorMessage(reason)));
-    }, 600);
+      // Back in the note already: keep tracking, rename on the next leave.
+      if (noteRef.current?.path === path && document.activeElement?.closest(".preview")) {
+        titledRef.current = path;
+        setTitled(path);
+        setTitleCommit(null);
+        return;
+      }
+      void host.readNote(path).then((latest) => {
+        const title = titleRenameTarget(latest.source, latest.source, noteName(path), true);
+        return title ? renameTitleRef.current(path, title) : undefined;
+      }).catch((reason) => setStatus(errorMessage(reason)))
+        .finally(() => setTitleCommit((current) => current === path ? null : current));
+    }, 1500);
   }
+  // Another note opened: the one left behind is renamed if its title changed.
   useEffect(() => {
-    const pending = titleRenameRef.current;
-    if (pending && pending.path !== note?.path) commitTitleRename();
+    const left = titledRef.current;
+    if (left && left !== note?.path) commitTitleRename(left);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.path]);
 
@@ -1025,14 +1047,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }, []);
 
   function acceptNote(saved: Snapshot) {
-    const previous = note?.path === saved.path ? note : undefined;
-    if (previous && canWrite && host.moveNote && view === "preview" && /\.md$/i.test(saved.path)
-      && !isDrawingPath(saved.path) && !isDrawing(saved.source)) {
-      const tracked = titleRenameRef.current?.path === saved.path;
-      const title = titleRenameTarget(previous.source, saved.source, noteName(saved.path), tracked);
-      if (title) setTitleRename({ path: saved.path, title });
-      else if (tracked) setTitleRename(null);
-    }
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
   }
@@ -1045,7 +1059,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // the separate page heading would show the same words twice.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
     && (firstBlockIsTitleHeading(note.source, noteName(note.path))
-      || (titleRename?.path === note.path && firstTitleHeading(note.source) !== null));
+      || ((titled === note.path || titleCommit === note.path) && firstTitleHeading(note.source) !== null));
+  // A note shown with its title as the first H1 is tracked for renames.
+  useEffect(() => {
+    if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
+      || isDrawingPath(note.path) || isDrawing(note.source)) return;
+    if (titledRef.current !== note.path && titleCommit !== note.path
+      && firstBlockIsTitleHeading(note.source, noteName(note.path))) {
+      titledRef.current = note.path;
+      setTitled(note.path);
+    }
+  }, [note, canWrite, host, view, titleCommit]);
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
@@ -1704,7 +1728,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       {note && noteShown && (
         <section onBlur={(event) => {
-          if (titleRenameRef.current?.path === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename();
+          if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />
