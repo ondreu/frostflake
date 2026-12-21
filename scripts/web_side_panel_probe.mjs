@@ -126,6 +126,26 @@ async function toggle(page, id) {
   await settle(page);
 }
 
+async function setView(page, name) {
+  await page.getByLabel("View options", { exact: true }).click();
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name, exact: true }).click();
+  await settle(page);
+}
+const columnWidth = (page) => page.evaluate(() => document.querySelector(".right-col").getBoundingClientRect().width);
+const grip = (page) => page.locator('[aria-label="Resize context panel"]');
+async function gripRange(page) {
+  const handle = grip(page);
+  return { min: Number(await handle.getAttribute("aria-valuemin")), max: Number(await handle.getAttribute("aria-valuemax")),
+    now: Number(await handle.getAttribute("aria-valuenow")) };
+}
+/** Opens a link of the open note beside it, as the link menu's "Open beside" does. */
+async function peekLink(page, target) {
+  await page.evaluate((target) => window.dispatchEvent(new CustomEvent("pkm-menu-link-command",
+    { detail: { command: "openLinkBeside", target } })), target);
+  await page.locator(".beside-editor .preview").first().waitFor({ timeout: 20000 });
+  await settle(page);
+}
+
 try {
   for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 412, height: 915 }]) {
     const label = `${values.browser}/${viewport.name}`;
@@ -218,6 +238,67 @@ try {
           assert.ok(Math.abs(width - min) <= 1,
             `${label}: section titles must not hold the panel wider than its minimum (${width.toFixed(1)} vs ${min})`);
           return `${width.toFixed(1)}px`;
+        });
+        await attempt(`${label} normal width`, async () => {
+          await openNote(page, "Hub.md");
+          const range = await gripRange(page);
+          assert.deepEqual([range.min, range.max], [240, 520], `${label}: normal width range at 1440 px`);
+          await grip(page).dblclick();
+          await settle(page);
+          assert.equal((await gripRange(page)).now, 300, `${label}: a double-click resets the normal width`);
+          assert.ok(Math.abs(await columnWidth(page) - 300) <= 1);
+          return "240-520, reset to 300";
+        });
+
+        await attempt(`${label} peek width`, async () => {
+          await peekLink(page, "Leaf");
+          const range = await gripRange(page);
+          assert.deepEqual([range.min, range.max], [360, 720], `${label}: peek width range at 1440 px`);
+          assert.equal(range.now, 480, `${label}: a peek opens at the default peek width`);
+          const head = await page.evaluate(() => [...document.querySelectorAll(".beside-head > *")]
+            .map((element) => Math.round(element.getBoundingClientRect().top + element.getBoundingClientRect().height / 2)));
+          assert.ok(head.length >= 2 && Math.max(...head) - Math.min(...head) <= 4,
+            `${label}: the peek title and its buttons share one row (${head})`);
+          assert.ok(Math.abs(await columnWidth(page) - 480) <= 1);
+          await grip(page).focus();
+          for (let step = 0; step < 4; step++) await grip(page).press("ArrowLeft");
+          await settle(page);
+          assert.equal((await gripRange(page)).now, 520, `${label}: the peek width follows the grip`);
+          await page.locator(".beside-head").getByRole("button", { name: "Close second editor", exact: true }).click();
+          await settle(page);
+          assert.equal((await gripRange(page)).now, 300, `${label}: closing the peek returns to the normal width`);
+          await peekLink(page, "Leaf");
+          assert.equal((await gripRange(page)).now, 520, `${label}: the peek width is remembered apart`);
+          await shot(page, "desktop-peek");
+          return "480 default, 520 remembered, normal 300 kept";
+        });
+
+        await attempt(`${label} main note under a peek`, async () => {
+          const fold = page.getByRole("group", { name: "Details of Hub" });
+          assert.ok(await fold.count(), `${label}: the main note's sections stay below the peek`);
+          const toggle = fold.locator(":scope > button[aria-expanded]");
+          assert.equal(await toggle.getAttribute("aria-expanded"), "false", `${label}: folded at first`);
+          await toggle.click();
+          await settle(page);
+          assert.match(await fold.innerText(), /status/, `${label}: the main note's properties stay in the panel`);
+          assert.equal(await page.locator(".doc-scroll .preview .k-frontmatter").count(), 0,
+            `${label}: properties must not jump into the document under a peek`);
+          await page.locator(".beside-head").getByRole("button", { name: "Close second editor", exact: true }).click();
+          await settle(page);
+          return "folded, properties kept in the panel";
+        });
+
+        await attempt(`${label} properties in Source`, async () => {
+          await setView(page, "Source");
+          const props = page.locator('[data-panel-section="properties"]');
+          await props.locator(".u-props").first().waitFor({ timeout: 20000 });
+          const text = await props.innerText();
+          assert.match(text, /status/, `${label}: Source view shows the properties`);
+          assert.match(text, /Read-only in the Source view/);
+          assert.equal(await props.getByRole("button", { name: /Add property/ }).count(), 0, `${label}: read-only`);
+          await shot(page, "desktop-source");
+          await setView(page, "Preview");
+          return "read-only card";
         });
       } else {
         await attempt(`${label} phone unchanged`, async () => {
