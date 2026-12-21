@@ -130,3 +130,21 @@ test("clearing an example leaves one thing that draws, in every kind of diagram"
     assert.ok(left.parts.length < doc.parts.length || doc.parts.filter((part) => part.line >= 0).length <= 2, `${kind.id}: ${doc.parts.length} -> ${left.parts.length}`);
   }
 });
+
+test("a text with several lines in quotes is one text in every type that draws it", async () => {
+  const cases = {
+    mindmap: 'mindmap\n  root((M))\n    c["`x\n    y`"]\n    d\n', kanban: 'kanban\n  Todo\n    t1["x\n    y"]\n', block: 'block-beta\n  a["x\n    y"] b\n',
+    class: 'classDiagram\n  class A["x\n    y"]\n', state: 'stateDiagram-v2\n  state "x\n    y" as s\n  s --> t\n', pie: 'pie\n  "x\n    y" : 3\n  "z" : 2\n',
+    c4: 'C4Context\n  Person(a, "x\n    y")\n', architecture: 'architecture-beta\n  service a(server)["x\n    y"]\n', treemap: 'treemap-beta\n"x\n    y": 3\n"z": 2\n',
+    venn: 'venn-beta\n  set A["x\n    y"]\n', quadrant: 'quadrantChart\n  "x\n    y": [0.1, 0.2]\n',
+  };
+  for (const [kind, source] of Object.entries(cases)) {
+    const doc = readDiagram(source);
+    assert.deepEqual([doc.kind?.id, doc.opaque], [kind, []]);
+    const part = doc.parts.find((item) => text(item.values.label ?? item.values.text ?? item.values.id).includes("\n"));
+    assert.ok(part, `${kind}: the text is read whole`);
+    const field = ruleOf(doc, part.kind)!.fields.find((item) => text(part.values[item.name]).includes("\n"))!;
+    const done = await changeField(doc, part, field.name, "x\nnew", draw);
+    assert.equal(done?.text, source.replace("x\n    y", "x\nnew"), kind);
+  }
+});

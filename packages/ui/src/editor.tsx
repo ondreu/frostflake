@@ -24,7 +24,7 @@ import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./ar
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
-import { createDrawing, isDrawingPath } from "./drawing-model";
+import { createDrawing, isDrawingPath, withDrawingSaved } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
@@ -793,11 +793,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (target === path) return;
     setBusy(true);
     try {
-      const revision = note?.path === path ? note.revision : (await host.readNote(path)).revision;
       if ((await host.listPaths()).includes(target)) {
         throw new Error(t("note.titleTaken", "A file with that name already exists."));
       }
-      const moved = await host.moveNote(path, revision, target);
+      const moved = await withDrawingSaved(path, async (saved) =>
+        host.moveNote!(path, (saved ?? (note?.path === path ? note : await host.readNote(path))).revision, target));
       setWorkspace((current) => retargetWorkspace(current, path, moved.path));
       if (note?.path === path) setNote(moved);
       setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
@@ -1815,7 +1815,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {view === "preview" && drawing && (
             <Suspense fallback={<p className="instruction">Opening the drawing…</p>}>
-              <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite}
+              <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
                 title={<h1><DocumentTitle key={note.path} name={noteName(note.path)}
                   onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} /></h1>}
                 back={drawingFrom?.path ? { label: noteName(drawingFrom.path), run: leaveDrawing } : undefined}

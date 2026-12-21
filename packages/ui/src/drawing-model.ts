@@ -3,6 +3,7 @@
 // it saves. The file format itself is the shared core's; this module only
 // moves the scene JSON between the file and Excalidraw.
 
+import { color } from "./excalidraw.ts";
 import type { NoteHost, Snapshot } from "./host";
 
 /** An Excalidraw drawing: an Obsidian `.excalidraw.md` note or a plain `.excalidraw` JSON file. */
@@ -79,6 +80,68 @@ export function loadExcalidrawFonts(): void {
 /** Says that a drawing was saved, so that a note that shows it draws it again. */
 export const drawingSaves = new EventTarget();
 export const drawingSaved = (path: string) => drawingSaves.dispatchEvent(new CustomEvent("saved", { detail: path }));
+
+/** The drawings open in an editor, by path: how each lets something else change its file. */
+const openDrawings = new Map<string, (change: FileChange) => Promise<Snapshot>>();
+type FileChange = (saved?: Snapshot) => Promise<Snapshot>;
+
+/** Announces an open drawing; returns how to take that back. */
+export function holdDrawing(path: string, hold: (change: FileChange) => Promise<Snapshot>): () => void {
+  openDrawings.set(path, hold);
+  return () => { if (openDrawings.get(path) === hold) openDrawings.delete(path); };
+}
+
+/**
+ * Moves or renames a file. An open drawing first saves what is drawn, and gives
+ * the snapshot that holds it; it throws when that cannot be saved.
+ */
+export function withDrawingSaved(path: string, change: FileChange): Promise<Snapshot> {
+  return openDrawings.get(path)?.(change) ?? change();
+}
+
+/**
+ * A drawing the page closed on before its save was done. A closing page has
+ * no time for a save, only for this device's own storage.
+ */
+export type KeptDrawing = { revision: string; scene: string };
+const keptKey = (vault: string, path: string) => `pkm.drawing.${vault}.${path}`;
+
+/** False when the device has no room or no storage. */
+export function keepDrawing(vault: string | undefined, path: string, kept: KeptDrawing | null): boolean {
+  if (!vault) return false;
+  try {
+    if (kept) localStorage.setItem(keptKey(vault, path), JSON.stringify(kept));
+    else localStorage.removeItem(keptKey(vault, path));
+    return true;
+  } catch { return false; }
+}
+export function keptDrawing(vault: string | undefined, path: string): KeptDrawing | null {
+  if (!vault) return null;
+  try {
+    const kept = JSON.parse(localStorage.getItem(keptKey(vault, path)) ?? "null") as KeptDrawing | null;
+    return typeof kept?.revision === "string" && typeof kept.scene === "string" ? kept : null;
+  } catch { return null; }
+}
+
+/** What to do with a kept drawing: it is in the file already, it can be saved, or the file has changed since. */
+export function keptState(kept: KeptDrawing, revision: string, file: DrawingScene): "saved" | "save" | "conflict" {
+  const mine = parseScene(kept.scene);
+  const shown = (scene: DrawingScene) => JSON.stringify([scene.elements, scene.appState.viewBackgroundColor]);
+  return shown(mine) === shown(file) ? "saved" : kept.revision === revision ? "save" : "conflict";
+}
+
+/** The background of a picture of the scene. */
+export const pictureBackground = (scene: Pick<DrawingScene, "appState">): string => color(scene.appState.viewBackgroundColor, "#ffffff");
+
+/** What a picture shows: nothing deleted, no links, plain colours only, and no image from the network. */
+export function pictureParts(scene: Pick<DrawingScene, "elements" | "files">): { elements: Record<string, unknown>[]; files: Record<string, unknown> } {
+  const elements = (scene.elements as Record<string, unknown>[]).filter((element) => !element.isDeleted).map((element) => ({
+    ...element, link: null, strokeColor: color(element.strokeColor, "#1e1e1e"), backgroundColor: color(element.backgroundColor, "transparent"),
+  }));
+  const files = Object.fromEntries(Object.entries(scene.files).filter(([, file]) =>
+    /^data:image\//i.test(String((file as { dataURL?: unknown } | null)?.dataURL))));
+  return { elements, files };
+}
 
 /** Excalidraw's own default for a scene's `source`. */
 export const DEFAULT_SCENE_SOURCE = "https://excalidraw.com";

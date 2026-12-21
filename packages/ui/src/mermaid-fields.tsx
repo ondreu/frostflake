@@ -20,11 +20,13 @@ function CommitField({ value, disabled, problem, onCommit, ...rest }: {
     setRefused(reason);
     if (!reason && next !== value) onCommit(next);
   }
+  // A text of several lines keeps them.
+  const Tag = (value.includes("\n") ? "textarea" : "input") as "input";
   return <>
-    <input {...rest} className="field" value={typed} disabled={disabled} aria-invalid={refused !== null} autoComplete="off"
+    <Tag {...rest} {...(value.includes("\n") ? { rows: typed.split("\n").length } : {})} className="field" value={typed} disabled={disabled} aria-invalid={refused !== null} autoComplete="off"
       onChange={(event) => { setTyped(event.target.value); setRefused(null); }} onBlur={commit}
       onKeyDown={(event) => {
-        if (event.key === "Enter") { event.preventDefault(); commit(); }
+        if (event.key === "Enter" && !(event.shiftKey && value.includes("\n"))) { event.preventDefault(); commit(); }
         if (event.key === "Escape" && typed !== value) {
           event.preventDefault();
           event.stopPropagation();

@@ -51,7 +51,7 @@
 .mermaid-place { border-radius: 2px; background: var(--color-accent-ink); }
 .mermaid-ghost { border: 2px solid var(--color-accent-ink); border-radius: 8px; opacity: .55; background: var(--color-accent-soft); }
 .mermaid-say { margin: -40px 0 0 12px; padding: 4px 10px; border-radius: 8px; background: var(--color-text); color: var(--color-surface); font-size: 13px; font-weight: 600; }
-.mermaid-type { min-height: 0; height: 36px; padding: 0 12px; border: 2px solid var(--color-accent-ink); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 15px; text-align: center; }
+.mermaid-type { min-height: 0; resize: none; line-height: 22px; padding: 0 12px; border: 2px solid var(--color-accent-ink); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 15px; text-align: center; }
 .mermaid-rope { inset: 0; width: 100%; height: 100%; overflow: visible; }
 .mermaid-rope line { stroke: var(--color-accent-ink); stroke-width: 2.5; stroke-dasharray: 6 5; }
 /* What to do next, in one line. */
