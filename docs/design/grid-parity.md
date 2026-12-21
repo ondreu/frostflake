@@ -81,3 +81,29 @@ not built, with the reason. The "where" column names the shared code or planner.
   and in the desktop window.
 - Verification is GitHub CI `check.yml` 6/6 (check, windows, docker, desktop,
   web, supply-chain) on one final SHA that contains `origin/main`.
+
+## Grid polish (December 21)
+
+- **Long-cell pop-out editor.** A cell longer than one line (over 48 characters
+  or carrying a pasted line break) opens in a pop-out textarea above its
+  neighbours instead of the one-line cell bar, adapted from the growing cell
+  editor in `markdown-spreadsheets` (`GridHost.beginEdit`/`sizeEditor`). Enter
+  inside the pop-out textarea is flattened to a space on save, so the note
+  remains a valid single-line GFM row elsewhere; Escape cancels, Ctrl/Cmd+Enter
+  saves. The cell bar also has an explicit pop-out button for any cell.
+- **Conditional formatting** follows the plugin's note-as-source rule: the rule
+  is an ordinary Markdown comment in the first cell of its range, for example
+  `%%cf F2:F9 > 1000 bold%%`, and matching cells get inline Markdown (`**…**`,
+  `*…*`, `~~…~~`, `` `…` ``, `==…==`). Comparisons are `>`, `>=`, `<`, `<=`, `=`,
+  `<>` and `contains`; the pass is idempotent, a numeric rule leaves text cells
+  alone, and a cell that stops matching loses only the mark the rule wrote. The
+  rule comment records the cells it marked after the format, each with a
+  fingerprint of the text it wrote (`… bold @B3~1s9kf2,B4~0a1b2c`); a mark is
+  removed only while the cell still holds exactly that text, so a user-typed
+  mark (in the grid, in the source, or on a cell the rule once marked) stays
+  byte-identical; a
+  rule value is escaped (`\|` for a pipe, `\%` for a percent) so it never
+  splits a table row or closes the `%%` comment early. The parser and apply pass
+  live in `packages/ui/src/grid-conditional.ts` with the plugin's MIT notice;
+  the editor writes through the existing table cell batch planner, so no host or
+  core write path changed.

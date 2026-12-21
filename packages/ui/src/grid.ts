@@ -151,3 +151,27 @@ export function reachAfterScroll(reach: GridReach, shape: { rows: number; column
   const column = right ? Math.max(reach.column, Math.min(GRID_MAX_COLUMNS, shape.columns + GRID_SCROLL_STEP.columns) - 7) : reach.column;
   return row === reach.row && column === reach.column ? reach : { row, column };
 }
+
+/** Cells longer than this open in the pop-out editor instead of the one-line bar. */
+export const LONG_CELL_POPOUT_CHARS = 48;
+
+/**
+ * Whether editing this cell should use the pop-out editor adapted from
+ * markdown-spreadsheets' growing cell editor: a value too long for the
+ * column, or a pasted line break that would shear a Markdown table row.
+ */
+export function isLongCell(value: string, limit = LONG_CELL_POPOUT_CHARS): boolean {
+  const text = value ?? "";
+  return text.length > limit || /[\r\n]/.test(text);
+}
+
+/** A cell is one line of Markdown, so a pasted line break becomes a space. */
+export function flattenCellText(value: string): string {
+  return value.replace(/\s*[\r\n]+\s*/g, " ");
+}
+
+/** Textarea rows for the pop-out editor, growing with the text and capped. */
+export function popoutEditorRows(value: string, perRow = 52): number {
+  const lines = Math.max(1, Math.ceil((value ?? "").length / Math.max(1, perRow)));
+  return Math.max(3, Math.min(12, lines + 1));
+}

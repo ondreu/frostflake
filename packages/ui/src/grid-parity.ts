@@ -216,3 +216,5 @@ export function gridCommand(key: string, mods: { ctrl: boolean; meta: boolean; s
   if (name === "y") return "redo";
   return null;
 }
+
+export * from "./grid-conditional.ts";
