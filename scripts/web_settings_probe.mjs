@@ -25,7 +25,7 @@ const OLD = {
   dailyTemplate: "Templates/Day.md", dailyOutliner: true, dailyCarryOver: true, excalidrawFolder: "Sketches", tasksView: "board",
   tasksCompletedInList: true, tasksUrgencyDays: 7, fromAnotherVersion: { kept: true },
 };
-const PAGES = ["Appearance", "Workspace", "Editor", "Daily notes", "Tasks", "Inbox", "Objects", "Files", "Vault", "Sync", "Safety", "Privacy"];
+const PAGES = ["Appearance", "Workspace", "Editor", "Daily notes", "Tasks", "Inbox", "Objects", "Files", "Vault", "Sync", "Safety", "AI", "Privacy"];
 
 const server = await createServer({ root: webRoot, configFile: resolve(webRoot, "vite.config.ts"),
   server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
@@ -65,6 +65,12 @@ try {
       await page.waitForTimeout(150);
       const wide = await page.evaluate(() => { const body = document.querySelector(".set-scroll"); return body.scrollWidth - body.clientWidth; });
       assert.ok(wide <= 0, `${shell}: ${name} scrolls sideways by ${wide}px`);
+      const wrong = await page.evaluate(() => [...document.querySelectorAll(".set-scroll input[type=checkbox]")].flatMap((box) => {
+        const { width, height } = box.getBoundingClientRect();
+        const text = box.closest("label")?.querySelector("span")?.getBoundingClientRect().width;
+        return width > 24 || height > 24 || text === 0 ? [`${width}x${height}, label ${text}`] : [];
+      }));
+      assert.deepEqual(wrong, [], `${shell}: ${name} has a stretched checkbox or a hidden label`);
       if (shots) await page.screenshot({ path: join(shots, `${shell}-${name.replace(/\W/g, "")}.png`) });
       await back(root);
     }
