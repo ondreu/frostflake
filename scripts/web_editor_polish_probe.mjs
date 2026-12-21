@@ -173,19 +173,23 @@ async function run(browser, config) {
     // 9 (first render). The artifact embed changes height once it loads; a
     // comment card below it must follow its anchor without any interaction.
     if (!phone) {
-      await page.locator(".comment-rail [data-comment-card]").first().waitFor();
+      // A narrow free margin uses the marker + sheet fallback instead of a
+      // squeezed rail; a wide one keeps the card level with its anchor.
+      await page.locator(".comment-rail [data-comment-card], .comment-marker").first().waitFor();
       await page.locator(".preview .embed-window").first().waitFor();
-      await page.waitForFunction(() => {
-        const anchor = document.querySelector("[data-comment-at]")?.getBoundingClientRect();
-        const card = document.querySelector(".comment-rail [data-comment-card]")?.getBoundingClientRect();
-        return anchor && card && Math.abs(card.top - anchor.top) <= 24;
-      }, null, { timeout: 3000 }).catch(async () => {
-        const where = await page.evaluate(() => ({
-          anchor: document.querySelector("[data-comment-at]")?.getBoundingClientRect().top,
-          card: document.querySelector(".comment-rail [data-comment-card]")?.getBoundingClientRect().top,
-        }));
-        throw new Error(`the comment card must follow its anchor after the note settles: ${JSON.stringify(where)}`);
-      });
+      if (await page.locator(".comment-rail [data-comment-card]").count()) {
+        await page.waitForFunction(() => {
+          const anchor = document.querySelector("[data-comment-at]")?.getBoundingClientRect();
+          const card = document.querySelector(".comment-rail [data-comment-card]")?.getBoundingClientRect();
+          return anchor && card && Math.abs(card.top - anchor.top) <= 24;
+        }, null, { timeout: 3000 }).catch(async () => {
+          const where = await page.evaluate(() => ({
+            anchor: document.querySelector("[data-comment-at]")?.getBoundingClientRect().top,
+            card: document.querySelector(".comment-rail [data-comment-card]")?.getBoundingClientRect().top,
+          }));
+          throw new Error(`the comment card must follow its anchor after the note settles: ${JSON.stringify(where)}`);
+        });
+      }
     }
     await shot(page, `${name}-note`);
 
@@ -309,18 +313,27 @@ async function run(browser, config) {
       done("9 comment margin marker and sheet");
     } else {
       const card = page.locator(".comment-rail [data-comment-card]").first();
-      await card.waitFor();
-      await page.waitForTimeout(300);
-      const offset = await page.evaluate(() => {
-        const anchor = document.querySelector("[data-comment-at]").getBoundingClientRect();
-        const card = document.querySelector(".comment-rail [data-comment-card]").getBoundingClientRect();
-        return { delta: Math.abs(card.top - anchor.top), cardLeft: card.left, anchorRight: anchor.right };
-      });
-      assert.ok(offset.delta <= 24, `the card is level with its anchor: ${JSON.stringify(offset)}`);
-      assert.ok(offset.cardLeft >= offset.anchorRight, "the card sits beside the text, not over it");
-      assert.equal(await page.locator(".context-panel .comments, aside .comments-panel").count(), 0, "not in the right panel");
-      await shot(page, `${name}-comments`);
-      done("9 floating comments", `card ${offset.delta.toFixed(1)} px from its anchor`);
+      if (await card.count()) {
+        await page.waitForTimeout(300);
+        const offset = await page.evaluate(() => {
+          const anchor = document.querySelector("[data-comment-at]").getBoundingClientRect();
+          const card = document.querySelector(".comment-rail [data-comment-card]").getBoundingClientRect();
+          return { delta: Math.abs(card.top - anchor.top), cardLeft: card.left, anchorRight: anchor.right };
+        });
+        assert.ok(offset.delta <= 24, `the card is level with its anchor: ${JSON.stringify(offset)}`);
+        assert.ok(offset.cardLeft >= offset.anchorRight, "the card sits beside the text, not over it");
+        assert.equal(await page.locator(".context-panel .comments, aside .comments-panel").count(), 0, "not in the right panel");
+        await shot(page, `${name}-comments`);
+        done("9 floating comments", `card ${offset.delta.toFixed(1)} px from its anchor`);
+      } else {
+        const marker = page.locator(".comment-marker").first();
+        await marker.waitFor();
+        await marker.click();
+        await page.locator(".comment-sheet").waitFor();
+        await page.keyboard.press("Escape");
+        await shot(page, `${name}-comments-${name.includes("desktop") ? "narrow-margin" : "marker"}`);
+        done("9 comment margin marker and sheet in a narrow margin");
+      }
     }
 
     // 10. Properties: collapsed under the title by default, Obsidian-like open.

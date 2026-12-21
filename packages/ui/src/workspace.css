@@ -1484,11 +1484,16 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .attachment-pdf-pages canvas[hidden] { display: none; }
 
 /* Floating comments (editor polish, finding 9): a rail in the doc's right
-   margin, each card level with its anchor; the column widens to make room. */
-.doc-inner:has(.preview.has-comments) { max-width: min(100%, calc(var(--line-width, 760px) + 264px)); }
-.preview.has-comments { margin-inline-end: 264px; }
+   margin, each card level with its anchor. The text column keeps its normal
+   width and position; the rail only uses the space left over beside it.
+   Narrow layouts keep the phone marker + sheet instead. */
+.glacier-shell .doc-scroll:has(.preview.has-comments) { container-type: inline-size; }
+.doc-inner:has(.preview.has-comments) { max-width: min(100%, var(--line-width, 760px)); }
+.preview.has-comments { margin-inline-end: 0; }
 .comment-rail {
-  position: absolute; inset: 0 -264px auto auto; width: 240px; min-height: 0; margin: 0; padding: 0;
+  position: absolute; inset: 0 auto auto calc(100% + 8px);
+  width: min(240px, max(0px, calc((100cqw - 100%) / 2 - 12px)));
+  min-width: 0; min-height: 0; margin: 0; padding: 0;
   border: 0; background: transparent; font-size: 13px;
 }
 .comment-rail ul { list-style: none; margin: 0; padding: 0; }
@@ -1507,9 +1512,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
   box-shadow: var(--elevation-popover); min-width: 150px; }
 .comment-rail > [role="alert"], .comment-rail > [role="status"] { position: absolute; inset: auto 0 100% 0; }
 @media (max-width: 1180px) {
-  .doc-inner:has(.preview.has-comments) { max-width: 100%; }
-  .preview.has-comments { margin-inline-end: 216px; }
-  .comment-rail { inset-inline-end: -216px; width: 200px; }
+  .comment-rail ul { font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .comment-rail [data-comment-card] { transition: none; } }
 /* Phone: a marker in the right margin opens the comment in a sheet. */

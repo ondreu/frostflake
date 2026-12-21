@@ -356,12 +356,14 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
           <button type="button" aria-label={t("graph.fit", "Fit graph")} onClick={() => setCamera(DEFAULT_CAMERA)}>{t("graph.fitLabel", "Fit")}</button>
           <button type="button" className="icobtn" aria-label={t("graph.zoomIn", "Zoom in")} onClick={() => zoom(0.8)}><Icon name="plus" /></button>
         </div>
-        {graph && <p className="base-count">
-          {graph.total > graph.nodes.length
-            ? t("graph.countShown", "{count} of {total} notes", { count: graph.nodes.length, total: graph.total })
-            : graph.nodes.length === 1 ? t("graph.oneNote", "1 note") : t("graph.count", "{count} notes", { count: graph.nodes.length })}
-        </p>}
-        <span className="graph-fps" aria-label={t("graph.fps", "Frames per second")}>{fps ? `${fps} fps` : ""}</span>
+        <div className="graph-status">
+          {graph && <p className="base-count">
+            {graph.total > graph.nodes.length
+              ? t("graph.countShown", "{count} of {total} notes", { count: graph.nodes.length, total: graph.total })
+              : graph.nodes.length === 1 ? t("graph.oneNote", "1 note") : t("graph.count", "{count} notes", { count: graph.nodes.length })}
+          </p>}
+          <span className="graph-fps" aria-label={t("graph.fps", "Frames per second")}>{fps ? `${fps} fps` : ""}</span>
+        </div>
       </header>
       {error && <p className="notice" role="alert">{error}</p>}
       {showSimilar && similarError && <p className="instruction" role="status">{t("graph.similarError", "Similar notes could not be loaded: {error}", { error: similarError })}</p>}

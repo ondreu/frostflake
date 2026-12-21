@@ -20,6 +20,7 @@ const { values } = parseArgs({ options: {
   browser: { type: "string", default: "chromium" },
   store: { type: "string", default: "opfs" },
   screenshots: { type: "boolean", default: false },
+  dark: { type: "boolean", default: false },
 } });
 assert.ok(["chromium", "firefox"].includes(values.browser), "bad browser");
 assert.ok(["opfs", "indexeddb"].includes(values.store), "bad store");
@@ -46,7 +47,7 @@ const problems = [];
 const near = (a, b, tolerance, message) => assert.ok(Math.abs(a - b) <= tolerance,
   `${message}: ${a.toFixed(1)} vs ${b.toFixed(1)} (tolerance ${tolerance})`);
 const shot = async (page, name) => {
-  if (values.screenshots) await page.screenshot({ path: join(shotDir, `${name}.png`) });
+  if (values.screenshots) await page.screenshot({ path: join(shotDir, `${name}${values.dark ? "-dark" : ""}.png`) });
 };
 const settle = (page) => page.waitForTimeout(250);
 async function attempt(label, fn) {
@@ -72,6 +73,10 @@ const rect = (page, selector) => page.evaluate((sel) => {
 }, selector);
 
 async function seed(page, phone = false) {
+  if (values.dark) await page.addInitScript(() => {
+    try { localStorage.setItem("pkm-settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("pkm-settings") ?? "{}"), mode: "dark" })); }
+    catch { /* Private mode: the default theme stays. */ }
+  });
   await page.goto(url);
   await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
   await page.evaluate(async (entries) => {
@@ -122,7 +127,7 @@ function toolbarAssertions(bar, children, label) {
   assert.ok(summary?.icon, `${label}: filter summary icon missing`);
   near(summary.icon.y, summary.y + (summary.h - summary.icon.h) / 2, 2,
     `${label}: filter icon must be centred in its button`);
-  const status = children.filter((child) => child.cls?.includes("base-count") || child.cls?.includes("graph-fps"));
+  const status = bar.status ?? [];
   assert.equal(status.length, 2, `${label}: count and fps must be in the toolbar`);
   near(status[0].cy, status[1].cy, 4, `${label}: count and fps share one row`);
 }
@@ -150,7 +155,11 @@ try {
               cls: String(child.className), label: child.getAttribute("aria-label"),
               icon: svg ? { y: svg.y, h: svg.height } : null };
           });
-          return { x: b.x, y: b.y, w: b.width, h: b.height, right: b.right, scrollW: el.scrollWidth, clientW: el.clientWidth, kids };
+          const status = Array.from(el.querySelectorAll(".base-count, .graph-fps")).map((s) => {
+            const r = s.getBoundingClientRect();
+            return { cls: String(s.className), cy: r.y + r.height / 2 };
+          });
+          return { x: b.x, y: b.y, w: b.width, h: b.height, right: b.right, scrollW: el.scrollWidth, clientW: el.clientWidth, kids, status };
         });
         toolbarAssertions(bar, bar?.kids ?? [], label);
         assert.ok(bar.scrollW <= bar.clientW + 1, `${label}: toolbar overflows horizontally: ${bar.scrollW} > ${bar.clientW}`);
@@ -183,7 +192,7 @@ try {
           await grip.press("Home");
           await settle(page);
           const manual = await rect(page, ".right-col");
-          await page.getByRole("tab", { name: "Graph" }).click();
+          await page.getByRole("tab", { name: "Graph", exact: true }).click();
           await settle(page);
           await clickNode(page, "Leaf B");
           const kept = await rect(page, ".right-col");
@@ -209,7 +218,7 @@ try {
           await openNote(page, "Graph center.md");
           const plain = await rect(page, ".preview");
           await openNote(page, "Commented.md");
-          await page.locator(".comment-rail [data-comment-card]").first().waitFor({ timeout: 20000 });
+          await page.locator(".comment-rail [data-comment-card], .comment-marker").first().waitFor({ timeout: 20000 });
           await settle(page);
           const withComments = await rect(page, ".preview");
           const rail = await rect(page, ".comment-rail");
@@ -217,12 +226,41 @@ try {
           assert.ok(withComments, `${label}: comment note preview missing`);
           near(withComments.x, plain.x, 4, `${label}: comments must not shift the text column`);
           near(withComments.w, plain.w, 4, `${label}: comments must not narrow the text column`);
-          assert.ok(rail.right <= scroll.right + 1,
-            `${label}: comment rail must stay inside the document pane (${rail.right} > ${scroll.right})`);
-          assert.ok(rail.x >= withComments.right - 4,
-            `${label}: comment rail must sit beside, not over, the text column`);
+          let placement = "marker + sheet fallback";
+          if (rail) {
+            assert.ok(rail.w >= 140, `${label}: rail must not squeeze cards into a sliver (${rail.w.toFixed(1)}px)`);
+            assert.ok(rail.right <= scroll.right + 1,
+              `${label}: comment rail must stay inside the document pane (${rail.right} > ${scroll.right})`);
+            assert.ok(rail.x >= withComments.right - 4,
+              `${label}: comment rail must sit beside, not over, the text column`);
+            placement = `rail ${rail.w.toFixed(1)}px`;
+          } else {
+            const marker = page.locator(".comment-marker").first();
+            assert.ok(await marker.count(), `${label}: narrow margin needs a comment marker`);
+            await marker.click();
+            await page.locator(".comment-sheet[role='dialog']").waitFor({ timeout: 20000 });
+          }
           await shot(page, `${viewport.name}-comments`);
-          return `text column ${plain.w.toFixed(1)}px -> ${withComments.w.toFixed(1)}px`;
+          return `text column ${plain.w.toFixed(1)}px -> ${withComments.w.toFixed(1)}px; ${placement}`;
+        });
+        await attempt(`${values.browser}/wide desktop rail`, async () => {
+          const wide = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: "reduce" });
+          try {
+            await seed(wide);
+            await openNote(wide, "Graph center.md");
+            const plain = await rect(wide, ".preview");
+            await openNote(wide, "Commented.md");
+            await wide.locator(".comment-rail [data-comment-card]").first().waitFor({ timeout: 20000 });
+            await settle(wide);
+            const rail = await rect(wide, ".comment-rail");
+            const withComments = await rect(wide, ".preview");
+            const scroll = await rect(wide, ".doc-scroll");
+            assert.ok(rail?.w >= 200, `${values.browser}/wide: comment rail needs room (${rail?.w.toFixed(1)}px)`);
+            near(withComments.w, plain.w, 4, `${values.browser}/wide: comments must not narrow the text column`);
+            assert.ok(rail.right <= scroll.right + 1, `${values.browser}/wide: rail escapes the document pane`);
+            if (values.screenshots) await wide.screenshot({ path: join(shotDir, `wide-comments-rail${values.dark ? "-dark" : ""}.png`) });
+            return `rail ${rail.w.toFixed(1)}px, text ${plain.w.toFixed(1)}px -> ${withComments.w.toFixed(1)}px`;
+          } finally { await wide.close(); }
         });
       } else {
         await attempt(`${label} comment column`, async () => {
