@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { AgentDock, aiLabel } from "./agent-dock";
+import { AgentDock, aiLabel, type AgentProps } from "./agent-dock";
+import { useAiSetup } from "./ai-settings";
 import { AppContextMenu } from "./context-menu";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
@@ -45,8 +46,8 @@ export type ShellProps = {
   /** The panel's customise list, offered from its header while it shows a note. */
   contextCustomise?: ReactNode;
   onOpenAi?: () => void;
-  /** An agent can answer. Until then the AI dock is not shown at all (user, December 21). */
-  aiAvailable?: boolean;
+  /** The chat's view of the app. The AI dock shows only while a model is set up (user, December 21). */
+  agent?: AgentProps;
   mobileTitle?: string;
   /** The phone's list tab: "Objects" in an object notebook, else Explorer. */
   explorerLabel?: string;
@@ -79,7 +80,7 @@ export function Shell(props: ShellProps) {
           sidebar={<>{props.sidebarTop2}{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
           home={props.mobileHome} homeView={props.mobileHomeView} onDocumentBack={props.mobileDocumentBack}
           onDocumentForward={props.mobileDocumentForward} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
-          status={props.mobileStatus} fab={props.mobileFab} explorerLabel={props.explorerLabel}>
+          status={props.mobileStatus} fab={props.mobileFab} explorerLabel={props.explorerLabel} agent={props.agent}>
           {props.children}
         </MobileShell>
       ) : <Frame {...props} />}
@@ -105,7 +106,8 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  contextPeek = false, contextCustomise, onOpenAi, aiAvailable = false, settingsSections = [] }: ShellProps) {
+  contextPeek = false, contextCustomise, onOpenAi, agent, settingsSections = [] }: ShellProps) {
+  const aiAvailable = useAiSetup().ready && !!agent;
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
@@ -310,13 +312,13 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
           </aside>
           {column === "inspector" ? aiAvailable && <>
             {grip("ai", t("workspace.resizeAi", "Resize AI panel"), layout.ai)}
-            <AgentDock open={layout.aiOpen} onToggle={() => toggleAi()} onExpand={() => onOpenAi?.()} />
+            <AgentDock {...agent!} open={layout.aiOpen} onToggle={() => toggleAi()} onExpand={() => onOpenAi?.()} />
           </> : column === "ai" ? <>
             <div className="ai-alone-head panel">
               <span className="ai-alone-title">{contextTitle}</span>
               <ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} />
             </div>
-            <AgentDock open onToggle={() => toggleAi(false)} onExpand={() => onOpenAi?.()} />
+            <AgentDock {...agent!} open onToggle={() => toggleAi(false)} onExpand={() => onOpenAi?.()} />
           </> : <aside className="right-rail panel" aria-label={contextTitle}>
             <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
             {aiAvailable && <ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} />}

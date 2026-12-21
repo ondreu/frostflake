@@ -1114,6 +1114,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     : dailyOn ? t("panel.daily", "Daily") : trashOn ? TRASH.label : hearthOn ? HEARTH.label : quickOn ? QUICK.label
     : base ? t("panel.base", "Base") : shownAttachment ? t("panel.attachment", "Attachment")
     : noteShown && note ? kindOf(note.path) : t("panel.details", "Details");
+  /** What the AI chat sees of the app: the note last open, opening notes, and reloading after its changes. */
+  const agentProps = {
+    host, notePath: note?.path ?? null,
+    onOpen: (next: string) => void openPath(next),
+    onChanged: (changed: string) => {
+      refreshFiles();
+      if (note?.path === changed) void loadNote(changed);
+    },
+  };
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
@@ -1273,6 +1282,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       contextCustomise={note && noteShown ? <CustomiseSections /> : undefined}
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
+      agent={agentProps}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
         workspace={settingsOpen ? activateTab(workspace, SETTINGS_TAB) : workspace} panelId={panelId} settingsOpen={settingsOpen}
         onActivate={(tab) => {
@@ -1711,7 +1721,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <summary>{t("search.citations", "Search with citations")}</summary>{searchExtras(context)}
         </details>}
       </div>}
-      {aiOn && <AgentWorkspace />}
+      {aiOn && <AgentWorkspace {...agentProps} />}
       {hearthOn && !mobile && renderHearth()}
       {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
         refresh={filesVersion} onOpen={(next) => void openPath(next)} actions={<div className="quick-actions">

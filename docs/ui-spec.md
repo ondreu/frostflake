@@ -151,24 +151,19 @@ counts, task details, inbox view settings). It collapses to the right edge.
 
 ### Agent
 
-The dock under the context panel ("Ask anything", connection state) opens the
-chat. While no agent can answer there is no dock at all (user, December 21);
-the workspace opens from the command switcher. The chat can also open as a tab, big and central; the user prefers that
-for longer work. Two kinds of agent:
-
-1. **An agent connected over MCP** (for example Iris on the NAS). The app talks
-   to it; the agent reads and writes the vault through Frostflake's MCP server,
-   so every write is a reviewable batch like any other MCP write. On the phone
-   this works the same way when the agent is reachable on the network, for
-   example through the same host as the sync server.
-2. **A built-in assistant**, later. Same chat, same write path.
-
-The connected chat will show scopes (which notes or folders it may see), the
-conversation and quick actions. Until the MCP client is available, both AI
-surfaces show **Not connected**, and the workspace bar under Conversations
-(Tools, Skills, Connections, AI settings, as in the design kit) is labeled
-**Planned**. On the phone the workspace fills the screen above the dock and
-Conversations replaces the chat, with Back to chat.
+The AI workspace is a tab (and the phone's AI tab): conversations on the
+left, the chat on the right. Once a model is set up in Settings → AI (an
+OpenAI-compatible server such as Ollama, or Anthropic with a key kept on this
+device only), the dock under the context panel shows the same conversation in
+compact form. While no model is set up there is no dock at all (user,
+December 21); the workspace opens from the command switcher and offers
+**Set up AI**. The AI searches and reads the vault through the same host
+calls as the app; every change it wants is a card with the exact before and
+after text, applied according to Settings → AI → AI changes (Read only / Ask
+first, the default / Apply, then undo). Skills and Connections are labelled
+**Planned**. An agent connected over MCP (for example Iris on the NAS) is a
+later provider for the same chat and the same write path. Design:
+[ai-workspace.md](design/ai-workspace.md).
 
 ## Views
 

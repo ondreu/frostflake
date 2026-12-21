@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
@@ -309,6 +310,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     { id: "editor", name: "Editor", icon: "type" },
     { id: "inbox", name: "Inbox", icon: "inbox" },
     ...extra,
+    { id: "ai", name: t("ai.title", "AI"), icon: "chat" },
     { id: "about", name: t("settings.about", "About"), icon: "code" },
   ];
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
@@ -342,6 +344,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
           </div>
           <div className="set-scroll">
             {added?.render()}
+            {section === "ai" && <AiSettings />}
             {section === "workspace" && <>
               <Row title={homeTitle}>
                 <Choice label={homeTitle} value={settings.home} onChange={(home) => update({ home })} options={HOME_CHOICES} />

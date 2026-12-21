@@ -120,14 +120,15 @@ try {
           await page.locator(".ai-workspace").waitFor({ timeout: 20000 });
           await settle(page);
           const state = await workspace(page);
-          assert.doesNotMatch(state.text, /Connect a model in Settings/, `${label}: no promise of a Settings option that does not exist`);
           assert.match(state.text, /Not connected/);
+          await page.locator(".ai-home").getByRole("button", { name: "Set up AI" }).waitFor();
           assert.doesNotMatch(state.text, /Local only/, `${label}: no chip repeating Not connected`);
-          assert.deepEqual(state.planned.map((entry) => entry.text), ["ToolsPlanned", "SkillsPlanned", "ConnectionsPlanned", "AI settingsPlanned"],
-            `${label}: the workspace bar of the design kit, each labelled Planned`);
-          assert.ok(state.planned.every((entry) => entry.disabled), `${label}: planned entries are not actionable`);
+          assert.deepEqual(state.planned.map((entry) => entry.text), ["Tools", "SkillsPlanned", "ConnectionsPlanned", "AI settings"],
+            `${label}: the workspace bar of the design kit; what does not exist yet is labelled Planned`);
+          assert.deepEqual(state.planned.map((entry) => entry.disabled), [true, true, true, false],
+            `${label}: Tools waits for a model, planned entries are not actionable, AI settings opens Settings`);
           await shot(page, "desktop-workspace");
-          return "no false copy; Tools, Skills, Connections, AI settings planned";
+          return "Not connected, Set up AI; Skills and Connections planned";
         });
         await attempt(`${label} composer`, async () => {
           const state = await workspace(page);
