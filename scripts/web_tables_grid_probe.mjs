@@ -155,6 +155,8 @@ try {
         // and a long cell opens in the pop-out editor without breaking the row.
         await page.goto(`${base}?store=opfs`);
         await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
+        await page.waitForFunction(() => document.querySelector("nav"));
+        await page.waitForTimeout(500);
         await openNote(page, polishPath);
         await page.locator(".preview .note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();
         const polishDialog = page.getByRole("dialog", { name: "Table", exact: true });
@@ -219,6 +221,8 @@ try {
         await polishDialog.waitFor({ state: "detached" });
         await page.goto(`${base}?store=opfs`);
         await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
+        await page.waitForFunction(() => document.querySelector("nav"));
+        await page.waitForTimeout(500);
         await openNote(page, csvPath);
         const sheet = page.getByRole("grid", { name: "Sheet" });
         await sheet.waitFor();
