@@ -5,8 +5,8 @@ import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
+import { LAYOUT_KEY, layoutForStorage } from "./panel-layout";
 
-const LAYOUT_KEY = "pkm-layout";
 const LIMITS = { side: [180, 380], ctx: [200, 420], ai: [20, 80] } as const;
 type Size = keyof typeof LIMITS;
 type Layout = { side: number; ctx: number; ai: number; rail: boolean; context: boolean; aiOpen: boolean; ctxManual?: boolean };
@@ -128,7 +128,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     return () => window.removeEventListener("resize", resize);
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* Device storage unavailable. */ }
+    try { localStorage.setItem(LAYOUT_KEY, layoutForStorage(layout, localStorage.getItem(LAYOUT_KEY))); } catch { /* Device storage unavailable. */ }
   }, [layout]);
   useEffect(() => {
     if (!contextRequest) return;

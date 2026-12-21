@@ -132,15 +132,13 @@ function App({ vault, mobile, joining, nativeChrome }: {
       id: "safety", name: t("safety.title", "Safety"), icon: "shield",
       render: () => <SafetySettings host={tauriHost} native canPick={!mobile} onRecentlyDeleted={context.openTrash} />,
     }]}
-    panels={(context) => <>
-      {context.capabilities.batch && context.view === "source" && (
-        <BatchPanel queue={context.queue} setQueue={context.setQueue} note={context.note}
-          busy={context.busy} setBusy={context.setBusy} review={context.setRecoveryId} />
-      )}
-      {context.capabilities.recover && context.recoveryId && (
-        <RecoveryPanel selected={context.recoveryId} select={context.setRecoveryId} />
-      )}
-    </>}
+    attention={(context) => context.capabilities.recover && context.recoveryId && (
+      <RecoveryPanel selected={context.recoveryId} select={context.setRecoveryId} />
+    )}
+    panels={(context) => context.capabilities.batch && context.view === "source" && (
+      <BatchPanel queue={context.queue} setQueue={context.setQueue} note={context.note}
+        busy={context.busy} setBusy={context.setBusy} review={context.setRecoveryId} />
+    )}
   />
   );
 }

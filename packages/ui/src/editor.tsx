@@ -4,7 +4,7 @@ import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Pin
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
-import { ContextPanel } from "./context-panel";
+import { ContextPanel, InfoSection, PropertiesSection } from "./context-panel";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -95,8 +95,10 @@ export type EditorProps = {
   externalVault?: boolean;
   /** More of the sidebar, under "Open a note" (for example the notes list). */
   sidebar?: (context: PanelContext) => ReactNode;
-  /** The context panel's sections: search, batch, recovery, ... */
+  /** The side panel's sections after the note's own: batch, ... */
   panels?: (context: PanelContext) => ReactNode;
+  /** What needs the user's attention, at the top of the side panel: recovery to review, ... */
+  attention?: (context: PanelContext) => ReactNode;
   searchExtras?: (context: PanelContext) => ReactNode;
   /** More full-screen context views for the phone shell (desktop context panels stay as they are). */
   mobilePanels?: (context: PanelContext) => MobilePanel[];
@@ -178,6 +180,12 @@ const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
   return { id: `file:${path}`, label: icon === "file" && !NOTE_LIKE.test(path) ? baseName(path) : noteName(path), path, icon, baseView };
+}
+
+/** The kind of an open document, as the side panel names it. */
+function kindOf(path: string): string {
+  return isCanvas(path) ? t("panel.kindCanvas", "Canvas") : isSheet(path) ? t("panel.kindTable", "Table")
+    : isDrawingPath(path) ? t("panel.kindDrawing", "Drawing") : t("panel.kindNote", "Note");
 }
 
 function noteName(path: string): string {
@@ -290,20 +298,6 @@ function DocHeader({ path, name, hideName = false, source, onRename }: { path: s
   );
 }
 
-/** The context panel's card for the open note: kind, title, path, and size. */
-function NoteCard({ note }: { note: Snapshot }) {
-  const folder = note.path.includes("/") ? note.path.split("/").slice(0, -1).join(" / ") : "Vault";
-  const words = note.source.split(/\s+/).filter(Boolean).length;
-  return (
-    <section className="ctx-card" aria-label="Open note">
-      <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : isDrawingPath(note.path) ? "Drawing" : "Note"}</p>
-      <h3>{noteName(note.path)}</h3>
-      <p className="ctx-path">{note.path}</p>
-      <p className="ctx-meta"><span>{words} words</span><span>rev {note.revision.slice(0, 7)}</span></p>
-    </section>
-  );
-}
-
 function LineWidthControl() {
   const { lineMode, setLineMode } = useSettings();
   const label = t("editor.fullWidth", "Full width");
@@ -312,7 +306,7 @@ function LineWidthControl() {
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
-  sidebar, panels, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
+  sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
@@ -1109,6 +1103,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const noteShown = note?.path === activeTab.path && !base && !overlay && !attachment;
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
+  /** The side panel names what it inspects. */
+  const panelTitle = graphOn ? GRAPH.label : tasksOn ? t("panel.tasks", "Tasks") : inboxOn ? t("panel.inbox", "Inbox")
+    : dailyOn ? t("panel.daily", "Daily") : trashOn ? TRASH.label : hearthOn ? HEARTH.label : quickOn ? QUICK.label
+    : base ? t("panel.base", "Base") : shownAttachment ? t("panel.attachment", "Attachment")
+    : noteShown && note ? kindOf(note.path) : t("panel.details", "Details");
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
@@ -1260,6 +1259,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabPanelId={panelId}
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
+      contextTitle={panelTitle}
       contextExpand={contextExpand}
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
@@ -1495,6 +1495,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       context={(
         <>
+          {attention?.(context)}
           {beside && <section className="beside-editor" aria-label={t("workspace.beside", "Open beside")}>
             <div className="beside-head">
               <h3 title={beside.path}>{noteName(beside.path)}</h3>
@@ -1514,12 +1515,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
-          {note && noteShown && !beside && <NoteCard note={note} />}
-          {note && noteShown && !beside && <div ref={setPropertiesTarget} className="properties-target" />}
+          {note && noteShown && !beside && view === "preview" && /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing && (
+            <PropertiesSection target={setPropertiesTarget} />
+          )}
           {note && noteShown && !beside && (
             <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)} />
           )}
+          {note && noteShown && !beside && <InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />}
           {tasksOn && tasks.selected && (
             <TaskDetails task={tasks.selected} today={tasks.today} canWrite={canWrite}
               busy={tasks.pending !== null} onStatus={(status) => void tasks.setStatus(tasks.selected!, status)}
@@ -1533,11 +1536,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {inboxOn && !inboxSelected && !objectShell && <InboxSummary />}
           {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
+          {tasksOn && !tasks.selected && <p className="context-empty">
+            <Icon name="tasks" />{t("panel.pickTask", "Select a task to see its details.")}
+          </p>}
           {!noteShown && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
-            <Icon name="file" />{t("workspace.context.empty", "No note selected")}
+            <Icon name="file" />{activeTab.path || overlay
+              ? t("panel.nothing", "Nothing to inspect in this view.")
+              : t("workspace.context.empty", "No note selected")}
           </p>}
           {graphOn && !beside && graphSummary && <section className="ctx-card" aria-label={t("graph.title", "Graph")}>
-            <h3>{t("graph.title", "Graph")}</h3>
             <dl className="graph-summary">
               <dt>{t("graph.notes", "Notes")}</dt><dd>{graphSummary.notes}</dd>
               <dt>{t("graph.links", "Links")}</dt><dd>{graphSummary.links}</dd>
