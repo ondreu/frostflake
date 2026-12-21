@@ -386,12 +386,45 @@ try {
           return "rail, AI alone, both, inspector alone";
         });
       } else {
-        await attempt(`${label} phone unchanged`, async () => {
+        await attempt(`${label} Links & info sheet`, async () => {
           await seed(page, true);
           await openNote(page, "Hub.md", true);
-          assert.equal(await page.locator("aside.ctx").count(), 0, `${label}: no side panel on a phone yet`);
-          await shot(page, "phone-note");
-          return "no side panel; properties stay in the note";
+          assert.equal(await page.locator("aside.ctx").count(), 0, `${label}: no side panel on a phone`);
+          const sheet = page.getByRole("dialog", { name: "Links & info" });
+          await page.locator('button.phone-icon[aria-label="More"]').click();
+          await page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name: "Links & info" }).click();
+          await sheet.waitFor({ timeout: 20000 });
+          await page.locator('.note-sheet [data-panel-section="backlinks"] .count').waitFor({ timeout: 20000 });
+          await settle(page);
+          const ids = await sheet.locator("[data-panel-section]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-panel-section")));
+          assert.deepEqual(ids.filter((id) => id !== "similar"), ["outline", "backlinks", "outgoing", "info"],
+            `${label}: the sheet has the panel's sections, Properties stays in the note`);
+          const box = async () => (await sheet.boundingBox()).height / viewport.height;
+          assert.ok(await box() <= 0.6, `${label}: the sheet opens at half height (${(await box()).toFixed(2)})`);
+          await shot(page, "phone-sheet");
+          await sheet.getByRole("button", { name: "Show more" }).click();
+          await settle(page);
+          assert.ok(await box() >= 0.85, `${label}: the handle makes it full (${(await box()).toFixed(2)})`);
+          await page.keyboard.press("Escape");
+          await settle(page);
+          assert.equal(await sheet.count(), 0, `${label}: Escape closes the sheet`);
+          const chip = page.locator(".phone-doc .backlink-chip");
+          await chip.waitFor({ timeout: 20000 });
+          assert.equal((await chip.innerText()).trim(), "1 backlink");
+          await chip.scrollIntoViewIfNeeded();
+          await shot(page, "phone-chip");
+          await chip.click();
+          await sheet.waitFor({ timeout: 20000 });
+          await sheet.locator(".ctx-backlink-title", { hasText: "Leaf" }).click();
+          await page.locator('.phone-doc .note-header[data-path="Leaf.md"]').waitFor({ timeout: 20000 });
+          assert.equal(await sheet.count(), 0, `${label}: opening a backlink closes the sheet`);
+          await page.locator(".phone-pill").getByRole("button", { name: "Back" }).click();
+          await settle(page);
+          if (await page.locator(".phone-doc").count()) await page.locator(".phone-pill").getByRole("button", { name: "Back" }).click();
+          await openNote(page, "Lonely.md", true);
+          await settle(page);
+          assert.equal(await page.locator(".phone-doc .backlink-chip").count(), 0, `${label}: no chip without backlinks`);
+          return "menu and chip open it; half, full, Escape; backlink opens";
         });
       }
       assert.deepEqual(errors, [], `${label}: page errors`);
