@@ -11,7 +11,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_workflows.was
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the workflows module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_graph", "pkm_similar_pairs", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_graph", "pkm_similar_pairs", "pkm_file_backlinks", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -111,6 +111,21 @@ assert.equal(edge.context.highlight.byte_end, 18);
 assert.equal(edge.context.context.slice(edge.context.highlight.utf16_start, edge.context.highlight.utf16_end), "[[Cíl]]");
 assert.equal(new TextEncoder().encode(edge.context.context).subarray(edge.context.highlight.byte_start, edge.context.highlight.byte_end).length,
   new TextEncoder().encode("[[Cíl]]").length);
+// Backlinks to an attachment: an embed with its block context, a never
+// linked file answers an empty list, and a bad request is refused.
+const [fileStatus, fileLinks] = callRaw("pkm_file_backlinks", JSON.stringify({
+  target: "Assets/Chart.png",
+  paths: ["Assets/Chart.png", "Report.md", "Loose.txt"],
+  notes: [{ path: "Report.md", text: "The figure ![[Chart.png|300]] shows it.\n" }],
+}));
+assert.equal(fileStatus, 0, JSON.stringify(fileLinks));
+assert.equal(fileLinks.total, 1);
+assert.equal(fileLinks.links[0].path, "Report.md");
+assert.equal(fileLinks.links[0].embed, true);
+assert.equal(fileLinks.links[0].context.context, "The figure ![[Chart.png|300]] shows it.");
+assert.deepEqual(callRaw("pkm_file_backlinks", JSON.stringify({ target: "Loose.txt", paths: ["Loose.txt"], notes: [] })),
+  [0, { links: [], total: 0 }]);
+assert.equal(callRaw("pkm_file_backlinks", "{}")[0], 5);
 // Similar-note pairs: identical notes score 1.0, an unrelated note pairs
 // with nothing, and an empty vault answers []. No imports (checked above).
 const simNotes = [
@@ -274,4 +289,4 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   assert.ok(plan.files.some((f) => f.path === "Daily/2026-12-11.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.equal(call("pkm_seed_plan", {})[0], 5);
 }
-console.log("Web workflows ABI passed: Bases as native, daily notes, object types and creation, conventions, tags, graph, similar pairs, conflicts, seed plan; no Markdown recalculation; no imports");
+console.log("Web workflows ABI passed: Bases as native, daily notes, object types and creation, conventions, tags, graph, attachment backlinks, similar pairs, conflicts, seed plan; no Markdown recalculation; no imports");

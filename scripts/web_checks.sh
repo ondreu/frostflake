@@ -109,6 +109,7 @@ rest2() {
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_graph_panel_probe.mjs "$@"
+  node scripts/web_side_panel_probe.mjs "$@"
   node scripts/web_headers.mjs
   node scripts/web_startup_perf.mjs --budget --only=load --vault=empty --net=fast --cpu=1 --cache=cold
   node scripts/web_startup_perf.mjs --budget --only=create --net=fast --cpu=1

@@ -1582,3 +1582,54 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .grid-suggest-item:hover, .grid-suggest-item.is-selected { background: var(--color-accent-soft); }
 .grid-suggest-item small { color: var(--color-text-muted); font-size: var(--type-meta); }
 .sheet-letter[draggable="true"], .sheet-number[draggable="true"] { cursor: grab; }
+/* The AI dock alone in the right column (side-panel.md, phase 3): a small head
+   to show the inspector again, then the dock over the full height. */
+.glacier-shell .right-col.ai-alone { gap: var(--panel-gap); }
+.ai-alone-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); }
+.ai-alone-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--type-ui); }
+.right-col.ai-alone > .agent-dock { flex: 1 1 auto; min-height: 0; }
+/* Phone "Links & info" (side-panel.md, phase 5): a bottom sheet with the side
+   panel's sections, half height first; and the backlinks chip at a note's end. */
+.note-sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--color-canvas, #000) 40%, transparent); }
+.note-sheet {
+  position: fixed; inset: auto 0 0 0; z-index: 41; display: flex; flex-direction: column;
+  max-height: 55dvh; min-height: 30dvh; padding: 0 var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
+  border-radius: var(--radius-panel, 18px) var(--radius-panel, 18px) 0 0; background: var(--color-surface);
+  box-shadow: var(--elevation-popover); outline: none; font-size: var(--type-ui);
+  transition: max-height var(--motion-normal, 180ms) ease;
+}
+.note-sheet[data-size="full"] { max-height: calc(100dvh - var(--space-6, 48px)); height: calc(100dvh - var(--space-6, 48px)); }
+.note-sheet-handle { align-self: center; display: grid; place-items: center; width: 64px; min-height: 28px; padding: 0; border: 0; background: none; touch-action: none; }
+.note-sheet-handle i { display: block; width: 36px; height: 4px; border-radius: var(--radius-pill); background: var(--color-border-strong); }
+.note-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-block-end: var(--space-2); }
+.note-sheet-head h2 { margin: 0; font-size: var(--type-ui); }
+.note-sheet-body { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
+.note-sheet .panel-section-toggle, .note-sheet .ctx-row { min-height: 44px; }
+.backlink-chip {
+  display: inline-flex; align-items: center; gap: var(--space-2); margin: var(--space-4) 0 var(--space-6, 48px);
+  min-height: 36px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-pill);
+  background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-meta);
+}
+.backlink-chip .icon { width: var(--icon-inline); height: var(--icon-inline); }
+@media (prefers-reduced-motion: reduce) { .note-sheet { transition: none; } }
+
+/* Customise the side panel: a list with a checkbox and Up/Down per section,
+   in the panel's header popover and in Settings → Appearance. */
+.ctx-head .context-control { display: flex; align-items: center; gap: var(--space-1); }
+.panel-customise-pop {
+  margin: 0 var(--space-3) var(--space-3); padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface-2);
+}
+.panel-customise-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.panel-customise-head h3 { margin: 0; font-size: var(--type-ui); }
+.panel-customise { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); min-width: 0; }
+.panel-customise li { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-height); }
+.panel-customise label { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+.panel-customise input[type="checkbox"] {
+  flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent-ink);
+}
+.panel-customise label span { flex: 1 1 0; min-width: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-row .panel-customise { flex: 0 0 min(320px, 50%); margin: 0; }
+.panel-customise .icobtn:disabled { opacity: .35; cursor: default; }
+.panel-customise .panel-customise-up { transform: rotate(-90deg); }
+.panel-customise .panel-customise-down { transform: rotate(90deg); }

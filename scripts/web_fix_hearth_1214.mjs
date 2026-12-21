@@ -59,6 +59,10 @@ function card(page, title) {
   return page.locator(".hearth").getByRole("article", { name: title, exact: true });
 }
 async function setSettings(page, change) {
+  // The settings provider writes the settings it loaded once it mounts, which
+  // is after window.pkmSpike appears; a write before that would be replaced.
+  // Its first effects also set the root's density, so wait for that.
+  await page.waitForFunction(() => !!document.documentElement.dataset.density);
   await page.evaluate((change) => {
     const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
     localStorage.setItem("pkm-settings", JSON.stringify({ ...prior, ...change }));

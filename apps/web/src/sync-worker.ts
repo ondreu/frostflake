@@ -160,6 +160,9 @@ const noCore: Core = {
   async graph() {
     throw new Error("the sync worker does not build graphs");
   },
+  async fileBacklinks() {
+    throw new Error("the sync worker does not find backlinks");
+  },
   async similarPairs() {
     throw new Error("the sync worker does not build similar pairs");
   },

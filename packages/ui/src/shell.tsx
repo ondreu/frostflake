@@ -5,12 +5,13 @@ import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
+import { LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
-const LAYOUT_KEY = "pkm-layout";
-const LIMITS = { side: [180, 380], ctx: [200, 420], ai: [20, 80] } as const;
-type Size = keyof typeof LIMITS;
-type Layout = { side: number; ctx: number; ai: number; rail: boolean; context: boolean; aiOpen: boolean; ctxManual?: boolean };
-const defaults: Layout = { side: 270, ctx: 300, ai: 47, rail: false, context: true, aiOpen: false, ctxManual: false };
+const LIMITS = { side: [180, 380], ai: [20, 80] } as const;
+/** The inspector's widths (normal and peek) have limits that follow the window; see panel-layout.ts. */
+type Size = keyof typeof LIMITS | "ctx" | "peek";
+type Layout = { side: number; ctx: number; peek: number; ai: number; rail: boolean; context: boolean; aiOpen: boolean };
+const defaults: Layout = { side: 270, ctx: WIDTH_DEFAULTS.ctx, peek: WIDTH_DEFAULTS.peek, ai: 47, rail: false, context: true, aiOpen: false };
 
 function loadLayout(): Layout {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null") }; }
@@ -39,8 +40,10 @@ export type ShellProps = {
   contextTitle?: string;
   contextHidden?: boolean;
   contextRequest?: number;
-  /** Increment to give the context panel its maximum width, unless resized by hand. */
-  contextExpand?: number;
+  /** A note is peeked in the panel: it takes the peek width, remembered apart from the normal one. */
+  contextPeek?: boolean;
+  /** The panel's customise list, offered from its header while it shows a note. */
+  contextCustomise?: ReactNode;
   onOpenAi?: () => void;
   mobileTitle?: string;
   /** The phone's list tab: "Objects" in an object notebook, else Explorer. */
@@ -100,11 +103,14 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  contextExpand, onOpenAi, settingsSections = [] }: ShellProps) {
+  contextPeek = false, contextCustomise, onOpenAi, settingsSections = [] }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
-  const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | null>(null);
+  const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | "ai" | null>(null);
+  const [customising, setCustomising] = useState(false);
+  const customiseButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!contextCustomise) setCustomising(false); }, [contextCustomise]);
   const [dragging, setDragging] = useState<Size | null>(null);
   const drag = useRef<{ pointer: number; position: number; initial: number; height: number } | null>(null);
   const side = useRef<HTMLElement>(null);
@@ -114,13 +120,15 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const offsetFrame = useRef(0);
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const documentArea = useRef<HTMLElement>(null);
-  const expanded = useRef(0);
   const sideWidth = Math.min(layout.side, width <= 1050 ? 220 : LIMITS.side[1]);
-  const rightWidth = Math.min(layout.ctx, width <= 1050 ? 240 : LIMITS.ctx[1]);
+  const widthKind = contextPeek ? "peek" : "ctx";
+  const rightWidth = shownWidth(widthKind, layout[widthKind], width);
   const narrowContext = width < (layout.rail ? 64 : sideWidth) + rightWidth + 465;
   const narrowSide = width < sideWidth + 48 + 560;
   const showSide = narrowSide ? narrowOpen === "side" : !layout.rail;
   const showContext = narrowContext ? narrowOpen === "ctx" : layout.context;
+  // The AI dock has its own open state: alone it takes the whole right column.
+  const column = rightColumn(showContext, narrowContext ? narrowOpen === "ai" : layout.aiOpen);
 
   useEffect(() => {
     const resize = () => setWidth(window.innerWidth);
@@ -128,19 +136,13 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     return () => window.removeEventListener("resize", resize);
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* Device storage unavailable. */ }
+    try { localStorage.setItem(LAYOUT_KEY, layoutForStorage(layout, localStorage.getItem(LAYOUT_KEY))); } catch { /* Device storage unavailable. */ }
   }, [layout]);
   useEffect(() => {
     if (!contextRequest) return;
     setLayout((current) => ({ ...current, context: true }));
     if (narrowContext) setNarrowOpen("ctx");
   }, [contextRequest]);
-  useEffect(() => {
-    if (!contextExpand || contextExpand === expanded.current) return;
-    expanded.current = contextExpand;
-    // A width the user chose with the grip wins over an automatic expansion.
-    setLayout((current) => current.ctxManual ? current : { ...current, ctx: LIMITS.ctx[1] });
-  }, [contextExpand]);
   useLayoutEffect(() => {
     // A read still pending belongs to the tab being left: drop it.
     cancelAnimationFrame(offsetFrame.current);
@@ -165,25 +167,36 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     // another separator in the same frame (web_shell CI flake, Dec 13).
     side.current?.querySelector<HTMLElement>(".side-control")?.focus();
   }
-  function toggleContext(openAi = false) {
-    if (narrowContext) setNarrowOpen(!showContext || openAi ? "ctx" : null);
-    else setLayout((current) => ({ ...current, context: openAi || !current.context }));
-    if (openAi) setLayout((current) => ({ ...current, aiOpen: true }));
-    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .right-rail .context-control button")?.focus());
+  /** Shows or hides the inspector; the AI dock keeps its own state. */
+  function toggleContext() {
+    if (narrowContext) setNarrowOpen(showContext ? (layout.aiOpen ? "ai" : null) : "ctx");
+    else setLayout((current) => ({ ...current, context: !current.context }));
+    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button")?.focus());
+  }
+  /** Opens or closes the AI dock; the inspector keeps its own state. */
+  function toggleAi(open = !layout.aiOpen) {
+    setLayout((current) => ({ ...current, aiOpen: open }));
+    if (narrowContext && !showContext) setNarrowOpen(open ? "ai" : null);
+    if (open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".agent-toggle")?.focus());
+    if (!open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".right-rail .context-control button")?.focus());
+  }
+
+  function limits(which: Size): readonly [number, number] {
+    return which === "ctx" || which === "peek" ? widthLimits(which, width) : LIMITS[which];
   }
 
   function size(which: Size, value: number) {
-    setLayout((current) => ({ ...current, [which]: clamp(Math.round(value), LIMITS[which]),
-      ...(which === "ai" ? { aiOpen: true } : {}),
-      ...(which === "ctx" ? { ctxManual: true } : {}) }));
+    setLayout((current) => ({ ...current, [which]: clamp(Math.round(value), limits(which)),
+      ...(which === "ai" ? { aiOpen: true } : {}) }));
   }
 
   function nudge(which: Size, event: KeyboardEvent, current: number) {
     const step = which === "ai" ? 5 : event.shiftKey ? 40 : 10;
-    const grow = which === "side" ? "ArrowRight" : which === "ctx" ? "ArrowLeft" : "ArrowUp";
-    const shrink = which === "side" ? "ArrowLeft" : which === "ctx" ? "ArrowRight" : "ArrowDown";
+    const right = which === "ctx" || which === "peek";
+    const grow = which === "side" ? "ArrowRight" : right ? "ArrowLeft" : "ArrowUp";
+    const shrink = which === "side" ? "ArrowLeft" : right ? "ArrowRight" : "ArrowDown";
     const value = event.key === grow ? current + step : event.key === shrink ? current - step
-      : event.key === "Home" ? LIMITS[which][0] : event.key === "End" ? LIMITS[which][1] : undefined;
+      : event.key === "Home" ? limits(which)[0] : event.key === "End" ? limits(which)[1] : undefined;
     if (value === undefined) return;
     event.preventDefault();
     size(which, value);
@@ -199,7 +212,9 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     };
     return <div role="separator" tabIndex={0} className={horizontal ? "ai-grip" : "panel-grip"}
       aria-orientation={horizontal ? "horizontal" : "vertical"} aria-label={label}
-      aria-valuemin={LIMITS[which][0]} aria-valuemax={LIMITS[which][1]} aria-valuenow={value}
+      aria-valuemin={limits(which)[0]} aria-valuemax={limits(which)[1]} aria-valuenow={value}
+      title={t("workspace.resizeHint", "Drag to resize; double-click to reset")}
+      onDoubleClick={() => size(which, defaults[which])}
       onKeyDown={(event) => nudge(which, event, value)} onPointerDown={(event) => {
         if (event.button !== 0 || drag.current) return;
         event.preventDefault();
@@ -264,21 +279,44 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
         </div>}
       </main>
       {context !== undefined && (
-        <div ref={right} hidden={contextHidden || !!shown} className={`right-col${showContext ? "" : " right-collapsed"}`}>
-          {showContext && !narrowContext && grip("ctx", t("workspace.resizeContext", "Resize context panel"), rightWidth)}
+        <div ref={right} hidden={contextHidden || !!shown} className={`right-col${column === "rail" ? " right-collapsed" : ""}${column === "ai" ? " ai-alone" : ""}`}>
+          {column !== "rail" && !narrowContext && grip(widthKind, t("workspace.resizeContext", "Resize context panel"), rightWidth)}
           <aside className="ctx panel" aria-label={contextTitle} hidden={!showContext}>
             <div className="ctx-head"><h2>{contextTitle}</h2><div className="context-control">
+              {contextCustomise && <button type="button" ref={customiseButton} className="icobtn"
+                aria-label={t("panel.customise", "Customise panel…")} title={t("panel.customise", "Customise panel…")}
+                aria-expanded={customising} onClick={() => setCustomising(!customising)}><Icon name="dots" /></button>}
               <ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded />
             </div></div>
+            {contextCustomise && customising && <div className="panel-customise-pop" role="dialog"
+              aria-label={t("panel.customiseTitle", "Customise panel")}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.stopPropagation();
+                setCustomising(false);
+                customiseButton.current?.focus();
+              }}>
+              <div className="panel-customise-head">
+                <h3>{t("panel.customiseTitle", "Customise panel")}</h3>
+                <button type="button" className="secondary"
+                  onClick={() => { setCustomising(false); customiseButton.current?.focus(); }}>{t("common.done", "Done")}</button>
+              </div>
+              {contextCustomise}
+            </div>}
             <div className="ctx-scroll">{context}</div>
           </aside>
-          {showContext ? <>
+          {column === "inspector" ? <>
             {grip("ai", t("workspace.resizeAi", "Resize AI panel"), layout.ai)}
-            <AgentDock open={layout.aiOpen} onToggle={() => setLayout((current) => ({ ...current, aiOpen: !current.aiOpen }))}
-              onExpand={() => onOpenAi?.()} />
+            <AgentDock open={layout.aiOpen} onToggle={() => toggleAi()} onExpand={() => onOpenAi?.()} />
+          </> : column === "ai" ? <>
+            <div className="ai-alone-head panel">
+              <span className="ai-alone-title">{contextTitle}</span>
+              <ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} />
+            </div>
+            <AgentDock open onToggle={() => toggleAi(false)} onExpand={() => onOpenAi?.()} />
           </> : <aside className="right-rail panel" aria-label={contextTitle}>
             <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
-            <ShellButton icon="chat" label={aiLabel} onClick={() => toggleContext(true)} />
+            <ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} />
             <button type="button" className="rail-space" aria-label={contextAction} onClick={() => toggleContext()} />
           </aside>}
         </div>
