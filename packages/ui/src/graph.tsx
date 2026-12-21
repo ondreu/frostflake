@@ -40,6 +40,9 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const [forces, setForces] = useState<Forces>(DEFAULT_FORCES);
   const [camera, setCamera] = useState<Camera>(DEFAULT_CAMERA);
   const [hover, setHover] = useState<number | null>(null);
+  /** The layout module failed to load (a dropped connection, or a deploy replaced it); a retry loads it again. */
+  const [engineFailed, setEngineFailed] = useState(false);
+  const [engineTry, setEngineTry] = useState(0);
   const [fps, setFps] = useState(0);
   const [similarError, setSimilarError] = useState("");
   const [error, setError] = useState("");
@@ -137,7 +140,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     let elapsed = 0;
     let previous = performance.now();
     simRef.current = null;
-    void import("./graph-force").then(({ createSimulation }) => {
+    import("./graph-force").then(({ createSimulation }) => {
       if (cancelled) return;
       const sim = createSimulation(
         graph.nodes.map((node) => ({ id: node.id, degree: node.degree })),
@@ -242,10 +245,13 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
         frame = requestAnimationFrame(loop);
       };
       frame = requestAnimationFrame(loop);
+    }, () => {
+      // An unhandled rejection here left a blank graph and an uncaught page error.
+      if (!cancelled) setEngineFailed(true);
     });
     return () => { cancelled = true; cancelAnimationFrame(frame); simRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph, current]);
+  }, [graph, current, engineTry]);
 
   function toWorld(event: { clientX: number; clientY: number }) {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -366,6 +372,12 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
         </div>
       </header>
       {error && <p className="notice" role="alert">{error}</p>}
+      {engineFailed && <p className="notice graph-engine-failed" role="alert">
+        {t("graph.engineFailed", "The graph layout could not load.")}{" "}
+        <button type="button" className="secondary" onClick={() => { setEngineFailed(false); setEngineTry((count) => count + 1); }}>
+          {t("graph.retry", "Try again")}
+        </button>
+      </p>}
       {showSimilar && similarError && <p className="instruction" role="status">{t("graph.similarError", "Similar notes could not be loaded: {error}", { error: similarError })}</p>}
       {!graph && !error && <p className="instruction" role="status">{t("graph.loading", "Loading graph…")}</p>}
       {graph && graph.nodes.length <= 1 && graph.edges.length === 0 && (

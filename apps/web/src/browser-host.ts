@@ -1460,6 +1460,37 @@ export function browserHost(
       // attachmentUrl will materialize it when a view opens it.
       return core.fileKind(path, bytes ? bytes.subarray(0, 512) : new Uint8Array());
     },
+    async attachmentBacklinks(path) {
+      // Every visible file names a link target; every note outside hidden
+      // folders is searched, as the graph does.
+      const paths = (await store.list()).filter((file) => !file.split("/").some((part) => part.startsWith(".")));
+      const notes = [];
+      for (const file of paths) {
+        if (!/\.md$/i.test(file)) continue;
+        try {
+          const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(file)).bytes);
+          notes.push({ path: file, text });
+        } catch {
+          continue; // Removed meanwhile, or not UTF-8: not a note.
+        }
+      }
+      try {
+        return await core.fileBacklinks(path, paths, notes, 200);
+      } catch (error) {
+        throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
+      }
+    },
+    async fileInfo(path) {
+      const entry = (await store.files()).find((file) => file.path === path);
+      if (!entry) throw failed("not_found", "The file is gone.");
+      // A lazy file (listed, bytes not fetched yet) reports no size or time.
+      if (entry.size === 0 && entry.modified === null && (await store.readBytes(path)) === null) {
+        throw failed("not_found", "The file has not been downloaded yet.");
+      }
+      // The in-memory store counts writes, not time: no modified date there.
+      const modified = store.kind === "memory" ? null : entry.modified;
+      return modified === null ? { size: entry.size } : { size: entry.size, modified };
+    },
     async attachmentUrl(path, mime) {
       if (attachments.objectUrl) {
         const url = await attachments.objectUrl(path, mime);

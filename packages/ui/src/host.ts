@@ -481,6 +481,22 @@ export type GraphData = {
   total: number;
 };
 
+/** One link from a note to a vault file, from the shared core. */
+export type FileBacklink = {
+  /** The note that links here. */
+  path: string;
+  kind: "wikilink" | "embed" | "markdown";
+  /** `![[…]]` or `![…](…)`: the file is shown inside the note. */
+  embed: boolean;
+  start_byte: number;
+  end_byte: number;
+  context: BacklinkContext;
+};
+/** The links to one file, sorted by note path and position; `total` counts links before the limit. */
+export type FileBacklinks = { links: FileBacklink[]; total: number };
+/** A file's size and, when known, modification time (ms since the epoch). */
+export type FileInfo = { size: number; modified?: number | null };
+
 /** The block around a link, trimmed for display (item #11). */
 export type BacklinkContext = {
   /** The block text around the link (about 280 chars max, `…` where cut). */
@@ -1182,6 +1198,15 @@ export interface NoteHost {
   trimSnapshots?(): Promise<{ removed: number }>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
+  /**
+   * The notes that link to or embed the vault file `path` (any extension:
+   * wikilinks, embeds, Markdown links and images), resolved by the shared
+   * core over every file, each with the block around the link. Absent when
+   * the host cannot run the query; then the panel shows no Backlinks.
+   */
+  attachmentBacklinks?(path: string): Promise<FileBacklinks>;
+  /** Size in bytes and, when the store keeps one, last modification in ms since the epoch. */
+  fileInfo?(path: string): Promise<FileInfo>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
   attachmentUrl(path: string, mime: string): Promise<AttachmentUrl>;
   /** For an image the webview could not decode: a PNG converted natively, or null when the host cannot convert. */

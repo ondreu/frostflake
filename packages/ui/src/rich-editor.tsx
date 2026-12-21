@@ -4564,7 +4564,10 @@ export default function RichEditor(props: PreviewProps) {
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
       {!phone && formatting}
-      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null)
+      {propertiesInSide ? (props.propertiesTarget && base !== null ? createPortal(<>
+        {properties?.properties?.length === 0 && <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>}
+        {propertyCard}
+      </>, props.propertiesTarget) : null)
         : phone || !propertyCard || titleBlock ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
