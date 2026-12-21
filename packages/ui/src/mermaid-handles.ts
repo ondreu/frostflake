@@ -38,7 +38,7 @@ const first = (changes: { values: Values }[], name: string) => text(changes[0]?.
 
 export function handles(doc: Doc, svg: SVGSVGElement): Handle[] {
   const all = (kind: string) => doc.parts.filter((part) => part.kind === kind && part.line >= 0);
-  const drawn = (id: string, extra = "") => [...svg.querySelectorAll(`[data-id]${extra}`)].find((item) => item.getAttribute("data-id") === id);
+  const drawn = (id: string, extra = "") => Array.from(svg.querySelectorAll(`[data-id]${extra}`)).find((item) => item.getAttribute("data-id") === id);
   switch (doc.kind?.id) {
     case "xychart": return bars(all("bar"), all("line"), svg, text(doc.head?.values.direction) === "horizontal");
     case "quadrant": {
@@ -83,7 +83,7 @@ function bars(barParts: Part[], lineParts: Part[], svg: SVGSVGElement, lying: bo
   const place = (at: Spot) => (lying ? at.x : at.y);
   const spots: { part: Part; index: number; node: Element; at: Spot }[] = [];
   const read = (parts: Part[], group: string, tag: string) => parts.forEach((part, order) => {
-    [...(svg.querySelectorAll(`.pele-series.${group}`)[order]?.querySelectorAll(tag) ?? [])].forEach((node, index) => {
+    Array.from<Element>(svg.querySelectorAll(`.pele-series.${group}`)[order]?.querySelectorAll(tag) ?? []).forEach((node, index) => {
       const box = node.getBoundingClientRect();
       const middle = centre(node);
       spots.push({ part, index, node, at: tag === "circle" ? middle : lying ? { x: box.right, y: middle.y } : { x: middle.x, y: box.top } });
@@ -107,7 +107,7 @@ function bars(barParts: Part[], lineParts: Part[], svg: SVGSVGElement, lying: bo
 
 /** Dragging the edge between two slices takes from one and gives to the other. */
 function slices(parts: Part[], svg: SVGSVGElement): Handle[] {
-  const drawn = parts.map((part) => [...svg.querySelectorAll<SVGPathElement>(".pele-slice")].find((item) => item.getAttribute("data-id") === text(part.values.label)));
+  const drawn = parts.map((part) => Array.from(svg.querySelectorAll<SVGPathElement>(".pele-slice")).find((item) => item.getAttribute("data-id") === text(part.values.label)));
   const matrix = drawn[0]?.getScreenCTM();
   const total = parts.reduce((sum, part) => sum + Number(part.values.value), 0);
   if (!matrix || parts.length < 2 || !total) return [];
@@ -135,7 +135,7 @@ function slices(parts: Part[], svg: SVGSVGElement): Handle[] {
 function curves(doc: Doc, parts: Part[], svg: SVGSVGElement): Handle[] {
   const count = doc.parts.filter((part) => part.kind === "axis").reduce((sum, part) => sum + list(part.values.items).length, 0);
   const spots = parts.flatMap((part) => {
-    const path = [...svg.querySelectorAll<SVGPathElement>("path.pele-curve")].find((item) => item.getAttribute("data-id") === part.id);
+    const path = Array.from(svg.querySelectorAll<SVGPathElement>("path.pele-curve")).find((item) => item.getAttribute("data-id") === part.id);
     const matrix = path?.getScreenCTM();
     const steps = [...(path?.getAttribute("d") ?? "").matchAll(/[MLC]([^MLCZ]+)/g)].map((item) => item[1].trim().split(/[\s,]+/).map(Number).slice(-2)).slice(0, count);
     return matrix && list(part.values.values).length === count ? steps.map(([x, y], index) => ({ part, index, matrix, x, y })) : [];

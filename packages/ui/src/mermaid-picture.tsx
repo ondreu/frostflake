@@ -88,15 +88,15 @@ export function MermaidPicture({ doc, picked, joining, canWrite, typing, tip, as
         svg.style.maxWidth = "none";
         holder.current.replaceChildren(svg);
         // A thin line is hard to hit, so each has a wide unseen one on top.
-        for (const item of svg.querySelectorAll<SVGElement>("g.pele-edge[data-id]")) {
-          for (const line of item.querySelectorAll<SVGElement>(EDGE)) {
+        for (const item of Array.from(svg.querySelectorAll<SVGElement>("g.pele-edge[data-id]"))) {
+          for (const line of Array.from(item.querySelectorAll<SVGElement>(EDGE))) {
             const wide = line.cloneNode(false) as SVGElement;
             for (const name of ["id", "style", "marker-end", "marker-start", "stroke-dasharray"]) wide.removeAttribute(name);
             wide.setAttribute("class", "mermaid-hit");
             line.after(wide);
           }
         }
-        setDrawn({ doc: shown, keys: pictureMap(shown, [...svg.querySelectorAll("[data-id]")].map((item) => item.getAttribute("data-id")!)) });
+        setDrawn({ doc: shown, keys: pictureMap(shown, Array.from(svg.querySelectorAll("[data-id]")).map((item) => item.getAttribute("data-id")!)) });
         setError(null);
       }, (cause: unknown) => {
         if (current) setError(((cause as { message?: string })?.message ?? "").split("\n")[0].replace(/[.:]$/, ""));
@@ -161,12 +161,12 @@ export function MermaidPicture({ doc, picked, joining, canWrite, typing, tip, as
   const elementsOf = useCallback((part: Part): SVGElement[] => {
     const svg = svgOf();
     if (!svg || !drawn) return [];
-    const byId = [...svg.querySelectorAll<SVGElement>("[data-id]")].filter((item) => drawn.keys.get(item.getAttribute("data-id")!) === part.key);
+    const byId = Array.from(svg.querySelectorAll<SVGElement>("[data-id]")).filter((item) => drawn.keys.get(item.getAttribute("data-id")!) === part.key);
     if (byId.length) return byId;
     const parent = partOf(drawn.doc, part.parent);
-    const places = parent ? [...svg.querySelectorAll<SVGElement>("[data-id]")].filter((item) => drawn.keys.get(item.getAttribute("data-id")!) === parent.key) : [];
+    const places = parent ? Array.from(svg.querySelectorAll<SVGElement>("[data-id]")).filter((item) => drawn.keys.get(item.getAttribute("data-id")!) === parent.key) : [];
     const within = places.length ? places : [svg];
-    const texts = within.flatMap((place) => [...place.querySelectorAll<SVGElement>("text")]);
+    const texts = within.flatMap((place) => Array.from(place.querySelectorAll<SVGElement>("text")));
     const found = texts.filter((item) => { const words = textOf(drawn.doc, item, part); return words?.at.key === part.key; });
     return found.length ? found : [];
   }, [drawn, textOf]);
