@@ -140,7 +140,6 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     let elapsed = 0;
     let previous = performance.now();
     simRef.current = null;
-    setEngineFailed(false);
     import("./graph-force").then(({ createSimulation }) => {
       if (cancelled) return;
       const sim = createSimulation(
@@ -375,7 +374,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
       {error && <p className="notice" role="alert">{error}</p>}
       {engineFailed && <p className="notice graph-engine-failed" role="alert">
         {t("graph.engineFailed", "The graph layout could not load.")}{" "}
-        <button type="button" className="secondary" onClick={() => setEngineTry((count) => count + 1)}>
+        <button type="button" className="secondary" onClick={() => { setEngineFailed(false); setEngineTry((count) => count + 1); }}>
           {t("graph.retry", "Try again")}
         </button>
       </p>}
