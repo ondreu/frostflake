@@ -44,6 +44,7 @@ build() {
   node scripts/web_tasks_abi.mjs apps/web/public/pkm_tasks.wasm
   node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
   node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
+  node scripts/web_sw_manifest_headers.mjs
 }
 
 spike() {
