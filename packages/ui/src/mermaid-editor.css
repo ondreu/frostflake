@@ -6,6 +6,8 @@
   --pele-accent: var(--color-accent-ink); --pele-font: inherit; --pele-radius: 6px;
 }
 .fullscreen-body:has(> .mermaid-editor) { padding: 0; overflow: hidden; }
+/* Opened from a canvas card too, whose own typeface stays in the card. */
+.fullscreen:has(.mermaid-editor), .fullscreen:has(.mermaid-gallery) { font-family: var(--font-ui); }
 .mermaid-editor :is(h3, h4, p) { margin: 0; }
 .mb-row { display: flex; align-items: center; gap: var(--space-2); }
 .mb-wrap { flex-wrap: wrap; }
