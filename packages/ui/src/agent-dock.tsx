@@ -4,8 +4,12 @@ import { t } from "./i18n";
 
 export const aiLabel = t("ai.title", "AI");
 export const disconnected = t("ai.notConnected", "Not connected");
-const plannedFeatures = [
-  t("ai.tools", "Tools"), t("ai.skills", "Skills"), t("ai.connections", "Connections"), t("ai.context", "Context"),
+/** The workspace bar of the design kit; none of it exists until an agent can connect (docs/ui-spec.md, "Agent"). */
+const plannedTools: { icon: "list" | "file" | "link" | "gear"; label: string }[] = [
+  { icon: "list", label: t("ai.tools", "Tools") },
+  { icon: "file", label: t("ai.skills", "Skills") },
+  { icon: "link", label: t("ai.connections", "Connections") },
+  { icon: "gear", label: t("ai.settings", "AI settings") },
 ];
 
 function DisconnectedChat() {
@@ -29,9 +33,12 @@ export function AgentWorkspace({ phone = false }: { phone?: boolean }) {
     t("ai.starter.capture", "Capture a thought"),
   ];
   return (
-    <section className="ai-workspace" aria-label={aiLabel}>
+    <section className={`ai-workspace${phone ? " phone" : ""}${history ? " history-open" : ""}`} aria-label={aiLabel}>
       {history && <aside aria-label={historyTitle} className="ai-history">
-        <header className="ai-history-head"><h2>{historyTitle}</h2>
+        <header className="ai-history-head">
+          {phone && <button type="button" className="icobtn" aria-label={t("ai.backToChat", "Back to chat")}
+            title={t("ai.backToChat", "Back to chat")} onClick={() => setHistory(false)}><Icon name="chevron" className="ai-back" /></button>}
+          <h2>{historyTitle}</h2>
           <button type="button" className="icobtn" aria-label={t("ai.newChat", "New chat")} disabled><Icon name="plus" /></button>
         </header>
         <label className="ai-history-search"><Icon name="search" />
@@ -39,8 +46,10 @@ export function AgentWorkspace({ phone = false }: { phone?: boolean }) {
         </label>
         <p className="ai-history-empty">{t("ai.history.empty", "No conversations yet")}</p>
         <div className="ai-history-foot">
-          <button type="button" disabled><Icon name="dots" />{t("ai.prompts", "Prompt library")}</button>
-          <button type="button" disabled><Icon name="gear" />{t("ai.settings", "AI settings")}</button>
+          <small className="ai-history-label">{t("ai.workspaceTools", "Workspace")}</small>
+          {plannedTools.map(({ icon, label }) => <button key={label} type="button" disabled>
+            <Icon name={icon} /><span>{label}</span><small className="ai-planned-tag">{t("ai.planned", "Planned")}</small>
+          </button>)}
         </div>
       </aside>}
       <div className="ai-thread">
@@ -53,7 +62,7 @@ export function AgentWorkspace({ phone = false }: { phone?: boolean }) {
         <div className="ai-home">
           <img className="ai-mark" src={mark} alt="" />
           <h2>{t("ai.greeting", "What are we thinking about?")}</h2>
-          <p>{t("ai.greetingHint", "Connect a model in Settings to ask about your vault. Nothing leaves this device.")}</p>
+          <p>{t("ai.greetingHint", "Chatting with an agent connected over MCP is planned. Until then nothing here reads or sends your notes.")}</p>
           <div className="ai-starters">
             {starters.map((label) => <button key={label} type="button" disabled>
               <Icon name="chat" /><span>{label}</span><Icon name="chevron" />

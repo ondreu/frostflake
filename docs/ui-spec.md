@@ -164,8 +164,10 @@ for longer work. Two kinds of agent:
 
 The connected chat will show scopes (which notes or folders it may see), the
 conversation and quick actions. Until the MCP client is available, both AI
-surfaces show **Not connected**. Tools, Skills, Connections and Context are
-labeled **Planned** in the AI workspace.
+surfaces show **Not connected**, and the workspace bar under Conversations
+(Tools, Skills, Connections, AI settings, as in the design kit) is labeled
+**Planned**. On the phone the workspace fills the screen above the dock and
+Conversations replaces the chat, with Back to chat.
 
 ## Views
 
