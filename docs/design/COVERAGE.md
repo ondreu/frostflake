@@ -43,6 +43,11 @@ its result, the location of Export, and that the toolbar fits at 360 px.
 The same probe captures the toolbar menus, empty and filled sheets, and sheet
 tabs under `test-results/grid-toolbar-review`.
 
+The clipboard follow-up checks HTML paste through the grid paste event, rich
+HTML and Markdown copy, Markdown paste through the toolbar, preservation of
+escaped pipes and inline marks, and byte-exact undo of each pasted range. It
+captures More → Clipboard formats under `test-results/grid-clipboard-final`.
+
 ## Hearth preparation
 
 Reviewed the handoff contact sheet and mapped its 20 reference states to the [Hearth design and verification scope](hearth.md#acceptance-coverage). The Flamefold SVGs match the supplied source assets byte for byte. Solid reference colors passed text and control contrast for the checked pairs, with the input boundary at 3.67:1 dark and 4.27:1 light. Composited contrast, live interactions and production captures are pending.

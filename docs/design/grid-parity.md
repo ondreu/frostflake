@@ -24,6 +24,13 @@ body formulas, and Enter and Tab move through the sheet. Closing the Grid
 or switching sheets waits for the current edit. Markdown headers stay
 visible when scrolling, and column edges support resizing and fitting.
 
+Copy uses TSV. **More → Clipboard formats** also copies the selected range
+as a GFM table or an HTML table with a TSV fallback. The first selected row
+becomes the header of a copied GFM table. Paste reads a clipboard HTML table
+when present, then recognises a standalone GFM table or reads TSV. HTML table
+cells carry bold, italic, strikethrough and code as Markdown markers. A pasted
+range writes through the same single undoable edit as a TSV paste.
+
 The workbook lists the note's Markdown tables and CSV fences in source order.
 A uniquely named nearest heading supplies the sheet name. Sheets that share
 a heading or have none use their numbered Table names. **+ Sheet** and file

@@ -123,14 +123,12 @@ try {
       assert.equal(await grid.locator('td[aria-selected="true"]').count(), 2, "Shift+Arrow extends a range");
       const before = await source(page, notePath);
 
-      await dialog.locator('summary[aria-label="More"]').click();
-      await dialog.locator(".grid-menu-section > summary").getByText("Export", { exact: true }).click();
       await dialog.getByRole("button", { name: "Copy selection as TSV" }).click();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       assert.equal(copied, "2\r\n10", `TSV copy of a column: ${JSON.stringify(copied)}`);
 
       await page.evaluate(() => navigator.clipboard.writeText("9\t7\r\n8\t6"));
-      await dialog.getByRole("button", { name: "Paste TSV" }).click();
+      await dialog.getByRole("button", { name: "Paste from clipboard" }).click();
       await waitSource(page, notePath, (text) => text.includes("| Řepa | 9 | 7 |") && text.includes("| Desk | 8 | 6 |"));
       const pasted = await source(page, notePath);
       assert.equal(pasted.replace(/\| Řepa \| 9 \| 7 \||\| Desk \| 8 \| 6 \|/g, ""),

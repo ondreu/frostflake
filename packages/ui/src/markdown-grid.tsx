@@ -1,11 +1,12 @@
 import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { columnName, flattenCellText, gridDisplayShape, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
+import { clipboardCells, clipboardHtml, clipboardMarkdown, readGridClipboard } from "./grid-clipboard";
 import { CellBar, closeMenu, csvText, GridMenu, GridMenuItem, downloadGrid, gridAddress, type CellBarHandle, type GridPosition } from "./grid-controls";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
-  gridCommand, inRange, joinCellComments, jumpFocus, moveFocus, normalizeRange, parseTsv, pasteCells,
+  gridCommand, inRange, joinCellComments, jumpFocus, moveFocus, normalizeRange, pasteCells,
   rangeCells, rangeValues, splitCellComments, toTsv, unescapeCell, usedBounds,
   type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Position, type Stat,
 } from "./grid-parity";
@@ -218,21 +219,21 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next)}"]`)?.focus();
     movingFocus.current = false;
   }
-  async function clipboard(mode: "copy" | "cut" | "paste") {
+  function pasteSelection(pasted: string[][]) {
+    const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
+    const batch = cells.map((at) => {
+      const value = pasted[at.row - selection.top]?.[at.column - selection.left] ?? "";
+      return { at, value: toStored(csv ? value : flattenCellText(value)) };
+    });
+    if (!canWrite || !batch.length) return;
+    commitCells(conditionalCells(batch));
+    setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));
+  }
+  async function clipboard(mode: "copy" | "cut" | "paste", format: "tsv" | "markdown" | "html" = "tsv") {
     if (!canWrite && mode !== "copy") return;
     try {
       if (mode === "paste") {
-        const pasted = parseTsv(await navigator.clipboard.readText());
-        const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
-        const batch = cells.map((at) => ({
-          at,
-          value: toStored(pasted[at.row - selection.top]?.[at.column - selection.left] ?? ""),
-        }));
-        if (!canWrite || !batch.length) return;
-        const applied = conditionalCells(batch);
-        lastEdits.current = applied.map(({ at, value }) => ({ at, value, draft: fromStored(value) }));
-        trackEdit(() => editCells(applied));
-        setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));
+        pasteSelection(await readGridClipboard(navigator.clipboard));
         return;
       }
       const lines: string[][] = [];
@@ -243,7 +244,14 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         }
         lines.push(line);
       }
-      await navigator.clipboard.writeText(toTsv(lines));
+      if (format === "html") {
+        await navigator.clipboard.write([new ClipboardItem({
+          "text/html": new Blob([clipboardHtml(lines, selection.top === 0)], { type: "text/html" }),
+          "text/plain": new Blob([toTsv(lines)], { type: "text/plain" }),
+        })]);
+      } else {
+        await navigator.clipboard.writeText(format === "markdown" ? clipboardMarkdown(lines) : toTsv(lines));
+      }
       if (mode === "cut") writeCells(rangeCells(selection).map((at) => ({ at, value: "" })));
       setStatus(t("grid.copied", "Copied {count} cells.", { count: rangeCells(selection).length }));
     } catch {
@@ -264,10 +272,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       if (command === "undo") actUndo(); else actRedo();
       return;
     }
-    if (ctrl && ["c", "x", "v"].includes(event.key.toLowerCase())) {
+    if (ctrl && ["c", "x"].includes(event.key.toLowerCase())) {
       event.preventDefault();
       const name = event.key.toLowerCase();
-      runClipboard(name === "v" ? "paste" : name === "x" ? "cut" : "copy");
+      runClipboard(name === "x" ? "cut" : "copy");
       return;
     }
     if (canWrite && ctrl && event.key.toLowerCase() === "d") {
@@ -417,7 +425,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       {t("grid.insertResult", "Insert total into this cell")}</GridMenuItem>
   </>;
   const copyLabel = t("grid.copy", "Copy selection as TSV");
-  const pasteLabel = t("grid.paste", "Paste TSV");
+  const pasteLabel = t("grid.pasteFormats", "Paste from clipboard");
 
   return <div className={`markdown-grid${freeze ? " sheet-freeze" : ""}`} aria-busy={converting}
     onKeyDownCapture={(event) => { if (converting) { event.preventDefault(); event.stopPropagation(); } }}>
@@ -447,6 +455,19 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         {canWrite && <GridMenu label={calculateLabel} icon="matrix" wideOnly alignEnd>{calculateActions}</GridMenu>}
         <GridMenu label={exportLabel} icon="download" wideOnly alignEnd>{exportActions}</GridMenu>
         <GridMenu label={t("grid.more", "More")} icon="dots" menuRef={actions} alignEnd>
+          <details className="grid-menu-section">
+            <summary><Icon name="copy" />{t("grid.clipboardFormats", "Clipboard formats")}</summary>
+            <div className="grid-menu-items">
+              <GridMenuItem icon="code" onClick={(event) => {
+                closeMenu(event.currentTarget);
+                void clipboard("copy", "markdown");
+              }}>{t("grid.copyMarkdown", "Copy as Markdown")}</GridMenuItem>
+              <GridMenuItem icon="table" onClick={(event) => {
+                closeMenu(event.currentTarget);
+                void clipboard("copy", "html");
+              }}>{t("grid.copyHtml", "Copy as HTML")}</GridMenuItem>
+            </div>
+          </details>
           {canWrite && <details className="grid-menu-section grid-narrow-only">
             <summary><Icon name="type" />{t("grid.format", "Format")}</summary>
             <div className="grid-menu-items">{formatActions(true)}</div>
@@ -741,6 +762,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
                     if (event.target === event.currentTarget && !movingFocus.current) updateSelection(position, rangeMode);
                   }}
                   onClick={() => select(position, rangeMode)} onKeyDown={(event) => key(event, position)}
+                  onPaste={(event) => {
+                    if (!canWrite || event.target !== event.currentTarget) return;
+                    event.preventDefault();
+                    pasteSelection(clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
+                  }}
                   onDoubleClick={canWrite ? (event) => {
                     if ((event.target as HTMLElement).closest(".grid-column-trigger")) return;
                     event.preventDefault();

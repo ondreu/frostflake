@@ -60,11 +60,15 @@ async function source(page, path) {
   return page.evaluate((name) => window.pkmSpike.host.readNote(name).then((note) => note.source), path);
 }
 async function waitSource(page, path, expected) {
+  const matches = typeof expected === "function" ? expected : (text) => text === expected;
   for (let attempt = 0; attempt < 120; attempt += 1) {
-    if (await source(page, path) === expected) return;
+    const text = await source(page, path);
+    if (matches(text)) return text;
     await page.waitForTimeout(100);
   }
-  assert.equal(await source(page, path), expected, "the note must contain the expected bytes");
+  const text = await source(page, path);
+  if (typeof expected === "function") assert.ok(matches(text), `Unexpected note source: ${JSON.stringify(text)}`);
+  else assert.equal(text, expected, "the note must contain the expected bytes");
 }
 
 const workbook = (page) => page.getByRole("region", { name: "Workbook", exact: true });
@@ -102,7 +106,7 @@ async function evidenceJourney(page, name, device, excelRequests) {
     const toolbar = panel.getByRole("toolbar", { name: "Grid formatting" });
     const toolbarBox = await toolbar.boundingBox();
     assert.ok(toolbarBox, "the toolbar is visible");
-    for (const label of ["Copy selection as TSV", "Paste TSV"]) {
+    for (const label of ["Copy selection as TSV", "Paste from clipboard"]) {
       const box = await toolbar.getByRole("button", { name: label, exact: true }).boundingBox();
       assert.ok(box && box.x >= toolbarBox.x && box.x + box.width <= toolbarBox.x + toolbarBox.width,
         `${label} is directly available in the toolbar`);
@@ -169,25 +173,78 @@ async function evidenceJourney(page, name, device, excelRequests) {
   await grid.locator('[data-grid-cell="A2"]').click();
   await page.evaluate(() => {
     let text = "Carrot";
+    let items = [];
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
       readText: async () => text,
       writeText: async (value) => { text = value; },
+      write: async (value) => { items = value; },
+      read: async () => items.length ? items : [new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+      })],
     } });
   });
-  await panel.getByRole("button", { name: "Paste TSV", exact: true }).click();
+  const paste = panel.getByRole("button", { name: "Paste from clipboard", exact: true });
+  await paste.click();
   await grid.locator('[data-grid-cell="A2"]', { hasText: "Carrot" }).click();
   await page.evaluate(() => navigator.clipboard.writeText("Sentinel"));
   await panel.getByRole("button", { name: "Copy selection as TSV", exact: true }).click();
-  await page.waitForFunction(async () => (await navigator.clipboard.readText()) === "Carrot");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Carrot");
   assert.match(await panel.locator(".markdown-grid > .grid-status").innerText(), /Copied 1 cells/);
+
+  const beforeRichPaste = await waitSource(page, workbookPath, (text) => text.includes("| Carrot |"));
+  const firstCell = grid.locator('[data-grid-cell="A2"]');
+  const carrotCell = grid.locator('[data-grid-cell="A2"]', { hasText: /^Carrot$/ });
+  await firstCell.click();
+  await firstCell.evaluate((cell) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Plain\tFallback");
+    data.setData("text/html", '<table><tr><td><strong>Carrot | pea</strong></td><td><span style="font-style: italic">Fresh</span> <del>old</del> <code>label</code><template>Ignored</template></td></tr></table>');
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+    // Firefox drops the transfer data on untrusted paste events.
+    if (!event.clipboardData?.types.length) Object.defineProperty(event, "clipboardData", { value: data });
+    cell.dispatchEvent(event);
+  });
+  const richRow = "| **Carrot \\| pea** | *Fresh* ~~old~~ `label` |";
+  const richSource = await waitSource(page, workbookPath, (text) => text.includes(richRow));
+  await firstCell.click();
+  await page.keyboard.press("Shift+ArrowRight");
+  async function copyAs(label, evidenceState) {
+    const more = panel.locator('summary[aria-label="More"]');
+    await more.click();
+    const menu = panel.locator(".grid-menu-section > summary").getByText("Clipboard formats", { exact: true });
+    const action = panel.getByRole("button", { name: label, exact: true });
+    if (!await action.isVisible()) await menu.click();
+    if (evidenceState) await capture(page, name, evidenceState);
+    await action.click();
+  }
+  await copyAs("Copy as Markdown", "clipboard-formats");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), richRow + "\n| --- | --- |");
+  await copyAs("Copy as HTML");
+  const htmlClipboard = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    return {
+      html: await (await item.getType("text/html")).text(),
+      plain: await (await item.getType("text/plain")).text(),
+    };
+  });
+  assert.ok(htmlClipboard.html.includes("<strong>Carrot | pea</strong></td><td><em>Fresh</em> <del>old</del> <code>label</code>"));
+  assert.equal(htmlClipboard.plain, "**Carrot | pea**\t*Fresh* ~~old~~ `label`");
+  await panel.getByRole("button", { name: "Undo", exact: true }).click();
+  await waitSource(page, workbookPath, beforeRichPaste);
+
+  await carrotCell.click();
+  await page.evaluate(async () => { await navigator.clipboard.write([]); });
+  await paste.click();
+  await waitSource(page, workbookPath, richSource);
+  await panel.getByRole("button", { name: "Undo", exact: true }).click();
+  await waitSource(page, workbookPath, beforeRichPaste);
+
+  await carrotCell.click();
   await page.evaluate(() => { delete navigator.clipboard; });
   await panel.locator('summary[aria-label="Insert"]').click();
   await panel.getByRole("button", { name: "Insert row below", exact: true }).click();
-  await page.waitForFunction(async (path) => {
-    const { source } = await window.pkmSpike.host.readNote(path);
-    return /\| Carrot \|[^\n]*\n\|[^\n]*\n\r?\n## Totals/.test(source);
-  }, workbookPath);
-  await grid.locator('[data-grid-cell="A2"]', { hasText: "Carrot" }).click();
+  await waitSource(page, workbookPath, (text) => /\| Carrot \|[^\n]*\n\|[^\n]*\n\r?\n## Totals/.test(text));
+  await carrotCell.click();
   await panel.locator('summary[aria-label="Insert"]').click();
   await panel.getByRole("button", { name: "Insert column right", exact: true }).click();
   await grid.locator('[data-grid-cell="C1"]', { hasText: "Price" }).waitFor();

@@ -35,8 +35,11 @@ test("N12 clearing a view sort clears its status line", () => {
 });
 
 test("N4 a multi-cell paste is one undoable write", () => {
-  const paste = section(src("markdown-grid.tsx"), "if (mode === \"paste\")", "setStatus(t(\"grid.pasted\"");
-  has(paste, /editCells\(/, "the whole paste goes through one batch edit");
+  const grid = src("markdown-grid.tsx");
+  const paste = section(grid, "function pasteSelection", "setStatus(t(\"grid.pasted\"");
+  const commit = section(grid, "function commitCells", "function writeStored");
+  has(paste, /commitCells\(conditionalCells\(batch\)\)/, "the whole paste goes through one batch edit");
+  has(commit, /editCells\(cells\)/, "the batch uses the undoable edit entry point");
   hasNot(paste, /for \(const at of cells\)/, "paste does not call edit once per cell");
 });
 
