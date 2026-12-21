@@ -151,12 +151,6 @@ try {
         await dialog.getByRole("button", { name: "Close", exact: true }).click();
         await dialog.waitFor({ state: "detached" });
 
-        await openNote(page, csvPath);
-        const sheet = page.getByRole("grid", { name: "Sheet" });
-        await sheet.waitFor();
-        await sheet.locator('td.sheet-formula-cell', { hasText: "6" }).waitFor();
-        assert.equal(await source(page, csvPath), csv, "formula evaluation must not rewrite the CSV");
-
         // Grid polish: a %%cf comment formats matching cells in plain Markdown,
         // and a long cell opens in the pop-out editor without breaking the row.
         await openNote(page, polishPath);
@@ -220,6 +214,12 @@ try {
         assert.equal((await polishGrid.locator('[data-grid-cell="A2"]').textContent())?.trim(), "Ada line one Ada line two");
         await polishDialog.getByRole("button", { name: "Close", exact: true }).click();
         await polishDialog.waitFor({ state: "detached" });
+        await openNote(page, csvPath);
+        const sheet = page.getByRole("grid", { name: "Sheet" });
+        await sheet.waitFor();
+        await sheet.locator('td.sheet-formula-cell', { hasText: "6" }).waitFor();
+        assert.equal(await source(page, csvPath), csv, "formula evaluation must not rewrite the CSV");
+
         assert.deepEqual(errors, []);
         console.log(`PASS ${name}: in-note editing, literal Markdown, tabs and CSV formula`);
       } catch (error) {

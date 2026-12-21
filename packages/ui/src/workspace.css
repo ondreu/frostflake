@@ -857,7 +857,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .formula-bar [data-sheet-formula] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .formula-status { color: var(--color-text-muted); }
 .sheet-formula-cell { color: var(--color-accent-ink); }
-.grid-toolbar { position: relative; z-index: 10; }
+.grid-toolbar { position: relative; z-index: 20; }
 .grid-toolbar, .table-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
   color: var(--color-text); background: var(--color-surface); border-block-end: 1px solid var(--color-border); }
 .grid-actions { position: relative; z-index: 12; }
