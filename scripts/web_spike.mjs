@@ -4476,11 +4476,16 @@ async function markdownGrid(kind, url) {
     await dialog.waitFor();
     // Markdown tables have no formula bar and no recalculation button.
     assert.equal(await dialog.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
-    const downloadPending = page.waitForEvent("download");
-    await dialog.locator('summary[aria-label="More"]').click();
-    await dialog.locator(".grid-menu-section > summary").getByText("Export", { exact: true }).click();
-    await dialog.getByRole("button", { name: "Export Markdown" }).click();
-    const download = await downloadPending;
+    const exportMenu = dialog.locator('summary[aria-label="Export"]');
+    if (await exportMenu.isVisible()) await exportMenu.click();
+    else {
+      await dialog.locator('summary[aria-label="More"]').click();
+      await dialog.locator(".grid-menu-section > summary").getByText("Export", { exact: true }).click();
+    }
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      dialog.getByRole("button", { name: "Export Markdown", exact: true }).click(),
+    ]);
     assert.equal(download.suggestedFilename(), "table.md");
     assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 |\r\n");
     await page.getByRole("button", { name: /^Close Grid:/ }).click();
