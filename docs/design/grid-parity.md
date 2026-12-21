@@ -13,8 +13,13 @@ the keys and tools, without giving up our local-first, portable storage.
 
 ## Note workbook (December 21 redesign)
 
-**Open grid** opens a document tab in the centre pane. The Grid uses one
-responsive toolbar with Insert, Delete and More menus. The table header has a dropdown on each column for sorting and filtering. Filtering starts in the chosen column and can search all columns. The cell bar accepts plain Markdown values or CSV
+**Open grid** opens a document tab in the centre pane. The single-row toolbar
+groups history, Copy and Paste, formatting, row and column actions, and the
+Calculate, Export and More menus. On a narrow pane the toolbar keeps Undo,
+Redo, Copy, Paste and Insert as icons. More holds Delete, Format, Calculate and
+Export. The table header has a dropdown on each column for sorting and
+filtering. Filtering starts in the chosen column and can search all columns.
+The cell bar accepts plain Markdown values or CSV
 body formulas, and Enter and Tab move through the sheet. Closing the Grid
 or switching sheets waits for the current edit. Markdown headers stay
 visible when scrolling, and column edges support resizing and fitting.

@@ -38,6 +38,11 @@ the evidence matrix under `test-results/grid-redesign` when
 `FROSTFLAKE_GRID_EVIDENCE` points there. Run with `--before` against the
 previous web build for matching baseline captures.
 
+The toolbar follow-up checks direct Copy and Paste, the Calculate menu and
+its result, the location of Export, and that the toolbar fits at 360 px.
+The same probe captures the toolbar menus, empty and filled sheets, and sheet
+tabs under `test-results/grid-toolbar-review`.
+
 ## Hearth preparation
 
 Reviewed the handoff contact sheet and mapped its 20 reference states to the [Hearth design and verification scope](hearth.md#acceptance-coverage). The Flamefold SVGs match the supplied source assets byte for byte. Solid reference colors passed text and control contrast for the checked pairs, with the input boundary at 3.67:1 dark and 4.27:1 light. Composited contrast, live interactions and production captures are pending.

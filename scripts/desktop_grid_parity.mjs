@@ -90,7 +90,7 @@ try {
   await window.click(await window.css('.preview [data-unit="table"] button[aria-label="Open grid"]'));
   await window.until(`return document.querySelector('.workbook-view [role="grid"]') !== null`);
 
-  const tools = await window.run(`return ['[aria-label="Undo"]', '[data-grid-paste]', '.grid-menu-section[data-calculate]',
+  const tools = await window.run(`return ['[aria-label="Undo"]', '[data-grid-paste]', 'summary[aria-label="Calculate"]',
     'button[aria-label="Sort and filter column B"]'].every((selector) =>
       document.querySelector('.workbook-view ' + selector) !== null)`);
   assert.equal(tools, true, "the desktop full grid exposes undo, paste, calculate and view sort");

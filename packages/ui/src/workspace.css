@@ -1232,9 +1232,9 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 .markdown-grid .workbook-toolbar { flex-wrap: nowrap; gap: var(--space-3); padding: var(--space-2); overflow: visible; }
 .grid-toolgroup { display: flex; align-items: center; gap: var(--space-1); }
 .grid-toolgroup + .grid-toolgroup { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--color-border); }
-.grid-format-label { color: var(--color-text-secondary); font-size: var(--type-meta); }
 .workbook-toolbar .grid-labelled-tool { display: flex; align-items: center; justify-content: center;
   width: auto; gap: var(--space-1); padding-inline: var(--space-2); white-space: nowrap; }
+.workbook-toolbar .grid-labelled-tool .icon { flex: none; }
 .workbook-menu .grid-action-menu { min-width: 184px; width: max-content; max-width: min(320px, calc(100vw - 24px));
   gap: 0; padding: 4px; border-radius: var(--radius-control); }
 .workbook-menu.grid-menu-end .grid-action-menu { inset-inline: auto 0; width: min(280px, calc(100vw - 24px)); }
@@ -1257,7 +1257,8 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 .grid-menu-section > summary::after { margin-inline-start: auto; content: "›"; }
 .grid-menu-section[open] > summary::after { transform: rotate(90deg); }
 .grid-menu-items { display: grid; padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--color-border); margin-inline-start: var(--space-2); }
-.grid-menu-items > label, .grid-menu-items > p { margin: 0; padding: var(--space-2); font-size: var(--type-meta); }
+.grid-menu-items > label, .grid-menu-note { margin: 0; padding: var(--space-2); font-size: var(--type-meta); }
+.grid-menu-note { color: var(--color-text-secondary); }
 .grid-column-description { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2);
   color: var(--color-text-secondary); font-size: var(--type-meta); }
 .grid-column-description output { margin-inline-start: auto; }
@@ -1296,17 +1297,28 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 .grid-sheet-tabs > [role="tablist"] { display: flex; gap: var(--space-1); }
 .grid-sheet-tabs .grid-add-sheet { color: var(--color-accent-ink); }
 
+@container (max-width: 800px) {
+  .workbook-toolbar .grid-labelled-tool:is(button) > span { display: none; }
+  .workbook-toolbar .grid-labelled-tool:is(button) { width: var(--control-height); }
+}
+@container (max-width: 720px) {
+  .workbook-toolbar .grid-labelled-tool > span { display: none; }
+  .workbook-toolbar .grid-labelled-tool > .grid-menu-caret { display: none; }
+  .workbook-toolbar .grid-labelled-tool { width: var(--control-height); }
+}
 @container (max-width: 660px) {
+  .markdown-grid .workbook-toolbar { gap: var(--space-2); }
   .workbook-toolbar .grid-wide-only { display: none; }
   .workbook-toolbar .grid-narrow-only { display: block; }
-  .workbook-toolbar .grid-labelled-tool > span { display: none; }
-  .workbook-toolbar .grid-labelled-tool { width: var(--control-height); }
   .workbook-toolbar .grid-actions { position: static; }
   .workbook-toolbar .grid-action-menu { inset-inline: var(--space-2) auto; }
   .workbook-toolbar .grid-menu-end .grid-action-menu { inset-inline: auto var(--space-2); }
 }
+@container (max-width: 360px) {
+  .markdown-grid .workbook-toolbar { gap: var(--space-1); }
+  .workbook-toolbar .grid-toolgroup + .grid-toolgroup { padding-inline-start: var(--space-1); }
+}
 @media (max-width: 600px) {
-  .markdown-grid .workbook-toolbar { gap: var(--space-2); }
   .workbook-toolbar .icobtn { min-width: 44px; min-height: 44px; }
   .workbook-toolbar .grid-action-menu button { min-height: 44px; }
   .markdown-grid .sheet-grid tr.sheet-head td { height: 44px; }

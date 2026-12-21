@@ -396,14 +396,46 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     label: (count, total) => t("grid.filteredCount", "Showing {count} of {total} rows.", { count, total }),
   });
 
+  const exportLabel = t("grid.export", "Export");
+  const exportActions = <>
+    <GridMenuItem icon="download" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells) => cells.map(fromStored))))}>
+      {t("grid.exportCsv", "Export CSV")}
+    </GridMenuItem>
+    {!csv && <GridMenuItem icon="download" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>
+      {t("grid.exportMarkdown", "Export Markdown")}
+    </GridMenuItem>}
+    {workbookActions}
+  </>;
+  const calculateLabel = t("grid.calculate", "Calculate");
+  const calculateActions = <>
+    <p className="grid-menu-note">{multi ? t("grid.selectionStats", "Selected cells") : t("grid.columnStats", "Column {column}", { column: columnName(column) })}</p>
+    {(["sum", "average", "count", "min", "max"] as Stat[]).map((id) => <GridMenuItem key={id} icon="matrix"
+      data-stat={id} onClick={() => setStatus(`${t(`grid.stat.${id}`, id)}: ${calculate(values, id) || "—"}`)}>
+      {t(`grid.stat.${id}`, id)}</GridMenuItem>)}
+    <GridMenuItem icon="plus" type="button" data-insert-calculation disabled={!sum}
+      onClick={() => { write(sum); setStatus(t("grid.insertedValue", "Inserted {value} as a plain value.", { value: sum })); }}>
+      {t("grid.insertResult", "Insert total into this cell")}</GridMenuItem>
+  </>;
+  const copyLabel = t("grid.copy", "Copy selection as TSV");
+  const pasteLabel = t("grid.paste", "Paste TSV");
+
   return <div className={`markdown-grid${freeze ? " sheet-freeze" : ""}`} aria-busy={converting}
     onKeyDownCapture={(event) => { if (converting) { event.preventDefault(); event.stopPropagation(); } }}>
     <div className="grid-toolbar workbook-toolbar" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
-      {canWrite && <div className="grid-toolgroup">
+      {canWrite && <div className="grid-toolgroup" role="group" aria-label={t("grid.history", "History")}>
         {tool("undo", undefined, actUndo, undefined, !undo)}
         {tool("redo", undefined, actRedo, undefined, !redo)}
       </div>}
-      {canWrite && plan && <div className="grid-toolgroup">
+      <div className="grid-toolgroup" role="group" aria-label={t("grid.clipboard", "Clipboard")}>
+        <button type="button" className="icobtn grid-labelled-tool" aria-label={copyLabel} title={copyLabel}
+          data-grid-copy onClick={() => runClipboard("copy")}><Icon name="copy" /><span>{t("grid.copyShort", "Copy")}</span></button>
+        {canWrite && <button type="button" className="icobtn grid-labelled-tool" aria-label={pasteLabel} title={pasteLabel}
+          data-grid-paste onClick={() => runClipboard("paste")}><Icon name="paste" /><span>{t("grid.pasteShort", "Paste")}</span></button>}
+      </div>
+      {canWrite && <div className="grid-toolgroup grid-wide-only" role="group" aria-label={t("grid.format", "Format")}>
+        {formatActions(false)}
+      </div>}
+      {canWrite && plan && <div className="grid-toolgroup" role="group" aria-label={t("grid.structure", "Rows and columns")}>
         <GridMenu label={t("grid.insert", "Insert")} icon="plus">
           {structureActions(items.slice(0, 4))}
         </GridMenu>
@@ -411,11 +443,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
           {structureActions(items.slice(4, 6))}
         </GridMenu>
       </div>}
-      {canWrite && <div className="grid-toolgroup grid-wide-only" role="group" aria-label={t("grid.format", "Format")}>
-        <span className="grid-format-label">{t("grid.format", "Format")}</span>
-        {formatActions(false)}
-      </div>}
       <div className="grid-toolgroup">
+        {canWrite && <GridMenu label={calculateLabel} icon="matrix" wideOnly alignEnd>{calculateActions}</GridMenu>}
+        <GridMenu label={exportLabel} icon="download" wideOnly alignEnd>{exportActions}</GridMenu>
         <GridMenu label={t("grid.more", "More")} icon="dots" menuRef={actions} alignEnd>
           {canWrite && <details className="grid-menu-section grid-narrow-only">
             <summary><Icon name="type" />{t("grid.format", "Format")}</summary>
@@ -430,20 +460,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
               aria-label={t("grid.columnType", "Column type")}>{t(`grid.type.${typeHint}`, typeHint)}</output>
           </div>
           {importAction}
-          <details className="grid-menu-section">
-            <summary><Icon name="download" />{t("grid.export", "Export")}</summary>
-            <div className="grid-menu-items">
-          <GridMenuItem icon="download" type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells) => cells.map(fromStored))))}>
-            {t("grid.exportCsv", "Export CSV")}
-          </GridMenuItem>
-          <GridMenuItem icon="copy" type="button" className="secondary" data-grid-copy
-            onClick={() => runClipboard("copy")}>{t("grid.copy", "Copy selection as TSV")}</GridMenuItem>
-          <GridMenuItem icon="paste" type="button" className="secondary" data-grid-paste
-            disabled={!canWrite} onClick={() => runClipboard("paste")}>{t("grid.paste", "Paste TSV")}</GridMenuItem>
-          {!csv && <GridMenuItem icon="download" type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>
-            {t("grid.exportMarkdown", "Export Markdown")}</GridMenuItem>}
-          {workbookActions}
-            </div>
+          <details className="grid-menu-section grid-narrow-only">
+            <summary><Icon name="download" />{exportLabel}</summary>
+            <div className="grid-menu-items">{exportActions}</div>
           </details>
           <GridMenuItem icon="pin" className="grid-menu-group-start" aria-pressed={freeze} onClick={(event) => {
             setFreeze(!freeze);
@@ -468,18 +487,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
             closeMenu(event.currentTarget);
             setConditionalOpen(true);
           }}>{t("grid.cf.open", "Conditional formatting…")}</GridMenuItem>}
-      {canWrite && <details className="grid-menu-section" data-calculate>
-        <summary><Icon name="matrix" />{t("grid.calculate", "Calculate")}</summary>
-        <div className="grid-menu-items">
-          <p>{multi ? t("grid.selectionStats", "Selected cells") : t("grid.columnStats", "Column {column}", { column: columnName(column) })}</p>
-          {(["sum", "average", "count", "min", "max"] as Stat[]).map((id) => <GridMenuItem key={id} icon="matrix" className="secondary"
-            data-stat={id} onClick={() => setStatus(`${t(`grid.stat.${id}`, id)}: ${calculate(values, id) || "—"}`)}>
-            {t(`grid.stat.${id}`, id)}</GridMenuItem>)}
-          <GridMenuItem icon="plus" type="button" className="secondary" data-insert-calculation disabled={!sum}
-            onClick={() => { write(sum); setStatus(t("grid.insertedValue", "Inserted {value} as a plain value.", { value: sum })); }}>
-            {t("grid.insertResult", "Insert total into this cell")}</GridMenuItem>
-        </div>
-      </details>}
+          {canWrite && <details className="grid-menu-section grid-narrow-only" data-calculate>
+            <summary><Icon name="matrix" />{calculateLabel}</summary>
+            <div className="grid-menu-items">{calculateActions}</div>
+          </details>}
           {canWrite && plan && <details className="grid-menu-section">
             <summary><Icon name="table" />{t("grid.structure", "Rows and columns")}</summary>
             <div className="grid-menu-items">

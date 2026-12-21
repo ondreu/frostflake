@@ -77,6 +77,19 @@ async function capture(page, name, state) {
   await page.screenshot({ path: join(evidenceDir, `${name}-${state}.png`), animations: "disabled" });
 }
 
+async function openToolbarMenu(panel, label) {
+  const trigger = panel.locator(`summary[aria-label="${label}"]`);
+  if (await trigger.isVisible()) {
+    await trigger.click();
+    return () => trigger.click();
+  }
+  const more = panel.locator('summary[aria-label="More"]');
+  await more.click();
+  const section = panel.locator(".grid-menu-section > summary").getByText(label, { exact: true });
+  await section.click();
+  return async () => { await section.click(); await more.click(); };
+}
+
 async function evidenceJourney(page, name, device, excelRequests) {
   await openNote(page, workbookPath);
   const openLabel = before ? "Full screen" : "Open grid";
@@ -85,6 +98,27 @@ async function evidenceJourney(page, name, device, excelRequests) {
   const panel = before ? page.getByRole("dialog", { name: "Table", exact: true }) : workbook(page);
   await panel.getByRole("grid").waitFor();
   await capture(page, name, "filled-and-sheet-tabs");
+  if (!before) {
+    const toolbar = panel.getByRole("toolbar", { name: "Grid formatting" });
+    const toolbarBox = await toolbar.boundingBox();
+    assert.ok(toolbarBox, "the toolbar is visible");
+    for (const label of ["Copy selection as TSV", "Paste TSV"]) {
+      const box = await toolbar.getByRole("button", { name: label, exact: true }).boundingBox();
+      assert.ok(box && box.x >= toolbarBox.x && box.x + box.width <= toolbarBox.x + toolbarBox.width,
+        `${label} is directly available in the toolbar`);
+      if (device === "phone") assert.ok(box.width >= 44 && box.height >= 44, `${label} has a touch-sized target`);
+    }
+    if (device === "desktop") {
+      for (const label of ["Calculate", "Export"]) {
+        assert.ok(await toolbar.locator(`summary[aria-label="${label}"]`).isVisible(), `${label} is directly available on desktop`);
+      }
+    } else {
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 360, height: 800 });
+      assert.ok(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth), "the narrow phone toolbar fits");
+      await page.setViewportSize(viewport);
+    }
+  }
   if (before) {
     for (const [label, state] of [["Cell actions", "insert"], ["Delete row or column", "delete"], ["Export", "more"]]) {
       const menu = panel.locator(`summary[aria-label="${label}"]`).first();
@@ -104,19 +138,10 @@ async function evidenceJourney(page, name, device, excelRequests) {
     await panel.getByRole("button", { name: "Close", exact: true }).click();
     await page.locator(".preview .note-table").nth(1).getByRole("button", { name: openLabel, exact: true }).click();
   } else {
-    for (const label of ["Insert", "Delete", "More"]) {
-      if (device === "phone" && label === "Delete") {
-        await panel.locator('summary[aria-label="More"]').click();
-        await panel.locator('.grid-menu-section > summary').getByText("Delete", { exact: true }).click();
-        await capture(page, name, "delete");
-        await panel.locator('.grid-menu-section > summary').getByText("Delete", { exact: true }).click();
-        await panel.locator('summary[aria-label="More"]').click();
-        continue;
-      }
-      const menu = panel.locator(`summary[aria-label="${label}"]`);
-      await menu.click();
+    for (const label of ["Insert", "Delete", "Calculate", "Export", "More"]) {
+      const close = await openToolbarMenu(panel, label);
       await capture(page, name, label.toLowerCase());
-      await menu.click();
+      await close();
     }
     const options = panel.getByRole("button", { name: "Sort and filter column A", exact: true });
     await options.click();
@@ -142,9 +167,20 @@ async function evidenceJourney(page, name, device, excelRequests) {
   await bar.press("Enter");
   assert.equal(await panel.getByLabel("Cell reference").textContent(), "B2");
   await grid.locator('[data-grid-cell="A2"]').click();
-  await bar.fill("Carrot");
-  await bar.press("Enter");
+  await page.evaluate(() => {
+    let text = "Carrot";
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      readText: async () => text,
+      writeText: async (value) => { text = value; },
+    } });
+  });
+  await panel.getByRole("button", { name: "Paste TSV", exact: true }).click();
   await grid.locator('[data-grid-cell="A2"]', { hasText: "Carrot" }).click();
+  await page.evaluate(() => navigator.clipboard.writeText("Sentinel"));
+  await panel.getByRole("button", { name: "Copy selection as TSV", exact: true }).click();
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()) === "Carrot");
+  assert.match(await panel.locator(".markdown-grid > .grid-status").innerText(), /Copied 1 cells/);
+  await page.evaluate(() => { delete navigator.clipboard; });
   await panel.locator('summary[aria-label="Insert"]').click();
   await panel.getByRole("button", { name: "Insert row below", exact: true }).click();
   await page.waitForFunction(async (path) => {
@@ -160,6 +196,11 @@ async function evidenceJourney(page, name, device, excelRequests) {
   await panel.getByRole("tab", { name: "Costs" }).click();
   await grid.locator('[data-grid-cell="A2"]', { hasText: "Pear" }).waitFor();
   const beforeView = await source(page, workbookPath);
+  await grid.locator('[data-grid-cell="B2"]').click();
+  const closeCalculate = await openToolbarMenu(panel, "Calculate");
+  await panel.getByRole("button", { name: "sum", exact: true }).click();
+  assert.match(await panel.locator(".markdown-grid > .grid-status").innerText(), /sum: 5/);
+  await closeCalculate();
   const options = grid.locator('[data-grid-cell="A1"]').getByRole("button", { name: "Sort and filter column A", exact: true });
   const columnMenu = panel.getByRole("dialog", { name: "Sort and filter column A" });
   assert.equal(await panel.getByRole("toolbar").getByRole("button", { name: "Filter", exact: true }).count(), 0);
@@ -188,13 +229,12 @@ async function evidenceJourney(page, name, device, excelRequests) {
   await grid.locator('[data-grid-cell="B2"]', { hasText: /^5$/ }).waitFor();
 
   async function download(label) {
-    await panel.locator('summary[aria-label="More"]').click();
-    await panel.locator('.grid-menu-section > summary').getByText("Export", { exact: true }).click();
+    const close = await openToolbarMenu(panel, "Export");
     const response = page.waitForEvent("download");
     await panel.getByRole("button", { name: label, exact: true }).click();
     const result = await response;
     const bytes = readFileSync(await result.path());
-    await panel.locator('summary[aria-label="More"]').click();
+    await close();
     return bytes;
   }
 

@@ -460,8 +460,12 @@ try {
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("ArrowDown");
       await page.keyboard.up("Shift");
-      await dialog.locator('summary[aria-label="More"]').click();
-      await dialog.locator(".grid-menu-section[data-calculate] > summary").click();
+      const calculate = dialog.locator('summary[aria-label="Calculate"]');
+      if (await calculate.isVisible()) await calculate.click();
+      else {
+        await dialog.locator('summary[aria-label="More"]').click();
+        await dialog.locator(".grid-menu-section[data-calculate] > summary").click();
+      }
       await dialog.getByRole("button", { name: "sum", exact: true }).click();
       assert.match(await dialog.locator(".grid-status").innerText(), /sum: 15/);
       await dialog.getByRole("button", { name: "Insert total into this cell" }).click();
