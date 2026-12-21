@@ -5,7 +5,7 @@ import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
-import { useSettings } from "../../../packages/ui/src/settings.tsx";
+import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
@@ -148,13 +148,20 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
   const [editMessage, setEditMessage] = useState("");
   return (
     <section className="vault-settings-view" aria-label="Vault">
-      <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
-      <p className="instruction">{detail}</p>
+      <section className="vault-about">
+        <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
+        <p className="instruction">{detail}</p>
+        {vault && (
+          <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
+            Switch vault…
+          </button>
+        )}
+      </section>
       <AtRestSection status={webAtRest()} vaultKey={vault?.id ?? directory?.id ?? "browser"} />
       <TagRenameTool host={host} />
       <BackupGuidance onOpenKit={() => open("sync")} />
       {directory && (
-        <>
+        <section>
           <p className="instruction">{canWrite ? "Frostflake can edit files in this folder."
             : "This folder comes from another app, so it opens read-only and nothing is changed. Choose Allow editing to make changes in this folder."}</p>
           {!canWrite && <button type="button" className="secondary"
@@ -170,15 +177,10 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
             Allow editing this folder…
           </button>}
           {editMessage && <p role="alert">{editMessage}</p>}
-        </>
+        </section>
       )}
       {directory && <ConventionsPanel host={host} canWrite={canWrite} />}
       <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage)) : vaultHostStub} />
-      {vault && (
-        <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
-          Switch vault…
-        </button>
-      )}
     </section>
   );
 }
@@ -253,7 +255,6 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
   }
   return (
     <div className="sync-settings-view">
-        <SyncRules host={host} onSaved={refreshFiles} />
       {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
       {status || syncStore.sync() ? (
         <>
@@ -286,7 +287,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
       ) : (
         <>
         <SyncSetup host={setupHost} joining={joining} peerAvailable={false} onStarted={() => { void startSaved(); }} />
-        <p className="instruction">Or enter the values your other device gave you:</p>
+        <SetCard title={t("sync.manual", "Or enter the values your other device gave you")}>
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -299,6 +300,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
           ))}
           <button type="submit">Start sync</button>
         </form>
+        </SetCard>
         </>
       )}
       {message && <p role="alert">{message}</p>}
@@ -306,6 +308,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
       <PendingConflictReview host={host} refresh={status?.rounds} canWrite={canWrite && !busy}
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
+      <SyncRules host={host} onSaved={refreshFiles} />
     </div>
   );
 }

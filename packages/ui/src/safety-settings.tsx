@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { t } from "./i18n";
-import { Row, Toggle } from "./settings";
+import { Row, SetCard, Toggle } from "./settings";
 import {
   backupSummary, downloadName, previewNote, retentionChoices, shouldRemind,
   DEFAULT_SNAPSHOT_RETENTION, snapshotRetentionText,
@@ -164,6 +164,7 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
         {t("safety.weeklyReminder", "A local backup keeps your notes if sync carries a bad write to every device.")}
         <button type="button" onClick={() => setReminded(true)}>{t("safety.dismiss", "Dismiss")}</button>
       </p>}
+      <SetCard title={t("safety.backups", "Backups")}>
       {persistence && <PersistenceRow persistence={persistence} />}
       <Row title={t("safety.dailyBackup", "Daily backup")}
         hint={native ? t("safety.dailyHint", "A verified ZIP of this vault, written outside it. Off until you choose a folder.")
@@ -213,8 +214,9 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
         <span role="status" className="safety-status">{status ? backupSummary(status) : ""}</span>
         {status && status.sizeBytes > 0 && <span>{t("safety.storageUsed", "Storage used: {bytes} bytes", { bytes: String(status.sizeBytes) })}</span>}
       </div>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      {message && <p role="status" className="set-note">{message}</p>}
+      {error && <p role="alert" className="set-note">{error}</p>}
+      </SetCard>
       {native && <div className="safety-restore">
         <h3>{t("safety.restoreTitle", "Restore a copy")}</h3>
         <p>{t("safety.restoreHint", "A copy is written into a new folder. The open vault is never changed.")}</p>
@@ -231,8 +233,11 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
         </div>
         {preview && <p role="status">{previewNote(preview)}</p>}
       </div>}
-      <p><button type="button" className="linkbtn" onClick={onRecentlyDeleted}>
-        {t("safety.recentlyDeleted", "Recently deleted")}</button></p>
+      <SetCard>
+        <Row title={t("safety.trash", "Trash")} hint={t("safety.trashHint", "Notes and files you deleted can be brought back from here.")}>
+          <button type="button" className="secondary" onClick={onRecentlyDeleted}>{t("safety.recentlyDeleted", "Recently deleted")}</button>
+        </Row>
+      </SetCard>
       {!native && <p className="safety-note">{t("safety.webExport", "Downloads use a date-only name such as {name}; no vault name or token is included.", { name: downloadName(new Date("2026-12-15T12:00:00Z")) })}</p>}
     </div>
   );

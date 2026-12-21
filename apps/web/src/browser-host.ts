@@ -766,7 +766,7 @@ export function browserHost(
     return draftsPromise;
   };
   /**
-   * The device's attachment-folder setting (Settings → Editor), read fresh
+   * The device's attachment-folder setting (Settings → Files), read fresh
    * for each import so a change applies at once. An external vault's own
    * `attachmentFolderPath` still wins (the planner reads it first); this
    * names the folder only for our own vaults. Empty means the default.

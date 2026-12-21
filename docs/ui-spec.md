@@ -260,9 +260,27 @@ static warm glow at fixed, spread positions.
 
 ### Settings
 
-Categories: Appearance, Editor, Vault, Objects, Inbox, Tasks, Daily notes,
-Sync & devices (with the device graph and the vault's sync toggles and extra
-exclude/include patterns), Agents, Keyboard, About.
+Pages stand in groups (`settings-catalog.ts`); a page an app adds lands in its
+group by id, and an unknown id shows under More, so nothing is ever hidden:
+
+| Group | Pages |
+| --- | --- |
+| Look & writing | Appearance (colors, size and movement), Workspace (home, effects), Editor (note text, display) |
+| Notes | Daily notes, Tasks, Inbox, Objects, Files (attachment and Excalidraw folders) |
+| This vault | Vault (details, conventions, import), Sync, Safety |
+| AI & privacy | AI (when an app provides it), Privacy (remote content, artifact permissions) |
+| (no title) | Keyboard (not on phones), About |
+
+- **Cards and rows.** Related settings share a titled card. A row has a name, a
+  hint only where the choice needs one, and its control. Each page, or each
+  card where they differ, says whether it applies to this device or this vault.
+- **Search** above the pages finds a setting by its name or a related word,
+  opens its page, marks the row and focuses its control.
+- **Color scheme** is one row of small pictures that scrolls sideways, so more
+  schemes add no height. It opens at the chosen scheme. A scheme is one entry
+  in `THEMES` (`theme.ts`); the picker and search read it from there.
+- **Saved settings** keep their keys when a setting moves to another page.
+- Later additions have a place: the side panel in Workspace, AI as its own page.
 
 ## Mobile
 
@@ -280,7 +298,7 @@ Hearth entry, and neither home screen is removed.
   tabs may come later.
 - **Graph, Canvas**: full screen from Home.
 - **Agent**: full-screen chat.
-- **Settings**: full screen, a category list where each category opens as a
+- **Settings**: full screen, search and the same groups as a list, where each category opens as a
   nested full-screen page with a back button, not a dialog window (user
   review of the first APK, December 10).
 

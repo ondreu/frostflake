@@ -45,7 +45,7 @@ import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
-import { readHomeStart, useSettings } from "./settings";
+import { readHomeStart, SetCard, useSettings, type SettingsSection } from "./settings";
 import { resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen } from "./hearth-history";
@@ -60,7 +60,6 @@ import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { openCount } from "./tasks-model";
-import type { SettingsSection } from "./settings";
 
 export type PanelContext = {
   capabilities: Capabilities;
@@ -1565,10 +1564,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         ...(objects.available ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
-            <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
-              onOpenTemplate={objectShell ? undefined : (path) => { void openPath(path); }} />
+            <SetCard><ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
+              onOpenTemplate={objectShell ? undefined : (path) => { void openPath(path); }} /></SetCard>
             {objectShell && objects.types.length > 0 && <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
-              <SchemaEditor host={host} types={objects.types} canWrite={canWrite} onChanged={() => { void objects.reload(); refreshFiles(); }} />
+              <SetCard><SchemaEditor host={host} types={objects.types} canWrite={canWrite} onChanged={() => { void objects.reload(); refreshFiles(); }} /></SetCard>
             </Suspense>}
           </>,
         }] : []),

@@ -1,10 +1,12 @@
+import { t } from "./i18n";
 // Settings → Sync: the rule for which vault files sync. Every change writes
 // `.frostflake/sync.json` through the host, so every device gets the same
 // rule on its next sync round.
 
 import { useEffect, useState } from "react";
 import { errorMessage, type NoteHost } from "./host";
-import { Row, Toggle } from "./settings";
+import { Row, SetCard, Toggle } from "./settings";
+import { SCOPE } from "./settings-catalog";
 import {
   SYNC_CONFIG_PATH,
   formatSyncConfig,
@@ -89,34 +91,35 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
 
   return (
     <div className="sync-rules">
-      <h3>Files to sync</h3>
+      <SetCard title={t("sync.rules.title", "Files to sync")} scope={SCOPE.vault}>
       {obsidian && <>
-        <Row title="Sync Obsidian settings" hint="Obsidian's app.json and other settings files.">
+        <Row title={t("sync.rules.obsidian", "Sync Obsidian settings")} hint="Obsidian's app.json and other settings files.">
           <Toggle label="Sync Obsidian settings" on={config?.form.sync_obsidian ?? true}
             onChange={() => toggle("sync_obsidian")} />
         </Row>
-        <Row title="Sync Obsidian plugins" hint="Plugins under .obsidian/plugins.">
+        <Row title={t("sync.rules.plugins", "Sync Obsidian plugins")} hint="Plugins under .obsidian/plugins.">
           <Toggle label="Sync Obsidian plugins" on={config?.form.sync_obsidian_plugins ?? true}
             onChange={() => toggle("sync_obsidian_plugins")} />
         </Row>
       </>}
-      <Row title="Sync trash" hint="Deleted notes in .trash.">
+      <Row title={t("sync.rules.trash", "Sync trash")} hint="Deleted notes in .trash.">
         <Toggle label="Sync trash" on={config?.form.sync_trash ?? true}
           onChange={() => toggle("sync_trash")} />
       </Row>
-      <Row title="Extra exclude patterns" hint="One vault path or pattern per line. These files stay on this device.">
+      <Row title={t("sync.rules.exclude", "Extra exclude patterns")} hint="One vault path or pattern per line. These files stay on this device.">
         <textarea aria-label="Extra exclude patterns" rows={3} value={exclude} placeholder="Private/*.md"
           disabled={!canWrite || !config}
           onChange={(event) => setExclude(event.currentTarget.value)}
           onBlur={(event) => patterns("exclude", event.currentTarget.value)} />
       </Row>
-      <Row title="Extra include patterns" hint="One vault path or pattern per line. An include wins over an exclusion.">
+      <Row title={t("sync.rules.include", "Extra include patterns")} hint="One vault path or pattern per line. An include wins over an exclusion.">
         <textarea aria-label="Extra include patterns" rows={3} value={include} placeholder="Notes/keep.md"
           disabled={!canWrite || !config}
           onChange={(event) => setInclude(event.currentTarget.value)}
           onBlur={(event) => patterns("include", event.currentTarget.value)} />
       </Row>
-      {message && <p className="sync-warning" role="alert">{message}</p>}
+      {message && <p className="sync-warning set-note" role="alert">{message}</p>}
+      </SetCard>
     </div>
   );
 }

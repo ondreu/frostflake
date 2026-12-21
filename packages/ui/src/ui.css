@@ -28,6 +28,7 @@ svg.icon {
   background: var(--line-2); border: 3px solid transparent; background-clip: content-box; border-radius: 6px;
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+:root[data-motion="reduce"] * { transition: none !important; animation: none !important; }
 
 /* ---------- shell ---------- */
 .app {
@@ -60,14 +61,6 @@ svg.icon {
   .phone-actions { display: flex; align-items: center; gap: 2px; flex: none; }
   .phone-shell button, .phone-shell .row { min-height: 44px; }
   .phone-shell input, .phone-shell select { min-height: 44px; }
-  dialog.settings { width: calc(100vw - 16px); height: calc(100dvh - 16px); max-width: none; max-height: none; border-radius: 18px; }
-  dialog.settings .set-nav { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; padding: 8px; gap: 2px; }
-  dialog.settings .set-nav button { flex: none; height: 44px; padding: 0 12px; }
-  dialog.settings .set-nav .set-close { padding: 0; }
-  dialog.settings .set-nav .set-title { display: none; }
-  dialog.settings .set-head { padding: 12px 16px 4px; }
-  dialog.settings .set-head .icobtn { width: 44px; height: 44px; }
-  dialog.settings .set-scroll { padding: 4px 16px 20px; }
   .phone-shell .phone-icon {
     width: 44px; height: 44px; padding: 0; border-radius: 50%;
     background: none; color: var(--ink-2); flex: none;
@@ -404,7 +397,7 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 }
 
 /* Live preview: units render formatted; the unit being edited shows its Markdown. */
-.preview { position: relative; display: block; padding-bottom: 24px; color: var(--color-text-secondary); font-size: var(--body-size, var(--type-editor)); line-height: var(--leading-editor); }
+.preview { position: relative; display: block; padding-bottom: 24px; color: var(--color-text-secondary); font-family: var(--font-editor); font-size: var(--body-size, var(--type-editor)); line-height: var(--leading-editor); }
 .preview .ProseMirror { outline: none; white-space: pre-wrap; }
 .unit { position: relative; margin: 0; padding: 0; border-radius: 0; overflow-wrap: anywhere; }
 .unit[tabindex]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
@@ -500,35 +493,7 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
   .conflict-column[data-active="true"] { display: block; }
 }
 
-/* Settings: a dialog over the shell, sections on the left (from the draft). */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-dialog.settings {
-  width: 880px; max-width: calc(100vw - 40px); height: 600px; max-height: calc(100vh - 48px); padding: 0; border: 0;
-  border-radius: 24px; background: var(--panel); color: var(--ink); box-shadow: 0 30px 90px rgba(26, 25, 22, .30); overflow: hidden;
-}
-dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
-.settings-box { display: grid; grid-template-columns: 218px minmax(0, 1fr); height: 100%; }
-.set-nav { display: flex; flex-direction: column; gap: 2px; padding: 18px 12px; background: var(--panel-2); }
-.set-nav-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.set-nav-head .set-title { min-width: 0; }
-.set-nav .set-close { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
-.set-title { font-size: 15px; font-weight: 650; padding: 4px 10px 12px; }
-.set-nav button { justify-content: flex-start; gap: 9px; height: 32px; padding: 0 10px; border-radius: 9px; background: none; font-size: 12px; font-weight: 500; color: var(--muted); }
-.set-nav button:hover:not(:disabled) { background: var(--panel-3); color: var(--ink-2); filter: none; }
-.set-nav button[aria-current="true"] { background: var(--panel); color: var(--ink); font-weight: 550; box-shadow: 0 1px 3px rgba(30, 28, 24, .07); }
-.set-nav .grow { flex: 1; }
-.set-foot { display: grid; gap: 2px; font-size: 10px; color: var(--faint); padding: 8px 10px 2px; }
-.set-body { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-/* The import wizard opened from Settings replaces the nav/body grid cells, so
-   it gets the same full-width panel as the wizard opened from Welcome. */
-.settings-box .settings-import-wrap { grid-column: 1 / -1; min-width: 0; display: flex; justify-content: center; align-items: flex-start; overflow: auto; padding: 20px; }
-.settings-box .settings-import-wrap .welcome-card.import-wizard { width: min(560px, 100%); max-width: 100%; }
-.set-head { display: flex; align-items: center; padding: 20px 24px 8px; }
-.set-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
-.set-head .icobtn { margin-left: auto; }
-.set-scroll { overflow: auto; padding: 4px 24px 24px; }
-.set-row { display: flex; align-items: center; justify-content: space-between; gap: 26px; padding: 15px 0; border-bottom: 1px solid var(--line); }
-.set-row:last-child { border-bottom: 0; }
 .artifact-permission-group { padding: 14px 0; border-bottom: 1px solid var(--line); }
 .artifact-permission-group h3 { margin: 0 0 8px; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
 .artifact-permission-group ul { list-style: none; margin: 0; padding: 0; }
@@ -539,14 +504,6 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 .artifact-grant-options li { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); }
 .artifact-grant-options li strong { font-size: 12px; overflow-wrap: anywhere; }
 .artifact-grant-options li p { margin: 0; }
-.set-row .txt { min-width: 0; }
-.set-row .txt b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
-.set-row .txt span { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
-.set-control { flex: none; }
-.set-control input[type="range"] { width: 180px; min-height: 0; padding: 0; background: none; accent-color: var(--color-accent-ink); }
-.sync-rules h3 { margin: 18px 0 4px; font-size: 12px; font-weight: 650; color: var(--muted); }
-.sync-rules .set-control textarea { width: 220px; min-height: 54px; resize: vertical; font: inherit; font-size: 12px; }
-.set-actions { padding-top: 14px; }
 /* Grid layouts in Settings must not stretch action buttons to the pane width. */
 .settings .sync-form > button { justify-self: start; width: auto; }
 .settings :is(.conflict-review, .set-actions) > button { justify-self: start; }
@@ -560,13 +517,6 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 .swatch:focus-within, .swatch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .swatch input[type="color"] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-height: 0; padding: 0; cursor: pointer; }
 .swatch svg.icon { width: 13px; height: 13px; }
-@media (max-width: 820px) {
-  .settings-box { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .set-nav { flex-direction: row; flex-wrap: wrap; padding: 12px; }
-  .set-nav .grow, .set-foot { display: none; }
-  .set-row { flex-direction: column; align-items: flex-start; gap: 10px; }
-}
-
 .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .chip, .u-tag { display: inline-flex; align-items: center; padding: 0 8px; border-radius: var(--pill); font-size: .86em; line-height: 1.7; }
 .chip { background: var(--panel-3); color: var(--ink-2); }

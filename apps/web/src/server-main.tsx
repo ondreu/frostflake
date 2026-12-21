@@ -157,8 +157,10 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
           id: "vault", name: "Vault", icon: "folder" as const,
           render: () => (
             <section className="vault-settings-view" aria-label="Vault">
-              <h3>Web session</h3>
-              <p className="instruction">Nothing is kept on this computer.</p>
+              <section className="vault-about">
+                <h3>Web session</h3>
+                <p className="instruction">Nothing is kept on this computer.</p>
+              </section>
               <AtRestSection status={webAtRest()} vaultKey="server-session" />
             </section>
           ),

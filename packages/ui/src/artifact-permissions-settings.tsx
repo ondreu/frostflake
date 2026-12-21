@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { t } from "./i18n";
 import { errorMessage, type NoteHost } from "./host";
-import { Row } from "./settings";
+import { Row, SetCard, Toggle } from "./settings";
 import { findGrantOptions, type GrantOption } from "./artifact-grants";
 import {
   grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission,
@@ -57,14 +57,12 @@ export function ArtifactPermissionsSettingsSection({ vaultKey, host, canWrite = 
     else refresh((value: number) => value + 1);
   }
 
-  return <section className="settings-section" aria-label={t("artifactPermissions.title", "Artifact permissions")}>
-    <h2>{t("artifactPermissions.title", "Artifact permissions")}</h2>
+  return <SetCard title={t("artifactPermissions.title", "Artifact permissions")}>
     <p className="instruction">{t("artifactPermissions.description", "Review and revoke permissions artifacts can use in this vault. Grants are stored on this device.")}</p>
     <Row title={t("artifactPermissions.askAgain", "Ask again when code changes")}
       hint={t("artifactPermissions.askAgainHint", "Changes to artifact code require new grants. Artifact data does not count as code.")}>
-      <button type="button" aria-pressed={askAgain} onClick={() => setArtifactAskAgainOnChange(vaultKey, !askAgain)}>
-        {askAgain ? t("common.on", "On") : t("common.off", "Off")}
-      </button>
+      <Toggle label={t("artifactPermissions.askAgain", "Ask again when code changes")} on={askAgain}
+        onChange={(on) => setArtifactAskAgainOnChange(vaultKey, on)} />
     </Row>
     {canWrite && missing.size > 0 && <section className="artifact-grant-options" aria-label={t("artifactGrant.title", "Allow artifact access")}>
       <h3>{t("artifactGrant.title", "Allow artifact access")}</h3>
@@ -87,5 +85,5 @@ export function ArtifactPermissionsSettingsSection({ vaultKey, host, canWrite = 
           </button>
         </li>)}</ul>
       </section>)}
-  </section>;
+  </SetCard>;
 }

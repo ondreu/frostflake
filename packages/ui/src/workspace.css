@@ -266,16 +266,13 @@
 .tasks-view .tasks-head { gap: var(--space-2); align-items: center; }
 .tasks-view .tfilter-row { gap: var(--space-2); margin-block-start: var(--space-3); }
 .tasks-view .tfilter { min-height: var(--control-height); }
-.task-create, .settings-task-filter, .task-fields { display: grid; gap: var(--space-3); min-width: 0; }
+.task-create, .task-fields { display: grid; gap: var(--space-3); min-width: 0; }
 .task-create { padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
-.task-create label, .settings-task-filter label, .task-fields label { display: grid; gap: var(--space-2); min-width: 0; }
-.task-create input, .settings-task-filter input, .task-fields :is(input, select) { width: 100%; min-width: 0; }
+.task-create label, .task-fields label { display: grid; gap: var(--space-2); min-width: 0; }
+.task-create input, .task-fields :is(input, select) { width: 100%; min-width: 0; }
 /* Add-task details open as a popover under the toggle, never pushing the
 form (or the board below it) down. */
 .task-field-editor summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
-.task-workspace-settings { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: var(--space-3); border-color: var(--color-border); }
-.settings-task-filter .task-completed-setting { display: flex; align-items: center; min-height: var(--control-height); }
-.settings-task-filter .task-completed-setting input { width: auto; }
 .phone-shell .tasks-view .tfilter { min-height: 44px; }
 .comment-range { text-decoration: underline dotted var(--color-accent-ink) 2px; text-underline-offset: .22em; }
 .comment-panel { padding-block: var(--space-3); border-block-start: 1px solid var(--color-border); }
@@ -473,31 +470,6 @@ form (or the board below it) down. */
 .deep-search-results .row { height: auto; padding: var(--space-3); border-bottom: 1px solid var(--color-border); text-align: start; }
 .deep-search-results .row > span { display: grid; gap: var(--space-1); white-space: normal; }
 .deep-search-results small { color: var(--color-text-muted); }
-.settings-workspace { flex: 1; min-height: 0; }
-.settings-workspace .settings-box { grid-template-columns: minmax(110px, 24%) minmax(0, 1fr); grid-template-rows: 1fr; }
-.settings-workspace .set-nav { overflow: auto; border-inline-end: 1px solid var(--color-border); }
-.settings .set-nav { background: var(--color-surface); }
-.settings .set-nav button { min-height: var(--control-height); height: auto; white-space: normal; text-align: start; }
-.settings .set-nav button[aria-current="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); box-shadow: none; }
-.settings .set-row { flex-wrap: wrap; gap: var(--space-3); }
-.settings .set-row .txt { flex: 1 1 155px; }
-.settings .set-control { min-width: 0; max-width: 100%; }
-.settings .set-control :is(input, select, textarea) { max-width: 100%; }
-.settings .set-control .seg { display: flex; flex-wrap: wrap; }
-.settings .set-head { gap: var(--space-2); }
-dialog.phone-settings {
-  width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0;
-  border-radius: 0; background: var(--color-surface); color: var(--color-text);
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
-}
-.phone-settings .settings-box { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-.phone-settings .settings-box .set-nav { flex-direction: column; overflow: auto; gap: var(--space-2); padding: var(--space-4); }
-.phone-settings .settings-box .set-title { display: block; }
-.phone-settings .set-nav button { min-height: var(--target-touch); }
-.phone-settings .set-back { margin-inline: 0; }
-.phone-settings .set-back .icon { transform: rotate(180deg); }
-.phone-settings .set-scroll .set-row .txt { flex-basis: auto; }
-.phone-settings .set-head .icobtn { width: 44px; height: 44px; }
 .phone-shell .phone-home { gap: var(--space-3); }
 .phone-shell .phone-home .brand { max-width: 100%; }
 .phone-shell .phone-pill { border-radius: var(--radius-pill); }
@@ -552,21 +524,8 @@ dialog.phone-settings {
 .settings-tabpanel { display: flex; flex: 1; min-height: 0; }
 .beside-head h3 { flex: 1; }
 
-.glacier-shell :is(.side, .doc-head, .agent-dock) button, .settings .set-nav button,
-.settings .set-row .txt b { font-size: var(--type-ui); }
-.glacier-shell .sidebar-shortcuts .row, .settings .set-row .txt span { font-size: calc(var(--type-ui) * .86); }
-
-/* Settings → Safety: the same Glacier surfaces, spacing and type scale in
-   both themes, both densities and on the phone settings dialog. */
-.safety-settings .safety-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding-block: var(--space-2); }
-.safety-settings .safety-status { color: var(--muted); font-size: calc(var(--type-ui) * .86); }
-.safety-settings .safety-reminder { border: 1px solid var(--line); border-radius: 8px; padding: var(--space-2); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.safety-settings .safety-folder { min-width: 0; width: min(260px, 100%); }
-.safety-settings .safety-persistence { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.safety-settings .safety-restore { border-top: 1px solid var(--line); margin-top: var(--space-3); padding-top: var(--space-2); }
-.safety-settings .safety-restore h3 { font-size: var(--type-ui); margin: 0 0 var(--space-1); }
-.safety-settings .safety-note { color: var(--muted); font-size: calc(var(--type-ui) * .86); }
-.safety-settings .linkbtn { padding: 0; color: var(--accent); text-decoration: underline; }
+.glacier-shell :is(.side, .doc-head, .agent-dock) button { font-size: var(--type-ui); }
+.glacier-shell .sidebar-shortcuts .row { font-size: calc(var(--type-ui) * .86); }
 
 .glacier-shell .quick-access .switcher-field input:focus-visible { outline: none; }
 
@@ -708,6 +667,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
   .welcome-art p { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .welcome-snow { display: none; } }
+:root[data-motion="reduce"] .welcome-snow { display: none; }
 .vault-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .at-rest-settings { margin-block: var(--space-4); }
 .at-rest-state { display: flex; flex-wrap: wrap; gap: var(--space-2); overflow-wrap: anywhere; }
@@ -1069,7 +1029,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 
 /* Sync settings: the draft's cards, not a bare form. */
 .sync-settings-view { display: grid; gap: var(--space-4); min-width: 0; }
-.sync-settings-view > section, .sync-settings-view > details, .sync-rules {
+.sync-settings-view > section:not(.set-card), .sync-settings-view > details {
   padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-card);
   background: var(--color-surface-2); min-width: 0;
 }

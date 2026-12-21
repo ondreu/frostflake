@@ -1,0 +1,150 @@
+import { t } from "./i18n.ts";
+import { THEMES } from "./theme.ts";
+
+// Settings: which pages exist, how they are grouped, and what search finds.
+// No React and no storage here, so node --test covers it. A page an app adds
+// (Sync, Safety, AI, ...) lands in its group by id; an id this file does not
+// know still shows, in the last group before Keyboard and About.
+
+export type PageGroup = { id: string; name: string; pages: readonly string[] };
+
+export const PAGE_GROUPS: readonly PageGroup[] = [
+  { id: "look", name: t("settings.group.look", "Look & writing"), pages: ["appearance", "workspace", "editor"] },
+  { id: "notes", name: t("settings.group.notes", "Notes"), pages: ["daily", "tasks", "inbox", "objects", "files"] },
+  { id: "vault", name: t("settings.group.vault", "This vault"), pages: ["vault", "sync", "safety"] },
+  { id: "privacy", name: t("settings.group.privacy", "AI & privacy"), pages: ["ai", "privacy"] },
+  { id: "other", name: t("settings.group.other", "More"), pages: [] },
+  { id: "app", name: "", pages: ["keyboard", "about"] },
+];
+
+/** Pages that moved into another one: links to the old id still open the right place. */
+const MOVED: Readonly<Record<string, string>> = { "artifact-permissions": "privacy" };
+
+export function pageFor(id: string): string {
+  return MOVED[id] ?? id;
+}
+
+/** The pages in their groups, in the order above; empty groups are left out. */
+export function groupPages<T extends { id: string }>(pages: readonly T[]): { id: string; name: string; pages: T[] }[] {
+  const known = new Set(PAGE_GROUPS.flatMap((group) => group.pages));
+  return PAGE_GROUPS.map(({ id, name, pages: ids }) => ({
+    id, name,
+    pages: id === "other" ? pages.filter((page) => !known.has(page.id))
+      : ids.flatMap((wanted) => pages.filter((page) => page.id === wanted)),
+  })).filter((group) => group.pages.length > 0);
+}
+
+const device = t("settings.scope.device", "On this device, for all vaults");
+const vault = t("settings.scope.vault", "Saved in this vault");
+
+/** Where a page's settings are kept; a page whose cards differ says it on the cards. */
+export const PAGE_SCOPE: Readonly<Record<string, string>> = {
+  appearance: device, workspace: device, editor: device, daily: device, inbox: device, files: device,
+  objects: vault,
+};
+export const SCOPE = { device, vault } as const;
+
+/** A setting search can open: its row's title and other words people use for it. */
+export type SettingEntry = { page: string; label: string; words?: string };
+
+export const SETTING_ENTRIES: readonly SettingEntry[] = [
+  { page: "appearance", label: t("settings.theme", "Theme"), words: "dark light mode night system" },
+  { page: "appearance", label: t("settings.scheme", "Color scheme"), words: `palette colours ${THEMES.map((theme) => theme.name).join(" ")}` },
+  { page: "appearance", label: t("settings.accent", "Accent"), words: "color colour highlight links buttons" },
+  { page: "appearance", label: t("settings.background", "Background"), words: "color colour canvas" },
+  { page: "appearance", label: t("settings.shadows", "Panel shadows"), words: "elevation depth" },
+  { page: "appearance", label: t("settings.spacing", "Spacing"), words: "density compact comfortable" },
+  { page: "appearance", label: t("settings.uiTextSize", "Interface text size"), words: "font zoom bigger smaller" },
+  { page: "appearance", label: t("settings.reduceMotion", "Reduce motion"), words: "animation effects accessibility" },
+  { page: "workspace", label: t("hearth.settings.home", "Home page"), words: "hearth quick access start" },
+  { page: "workspace", label: t("settings.hearthAmbient", "Hearth ambient effects"), words: "embers animation glow" },
+  { page: "workspace", label: t("welcome.snowfall", "Snowfall"), words: "welcome animation snow" },
+  { page: "editor", label: t("settings.textSize", "Text size"), words: "font bigger smaller zoom" },
+  { page: "editor", label: t("settings.noteFont", "Note font"), words: "typeface serif mono sans" },
+  { page: "editor", label: t("settings.lineSpacing", "Line spacing"), words: "leading height" },
+  { page: "editor", label: t("settings.lineWidth", "Line width"), words: "column readable full width" },
+  { page: "editor", label: t("properties.placement", "Properties placement"), words: "frontmatter metadata yaml" },
+  { page: "editor", label: t("settings.relativeDates", "Relative dates"), words: "today yesterday" },
+  { page: "editor", label: t("settings.spellcheck", "Check spelling"), words: "spellcheck dictionary typos" },
+  { page: "files", label: t("settings.attachmentFolder", "Attachment folder"), words: "images pictures paste upload" },
+  { page: "files", label: t("settings.excalidrawFolder", "Excalidraw folder"), words: "drawings sketches" },
+  { page: "inbox", label: t("settings.inbox.show", "Show the inbox"), words: "capture hide" },
+  { page: "inbox", label: t("settings.inbox.processing", "Processing a capture"), words: "flag replace move archive" },
+  { page: "inbox", label: t("settings.inbox.folder", "Move folder"), words: "processed archive" },
+  { page: "daily", label: t("settings.daily.folder", "Folder"), words: "daily notes journal location" },
+  { page: "daily", label: t("settings.daily.format", "File name format"), words: "daily date yyyy-mm-dd journal" },
+  { page: "daily", label: t("settings.daily.template", "Template note"), words: "daily journal" },
+  { page: "daily", label: t("settings.daily.outliner", "Outliner"), words: "daily column journal" },
+  { page: "daily", label: t("settings.daily.carryOver", "Carry over unfinished tasks"), words: "daily todo" },
+  { page: "tasks", label: t("tasks.globalFilter", "Task tag"), words: "filter checkbox todo" },
+  { page: "tasks", label: t("tasks.defaultView", "Default task view"), words: "list board matrix kanban" },
+  { page: "tasks", label: t("tasks.showCompletedInList", "Show completed tasks in List"), words: "done finished" },
+  { page: "tasks", label: t("tasks.urgentWithin", "Matrix urgency in days"), words: "eisenhower due" },
+  { page: "vault", label: t("import.settingsTitle", "Import notes…"), words: "notion obsidian folder migrate" },
+  { page: "vault", label: t("atRest.title", "Encryption at rest"), words: "security disk lost" },
+  { page: "vault", label: t("tags.renameHeading", "Rename tag"), words: "tags maintenance" },
+  { page: "sync", label: t("sync.rules.trash", "Sync trash"), words: "deleted" },
+  { page: "sync", label: t("sync.rules.exclude", "Extra exclude patterns"), words: "ignore skip files" },
+  { page: "sync", label: t("sync.rules.include", "Extra include patterns"), words: "files" },
+  { page: "safety", label: t("safety.dailyBackup", "Daily backup"), words: "zip copy restore" },
+  { page: "safety", label: t("safety.folder", "Backup folder"), words: "zip location" },
+  { page: "safety", label: t("safety.retention", "Keep backups"), words: "retention history" },
+  { page: "safety", label: t("safety.snapshotRetention", "Local version retention"), words: "history snapshots versions" },
+  { page: "safety", label: t("safety.includeTrash", "Include Recently deleted"), words: "trash backup" },
+  { page: "privacy", label: t("settings.loadRemote", "Load remote content (images and web embeds)"), words: "internet tracking youtube external" },
+  { page: "privacy", label: t("artifactPermissions.askAgain", "Ask again when code changes"), words: "artifact permissions grants" },
+  { page: "about", label: t("settings.about.source", "Source code"), words: "github license agpl" },
+];
+
+export type SearchHit = { page: string; pageName: string; label: string; row: boolean };
+
+const fold = (text: string) => text.normalize("NFD").replace(/\p{Mn}/gu, "").toLowerCase();
+
+/** Pages and settings matching every typed word; names that match come before other words. */
+export function searchSettings(query: string, pages: readonly { id: string; name: string }[]): SearchHit[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const found: { hit: SearchHit; rank: number }[] = [];
+  const consider = (hit: SearchHit, label: string, rest: string) => {
+    const name = fold(label);
+    const all = `${name} ${fold(rest)}`;
+    if (!words.every((word) => all.includes(word))) return;
+    found.push({ hit, rank: name.startsWith(words[0]!) ? 0 : words.every((word) => name.includes(word)) ? 1 : 2 });
+  };
+  for (const page of pages) {
+    consider({ page: page.id, pageName: page.name, label: page.name, row: false }, page.name, "");
+    for (const entry of SETTING_ENTRIES) {
+      if (entry.page !== page.id) continue;
+      consider({ page: page.id, pageName: page.name, label: entry.label, row: true }, entry.label, `${entry.words ?? ""} ${page.name}`);
+    }
+  }
+  return found.sort((a, b) => a.rank - b.rank).map((item) => item.hit);
+}
+
+/** The keyboard shortcuts the app listens for. "Mod" is Ctrl, or ⌘ on a Mac. */
+export const SHORTCUTS: readonly { name: string; keys: readonly { label: string; combo: string }[] }[] = [
+  { name: t("settings.keys.everywhere", "Everywhere"), keys: [
+    { label: t("settings.keys.switcher", "Find a note or run a command"), combo: "Mod K" },
+    { label: t("settings.keys.back", "Back"), combo: "Alt ←" },
+    { label: t("settings.keys.forward", "Forward"), combo: "Alt →" },
+  ] },
+  { name: t("settings.keys.writing", "Writing"), keys: [
+    { label: t("settings.keys.bold", "Bold"), combo: "Mod B" },
+    { label: t("settings.keys.italic", "Italic"), combo: "Mod I" },
+    { label: t("settings.keys.code", "Inline code"), combo: "Mod E" },
+    { label: t("settings.keys.strike", "Strikethrough"), combo: "Mod Shift X" },
+    { label: t("settings.keys.clear", "Clear formatting"), combo: "Mod \\" },
+    { label: t("settings.keys.undo", "Undo"), combo: "Mod Z" },
+    { label: t("settings.keys.redo", "Redo"), combo: "Mod Shift Z" },
+    { label: t("settings.keys.indent", "Indent a list item"), combo: "Tab" },
+    { label: t("settings.keys.outdent", "Move a list item out"), combo: "Shift Tab" },
+  ] },
+  { name: t("settings.keys.files", "File list"), keys: [
+    { label: t("settings.keys.rename", "Rename"), combo: "F2" },
+    { label: t("settings.keys.delete", "Move to trash"), combo: "Delete" },
+  ] },
+];
+
+export function comboKeys(combo: string, mac: boolean): string[] {
+  return combo.split(" ").map((key) => key === "Mod" ? (mac ? "⌘" : "Ctrl") : key === "Alt" && mac ? "⌥" : key);
+}

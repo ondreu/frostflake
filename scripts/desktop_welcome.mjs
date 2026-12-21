@@ -204,7 +204,7 @@ try {
   window = await launch(join(workspace));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
   await snap(window, "desktop-welcome");
@@ -227,7 +227,7 @@ try {
   window = await launch(obsidian);
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1') !== null");
   await window.click(await window.css('button.welcome-choice[aria-label="Open a folder"]'));
@@ -279,7 +279,7 @@ try {
 
   // The confirmation is explicit. Cancelling leaves the vault read-only and byte-identical.
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Allow editing"));
   await window.until("return document.querySelector('dialog.vault-permission[open]') !== null");
   await window.click(await window.find("xpath", "//dialog[contains(@class,'vault-permission')]//button[normalize-space()='Cancel']"));
@@ -319,7 +319,7 @@ try {
   // 5b. Applying detected conventions writes only config, and new notes
   // follow the external vault's own daily format. Existing notes stay intact.
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.until("return !!document.querySelector('.vault-conventions button')");
   const beforeApply = await files(obsidian);
   assert.ok(beforeApply[".obsidian/daily-notes.json"]);
@@ -354,7 +354,7 @@ try {
   // Settings → Switch vault path.
   await window.until("return document.querySelector('header .subtitle') !== null");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome-vaults') !== null");
   await window.run(`[...document.querySelectorAll('button.welcome-vault')]
@@ -399,7 +399,7 @@ try {
   // the other welcome steps before opening the import wizard.
   await window.until("return document.querySelector('header .subtitle') !== null");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   // Import moved to the secondary Welcome tools under the short copy.
@@ -430,7 +430,7 @@ try {
   window = await launch(places);
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   // Join is one of the two secondary Welcome tools under the short copy.
