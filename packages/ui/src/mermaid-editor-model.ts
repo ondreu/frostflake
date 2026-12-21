@@ -33,20 +33,32 @@ export function mermaidFenceIndex(source: string, start: number): number {
 }
 
 /**
- * A minimal patch for a hand-edited diagram body. Prefix and suffix bytes the
- * user did not touch are never written; CRLF and other fences stay byte-exact.
+ * A minimal patch for a hand-edited diagram body, in the note's bytes. What
+ * the user did not touch is never written. A text field hands back LF for
+ * every line ending, so the texts are compared with LF and mapped back: the
+ * file keeps its own endings, and new lines take the diagram's.
  */
 export function mermaidSourcePatch(body: string, bodyStart: number, bodyEnd: number, next: string): Patch | null {
-  if (body === next) return null;
-  const limit = Math.min(body.length, next.length);
+  const old = body.replace(/\r\n?/g, "\n");
+  const now = next.replace(/\r\n?/g, "\n");
+  if (old === now) return null;
+  const limit = Math.min(old.length, now.length);
   let prefix = 0;
-  while (prefix < limit && body[prefix] === next[prefix]) prefix += 1;
+  while (prefix < limit && old[prefix] === now[prefix]) prefix += 1;
+  // Never cut a surrogate pair: half an emoji has no bytes of its own.
+  if (/[\uD800-\uDBFF]/.test(old[prefix - 1] ?? "")) prefix -= 1;
   let suffix = 0;
-  while (suffix < limit - prefix && body[body.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix += 1;
+  while (suffix < limit - prefix && old[old.length - 1 - suffix] === now[now.length - 1 - suffix]) suffix += 1;
+  if (/[\uDC00-\uDFFF]/.test(old[old.length - suffix] ?? "")) suffix -= 1;
+  // The same places in the body as the file has it, with its CRLFs.
+  const endings = [...body.matchAll(/\r\n/g)].map((match, index) => (match.index ?? 0) - index);
+  const inBody = (at: number) => at + endings.filter((ending) => ending < at).length;
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  const inserted = now.slice(prefix, now.length - suffix);
   return {
-    startByte: bodyStart + prefix,
-    endByte: bodyEnd - suffix,
-    replacement: next.slice(prefix, next.length - suffix),
+    startByte: bodyStart + bytes(body.slice(0, inBody(prefix))),
+    endByte: bodyEnd - bytes(body.slice(inBody(old.length - suffix))),
+    replacement: endings.length ? inserted.replace(/\n/g, "\r\n") : inserted,
   };
 }
 

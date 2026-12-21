@@ -37,6 +37,44 @@ test("mermaidSourcePatch keeps CRLF and surrounding lines byte-exact", () => {
   assert.equal(patch!.replacement, "hree");
 });
 
+/** A note with `body` inside a fence, patched as the host does: by bytes. */
+function applyToNote(body: string, next: string): { note: string; expected: string; written: string } {
+  const before = "# Čerpadlo 🚰\n\n```mermaid\n";
+  const after = "```\n\nZa diagramem: šířka.\n";
+  const bytes = Buffer.from(before + body + after, "utf8");
+  const start = Buffer.byteLength(before);
+  const patch = mermaidSourcePatch(body, start, start + Buffer.byteLength(body), next);
+  const note = patch
+    ? Buffer.concat([bytes.subarray(0, patch.startByte), Buffer.from(patch.replacement), bytes.subarray(patch.endByte)]).toString("utf8")
+    : bytes.toString("utf8");
+  return { note, expected: before + next + after, written: patch?.replacement ?? "" };
+}
+
+test("mermaidSourcePatch counts bytes, not characters, around accented text and emoji", () => {
+  const cases: [string, string][] = [
+    ["flowchart LR\n  A[Čerpadlo šířka] --> B[Konec]\n", "flowchart LR\n  A[Čerpadlo šířka] --> B[Hotovo]\n"],
+    ["flowchart LR\n  A[Start] --> B[Příliš žluťoučký]\n", "flowchart LR\n  A[Stop] --> B[Příliš žluťoučký]\n"],
+    ["flowchart LR\n  A[😀] --> B\n", "flowchart LR\n  A[😁] --> B\n"],
+    ["flowchart LR\n  A[🌀] --> B\n", "flowchart LR\n  A[😀] --> B\n"],
+    ["flowchart LR\n  A[\u{1F600}] --> B\n", "flowchart LR\n  A[\u{1FA00}] --> B\n"],
+  ];
+  for (const [body, next] of cases) {
+    const { note, expected } = applyToNote(body, next);
+    assert.equal(note, expected);
+  }
+});
+
+test("mermaidSourcePatch keeps CRLF when the text field hands back LF", () => {
+  const body = "flowchart LR\r\n  A[Šroub] --> B\r\n  B --> C\r\n";
+  const asField = (text: string) => text.replace(/\r\n/g, "\n");
+  const { note, written } = applyToNote(body, asField(body).replace("A[Šroub]", "A[Matice]"));
+  assert.ok(note.includes("flowchart LR\r\n  A[Matice] --> B\r\n  B --> C\r\n"));
+  assert.equal(written, "Matice");
+  assert.equal(mermaidSourcePatch(body, 0, Buffer.byteLength(body), asField(body)), null);
+  const added = applyToNote(body, `${asField(body)}  C --> D\n`);
+  assert.ok(added.note.includes("  B --> C\r\n  C --> D\r\n"));
+});
+
 test("mermaidSourcePatch returns null when the body is unchanged", () => {
   const body = "flowchart LR\n  A-->B\n";
   assert.equal(mermaidSourcePatch(body, 0, body.length, body), null);
