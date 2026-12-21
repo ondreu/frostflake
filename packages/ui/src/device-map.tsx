@@ -67,8 +67,8 @@ function RemoveDevice({ map, device, onRemove, onClose }: {
   };
   return (
     <div className="device-confirm" role="group" aria-label={t("sync.mesh.remove.question", "Remove {name}?", { name: device.name })}>
-      <p>{t("sync.mesh.remove.effect", "{name} gets no new changes and keeps the notes it already has. Changes made on it that have not synced yet stay only there.", { name: device.name })}</p>
-      <p>{t("sync.mesh.remove.spread", "Your other devices stop syncing with it once they hear of this, the next time they sync. This cannot be undone here.")}</p>
+      <p>{t("sync.mesh.remove.effect", "{name} keeps the notes it already has. Changes made on it that have not synced yet may stay only there.", { name: device.name })}</p>
+      <p>{t("sync.mesh.remove.spread", "This device stops syncing with it now, your other devices once they hear of the removal. Until then, a device that has not heard can still send it new changes. This cannot be undone here.")}</p>
       {added.length > 0 && (
         <fieldset disabled={working}>
           <legend>{t("sync.mesh.remove.added", "{name} also added these devices. If it was lost or stolen, remove the ones you do not recognize too.", { name: device.name })}</legend>

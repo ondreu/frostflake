@@ -6,7 +6,7 @@ const device = (name: string, status: MapDevice["status"], extra: Partial<MapDev
   name, fingerprint: "0123456789abcdef", status, added_by: null, added: [], last_session_at: null, sessions: 0, via: null, active: false, ...extra,
 });
 const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({
-  as_of: 10_000, state, this_removed: false, devices, last_round_at: 9_990, next_round_at: 10_020,
+  as_of: 10_000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 9_990, next_round_at: 10_020,
 });
 
 test("the device map says how each device is reached and who added it", () => {
@@ -20,7 +20,7 @@ test("the device map says how each device is reached and who added it", () => {
   assert.equal(contactLine(tablet, now), "Not seen from this device yet");
   assert.equal(addedLine(phone), "Added by Laptop");
   assert.equal(addedLine(device("Desktop", "this")), "First device, set up with the recovery kit");
-  assert.equal(addedLine(device("Old phone", "removed")), "Removed; it gets nothing new");
+  assert.equal(addedLine(device("Old phone", "removed")), "Removed; this device no longer syncs with it");
   assert.deepEqual([30, 90, 7_200, 86_400, 200_000].map(seenAgo), ["just now", "1 min ago", "2 h ago", "1 day ago", "2 days ago"]);
 });
 

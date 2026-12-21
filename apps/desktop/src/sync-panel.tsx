@@ -199,7 +199,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
         <SyncStatusCard glance={meshGlance(mesh)} />
         {reviews(mesh.last_round_at)}
         <SetCard title={t("sync.devices", "Devices")}>
-          <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).then(() => store.refresh())} />
+          <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
           {!mesh.this_removed && <AddDevice host={tauriSyncSetup} />}
         </SetCard>
         {rules}

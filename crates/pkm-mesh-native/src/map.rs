@@ -47,6 +47,8 @@ pub struct DeviceMap {
     /// This device itself was removed: it gets nothing new and cannot add
     /// or remove devices.
     pub this_removed: bool,
+    /// A removal made on this device could not be saved yet.
+    pub removal_unsaved: bool,
     /// This device first, then members, then removed devices, each by name.
     pub devices: Vec<MapDevice>,
     pub last_round_at: Option<u64>,
@@ -152,6 +154,7 @@ pub fn device_map(status: &MeshStatus, now: u64, interval: u64) -> DeviceMap {
     DeviceMap {
         as_of: status.as_of,
         state,
+        removal_unsaved: status.removal_unsaved,
         this_removed: status
             .devices
             .iter()

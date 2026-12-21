@@ -518,7 +518,12 @@ narrowed the first wording, which claimed it unconditionally.
   can also remove the one that once admitted it, which the CLI's cascade
   refuses. `MeshService::remove_devices` takes the fingerprints the map
   shows, refuses the whole list if one does not name exactly one member,
-  saves before it answers and starts a round. A removed device says so in
+  tries to save before it answers, and starts a round. If the save fails the
+  removal counts in memory only: every round and session saves it first,
+  before anything newer, and the status card says "The removal is not saved
+  yet" until that works. Closing the app before then loses the removal. A
+  device that has not heard of a removal can still send the removed device
+  new changes; the question says so. A removed device says so in
   its status card once it has heard. The app cannot yet add a removed
   device back or restore a group from the recovery kit.
 - Where a key is still needed: anything that stores the vault for devices

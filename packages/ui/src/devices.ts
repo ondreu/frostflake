@@ -21,6 +21,8 @@ export type DeviceMap = {
   state: "starting" | "running" | "error";
   /** This device itself was removed from the group. */
   this_removed: boolean;
+  /** A removal made on this device could not be saved yet. */
+  removal_unsaved: boolean;
   devices: MapDevice[];
   last_round_at: number | null;
   next_round_at: number | null;
@@ -54,7 +56,7 @@ export function contactLine(device: MapDevice, now: number): string {
 
 /** Who admitted a device, for the list (a thief's additions stand out). */
 export function addedLine(device: MapDevice): string {
-  if (device.status === "removed") return "Removed; it gets nothing new";
+  if (device.status === "removed") return t("sync.mesh.removed", "Removed; this device no longer syncs with it");
   if (device.added_by) return `Added by ${device.added_by}`;
   return "First device, set up with the recovery kit";
 }
@@ -65,7 +67,7 @@ export function addedLine(device: MapDevice): string {
  */
 export function meshSummary(map: DeviceMap): { tone: "ok" | "busy" | "trouble"; label: string } {
   if (map.this_removed) return { tone: "trouble", label: t("sync.glance.removed", "This device was removed") };
-  if (map.state === "error") return { tone: "trouble", label: "Sync problem" };
+  if (map.removal_unsaved || map.state === "error") return { tone: "trouble", label: "Sync problem" };
   if (map.state === "starting") return { tone: "busy", label: "Connecting" };
   const members = map.devices.filter((device) => device.status === "member");
   if (!members.length) return { tone: "ok", label: "Only this device" };
