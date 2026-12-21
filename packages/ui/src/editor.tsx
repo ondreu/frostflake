@@ -6,6 +6,7 @@ import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
 import { ContextPanel, InfoSection, PeekMain, PropertiesSection } from "./context-panel";
 import { jumpInSource, OutlineSection } from "./outline-section";
+import { BacklinkChip, linksAndInfo, NoteSheet } from "./note-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -337,6 +338,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const searchOn = activeTab.id === SEARCH.id;
   const aiOn = activeTab.id === AI.id;
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
+  /** The phone's "Links & info" sheet for the open note; another note starts with it closed. */
+  const [noteSheet, setNoteSheet] = useState(false);
   const [contextRequest, setContextRequest] = useState(0);
   const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
@@ -370,6 +373,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A query carried into Deep search from Hearth's anchored results. */
   const [deepSearchQuery, setDeepSearchQuery] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<Snapshot>();
+  // The phone's "Links & info" sheet closes when another note opens.
+  useEffect(() => setNoteSheet(false), [note?.path]);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
@@ -1086,6 +1091,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const phoneNote = !!note && noteShown;
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
+    { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
     ...(host.listLocalVersions || host.listNoteVersions ? [{
@@ -1770,6 +1776,21 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 onStatus={setStatus} onRecovery={setRecoveryId} />
             </Suspense>
           </div>}
+          {mobile && <BacklinkChip host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+            onOpen={() => setNoteSheet(true)} />}
+          {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
+            {/\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing && (
+              <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+                onJump={(item) => {
+                  setNoteSheet(false);
+                  if (view === "source" && jumpInSource(item, note.source)) return;
+                  void openPath(note.path, { byte: item.byte });
+                }} />
+            )}
+            <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+              onOpen={(next) => { setNoteSheet(false); void openPath(next); }} />
+            <InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />
+          </NoteSheet>}
         </section>
       )}
     </Shell>

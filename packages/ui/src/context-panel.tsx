@@ -170,23 +170,15 @@ export function InfoSection({ kind, path, source }: { kind: string; path: string
 }
 
 /**
- * Backlinks, outgoing links, and (when the host has it) similar notes of the
- * open note, as side-panel sections. Lists stay while a reload runs; a late answer for an older note
- * or reload is ignored.
+ * The open note's links and (when the host has it, and asked for) similar
+ * notes. Lists stay while a reload runs; a late answer for an older note or
+ * reload is ignored.
  */
-export function ContextPanel({ host, path, revision, refresh, onOpen }: {
-  host: NoteHost;
-  path: string;
-  revision: string;
-  /** Changes when files were added, moved, or removed. */
-  refresh: number;
-  onOpen: (path: string) => void;
-}) {
+export function useNoteLinks(host: NoteHost, path: string, revision: string, refresh: number, withSimilar = true) {
   const [links, setLinks] = useState<ContextLinks | null>(null);
   const [similar, setSimilar] = useState<Similar | null>(null);
   const latest = useRef(0);
   const shown = useRef(path);
-  const hasSimilar = typeof host.similar === "function";
 
   useEffect(() => {
     // Another note starts empty rather than showing the previous note's lists.
@@ -197,13 +189,27 @@ export function ContextPanel({ host, path, revision, refresh, onOpen }: {
       (graph) => { if (current()) setLinks(contextLinks(graph, path)); },
       () => { if (current()) setLinks({ backlinks: [], outgoing: [] }); },
     );
-    if (host.similar) {
+    if (withSimilar && host.similar) {
       host.similar(path, 5).then(
         (rows) => { if (current()) setSimilar(rows); },
         () => { if (current()) setSimilar([]); },
       );
     }
-  }, [host, path, revision, refresh]);
+  }, [host, path, revision, refresh, withSimilar]);
+  return { links, similar };
+}
+
+/** Backlinks, links from the note, and (when the host has it) similar notes, as side-panel sections. */
+export function ContextPanel({ host, path, revision, refresh, onOpen }: {
+  host: NoteHost;
+  path: string;
+  revision: string;
+  /** Changes when files were added, moved, or removed. */
+  refresh: number;
+  onOpen: (path: string) => void;
+}) {
+  const { links, similar } = useNoteLinks(host, path, revision, refresh);
+  const hasSimilar = typeof host.similar === "function";
 
   return (
     <>
