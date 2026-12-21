@@ -266,7 +266,7 @@ jobs:
           PY
 
   web:
-    needs: [web-build, web-spike, web-rest1, web-rest2]
+    needs: [web-build, web-spike, web-firefox, web-rest1, web-rest2]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -552,6 +552,30 @@ jobs:
         run: tar -xf web-build.tar
       - name: Run the browser storage spike
         run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=spike
+
+  web-firefox:
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright with Firefox
+        run: |
+          sudo bash scripts/ci_apt_prepare.sh
+          npm install --global playwright@1
+          playwright install --with-deps firefox
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-build-output
+      - name: Restore the shared build
+        run: tar -xf web-build.tar
+      - name: Run the object-notebook probe in Firefox
+        run: NODE_PATH="$(npm root --global)" PKM_WASM_DIR="$PWD/apps/web/public" node apps/web/tests/object-notebook.browser.mjs --browser=firefox
+      - name: Run the clear-site-data probe in Firefox
+        run: NODE_PATH="$(npm root --global)" node --experimental-strip-types scripts/web_clear_site_data.mjs --browser firefox
 
   web-rest1:
     needs: web-build
