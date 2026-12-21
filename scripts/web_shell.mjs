@@ -380,7 +380,9 @@ async function captureMatrix() {
         }
         if (values["grid-screenshots"]) {
           await file(app, "Mathematics").click();
-          await app.locator(".note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();
+          // The bar shows with the pointer over the table.
+          await app.locator(".note-table").first().hover();
+          await app.locator(".note-table").first().getByRole("button", { name: "Open in Grid", exact: true }).click();
           await app.getByRole("dialog", { name: "Table", exact: true }).waitFor();
           const name = `${width}x${height}-${theme}-${density}-grid`;
           await noOverflow(app, name);

@@ -100,10 +100,12 @@ try {
         await next.press("Escape");
         const inlineEdited = original.replace("| Pear | 2 |", "| Pear fresh | 2 |");
         await waitSource(page, notePath, inlineEdited);
-        assert.equal(await first.locator(".table-tools button.secondary").count(), 0);
+        assert.equal(await first.locator(".table-tools, .table-context-actions").count(), 0);
         await page.screenshot({ path: join(evidence, `${name}-note.png`), animations: "disabled" });
 
-        await first.getByRole("button", { name: "Full screen", exact: true }).click();
+        // The bar shows with the pointer over the table.
+        await first.hover();
+        await first.getByRole("button", { name: "Open in Grid", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: "Table", exact: true });
         const grid = dialog.getByRole("grid", { name: "Table" });
         await grid.waitFor();
@@ -158,7 +160,9 @@ try {
         await page.waitForFunction(() => document.querySelector("nav"));
         await page.waitForTimeout(500);
         await openNote(page, polishPath);
-        await page.locator(".preview .note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();
+        // The bar shows with the pointer over the table.
+        await page.locator(".preview .note-table").first().hover();
+        await page.locator(".preview .note-table").first().getByRole("button", { name: "Open in Grid", exact: true }).click();
         const polishDialog = page.getByRole("dialog", { name: "Table", exact: true });
         const polishGrid = polishDialog.getByRole("grid", { name: "Table" });
         await polishGrid.waitFor();

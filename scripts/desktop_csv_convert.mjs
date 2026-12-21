@@ -79,7 +79,7 @@ class Window {
       view: document.querySelector('.editor-options .seg button[aria-pressed="true"]')?.textContent ?? null,
       units: document.querySelectorAll('.preview [data-unit]').length,
       kinds: [...document.querySelectorAll('.preview [data-unit]')].map((n) => n.dataset.unit).slice(0, 12),
-      tools: document.querySelectorAll('.preview .table-tools').length,
+      tools: document.querySelectorAll('.preview .embed-bar').length,
       buttons: [...document.querySelectorAll('.preview button')].map((b) => b.textContent.trim()).slice(0, 20),
       text: document.querySelector('.preview')?.innerText?.slice(0, 200) ?? null,
     })`).catch(() => null);
@@ -137,8 +137,11 @@ try {
       await window.click(await window.find("xpath", "//div[@role='group'][@aria-label='View']//button[normalize-space()='Preview']"));
     }
     // The table's NodeView mounts its tool button a frame after the unit.
-    await window.until(`return document.querySelector('.preview [data-add-formula]') !== null`);
-    await window.click(await window.css(".preview [data-add-formula]"));
+    await window.until(`return document.querySelector('.preview .note-table .embed-more') !== null`);
+    // The bar shows on hover, which WebDriver has none of: click it directly.
+    await window.run(`document.querySelector('.preview .note-table .embed-more').click()`);
+    await window.until(`return document.querySelector('[data-menu-item="formula"]') !== null`);
+    await window.click(await window.css('[data-menu-item="formula"]'));
     await window.until(`return document.querySelector('[role="dialog"][aria-label="Convert table"]') !== null`);
     await window.click(await window.find("xpath", `//div[@role='dialog'][@aria-label='Convert table']//button[normalize-space()='${choice}']`));
   };

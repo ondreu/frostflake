@@ -33,8 +33,10 @@ import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import { CsvFenceView } from "./sheet";
+import { changedEmbed, type EmbedChange } from "./embed-edit";
+import { EmbedActionsContext, type EmbedActions } from "./embed-frame";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pasteParts, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -485,7 +487,9 @@ type ViewState = {
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
-  resizeMedia: (unit: Unit, inline: Inline, width: number) => void;
+  changeEmbed: (unit: Unit, inline: Inline, occurrence: number, change: EmbedChange) => Promise<boolean>;
+  /** Opens a block's Markdown in the source editor. */
+  openSource: (unit: Unit) => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -521,7 +525,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
       body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
-        onStatus={() => {}} onConverted={view.onConverted} />;
+        canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -535,56 +539,51 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   );
 }
 
-/** Corner handles that set an image embed's persisted width. */
-function ResizableMedia({ children, width, onResize }: { children: ReactNode; width?: number; onResize: (width: number) => void }) {
-  const [live, setLive] = useState<number | undefined>(width);
-  const drag = useRef<{ pointer: number; start: number; width: number; side: -1 | 1 } | null>(null);
-  useEffect(() => { setLive(width); }, [width]);
-  const start = (event: React.PointerEvent<HTMLButtonElement>, side: -1 | 1) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const box = event.currentTarget.parentElement?.getBoundingClientRect();
-    if (!box) return;
-    drag.current = { pointer: event.pointerId, start: event.clientX, width: box.width, side };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const move = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const state = drag.current;
-    if (state?.pointer !== event.pointerId) return;
-    const next = Math.max(96, Math.min(1400, state.width + (event.clientX - state.start) * state.side));
-    setLive(next);
-  };
-  const finish = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const state = drag.current;
-    if (state?.pointer !== event.pointerId) return;
-    drag.current = null;
-    if (live !== undefined) onResize(Math.round(live));
-  };
-  return <span className="media-resize" style={live ? { width: live } : undefined}>
-    {children}
-    <button type="button" className="media-handle nw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle ne" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle sw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle se" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
-  </span>;
-}
-
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
-function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
+function InlineAtomNode({ node, editor, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const inline = node.attrs.node as Inline;
-  let content: ReactNode;
-  if (inline.t === "text") content = inline.text;
-  else if (inline.t === "code") content = <code>{inline.text}</code>;
-  else content = view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
-  const resizable = view?.canWrite && (inline.t === "image"
-    || (inline.t === "embed" && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(inline.target)));
-  if (resizable) {
-    const unit = view?.unitAt(getPos());
-    const size = inline.t === "image" ? imageSizeFromAlt(inline.alt).width : (inline as { width?: number }).width;
-    content = <ResizableMedia width={size} onResize={(width) => { if (unit) view?.resizeMedia(unit, inline, width); }}>{content}</ResizableMedia>;
-  }
-  return <NodeViewWrapper as="span">{content}</NodeViewWrapper>;
+  const latest = useRef(view);
+  latest.current = view;
+  const embed = inline.t === "image" || inline.t === "embed";
+  const canWrite = view?.canWrite ?? false;
+  /** What the embed's bar may do to its text; the same object while the note may be written. */
+  const actions = useMemo<EmbedActions | null>(() => {
+    if (!embed || !canWrite) return null;
+    const change = (next: EmbedChange) => {
+      const pos = getPos();
+      const unit = latest.current?.unitAt(pos);
+      if (!unit || pos === undefined) return Promise.resolve(false);
+      return latest.current!.changeEmbed(unit, inline, sameBefore(editor.state.doc, pos, inline), next);
+    };
+    return {
+      // `![[file|words]]` has no room for a size as well (see changedEmbed).
+      resize: inline.t === "embed" && inline.label !== inline.target ? null : (width) => change({ width }),
+      asLink: () => void change("link"),
+      editSource: () => { const unit = latest.current?.unitAt(getPos()); if (unit) latest.current!.openSource(unit); },
+    };
+  }, [embed, canWrite, editor, getPos, inline]);
+  const content: ReactNode = inline.t === "text" ? inline.text : inline.t === "code" ? <code>{inline.text}</code>
+    : view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
+  return <NodeViewWrapper as="span"><EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></NodeViewWrapper>;
+}
+
+const embedAddress = (inline: Inline) => inline.t === "embed" ? `![[${inline.target}` : inline.t === "image" ? `![](${inline.src}` : null;
+
+/** How many embeds of the same file stand before `pos` in its block. */
+function sameBefore(doc: PMNode, pos: number, inline: Inline): number {
+  const at = doc.resolve(pos);
+  let before = 0;
+  at.parent.forEach((child, offset) => {
+    const other = child.attrs.node as Inline | undefined;
+    if (at.start() + offset < pos && other && embedAddress(other) === embedAddress(inline)) before += 1;
+  });
+  return before;
+}
+
+/** The embeds of a block in reading order, those inside bold and the like included. */
+function embedsIn(nodes: Inline[]): Inline[] {
+  return nodes.flatMap((node) => "children" in node ? embedsIn(node.children) : embedAddress(node) !== null ? [node] : []);
 }
 
 const schemaMarks = [
@@ -1558,22 +1557,19 @@ class NoteController {
     this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
   }
 
-  /** Persists a new width on an image or image embed, leaving the rest of its syntax alone. */
-  resizeMedia(unit: Unit, inline: Inline, width: number) {
+  /** Changes one embed's own text (its width, or into a link); every other byte of the block stays. */
+  changeEmbed(unit: Unit, inline: Inline, occurrence: number, change: EmbedChange): Promise<boolean> {
     const base = this.base;
-    if (!base) return;
+    if (!base) return Promise.resolve(false);
     const raw = visibleRaw(base.bytes, unit.start, unit.end);
-    let next = raw;
-    if (inline.t === "image") {
-      const alt = inline.alt.replace(/\|\s*\d+(?:x\d+)?\s*$/, "");
-      const src = inline.src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      next = raw.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${src}(\\s+"[^"]*")?\\)`),
-        (_match, _old, title = "") => `![${alt}|${width}](${inline.src}${title})`);
-    } else if (inline.t === "embed") {
-      const target = inline.target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      next = raw.replace(new RegExp(`!\\[\\[${target}(?:\\|[^\\]]*)?\\]\\]`), `![[${inline.target}|${width}]]`);
-    }
-    if (next !== raw) void this.editBlockSource(unit, raw, next);
+    const found = embedsIn(unit.inline).filter((other) => embedAddress(other) === embedAddress(inline))[occurrence];
+    if (!found) return Promise.resolve(false);
+    const before = visibleRaw(base.bytes, unit.start, found.start);
+    const token = visibleRaw(base.bytes, found.start, found.end);
+    const next = changedEmbed(token, change);
+    if (next === null || !raw.startsWith(before + token)) return Promise.resolve(false);
+    // The source editor's own path: it takes plain line ends and gives back the note's.
+    return this.editBlockSource(unit, raw, visible(before + next + raw.slice(before.length + token.length)));
   }
 
   attach(files: File[]) {
@@ -4290,6 +4286,14 @@ export default function RichEditor(props: PreviewProps) {
   }, [anchor?.nonce, version, controller.base]);
 
   const base = controller.base;
+  const openBlockSource = (unit: Unit) => {
+    const current = controller.base;
+    if (!current) return;
+    const raw = visibleRaw(current.bytes, unit.start, unit.end);
+    sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setBlockProblem(false);
+    setBlockDraft({ unit, raw, value: visible(raw) });
+  };
   const view = useMemo<ViewState>(() => ({
     units: base?.units ?? [],
     bytes: base?.bytes ?? new Uint8Array(),
@@ -4297,6 +4301,7 @@ export default function RichEditor(props: PreviewProps) {
     parts: {
       host,
       notePath: note.path,
+      canWrite,
       settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow: (target) => void follow(target),
       openPath,
@@ -4324,10 +4329,7 @@ export default function RichEditor(props: PreviewProps) {
           const current = controller.base;
           const unit = current?.units.find((candidate) => candidate.kind === "fence" && candidate.start === start);
           if (!current || !unit) return;
-          const raw = visibleRaw(current.bytes, unit.start, unit.end);
-          sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          setBlockProblem(false);
-          setBlockDraft({ unit, raw, value: visible(raw) });
+          openBlockSource(unit);
         },
       } : undefined,
     },
@@ -4342,7 +4344,8 @@ export default function RichEditor(props: PreviewProps) {
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,
-    resizeMedia: (unit, inline, width) => controller.resizeMedia(unit, inline, width),
+    changeEmbed: (unit, inline, occurrence, change) => controller.changeEmbed(unit, inline, occurrence, change),
+    openSource: openBlockSource,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
 

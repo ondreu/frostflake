@@ -5,6 +5,8 @@ import { errorMessage, type CsvBlockData, type NoteHost, type Patch, type SheetF
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./grid-controls";
 import { Icon } from "./icons";
 import { csvFenceIndex } from "./csv-fence";
+import { CsvTable } from "./csv-table";
+import { useFileItems } from "./embed-frame";
 import { t } from "./i18n";
 
 // Sheets: a CSV file as a grid. The shared core parses it and plans each
@@ -364,9 +366,9 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   );
 }
 
-/** A CSV/TSV code block in a note: the same grid as a CSV attachment. */
-export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted }: {
-  host: NoteHost; notePath: string; unitStart: number; onStatus: (status: string) => void;
+/** A CSV/TSV code block in a note: a table like a CSV attachment, with the grid one click away. */
+export function CsvFenceView({ host, notePath, unitStart, canWrite = false, onStatus, onConverted }: {
+  host: NoteHost; notePath: string; unitStart: number; canWrite?: boolean; onStatus: (status: string) => void;
   /** Adopts the saved snapshot so the converted table shows without a reload. */
   onConverted?: (saved: Snapshot) => void;
 }) {
@@ -400,20 +402,23 @@ export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted 
       onStatus(errorMessage(error));
     }
   };
-  return <SheetView host={host} note={note} canWrite blockIndex={index} onNote={setNote} onStatus={onStatus}
-    onConvertBack={() => {
-      void host.csvBlockToTable(note.source, index).then(
-        (patch) => { void apply(patch).then(() => setConverted(true)); },
-        (error) => onStatus(errorMessage(error)),
-      );
-    }} />;
+  const convertBack = () => {
+    void host.csvBlockToTable(note.source, index).then(
+      (patch) => { void apply(patch).then(() => setConverted(true)); },
+      (error) => onStatus(errorMessage(error)),
+    );
+  };
+  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={setNote} blockIndex={index} save={writeCell}
+    menu={canWrite ? [{ id: "to-markdown", icon: "table", label: t("csv.toMarkdown", "Convert back to Markdown table"), run: convertBack }] : []}
+    grid={(status) => <SheetView host={host} note={note} canWrite={canWrite} blockIndex={index} onNote={setNote} onStatus={status}
+      onConvertBack={convertBack} />} />;
 }
 
-
-/** A `![[name.csv]]` embed: the same grid as a CSV note. */
-export function CsvFileEmbed({ host, path, onStatus }: {
-  host: NoteHost; path: string; onStatus: (status: string) => void;
+/** A `![[name.csv]]` embed: its table, with the grid one click away. */
+export function CsvFileEmbed({ host, path, canWrite, open }: {
+  host: NoteHost; path: string; canWrite: boolean; open: (path: string) => void;
 }) {
+  const { items } = useFileItems(host, path, open);
   const [note, setNote] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -426,5 +431,6 @@ export function CsvFileEmbed({ host, path, onStatus }: {
   }, [host, path]);
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!note) return <p className="instruction">Loading…</p>;
-  return <SheetView host={host} note={note} canWrite onNote={setNote} onStatus={onStatus} />;
+  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={setNote} name={path.split("/").pop() ?? path} save={writeCell} menu={items}
+    grid={(status) => <SheetView host={host} note={note} canWrite={canWrite} onNote={setNote} onStatus={status} />} />;
 }

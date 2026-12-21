@@ -249,10 +249,15 @@ try {
   assert.equal(await page.evaluate(() => document.querySelectorAll("rect").length
     + [...document.scripts].filter((script) => script.textContent.includes("svgRan")).length), 0,
   "the SVG's shapes and script are not in the document");
-  // Clicking an embedded image opens its image view, not the note editor.
+  // An embedded image opens large over the note; its bar opens the file itself.
   const firstEmbed = page.locator("img.att-embed").first();
   await firstEmbed.focus();
   await firstEmbed.press("Enter");
+  await page.locator(".media-viewer img").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".media-viewer").waitFor({ state: "detached" });
+  await firstEmbed.hover();
+  await page.locator(".media-resize").first().getByRole("button", { name: "Open file", exact: true }).click();
   await page.locator(".att-image-view img.att-image").waitFor();
   assert.ok(await page.evaluate(() => document.querySelector(".att-image-view img.att-image").naturalWidth > 0));
   assert.equal(await page.locator(".unit textarea").count(), 0, "no edit started");

@@ -9,6 +9,9 @@ import { errorMessage, type AttachmentUrl, type FileKind, type NoteHost } from "
 /** How long an opened tab's blob URL lives: long enough for the browser to load it. */
 const TAB_RELEASE_MS = 60_000;
 
+/** Shapes of images seen in this session, so one that loads again keeps its room. */
+const shapes = new Map<string, number>();
+
 export function baseName(path: string): string {
   return path.split("/").pop() ?? path;
 }
@@ -47,7 +50,7 @@ export function useAttachmentUrl(host: NoteHost, path: string, mime: string) {
  * alt text and an "Open with another app" button show. SVG only ever loads
  * here, as an `<img>`: its scripts never run.
  */
-export function AttachmentImage({ host, path, mime, alt, width, height, className, style, onActivate }: {
+export function AttachmentImage({ host, path, mime, alt, width, height, className, style, onActivate, fallback }: {
   host: NoteHost;
   path: string;
   mime: string;
@@ -57,7 +60,9 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
   className?: string;
   style?: CSSProperties;
   /** Makes the image a button (a click or Enter), for example to open it in full. */
-  onActivate?: () => void;
+  onActivate?: (image: HTMLImageElement) => void;
+  /** Told why the image cannot be shown, in place of the words and button here. */
+  fallback?: (problem: string) => void;
 }) {
   const { url, error } = useAttachmentUrl(host, path, mime);
   const [converted, setConverted] = useState<AttachmentUrl | null>(null);
@@ -103,6 +108,9 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
 
   const shown = converted?.url ?? url;
   const problem = failure ?? (!shown ? error : null);
+  const told = useRef(fallback);
+  told.current = fallback;
+  useEffect(() => { if (problem) told.current?.(problem); }, [problem]);
   if (problem) {
     return (
       <span className="att-broken">
@@ -114,21 +122,25 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
       </span>
     );
   }
-  if (!shown) return <span className="att-pending">{alt}</span>;
+  if (!shown) {
+    const shape = shapes.get(path);
+    return <span className="att-pending" style={shape ? { display: "inline-block", maxWidth: "100%", width: width ?? "100%", aspectRatio: shape } : undefined}>{alt}</span>;
+  }
   return (
     <img className={["att-image", className].filter(Boolean).join(" ")} src={shown} alt={alt}
-      width={width} height={height} style={style} onError={() => void onError()}
+      width={width} height={height} style={style} onError={() => void onError()} data-name={baseName(path)}
+      onLoad={(event) => { const { naturalWidth, naturalHeight } = event.currentTarget; if (naturalHeight) shapes.set(path, naturalWidth / naturalHeight); }}
       role={onActivate ? "button" : undefined} tabIndex={onActivate ? 0 : undefined}
       onClick={onActivate ? (event) => {
         // A click on an image in a note must not start editing that note's unit.
         event.stopPropagation();
-        onActivate();
+        onActivate(event.currentTarget);
       } : undefined}
       onKeyDown={onActivate ? (event) => {
         if (event.key !== "Enter") return;
         event.preventDefault();
         event.stopPropagation();
-        onActivate();
+        onActivate(event.currentTarget);
       } : undefined} />
   );
 }

@@ -595,7 +595,7 @@ try {
   await window.type(await window.find("xpath", "//dialog[@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
   await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') === null");
   // A Markdown table's full screen: the grid exposes the same cells and an editable cell bar.
-  await window.click(await window.css('.table-tools button[aria-label="Full screen"]'));
+  await window.run(`document.querySelector('.note-table button[aria-label="Open in Grid"]').click()`);
   await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
   // Slice the populated cells: the flat grid shows empty cells past the table.
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody tr')].slice(0, 3).map((row) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent))"),

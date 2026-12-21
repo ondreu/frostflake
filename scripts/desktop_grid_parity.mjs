@@ -86,8 +86,8 @@ try {
     await window.click(await window.css('summary[aria-label="View options"]'));
     await window.click(await window.find("xpath", "//div[@role='group'][@aria-label='View']//button[normalize-space()='Preview']"));
   }
-  await window.until(`return document.querySelector('.preview [data-unit="table"] button[aria-label="Full screen"]') !== null`);
-  await window.click(await window.css('.preview [data-unit="table"] button[aria-label="Full screen"]'));
+  await window.until(`return document.querySelector('.preview [data-unit="table"] button[aria-label="Open in Grid"]') !== null`);
+  await window.run(`document.querySelector('.preview [data-unit="table"] button[aria-label="Open in Grid"]').click()`);
   await window.until(`return document.querySelector('dialog[open][aria-label="Table"] [role="grid"]') !== null`);
 
   const tools = await window.run(`return ['[aria-label="Undo"]', '[data-grid-paste]', '[aria-label="Calculate"]',

@@ -24,7 +24,7 @@ export function nextInNoteCell(rows: string[][], at: { row: number; column: numb
   if (index < 0) return null;
   const row = Math.floor(index / width);
   const column = index % width;
-  if (row > rows.length || (row === rows.length && key !== "Enter")) return null;
+  if (row > rows.length) return null;
   return { row, column, draft: rows[row]?.[column] ?? "", insertRow: row === rows.length };
 }
 
