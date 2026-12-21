@@ -53,11 +53,11 @@ test("the Markdown grid shows empty spreadsheet cells beyond the used range only
   assert.deepEqual(shape!([], false), { rows: 30, columns: 8 });
 });
 
-test("the full-screen grid expands Markdown tables through the atomic byte plan", async () => {
+test("the workbook expands Markdown tables through the atomic byte plan", async () => {
   const { readFile } = await import("node:fs/promises");
-  const parts = await readFile(new URL("../src/preview-parts.tsx", import.meta.url), "utf8");
-  assert.match(parts, /planExpandedTable\(note\.source/, "growth uses the pure atomic planner");
-  assert.match(parts, /async function writeGridCells/, "grid edits route through the expansion wrapper");
+  const parts = await readFile(new URL("../src/workbook-view.tsx", import.meta.url), "utf8");
+  assert.match(parts, /planExpandedTable\(source,/, "growth uses the pure atomic planner");
+  assert.match(parts, /function writeCells/, "grid edits route through the expansion wrapper");
   const grid = await readFile(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
   assert.match(grid, /suggestGrid\(value, caret/, "the cell bar shows suggestions");
 });

@@ -870,13 +870,17 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .cell-bar { display: grid; grid-template-columns: minmax(3em, auto) minmax(0, 1fr); align-items: center;
   gap: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--color-surface-2); }
 .cell-bar input { min-width: 0; width: 100%; font-family: var(--mono); }
+.markdown-grid .cell-bar input {
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-control); padding-inline: var(--space-2);
+}
+.markdown-grid .cell-bar input:focus { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .cell-bar output { font-family: var(--mono); color: var(--color-text-secondary); }
 .note-table > .table-tools { padding-block-start: 0; padding-block-end: var(--space-2); }
 .note-table table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--color-border); }
 .markdown-grid .fullscreen-table { min-height: 0; }
-.markdown-grid .sheet-grid { width: max-content; min-width: 0; table-layout: fixed; border-spacing: 0; }
+.markdown-grid .sheet-grid { min-width: 0; table-layout: fixed; border-spacing: 0; }
 .markdown-grid .grid-row-label { width: 3em; }
-.markdown-grid .grid-column { width: clamp(110px, 30vw, 164px); }
 .markdown-grid .grid-column-resizer { position: absolute; inset: 0 -4px 0 auto; width: 10px; z-index: 4;
   cursor: col-resize; touch-action: none; }
 .markdown-grid .grid-column-resizer:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
@@ -902,10 +906,15 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .grid-filter select { min-height: calc(var(--control-height) - 8px); min-width: 132px; }
 .grid-status { color: var(--color-text-secondary); font-size: var(--type-meta); padding-inline: var(--space-2); }
 .markdown-grid .sheet-grid td[aria-selected="true"] { background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px var(--color-focus); }
-.markdown-grid .sheet-grid td { position: relative; }
+.markdown-grid .sheet-grid :is(th, td) {
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 68%, var(--color-canvas));
+  border-inline-end: 1px solid color-mix(in srgb, var(--color-border) 68%, var(--color-canvas));
+}
+.markdown-grid .sheet-grid td { position: relative; white-space: nowrap; }
 .markdown-grid .sheet-grid thead th { height: 32px; box-sizing: border-box; z-index: 4; white-space: nowrap; }
-.markdown-grid .sheet-grid th.sheet-number { white-space: nowrap; padding-inline: var(--space-1); }
-.markdown-grid .sheet-grid tr.sheet-head td { position: sticky; top: 32px; z-index: 2; background: var(--color-surface); }
+.markdown-grid .sheet-grid th.sheet-number { z-index: 3; white-space: nowrap; padding-inline: var(--space-1); }
+.markdown-grid .sheet-grid tr.sheet-head td { position: sticky; top: 32px; z-index: 2; background: var(--color-surface-2); font-weight: 650; }
+.markdown-grid .sheet-grid tr.sheet-head td[aria-selected="true"] { background: var(--color-accent-soft); }
 .markdown-grid .sheet-grid tr.sheet-head th.sheet-number { top: 32px; z-index: 5; }
 .markdown-grid .sheet-grid th.sheet-corner { position: sticky; left: 0; z-index: 6; }
 .grid-fill-handle { position: absolute; right: -4px; bottom: -4px; z-index: 3; width: 9px; height: 9px;
@@ -929,8 +938,9 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .grid-popout textarea { width: 100%; min-height: 96px; font-family: var(--mono); resize: vertical; }
 .grid-popout-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 @media (max-width: 600px) {
-  .grid-popout { position: fixed; top: auto; bottom: var(--space-3); left: var(--space-3); right: var(--space-3);
-    transform: none; width: auto; }
+  .grid-popout { position: fixed; top: auto; bottom: calc(var(--space-3) + var(--keyboard-inset, 0px));
+    left: var(--space-3); right: var(--space-3); transform: none; width: auto; }
+  .markdown-grid .cell-bar input, .grid-popout textarea { font-size: 16px; }
 }
 .markdown-grid.sheet-freeze .sheet-grid td:nth-child(2),
 .markdown-grid.sheet-freeze .sheet-grid th:nth-child(2) { position: sticky; left: 3em; z-index: 2; background: var(--color-surface); }
@@ -1137,22 +1147,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .grid-sheet-tabs button { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: transparent; color: var(--color-text-muted); }
 .grid-sheet-tabs button[aria-selected="true"] { color: var(--color-text); border-block-end: 2px solid var(--color-focus); }
-.grid-touchbar { display: none; }
-@media (max-width: 600px) {
-  .fullscreen .markdown-grid .grid-toolbar { flex: 0 0 auto; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
-    min-height: 48px; max-height: 60px; padding: 4px 8px; }
-  .markdown-grid .grid-toolbar > * { flex-shrink: 0; }
-  .grid-touchbar { display: flex; flex: 0 0 auto; gap: 2px; overflow-x: auto; padding: 4px 4px max(4px, env(safe-area-inset-bottom));
-    background: var(--color-surface); border-block-start: 1px solid var(--color-border); }
-  .grid-touchbar > button, .grid-touch-more > summary { display: flex; flex: 0 0 auto; flex-direction: column;
-    align-items: center; justify-content: center; min-width: 48px; min-height: 48px; padding: 2px 6px;
-    background: transparent; color: var(--color-text); font-size: 10px; white-space: nowrap; }
-  .grid-touchbar svg { width: 18px; height: 18px; }
-  .grid-touchbar button[aria-pressed="true"] { background: var(--color-accent-soft); }
-  .grid-touch-more > summary { list-style: none; cursor: pointer; }
-  .grid-touch-more .grid-action-menu { position: fixed; inset: auto 8px 60px auto; z-index: 20; max-height: 55dvh; }
-  .grid-touch-more .grid-action-menu button { min-height: 44px; text-align: left; }
-}
 .markdown-grid[aria-busy="true"] { pointer-events: none; }
 .u-table th { position: relative; }
 .table-grid-open, .table-formula-open {
@@ -1233,27 +1227,67 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 .u-table td, .u-table th { min-width: 0; }
 .cell-input { display: block; width: 100%; min-width: 0; box-sizing: border-box; }
 
-/* Grid ribbon: the note toolbar's grouped, divided language. */
-.grid-toolbar { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-1); min-height: calc(var(--control-height) + 12px); padding: 6px 8px; scrollbar-width: thin; }
-/* In full screen the toolbar must not become a scroll container: the Calculate
-   popup and its status output have to stay on screen after a click. */
-.fullscreen .grid-toolbar { flex-wrap: wrap; overflow: visible; row-gap: var(--space-1); }
-.grid-toolbar .toolgroup { display: flex; gap: 2px; padding: 2px; background: var(--color-surface-2); border-radius: var(--radius-pill); flex: 0 0 auto; }
-.grid-toolbar .toolgroup button, .grid-toolbar .toolgroup summary {
-  width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0;
-  border-radius: var(--radius-pill); background: transparent; box-shadow: none; color: var(--color-text-secondary);
+/* Workbook tools and its centre-pane layout. */
+.markdown-grid { container-type: inline-size; }
+.markdown-grid .workbook-toolbar { flex-wrap: nowrap; gap: var(--space-3); padding: var(--space-2); overflow: visible; }
+.grid-toolgroup { display: flex; align-items: center; gap: var(--space-1); }
+.grid-toolgroup + .grid-toolgroup { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--color-border); }
+.grid-format-label { color: var(--color-text-secondary); font-size: var(--type-meta); }
+.workbook-toolbar .grid-labelled-tool { display: flex; align-items: center; justify-content: center;
+  width: auto; gap: var(--space-1); padding-inline: var(--space-2); white-space: nowrap; }
+.workbook-menu .grid-action-menu { min-width: 180px; width: max-content; max-width: min(320px, calc(100vw - 24px));
+  gap: var(--space-1); padding: var(--space-2); }
+.workbook-menu.grid-menu-end .grid-action-menu { inset-inline: auto 0; width: min(280px, calc(100vw - 24px)); }
+.workbook-menu .grid-action-menu button, .grid-menu-section > summary {
+  display: flex; width: 100%; gap: var(--space-2); align-items: center; justify-content: flex-start; padding-inline: var(--space-2);
+  background: transparent; color: var(--color-text); border: 0; box-shadow: none; text-align: start; white-space: normal;
 }
-.grid-toolbar .toolgroup button:hover, .grid-toolbar .toolgroup summary:hover { background: var(--color-surface-3); color: var(--color-text); }
-.grid-toolbar .tool-divider { flex: 0 0 1px; align-self: center; height: 18px; background: var(--color-border); }
-.grid-toolbar .grid-actions { position: relative; }
+.workbook-menu .grid-action-menu button:hover, .grid-menu-section > summary:hover, .workbook-toolbar [aria-pressed="true"] {
+  background: var(--color-accent-soft);
+}
+.workbook-menu .grid-action-menu button:disabled { opacity: .46; }
+.grid-menu-section > summary::after { margin-inline-start: auto; content: "›"; }
+.grid-menu-section[open] > summary::after { transform: rotate(90deg); }
+.grid-menu-items { display: grid; padding-inline-start: var(--space-2); }
+.grid-menu-items > label, .grid-menu-items > p { margin: 0; padding: var(--space-2); font-size: var(--type-meta); }
+.grid-column-description { display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-2);
+  color: var(--color-text-secondary); font-size: var(--type-meta); }
+.grid-filter-bar { padding: var(--space-2); background: var(--color-surface); border-block-end: 1px solid var(--color-border); }
+.grid-filter-bar input { flex: 1; min-width: 0; max-width: 280px; }
+.grid-empty-hint { margin: 0; padding: var(--space-2) var(--space-3); color: var(--color-text-secondary); font-size: var(--type-meta); }
+.grid-status { padding: var(--space-1) var(--space-3); }
+.grid-narrow-only { display: none; }
 
-/* Grid opens across the central panel, leaving the side panels in place. */
-.glacier-shell .doc-scroll:has(.inline-grid-view) { padding: 0; overflow: hidden; }
-.glacier-shell .doc-inner:has(.inline-grid-view) { max-width: 100%; height: calc(100dvh - 96px); }
-.inline-grid-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.inline-grid-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--color-border); }
-.inline-grid-head h2 { margin: 0; font-size: var(--type-subheading); }
-.inline-grid-view .markdown-grid { flex: 1; min-height: 0; }
+.glacier-shell .doc-scroll:has(.workbook-view), .phone-shell .doc-scroll:has(.workbook-view) { padding: 0; overflow: hidden; }
+.doc-inner:has(> .workbook-view) { max-width: none; height: 100%; }
+.workbook-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.workbook-view .markdown-grid { flex: 1; min-height: 0; }
+.workbook-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2);
+  border-block-end: 1px solid var(--color-border); }
+.workbook-title h1 { margin: 0; font-size: var(--type-subheading); }
+.workbook-title .workbook-close { display: none; }
+.csv-workbook-open { margin: var(--space-1); }
+.grid-sheet-tabs { background: var(--color-surface); padding-block-end: max(var(--space-1), env(safe-area-inset-bottom)); }
+.grid-sheet-tabs > [role="tablist"] { display: flex; gap: var(--space-1); }
+.grid-sheet-tabs .grid-add-sheet { color: var(--color-accent-ink); }
+
+@container (max-width: 660px) {
+  .workbook-toolbar .grid-wide-only { display: none; }
+  .workbook-toolbar .grid-narrow-only { display: block; }
+  .workbook-toolbar .grid-labelled-tool > span { display: none; }
+  .workbook-toolbar .grid-labelled-tool { width: var(--control-height); }
+  .workbook-toolbar .grid-actions { position: static; }
+  .workbook-toolbar .grid-action-menu { inset-inline: var(--space-2) auto; }
+  .workbook-toolbar .grid-menu-end .grid-action-menu { inset-inline: auto var(--space-2); }
+}
+@media (max-width: 600px) {
+  .markdown-grid .workbook-toolbar { gap: var(--space-2); }
+  .workbook-toolbar .icobtn { min-width: 44px; min-height: 44px; }
+  .workbook-toolbar .grid-action-menu button { min-height: 44px; }
+  .grid-filter-bar select { min-width: 0; max-width: 30%; }
+  .grid-sheet-tabs button { min-height: 44px; }
+  .workbook-title .workbook-close { display: inline-flex; }
+}
 
 /* Smooth caret: a 2 px indicator that follows the selection. */
 .smooth-caret {

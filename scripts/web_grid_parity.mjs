@@ -90,8 +90,8 @@ async function waitSource(page, path, test) {
   throw new Error(`the note never reached the expected bytes: ${JSON.stringify((await source(page, path)).slice(0, 180))}`);
 }
 async function fullGrid(page) {
-  await page.getByRole("button", { name: "Full screen", exact: true }).first().click();
-  const dialog = page.getByRole("dialog", { name: "Table" });
+  await page.getByRole("button", { name: "Open grid", exact: true }).first().click();
+  const dialog = page.getByRole("region", { name: "Workbook" });
   await dialog.waitFor();
   return { dialog, grid: dialog.getByRole("grid", { name: "Table" }) };
 }
@@ -123,7 +123,8 @@ try {
       assert.equal(await grid.locator('td[aria-selected="true"]').count(), 2, "Shift+Arrow extends a range");
       const before = await source(page, notePath);
 
-      await dialog.locator('summary[aria-label="Export"]').click();
+      await dialog.locator('summary[aria-label="More"]').click();
+      await dialog.locator(".grid-menu-section > summary").getByText("Export", { exact: true }).click();
       await dialog.getByRole("button", { name: "Copy selection as TSV" }).click();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       assert.equal(copied, "2\r\n10", `TSV copy of a column: ${JSON.stringify(copied)}`);
@@ -146,7 +147,7 @@ try {
       // Escape keeps the full grid open, whether the cell bar is editing or
       // a cell is merely focused (N3). Close with the dialog's own button.
       await grid.locator('[data-grid-cell="B2"]').click();
-      await page.keyboard.press("Enter");
+      await page.keyboard.press("F2");
       await dialog.locator(".cell-bar input").fill("99");
       await page.keyboard.press("Escape");
       assert.equal(await source(page, notePath), pasted, "Escape did not commit the cell");
@@ -154,7 +155,7 @@ try {
       await grid.locator('[data-grid-cell="B2"]').click();
       await page.keyboard.press("Escape");
       assert.equal(await dialog.count(), 1, "Escape on a focused cell keeps the grid open");
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("button", { name: /^Close Grid:/ }).click();
       await dialog.waitFor({ state: "detached" });
       await capture(page, "full-grid-desktop-light-comfortable");
     } finally { await context.close(); }
@@ -169,15 +170,19 @@ try {
       const { dialog, grid } = await fullGrid(page);
       const before = await source(page, notePath);
       await grid.locator('[data-grid-cell="B2"]').click();
-      await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
+      await dialog.locator('summary[aria-label="Sort"]').click();
+      await dialog.getByRole("button", { name: "Z → A", exact: true }).click();
       assert.equal((await grid.locator("tbody tr").nth(1).innerText()).includes("Desk"), true, "view sort puts Desk first");
       assert.equal(await source(page, notePath), before, "view sort writes nothing");
       assert.match(await dialog.locator(".grid-status").innerText(), /Sorted in the view/);
-      await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
+      await dialog.locator('summary[aria-label="Sort"]').click();
+      await dialog.getByRole("button", { name: "Clear sort", exact: true }).click();
       assert.equal(await dialog.locator(".grid-status").count(), 0, "clearing the sort clears its status");
-      await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
+      await dialog.locator('summary[aria-label="Sort"]').click();
+      await dialog.getByRole("button", { name: "Z → A", exact: true }).click();
 
       // With no column chosen the filter searches names in every column.
+      await dialog.getByRole("button", { name: "Filter", exact: true }).click();
       await dialog.getByLabel("Filter rows").fill("Řepa");
       assert.equal(await grid.locator("tbody tr").count(), 2, "the header and the named row stay");
       await dialog.getByLabel("Filter rows").fill("");
@@ -189,6 +194,7 @@ try {
       assert.match(await dialog.locator(".grid-status").innerText(), /Showing 1 of 3 rows/);
       await dialog.getByLabel("Filter rows").fill("");
 
+      await dialog.locator('summary[aria-label="Sort"]').click();
       await dialog.getByRole("button", { name: "Keep this order" }).click();
       const kept = await waitSource(page, notePath, (text) => text.indexOf("| Desk") < text.indexOf("| Řepa"));
       assert.notEqual(kept, before);
@@ -295,15 +301,15 @@ try {
       await grid.waitFor();
       const tabs = dialog.getByRole("tablist", { name: "Tables in this note" });
       assert.equal(await tabs.getByRole("tab").count(), 2);
-      await tabs.getByRole("tab", { name: "Tool · Count" }).click();
-      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Tool · Count" }).waitFor();
+      await tabs.getByRole("tab", { name: "Table 2" }).click();
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Table 2" }).waitFor();
       await grid.locator('[data-grid-cell="B2"]').click();
       await dialog.getByRole("textbox", { name: "Cell contents" }).fill("8");
       await dialog.getByRole("textbox", { name: "Cell contents" }).press("Enter");
       const after = await waitSource(page, path, (text) => text.includes("| Pump | 8 |"));
       assert.equal(after, sourceText.replace("| Pump | 3 |", "| Pump | 8 |"));
-      await tabs.getByRole("tab", { name: "Fruit · Qty" }).click();
-      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Fruit · Qty" }).waitFor();
+      await tabs.getByRole("tab", { name: "Table 1" }).click();
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Table 1" }).waitFor();
       assert.equal((await grid.locator('[data-grid-cell="B2"]').textContent())?.trim(), "2");
       await page.evaluate(() => {
         const store = window.pkmSpike.store;
@@ -313,11 +319,11 @@ try {
       });
       await grid.locator('[data-grid-cell="B2"]').click();
       await dialog.getByRole("textbox", { name: "Cell contents" }).fill("7");
-      await tabs.getByRole("tab", { name: "Tool · Count" }).click();
+      await tabs.getByRole("tab", { name: "Table 2" }).click();
       await page.waitForFunction(() => window.tabEditStarted);
-      assert.equal(await tabs.getByRole("tab", { name: "Fruit · Qty" }).getAttribute("aria-selected"), "true");
+      assert.equal(await tabs.getByRole("tab", { name: "Table 1" }).getAttribute("aria-selected"), "true");
       await page.evaluate(() => window.releaseTabEdit());
-      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Tool · Count" }).waitFor();
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Table 2" }).waitFor();
       const saved = sourceText.replace("| Pump | 3 |", "| Pump | 8 |").replace("| Pear | 2 |", "| Pear | 7 |");
       assert.equal(await source(page, path), saved);
       // An external edit above the open table must not be overwritten by a stale grid edit.
@@ -329,7 +335,7 @@ try {
       await grid.locator('[data-grid-cell="B2"]').click();
       await dialog.getByRole("textbox", { name: "Cell contents" }).fill("99");
       await dialog.getByRole("textbox", { name: "Cell contents" }).press("Enter");
-      await page.getByText("The note changed elsewhere. The latest version is shown; change the cell again if it still applies.").waitFor();
+      await page.getByText("The note changed elsewhere. The latest version is shown; review the cell before retrying.").waitFor();
       assert.equal(await source(page, path), external);
     } finally { await context.close(); }
   });
@@ -350,15 +356,16 @@ try {
       });
       const { dialog, grid } = await fullGrid(page);
       await grid.locator('[data-grid-cell="A2"]').click();
-      await dialog.getByRole("button", { name: "Add row", exact: true }).click();
+      await dialog.locator('summary[aria-label="Insert"]').click();
+      await dialog.getByRole("button", { name: "Insert row below", exact: true }).click();
       await page.waitForFunction(() => window.structureStarted);
       const tabs = dialog.getByRole("tablist", { name: "Tables in this note" });
-      await tabs.getByRole("tab", { name: "Tool · Count" }).click();
+      await tabs.getByRole("tab", { name: "Table 2" }).click();
       await page.waitForTimeout(200);
-      const selected = await tabs.getByRole("tab", { name: "Fruit · Qty" }).getAttribute("aria-selected");
+      const selected = await tabs.getByRole("tab", { name: "Table 1" }).getAttribute("aria-selected");
       await page.evaluate(() => window.releaseStructure());
       assert.equal(selected, "true", "the first table remains selected while its row is saving");
-      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Tool · Count" }).waitFor();
+      await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Table 2" }).waitFor();
       const after = await source(page, path);
       assert.ok(after.startsWith("| Fruit | Qty |\n| --- | --- |\n| Pear | 2 |\n"));
       assert.ok(after.endsWith("\nBetween.\n\n| Tool | Count |\n| --- | --- |\n| Pump | 3 |\n"));
@@ -403,7 +410,7 @@ try {
       await grid.locator('[data-grid-cell="B2"]').click();
       await dialog.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
       await dialog.getByRole("button", { name: "Convert to CSV", exact: true }).click();
-      await dialog.getByText("Could not save the cell. Try again before converting.").waitFor();
+      await dialog.getByText("Could not save your edit. Review it before leaving this sheet.").waitFor();
       assert.equal(await dialog.getByRole("textbox", { name: "Cell contents" }).inputValue(), "=2+2");
       assert.equal(await page.getByRole("dialog", { name: "Convert table" }).count(), 0);
       assert.equal(await source(page, notePath), note);
@@ -427,7 +434,8 @@ try {
       await page.evaluate(() => navigator.clipboard.writeText("7\t8"));
       await page.keyboard.press("Control+v");
       await page.waitForFunction(() => window.gridPasteStarted);
-      await dialog.getByRole("button", { name: "Formula", exact: true }).click();
+      await dialog.locator('summary[aria-label="More"]').click();
+      await dialog.getByRole("button", { name: "Convert to CSV", exact: true }).click();
       await page.waitForTimeout(200);
       const beforeSave = await page.getByRole("dialog", { name: "Convert table" }).count();
       await page.evaluate(() => window.releaseGridPaste());
@@ -449,7 +457,8 @@ try {
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("ArrowDown");
       await page.keyboard.up("Shift");
-      await dialog.locator('summary[aria-label="Calculate"]').click();
+      await dialog.locator('summary[aria-label="More"]').click();
+      await dialog.locator(".grid-menu-section[data-calculate] > summary").click();
       await dialog.getByRole("button", { name: "sum", exact: true }).click();
       assert.match(await dialog.locator(".grid-status").innerText(), /sum: 15/);
       await dialog.getByRole("button", { name: "Insert total into this cell" }).click();

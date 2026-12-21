@@ -463,6 +463,7 @@ type SheetsExports = {
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_sheet_formulas(ptr: number, len: number): number;
+  pkm_workbook_formulas(ptr: number, len: number): number;
   pkm_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_csv_block_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_to_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -487,7 +488,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = wasmUrl("pkm_sheets.wasm")): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_workbook_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -509,7 +510,9 @@ export function loadSheets(url = wasmUrl("pkm_sheets.wasm")): Promise<{
             ? swasm.pkm_cell_edit(args[0], args[1], args[2], args[3])
             : name === "pkm_sheet_formulas"
               ? swasm.pkm_sheet_formulas(args[0], args[1])
-              : name === "pkm_xlsx_export"
+              : name === "pkm_workbook_formulas"
+                ? swasm.pkm_workbook_formulas(args[0], args[1])
+                : name === "pkm_xlsx_export"
                 ? swasm.pkm_xlsx_export(args[0], args[1])
                 : name === "pkm_template_from_fields"
                   ? swasm.pkm_template_from_fields(args[0], args[1])

@@ -1,12 +1,51 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { acceptSuggestion, columnName, type GridSuggestion } from "./grid";
 import { t } from "./i18n";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 
 export type GridPosition = { row: number; column: number };
 
 export function gridAddress(at: GridPosition): string {
   return `${columnName(at.column)}${at.row + 1}`;
+}
+
+export function closeMenu(control: HTMLElement) {
+  const menu = control.closest<HTMLDetailsElement>(".workbook-menu");
+  if (!menu) return;
+  menu.open = false;
+  menu.querySelector("summary")?.focus();
+}
+
+export function GridMenu({ label, icon, wideOnly, alignEnd, menuRef, children }: {
+  label: string;
+  icon: IconName;
+  wideOnly?: boolean;
+  alignEnd?: boolean;
+  menuRef?: RefObject<HTMLDetailsElement | null>;
+  children: ReactNode;
+}) {
+  const localRef = useRef<HTMLDetailsElement>(null);
+  const ref = menuRef ?? localRef;
+  useEffect(() => {
+    function dismiss(event: PointerEvent) {
+      const menu = ref.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [ref]);
+  return <details ref={ref} className={`grid-actions workbook-menu${wideOnly ? " grid-wide-only" : ""}${alignEnd ? " grid-menu-end" : ""}`}
+    onKeyDown={(event) => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu(event.currentTarget);
+    }}>
+    <summary className="icobtn grid-labelled-tool" aria-label={label} title={label}>
+      <Icon name={icon} /><span>{label}</span>
+    </summary>
+    <div className="grid-action-menu">{children}</div>
+  </details>;
 }
 
 export function csvText(rows: string[][]): string {
@@ -32,24 +71,34 @@ export function downloadBytes(name: string, bytes: Uint8Array, type: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
+  link.hidden = true;
+  document.body.append(link);
   link.click();
+  link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, onFill, initialDraft, suggest, onPopout }: {
+export type CellBarHandle = { commit: () => void };
+
+export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, onFill, initialDraft, initialCaret, suggest, onPopout, onNavigate, handle }: {
   at: GridPosition; value: string; canWrite: boolean; formula?: boolean;
   onCommit: (value: string) => void;
   onDraftChange?: (value: string) => void;
   onFill?: (value: string) => void;
   initialDraft?: string;
+  initialCaret?: number;
   suggest?: (value: string, caret: number, forced: boolean) => GridSuggestion[];
   onPopout?: () => void;
+  onNavigate?: (key: "Enter" | "Tab", shift: boolean) => boolean;
+  handle?: Ref<CellBarHandle>;
 }) {
   const [draft, setDraft] = useState<string | null>(initialDraft ?? null);
+  const pending = useRef<string | null>(initialCaret === undefined ? initialDraft ?? null : null);
   const [picker, setPicker] = useState<{ items: GridSuggestion[]; index: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const label = formula ? t("grid.formula", "Formula bar") : t("grid.contents", "Cell contents");
   function setValue(next: string | null) {
+    pending.current = next;
     setDraft(next);
     onDraftChange?.(next ?? "");
   }
@@ -60,25 +109,27 @@ export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange,
     setPicker(items.length ? { items, index: 0 } : null);
   }
   useEffect(() => {
+    if (initialCaret !== undefined) input.current?.setSelectionRange(initialCaret, initialCaret);
     if (initialDraft !== undefined) refresh();
     // The initial draft is set when typing starts in a selected cell.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialDraft]);
+  }, [initialDraft, initialCaret]);
   function commit() {
+    const changed = pending.current;
+    pending.current = null;
     setPicker(null);
-    if (draft !== null && draft !== value && canWrite) onCommit(draft);
+    if (changed !== null && changed !== value && canWrite) onCommit(changed);
     setDraft(null);
   }
+  useImperativeHandle(handle, () => ({ commit }));
   function pick(item: GridSuggestion) {
     const field = input.current;
     const current = draft ?? value;
     const next = acceptSuggestion(current, item);
     setPicker(null);
     if (item.commits) {
-      setDraft(next);
-      onDraftChange?.(next);
-      onCommit(next);
-      setDraft(null);
+      setValue(next);
+      commit();
       return;
     }
     setValue(next);
@@ -96,10 +147,10 @@ export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange,
     }}>
       <output aria-label={t("grid.reference", "Cell reference")}>{gridAddress(at)}</output>
       <input ref={input} aria-label={label} value={draft ?? value} readOnly={!canWrite} autoFocus={initialDraft !== undefined}
+        placeholder={formula ? t("grid.formulaPlaceholder", "Type a value or =formula") : t("grid.valuePlaceholder", "Type a value")}
         aria-autocomplete={suggest ? "list" : undefined} aria-expanded={picker ? true : undefined}
         onChange={(event) => {
-          setDraft(event.currentTarget.value);
-          onDraftChange?.(event.currentTarget.value);
+          setValue(event.currentTarget.value);
           refresh();
         }}
         onBlur={commit}
@@ -136,16 +187,21 @@ export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange,
             event.preventDefault();
             event.stopPropagation();
             onFill(draft ?? value);
-            setDraft(null);
+            setValue(null);
             setPicker(null);
+            return;
+          }
+          if (onNavigate && canWrite && (event.key === "Enter" || event.key === "Tab") && !event.nativeEvent.isComposing) {
+            commit();
+            const moved = onNavigate(event.key, event.shiftKey);
+            if (moved) { event.preventDefault(); event.stopPropagation(); }
             return;
           }
           if (event.key !== "Escape") return;
           event.preventDefault();
           event.stopPropagation();
-          setDraft(null);
+          setValue(null);
           setPicker(null);
-          onDraftChange?.("");
         }} />
       {canWrite && onPopout && <button type="button" className="icobtn grid-popout-open"
         aria-label={t("grid.popoutOpen", "Open in pop-out editor")} title={t("grid.popoutOpen", "Open in pop-out editor")}

@@ -27,6 +27,17 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 
 `scripts/web_ui_slice2.mjs` (wired into `web_checks.sh`) runs against the real built web app on a synthetic OPFS vault at 1440x900 and 412x915: it checks the tab menu entries and shortcuts, Copy path, Reveal in Explorer selecting the row, view-only tabs, Close others/Close to the right, Rename through the Explorer inline row, Delete to Trash with Undo, and byte-exact preservation of every note outside the edited range. It also exercises the link menu (Open, Copy link) and measures placement near the bottom edge and above the phone dock. Captures go to `test-results/ui-slice2/` for desktop light/dark in both densities and phone light/dark. No new data operation was added; rename and trash call the existing revision-checked host commands. Pin is hidden because tabs have no pin capability, and Ctrl/Cmd+W is not advertised because the app does not handle it.
 
+## Note workbook evidence (December 21)
+
+The note workbook is exercised by `scripts/web_tables_grid_probe.mjs` on
+Chromium and Firefox at desktop and phone sizes in both Glacier themes.
+It checks selection before pointer release, editing and saving on close,
+sheet changes, view sorting and filtering, CSV formulas across sheets, CSV
+round trips, and XLSX formula and rich-text round trips. The probe writes
+the evidence matrix under `test-results/grid-redesign` when
+`FROSTFLAKE_GRID_EVIDENCE` points there. Run with `--before` against the
+previous web build for matching baseline captures.
+
 ## Hearth preparation
 
 Reviewed the handoff contact sheet and mapped its 20 reference states to the [Hearth design and verification scope](hearth.md#acceptance-coverage). The Flamefold SVGs match the supplied source assets byte for byte. Solid reference colors passed text and control contrast for the checked pairs, with the input boundary at 3.67:1 dark and 4.27:1 light. Composited contrast, live interactions and production captures are pending.

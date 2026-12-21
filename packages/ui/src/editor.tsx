@@ -19,6 +19,8 @@ import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer } from "./attachments";
 import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./artifact-view";
+import type { GridHandle } from "./markdown-grid";
+import type { WorkbookLocation } from "./workbook-view";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
@@ -117,6 +119,7 @@ export type EditorProps = {
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 // The canvas editor is its own chunk, loaded when a canvas opens.
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
+const WorkbookView = lazy(() => import("./workbook-view"));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 const loadSourceEditor = () => import("./source-highlight-view");
 const SourceEditor = lazy(loadSourceEditor);
@@ -185,13 +188,16 @@ function noteName(path: string): string {
 }
 
 function retargetWorkspace(workspace: Workspace, from: string, to: string): Workspace {
+  const title = noteName(to);
+  const gridTitle = t("grid.workspaceTab", "Grid: {note}", { note: title });
   const tabs = workspace.tabs.map((tab) => tab.history
     ? { ...tab, history: { ...tab.history, entries: tab.history.entries.map((entry) => entry.path === from
-      ? { ...entry, path: to, id: `file:${to}`, label: noteName(to) } : entry) } }
+      ? { ...entry, path: to, id: `${entry.workbook ? "grid" : "file"}:${to}`, label: entry.workbook ? gridTitle : title } : entry) } }
     : tab);
+  const active = workspace.tabs.find((tab) => tab.id === workspace.active);
   return {
-    tabs: retargetTabs(tabs, from, to, noteName(to)),
-    active: workspace.tabs.some((tab) => tab.id === workspace.active && tab.path === from) ? `file:${to}` : workspace.active,
+    tabs: retargetTabs(tabs, from, to, title, gridTitle),
+    active: active?.path === from ? `${active.workbook ? "grid" : "file"}:${to}` : workspace.active,
   };
 }
 
@@ -332,6 +338,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const request = useRef(0);
   const startingTab = useRef(!mobile ? workspace.tabs.find((tab) => tab.id === workspace.active) : undefined);
   const activeTab = workspace.tabs.find((tab) => tab.id === workspace.active) ?? QUICK;
+  const workbookHandle = useRef<GridHandle>(null);
+  const leavingWorkbook = useRef(false);
   const graphOn = activeTab.id === GRAPH.id;
   const tasksOn = activeTab.id === TASKS.id;
   const inboxOn = activeTab.id === INBOX.id;
@@ -655,9 +663,32 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setWorkspace((current) => activateTab(current, tab));
   }
 
+  async function saveWorkbook() {
+    if (!activeTab.workbook || !workbookHandle.current) return true;
+    if (leavingWorkbook.current) return false;
+    leavingWorkbook.current = true;
+    try {
+      return await workbookHandle.current.flush();
+    } finally {
+      leavingWorkbook.current = false;
+    }
+  }
+
+  function openWorkbook(saved: Snapshot, workbook: WorkbookLocation) {
+    acceptNote(saved);
+    selectTab({
+      id: `grid:${saved.path}`,
+      icon: "table",
+      path: saved.path,
+      label: t("grid.workspaceTab", "Grid: {note}", { note: noteName(saved.path) }),
+      workbook,
+    });
+  }
+
   function selectView(tab: Tab) {
     if (busy) return;
-    selectTab(tab);
+    if (activeTab.workbook) void saveWorkbook().then((saved) => { if (saved) selectTab(tab); });
+    else selectTab(tab);
   }
 
   /**
@@ -669,6 +700,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
    * note's own editor flushes any pending edit as it unmounts.
    */
   function openDaily() {
+    if (activeTab.workbook) {
+      void saveWorkbook().then((saved) => {
+        if (saved) { setDailyDay(today); selectTab(DAILY); }
+      });
+      return;
+    }
     ++request.current;
     setBusy(false);
     setDailyDay(today);
@@ -858,7 +895,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   async function openPath(nextPath: string, at?: Anchor, index?: number, restoring?: Tab) {
-    if (busy) return;
+    if (busy || (activeTab.workbook && !await saveWorkbook())) return;
+    if (activeTab.workbook && !restoring && index === undefined) {
+      restoring = workspace.tabs.find((tab) => tab.path === nextPath && !tab.workbook) ?? fileTab(nextPath, "file");
+    }
     setOpenFailure(null);
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
@@ -874,7 +914,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       return;
     }
     if (nextPath === note?.path && at && !attachment) {
-      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"), index, restoring);
+      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath && !tab.workbook) ?? fileTab(nextPath, "file"), index, restoring);
       setAnchor({ ...at, nonce: Date.now() });
       setView("preview");
       setBusy(false);
@@ -914,11 +954,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   async function restoreTab(tab: Tab) {
     if (tab.path && tab.baseView === undefined) await openPath(tab.path, undefined, undefined, tab);
-    else selectTab(tab);
+    else selectView(tab);
   }
 
   async function removeTab(id: string) {
-    if (busy) return;
+    if (busy || (id === activeTab.id && activeTab.workbook && !await saveWorkbook())) return;
     const next = closeTab(workspace, id, homeTab);
     if (workspace.active === id && next.active !== id) {
       const target = next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
@@ -1077,7 +1117,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }] : []),
     ...(mobilePanels?.(context) ?? []),
   ];
-  const phoneNote = !!note && noteShown;
+  const phoneNote = !!note && noteShown && !activeTab.workbook;
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
@@ -1171,7 +1211,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDock={phoneDock}
       mobileHome={({ showNote }) => homeView === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote)}
       mobileHomeView={homeView}
-      mobileDocumentBack={() => goHistory(-1)}
+      mobileDocumentBack={() => {
+        if (!activeTab.workbook) return goHistory(-1);
+        void removeTab(activeTab.id);
+        return true;
+      }}
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
@@ -1665,7 +1709,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
         </section>
       )}
-      {note && noteShown && (
+      {note && noteShown && activeTab.workbook && <Suspense fallback={<p role="status">{t("grid.loading", "Loading table…")}</p>}>
+        <WorkbookView key={activeTab.id + ":" + activeTab.workbook.start} host={host} note={note} location={activeTab.workbook}
+          canWrite={canWrite} handle={workbookHandle} onNote={acceptNote} onClose={() => void removeTab(activeTab.id)}
+          openPath={(next, at) => void openPath(next, at)} />
+      </Suspense>}
+      {note && noteShown && !activeTab.workbook && (
         <section>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />
@@ -1700,7 +1749,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               propertiesTarget={mobile || beside ? undefined : propertiesTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
-              onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
+              onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className="editor source-editor">
             {draftConflict && (

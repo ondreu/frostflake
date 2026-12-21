@@ -139,11 +139,11 @@ test("pasting a block past the right or bottom edge writes only cells that exist
   ]);
 });
 
-test("cell focus does not reset the shift-selection anchor", () => {
+test("keyboard range focus preserves its anchor while plain focus updates both endpoints", () => {
   const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
-  const focus = grid.match(/onFocus=\{\(\) => ([^}]+)\}/)?.[1] ?? "";
-  assert.ok(focus.includes("setAt(position)"), `focus must update the active cell: ${focus}`);
-  assert.ok(!focus.includes("setAnchor"), `focus must not reset the range anchor: ${focus}`);
+  assert.match(grid, /movingFocus.current = true;[\s\S]*?\.focus\(\);[\s\S]*?movingFocus.current = false;/);
+  assert.match(grid, /onFocus=\{\(event\) => \{\s*if \(event.target === event.currentTarget && !movingFocus.current\) updateSelection\(position, rangeMode\);/);
+  assert.match(grid, /setAt\(next\);[\s\S]*?if \(!extend\) setAnchor\(next\);/);
 });
 
 test("a range paste starts at the selection's top-left cell", () => {

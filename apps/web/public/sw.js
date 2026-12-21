@@ -44,6 +44,10 @@ async function commit(data) {
   const cache = await caches.open(name);
   const urls = data.urls.filter((path) => typeof path === "string" && !NEVER_PRECACHE.test(new URL(path, self.registration.scope).pathname));
   await cache.addAll(urls.map((path) => new URL(path, self.registration.scope).href));
+  const onDemand = Array.isArray(data.onDemand) ? data.onDemand
+    .filter((path) => typeof path === "string" && /^assets\/[\w.-]+\.js$/.test(path))
+    .map((path) => new URL(path, self.registration.scope).href) : [];
+  await cache.put(MANIFEST, new Response(JSON.stringify(onDemand)));
   // The new cache is complete before the marker moves; old caches are deleted
   // only after that, so a failed fetch never leaves the app without a shell.
   const marker = await caches.open(ACTIVE);
@@ -101,11 +105,21 @@ self.addEventListener("fetch", (event) => {
         ?? await cache.match(new URL("./", scope).href));
       return shell ?? fetch(request);
     }
-    // Only exact build-manifest paths are served from the cache; everything
-    // else goes to the network and is never written into a cache.
+    // Only exact build-manifest paths are eligible for caching, including
+    // optional scripts that are fetched on demand.
     // WASM URLs carry their content hash as ?v= (core.ts wasmUrl); the cache
     // holds one build, so the path alone names the right bytes.
     const hit = cache ? await cache.match(request, { ignoreSearch: target.pathname.endsWith(".wasm") }) : null;
-    return hit ?? fetch(request);
+    if (hit) return hit;
+    const response = await fetch(request);
+    if (cache && response.ok && request.destination === "script") {
+      try {
+        const optional = await cache.match(MANIFEST);
+        if (optional && (await optional.json()).includes(target.href)) await cache.put(request, response.clone());
+      } catch {
+        // The script still loads when a cache write is unavailable.
+      }
+    }
+    return response;
   })());
 });

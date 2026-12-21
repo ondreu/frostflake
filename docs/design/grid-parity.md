@@ -11,6 +11,34 @@ byte patch over the table's own byte range; nothing outside that range changes.
 A user coming from the Obsidian *Markdown Spreadsheets* plugin should recognise
 the keys and tools, without giving up our local-first, portable storage.
 
+## Note workbook (December 21 redesign)
+
+**Open grid** opens a document tab in the centre pane. The Grid uses one
+responsive toolbar with Insert, Delete, Sort and More menus. Filter opens
+its own row of controls. The cell bar accepts plain Markdown values or CSV
+body formulas, and Enter and Tab move through the sheet. Closing the Grid
+or switching sheets waits for the current edit. Markdown headers stay
+visible when scrolling, and column edges support resizing and fitting.
+
+The workbook lists the note's Markdown tables and CSV fences in source order.
+A uniquely named nearest heading supplies the sheet name. Sheets that share
+a heading or have none use their numbered Table names. **+ Sheet** and file
+imports append CSV fences under new headings. An XLSX import gives each
+worksheet its own sheet and adjusts internal references when a heading
+needs a distinct name.
+
+CSV formulas can use a sheet qualifier, for example
+`=SUM('Costs'!B2:B3)`. The shared evaluator follows dependencies across the
+note and treats Markdown table cells as plain values. The cell contains the
+formula text and the Grid displays its computed value. Standalone CSV/TSV
+files, external embeds and inline TSV fences retain their formula behaviour.
+
+CSV export takes the current sheet. XLSX export takes every sheet and renders
+bold, italic, strikethrough and inline code as Excel rich text while preserving
+formulas in CSV sheets. XLSX import restores those styles as Markdown markers
+in CSV text. The workbook's Excel codec loads only when an XLSX action uses
+it, and the web service worker caches the codec after its first request. This section supersedes the older full-screen and workbook rows below.
+
 ## Source and licence (inspiration only)
 
 - Public README and manifest of `ondreu/markdown-spreadsheets`, version 0.16.0,

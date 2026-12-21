@@ -30,12 +30,8 @@ test("N6 Filter rows searches all columns by default", () => {
 
 test("N12 clearing a view sort clears its status line", () => {
   const grid = src("markdown-grid.tsx");
-  const asc = section(grid, "tool(\"sort\"", "tool(\"sortDesc\"");
-  const desc = section(grid, "tool(\"sortDesc\"", "{canWrite && plan && sort !== null");
-  for (const [name, handler] of [["ascending", asc], ["descending", desc]] as const) {
-    has(handler, /setStatus\(sort === (?:false|true) \? "" :/,
-      `${name} toggle clears the status when it turns the sort off`);
-  }
+  const clear = section(grid, 'aria-pressed={sort?.direction === "descending"}', 'data-keep-sort');
+  has(clear, /setSort\(null\); setStatus\(""\);/, "the Clear sort action clears its status");
 });
 
 test("N4 a multi-cell paste is one undoable write", () => {

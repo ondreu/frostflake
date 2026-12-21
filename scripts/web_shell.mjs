@@ -374,8 +374,8 @@ async function captureMatrix() {
         }
         if (values["grid-screenshots"]) {
           await file(app, "Mathematics").click();
-          await app.locator(".note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();
-          await app.getByRole("dialog", { name: "Table", exact: true }).waitFor();
+          await app.locator(".note-table").first().getByRole("button", { name: "Open grid", exact: true }).click();
+          await app.getByRole("region", { name: "Workbook", exact: true }).waitFor();
           const name = `${width}x${height}-${theme}-${density}-grid`;
           await noOverflow(app, name);
           await app.screenshot({ path: join(evidence, `${name}-app.png`), animations: "disabled" });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Synthetic OPFS journeys for in-note tables, Markdown grid tabs and CSV formulas.
 import assert from "node:assert/strict";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
-const evidence = join(root, "test-results", "tables-grid");
+const before = process.argv.includes("--before");
+const evidence = resolve(process.env.FROSTFLAKE_GRID_EVIDENCE ?? join(root, "test-results", "tables-grid"));
+const phase = before ? "before" : "after";
 const browserArg = process.argv.indexOf("--browser");
 const browserName = browserArg >= 0 ? process.argv[browserArg + 1]
   : process.argv.find((arg) => arg.startsWith("--browser="))?.slice("--browser=".length) ?? "chromium";
@@ -29,11 +31,15 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const base = `http://127.0.0.1:${server.address().port}/`;
 await mkdir(evidence, { recursive: true });
 const browser = await playwright[browserName].launch();
+const evidenceDir = join(evidence, phase, browserName);
+await mkdir(evidenceDir, { recursive: true });
 const failures = [];
 const notePath = "Tables grid fixture.md";
 const csvPath = "Tables formulas.csv";
 const original = "\uFEFF# Tables\r\n\r\n| Fruit | Qty |\r\n| --- | --- |\r\n| Pear | 2 |\r\n\r\nBetween.\r\n\r\n| Tool | Count |\r\n| --- | --- |\r\n| Pump | 3 |\r\n\r\nEnd.\r\n";
 const csv = "Qty,Price,Total\r\n2,3,=A2*B2\r\n";
+const workbookPath = "Workbook example.md";
+const workbookSource = "# Workbook example\r\n\r\nKeep this paragraph.\r\n\r\n## Costs\r\n\r\n| Item | Amount |\r\n| --- | --- |\r\n| Pear | 2 |\r\n| Apple | 3 |\r\n\r\n## Empty\r\n\r\n|  |  |\r\n| --- | --- |\r\n|  |  |\r\n\r\n## Totals\r\n\r\n```csv\r\nLabel,Total\r\n**Combined**,=SUM('Costs'!B2:B3)\r\n```\r\n";
 const polishPath = "Grid polish fixture.md";
 const polishOriginal = "# Gradebook\r\n\r\n| Student | Score |\r\n| --- | --- |\r\n| Ada | 900 |\r\n| Bob | 1200 |\r\n| Cleo | 1500 |\r\n\r\nEnd.\r\n";
 
@@ -61,6 +67,154 @@ async function waitSource(page, path, expected) {
   assert.equal(await source(page, path), expected, "the note must contain the expected bytes");
 }
 
+const workbook = (page) => page.getByRole("region", { name: "Workbook", exact: true });
+const closeGrid = (page, device, title) => device === "phone"
+  ? workbook(page).getByRole("button", { name: "Close grid", exact: true }).click()
+  : page.getByRole("button", { name: `Close Grid: ${title}`, exact: true }).click();
+
+async function capture(page, name, state) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: join(evidenceDir, `${name}-${state}.png`), animations: "disabled" });
+}
+
+async function evidenceJourney(page, name, device, excelRequests) {
+  await openNote(page, workbookPath);
+  const openLabel = before ? "Full screen" : "Open grid";
+  const first = page.locator(".preview .note-table").first();
+  await first.getByRole("button", { name: openLabel, exact: true }).click();
+  const panel = before ? page.getByRole("dialog", { name: "Table", exact: true }) : workbook(page);
+  await panel.getByRole("grid").waitFor();
+  await capture(page, name, "filled-and-sheet-tabs");
+  if (before) {
+    for (const [label, state] of [["Cell actions", "insert"], ["Delete row or column", "delete"], ["Export", "more"]]) {
+      const menu = panel.locator(`summary[aria-label="${label}"]`).first();
+      if (device === "phone" && label === "Export") continue;
+      await menu.click();
+      await capture(page, name, state);
+      await menu.click();
+    }
+    if (device === "phone") {
+      const touchMore = panel.getByRole("toolbar", { name: "Grid actions" }).getByRole("button", { name: "More", exact: true });
+      await touchMore.click();
+      await capture(page, name, "more");
+      await touchMore.click();
+    }
+    await panel.getByRole("button", { name: "Sort column ascending (view only)" }).click();
+    await capture(page, name, "sort");
+    await panel.getByRole("button", { name: "Close", exact: true }).click();
+    await page.locator(".preview .note-table").nth(1).getByRole("button", { name: openLabel, exact: true }).click();
+  } else {
+    for (const label of ["Insert", "Sort", "Delete", "More"]) {
+      if (device === "phone" && label === "Delete") {
+        await panel.locator('summary[aria-label="More"]').click();
+        await panel.locator('.grid-menu-section > summary').getByText("Delete", { exact: true }).click();
+        await capture(page, name, "delete");
+        await panel.locator('.grid-menu-section > summary').getByText("Delete", { exact: true }).click();
+        await panel.locator('summary[aria-label="More"]').click();
+        continue;
+      }
+      const menu = panel.locator(`summary[aria-label="${label}"]`);
+      await menu.click();
+      await capture(page, name, label.toLowerCase());
+      await menu.click();
+    }
+    await panel.getByRole("tab", { name: "Empty" }).click();
+    await panel.getByText("Click a cell and type.", { exact: false }).waitFor();
+  }
+  await panel.getByRole("grid").waitFor();
+  await capture(page, name, "empty");
+  if (before) {
+    await panel.getByRole("button", { name: "Close", exact: true }).click();
+    return;
+  }
+  const grid = panel.getByRole("grid");
+  const bar = panel.getByPlaceholder("Type a value", { exact: true });
+  await grid.locator('[data-grid-cell="A1"]').click();
+  await bar.fill("Item");
+  await bar.press("Tab");
+  assert.equal(await panel.getByLabel("Cell reference").textContent(), "B1");
+  await bar.fill("Price");
+  await bar.press("Enter");
+  assert.equal(await panel.getByLabel("Cell reference").textContent(), "B2");
+  await grid.locator('[data-grid-cell="A2"]').click();
+  await bar.fill("Carrot");
+  await bar.press("Enter");
+  await panel.locator('summary[aria-label="Insert"]').click();
+  await panel.getByRole("button", { name: "Insert row below", exact: true }).click();
+  await panel.locator('summary[aria-label="Insert"]').click();
+  await panel.getByRole("button", { name: "Insert column right", exact: true }).click();
+  await page.waitForFunction(async (path) => (await window.pkmSpike.host.readNote(path)).source.includes("| Carrot |"), workbookPath);
+
+  await panel.getByRole("tab", { name: "Costs" }).click();
+  await grid.locator('[data-grid-cell="A2"]', { hasText: "Pear" }).waitFor();
+  const beforeView = await source(page, workbookPath);
+  await panel.locator('summary[aria-label="Sort"]').click();
+  await panel.getByRole("button", { name: "A → Z", exact: true }).click();
+  assert.match(await grid.locator("tbody tr").nth(1).innerText(), /Apple/);
+  assert.equal(await panel.getByRole("searchbox", { name: "Filter rows" }).count(), 0);
+  await panel.getByRole("button", { name: "Filter", exact: true }).click();
+  await panel.getByRole("searchbox", { name: "Filter rows" }).fill("Pear");
+  assert.equal(await grid.locator("tbody tr").count(), 2);
+  assert.equal(await source(page, workbookPath), beforeView, "sort and filter do not write to the note");
+  await panel.getByRole("button", { name: "Filter", exact: true }).click();
+
+  await panel.getByRole("tab", { name: "Totals" }).click();
+  await grid.locator('[data-grid-cell="B2"]', { hasText: /^5$/ }).waitFor();
+  assert.ok(await panel.getByPlaceholder("Type a value or =formula").isVisible());
+  await capture(page, name, "csv-formula");
+  await panel.getByRole("button", { name: "+ Sheet", exact: true }).click();
+  await panel.getByRole("tab", { name: "Sheet 4", exact: true }).waitFor();
+  await panel.getByRole("tab", { name: "Totals" }).click();
+  await grid.locator('[data-grid-cell="B2"]', { hasText: /^5$/ }).waitFor();
+
+  async function download(label) {
+    await panel.locator('summary[aria-label="More"]').click();
+    await panel.locator('.grid-menu-section > summary').getByText("Export", { exact: true }).click();
+    const response = page.waitForEvent("download");
+    await panel.getByRole("button", { name: label, exact: true }).click();
+    const result = await response;
+    const bytes = readFileSync(await result.path());
+    await panel.locator('summary[aria-label="More"]').click();
+    return bytes;
+  }
+
+  const csvBytes = await download("Export CSV");
+  assert.match(csvBytes.toString("utf8"), /\*\*Combined\*\*,=SUM\('Costs'!B2:B3\)/);
+  await panel.locator('input[type="file"]').setInputFiles({ name: "Csv round trip.csv", mimeType: "text/csv", buffer: csvBytes });
+  await panel.getByRole("tab", { name: "Csv round trip", exact: true }).waitFor();
+  const csvRoundTrip = await source(page, workbookPath);
+  assert.ok(csvRoundTrip.startsWith(beforeView.split("## Empty")[0]), "imports leave earlier Markdown bytes intact");
+  assert.match(csvRoundTrip, /## Csv round trip\r\n\r\n```csv\r\nLabel,Total\r\n\*\*Combined\*\*,=SUM/);
+
+  assert.deepEqual(excelRequests, [], "opening the workbook and using CSV must not fetch Excel");
+  const xlsx = await download("Export workbook as XLSX");
+  assert.ok(excelRequests.some((url) => url.includes("exceljs.min-")), "the first XLSX action fetches Excel");
+  assert.equal(xlsx.subarray(0, 2).toString(), "PK");
+  const { Workbook } = createRequire(new URL("../apps/web/package.json", import.meta.url))("exceljs");
+  const excel = new Workbook();
+  await excel.xlsx.load(xlsx);
+  assert.equal(excel.worksheets.length, 5);
+  const totalSheet = excel.getWorksheet("Totals");
+  assert.equal(totalSheet.getCell("A2").value.richText[0].font.bold, true);
+  assert.equal(totalSheet.getCell("A2").text, "Combined");
+  assert.equal(totalSheet.getCell("B2").formula, "SUM('Costs'!B2:B3)");
+  await panel.locator('input[type="file"]').setInputFiles({ name: "Workbook round trip.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: xlsx });
+  await panel.getByRole("tab", { name: "Totals (2)", exact: true }).waitFor();
+  const after = await source(page, workbookPath);
+  assert.ok(after.startsWith(csvRoundTrip), "XLSX import appends all worksheets in one edit");
+  assert.match(after.slice(csvRoundTrip.length), /\*\*Combined\*\*,=SUM\('Costs \(2\)'!B2:B3\)/);
+
+  await panel.getByRole("tab", { name: "Totals (2)", exact: true }).click();
+  await grid.locator('[data-grid-cell="B2"]', { hasText: /^5$/ }).waitFor();
+  await panel.getByRole("tab", { name: "Totals", exact: true }).click();
+  await grid.locator('[data-grid-cell="A2"]').click();
+  await panel.getByPlaceholder("Type a value or =formula").fill("Saved on close");
+  await closeGrid(page, device, "Workbook example");
+  await panel.waitFor({ state: "detached" });
+  assert.match(await source(page, workbookPath), /Saved on close,=SUM/);
+}
+
+
 try {
   for (const [device, viewport] of [["desktop", { width: 1440, height: 900 }], ["phone", { width: 412, height: 915 }]]) {
     for (const theme of ["light", "dark"]) {
@@ -69,6 +223,10 @@ try {
       const context = await browser.newContext({ viewport, ...(device === "phone" && browserName === "chromium" ? { isMobile: true, hasTouch: true } : {}) });
       let page;
       try {
+        const excelRequests = [];
+        context.on("request", (request) => {
+          if (/\/assets\/(?:exceljs\.min|grid-excel)-[\w-]+\.js(?:\?|$)/.test(request.url())) excelRequests.push(request.url());
+        });
         page = await context.newPage();
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
@@ -76,19 +234,25 @@ try {
         page.setDefaultTimeout(10_000);
         await page.addInitScript((mode) => {
           const settings = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
-          localStorage.setItem("pkm-settings", JSON.stringify({ ...settings, mode, density: "comfortable" }));
+          localStorage.setItem("pkm-settings", JSON.stringify({ ...settings, mode, density: mode === "dark" ? "compact" : "comfortable" }));
         }, theme);
         await page.goto(`${base}?store=opfs`);
         await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
-        await page.evaluate(async ({ notePath, original, csvPath, csv, polishPath, polishOriginal }) => {
+        await page.evaluate(async ({ notePath, original, csvPath, csv, polishPath, polishOriginal, workbookPath, workbookSource }) => {
           const bytes = (text) => new TextEncoder().encode(text);
           await window.pkmSpike.store.put(notePath, bytes(original));
           await window.pkmSpike.store.put(csvPath, bytes(csv));
           await window.pkmSpike.store.put(polishPath, bytes(polishOriginal));
-        }, { notePath, original, csvPath, csv, polishPath, polishOriginal });
+          await window.pkmSpike.store.put(workbookPath, bytes(workbookSource));
+        }, { notePath, original, csvPath, csv, polishPath, polishOriginal, workbookPath, workbookSource });
         await page.reload();
         await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
         await page.locator(`html[data-theme="${theme}"]`).waitFor();
+        await evidenceJourney(page, name, device, excelRequests);
+        if (before) {
+          console.log(`PASS ${name}: baseline screenshots`);
+          continue;
+        }
         await openNote(page, notePath);
         const first = page.locator(".preview .note-table").first();
         await first.locator('[data-cell="1:0"]').click();
@@ -101,31 +265,40 @@ try {
         const inlineEdited = original.replace("| Pear | 2 |", "| Pear fresh | 2 |");
         await waitSource(page, notePath, inlineEdited);
         assert.equal(await first.locator(".table-tools button.secondary").count(), 0);
-        await page.screenshot({ path: join(evidence, `${name}-note.png`), animations: "disabled" });
+        await page.screenshot({ path: join(evidenceDir, `${name}-note.png`), animations: "disabled" });
 
-        await first.getByRole("button", { name: "Full screen", exact: true }).click();
-        const dialog = page.getByRole("dialog", { name: "Table", exact: true });
+        await first.getByRole("button", { name: "Open grid", exact: true }).click();
+        const dialog = workbook(page);
         const grid = dialog.getByRole("grid", { name: "Table" });
         await grid.waitFor();
+        await grid.locator('[data-grid-cell="A1"]').click();
+        const destination = await grid.locator('[data-grid-cell="B2"]').boundingBox();
+        assert.ok(destination, "the destination cell is visible");
+        await page.mouse.move(destination.x + destination.width / 2, destination.y + destination.height / 2);
+        await page.mouse.down();
+        try {
+          assert.deepEqual(await grid.locator('[aria-selected="true"]').evaluateAll((cells) =>
+            cells.map((cell) => cell.getAttribute("data-grid-cell"))), ["B2"],
+          "moving focus must not select the intervening range before click");
+        } finally {
+          await page.mouse.up();
+        }
         if (device === "phone") {
           const ribbon = dialog.getByRole("toolbar", { name: "Grid formatting" });
           const ribbonBox = await ribbon.boundingBox();
-          assert.ok(ribbonBox && ribbonBox.height <= 68, "phone grid tools fit one scrollable row");
-          const actions = dialog.getByRole("toolbar", { name: "Grid actions" });
-          for (const label of ["Edit", "Range", "Undo", "Redo", "Copy", "Paste", "Add row", "More"]) {
-            const box = await actions.getByRole("button", { name: label, exact: true }).boundingBox();
-            assert.ok(box && box.width >= 44 && box.height >= 44, `${label} needs a touch-sized target`);
+          assert.ok(ribbonBox && ribbonBox.height <= 68, "phone grid tools fit one row");
+          for (const label of ["Undo", "Redo", "Filter"]) {
+            const box = await ribbon.getByRole("button", { name: label, exact: true }).boundingBox();
+            assert.ok(box && box.width >= 44 && box.height >= 44, `${label} has a touch-sized target`);
           }
-          await actions.getByRole("button", { name: "More", exact: true }).click();
-          await actions.getByRole("button", { name: "Fill down", exact: true }).waitFor();
-          await actions.getByRole("button", { name: "Widen column", exact: true }).waitFor();
-          await actions.getByRole("button", { name: "More", exact: true }).click();
           await grid.locator('[data-grid-cell="B2"]').click();
-          await actions.getByRole("button", { name: "Range", exact: true }).click();
+          await dialog.locator('summary[aria-label="More"]').click();
+          await dialog.getByRole("button", { name: "Range", exact: true }).click();
           await grid.locator('[data-grid-cell="A2"]').click();
           assert.equal(await grid.locator('[data-grid-cell="A2"]').getAttribute("aria-selected"), "true");
           assert.equal(await grid.locator('[data-grid-cell="B2"]').getAttribute("aria-selected"), "true");
-          await actions.getByRole("button", { name: "Range", exact: true }).click();
+          await dialog.locator('summary[aria-label="More"]').click();
+          await dialog.getByRole("button", { name: "Range", exact: true }).click();
         }
         assert.equal((await grid.locator('[data-grid-cell="A2"]').textContent())?.trim(), "Pear fresh");
         await grid.locator('[data-grid-cell="B2"]').click();
@@ -139,16 +312,16 @@ try {
         await grid.locator('[data-grid-cell="B2"]', { hasText: "=2+2" }).waitFor();
         const tabs = dialog.getByRole("tablist", { name: "Tables in this note" });
         assert.equal(await tabs.getByRole("tab").count(), 2);
-        await tabs.getByRole("tab", { name: "Tool · Count" }).click();
-        await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Tool · Count" }).waitFor();
+        await tabs.getByRole("tab", { name: "Table 2" }).click();
+        await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Table 2" }).waitFor();
         await grid.locator('[data-grid-cell="B2"]').click();
         const secondBar = dialog.getByRole("textbox", { name: "Cell contents" });
         await secondBar.fill("8");
         await secondBar.press("Enter");
         const finalNote = literal.replace("| Pump | 3 |", "| Pump | 8 |");
         await waitSource(page, notePath, finalNote);
-        await page.screenshot({ path: join(evidence, `${name}-grid.png`), animations: "disabled" });
-        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+        await page.screenshot({ path: join(evidenceDir, `${name}-grid.png`), animations: "disabled" });
+        await closeGrid(page, device, "Tables grid fixture");
         await dialog.waitFor({ state: "detached" });
 
         // Grid polish: a %%cf comment formats matching cells in plain Markdown,
@@ -158,14 +331,14 @@ try {
         await page.waitForFunction(() => document.querySelector("nav"));
         await page.waitForTimeout(500);
         await openNote(page, polishPath);
-        await page.locator(".preview .note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();
-        const polishDialog = page.getByRole("dialog", { name: "Table", exact: true });
+        await page.locator(".preview .note-table").first().getByRole("button", { name: "Open grid", exact: true }).click();
+        const polishDialog = workbook(page);
         const polishGrid = polishDialog.getByRole("grid", { name: "Table" });
         await polishGrid.waitFor();
         await polishGrid.locator('[data-grid-cell="B2"]').click();
         await page.keyboard.press("Shift+ArrowDown");
         await page.keyboard.press("Shift+ArrowDown");
-        await polishDialog.locator('summary[aria-label="Cell actions"]').click();
+        await polishDialog.locator('summary[aria-label="More"]').click();
         await polishDialog.getByRole("button", { name: "Conditional formatting…", exact: true }).click();
         const cf = polishDialog.getByRole("form", { name: "Conditional formatting", exact: true });
         await cf.waitFor();
@@ -201,16 +374,22 @@ try {
         await polishBar.fill(longText);
         await polishBar.press("Enter");
         await waitSource(page, polishPath, ruled.replace("| Ada |", "| " + longText + " |"));
+        const defaultWidth = await polishGrid.locator('th[data-column-header="0"]').boundingBox();
+        assert.ok(defaultWidth && defaultWidth.width >= 115 && defaultWidth.width <= 125,
+          `a long value keeps the default column width (got ${defaultWidth?.width})`);
         await polishGrid.locator('[data-grid-cell="A2"]').click();
         if (device === "phone") {
-          await polishDialog.getByRole("toolbar", { name: "Grid actions" })
-            .getByRole("button", { name: "Edit", exact: true }).click();
+          await polishDialog.locator('summary[aria-label="More"]').click();
+          await polishDialog.getByRole("button", { name: "Edit", exact: true }).click();
         } else {
           await page.keyboard.press("F2");
         }
         const popout = polishDialog.getByRole("dialog", { name: "Edit cell A2", exact: true });
         await popout.waitFor();
         const popoutText = popout.getByLabel("Cell text", { exact: true });
+        if (device === "phone") {
+          await page.getByRole("toolbar", { name: "Markdown actions", exact: true }).waitFor({ state: "hidden" });
+        }
         await popoutText.fill("long line one\nline two");
         await popoutText.press("Escape");
         assert.equal(await popout.count(), 0, "Escape closes the pop-out editor");
@@ -225,7 +404,7 @@ try {
         await waitSource(page, polishPath, polished);
         await polishGrid.locator('[data-grid-cell="A2"]').waitFor();
         assert.equal((await polishGrid.locator('[data-grid-cell="A2"]').textContent())?.trim(), "Ada line one Ada line two");
-        await polishDialog.getByRole("button", { name: "Close", exact: true }).click();
+        await closeGrid(page, device, "Grid polish fixture");
         await polishDialog.waitFor({ state: "detached" });
         await page.goto(`${base}?store=opfs`);
         await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
@@ -243,7 +422,7 @@ try {
         failures.push({ name, message: error?.message ?? String(error) });
         console.error(`FAIL ${name}: ${error?.message ?? error}`);
         if (page) {
-          await page.screenshot({ path: join(evidence, `${name}-failure.png`), animations: "disabled" }).catch(() => {});
+          await page.screenshot({ path: join(evidenceDir, `${name}-failure.png`), animations: "disabled" }).catch(() => {});
           console.error("Visible navigation:", await page.locator("nav").evaluateAll((nodes) => nodes.map((node) => ({
             label: node.getAttribute("aria-label"), text: node.textContent?.slice(0, 400), visible: !!node.getClientRects().length,
           }))).catch(() => []));
