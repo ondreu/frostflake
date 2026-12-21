@@ -63,14 +63,18 @@ const parts = async (page, path) => JSON.parse((await page.evaluate(async (at) =
   return window.pkmSpike.core.drawingRead(at, text);
 }, path)).scene).elements.filter((element) => !element.isDeleted).map((element) => element.type);
 
+function watch(page, name) {
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (error) => failures.push(`${name}: page error: ${error.message}`));
+}
 async function start(name, phone, dark) {
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 },
     colorScheme: dark ? "dark" : "light", hasTouch: phone, acceptDownloads: true,
   });
-  page.setDefaultTimeout(8000);
-  page.on("pageerror", (error) => failures.push(`${name}: page error: ${error.message}`));
-  await page.route((address) => !address.href.startsWith("http://127.0.0.1"), (route) => route.abort());
+  await context.route((address) => !address.href.startsWith("http://127.0.0.1"), (route) => route.abort());
+  const page = await context.newPage();
+  watch(page, name);
   await page.goto(url);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
   await page.evaluate((text) => window.pkmSpike.store.put("Pumpa.md", new TextEncoder().encode(text)), NOTE);
@@ -104,7 +108,7 @@ const menu = (page) => page.locator(".drawing-canvas .main-menu-trigger").click(
 
 async function run(phone, dark) {
   const name = `${phone ? "phone" : "desktop"}-${dark ? "dark" : "light"}`;
-  const page = await start(name, phone, dark);
+  let page = await start(name, phone, dark);
   const shot = (what) => page.screenshot({ path: join(evidence, `${name}-${what}.png`) });
   let broken = false;
   // Each step stands on the one before.
@@ -222,6 +226,8 @@ async function run(phone, dark) {
   });
   else await back(page, phone);
 
+  if (!phone && !dark) await leaving(page, step, (next) => { page = next; });
+
   await step("a second drawing gets a free name; left empty, the note says how to begin", async () => {
     await insertDrawing(page);
     await canvas(page).waitFor();
@@ -236,6 +242,145 @@ async function run(phone, dark) {
     await page.locator(`.drawing-editor[data-path="${path}"]`).waitFor();
   });
   await page.close();
+}
+
+/** What was drawn a moment ago stays, however the drawing is left; and what a file says cannot leave its picture. */
+async function leaving(page, step, onPage) {
+  const context = page.context();
+  const path = "Excalidraw/Schéma.excalidraw.md";
+  const open = async (target = page) => {
+    await target.locator(`[data-drawing-saved]`).waitFor({ state: "detached" });
+    await target.locator(".drawing-embed").click();
+    await canvas(target).waitFor();
+    await target.waitForTimeout(500);
+  };
+  const line = async (target, at) => {
+    await target.locator('.drawing-canvas [data-testid="toolbar-line"]').locator("..").click();
+    await stroke(target, [0.3, at], [0.4, at]);
+  };
+  let count = (await parts(page, path)).length;
+  const holds = async (target, at, what) => {
+    count += 1;
+    assert.equal((await until(() => parts(target, at), (found) => found.length === count)).length, count, what);
+  };
+
+  await step("a stroke just before a new name, and one while the file moves, are kept", async () => {
+    await open();
+    // The file moves slowly, so that there is time to draw meanwhile.
+    await page.evaluate(() => {
+      const { host } = window.pkmSpike;
+      const move = host.moveNote;
+      host.moveNote = async (...all) => { window.moving = true; await new Promise((done) => setTimeout(done, 700)); host.moveNote = move; return move.apply(host, all); };
+    });
+    await page.locator('.drawing-canvas [data-testid="toolbar-line"]').locator("..").click();
+    await stroke(page, [0.3, 0.3], [0.4, 0.3]);
+    await page.evaluate(() => document.querySelector(".drawing-bar [data-document-title]").click());
+    await page.locator(".drawing-bar input").fill("Plán");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.moving);
+    await line(page, 0.35);
+    await page.locator('.drawing-editor[data-path="Excalidraw/Plán.excalidraw.md"]').waitFor();
+    count += 1;
+    await holds(page, "Excalidraw/Plán.excalidraw.md", "both strokes");
+    assert.equal(await read(page, path), null);
+  });
+  const now = "Excalidraw/Plán.excalidraw.md";
+  await step("a stroke just before a new name is still there to draw on", async () => {
+    await page.locator('[data-drawing-saved="saved"]').waitFor();
+    await line(page, 0.4);
+    await holds(page, now, "no conflict with the file after its move");
+    assert.equal(await page.locator(".drawing-conflict").count(), 0);
+  });
+  await step("a drawing that cannot be saved keeps its name until it can", async () => {
+    await page.evaluate(() => {
+      const { host } = window.pkmSpike;
+      window.kept = host.editNote;
+      host.editNote = () => Promise.reject({ kind: "failed", code: "storage_failed", message: "full" });
+    });
+    await line(page, 0.45);
+    await page.locator('[data-drawing-saved="failed"]').waitFor();
+    await page.locator(".drawing-bar [data-document-title]").click();
+    await page.locator(".drawing-bar input").fill("Jinak");
+    await page.keyboard.press("Enter");
+    await page.getByText("The drawing is not saved yet").first().waitFor();
+    await page.evaluate(() => { window.pkmSpike.host.editNote = window.kept; });
+    await page.keyboard.press("Escape");
+    await page.locator('[data-drawing-saved="failed"] button').click();
+    await holds(page, now, "saved once it can be");
+  });
+  await step("a stroke just before the app's tab closes is kept", async () => {
+    await line(page, 0.5);
+    await page.getByRole("tab", { name: "Plán" }).click({ button: "middle" });
+    await holds(page, now, "the app's tab");
+  });
+  const close = async () => {
+    let asked = 0;
+    page.once("dialog", (seen) => { asked += 1; void seen.accept(); });
+    await line(page, 0.55);
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    assert.equal(asked, 0, "the stroke is safe, so the browser does not ask");
+    page = await context.newPage();
+    onPage(page);
+    watch(page, "desktop-light");
+    await page.goto(url);
+    await page.waitForFunction(() => window.pkmSpike);
+    await canvas(page).waitFor();
+  };
+  await step("a stroke just before the browser's tab closes is kept", async () => {
+    await page.locator('[data-explorer-note="Pumpa.md"]').click();
+    await open();
+    await close();
+    await holds(page, now, "the browser's tab");
+    await page.locator('[data-drawing-saved="saved"]').waitFor();
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("pkm.drawing."))), [], "nothing stays behind on the device");
+  });
+  await step("when the file changed meanwhile, the person chooses", async () => {
+    await page.waitForTimeout(500);
+    // The file changes after the page is gone and before the drawing opens again.
+    const before = await read(page, now);
+    await line(page, 0.6);
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    const key = await page.evaluate(() => { const name = Object.keys(localStorage).find((item) => item.startsWith("pkm.drawing.")); return [name, localStorage.getItem(name)]; });
+    count += 1;
+    await until(() => parts(page, now), (found) => found.length === count);
+    await page.locator('[data-drawing-saved="saved"]').waitFor();
+    const theirs = before.replace("# Excalidraw Data", "Jinde.\n\n# Excalidraw Data");
+    await page.evaluate(async ([at, text, [name, value]]) => {
+      await window.pkmSpike.store.put(at, new TextEncoder().encode(text));
+      localStorage.setItem(name, value);
+    }, [now, theirs, key]);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await page.locator(".drawing-conflict").waitFor();
+    assert.equal(await read(page, now), theirs, "nothing is written before the choice");
+    await page.getByRole("button", { name: "Keep my drawing" }).click();
+    assert.equal((await until(() => parts(page, now), (found) => found.length === count)).length, count);
+    assert.match(await read(page, now), /Jinde\./);
+    await page.locator('[data-drawing-saved="saved"]').waitFor();
+  });
+  await step("colours from the file stay out of the picture and the saved file unless they are plain", async () => {
+    const bad = "url(https://example.invalid/leak)";
+    await page.evaluate(async ([at, colour]) => {
+      const { store, core } = window.pkmSpike;
+      const text = new TextDecoder().decode((await store.read(at)).bytes);
+      const scene = JSON.parse(core.drawingRead(at, text).scene);
+      for (const element of scene.elements) { element.strokeColor = colour; element.backgroundColor = colour; }
+      scene.appState.viewBackgroundColor = colour;
+      await store.put(at, new TextEncoder().encode(text.replace(/```(?:compressed-json|json)\n[\s\S]*?\n```/, () => "```json\n" + JSON.stringify(scene) + "\n```")));
+    }, [now, bad]);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await page.locator('[data-explorer-note="Pumpa.md"]').click();
+    await page.locator(".drawing-embed .drawing-picture svg").waitFor();
+    assert.ok(!(await page.locator(".drawing-embed").innerHTML()).includes("example.invalid"), "the note's picture");
+    await open();
+    await menu(page);
+    const [file] = await Promise.all([page.waitForEvent("download"), page.locator('[data-drawing-save="svg"]').click()]);
+    assert.ok(!(await readFile(await file.path(), "utf8")).includes("example.invalid"), "the saved SVG");
+    await back(page, false);
+  });
 }
 
 await Promise.all([run(false, false), run(false, true), run(true, false), run(true, true)]);

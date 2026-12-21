@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { errorMessage, type NoteHost, type Patch, type Snapshot } from "./host";
-import { drawingSaved, initialScene, loadExcalidrawFonts, parseScene, sceneForSave, type DrawingApi, type DrawingScene } from "./drawing-model";
+import { drawingSaved, holdDrawing, initialScene, keepDrawing, keptDrawing, keptState, loadExcalidrawFonts, parseScene, sceneForSave, type DrawingApi, type DrawingScene } from "./drawing-model";
 import { useDarkMode } from "./settings";
 
 // An Excalidraw drawing in the document panel. The scene JSON comes from the
@@ -29,10 +29,12 @@ async function readScene(host: NoteHost, snapshot: Snapshot): Promise<DrawingSce
   return parseScene(data.scene);
 }
 
-export function DrawingEditor({ host, note, canWrite, title, back, onNote, onStatus, onRecovery }: {
+export function DrawingEditor({ host, note, canWrite, vaultKey, title, back, onNote, onStatus, onRecovery }: {
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
+  /** Names this vault in the device's own storage. */
+  vaultKey?: string;
   /** The drawing's name, which renames it. */
   title: ReactNode;
   /** The way back to the note the drawing was opened from. */
@@ -49,6 +51,8 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
   /** A drawing with nothing in it says how to begin. */
   const [empty, setEmpty] = useState(false);
   const api = useRef<DrawingApi | null>(null);
+  /** Excalidraw has loaded: a choice about a kept drawing needs it. */
+  const [ready, setReady] = useState(false);
   /** The latest snapshot of this file: what the next save plans and writes against. */
   const current = useRef<Snapshot>(note);
   /** The file's scene (its source and appState) that every save is built from. */
@@ -68,6 +72,8 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
   const running = useRef(0);
   /** Autosave is stopped after a conflict until the person picks a version. */
   const stopped = useRef(false);
+  /** This device holds the drawing, because the page was closing before a save was done. */
+  const kept = useRef(false);
   /** False once the editor is gone: a save that finishes later must not replace another note. */
   const alive = useRef(true);
   const theme = dark ? "dark" : "light";
@@ -102,11 +108,11 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
     const saved = await host.editNote({ path: snapshot.path, revision: snapshot.revision, patches: [patch] });
     current.current = saved;
     baseline.current = text;
+    if (pending.current === null) dropKept();
     drawingSaved(saved.path);
     if (saved.recovery_id) handlers.current.onRecovery?.(saved.recovery_id);
-    if (alive.current) {
-      handlers.current.onNote(saved);
-    }
+    // Only the file with this path takes it, also when this editor is gone and another one shows the file.
+    handlers.current.onNote(saved);
   }
 
   /** Queues a save; saves run in order, and a conflict or recovery stops autosave. */
@@ -123,17 +129,13 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
         const result = error as { kind?: string; recovery_id?: string } | null;
         if (result?.kind === "conflict") {
           stopped.current = true;
-          if (alive.current) {
-            setConflict(true);
-            handlers.current.onStatus("The drawing changed outside this editor.");
-          }
+          if (alive.current) setConflict(true);
+          handlers.current.onStatus("The drawing changed outside this editor.");
         } else if (result?.kind === "recovery_required" && result.recovery_id) {
           stopped.current = true;
           handlers.current.onRecovery?.(result.recovery_id);
           if (alive.current) handlers.current.onStatus("Review the saved recovery versions before editing again.");
-        } else if (alive.current) {
-          handlers.current.onStatus(errorMessage(error));
-        }
+        } else handlers.current.onStatus(errorMessage(error));
         // The next stroke, or the button in the bar, tries again.
         failed.current = text;
         if (alive.current) setSaving("failed");
@@ -144,20 +146,76 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
     });
   }
 
+  /** Saves at once what waits for its delay, or what could not be saved before. */
+  function saveNow() {
+    const text = pending.current ?? failed.current;
+    if (text === null || stopped.current) return;
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    enqueue(text);
+  }
+  function dropKept() {
+    if (kept.current && keepDrawing(vaultKey, current.current.path, null)) kept.current = false;
+  }
+  /** Keeps what is not saved on this device; false when that cannot be done. */
+  function keep(): boolean {
+    if (!unsaved()) return true;
+    if (!api.current || !scene.current) return false;
+    const text = sceneText(scene.current, api.current.getSceneElementsIncludingDeleted(), api.current.getAppState(), api.current.getFiles());
+    kept.current = keepDrawing(vaultKey, current.current.path, { revision: current.current.revision, scene: text }) || kept.current;
+    return kept.current;
+  }
+  /** The scene to open: the file's, or the one this device kept when the page closed on it. */
+  function resume(file: DrawingScene): DrawingScene {
+    const mine = canWrite ? keptDrawing(vaultKey, note.path) : null;
+    if (!mine) return file;
+    kept.current = true;
+    const state = keptState(mine, current.current.revision, file);
+    if (state === "saved") { dropKept(); return file; }
+    const shown = parseScene(mine.scene);
+    touched.current = true;
+    if (state === "save") enqueue(sceneText(file, shown.elements, shown.appState, shown.files));
+    else {
+      stopped.current = true;
+      setConflict(true);
+      setSaving("failed");
+    }
+    return { ...file, elements: shown.elements, files: shown.files, appState: { ...file.appState, viewBackgroundColor: shown.appState.viewBackgroundColor } };
+  }
+  const unsaved = () => pending.current !== null || failed.current !== null || running.current > 0 || stopped.current;
+
+  // A new name or place for the file waits for what is drawn, and what is
+  // drawn meanwhile is saved to the file where it is then.
+  useEffect(() => holdDrawing(note.path, (change) => {
+    saveNow();
+    const done = chain.current.then(async () => {
+      if (stopped.current || failed.current !== null) throw new Error(t("drawing.saveFirst", "The drawing is not saved yet. Save it first."));
+      current.current = await change(current.current);
+      return current.current;
+    });
+    chain.current = done.then(() => {}, () => {});
+    return done;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [note.path]);
+
   // Opens the drawing once per file (the parent keys this editor by path).
   useEffect(() => {
     alive.current = true;
     let live = true;
     adopt(note).then(
-      (parsed) => { if (!live) return; setEmpty(!hasParts(parsed.elements)); setStart({ data: initialScene(parsed, theme) }); },
+      (parsed) => {
+        if (!live) return;
+        const shown = resume(parsed);
+        setEmpty(!hasParts(shown.elements));
+        setStart({ data: initialScene(shown, theme) });
+      },
       (error) => { if (live) setStart({ error: errorMessage(error) }); },
     );
     return () => {
       live = false;
       alive.current = false;
       // A change still waiting for its delay is saved, not dropped.
-      window.clearTimeout(timer.current);
-      if (pending.current !== null && !stopped.current) enqueue(pending.current);
+      saveNow();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note.path]);
@@ -166,8 +224,8 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
   // when nothing here is unsaved. Our own saves already match the revision.
   useEffect(() => {
     if (note.path !== current.current.path || note.revision === current.current.revision) return;
-    const unsaved = pending.current !== null || timer.current !== undefined || running.current > 0;
-    if (unsaved || !scene.current) return;
+    const waiting = pending.current !== null || timer.current !== undefined || running.current > 0;
+    if (waiting || !scene.current) return;
     let live = true;
     adopt(note).then((parsed) => {
       if (!live || !api.current) return;
@@ -203,16 +261,30 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
     }, SAVE_DELAY_MS);
   }
 
-  /** Saves what waits for its delay now: the app is going into the background. */
+  // The app goes into the background or closes, or the pointer leaves the page
+  // on its way to the browser's own tabs: save now. A closing page keeps what
+  // is not saved on this device; only when that fails does the browser ask.
   useEffect(() => {
-    const now = () => {
-      if (document.visibilityState !== "hidden" || pending.current === null || stopped.current) return;
-      window.clearTimeout(timer.current);
-      timer.current = undefined;
-      enqueue(pending.current);
+    const hidden = () => { if (document.visibilityState === "hidden") { saveNow(); keep(); } };
+    const closing = () => { saveNow(); keep(); };
+    const left = () => { if (pending.current !== null) saveNow(); };
+    const guard = (event: BeforeUnloadEvent) => {
+      saveNow();
+      if (keep()) return;
+      event.preventDefault();
+      event.returnValue = true;
     };
-    document.addEventListener("visibilitychange", now);
-    return () => document.removeEventListener("visibilitychange", now);
+    document.addEventListener("visibilitychange", hidden);
+    document.documentElement.addEventListener("pointerleave", left);
+    window.addEventListener("pagehide", closing);
+    window.addEventListener("beforeunload", guard);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      document.documentElement.removeEventListener("pointerleave", left);
+      window.removeEventListener("pagehide", closing);
+      window.removeEventListener("beforeunload", guard);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** A save that failed for another reason than a change elsewhere is tried again as the drawing stands now. */
@@ -238,6 +310,8 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
       const fresh = await host.readNote(current.current.path);
       const parsed = await adopt(fresh);
       stopped.current = false;
+      failed.current = null;
+      dropKept();
       setConflict(false);
       setSaving("saved");
       setEmpty(!hasParts(parsed.elements));
@@ -281,8 +355,8 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
         <div className="notice drawing-conflict" role="alert">
           <p>The drawing changed outside this editor.</p>
           <div className="actions">
-            <button type="button" onClick={() => void reload()}>Reload latest version</button>
-            <button type="button" className="secondary" onClick={() => void keepMine()}>Keep my drawing</button>
+            <button type="button" disabled={!ready} onClick={() => void reload()}>Reload latest version</button>
+            <button type="button" className="secondary" disabled={!ready} onClick={() => void keepMine()}>Keep my drawing</button>
           </div>
         </div>
       )}
@@ -295,7 +369,7 @@ export function DrawingEditor({ host, note, canWrite, title, back, onNote, onSta
             viewModeEnabled={!canWrite}
             fresh={canWrite && empty}
             onPicture={picture}
-            onApi={(next) => { api.current = next; }}
+            onApi={(next) => { api.current = next; setReady(true); }}
             onChange={changed}
           />
         </Suspense>

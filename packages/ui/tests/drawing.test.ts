@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SCENE_SOURCE, createDrawing, drawingAttemptName, drawingName, initialScene, isDrawingPath, joinPath,
-  drawingNameFor, newDrawingName, parseScene, sceneForSave,
+  drawingNameFor, holdDrawing, keptState, newDrawingName, parseScene, pictureBackground, pictureParts, sceneForSave, withDrawingSaved,
 } from "../src/drawing-model.ts";
+import type { Snapshot } from "../src/host.ts";
 
 test("drawing paths and names: both Obsidian forms, and the default name of a new drawing", () => {
   assert.equal(isDrawingPath("Pump.excalidraw.md"), true);
@@ -106,4 +107,38 @@ test("a drawing made in a note is named after the note, and its name fits a link
     return { path, source: "", revision: "r1" };
   } };
   assert.equal((await createDrawing(host as never, "Excalidraw", drawingNameFor("Pump.md"))).path, "Excalidraw/Pump – drawing 2.excalidraw.md");
+});
+
+test("a picture takes only plain colours from the file, no links and no image from the network", () => {
+  const evil = 'url(https://example.invalid/x)';
+  const shown = pictureParts({
+    elements: [{ id: "a", type: "rectangle", strokeColor: evil, backgroundColor: 'red" onload="x', link: "https://example.invalid" },
+      { id: "b", type: "line", strokeColor: "#e03131", backgroundColor: "rgba(1, 2, 3, 0.5)" }, { id: "c", isDeleted: true }],
+    files: { one: { dataURL: "data:image/png;base64,AA" }, two: { dataURL: "https://example.invalid/i.png" } },
+  });
+  assert.deepEqual(shown.elements.map((item) => [item.id, item.strokeColor, item.backgroundColor, item.link]),
+    [["a", "#1e1e1e", "transparent", null], ["b", "#e03131", "rgba(1, 2, 3, 0.5)", null]]);
+  assert.deepEqual(Object.keys(shown.files), ["one"]);
+  assert.equal(pictureBackground({ appState: { viewBackgroundColor: evil } }), "#ffffff");
+  assert.equal(pictureBackground({ appState: { viewBackgroundColor: "#eeeeee" } }), "#eeeeee");
+});
+
+test("a file moves with the snapshot its open drawing saved, and without one as it is", async () => {
+  const saved = { path: "a.excalidraw.md", revision: "2", source: "" } as Snapshot;
+  const seen: (string | undefined)[] = [];
+  const move = async (from?: Snapshot) => { seen.push(from?.revision); return { ...saved, path: "b.excalidraw.md" }; };
+  const release = holdDrawing(saved.path, (change) => change(saved));
+  await withDrawingSaved(saved.path, move);
+  await withDrawingSaved("other.md", move);
+  release();
+  await withDrawingSaved(saved.path, move);
+  assert.deepEqual(seen, ["2", undefined, undefined]);
+});
+
+test("a drawing kept as the page closed is saved, dropped or asked about", () => {
+  const file = parseScene(SCENE);
+  const mine = JSON.stringify({ ...JSON.parse(SCENE), elements: [...file.elements, { id: "new" }] });
+  assert.equal(keptState({ revision: "1", scene: SCENE }, "2", file), "saved");
+  assert.equal(keptState({ revision: "1", scene: mine }, "1", file), "save");
+  assert.equal(keptState({ revision: "1", scene: mine }, "2", file), "conflict");
 });

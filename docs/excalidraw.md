@@ -113,6 +113,15 @@ saved in their own indentation. New files use two spaces.
   **Reload latest version** or **Keep my drawing**, which saves this
   drawing over the latest file. A change made elsewhere while nothing is
   unsaved shows up at once.
+- A drawing is saved at once when its tab closes, when the app goes into the
+  background and when the pointer leaves the page. A page that closes before a
+  save is done keeps the drawing in this device's own storage
+  (`pkm.drawing.<vault>.<path>`); it is saved to the file and removed there when
+  the drawing next opens on this device, or, when the file has changed since,
+  the same two ways on are offered. The browser asks before it closes only when
+  that storage is not available.
+- A new name or place waits until the drawing is saved, and is refused while it
+  cannot be. What is drawn while the file moves goes to the file in its new place.
 - The light or dark theme follows the app; the file's own `appState.theme`
   is never changed by the app theme. The drawing is read-only when the vault
   is.
@@ -134,6 +143,8 @@ saved in their own indentation. New files use two spaces.
   says so there and can be tried again.
 - The menu holds **Save as PNG**, **Save as SVG** (light, with the fonts
   inside), the library, and the tools seldom needed.
+- A picture, in a note or saved, takes only plain CSS colours from the file
+  (the `color()` filter of `excalidraw.ts`); anything else gets the default one.
 - On the phone the drawing fills the screen, with touch drawing on the
   canvas and the tools at the bottom.
 - Search (desktop, web, and MCP) indexes a `.excalidraw.md` drawing by its

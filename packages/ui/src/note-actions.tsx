@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, type BrokenLink, type NoteHost, type Snapshot } from "./host";
+import { withDrawingSaved } from "./drawing-model";
 import { t } from "./i18n";
 import { initialNoteFolder, moveTargetPath } from "./note-actions-model";
 
@@ -55,7 +56,7 @@ export function RenameMoveDialog({ host, note, onClose, onMoved }: {
         setSaving(true);
         setError("");
         try {
-          const moved = await host.moveNote(note.path, note.revision, target);
+          const moved = await withDrawingSaved(note.path, (saved) => host.moveNote!(note.path, (saved ?? note).revision, target));
           onMoved(moved, note.path);
         } catch (problem) {
           setError(errorMessage(problem));
