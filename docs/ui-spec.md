@@ -105,9 +105,13 @@ tabs), context, and the agent dock under the context panel.
 
 ### Context panel
 
-Follows what the document shows: for a note its card (type, title, path,
-words, revision, sync state), properties (frontmatter, editable), backlinks,
-and similar notes (from the local embedding index, with the score). Each
+Follows what the document shows (design: `docs/design/side-panel.md`). Its
+header names what it inspects (Note, Table, Graph, Tasks, ...). For a note,
+sections share one frame (title, count, chevron; collapse remembered on the
+device) in this order: Properties (frontmatter, editable), Backlinks, Links
+from this note, Similar (from the local embedding index, with the score), and
+Info (kind, folder, words; collapsed by default). Empty sections say so in
+one line. Recovery to review comes first. Each
 backlink row shows the surrounding sentence or block with the link
 highlighted: the core returns `context` (the block text, trimmed to about
 280 characters around the link with an ellipsis marker where cut),

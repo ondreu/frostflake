@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
 import type { BacklinkContext, NoteHost } from "./host";
+import { t } from "./i18n";
 import { Icon } from "./icons";
+import { isCollapsed, loadSections, saveSections, withCollapsed, type SectionId } from "./panel-layout";
+import { useSettings } from "./settings";
 
 type Similar = { path: string; score: number }[];
 
@@ -51,18 +54,82 @@ function Backlink({ link, onOpen }: { link: ContextLink; onOpen: (path: string) 
   </article>;
 }
 
-function Section({ title, count, label, children }: { title: string; count: number; label: string; children: ReactNode }) {
+function deviceStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+/**
+ * One section of the side panel: a header button with title, count and
+ * chevron, and a body. Collapse is remembered on this device. The body stays
+ * mounted while collapsed (Properties is a portal target).
+ */
+export function PanelSection({ id, title, count, label, busy, children }: {
+  id: SectionId;
+  title: string;
+  /** Shown once known; a loading section shows none. */
+  count?: number | null;
+  label?: string;
+  busy?: boolean;
+  children: ReactNode;
+}) {
+  const [collapsed, setCollapsed] = useState(() => {
+    const store = deviceStorage();
+    return isCollapsed(store ? loadSections(store) : [], id);
+  });
+  const body = useId();
+  function toggle() {
+    const next = !collapsed;
+    setCollapsed(next);
+    const store = deviceStorage();
+    if (store) saveSections(store, withCollapsed(loadSections(store), id, next));
+  }
   return (
-    <div className="ctx-section" role="group" aria-label={label}>
-      <h4>{title}<span className="count">{count}</span></h4>
-      {children}
+    <div className="panel-section ctx-section" data-panel-section={id} role="group" aria-label={label ?? title}
+      aria-busy={busy || undefined} data-collapsed={collapsed || undefined}>
+      <header>
+        <button type="button" className="panel-section-toggle" aria-expanded={!collapsed} aria-controls={body} onClick={toggle}>
+          <Icon name="chevron" className="panel-section-chevron" />
+          <span className="panel-section-title">{title}</span>
+          {count !== undefined && count !== null && <span className="count">{count}</span>}
+        </button>
+      </header>
+      <div className="panel-section-body" id={body} hidden={collapsed}>{children}</div>
     </div>
   );
 }
 
 /**
+ * The open note's properties, when they are placed in the side panel. The
+ * rich editor portals its properties card (or its empty state) into the target.
+ */
+export function PropertiesSection({ target }: { target: (element: HTMLDivElement | null) => void }) {
+  const { settings } = useSettings();
+  if (settings.propertyPlacement !== "side") return null;
+  return (
+    <PanelSection id="properties" title={t("panel.properties", "Properties")}>
+      <div ref={target} className="properties-target" />
+    </PanelSection>
+  );
+}
+
+/** Facts about the open note: kind, folder, and length. No path, no revision. */
+export function InfoSection({ kind, path, source }: { kind: string; path: string; source: string }) {
+  const folder = path.includes("/") ? path.split("/").slice(0, -1).join(" / ") : t("panel.vaultRoot", "Vault");
+  const words = source.split(/\s+/).filter(Boolean).length;
+  return (
+    <PanelSection id="info" title={t("panel.info", "Info")}>
+      <dl className="panel-info">
+        <dt>{t("panel.kind", "Kind")}</dt><dd>{kind}</dd>
+        <dt>{t("panel.folder", "Folder")}</dt><dd>{folder}</dd>
+        <dt>{t("panel.length", "Length")}</dt><dd>{t("panel.words", "{count} words", { count: String(words) })}</dd>
+      </dl>
+    </PanelSection>
+  );
+}
+
+/**
  * Backlinks, outgoing links, and (when the host has it) similar notes of the
- * open note. Lists stay while a reload runs; a late answer for an older note
+ * open note, as side-panel sections. Lists stay while a reload runs; a late answer for an older note
  * or reload is ignored.
  */
 export function ContextPanel({ host, path, revision, refresh, onOpen }: {
@@ -98,19 +165,19 @@ export function ContextPanel({ host, path, revision, refresh, onOpen }: {
 
   return (
     <>
-      <Section title="Backlinks" count={links?.backlinks.length ?? 0} label="Backlinks">
-        {links && links.backlinks.length === 0 && <p className="ctx-empty">No notes link here yet.</p>}
+      <PanelSection id="backlinks" title={t("panel.backlinks", "Backlinks")} count={links?.backlinks.length} busy={!links}>
+        {links && links.backlinks.length === 0 && <p className="ctx-empty">{t("panel.noBacklinks", "No notes link here yet.")}</p>}
         {links?.backlinks.map((link) => <Backlink key={link.path} link={link} onOpen={onOpen} />)}
-      </Section>
-      {links && links.outgoing.length > 0 && (
-        <Section title="Links" count={links.outgoing.length} label="Links from this note">
-          {links.outgoing.map((link) => <Row key={link.path} link={link} onOpen={onOpen} />)}
-        </Section>
-      )}
-      {hasSimilar && similar && (
-        <Section title="Similar" count={similar.length} label="Similar notes">
-          {similar.length === 0 && <p className="ctx-empty">No similar notes found.</p>}
-          {similar.map((row) => {
+      </PanelSection>
+      <PanelSection id="outgoing" title={t("panel.outgoing", "Links from this note")} count={links?.outgoing.length} busy={!links}>
+        {links && links.outgoing.length === 0 && <p className="ctx-empty">{t("panel.noOutgoing", "This note links to no other notes.")}</p>}
+        {links?.outgoing.map((link) => <Row key={link.path} link={link} onOpen={onOpen} />)}
+      </PanelSection>
+      {hasSimilar && (
+        <PanelSection id="similar" title={t("panel.similar", "Similar")} label={t("panel.similarNotes", "Similar notes")}
+          count={similar?.length} busy={!similar}>
+          {similar && similar.length === 0 && <p className="ctx-empty">{t("panel.noSimilar", "No similar notes found.")}</p>}
+          {similar?.map((row) => {
             const { name, folder } = nameOf(row.path);
             const score = Math.max(0, Math.min(1, row.score));
             return (
@@ -122,7 +189,7 @@ export function ContextPanel({ host, path, revision, refresh, onOpen }: {
               </button>
             );
           })}
-        </Section>
+        </PanelSection>
       )}
     </>
   );
