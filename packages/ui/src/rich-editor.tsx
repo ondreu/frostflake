@@ -3919,6 +3919,8 @@ export default function RichEditor(props: PreviewProps) {
   const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
   /** Phone: the comment whose margin marker opened the sheet (its start byte). */
   const [commentSheet, setCommentSheet] = useState<number | null>(null);
+  // The rail uses the free margin; a narrow one takes a little from the text
+  // column so the cards stay readable without moving the column itself.
   const commentSheetRef = useRef<HTMLDivElement>(null);
   // A sheet opened from a margin marker takes focus, so the keyboard (and
   // Escape) reaches it; one opened while composing leaves focus in the draft.
@@ -4296,6 +4298,27 @@ export default function RichEditor(props: PreviewProps) {
     draftTop={() => commentSelection ? anchorTopOf(commentSelection.start, commentSelection.start) : null}
     jump={jumpTo} />;
   const hasComments = !!shownComments?.length || !!commentSelection;
+  useLayoutEffect(() => {
+    if (phone || !hasComments || !root.current) return;
+    const preview = root.current;
+    const inner = preview.parentElement;
+    const scroll = preview.closest(".doc-scroll");
+    if (!inner || !scroll) return;
+    // Measure the unshrunk column (doc-inner), so the correction cannot feed
+    // back into itself on the next observer tick.
+    const measure = () => {
+      const free = scroll.getBoundingClientRect().right - inner.getBoundingClientRect().right - 12;
+      const rail = Math.min(240, Math.max(140, free));
+      const shrink = Math.max(0, rail + 8 - free);
+      preview.style.setProperty("--comment-rail", `${rail}px`);
+      preview.style.setProperty("--comment-shrink", `${shrink}px`);
+    };
+    measure();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(scroll);
+    observer?.observe(inner);
+    return () => observer?.disconnect();
+  }, [phone, hasComments]);
   const commentMarkers = phone && !!shownComments?.length && <div className="comment-markers" aria-hidden={commentSheet !== null}>
     {shownComments.map((comment) => {
       const top = anchorTopOf(comment.anchor_start_byte ?? comment.block_start_byte, comment.block_start_byte);

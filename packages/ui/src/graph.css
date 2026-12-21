@@ -15,6 +15,17 @@
   position: static; inset: auto; z-index: auto; background: transparent;
 }
 .glacier-graph .graph-tools .seg button { white-space: nowrap; }
+/* details/summary keep the list-item box from ui.css, where the icon hangs
+   below the button's baseline. Centre the icon in the toolbar's own row. */
+.glacier-graph .graph-tools > details > summary {
+  display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+}
+.glacier-graph .graph-tools > * { flex: 0 0 auto; min-width: 0; }
+.glacier-graph .graph-tools .graph-status {
+  display: flex; align-items: center; gap: var(--space-2, 8px);
+  min-width: 0; margin-inline-start: auto;
+}
+.glacier-graph .graph-tools .graph-status .base-count { margin-inline-start: 0; }
 .glacier-graph .graph-fps { font-size: var(--type-meta, 11px); color: var(--color-text-muted); min-width: 44px; }
 
 .glacier-graph .graph-stage {
@@ -64,7 +75,8 @@
   .glacier-graph .graph-tools { gap: 4px; padding: 6px; }
   .glacier-graph .graph-tools .seg { flex: 0 0 auto; }
   .glacier-graph .graph-tools [aria-label="Link depth"] button { font-size: 11px; padding: 4px 6px; }
-  .glacier-graph .graph-tools .base-count { flex: 1 1 100%; text-align: right; font-size: var(--type-meta, 11px); }
+  .glacier-graph .graph-tools .graph-status { flex: 1 1 100%; justify-content: flex-end; }
+  .glacier-graph .graph-tools .graph-status .base-count { font-size: var(--type-meta, 11px); }
   .glacier-graph .graph-stage { min-height: 58vh; }
   .glacier-graph .graph-options > div,
   .glacier-graph .graph-filter-list { left: 0; right: auto; min-width: min(300px, calc(100vw - 20px)); max-height: 62vh; }
