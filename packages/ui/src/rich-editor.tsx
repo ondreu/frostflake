@@ -3916,10 +3916,8 @@ export default function RichEditor(props: PreviewProps) {
   const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
   /** Phone: the comment whose margin marker opened the sheet (its start byte). */
   const [commentSheet, setCommentSheet] = useState<number | null>(null);
-  // A rail needs room beside the text. When the free margin is narrow, use
-  // the same marker + sheet the phone uses instead of squeezing the card.
-  const [compactComments, setCompactComments] = useState(false);
-  const commentSheetLayout = phone || compactComments;
+  // The rail uses the free margin; a narrow one takes a little from the text
+  // column so the cards stay readable without moving the column itself.
   const commentSheetRef = useRef<HTMLDivElement>(null);
   // A sheet opened from a margin marker takes focus, so the keyboard (and
   // Escape) reaches it; one opened while composing leaves focus in the draft.
@@ -4290,29 +4288,35 @@ export default function RichEditor(props: PreviewProps) {
   };
   const commentPanel = host.listComments && <Comments items={shownComments}
     selection={commentSelection} revision={note.revision} error={commentError} canWrite={canComment}
-    closeSelection={() => { setCommentSelection(null); if (commentSheetLayout) setCommentSheet(null); }}
+    closeSelection={() => { setCommentSelection(null); if (phone) setCommentSheet(null); }}
     change={(command) => controller.changeComment(command)}
-    layout={commentSheetLayout ? "panel" : "rail"} relayout={version} focus={commentSheetLayout ? commentSheet : null}
+    layout={phone ? "panel" : "rail"} relayout={version} focus={phone ? commentSheet : null}
     anchorTop={(comment) => anchorTopOf(comment.anchor_start_byte ?? comment.block_start_byte, comment.block_start_byte)}
     draftTop={() => commentSelection ? anchorTopOf(commentSelection.start, commentSelection.start) : null}
     jump={jumpTo} />;
   const hasComments = !!shownComments?.length || !!commentSelection;
   useLayoutEffect(() => {
-    if (phone || !root.current) return;
+    if (phone || !hasComments || !root.current) return;
     const preview = root.current;
+    const inner = preview.parentElement;
     const scroll = preview.closest(".doc-scroll");
-    if (!scroll) return;
+    if (!inner || !scroll) return;
+    // Measure the unshrunk column (doc-inner), so the correction cannot feed
+    // back into itself on the next observer tick.
     const measure = () => {
-      const free = scroll.getBoundingClientRect().right - preview.getBoundingClientRect().right - 12;
-      setCompactComments(free < 180);
+      const free = scroll.getBoundingClientRect().right - inner.getBoundingClientRect().right - 12;
+      const rail = Math.min(240, Math.max(140, free));
+      const shrink = Math.max(0, rail + 8 - free);
+      preview.style.setProperty("--comment-rail", `${rail}px`);
+      preview.style.setProperty("--comment-shrink", `${shrink}px`);
     };
     measure();
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(scroll);
-    observer?.observe(preview);
+    observer?.observe(inner);
     return () => observer?.disconnect();
   }, [phone, hasComments]);
-  const commentMarkers = commentSheetLayout && !!shownComments?.length && <div className="comment-markers" aria-hidden={commentSheet !== null}>
+  const commentMarkers = phone && !!shownComments?.length && <div className="comment-markers" aria-hidden={commentSheet !== null}>
     {shownComments.map((comment) => {
       const top = anchorTopOf(comment.anchor_start_byte ?? comment.block_start_byte, comment.block_start_byte);
       return top === null ? null : <button key={comment.start_byte} type="button" className="comment-marker"
@@ -4387,7 +4391,7 @@ export default function RichEditor(props: PreviewProps) {
     } : undefined} />;
 
   return (
-    <div className={hasComments && !commentSheetLayout ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
+    <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
       onDragOver={(event) => {
         if (!draggedBlock.current) {
           if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault();
@@ -4501,9 +4505,9 @@ export default function RichEditor(props: PreviewProps) {
         </div>, element, `${unit.start}:${unit.hash}`);
       })}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}
-      {commentPanel && !commentSheetLayout && hasComments && commentPanel}
+      {commentPanel && !phone && hasComments && commentPanel}
       {commentMarkers}
-      {commentPanel && commentSheetLayout && (commentSheet !== null || commentSelection) && <div className="comment-sheet" role="dialog"
+      {commentPanel && phone && (commentSheet !== null || commentSelection) && <div className="comment-sheet" role="dialog"
         ref={commentSheetRef} tabIndex={-1} aria-label={t("comments.title", "Comments")}
         onKeyDown={(event) => {
           // Escape closes the sheet, as any dialog, unless a field inside

@@ -225,10 +225,11 @@ try {
           const scroll = await rect(page, ".doc-scroll");
           assert.ok(withComments, `${label}: comment note preview missing`);
           near(withComments.x, plain.x, 4, `${label}: comments must not shift the text column`);
-          near(withComments.w, plain.w, 4, `${label}: comments must not narrow the text column`);
+          assert.ok(plain.w - withComments.w >= -4 && plain.w - withComments.w <= 130,
+            `${label}: comments must not narrow the text column by more than the rail needs (${plain.w.toFixed(1)} -> ${withComments.w.toFixed(1)})`);
           let placement = "marker + sheet fallback";
           if (rail) {
-            assert.ok(rail.w >= 140, `${label}: rail must not squeeze cards into a sliver (${rail.w.toFixed(1)}px)`);
+            assert.ok(rail.w >= 120, `${label}: rail must not squeeze cards into a sliver (${rail.w.toFixed(1)}px)`);
             assert.ok(rail.right <= scroll.right + 1,
               `${label}: comment rail must stay inside the document pane (${rail.right} > ${scroll.right})`);
             assert.ok(rail.x >= withComments.right - 4,

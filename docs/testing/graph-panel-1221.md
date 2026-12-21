@@ -15,9 +15,10 @@ and 412x915, and checks:
    `aria-valuemax`; switching the main tab to another note restores Context;
    a width set with the resize grip is kept on later Graph opens. Phones open
    the note in the main view and have no second-editor panel.
-3. The note text column does not move or narrow when comments are shown. A
-   rail is used only when it fits beside the column; a narrow margin (and the
-   phone) uses the marker + sheet. A 1920px window checks the rail path.
+3. The note text column keeps its left edge when comments are shown. The rail
+   uses the free right margin and takes a measured, bounded amount from the
+   column only when that margin is too small for a readable card; the phone
+   keeps the marker + sheet. A 1920px window checks the full-width rail.
 
 `web_checks.sh` runs the probe with Chromium in `web-rest2`; `check.yml` runs it
 with Firefox in `web-firefox`.
@@ -40,8 +41,8 @@ Both browsers, light and dark, desktop and phone:
 ```
 PASS <browser>/desktop toolbar: geometry, wrap and alignment
 PASS <browser>/desktop graph note panel: widened to 420px, Context restored, manual 200.0px kept
-PASS <browser>/desktop comment column: text column 760.0px -> 760.0px; marker + sheet fallback
-PASS <browser>/wide desktop rail: rail 212.0px, text 760.0px -> 760.0px
+PASS <browser>/desktop comment column: text column 760.0px -> 688.0px; rail 140.0px
+PASS <browser>/wide desktop rail: rail 240.0px, text 760.0px -> 760.0px
 PASS <browser>/phone toolbar: geometry, wrap and alignment
 PASS <browser>/phone graph note panel: note opened in the main view, no second editor
 PASS <browser>/phone comment column: marker opens a sheet, no rail
@@ -51,8 +52,11 @@ PASS <browser>: 7 graph-panel assertions
 Regression checks on the same bundle: 906 unit tests passed
 (`node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts`),
 `web_editor_polish_probe.mjs` passed for desktop-light, desktop-dark and
-phone-light (the desktop comment check now accepts the narrow-margin sheet),
-and `web_mobile.mjs` passed. `tsc` reported the same 22 local errors as the
+phone-light, `web_mobile.mjs` passed, and the previously failing
+`WEB_SPIKE_ONLY=comment-workspace scripts/web_spike.mjs` scenario passed.
+An earlier attempt that switched narrow desktop margins to a sheet broke that
+scenario in CI; the final build keeps the desktop rail and reduces the text
+column by 72px at 1440 instead. `tsc` reported the same 22 local errors as the
 pre-fix bundle, all in `sync.ts` from the local WASM stub, none in changed files.
 
 ## Screenshots

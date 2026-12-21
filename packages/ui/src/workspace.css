@@ -1485,14 +1485,16 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 
 /* Floating comments (editor polish, finding 9): a rail in the doc's right
    margin, each card level with its anchor. The text column keeps its normal
-   width and position; the rail only uses the space left over beside it.
-   Narrow layouts keep the phone marker + sheet instead. */
-.glacier-shell .doc-scroll:has(.preview.has-comments) { container-type: inline-size; }
+   width and starting position. The rail uses the free margin, taking only a
+   little from the text when that margin is too small for a readable card. */
 .doc-inner:has(.preview.has-comments) { max-width: min(100%, var(--line-width, 760px)); }
-.preview.has-comments { margin-inline-end: 0; }
+.preview.has-comments {
+  margin-inline-end: 0;
+  width: min(100%, calc(100% - var(--comment-shrink, 0px)));
+}
 .comment-rail {
   position: absolute; inset: 0 auto auto calc(100% + 8px);
-  width: min(240px, max(0px, calc((100cqw - 100%) / 2 - 12px)));
+  width: var(--comment-rail, 240px);
   min-width: 0; min-height: 0; margin: 0; padding: 0;
   border: 0; background: transparent; font-size: 13px;
 }

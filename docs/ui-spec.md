@@ -227,7 +227,7 @@ Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 
 
 ### Comments
 
-Obsidian `%%…%%` comments stay out of the note text, with a dotted anchor. In a wide window the cards float in the free margin beside the unchanged text column; when that margin is narrow (including phones), a marker opens them in a sheet.
+Obsidian `%%…%%` comments stay out of the note text, with a dotted anchor. On desktop the cards float in the free right margin; when that margin is small the text column gives up a little width but keeps its left edge. On phones a marker opens the comments in a sheet.
 
 ### Canvas
 
