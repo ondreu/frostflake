@@ -17,17 +17,15 @@ test("pasteLines splits pasted text into visible lines, dropping blank separator
 
 test("prependEdit writes typed text before a unit with a paragraph separator", () => {
   assert.equal(typeof map.prependEdit, "function", "prependEdit must exist in the edit map");
-  const before = { kind: "paragraph", start: 0, end: 5, content_start: 0, content_end: 4, hash: "aaaa" };
-  const tail = { kind: "paragraph", start: 5, end: 11, content_start: 5, content_end: 10, hash: "bbbb" };
-  assert.deepEqual(map.prependEdit(enc("Head\nBody\n"), [before, tail], tail, "Typed"), {
+  const tail = { kind: "paragraph", start: 5, end: 11, content_start: 5, content_end: 10, hash: "bbbb", inline: [] };
+  assert.deepEqual(map.prependEdit(enc("Head\nBody\n"), tail, "Typed"), {
     patch: { startByte: 5, endByte: 5, replacement: "Typed\n\n" },
   });
 });
 
 test("prependEdit keeps a CRLF note's line endings and bytes outside the insert", () => {
-  const before = { kind: "paragraph", start: 0, end: 6, content_start: 0, content_end: 4, hash: "aaaa" };
-  const tail = { kind: "paragraph", start: 6, end: 12, content_start: 6, content_end: 10, hash: "bbbb" };
-  const edit = map.prependEdit(enc("Head\r\nBody\r\n"), [before, tail], tail, "Typed");
+  const tail = { kind: "paragraph", start: 6, end: 12, content_start: 6, content_end: 10, hash: "bbbb", inline: [] };
+  const edit = map.prependEdit(enc("Head\r\nBody\r\n"), tail, "Typed");
   assert.deepEqual(edit, { patch: { startByte: 6, endByte: 6, replacement: "Typed\r\n\r\n" } });
   const bytes = enc("Head\r\nBody\r\n");
   const applied = new TextDecoder().decode(bytes.subarray(0, edit.patch.startByte))

@@ -1187,6 +1187,28 @@ export function shiftMap(map: CharMap, delta: number): CharMap {
 }
 
 /**
+ * Pasted plain text as the lines the editor will show. Blank lines are only
+ * separators: keeping them as empty editor nodes would make the DOM before the
+ * save disagree with the reparsed units after it. CRLF is normalised so the
+ * written bytes follow the note's own line ending instead of the clipboard's.
+ */
+export function pasteLines(text: string): string[] {
+  return text.replace(/\r\n?/g, "\n").split("\n").filter((line) => line.length > 0);
+}
+
+/**
+ * A paragraph typed above `before` (Enter at the start of a unit). The note
+ * has no empty paragraph yet, so the line stays a pending editor node until
+ * text is typed; the write then lands before the unit with a blank line, the
+ * same bytes a paragraph typed after its predecessor would produce.
+ */
+export function prependEdit(bytes: Uint8Array, before: UnitLike, typed: string): { patch: Patch } {
+  const eol = firstLineEnding(bytes);
+  const separator = before.kind === "list_item" || before.kind === "quote" ? eol : eol + eol;
+  return { patch: { startByte: before.start, endByte: before.start, replacement: typed + separator } };
+}
+
+/**
  * The separator written between consecutive Enter-separated pending lines.
  * Plain paragraphs must become separate blocks (a single newline would parse
  * as one paragraph with soft breaks and render the lines as one run of words);

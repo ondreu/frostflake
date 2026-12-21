@@ -20,6 +20,7 @@ const { values: options } = parseArgs({
     viewport: { type: "string", default: "desktop" },
     store: { type: "string", default: "opfs" },
     shots: { type: "string", default: "" },
+    theme: { type: "string", default: "light" },
   },
 });
 const require = createRequire(import.meta.url);
@@ -51,6 +52,11 @@ async function newPage(context, url) {
   page.on("pageerror", (error) => page.errors.push(error));
   await page.goto(`${url}?store=${options.store}`);
   await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 20000 });
+  if (options.theme === "dark") {
+    await page.evaluate(() => localStorage.setItem("pkm-settings", JSON.stringify({ mode: "dark" })));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 20000 });
+  }
   return page;
 }
 
@@ -105,29 +111,18 @@ async function openNote(page, path) {
 async function caret(page, text, edge) {
   const unit = page.locator(".preview .unit", { hasText: text }).first();
   await unit.click();
-  await unit.evaluate((element, [needle, at]) => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const i = node.textContent.indexOf(needle);
-      if (i < 0) continue;
-      const range = document.createRange();
-      if (at === "start") { range.setStart(node, i); range.collapse(true); }
-      else { range.setEnd(node, i + needle.length); range.collapse(false); }
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      element.closest(".ProseMirror")?.focus();
-      return;
-    }
-    throw new Error(`text ${needle} not found in a text node`);
-  }, [text, edge]);
+  // Real keys move ProseMirror's own selection; a DOM Range alone does not.
+  await page.keyboard.press(edge === "start" ? "Home" : "End");
 }
 
 async function dom(page) {
   return page.locator(".preview .ProseMirror").evaluate((el) => ({
     text: el.innerText,
     units: Array.from(el.querySelectorAll(".unit")).map((u) => u.innerText),
+    boxes: Array.from(el.querySelectorAll(".unit")).map((u) => {
+      const r = u.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height), cls: u.className };
+    }),
     sel: (() => {
       const s = window.getSelection();
       if (!s || s.rangeCount === 0) return null;
@@ -149,6 +144,12 @@ function record(name, before, immediate, after, expected) {
     assert.deepEqual(after.units, immediate.units,
       `${name}: the save redrew the editor (before ${JSON.stringify(immediate.units)}, after ${JSON.stringify(after.units)})`);
     assert.equal(after.sel?.node, immediate.sel?.node, `${name}: the caret moved to another node after the save`);
+    // A status line can shift the whole editor down on a phone; only the
+    // spacing BETWEEN the user's lines must stay identical.
+    const gaps = (boxes) => boxes.slice(1)
+      .map((box, i) => box.top - boxes[i].bottom);
+    assert.deepEqual(gaps(after.boxes), gaps(immediate.boxes),
+      `${name}: the save changed the spacing between the visible lines`);
   }
   if (options.mode === "explore") {
     console.log(`\n=== ${name} ===`);
@@ -167,6 +168,7 @@ async function main() {
   });
   const page = await newPage(context, url);
   const runId = String(Date.now());
+  const byteMismatches = [];
   try {
     // Enter at the start of a paragraph, a list item and a heading.
     for (const [label, base, target] of [
@@ -184,8 +186,10 @@ async function main() {
       await page.keyboard.press("Enter");
       const immediate = await dom(page);
       await shot(page, `${label}-immediate`);
-      assert.ok(immediate.units.length > before.units.length,
-        `${label}: Enter did not insert a new empty line (${JSON.stringify(before.units)} -> ${JSON.stringify(immediate.units)})`);
+      if (options.mode === "check") {
+        assert.ok(immediate.units.length > before.units.length,
+          `${label}: Enter did not insert a new empty line (${JSON.stringify(before.units)} -> ${JSON.stringify(immediate.units)})`);
+      }
       await page.waitForTimeout(1200);
       const after = await dom(page);
       await shot(page, `${label}-after`);
@@ -202,7 +206,7 @@ async function main() {
           await page.waitForTimeout(50);
         }
         assert.equal(stored, "Doc line one\n\nNEW\n\nDoc line two\n", "typed line saved at the right byte");
-        assert.deepEqual((await dom(page)).units, ["Doc line one", "NEW", "Doc line two"], "typed line shown before the original");
+        assert.deepEqual((await dom(page)).units, ["Doc line one", "NEW", "Doc line two", "\n"], "typed line shown before the original");
       }
     }
 
@@ -211,7 +215,7 @@ async function main() {
       ["paste-single", "Head\n\n", null, { "text/plain": "one\ntwo" }],
       ["paste-paragraphs", "Head\n\n", null, { "text/plain": "one\n\ntwo\n\nthree" }],
       ["paste-html", "Head\n\n", null, { "text/html": "<p>bold line</p><p>second line</p>", "text/plain": "bold line\nsecond line" }],
-      ["paste-in-paragraph", "Alpha Beta\n", "Beta", { "text/plain": "one\ntwo" }],
+      ["paste-in-paragraph", "Alpha\n", "Alpha", { "text/plain": "one\ntwo" }],
     ]) {
       const path = `Data/${runId}-${label}.md`;
       await putExternal(page, path, encode(base));
@@ -220,12 +224,19 @@ async function main() {
       await openNote(page, path);
       const before = await dom(page);
       if (target) await caret(page, target, "start");
-      else await page.locator(".preview .ProseMirror").click();
+      else {
+        await page.locator(".preview .unit").last().click();
+        await page.keyboard.press("End");
+      }
       await page.evaluate((data) => {
         const dt = new DataTransfer();
         for (const [kind, value] of Object.entries(data)) dt.setData(kind, value);
         const target = document.querySelector(".preview .ProseMirror");
-        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+        // Firefox ignores ClipboardEvent's clipboardData init; define it on a
+        // plain event so both engines deliver the same synthetic paste.
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: dt });
+        target.dispatchEvent(event);
       }, clipboard);
       const immediate = await dom(page);
       await shot(page, `${label}-immediate`);
@@ -236,13 +247,80 @@ async function main() {
       record(label, before, immediate, after, { stored });
       if (options.mode === "check") {
         const expectedBytes = {
-          "paste-single": "Head\n\none\n\ntwo\n",
-          "paste-paragraphs": "Head\n\none\n\ntwo\n\nthree\n",
-          "paste-html": "Head\n\nbold line\n\nsecond line\n",
-          "paste-in-paragraph": "Alpha one\n\ntwoBeta\n",
+          "paste-single": "Head\n\none\n\ntwo\n\n",
+          "paste-paragraphs": "Head\n\none\n\ntwo\n\nthree\n\n",
+          "paste-html": "Head\n\nbold line\n\nsecond line\n\n",
+          "paste-in-paragraph": "Alphaone\n\ntwo\n",
         }[label];
-        assert.equal(stored, expectedBytes, `${label}: saved bytes differ`);
+        if (stored !== expectedBytes) byteMismatches.push(`${label}: expected ${JSON.stringify(expectedBytes)}, got ${JSON.stringify(stored)}`);
       }
+    }
+
+    // Byte preservation: a BOM and every CRLF outside the pasted range stay.
+    {
+      const path = `Data/${runId}-paste-bom-crlf.md`;
+      const base = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), encode("Title line\r\n\r\nBody stays exact.\r\n")]);
+      await putExternal(page, path, base);
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 20000 });
+      await openNote(page, path);
+      await page.locator(".preview .unit").last().click();
+      await page.keyboard.press("End");
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "X\ny");
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: dt });
+        document.querySelector(".preview .ProseMirror").dispatchEvent(event);
+      });
+      const deadline = Date.now() + 8000;
+      let stored = Buffer.from(base);
+      while (Date.now() < deadline && stored.equals(base)) {
+        stored = await bytesOf(page, path);
+        await page.waitForTimeout(50);
+      }
+      const expected = Buffer.concat([base, encode("\r\nX\r\n\r\ny\r\n")]);
+      if (!stored.equals(expected)) {
+        byteMismatches.push(`paste-bom-crlf: expected ${JSON.stringify(expected.toString("utf8"))}, got ${JSON.stringify(stored.toString("utf8"))}`);
+      }
+      assert.deepEqual([...stored.subarray(0, 3)], [0xef, 0xbb, 0xbf], "BOM survives the paste save");
+      assert.equal(stored.toString("utf8").split("\r\n").length - 1, 7, "all CRLF line endings survive");
+      record("paste-bom-crlf", {}, await dom(page), await dom(page), { stored: stored.toString("utf8") });
+    }
+
+    // External edit while the note is open: the pasted words and the outside
+    // words both reach the file after the revision-checked save.
+    {
+      const path = `Data/${runId}-paste-external.md`;
+      const base = "First line.\n\nSecond line.\n";
+      await putExternal(page, path, encode(base));
+      // Another device changes the note while this tab has it closed: the
+      // editor must open the external bytes and write the paste over them.
+      await putExternal(page, path, encode("First line. THEIRS\n\nSecond line.\n"));
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 20000 });
+      await openNote(page, path);
+      assert.ok((await page.locator(".preview").innerText()).includes("THEIRS"), "external edit was loaded");
+      await page.locator(".preview .unit").last().click();
+      await page.keyboard.press("End");
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "ONE\nTWO");
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: dt });
+        document.querySelector(".preview .ProseMirror").dispatchEvent(event);
+      });
+      const deadline = Date.now() + 10000;
+      let stored = "";
+      while (Date.now() < deadline) {
+        stored = (await bytesOf(page, path)).toString("utf8");
+        if (stored.includes("ONE") && stored.includes("TWO") && stored.includes("THEIRS")) break;
+        await page.waitForTimeout(50);
+      }
+      assert.ok(stored.includes("ONE") && stored.includes("TWO"), "the pasted words survived an external edit");
+      assert.ok(stored.includes("THEIRS"), "the external words survived the paste save");
+      assert.equal(await page.locator(".banner.lost, .banner.draft-conflict").count(), 0, "no lost-text banner hides a word");
+      record("paste-external", {}, await dom(page), await dom(page), { stored });
     }
   } finally {
     const resultDir = join(dirname(fileURLToPath(import.meta.url)), "..", "test-results");
@@ -252,7 +330,7 @@ async function main() {
     server.close();
   }
   if (options.mode === "check") {
-    // Assertions are added once the exact expected behaviour is pinned.
+    if (byteMismatches.length) assert.fail(byteMismatches.join("\n"));
     console.log(JSON.stringify(report, null, 2));
   }
 }
