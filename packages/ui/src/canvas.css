@@ -116,6 +116,9 @@ span.canvas-file { color: var(--muted); cursor: default; }
 
 /* A card edited with the note editor: the card's own look, the editor's text. */
 .canvas-card-editor { overflow: auto; font-family: inherit; font-size: 15px; padding: 10px 14px; cursor: text; }
+/* In a card the bar is part of the small editor, not a sticky cover over its
+   first line; it takes its own space so the text under it stays readable. */
+.canvas-card-editor .format-stack { position: static; margin-block: 0 var(--space-2); padding-block: 0; background: transparent; }
 .canvas-card-editor .preview { padding-bottom: 0; font-size: 15px; color: var(--ink); }
 .canvas-card-editor .preview .props-fold { display: none; }
 .canvas-text-editor { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none;

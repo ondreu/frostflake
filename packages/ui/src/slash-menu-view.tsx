@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { Icon, iconFor } from "./icons";
 import { anchorFloating } from "./menu-anchor";
 import { SLASH_GROUPS, filterItems, filterLanguages, type BaseChoice, type SlashItem } from "./slash-menu";
@@ -71,7 +72,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const templatePicker = state.kind === "templates";
   const mentionPicker = state.kind === "mentions";
   const basePicker = state.kind === "bases";
-  return (
+  const menu = (
     <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : templatePicker ? "Insert template" : mentionPicker ? "Link note" : basePicker ? "Embed base" : "Insert block"}
       data-slash-kind={state.kind} style={{ left, top }}>
       {basePicker
@@ -98,4 +99,8 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
       {!picker && !templatePicker && !mentionPicker && !basePicker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
     </div>
   );
+  // A canvas card lives inside a scaled plane: a transformed ancestor becomes
+  // the containing block for fixed children, so viewport coordinates would
+  // land off screen. Draw the menu at the document root instead.
+  return createPortal(menu, document.body);
 }
