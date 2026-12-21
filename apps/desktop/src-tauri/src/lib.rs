@@ -5064,6 +5064,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         recently_deleted,
         restore_deleted,
         attachments::file_kind,
+        attachments::file_info,
+        attachments::file_backlinks,
         attachments::read_attachment,
         attachments::read_text,
         attachments::decode_image,

@@ -105,9 +105,42 @@ tabs), context, and the agent dock under the context panel.
 
 ### Context panel
 
-Follows what the document shows: for a note its card (type, title, path,
-words, revision, sync state), properties (frontmatter, editable), backlinks,
-and similar notes (from the local embedding index, with the score). Each
+Follows what the document shows (design: `docs/design/side-panel.md`). Its
+header names what it inspects (Note, Table, Graph, Tasks, ...). For a note,
+sections share one frame (title, count, chevron; collapse remembered on the
+device) in this order: Properties (frontmatter, editable), Outline (the note's
+ATX headings outside frontmatter and code, indented by level; a click jumps to
+the heading in the Preview or puts the caret on its line in the Source view;
+the heading being read is marked), Backlinks, Links
+from this note, Similar (from the local embedding index, with the score), and
+Info (kind, folder, words; collapsed by default). Empty sections say so in
+one line. Sections can be hidden and reordered (a checkbox and Up/Down per
+section) from the panel header's Customise panel… and from Settings →
+Appearance → Side panel; the phone sheet follows the same choice, and a
+hidden section is not fetched. An open attachment (image, PDF, media, text or
+any other non-note file) shows Backlinks and Info. Backlinks lists the notes
+that link to or embed the file (wikilinks, embeds such as `![[Chart.png|300]]`,
+Markdown links and images with relative or URL-encoded paths), with the same
+rows and snippets as a note's backlinks; the shared core resolves the links
+over every vault file the way Obsidian does (a written path, else the file of
+that name in the note's folder, else the shortest path). The section appears
+only when the host can run that query, so "No notes link here yet." always
+means the vault was searched; it follows the Backlinks collapse and hidden
+choice. Info (always open) gives Kind, Folder, Size ("70 bytes", "1.5 MB")
+and Modified (a local date and time) when the store keeps one; the web's
+IndexedDB and in-memory stores keep no modification time, so it is left out
+there. On a phone the attachment's ⋯ menu has Links & info, which opens the
+same sheet as a note's with Backlinks and Info. Recovery to review comes first. In the Source view Properties are shown
+read-only. While a note is peeked beside the open note, the open note's
+sections stay below the peek in one fold, and its properties stay there.
+The AI dock opens and closes on its own: with the inspector open it sits
+below it; alone it takes the whole right column, with a small head to show
+the inspector again; with both closed the rail's Show context and AI buttons
+each open only their own part. On a phone the panel has no column: the
+note's ⋯ menu item Links & info opens a sheet (half height, a drag or tap on
+the handle makes it full; Escape or Close dismisses it) with Outline,
+Backlinks, Links from this note, Similar and Info, and a small chip under the
+note ("3 backlinks", hidden at zero) opens the same sheet. Each
 backlink row shows the surrounding sentence or block with the link
 highlighted: the core returns `context` (the block text, trimmed to about
 280 characters around the link with an ellipsis marker where cut),
@@ -223,7 +256,11 @@ Settings). The header has a scrollable date strip, Today and the Editor/Outline/
 
 ### Graph
 
-Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state.
+Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state. Opening a note from the graph shows it as a peek in the side panel at the peek width (480 px by default, 360 to min(720, 50 % of the window)), which is remembered apart from the normal width (300 px by default, 240 to min(520, 40 % of the window)); double-clicking the grip resets either. Switching the main tab to another note closes the peek and restores the normal width.
+
+### Comments
+
+Obsidian `%%…%%` comments stay out of the note text, with a dotted anchor. On desktop the cards float in the free right margin; when that margin is small the text column gives up a little width but keeps its left edge. On phones a marker opens the comments in a sheet.
 
 ### Canvas
 

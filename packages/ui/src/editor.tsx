@@ -4,7 +4,9 @@ import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Pin
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
-import { ContextPanel } from "./context-panel";
+import { AttachmentSections, CustomiseSections, InfoSection, NoteSections, PeekMain, PropertiesSection } from "./context-panel";
+import { jumpInSource, OutlineSection } from "./outline-section";
+import { BacklinkChip, linksAndInfo, NoteSheet } from "./note-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -30,7 +32,7 @@ import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxV
 import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading } from "./note-title";
+import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
 import { decideDraftAsync } from "./draft-store";
@@ -97,8 +99,10 @@ export type EditorProps = {
   externalVault?: boolean;
   /** More of the sidebar, under "Open a note" (for example the notes list). */
   sidebar?: (context: PanelContext) => ReactNode;
-  /** The context panel's sections: search, batch, recovery, ... */
+  /** The side panel's sections after the note's own: batch, ... */
   panels?: (context: PanelContext) => ReactNode;
+  /** What needs the user's attention, at the top of the side panel: recovery to review, ... */
+  attention?: (context: PanelContext) => ReactNode;
   searchExtras?: (context: PanelContext) => ReactNode;
   /** More full-screen context views for the phone shell (desktop context panels stay as they are). */
   mobilePanels?: (context: PanelContext) => MobilePanel[];
@@ -181,6 +185,12 @@ const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
   return { id: `file:${path}`, label: icon === "file" && !NOTE_LIKE.test(path) ? baseName(path) : noteName(path), path, icon, baseView };
+}
+
+/** The kind of an open document, as the side panel names it. */
+function kindOf(path: string): string {
+  return isCanvas(path) ? t("panel.kindCanvas", "Canvas") : isSheet(path) ? t("panel.kindTable", "Table")
+    : isDrawingPath(path) ? t("panel.kindDrawing", "Drawing") : t("panel.kindNote", "Note");
 }
 
 function noteName(path: string): string {
@@ -285,27 +295,14 @@ function DocHeader({ path, name, hideName = false, source, onRename }: { path: s
           ))}
         </p>
       )}
+      {/* The body's title heading is the one title: no second file-name line. */}
       {hideName
-        ? onRename && <div className="document-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></div>
+        ? null
         : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
       </div>}
     </header>
-  );
-}
-
-/** The context panel's card for the open note: kind, title, path, and size. */
-function NoteCard({ note }: { note: Snapshot }) {
-  const folder = note.path.includes("/") ? note.path.split("/").slice(0, -1).join(" / ") : "Vault";
-  const words = note.source.split(/\s+/).filter(Boolean).length;
-  return (
-    <section className="ctx-card" aria-label="Open note">
-      <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : isDrawingPath(note.path) ? "Drawing" : "Note"}</p>
-      <h3>{noteName(note.path)}</h3>
-      <p className="ctx-path">{note.path}</p>
-      <p className="ctx-meta"><span>{words} words</span><span>rev {note.revision.slice(0, 7)}</span></p>
-    </section>
   );
 }
 
@@ -317,7 +314,7 @@ function LineWidthControl() {
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
-  sidebar, panels, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
+  sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
@@ -350,6 +347,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const searchOn = activeTab.id === SEARCH.id;
   const aiOn = activeTab.id === AI.id;
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
+  /** The phone's "Links & info" sheet for the open note; another note starts with it closed. */
+  const [noteSheet, setNoteSheet] = useState(false);
   const [contextRequest, setContextRequest] = useState(0);
   const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
@@ -383,11 +382,25 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A query carried into Deep search from Hearth's anchored results. */
   const [deepSearchQuery, setDeepSearchQuery] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<Snapshot>();
+  // The phone's "Links & info" sheet closes when another note opens.
+  useEffect(() => setNoteSheet(false), [note?.path]);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [busy, setBusy] = useState(false);
+  /**
+   * The note whose first H1 is its title (it matched the file name when the
+   * note was shown): editing that heading renames the note when the user
+   * leaves it. `titleCommit` is the note being renamed, so the page heading
+   * stays hidden until the move lands.
+   */
+  const [titled, setTitled] = useState<string | null>(null);
+  const titledRef = useRef(titled);
+  titledRef.current = titled;
+  const [titleCommit, setTitleCommit] = useState<string | null>(null);
+  const noteRef = useRef(note);
+  noteRef.current = note;
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -765,6 +778,46 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setWorkspace((previous) => applyHomeChoice(previous, homeTab));
   }, [homeTab]);
 
+  const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
+  renameTitleRef.current = renameTitle;
+  /**
+   * Renames the note to the title typed into its heading. Never mid-typing:
+   * the rename remounts the editor, so it waits until focus leaves the note
+   * or another note opens, then lets the editor's blur save land before the
+   * move (which checks the revision, so a later save makes it fail safely).
+   */
+  function commitTitleRename(path: string) {
+    titledRef.current = null;
+    setTitled(null);
+    setTitleCommit(path);
+    // The editor saves on blur (and its debounce may still be pending):
+    // wait for that save, then rename from the heading the vault now holds,
+    // so a title typed back to the old name renames nothing.
+    window.setTimeout(() => {
+      // Back in the note already: keep tracking, rename on the next leave.
+      if (noteRef.current?.path === path && document.activeElement?.closest(".preview")) {
+        titledRef.current = path;
+        setTitled(path);
+        setTitleCommit(null);
+        return;
+      }
+      // A note moved or deleted meanwhile (by a folder operation, say) has
+      // nothing left to rename: stay quiet rather than overwrite that
+      // operation's own status. Only the rename's own failure is reported.
+      void host.readNote(path).then((latest) => {
+        const title = titleRenameTarget(latest.source, latest.source, noteName(path), true);
+        return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
+      }, () => undefined)
+        .finally(() => setTitleCommit((current) => current === path ? null : current));
+    }, 1500);
+  }
+  // Another note opened: the one left behind is renamed if its title changed.
+  useEffect(() => {
+    const left = titledRef.current;
+    if (left && left !== note?.path) commitTitleRename(left);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note?.path]);
+
   async function renameTitle(path: string, title: string) {
     if (!host.moveNote || !canWrite || busy || blockDrafts[path]?.length) {
       throw new Error(t("note.renamePending", "Finish editing this file before renaming it."));
@@ -905,6 +958,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (hash && !at) {
       nextPath = hash[1];
       at = hash[2].startsWith("^") ? { block: hash[2].slice(1) } : { heading: hash[2].split("#").pop() };
+    }
+    // A note opened from the Graph lives in Context until the main tab moves
+    // to another note; it must not stay pinned across tab changes.
+    if (beside && NOTE_LIKE.test(nextPath) && nextPath !== beside.path) {
+      besideRequest.current++;
+      setBeside(null);
     }
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
@@ -1048,7 +1107,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // In Preview, a first H1 that repeats the file name is the title itself:
   // the separate page heading would show the same words twice.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
-    && firstBlockIsTitleHeading(note.source, noteName(note.path));
+    && (firstBlockIsTitleHeading(note.source, noteName(note.path))
+      || ((titled === note.path || titleCommit === note.path) && firstTitleHeading(note.source) !== null));
+  // A note shown with its title as the first H1 is tracked for renames.
+  useEffect(() => {
+    if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
+      || isDrawingPath(note.path) || isDrawing(note.source)) return;
+    if (titledRef.current !== note.path && titleCommit !== note.path
+      && firstBlockIsTitleHeading(note.source, noteName(note.path))) {
+      titledRef.current = note.path;
+      setTitled(note.path);
+    }
+  }, [note, canWrite, host, view, titleCommit]);
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
@@ -1077,6 +1147,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const noteShown = note?.path === activeTab.path && !base && !overlay && !attachment;
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
+  // The phone's "Links & info" sheet also closes when another attachment opens.
+  useEffect(() => setNoteSheet(false), [shownAttachment?.path]);
+  /** The side panel names what it inspects. */
+  const panelTitle = graphOn ? GRAPH.label : tasksOn ? t("panel.tasks", "Tasks") : inboxOn ? t("panel.inbox", "Inbox")
+    : dailyOn ? t("panel.daily", "Daily") : trashOn ? TRASH.label : hearthOn ? HEARTH.label : quickOn ? QUICK.label
+    : base ? t("panel.base", "Base") : shownAttachment ? t("panel.attachment", "Attachment")
+    : noteShown && note ? kindOf(note.path) : t("panel.details", "Details");
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
@@ -1120,6 +1197,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const phoneNote = !!note && noteShown && !activeTab.workbook;
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
+    { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
     ...(host.listLocalVersions || host.listNoteVersions ? [{
@@ -1141,6 +1219,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
       onSelect: () => setOrganising("delete"),
     }] : []),
+  ] : shownAttachment ? [
+    { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
   ] : [];
   const phoneDock: MobileDockItem[] = [
     {
@@ -1232,6 +1312,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabPanelId={panelId}
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
+      contextTitle={panelTitle}
+      contextPeek={!!beside}
+      contextCustomise={note && noteShown ? <CustomiseSections /> : undefined}
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
@@ -1466,6 +1549,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       context={(
         <>
+          {attention?.(context)}
           {beside && <section className="beside-editor" aria-label={t("workspace.beside", "Open beside")}>
             <div className="beside-head">
               <h3 title={beside.path}>{noteName(beside.path)}</h3>
@@ -1485,12 +1569,23 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
-          {note && noteShown && !beside && <NoteCard note={note} />}
-          {note && noteShown && !beside && <div ref={setPropertiesTarget} className="properties-target" />}
-          {note && noteShown && !beside && (
-            <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
-              onOpen={(next) => void openPath(next)} />
-          )}
+          {shownAttachment && <AttachmentSections key={shownAttachment.path} host={host} path={shownAttachment.path}
+            kind={shownAttachment.kind} refresh={filesVersion} onOpen={(next) => void openPath(next)} />}
+          {note && noteShown && (() => {
+            const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
+            const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+              onOpen={(next) => void openPath(next)}
+              properties={!markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} />
+                : <PropertiesSection target={setPropertiesTarget} />}
+              outline={!markdown ? undefined : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+                onJump={(item) => {
+                  if (view === "source" && jumpInSource(item, note.source)) return;
+                  void openPath(note.path, { byte: item.byte });
+                }} />}
+              info={<InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />} />;
+            // Under a peek the main note's sections stay reachable, folded.
+            return beside ? <PeekMain name={noteName(note.path)}>{sections}</PeekMain> : sections;
+          })()}
           {tasksOn && tasks.selected && (
             <TaskDetails task={tasks.selected} today={tasks.today} canWrite={canWrite}
               busy={tasks.pending !== null} onStatus={(status) => void tasks.setStatus(tasks.selected!, status)}
@@ -1504,11 +1599,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {inboxOn && !inboxSelected && !objectShell && <InboxSummary />}
           {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
-          {!noteShown && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
-            <Icon name="file" />{t("workspace.context.empty", "No note selected")}
+          {tasksOn && !tasks.selected && <p className="context-empty">
+            <Icon name="tasks" />{t("panel.pickTask", "Select a task to see its details.")}
+          </p>}
+          {!noteShown && !shownAttachment && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
+            <Icon name="file" />{activeTab.path || overlay
+              ? t("panel.nothing", "Nothing to inspect in this view.")
+              : t("workspace.context.empty", "No note selected")}
           </p>}
           {graphOn && !beside && graphSummary && <section className="ctx-card" aria-label={t("graph.title", "Graph")}>
-            <h3>{t("graph.title", "Graph")}</h3>
             <dl className="graph-summary">
               <dt>{t("graph.notes", "Notes")}</dt><dd>{graphSummary.notes}</dd>
               <dt>{t("graph.links", "Links")}</dt><dd>{graphSummary.links}</dd>
@@ -1707,6 +1806,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
               : <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
           )}
+          {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
+            <AttachmentSections host={host} path={shownAttachment.path} kind={shownAttachment.kind} refresh={filesVersion}
+              onOpen={(next) => { setNoteSheet(false); void openPath(next); }} />
+          </NoteSheet>}
         </section>
       )}
       {note && noteShown && activeTab.workbook && <Suspense fallback={<p role="status">{t("grid.loading", "Loading table…")}</p>}>
@@ -1715,7 +1818,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           openPath={(next, at) => void openPath(next, at)} />
       </Suspense>}
       {note && noteShown && !activeTab.workbook && (
-        <section>
+        <section onBlur={(event) => {
+          if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
+        }}>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
@@ -1747,7 +1852,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
-              propertiesTarget={mobile || beside ? undefined : propertiesTarget} taskRefresh={filesVersion}
+              propertiesTarget={mobile ? undefined : propertiesTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={(next, at) => void openPath(next, at)} />
           )}
@@ -1795,6 +1900,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 onStatus={setStatus} onRecovery={setRecoveryId} />
             </Suspense>
           </div>}
+          {mobile && <BacklinkChip host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+            onOpen={() => setNoteSheet(true)} />}
+          {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
+            <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+              onOpen={(next) => { setNoteSheet(false); void openPath(next); }}
+              outline={!/\.md$/i.test(note.path) || isCanvas(note.path) || drawing ? undefined
+                : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+                  onJump={(item) => {
+                    setNoteSheet(false);
+                    if (view === "source" && jumpInSource(item, note.source)) return;
+                    void openPath(note.path, { byte: item.byte });
+                  }} />}
+              info={<InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />} />
+          </NoteSheet>}
         </section>
       )}
     </Shell>

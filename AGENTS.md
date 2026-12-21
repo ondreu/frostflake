@@ -16,15 +16,17 @@ Copy this block, unchanged, to the top of every brief.
 - Heavy jobs only through `scripts/run_heavy.sh` with the shared slots (see Hardware). Never a private lock directory or another way around the slots.
 - On the NAS and the build desktop, never touch the services, folders and ports the local operations file lists as the user's or Hermes's.
 
-## Speed mode (temporary, user, December 19, 2026)
+## Speed mode (temporary, user, December 19, 2026; widened December 21)
 
-Until the user ends it or the trial on a real vault starts, these replace the matching rules below. The absolute limits above are unchanged.
+Through January 4, 2027, or until the user ends it or the trial on a real vault starts, whichever comes first, these replace the matching rules below. The absolute limits above are unchanged. The Orchestrator reminds the user when it runs out.
 
-- The Architect (Claude Code on the build desktop) may write and push fixes directly, in files no running brief owns, through `scripts/run_heavy.sh` like any worker.
-- A Reviewer GO is required only for data-safety paths: storage, writes, delete, Trash, move, Undo and restore, sync, mesh, merge, crypto, recovery, file formats and permissions. Other changes (UI, copy, tests, probes, docs, performance) merge on six green jobs on the exact PR head plus the Orchestrator's own reading of the diff.
-- A PR need not contain current `main` (branch protection no longer requires it). Merge with rebase when GitHub can apply it cleanly; after every merge, look at the `main` CI run and fix a red job at once.
-- A failure of a job listed under "Known flakes" in `plan.md` may be rerun once without a root cause; a second failure is real.
-- Batch related fixes into one PR. Dana walkthroughs run after a batch, not after every merge.
+- **Who codes.** The Architect (Claude Code on the build desktop) may write and push fixes directly, in files no running brief owns, through `scripts/run_heavy.sh` like any worker.
+- **Merging.** A PR merges on six green jobs on its exact head, no conflict with `main`, and the Orchestrator's own reading of the diff. It need not contain current `main`, and a move of `main` needs no new gate. After every merge, look at the `main` CI run; a red `main` is fixed before anything else merges.
+- **Reviewer.** One review, only for data-safety paths: storage, writes, delete, Trash, move, Undo and restore, sync, mesh, merge, crypto, keys and secrets, content sent off the device, recovery, file formats and permissions. After a NO-GO, each blocking finding is fixed with a test that fails without the fix, and the PR then merges without a second review, unless the fix changes how data is saved, deleted or sent; that needs a confirm of the fix only.
+- **One PR per feature.** Batch related fixes and phases into one PR; no stacks of dependent PRs.
+- **Flaky checks.** A failure listed under "Known flakes" in `plan.md` may be rerun once without a root cause; a second failure is real. A check that keeps failing at random on unrelated PRs is fixed, or that single check is switched off with a line in `plan.md` naming it and who restores it. Never switch off a data-safety check or a whole job.
+- **Deploy.** Up to once a day the Orchestrator deploys `main` to the user's web app without asking, when all six jobs are green on that commit, through the usual nightly build and deploy script with its SHA-256 check, and tells the user what is new. The user tries it on a test vault, not on real notes.
+- **UI changes** are used in a browser as a first-time user would, on desktop and phone, with screenshots, before they are called done. The user checks the look; no Dana walkthroughs.
 - Still required: every bug fix has a test that fails without it; `WEB_BROTLI_CAP` is never raised; no model identifiers; English only.
 
 ## Roles (swarm, from December 15, 2026; roster narrowed December 17)

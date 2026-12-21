@@ -844,14 +844,32 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .embed-line { margin: 4px 0; }
 .att-text { overflow: auto; margin: 0; }
 
-/* Context panel: backlinks, links, similar notes (quiet cards, generous padding). */
-.ctx .ctx-section { margin: var(--space-4) 0 0; padding: 0 var(--space-1); border: 0; }
-.ctx .ctx-section h4 {
-  display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-2);
+/* Side panel sections (docs/design/side-panel.md): one frame for Properties,
+   Backlinks, Links from this note, Similar and Info. A header button with a
+   chevron, title and count; the body hides when collapsed. */
+.ctx .panel-section { margin: 0; padding: var(--space-2) 0; border: 0; }
+.ctx .panel-section + .panel-section { border-top: 1px solid var(--color-border); }
+.ctx .panel-section > header { margin: 0; }
+.ctx .panel-section-toggle {
+  display: flex; align-items: center; gap: var(--space-2); width: 100%; height: auto; min-height: var(--control-height);
+  padding: 0 var(--space-2); border: 0; border-radius: var(--radius-control); background: none; box-shadow: none;
   font-size: var(--type-label); line-height: 1.2; letter-spacing: .07em; text-transform: uppercase;
-  color: var(--color-text-muted); font-weight: 600;
+  color: var(--color-text-muted); font-weight: 600; text-align: start; cursor: pointer;
 }
-.ctx .ctx-section h4 .count { margin-left: auto; font-family: var(--font-mono); letter-spacing: 0; font-weight: 400; }
+.ctx .panel-section-toggle:hover { color: var(--color-text); background: var(--color-surface-2); filter: none; }
+.ctx .panel-section-toggle:focus-visible { outline: 2px solid var(--color-focus, var(--color-accent-ink)); outline-offset: -2px; }
+.ctx .panel-section-chevron {
+  width: var(--icon-inline); height: var(--icon-inline); flex: none; transform: rotate(90deg);
+  transition: transform var(--motion-fast, 120ms) ease;
+}
+.ctx .panel-section[data-collapsed] .panel-section-chevron { transform: none; }
+/* A zero base width: a long title must not set the panel's minimum width. */
+.ctx .panel-section-title { flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx .panel-section-toggle .count { flex: none; font-family: var(--font-mono); letter-spacing: 0; font-weight: 400; }
+.ctx .panel-section-body { padding: var(--space-1) 0 0; }
+.ctx .panel-section-body[hidden] { display: none; }
+.ctx dl.panel-info { margin: 0; padding: 0 var(--space-2); font-size: var(--type-meta); }
+@media (prefers-reduced-motion: reduce) { .ctx .panel-section-chevron { transition: none; } }
 .ctx .ctx-row {
   display: flex; align-items: center; gap: var(--space-2); width: 100%; height: auto; min-height: var(--control-height);
   padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-control); background: none;
@@ -883,7 +901,7 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 }
 .ctx .ctx-score-bar { flex-basis: 100%; height: 3px; margin-inline-start: calc(var(--icon-inline) + var(--space-2)); border-radius: var(--radius-pill); background: var(--color-surface-3); overflow: hidden; }
 .ctx .ctx-score-bar i { display: block; height: 100%; border-radius: inherit; background: var(--color-accent-ink); }
-.ctx p.ctx-empty { margin: var(--space-1) var(--space-2) 0; font-size: var(--type-meta); color: var(--color-text-muted); }
+.ctx p.ctx-empty { margin: 0 var(--space-2) var(--space-1); font-size: var(--type-meta); color: var(--color-text-muted); }
 
 /* Tasks: list, board, and Eisenhower matrix (see docs/ui-first-draft, "tasks"). */
 .doc-inner:has(.tasks-view) { max-width: none; }
@@ -1278,3 +1296,26 @@ dialog.task-dialog::backdrop { background: rgba(26, 25, 22, .22); }
 .explorer-trash-notice { margin: 6px 10px; font-size: 12px; }
 
 .welcome-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+/* Under a peek the main note's sections fold into one group (side-panel.md, phase 2). */
+.ctx .peek-main { margin-block-start: var(--space-3); padding-block-start: var(--space-2); border-top: 1px solid var(--color-border); }
+.ctx .peek-main:not(:has(> button[aria-expanded="true"])) .panel-section-chevron { transform: none; }
+.ctx .source-properties .u-props { opacity: .9; }
+/* The peek header: title, then Open in tab and Close on one row (the generic
+   `.ctx section > div` grid rule must not stack them). */
+.ctx .beside-editor > .beside-head {
+  display: flex; align-items: center; gap: var(--space-1); position: sticky; top: 0; z-index: 1;
+  margin-block-end: var(--space-2); padding-block: var(--space-1); background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+.ctx .beside-editor > .beside-head h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Outline (side-panel.md, phase 4): headings indented by level; the one being read is marked. */
+.ctx ol.panel-outline { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; font-size: var(--type-ui); }
+.ctx ol.panel-outline li { padding-inline-start: calc(var(--outline-depth, 0) * var(--space-3)); }
+.ctx .panel-outline-row { min-height: calc(var(--control-height) - 4px); padding-block: var(--space-1); }
+.ctx .panel-outline-row[aria-current="location"] { color: var(--color-accent-ink); background: var(--color-accent-soft); font-weight: 550; }
+/* A section that does not fold (an attachment's Info): the title as a plain heading. */
+.ctx .panel-section-heading {
+  margin: 0; display: flex; align-items: center; min-height: var(--control-height); padding: 0 var(--space-2);
+  font-size: var(--type-label); line-height: 1.2; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--color-text-muted); font-weight: 600;
+}

@@ -128,7 +128,7 @@ export type TemplateInsertRequest = {
 /** The insert plan: byte patches for the target and the final caret byte. */
 export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Content hashes of the built `public/*.wasm` files, injected by vite.config.ts. */
 declare const __FF_WASM_VERSIONS__: Record<string, string> | undefined;
@@ -296,6 +296,11 @@ export type Core = {
   planBrokenLinks(notes: { path: string; source: string }[], files: string[], deleted: string, canvases?: { path: string; source: string }[], allPaths?: string[]): BrokenLink[];
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): Promise<GraphData>;
+  /**
+   * The notes among `notes` that link to or embed `target`, resolved over
+   * `paths` (every vault file); throws `{message}`.
+   */
+  fileBacklinks(target: string, paths: string[], notes: { path: string; text: string }[], limit?: number): Promise<FileBacklinks>;
   /** The top similar-note pairs over `notes` (score at least 0.30, bounded); throws `{message}`. */
   similarPairs(notes: { path: string; text: string }[], perNote?: number, maxPairs?: number): Promise<SimilarPair[]>;
   tagTree(notes: { path: string; source: string }[]): Promise<import("../../../packages/ui/src/host").VaultTags>;
@@ -710,6 +715,7 @@ type WorkflowsExports = {
   pkm_query_base(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
+  pkm_file_backlinks(ptr: number, len: number): number;
   pkm_tag_tree(ptr: number, len: number): number;
   pkm_tag_notes(ptr: number, len: number): number;
   pkm_tag_rename_plan(ptr: number, len: number): number;
@@ -1271,6 +1277,14 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
       return output as GraphData;
+    },
+    async fileBacklinks(target, paths, notes, limit) {
+      const request = new TextEncoder().encode(JSON.stringify({ target, paths, notes, limit }));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_file_backlinks", [request]);
+      const output = JSON.parse(text);
+      if (status !== 0) throw { message: output?.message ?? "The backlinks could not be found." };
+      return output as FileBacklinks;
     },
     async similarPairs(notes, perNote, maxPairs) {
       const options = perNote === undefined && maxPairs === undefined ? {} : { per_note: perNote, max_pairs: maxPairs };

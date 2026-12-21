@@ -116,6 +116,46 @@ impl Vault {
         Ok(found)
     }
 
+    /// Notes that link to or embed the vault file `path`, of any extension
+    /// (an image, a PDF, a text file, or a note), each with the block around
+    /// the link; see [`pkm_retrieval::file_backlinks`]. Link names resolve
+    /// against every file this client may read; notes outside the read
+    /// scope are never searched. At most `limit` links come back.
+    pub fn file_backlinks(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<pkm_retrieval::file_backlinks::FileBacklinks, VaultError> {
+        // Fail like read_attachment for a missing, hidden or out-of-scope file.
+        self.file_info(path)?;
+        let paths = self.list_files()?;
+        let mut sources: Vec<(String, std::sync::Arc<crate::note_cache::ParsedNote>)> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, source_path| {
+                if let Some(parsed) =
+                    self.cached_note_links(directory, name.as_ref(), source_path)?
+                {
+                    sources.push((source_path.to_owned(), parsed));
+                }
+                visited.push(source_path.to_owned());
+                Ok(())
+            },
+        )?;
+        self.evict_note_cache(&visited)?;
+        Ok(pkm_retrieval::file_backlinks::file_backlinks(
+            path,
+            paths,
+            sources
+                .iter()
+                .map(|(source_path, parsed)| (source_path.as_str(), &*parsed.source)),
+            limit,
+        ))
+    }
+
     /// The whole lines of `path` that overlap `start..end`, plus
     /// `context_lines` lines on each side. Offsets past the end are clamped.
     pub fn read_range(

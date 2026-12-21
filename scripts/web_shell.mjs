@@ -230,12 +230,18 @@ async function checkDesktop() {
   await page.getByRole("tabpanel", { name: "AI", exact: true }).getByText("Not connected").waitFor();
   await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
+  // The AI dock is open (resizing it opened it): closing the inspector leaves
+  // the dock alone in the column (docs/design/side-panel.md, phase 3).
   await page.getByRole("button", { name: "Close context" }).click();
+  await page.locator(".ai-alone-head").waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".ai-alone-head button"));
+  await page.locator(".right-col .agent-toggle").click();
   const contextRail = page.locator(".right-rail .context-control button");
   await contextRail.waitFor();
   await page.waitForFunction(() => document.activeElement?.matches(".right-rail .context-control button"));
   await page.locator(".right-rail").getByRole("button", { name: "AI", exact: true }).click();
   await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
+  assert.ok(await page.locator("aside.ctx").evaluate((aside) => aside.hidden), "opening AI from the rail leaves the inspector closed");
   const settingsButton = navigation.getByRole("button", { name: "Settings" });
   await settingsButton.click();
   const settings = page.getByRole("region", { name: "Settings" });
