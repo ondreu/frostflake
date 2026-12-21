@@ -63,6 +63,9 @@ const FILES = {
   "Hub.md": "---\nstatus: active\n---\n# Hub\n\nSee [[Leaf]] for more.\n",
   "Leaf.md": "# Leaf\n\nBack to [[Hub]] with a few more words here.\n",
   "Lonely.md": "# Lonely\n\nNo links at all in this note.\n",
+  // A 1×1 PNG; "base64:" values are written as bytes.
+  "Chart.png": "base64:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "Loose.txt": "A text file nothing links to.\n",
   "Outlined.md": `---\ntags: [outline]\n---\n# Outlined\n\n${"Opening paragraph with enough words to take a line.\n\n".repeat(14)}## Second\n\n\`\`\`md\n# not a heading\n\`\`\`\n\n${"Middle paragraph that fills the page further down.\n\n".repeat(16)}### Third **bold**\n\n${"Closing paragraph so the last heading can reach the top.\n\n".repeat(30)}`,
 };
 
@@ -75,7 +78,9 @@ async function seed(page, phone = false) {
   await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
   await page.evaluate(async (entries) => {
     for (const [path, text] of Object.entries(entries)) {
-      await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+      const bytes = text.startsWith("base64:") ? Uint8Array.from(atob(text.slice(7)), (c) => c.charCodeAt(0))
+        : new TextEncoder().encode(text);
+      await window.pkmSpike.store.put(path, bytes);
     }
   }, FILES);
   await page.reload();
@@ -263,6 +268,28 @@ try {
           await settle(page);
           assert.equal(await ids(), before, `${label}: Settings restores the default order`);
           return "hide, move, reload, Settings";
+        });
+
+        await attempt(`${label} attachment`, async () => {
+          const openFile = async (path) => {
+            await page.locator(`[data-open-path="${path}"]`).first().click();
+            await page.locator(`.workspace-tab[data-tab-path="${path}"][data-active="true"]`).waitFor({ timeout: 20000 });
+            await page.locator(".att-view").waitFor({ timeout: 20000 });
+            await settle(page);
+          };
+          await openFile("Chart.png");
+          await shot(page, "desktop-attachment");
+          const state = await panel(page);
+          assert.equal(state.title, "Attachment", `${label}: the header names an attachment`);
+          assert.deepEqual(state.sections.map((entry) => entry.id), ["info"], `${label}: Info, open (no folding)`);
+          assert.doesNotMatch(state.text, /No note selected|Nothing to inspect/);
+          assert.match(section(state, "info").body, /KindPNG image/, `${label}: Info names the kind`);
+          assert.match(section(state, "info").body, /FolderVault/, `${label}: Info names the folder`);
+          assert.equal(await page.getByRole("button", { name: "Customise panel…" }).count(), 0,
+            `${label}: an attachment's panel offers no customising`);
+          await openFile("Loose.txt");
+          assert.match(section(await panel(page), "info").body, /KindText/);
+          return "header, Info kind and folder";
         });
 
         await attempt(`${label} other views`, async () => {
