@@ -38,7 +38,7 @@ import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, t
 import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
-  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
+  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pasteParts, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import { UndoStack } from "./history";
@@ -970,16 +970,18 @@ class NoteController {
     const from = Math.min(sel.$from.parentOffset, node.content.size);
     const to = Math.min(sel.to - start, node.content.size);
     if (from > to) return;
-    const suffix = textAndMarks(node).text.slice(to);
+    const parts = pasteParts(textAndMarks(node).text, from, to, lines);
     const anchor = entry.unit ?? entry.after ?? null;
     let tr = view.state.tr;
-    tr = tr.delete(start + from, start + to);
-    tr = tr.insertText(lines[0], start + from);
+    // The old suffix moves to the last pasted line: remove it here, or the
+    // user's words appear twice in the saved note.
+    tr = tr.delete(start + parts.deleteFrom, Math.min(start + parts.deleteTo, start + node.content.size));
+    tr = tr.insertText(parts.first, start + parts.deleteFrom);
     view.dispatch(tr.setMeta("frostflake", "local"));
     for (let i = 1; i < lines.length; i += 1) {
       this.insertPendingAt(index + i, anchor);
       const at = view.state.selection.from;
-      const line = lines[i] + (i === lines.length - 1 ? suffix : "");
+      const line = i === lines.length - 1 ? parts.last : lines[i];
       view.dispatch(view.state.tr.insertText(line, at).setMeta("frostflake", "local"));
     }
     void this.flush();

@@ -15,6 +15,17 @@ test("pasteLines splits pasted text into visible lines, dropping blank separator
   assert.deepEqual(map.pasteLines(""), []);
 });
 
+test("pasteParts moves the text after the caret exactly once", () => {
+  assert.equal(typeof map.pasteParts, "function", "pasteParts must exist in the edit map");
+  const parts = map.pasteParts("AlphaBeta", 5, 5, ["ONE", "TWO"]);
+  assert.equal(parts.first, "ONE", "the node keeps its own prefix");
+  assert.equal(parts.suffix, "Beta");
+  assert.equal(parts.last, "TWOBeta");
+  assert.equal(parts.deleteTo, 9, "the old suffix is removed from the anchor node");
+  const written = "Alpha" + parts.first + "\n\n" + parts.last;
+  assert.equal(written.split("Beta").length - 1, 1, "text after the caret is written once");
+});
+
 test("prependEdit writes typed text before a unit with a paragraph separator", () => {
   assert.equal(typeof map.prependEdit, "function", "prependEdit must exist in the edit map");
   const tail = { kind: "paragraph", start: 5, end: 11, content_start: 5, content_end: 10, hash: "bbbb", inline: [] };

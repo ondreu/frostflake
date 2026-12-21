@@ -1197,6 +1197,29 @@ export function pasteLines(text: string): string[] {
 }
 
 /**
+ * Splits a paste across one node: the caret keeps its prefix, the text after
+ * the selection moves to the LAST pasted line, and the anchor's whole old
+ * suffix is deleted. Without the `deleteTo` half the suffix survives in both
+ * places, silently duplicating the user's words on the next save.
+ */
+export function pasteParts(text: string, from: number, to: number, lines: string[]): {
+  first: string; suffix: string; last: string; deleteFrom: number; deleteTo: number;
+} {
+  const at = Math.min(Math.max(from, 0), text.length);
+  const end = Math.min(Math.max(to, at), text.length);
+  // `prefix` stays in the anchor node; only the first pasted line is inserted
+  // at the caret. Adding the prefix to `first` as well duplicates it.
+  const suffix = text.slice(end);
+  return {
+    first: lines[0],
+    suffix,
+    last: lines[lines.length - 1] + suffix,
+    deleteFrom: at,
+    deleteTo: text.length,
+  };
+}
+
+/**
  * A paragraph typed above `before` (Enter at the start of a unit). The note
  * has no empty paragraph yet, so the line stays a pending editor node until
  * text is typed; the write then lands before the unit with a blank line, the
