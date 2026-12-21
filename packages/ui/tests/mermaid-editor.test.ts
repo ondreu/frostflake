@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  editorModel,
-  flowchartLayout,
   mermaidFenceIndex,
   mermaidSourcePatch,
   nodeNameProblem,
@@ -35,12 +33,6 @@ test("nodeNameProblem refuses names Mermaid cannot read", () => {
 test("sameText ignores line endings only", () => {
   assert.ok(sameText("a\r\nb\n", "a\nb\n"));
   assert.ok(!sameText("a\nb", "a\nB"));
-});
-
-test("editorModel keeps parallel arrows apart by index", () => {
-  const edge = { from: "A", to: "B", label: null, arrow: "-->", line: 1, segment: 0 };
-  const model = editorModel({ kind: "flowchart", edges: [{ ...edge, index: 0 }, { ...edge, index: 1 }] });
-  assert.deepEqual(model.edges.map((item) => item.index), [0, 1]);
 });
 
 test("mermaidSourcePatch changes only the edited line", () => {
@@ -105,35 +97,4 @@ test("mermaidSourcePatch keeps CRLF when the text field hands back LF", () => {
 test("mermaidSourcePatch returns null when the body is unchanged", () => {
   const body = "flowchart LR\n  A-->B\n";
   assert.equal(mermaidSourcePatch(body, 0, body.length, body), null);
-});
-
-test("editorModel reads flow, nodes and edges from the shared core model", () => {
-  const model = {
-    kind: "flowchart",
-    direction: "LR",
-    nodes: [
-      { id: "A", label: "Capture", shape: "rect", line: 2, subgraph: null },
-      { id: "B", label: "Review", shape: "diamond", line: 3, subgraph: null },
-    ],
-    edges: [{ from: "A", to: "B", label: null, arrow: "-->", line: 4, index: 0, segment: 0 }],
-  };
-  assert.deepEqual(editorModel(model), {
-    direction: "LR",
-    nodes: [
-      { id: "A", label: "Capture", shape: "rect" },
-      { id: "B", label: "Review", shape: "diamond" },
-    ],
-    edges: [{ index: 0, from: "A", to: "B", label: null }],
-  });
-});
-
-test("flowchartLayout mirrors the approved reference values for both directions", () => {
-  const ids = ["A", "B", "C"];
-  assert.deepEqual(flowchartLayout(ids, "LR"), {
-    A: { x: 70, y: 75 }, B: { x: 280, y: 75 }, C: { x: 490, y: 75 },
-  });
-  assert.deepEqual(flowchartLayout(ids, "TD"), {
-    A: { x: 70, y: 75 }, B: { x: 70, y: 230 }, C: { x: 70, y: 385 },
-  });
-  assert.deepEqual(flowchartLayout([], "LR"), {});
 });

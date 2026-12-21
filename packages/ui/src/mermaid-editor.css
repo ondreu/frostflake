@@ -1,0 +1,120 @@
+/* The diagram editor: the picture beside its parts, one above the other on a phone. */
+.mermaid-editor {
+  display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--color-text); text-align: start;
+  --pele-bg: var(--bg); --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
+  --pele-surface: var(--panel); --pele-surface-alt: var(--panel-3); --pele-border: var(--line-2);
+  --pele-accent: var(--color-accent-ink); --pele-font: inherit; --pele-radius: 6px;
+}
+.fullscreen-body:has(> .mermaid-editor) { padding: 0; overflow: hidden; }
+.mermaid-editor :is(h3, h4, p) { margin: 0; }
+.mb-row { display: flex; align-items: center; gap: var(--space-2); }
+.mb-wrap { flex-wrap: wrap; }
+.mb-grow { flex: 1; }
+.mermaid-editor .danger { color: var(--color-danger); }
+.mermaid-editor .field-problem { color: var(--color-danger); }
+.mermaid-editor .icobtn:disabled { opacity: .4; }
+.mermaid-toolbar { flex: none; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
+.mermaid-problem { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex: none; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
+.mermaid-problem p { flex: 1 1 16rem; }
+.mermaid-workspace { display: flex; flex: 1; min-height: 0; }
+.mermaid-picture { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+.mermaid-stage { flex: 1; min-width: 0; overflow: auto; display: grid; padding: 24px; background: var(--bg); }
+.mermaid-sheet { position: relative; margin: auto; }
+.mermaid-svg { width: 100%; height: 100%; }
+.mermaid-svg svg { display: block; overflow: visible; }
+.mermaid-svg [data-id] { cursor: pointer; }
+.mermaid-picture { -webkit-tap-highlight-color: transparent; }
+.mermaid-svg text { user-select: none; }
+.mermaid-svg .mermaid-hit { fill: none; stroke: transparent; stroke-width: 18px; pointer-events: stroke; }
+.mermaid-svg .mermaid-hit:hover { stroke: var(--color-accent-soft); }
+.mermaid-svg .mermaid-hit.is-picked { stroke: var(--color-accent-ink); stroke-opacity: .3; }
+.mermaid-stage[data-broken] .mermaid-svg { opacity: .4; }
+.mermaid-picture[data-joining] .mermaid-stage { cursor: crosshair; }
+.mermaid-over { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.mermaid-over > * { position: absolute; }
+.mermaid-over :is(button, input, select, i) { pointer-events: auto; }
+.mermaid-picture:focus { outline: none; }
+.mermaid-picture[data-carrying], .mermaid-picture[data-carrying] * { cursor: grabbing !important; }
+.mermaid-stage[data-held], .mermaid-stage[data-held] * { touch-action: none; }
+.mermaid-picked { box-sizing: content-box; margin: -5px; padding: 3px; border: 2px solid var(--color-accent-ink); border-radius: 8px; }
+.mermaid-over > i { width: 14px; height: 14px; margin: -7px; border: 2px solid var(--color-surface); border-radius: 50%; background: var(--color-accent-ink); box-shadow: 0 0 0 1px var(--color-accent-ink); touch-action: none; }
+.mermaid-over > i::after { content: ""; position: absolute; inset: -12px; }
+.mermaid-over > .mermaid-plus { width: 28px; height: 28px; min-height: 0; min-width: 0; margin-inline-start: -14px; padding: 0; display: grid; place-items: center; border: 2px solid var(--color-surface); border-radius: 50%; background: var(--color-accent-ink); color: var(--color-surface); cursor: pointer; touch-action: none; }
+.mermaid-bar { display: flex; align-items: center; gap: 2px; width: max-content; padding: 4px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / .14); pointer-events: auto; }
+.mermaid-bar select, .mermaid-bar input { width: auto; max-width: 150px; min-height: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--color-surface-2); color: var(--color-text); font-size: 13px; }
+.mermaid-bar input { width: 84px; }
+.mermaid-bar > .mermaid-shapes { position: absolute; inset: calc(100% + 6px) auto auto 0; width: 304px; padding: 4px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / .14); }
+.mermaid-shape-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.mermaid-target { box-sizing: content-box; margin: -6px; padding: 4px; border: 2px dashed var(--color-accent-ink); border-radius: 10px; background: color-mix(in srgb, var(--color-accent-ink) 12%, transparent); }
+.mermaid-place { border-radius: 2px; background: var(--color-accent-ink); }
+.mermaid-ghost { border: 2px solid var(--color-accent-ink); border-radius: 8px; opacity: .55; background: var(--color-accent-soft); }
+.mermaid-say { margin: -40px 0 0 12px; padding: 4px 10px; border-radius: 8px; background: var(--color-text); color: var(--color-surface); font-size: 13px; font-weight: 600; }
+.mermaid-type { min-height: 0; height: 36px; padding: 0 12px; border: 2px solid var(--color-accent-ink); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 15px; text-align: center; }
+.mermaid-rope { inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mermaid-rope line { stroke: var(--color-accent-ink); stroke-width: 2.5; stroke-dasharray: 6 5; }
+/* What to do next, in one line. */
+.mermaid-tip { position: absolute; inset: 10px 12px auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px var(--space-2); margin: 0; font-size: 13px; color: var(--color-text-muted); text-align: center; pointer-events: none; }
+.mermaid-tip[data-asking] { color: var(--color-accent-ink); font-weight: 600; }
+.mermaid-tip .btn { pointer-events: auto; }
+.mermaid-broken { position: absolute; inset: 12px 12px auto; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); }
+.mermaid-zoom { position: absolute; inset: auto auto 12px 12px; width: max-content; gap: 0; padding: 2px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); }
+.mermaid-inspector { width: 340px; flex: none; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); border-inline-start: 1px solid var(--color-border); overflow-y: auto; background: var(--color-surface); }
+.mermaid-inspector > .seg { flex: none; }
+.mermaid-inspector > .seg button { flex: 1; }
+.mermaid-notice { flex: none; padding: var(--space-2) var(--space-3); background: var(--color-accent-soft); }
+.mermaid-hint { font-size: 13px; }
+.mermaid-hint, .mermaid-editor small { color: var(--color-text-muted); }
+.mermaid-source { flex: 1; width: 100%; min-height: 160px; resize: none; white-space: pre; overflow: auto; font-size: 13px; line-height: 1.6; }
+.mermaid-parts { display: grid; gap: var(--space-3); min-width: 0; }
+.mermaid-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.mermaid-list li { min-width: 0; margin: 0; }
+.mermaid-row { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); width: 100%; min-height: 34px; padding: 4px var(--space-2); border: 0; border-radius: 8px; background: transparent; color: var(--color-text); text-align: start; cursor: pointer; }
+.mermaid-row > svg { flex: none; color: var(--color-text-muted); }
+.mermaid-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mermaid-row:hover, .mermaid-row[aria-expanded="true"] { background: var(--color-accent-soft); }
+.mermaid-text-lines { display: grid; gap: 2px; min-width: 0; }
+.mermaid-text-lines .mermaid-row { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mermaid-card { display: grid; gap: var(--space-3); margin: 4px 0 var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-card); scroll-margin: 12px; }
+.mermaid-card details { display: grid; }
+.mermaid-card details[open] > .mermaid-field { margin-top: var(--space-2); }
+.mermaid-card summary { font-size: 13px; cursor: pointer; color: var(--color-text-muted); }
+.mermaid-field { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mermaid-field > label, .mermaid-field > legend { padding: 0; font-size: 12px; color: var(--color-text-muted); }
+.mermaid-field .field, .mermaid-field input[type="range"] { width: 100%; min-width: 0; }
+.mermaid-item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--space-2); }
+.mermaid-item > input:first-child { grid-column: 1 / 3; }
+.mermaid-item > span { width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.mermaid-toggle { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+.mermaid-toggle input { width: 18px; height: 18px; min-height: 0; flex: none; margin: 0; }
+.mermaid-shapes { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.mermaid-shapes button { display: grid; place-items: center; height: 34px; min-height: 0; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--color-text); }
+.mermaid-shapes button[aria-pressed="true"] { border-color: var(--color-accent-ink); background: var(--color-accent-soft); }
+.mermaid-shapes svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.mermaid-editor .turn-down svg { transform: rotate(180deg); }
+.mermaid-editor .turn-left svg { transform: rotate(-90deg); }
+.mermaid-editor .turn-right svg { transform: rotate(90deg); }
+.mermaid-gallery { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); overflow-y: auto; }
+.mermaid-gallery section { display: grid; gap: var(--space-2); }
+.mermaid-gallery h4 { font-size: 13px; color: var(--color-text-muted); }
+.mermaid-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--space-2); }
+.mermaid-kinds button { display: grid; grid-template-rows: 116px auto 1fr; gap: 2px; height: auto; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-text); text-align: start; justify-content: stretch; justify-items: start; white-space: normal; cursor: pointer; }
+.mermaid-kinds button:hover { border-color: var(--color-accent-ink); }
+.mermaid-thumb { --pele-bg: var(--color-surface); display: block; width: 100%; height: 108px; min-width: 0; min-height: 0; overflow: hidden; pointer-events: none; }
+.mermaid-thumb svg { display: block; width: 100%; height: 108px; }
+@media (max-width: 780px) {
+  .mermaid-workspace { flex-direction: column; }
+  .mermaid-inspector { max-height: 52%; }
+  .mermaid-stage { padding: 72px 14px 150px; }
+  .mermaid-add { order: 1; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; }
+  .mermaid-add .btn { flex: none; }
+  .mermaid-inspector { flex: 0 0 52%; width: 100%; border-inline-start: 0; border-top: 1px solid var(--color-border); }
+  .mermaid-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mermaid-gallery { padding: var(--space-3); }
+  .mermaid-row { min-height: 44px; }
+  .mermaid-over > .mermaid-plus { width: 36px; height: 36px; margin-inline-start: -18px; }
+  .mermaid-over > .mermaid-plus::after { content: ""; position: absolute; inset: -6px; }
+  /* The bar stays in one place, so it never covers what is being changed. */
+  .mermaid-over > .mermaid-bar { max-width: calc(100% - 16px); }
+  .mermaid-bar select { max-width: 104px; }
+  .mermaid-bar > .mermaid-shapes { width: min(304px, calc(100vw - 32px)); }
+}

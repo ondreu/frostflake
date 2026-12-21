@@ -52,33 +52,43 @@ is no obvious way back to the note.
 
 ## Mermaid
 
-**Editing happens on the rendered picture.** Pele marks nodes, arrows, arrow
-labels and groups with `data-id`, so the editor and the note show the same
-diagram.
+Two steers from the user on December 21 widened this part: anyone can build any
+kind of Mermaid diagram, and the picture itself is edited, by clicking, typing
+and dragging, not only through a side panel. Someone who sees it for the first
+time has a neat diagram within a minute.
 
-- Open: select the diagram and press Edit, or double-click it. Phone: tap, Edit.
-- Add: `+` on the selected node adds a connected node with its text ready for
-  typing. "Add box" adds a separate node.
-- Rename: double-click and type on the picture; one write when typing ends.
-- Connect: drag from a node's edge to another node. Phone: Connect, then tap
-  the target.
-- Selected node: Shape (eight common shapes, then More), Group, Delete.
-- Selected arrow: Label, Style (solid, dotted, thick, no arrowhead), Delete.
-- Direction: all four, in one menu.
-- Source: beside the picture on a desktop, a tab on a phone. Selecting a node
-  marks its line.
-- Saving is automatic, also on close. Undo goes one step at a time.
+**Start.** `/mermaid` shows every kind of diagram (29) as a picture with a plain
+name. The picked one opens as a finished example; "Clear the example" leaves
+one part of it, ready for typing.
 
-**Syntax the visual editor does not know is never lost.**
+**On the picture**, the same one the note shows:
 
-- Every visual edit is a core operation (`planMermaidEdit`): a byte patch
-  inside that one fence.
-- Parts the core model does not know still show in the picture. Selecting one
-  offers "Edit in source" and goes to its line.
-- With a mistake in the source, the last good picture stays, dimmed, with the
-  error and its line. The text is saved all the same.
-- Other diagram types open with source and live preview. Sequence diagrams get
-  visual editing next.
+- One line above the picture says what can be done next.
+- Click picks. Double click types where the words stand. Enter saves; Tab saves
+  and adds the next part, so a flowchart is a few words and Tab.
+- `+` under the picked part adds the next one, already connected. Dragged to
+  another part, it connects to it.
+- A small bar beside the picked part has its shape, line or number, and Delete.
+  On a phone the bar keeps one place at the bottom.
+- Dragging does what the kind of diagram means by it: connect two boxes, move a
+  box into or out of a group, move an arrow's end, put messages, cards, ideas
+  and tasks in another order, or change a number (bars, lines, points, pie
+  slices, radar curves, faces, the start and length of a task). The picture
+  follows while dragging.
+- "+ Arrow" asks where it starts and where it goes.
+- Touch: a finger picks first, then drags what is picked.
+
+**Details**, closed until asked for: all parts as a list with a form for each,
+what belongs to the whole diagram (title, direction, axes), and the source.
+
+**Saving** is automatic, also on close. A change made elsewhere is never
+overwritten: the editor asks which version to keep.
+
+**Nothing is lost.** The diagram stays text; the editor knows where each part
+stands in it and replaces only that. Lines it does not know are listed and
+open in the source. An edit is accepted only when the result reads back as
+meant and still draws; several ways of quoting are tried. A mistake typed in
+the source keeps the last good picture and says what is wrong.
 
 ## Drawings
 
@@ -96,60 +106,21 @@ Excalidraw and the Obsidian-compatible files stay; what surrounds them changes.
 - Phone: full screen, main tools at the bottom, two fingers to move and zoom,
   Back returns to the note.
 
-## Sketches
-
-```
-MERMAID, DESKTOP
-+ Pump | Pump: diagram x +
-+--------------------------------+----------------------+
-| undo redo  + Add box  Direction v          [Source]   |
-+--------------------------------+----------------------+
-|        [Shape v Group Delete]  | flowchart LR         |
-| (Order)-->[ In stock? ]+-->(Ship) A[Order] --> B      |
-|                 | no           |> B{In stock?}        |
-|                 v              |  B -->|no| D         |
-|             [Reorder]          |                      |
-|                      - 100% +  | Saved                |
-+--------------------------------+----------------------+
-
-MERMAID, PHONE              DRAWING, PHONE
-+--------------------+      +--------------------+
-| < Pump   undo redo |      | < Pump   undo redo |
-| [Picture | Source] |      |                    |
-|     (Order)        |      |     (  Tank  )     |
-|        v           |      |                    |
-|   [ In stock? ]+   |      |                    |
-+--------------------+      +--------------------+
-| Text Shape Link Del|      | select pen box ... |
-+--------------------+      +--------------------+
-
-DRAWING, DESKTOP
-+ Pump | Pump - drawing x +
-+-------------------------------------------------------+
-| < Pump     Pump - drawing                       Saved |
-|           select box diamond ellipse arrow pen ...    |
-|                  ( Tank )--->                         |
-+-------------------------------------------------------+
-```
-
 ## Phases
 
-Every PR carries before/after screenshots (desktop and phone, light and dark),
+The pull request carries before/after screenshots (desktop and phone, light and dark),
 a browser scenario that fails before the change, unit tests for logic, and a
 byte-preservation test: only that diagram's fence or file changes. New
 libraries load lazily; `WEB_BROTLI_CAP` is never raised.
 
-| PR | Content | Done when |
-| --- | --- | --- |
-| 0 | Source patch in bytes, CRLF kept | CI green |
-| 1 | Mermaid problems 2 to 7 | Each has a test that failed first |
-| 2 | Editing on the rendered picture | Editor and note show the same diagram, with groups and labels |
-| 3 | `+`, typing on the picture, connect, shapes, arrows | The five-step scenario works without source |
-| 4 | Source alongside, autosave, every diagram type with preview | Broken or unknown syntax is never lost |
-| 5 | Mermaid on a phone | The scenario of PR 3 works by touch |
-| 6 | Drawings: own tab, slim bar, names, way back | Create, draw, return and see it in the note |
-| 7 | Drawings: hand-drawn embed, colours, phone tools | The embed matches the drawing in light and dark |
-| 8 | Visual sequence diagrams | Add, rename and reorder participants and messages |
+All of it is one pull request (user, December 21):
+
+| Part | Done when |
+| --- | --- |
+| Source patch in bytes, CRLF kept; Mermaid problems 2 to 7 | Each has a test that failed first |
+| Every kind of diagram built, and edited on the picture | The five-step scenario works without source, by mouse and by touch |
+| Drawings: names, way back, slim bar, empty state | Create, draw, return and see it in the note |
+| Drawings: hand-drawn embed, colours, phone tools | The embed matches the drawing in light and dark |
 
 The move of Mermaid into a centre tab follows once the Grid's tab is on `main`.
 

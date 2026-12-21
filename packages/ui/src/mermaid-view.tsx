@@ -2,52 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { renderAsync } from "pele/lazy";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { svgNode } from "./mermaid-draw";
 import { MermaidDialog, type MermaidEditorApi } from "./mermaid-editor";
 
 // A Mermaid diagram drawn by Pele (https://pele.run, the Obsidian team's
 // renderer: every Mermaid 12.1 diagram type, no runtime dependencies), each
 // diagram type loaded only when a note uses it. Its block has an Edit source action.
 //
-// The strict content security policy (`style-src 'self'`) refuses style
-// attributes in markup parsed into the page, and Pele's SVG carries some.
-// So the SVG is parsed apart from the page, scripts, event handlers, and
-// outside links are dropped, and each style attribute is applied through
-// the CSSOM, which the policy allows in every engine. (Chromium also lets
-// attributes of imported nodes through; the web checks watch for any
-// violation.) Colors come from the theme (`--pele-*` in
-// ui.css).
-
-const DROP = new Set(["script", "foreignobject", "iframe", "object", "embed"]);
-
-/** The SVG text as page nodes, without anything that runs or loads. */
-export function svgNode(markup: string): SVGSVGElement | null {
-  const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
-  const root = parsed.documentElement;
-  if (root.nodeName !== "svg" || parsed.getElementsByTagName("parsererror").length) return null;
-  const styles: string[] = [];
-  for (const element of [root, ...Array.from(root.querySelectorAll("*"))]) {
-    if (DROP.has(element.nodeName.toLowerCase())) {
-      element.remove();
-      continue;
-    }
-    for (const attribute of Array.from(element.attributes)) {
-      const name = attribute.name.toLowerCase();
-      const value = attribute.value.trim().toLowerCase();
-      if (name.startsWith("on") || ((name === "href" || name === "xlink:href") && !value.startsWith("#"))) {
-        element.removeAttribute(attribute.name);
-      }
-    }
-    styles.push(element.getAttribute("style") ?? "");
-    element.removeAttribute("style");
-  }
-  const svg = document.importNode(root, true) as unknown as SVGSVGElement;
-  // Elements kept, in the same document order as `styles`.
-  const kept = [svg, ...Array.from(svg.querySelectorAll("*"))] as (SVGElement)[];
-  kept.forEach((element, index) => {
-    if (styles[index]) element.style.cssText = styles[index];
-  });
-  return svg;
-}
+// The picture is made safe for the page in mermaid-draw.ts.
 
 type Drawn = { svg: SVGSVGElement } | { error: string } | null;
 
@@ -58,20 +20,9 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
   const frame = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<Drawn>(null);
   const [open, setOpen] = useState(false);
-  async function openVisual() {
-    if (!editor) return;
-    const result = await editor.host.mermaidModel?.(editor.source, editor.index);
-    const fence = result?.fences.find((item) => item.index === editor.index);
-    if (fence?.kind === "flowchart") setOpen(true);
-    else {
-      editor.status(t("mermaid.visualUnsupported",
-        "The visual editor supports flowcharts. The source of this diagram is open and unchanged."));
-      requestAnimationFrame(() => editor.openSource());
-    }
-  }
   useEffect(() => {
     if (!autoOpen) return;
-    void openVisual();
+    setOpen(true);
     onAutoOpened?.();
     // The request is one-shot; clearing it must not reopen the dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -112,8 +63,8 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
           onClick={() => {
             const summary = document.activeElement?.closest("details");
             if (summary && "open" in summary) (summary as HTMLDetailsElement).open = false;
-            void openVisual();
-          }}><Icon name="drawing" /> {t("mermaid.visualEditor", "Visual editor")}</button>}
+            setOpen(true);
+          }}><Icon name="drawing" /> {t("mermaid.editDiagram", "Edit diagram")}</button>}
         <button type="button" className="menu-action" data-mermaid-source-edit onClick={() => editor?.openSource()}>
           <Icon name="file" /> {t("mermaid.editSource", "Edit source")}</button>
       </details>

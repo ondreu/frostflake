@@ -4204,6 +4204,7 @@ export default function RichEditor(props: PreviewProps) {
         applySource: (index, body, from) => controller.mermaidApplySource(index, body, from),
         reload: () => controller.mermaidReload(),
         undo: () => { controller.undo(); },
+        redo: () => { controller.redo(); },
         status: onStatus,
         openSource: (start) => {
           const current = controller.base;
@@ -4542,7 +4543,7 @@ export default function RichEditor(props: PreviewProps) {
           onPick={(index) => controller.pickMenu(index)} />
       )}
       {empty && !canWrite && <p className="instruction">This note is empty.</p>}
-      {mermaidVisual && !mermaidVisual.pending && <MermaidDialog
+      {mermaidVisual && !mermaidVisual.pending && <MermaidDialog start
         onClose={() => setMermaidVisual(null)} api={{
           host, source: base?.source ?? "", index: mermaidVisual.index, canWrite,
           apply: (operations) => controller.mermaidEdit(mermaidVisual.index, operations),
@@ -4550,6 +4551,7 @@ export default function RichEditor(props: PreviewProps) {
           openSource: () => { setMermaidVisual(null); onStatus(t("mermaid.editSource", "Edit source")); },
           reload: () => controller.mermaidReload(),
           undo: () => { controller.undo(); },
+          redo: () => { controller.redo(); },
           status: onStatus,
         }} />}
     </div>

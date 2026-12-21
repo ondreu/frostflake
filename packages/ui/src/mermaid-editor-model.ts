@@ -1,24 +1,5 @@
 /** Pure helpers behind the visual Mermaid editor: no React, no host, no I/O. */
-import type { MermaidModel } from "./host";
 import type { Patch } from "./units";
-
-export type EditorNode = { id: string; label: string; shape: string };
-/** `index` is the arrow's place among all arrows: two arrows can join the same nodes. */
-export type EditorEdge = { index: number; from: string; to: string; label: string | null };
-export type EditorModel = { direction: string; nodes: EditorNode[]; edges: EditorEdge[] };
-
-/** The subset the visual flowchart editor draws. Unknown shapes keep their id and text. */
-export function editorModel(model: MermaidModel): EditorModel {
-  return {
-    direction: model.direction || "TD",
-    nodes: (model.nodes ?? []).map((node) => ({
-      id: node.id,
-      label: node.label ?? node.id,
-      shape: node.shape,
-    })),
-    edges: (model.edges ?? []).map((edge) => ({ index: edge.index, from: edge.from, to: edge.to, label: edge.label })),
-  };
-}
 
 /**
  * How many mermaid fences of a note open before `start` (a byte offset): the
@@ -89,23 +70,4 @@ export function mermaidSourcePatch(body: string, bodyStart: number, bodyEnd: num
     endByte: bodyEnd - bytes(body.slice(inBody(old.length - suffix))),
     replacement: endings.length ? inserted.replace(/\n/g, "\r\n") : inserted,
   };
-}
-
-/** Node positions from the approved reference (viewBox 560x460). */
-export function flowchartLayout(ids: string[], direction: string): Record<string, { x: number; y: number }> {
-  const count = ids.length;
-  if (!count) return {};
-  const lr = direction === "LR" || direction === "RL";
-  const columns = lr ? Math.min(count, 3) : Math.ceil(count / 4);
-  const rows = lr ? Math.ceil(count / 3) : Math.min(count, 4);
-  const positions: Record<string, { x: number; y: number }> = {};
-  ids.forEach((id, i) => {
-    const column = lr ? i % columns : Math.floor(i / rows);
-    const row = lr ? Math.floor(i / columns) : i % rows;
-    positions[id] = {
-      x: 70 + (420 / Math.max(1, columns - 1)) * column,
-      y: 75 + (310 / Math.max(1, rows - 1)) * row,
-    };
-  });
-  return positions;
 }

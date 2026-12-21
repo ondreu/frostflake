@@ -1,5 +1,11 @@
 # Mermaid editor core
 
+The editor people use now reads and writes diagrams in the shared interface
+(`packages/ui/src/mermaid-parts.ts`, `mermaid-kinds.ts`, `mermaid-flow.ts`), for
+every kind of diagram, and writes the fence through the same revision-checked
+patch ([design](design/diagrams.md)). This crate still finds the fences for it
+and serves agents through MCP (`read_mermaid`, `edit_mermaid`).
+
 Design for the visual Mermaid editor's foundation. This slice is core
 only: no UI. The user builds the visual editor later (with Codex); every
 function it will need already exists here, over the same lossless model
