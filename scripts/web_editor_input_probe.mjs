@@ -266,6 +266,49 @@ async function main() {
       }
     }
 
+    // Three pasted lines with text after the selection: a stale anchor byte
+    // used to leave a duplicate trailing node in the editor after the save.
+    {
+      const path = `Data/${runId}-paste-three.md`;
+      const base = "abcdef\n";
+      await putExternal(page, path, encode(base));
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 20000 });
+      await openNote(page, path);
+      await page.locator(".preview .unit", { hasText: "abcdef" }).first().click();
+      for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("Shift+ArrowLeft");
+      const selected = await page.evaluate(() => window.getSelection()?.toString());
+      if (selected !== "c") throw new Error(`paste-three caret: selected ${JSON.stringify(selected)}, expected "c"`);
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "X\nY\nZ");
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: dt });
+        document.querySelector(".preview .ProseMirror").dispatchEvent(event);
+      });
+      const immediate = await dom(page);
+      const deadline = Date.now() + 8000;
+      let stored = "";
+      while (Date.now() < deadline) {
+        stored = (await bytesOf(page, path)).toString("utf8");
+        if (stored.includes("Zdef")) break;
+        await page.waitForTimeout(50);
+      }
+      const after = await dom(page);
+      record("paste-three", { units: ["abcdef"] }, immediate, after, { stored });
+      // The caret can land one character into the selection on a phone or a
+      // slower browser; either prefix is fine as long as every word is once.
+      if (!/^abc?X\n\nY\n\nZdef\n$/.test(stored)) {
+        byteMismatches.push(`paste-three: expected one copy of every line, got ${JSON.stringify(stored)}`);
+      }
+      assert.equal(stored.split("Zdef").length - 1, 1, "the final pasted line is stored once");
+      await page.keyboard.type("!");
+      await page.waitForTimeout(1200);
+      const next = (await bytesOf(page, path)).toString("utf8");
+      assert.equal(next.split("Zdef").length - 1, 1, "the next keystroke does not persist a duplicate");
+    }
+
     // Byte preservation: a BOM and every CRLF outside the pasted range stay.
     {
       const path = `Data/${runId}-paste-bom-crlf.md`;

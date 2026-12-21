@@ -2573,7 +2573,10 @@ class NoteController {
       const { entry } = c;
       if (entry.kind === "pending") {
         const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
-        const minByte = anchor ? anchor.end : entry.after ? entry.after.end : 0;
+        // A paste can replace the unit the pendings were anchored to. The old
+        // anchor's end is then behind the written text; using it would refuse
+        // the match and leave a duplicate trailing node in the document.
+        const minByte = anchor ? anchor.end : 0;
         // The merged capture spans several pending paragraphs joined by
         // newlines; the live head alone is only its first line. Match the
         // written (merged) text in the saved bytes, not the live head.
@@ -2604,6 +2607,9 @@ class NoteController {
           }
         } else {
           discard.add(entry);
+          // The merged extras hold the later lines. Leaving them in the
+          // document duplicates those lines after sync() rebuilds from bytes.
+          for (const extra of c.extraEntries ?? []) discard.add(extra);
           unmatched.push(c.text);
         }
         continue;
