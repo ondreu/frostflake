@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { Icon, iconFor } from "./icons";
 import { anchorFloating } from "./menu-anchor";
 import { SLASH_GROUPS, filterItems, filterLanguages, type BaseChoice, type SlashItem } from "./slash-menu";
@@ -7,6 +8,8 @@ export type SlashMenuState = {
   kind: "items" | "languages" | "templates" | "mentions" | "bases";
   query: string;
   selected: number;
+  /** Canvas cards only show entries that cannot write outside the card. */
+  cardOnly?: boolean;
   x: number;
   y: number;
   /** Template choices for the templates picker (path + display name). */
@@ -44,7 +47,7 @@ function place(x: number, y: number) {
 /** The floating card: grouped items or the code language picker. */
 export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const { left, top } = place(state.x, state.y);
-  const items = state.kind === "items" ? filterItems(state.query) : [];
+  const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly) : [];
   const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
   const mentions = state.kind === "mentions" ? filterMentions(state.paths ?? [], state.query) : [];
   const row = (index: number, icon: string, label: string, description: string, id: string) => (
@@ -71,7 +74,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const templatePicker = state.kind === "templates";
   const mentionPicker = state.kind === "mentions";
   const basePicker = state.kind === "bases";
-  return (
+  const menu = (
     <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : templatePicker ? "Insert template" : mentionPicker ? "Link note" : basePicker ? "Embed base" : "Insert block"}
       data-slash-kind={state.kind} style={{ left, top }}>
       {basePicker
@@ -98,4 +101,8 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
       {!picker && !templatePicker && !mentionPicker && !basePicker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
     </div>
   );
+  // A canvas card lives inside a scaled plane: a transformed ancestor becomes
+  // the containing block for fixed children, so viewport coordinates would
+  // land off screen. Draw the menu at the document root instead.
+  return createPortal(menu, document.body);
 }
