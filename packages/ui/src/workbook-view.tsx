@@ -4,7 +4,8 @@ import { downloadBytes, GridMenuItem } from "./grid-controls";
 import { tableTabIndex } from "./grid";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS, planExpandedTable } from "./grid-growth";
 import { splitCellComments, unescapeCell, type Position } from "./grid-parity";
-import { appendWorkbookSheets, editCsvRows, nameImportedSheets, workbookSheets, type WorkbookRows } from "./grid-workbook";
+import { appendWorkbookSheets, editCsvRows, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets,
+  type WorkbookRows, type WorkbookSheetIdentity } from "./grid-workbook";
 import { errorMessage, type CsvBlockEdit, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -15,7 +16,7 @@ import { applyPatch, sliceBytes, wholeNotePatches } from "./units";
 
 export type WorkbookLocation = { start: number; hash: string };
 type Sheet = Omit<ReturnType<typeof workbookSheets>[number], "name"> & WorkbookRows & { error?: string };
-type History = { before: string; after: string };
+type History = { before: string; after: string; editedStart?: number };
 const tableName = (index: number) => t("grid.tableNumber", "Table {number}", { number: index });
 const excelType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -32,6 +33,7 @@ async function readSheets(host: NoteHost, source: string): Promise<Sheet[]> {
 }
 
 const editableError = () => new Error(t("grid.changed", "The table changed. Review the current cells and try again."));
+const missingSheetError = () => new Error(t("grid.missingSheet", "The sheet changed or could not be found. Your edit was not saved."));
 
 export default function WorkbookView({ host, note, location, canWrite, onNote, onClose, openPath, handle }: {
   host: NoteHost;
@@ -51,6 +53,8 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   const [book, setBook] = useState<{ source: string; sheets: Sheet[] } | null>(null);
   const [evaluated, setEvaluated] = useState<{ source: string; values: (string | null)[][][] } | null>(null);
   const [active, setActive] = useState<number | null>(null);
+  const identity = useRef<WorkbookSheetIdentity | null | undefined>(undefined);
+  const [gridKey, setGridKey] = useState(0);
   const [status, setStatus] = useState("");
   const [suggestions, setSuggestions] = useState({ paths: [] as string[], tags: [] as string[] });
   const [busy, setBusy] = useState(false);
@@ -58,17 +62,25 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   const undo = useRef<History[]>([]);
   const redo = useRef<History[]>([]);
 
+  function showBook(source: string, sheets: Sheet[], index: number) {
+    identity.current = index < 0 ? null : workbookSheetIdentity(source, sheets, index);
+    setBook({ source, sheets });
+    setActive(index);
+  }
+
   useEffect(() => {
     let live = true;
     const source = note.source;
     void readSheets(host, source).then(async (sheets) => {
-      if (!live) return;
-      setBook({ source, sheets });
-      setActive((current) => {
-        if (current !== null && current >= 0 && current < sheets.length) return current;
-        const found = tableTabIndex(sheets.map(({ unit }) => unit), location);
-        return found >= 0 ? found : -1;
-      });
+      if (!live || snapshot.current.source !== source) return;
+      const selected = identity.current;
+      const index = selected === undefined ? tableTabIndex(sheets.map(({ unit }) => unit), location)
+        : selected === null ? -1 : findWorkbookSheet(source, sheets, selected);
+      if (selected && (index < 0 || sheets[index].error)) {
+        setStatus(missingSheetError().message);
+        return;
+      }
+      showBook(source, sheets, index);
       if (!host.workbookFormulas || !sheets.some((sheet) => sheet.csvIndex !== undefined && !sheet.error)) return;
       try {
         const { values } = await host.workbookFormulas(sheets.map((sheet) => ({
@@ -114,41 +126,62 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     void operation.catch(() => undefined);
   }
 
-  async function save(before: Snapshot, patches: Patch[], record = true) {
+  async function save(before: Snapshot, patches: Patch[], record = true,
+    select?: (sheets: Sheet[], source: string) => number, editedStart?: number) {
     if (!patches.length) return;
     if (!canWrite) throw editableError();
+    const projected = patches.slice().sort((a, b) => b.startByte - a.startByte)
+      .reduce((source, patch) => applyPatch(source, 0, patch), before.source);
+    const nextSheets = select ? await readSheets(host, projected) : null;
     const saved = await host.editNote({ path: before.path, revision: before.revision, patches });
     if (record) {
-      undo.current.push({ before: before.source, after: saved.source });
+      undo.current.push({ before: before.source, after: saved.source, editedStart });
       redo.current.length = 0;
     }
     snapshot.current = saved;
+    if (select && nextSheets && projected === saved.source) showBook(saved.source, nextSheets, select(nextSheets, saved.source));
     onNote(saved);
     setStatus("");
   }
 
-  function changeSheet(index: number) {
+  function changeSheet(chosen: WorkbookSheetIdentity) {
     report(run(async () => {
-      setActive(index);
+      const source = snapshot.current.source;
+      const sheets = await readSheets(host, source);
+      const index = findWorkbookSheet(source, sheets, chosen);
+      if (index < 0) throw missingSheetError();
+      showBook(source, sheets, index);
+      setGridKey((current) => current + 1);
       setConverting(null);
       setStatus("");
     }));
   }
 
-  function write(index: number, plan: (before: Snapshot, sheet: Sheet) => Promise<Patch[]>) {
+  function write(plan: (before: Snapshot, sheet: Sheet) => Promise<Patch[]>) {
     return run(async () => {
-      const before = snapshot.current;
-      const sheet = (await readSheets(host, before.source))[index];
-      if (!sheet || sheet.error) throw editableError();
+      const selected = identity.current;
+      if (!selected) throw missingSheetError();
+      const before = await host.readNote(snapshot.current.path);
+      const sheets = await readSheets(host, before.source);
+      const index = findWorkbookSheet(before.source, sheets, selected);
+      const sheet = sheets[index];
+      if (!sheet || sheet.error) {
+        snapshot.current = before;
+        onNote(before);
+        throw missingSheetError();
+      }
       try {
-        await save(before, await plan(before, sheet));
+        const patches = await plan(before, sheet);
+        if (!patches.length && before.source !== selected.source) {
+          snapshot.current = before;
+          showBook(before.source, sheets, index);
+          onNote(before);
+        }
+        await save(before, patches, true, (next) =>
+          next.findIndex(({ unit }) => unit.start === sheet.unit.start), sheet.unit.start);
       } catch (error) {
         if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
         const latest = await host.readNote(before.path);
-        const current = await readSheets(host, latest.source);
-        const matches = current.flatMap((candidate, at) => candidate.unit.hash === sheet.unit.hash
-          && candidate.unit.kind === sheet.unit.kind ? [at] : []);
-        if (matches.length === 1) setActive(matches[0]);
         snapshot.current = latest;
         onNote(latest);
         throw new Error(t("grid.writeConflict", "The note changed elsewhere. The latest version is shown; review the cell before retrying."));
@@ -156,8 +189,8 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     });
   }
 
-  function writeCells(index: number, cells: { at: Position; value: string }[]) {
-    return write(index, async ({ source }, { unit, csvIndex }) => {
+  function writeCells(cells: { at: Position; value: string }[]) {
+    return write(async ({ source }, { unit, csvIndex }) => {
       if (csvIndex !== undefined) {
         let revised = source;
         for (const { at, value } of cells) {
@@ -175,8 +208,8 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     });
   }
 
-  function structure(index: number, edit: TableEdit) {
-    return write(index, async ({ source }, { unit, csvIndex, rows }) => {
+  function structure(edit: TableEdit) {
+    return write(async ({ source }, { unit, csvIndex, rows }) => {
       if (csvIndex === undefined) {
         const patch = await host.planTableEdit?.(source, unit, edit);
         return patch ? [patch] : [];
@@ -204,7 +237,15 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       if (!entry) return;
       const expected = backwards ? entry.after : entry.before;
       if (current.source !== expected) throw editableError();
-      await save(current, wholeNotePatches(current.source, backwards ? entry.before : entry.after), false);
+      const selected = identity.current;
+      await save(current, wholeNotePatches(current.source, backwards ? entry.before : entry.after), false,
+        (sheets, source) => {
+          if (!selected) return -1;
+          if (selected.source === expected && selected.unit.start === entry.editedStart) {
+            return sheets.findIndex(({ unit }) => unit.start === entry.editedStart);
+          }
+          return findWorkbookSheet(source, sheets, selected);
+        });
       from.pop();
       to.push(entry);
     }));
@@ -221,8 +262,9 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       if (appended.length !== existing.length + incoming.length) {
         throw new Error(t("grid.appendBlocked", "The new sheets could not be added. Check the end of the note for an open code block."));
       }
-      await save(current, [patch]);
-      changeSheet(existing.length);
+      await save(current, [patch], true, () => existing.length);
+      setGridKey((value) => value + 1);
+      setConverting(null);
     });
   }
 
@@ -283,9 +325,9 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     })().catch((error) => setStatus(errorMessage(error))).finally(() => setBusy(false));
   }
 
-  function convert(index: number, asFile = false) {
+  function convert(asFile = false) {
     setConverting(null);
-    report(write(index, async ({ source, path }, { unit }) => {
+    report(write(async ({ source, path }, { unit }) => {
       const patch = await host.tableToCsvBlock(source, unit.start, unit.end, "csv");
       if (!patch) return [];
       if (!asFile || !host.importAttachment) return [patch];
@@ -313,13 +355,13 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
         aria-label={t("grid.close", "Close grid")} title={t("grid.close", "Close grid")}><Icon name="x" /></button>
     </header>
     {status && <p className="grid-status" role="status">{status}</p>}
-    {active !== null && sheet && !sheet.error && book ? <MarkdownGrid key={active + ":" + String(csv)}
+    {active !== null && sheet && !sheet.error && book ? <MarkdownGrid key={gridKey + ":" + String(csv)}
       handle={grid} notePaths={suggestions.paths} tags={suggestions.tags} rows={sheet.rows} csv={csv} canWrite={canWrite} markdown={sliceBytes(book.source, sheet.unit.start, sheet.unit.end)}
       render={({ row, column }) => csv ? values?.[row]?.[column] ?? sheet.rows[row]?.[column]
         : <InlineView nodes={sheet.unit.cells[row]?.[column]?.inline ?? []} ctx={ctx} />}
-      edit={(at, value) => writeCells(active, [{ at, value }])}
-      editCells={(cells) => writeCells(active, cells)}
-      plan={canWrite ? (edit) => structure(active, edit) : undefined}
+      edit={(at, value) => writeCells([{ at, value }])}
+      editCells={writeCells}
+      plan={canWrite ? structure : undefined}
       undo={canWrite ? () => history("undo") : undefined}
       redo={canWrite ? () => history("redo") : undefined}
       onFormula={canWrite && !csv ? () => setConverting(active) : undefined}
@@ -329,16 +371,20 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       : t("grid.noSheets", "This note has no sheets.") : t("grid.loading", "Loading table…"))}</p>}
     {converting !== null && <div className="banner" role="dialog" aria-label={t("grid.convertTable", "Convert table")}>
       <p>{t("grid.convertPrompt", "Formulas need a CSV table. Convert this table?")}</p>
-      <button type="button" className="secondary" onClick={() => convert(converting)}>
+      <button type="button" className="secondary" onClick={() => convert()}>
         {t("grid.convertBlock", "Convert to a CSV block in this note")}</button>
-      {host.importAttachment && <button type="button" className="secondary" onClick={() => convert(converting, true)}>
+      {host.importAttachment && <button type="button" className="secondary" onClick={() => convert(true)}>
         {t("grid.convertAttachment", "Save as a CSV file in attachments")}</button>}
       <button type="button" className="secondary" onClick={() => setConverting(null)}>{t("common.cancel", "Cancel")}</button>
     </div>}
     {book && <div className="grid-sheet-tabs">
       <div role="tablist" aria-label={t("grid.tablesInNote", "Tables in this note")}>
         {sheets.map((item, index) => <button key={index} type="button" role="tab" aria-selected={index === active} disabled={busy}
-          onClick={() => { if (index !== active) void flush().then((saved) => { if (saved) changeSheet(index); }); }}>{item.name}</button>)}
+          onClick={() => {
+            if (index === active) return;
+            const chosen = workbookSheetIdentity(book.source, sheets, index);
+            void flush().then((saved) => { if (saved) changeSheet(chosen); });
+          }}>{item.name}</button>)}
       </div>
       {canWrite && <button type="button" className="grid-add-sheet" onClick={addSheet} disabled={busy}>{t("grid.addSheet", "+ Sheet")}</button>}
     </div>}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendWorkbookSheets, editCsvRows, nameImportedSheets, workbookSheets } from "../src/grid-workbook.ts";
+import { appendWorkbookSheets, editCsvRows, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets } from "../src/grid-workbook.ts";
 import { applyPatch, utf8Length, type Unit, type UnitKind } from "../src/units.ts";
 
 test("workbook sheets follow note order, with duplicate nearest headings numbered", () => {
@@ -34,6 +34,24 @@ test("appending imported sheets preserves every original byte and uses a safe fe
   assert.equal(patch.startByte, utf8Length(source));
   assert.equal(patch.startByte, patch.endByte);
   assert.equal(applyPatch(source, 0, patch), source + "\r\n\r\n## Open \\#1\r\n\r\n````csv\r\n```\r\n\"a,b\"\r\n\"\"\r\n````\r\n");
+});
+
+test("workbook sheet identity follows a move and rejects replacements and indistinguishable duplicates", () => {
+  const sheet = (start: number, hash: string): ReturnType<typeof workbookSheets>[number] => ({
+    name: "Table", unit: {
+      kind: "table", start, end: start + 10, hash, content_start: start, content_end: start + 10,
+      level: 0, ordered: false, task: null, cells: [], aligns: [], inline: [],
+    },
+  });
+  const target = sheet(10, "target");
+  const identity = workbookSheetIdentity("original", [target], 0);
+  assert.equal(findWorkbookSheet("inserted", [sheet(10, "new"), sheet(30, "target")], identity), 1);
+  assert.equal(findWorkbookSheet("replaced", [sheet(10, "replacement")], identity), -1);
+  assert.equal(findWorkbookSheet("duplicated", [target, sheet(30, "target")], identity), -1);
+  const duplicates = [target, sheet(30, "target")];
+  const duplicate = workbookSheetIdentity("duplicated", duplicates, 1);
+  assert.equal(findWorkbookSheet("duplicated", duplicates, duplicate), 1);
+  assert.equal(findWorkbookSheet("one duplicate removed", [target], duplicate), -1);
 });
 
 test("XLSX imports give colliding sheets new names and keep internal references", () => {

@@ -9,6 +9,7 @@ Branch: `codex/grid-redesign`. Fork point: `b01bceb0`. The user authorized pushi
 - The flat grid fills the viewport with rows and columns at their current sizes. It grows when scrolling near the right or bottom edge up to 128 columns and 2,000 rows. Layout and scrolling leave the note bytes intact. Sorted and filtered views show the stored column range.
 - The wider toolbar exposes Clipboard formats and Cells menus and direct Freeze first column, Range and Import actions. The widest layout also exposes direct Edit and Conditional formatting actions. Narrow panes expose those commands through More.
 - The clipboard supports TSV, Markdown tables and HTML tables. Pasted ranges write as one undoable edit. XLSX import and export use a lazy codec and preserve supported rich text and workbook formulas.
+- Workbook writes resolve the selected sheet from the latest note before planning. An unchanged sheet can move. A changed, removed or indistinguishable sheet blocks the write and retains the cell draft. XLSX dates import as `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm:ss[.SSS]` using the workbook date and time.
 
 ## Implementation map
 
@@ -22,6 +23,7 @@ Branch: `codex/grid-redesign`. Fork point: `b01bceb0`. The user authorized pushi
 - The fixed web build passed the browser probe in all eight combinations of Chromium and Firefox, desktop and phone, and light and dark. It checks that resizing and scrolling preserve the exact synthetic note bytes. The web production build and both TypeScript project checks passed.
 - The final unit run passed all 914 tests with two test workers. An earlier run overlapped a build and hit the 20,000-line merge-diff timing assertion. The measured code is unchanged.
 - The original workbook pass recorded 434 Rust test passes, four ignored tests, and a passing Sheets ABI check. The viewport and toolbar follow-up changes TypeScript and CSS.
+- The PR follow-up adds regression coverage for external sheet insertion and replacement while a draft is open, including byte-exact note preservation on a blocked write. The browser workbook probe covers XLSX dates, timestamps and fractional seconds.
 - Screenshots and logs live in the Cloud workspace under `test-results/grid-viewport-review/`. On an ordinary build host, reproduce with `scripts/run_heavy.sh --exclusive --wait -- node scripts/web_tables_grid_probe.mjs --browser=chromium` and the same command with `--browser=firefox`. Point `FROSTFLAKE_TEST_DIST` at the production web build and `FROSTFLAKE_GRID_EVIDENCE` at the evidence directory. The probes create synthetic OPFS vaults.
 
 ## Remaining checks

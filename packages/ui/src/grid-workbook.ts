@@ -6,6 +6,27 @@ import { sliceBytes, utf8Length, type Inline, type Unit } from "./units.ts";
 export type WorkbookSheet = { unit: Unit; name: string; csvIndex?: number };
 export type WorkbookRows = { name: string; rows: string[][]; formulas?: (string | null)[][] };
 
+export type WorkbookSheetIdentity = { source: string; unit: Unit; unique: boolean };
+
+export function workbookSheetIdentity(source: string, sheets: WorkbookSheet[], index: number): WorkbookSheetIdentity {
+  const { unit } = sheets[index];
+  return { source, unit, unique: sheets.filter((sheet) => sameSheetContent(sheet.unit, unit)).length === 1 };
+}
+
+function sameSheetContent(left: Unit, right: Unit): boolean {
+  return left.kind === right.kind && left.hash === right.hash;
+}
+
+/** Across revisions, refuse a replacement at the old offset or an ambiguous duplicate. */
+export function findWorkbookSheet(source: string, sheets: WorkbookSheet[], identity: WorkbookSheetIdentity): number {
+  if (source === identity.source) {
+    return sheets.findIndex(({ unit }) => unit.start === identity.unit.start && sameSheetContent(unit, identity.unit));
+  }
+  if (!identity.unique) return -1;
+  const matches = sheets.flatMap(({ unit }, index) => sameSheetContent(unit, identity.unit) ? [index] : []);
+  return matches.length === 1 ? matches[0] : -1;
+}
+
 function headingText(nodes: Inline[]): string {
   return nodes.map((node) => {
     if (node.t === "text" || node.t === "code") return node.text;

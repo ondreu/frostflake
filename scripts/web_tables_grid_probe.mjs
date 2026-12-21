@@ -380,6 +380,19 @@ async function evidenceJourney(page, name, device, excelRequests) {
 
   await panel.getByRole("tab", { name: "Totals (2)", exact: true }).click();
   await grid.locator('[data-grid-cell="B2"]', { hasText: /^5$/ }).waitFor();
+  const dateWorkbook = new Workbook();
+  const dates = dateWorkbook.addWorksheet("Dates");
+  dates.addRow(["Date", "Timestamp", "Fraction"]);
+  dates.addRow([new Date("2026-03-08T00:00:00Z"), new Date("2026-03-08T13:04:05Z"), new Date("2026-03-08T13:04:05.125Z")]);
+  dates.getCell("A2").numFmt = "yyyy-mm-dd";
+  dates.getCell("B2").numFmt = "yyyy-mm-dd hh:mm:ss";
+  dates.getCell("C2").numFmt = "yyyy-mm-dd hh:mm:ss.000";
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "Dates.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(await dateWorkbook.xlsx.writeBuffer()),
+  });
+  await panel.getByRole("tab", { name: "Dates", exact: true }).waitFor();
+  assert.match(await source(page, workbookPath), /Date,Timestamp,Fraction\r\n2026-03-08,2026-03-08T13:04:05,2026-03-08T13:04:05\.125/);
   await panel.getByRole("tab", { name: "Totals", exact: true }).click();
   await grid.locator('[data-grid-cell="A2"]').click();
   await panel.getByPlaceholder("Type a value or =formula").fill("Saved on close");

@@ -52,10 +52,13 @@ async function openApp(context) {
   await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
   return page;
 }
-async function seed(page, path, text) {
+async function overwrite(page, path, text) {
   await page.evaluate(async ([path, bytes]) => {
     await window.pkmSpike.store.put(path, Uint8Array.from(bytes));
   }, [path, Array.from(new TextEncoder().encode(text))]);
+}
+async function seed(page, path, text) {
+  await overwrite(page, path, text);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
 }
@@ -327,7 +330,7 @@ try {
       await tabs.locator('[role="tab"][aria-selected="true"]', { hasText: "Table 2" }).waitFor();
       const saved = sourceText.replace("| Pump | 3 |", "| Pump | 8 |").replace("| Pear | 2 |", "| Pear | 7 |");
       assert.equal(await source(page, path), saved);
-      // An external edit above the open table must not be overwritten by a stale grid edit.
+      // Editing an unchanged sheet preserves external bytes elsewhere in the note.
       const external = "External change.\r\n\r\n" + saved;
       await page.evaluate(async ([name, bytes]) => {
         delete window.pkmSpike.store.edit;
@@ -336,8 +339,43 @@ try {
       await grid.locator('[data-grid-cell="B2"]').click();
       await dialog.getByRole("textbox", { name: "Cell contents" }).fill("99");
       await dialog.getByRole("textbox", { name: "Cell contents" }).press("Enter");
-      await page.getByText("The note changed elsewhere. The latest version is shown; review the cell before retrying.").waitFor();
-      assert.equal(await source(page, path), external);
+      assert.equal(await waitSource(page, path, (text) => text.includes("| Pump | 99 |")),
+        external.replace("| Pump | 8 |", "| Pump | 99 |"));
+    } finally { await context.close(); }
+  });
+
+  await check("workbook drafts follow a moved sheet and cannot overwrite a replacement", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      const path = "External workbook edits.md";
+      const target = "| Tool | Count |\r\n| --- | --- |\r\n| Pump | 3 |\r\n";
+      const original = "\uFEFF# Workbook\r\n\r\n## Tools\r\n\r\n" + target;
+      await seed(page, path, original);
+      await openNote(page, path);
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      const field = dialog.getByRole("textbox", { name: "Cell contents" });
+      await field.fill("8");
+      const inserted = "## Inventory\r\n\r\n| Item | Qty |\r\n| --- | --- |\r\n| Pear | 2 |\r\n\r\n";
+      const moved = original.replace("## Tools", inserted + "## Tools");
+      await overwrite(page, path, moved);
+      await field.press("Enter");
+      const saved = moved.replace("| Pump | 3 |", "| Pump | 8 |");
+      assert.equal(await waitSource(page, path, (text) => text.includes("| Pump | 8 |")), saved);
+      await dialog.getByRole("tab", { name: "Tools", selected: true }).waitFor();
+      await grid.locator('[data-grid-cell="B2"]', { hasText: /^8$/ }).click();
+      await field.fill("9");
+      const replacement = saved.replace(target.replace("| Pump | 3 |", "| Pump | 8 |"),
+        "| Tool | Count |\r\n| --- | --- |\r\n| Wrench | 5 |\r\n");
+      await overwrite(page, path, replacement);
+      await field.press("Enter");
+      await dialog.getByText(/sheet changed or could not be found/).waitFor();
+      await page.waitForFunction(() => document.querySelector(".workbook-view .cell-bar input")?.value === "9");
+      await page.getByRole("button", { name: /^Close Grid:/ }).click();
+      await dialog.getByText(/Could not save your edit/).waitFor();
+      assert.equal(await field.inputValue(), "9");
+      assert.equal(await source(page, path), replacement);
     } finally { await context.close(); }
   });
 

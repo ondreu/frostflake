@@ -128,9 +128,18 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const values = multi ? rangeValues(rows, selection) : columnValues(rows, shownRows, active.column);
   const selectedValues = rangeValues(rows, selection);
   const sum = calculate(values, "sum");
+  function restoreDraft(edits: typeof lastEdits.current) {
+    if (edits.length !== 1 || lastEdits.current !== edits) return;
+    const [cell] = edits;
+    setAt(cell.at);
+    setAnchor(cell.at);
+    setTyping({ value: cell.draft, id: ++typingId.current });
+  }
   function trackEdit(run: () => void | Promise<void>) {
-    try { pendingEdit.current = Promise.resolve(run()).then(() => true, () => false); }
-    catch { pendingEdit.current = Promise.resolve(false); }
+    const edits = lastEdits.current;
+    const failed = () => { restoreDraft(edits); return false; };
+    try { pendingEdit.current = Promise.resolve(run()).then(() => true, failed); }
+    catch { pendingEdit.current = Promise.resolve(failed()); }
   }
   /** Cells changed by a rule pass after this edit, in existing editCells batches. */
   function conditionalCells(cells: { at: GridPosition; value: string }[]): { at: GridPosition; value: string }[] {
@@ -215,13 +224,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     else cellBar.current?.commit();
     await pendingClipboard.current;
     if (await pendingEdit.current) return true;
-    const last = lastEdits.current;
-    if (last.length === 1) {
-      const [cell] = last;
-      setAt(cell.at);
-      setAnchor(cell.at);
-      setTyping({ value: cell.draft, id: ++typingId.current });
-    }
+    restoreDraft(lastEdits.current);
     setStatus(t("grid.saveBeforeLeaving", "Could not save your edit. Review it before leaving this sheet."));
     return false;
   }

@@ -71,6 +71,11 @@ export async function exportWorkbook(sheets: WorkbookRows[]): Promise<Uint8Array
 
 function importedCell(cell: Cell): string {
   if (cell.formula) return `=${cell.formula}`;
+  if (cell.value instanceof Date) {
+    const iso = cell.value.toISOString();
+    if (iso.endsWith("T00:00:00.000Z")) return iso.slice(0, -14);
+    return iso.replace(/(?:\.000)?Z$/, "");
+  }
   if (cell.value && typeof cell.value === "object" && "richText" in cell.value) {
     return cell.value.richText.map((run) => markdownRun({ ...run, font: { ...cell.font, ...run.font } })).join("");
   }
