@@ -28,7 +28,7 @@ import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxV
 import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading } from "./note-title";
+import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
 import { decideDraftAsync } from "./draft-store";
@@ -279,8 +279,9 @@ function DocHeader({ path, name, hideName = false, source, onRename }: { path: s
           ))}
         </p>
       )}
+      {/* The body's title heading is the one title: no second file-name line. */}
       {hideName
-        ? onRename && <div className="document-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></div>
+        ? null
         : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
@@ -381,6 +382,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [busy, setBusy] = useState(false);
+  /**
+   * The note whose first H1 is its title (it matched the file name when the
+   * note was shown): editing that heading renames the note when the user
+   * leaves it. `titleCommit` is the note being renamed, so the page heading
+   * stays hidden until the move lands.
+   */
+  const [titled, setTitled] = useState<string | null>(null);
+  const titledRef = useRef(titled);
+  titledRef.current = titled;
+  const [titleCommit, setTitleCommit] = useState<string | null>(null);
+  const noteRef = useRef(note);
+  noteRef.current = note;
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -729,6 +742,46 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setWorkspace((previous) => applyHomeChoice(previous, homeTab));
   }, [homeTab]);
 
+  const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
+  renameTitleRef.current = renameTitle;
+  /**
+   * Renames the note to the title typed into its heading. Never mid-typing:
+   * the rename remounts the editor, so it waits until focus leaves the note
+   * or another note opens, then lets the editor's blur save land before the
+   * move (which checks the revision, so a later save makes it fail safely).
+   */
+  function commitTitleRename(path: string) {
+    titledRef.current = null;
+    setTitled(null);
+    setTitleCommit(path);
+    // The editor saves on blur (and its debounce may still be pending):
+    // wait for that save, then rename from the heading the vault now holds,
+    // so a title typed back to the old name renames nothing.
+    window.setTimeout(() => {
+      // Back in the note already: keep tracking, rename on the next leave.
+      if (noteRef.current?.path === path && document.activeElement?.closest(".preview")) {
+        titledRef.current = path;
+        setTitled(path);
+        setTitleCommit(null);
+        return;
+      }
+      // A note moved or deleted meanwhile (by a folder operation, say) has
+      // nothing left to rename: stay quiet rather than overwrite that
+      // operation's own status. Only the rename's own failure is reported.
+      void host.readNote(path).then((latest) => {
+        const title = titleRenameTarget(latest.source, latest.source, noteName(path), true);
+        return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
+      }, () => undefined)
+        .finally(() => setTitleCommit((current) => current === path ? null : current));
+    }, 1500);
+  }
+  // Another note opened: the one left behind is renamed if its title changed.
+  useEffect(() => {
+    const left = titledRef.current;
+    if (left && left !== note?.path) commitTitleRename(left);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note?.path]);
+
   async function renameTitle(path: string, title: string) {
     if (!host.moveNote || !canWrite || busy || blockDrafts[path]?.length) {
       throw new Error(t("note.renamePending", "Finish editing this file before renaming it."));
@@ -1016,7 +1069,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // In Preview, a first H1 that repeats the file name is the title itself:
   // the separate page heading would show the same words twice.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
-    && firstBlockIsTitleHeading(note.source, noteName(note.path));
+    && (firstBlockIsTitleHeading(note.source, noteName(note.path))
+      || ((titled === note.path || titleCommit === note.path) && firstTitleHeading(note.source) !== null));
+  // A note shown with its title as the first H1 is tracked for renames.
+  useEffect(() => {
+    if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
+      || isDrawingPath(note.path) || isDrawing(note.source)) return;
+    if (titledRef.current !== note.path && titleCommit !== note.path
+      && firstBlockIsTitleHeading(note.source, noteName(note.path))) {
+      titledRef.current = note.path;
+      setTitled(note.path);
+    }
+  }, [note, canWrite, host, view, titleCommit]);
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
@@ -1675,7 +1739,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
       {note && noteShown && (
-        <section>
+        <section onBlur={(event) => {
+          if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
+        }}>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
