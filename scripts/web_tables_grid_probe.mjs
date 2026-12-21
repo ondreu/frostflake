@@ -171,7 +171,7 @@ try {
         await cf.waitFor();
         await cf.getByLabel("Value", { exact: true }).fill("1000");
         await cf.getByRole("button", { name: "Apply rule", exact: true }).click();
-        const ruled = polishOriginal.replace("| Ada | 900 |", "| Ada | 900 %%cf B2:B4 > 1000 bold%% |")
+        const ruled = polishOriginal.replace("| Ada | 900 |", "| Ada | 900 %%cf B2:B4 > 1000 bold @B3,B4%% |")
           .replace("| Bob | 1200 |", "| Bob | **1200** |").replace("| Cleo | 1500 |", "| Cleo | **1500** |");
         await waitSource(page, polishPath, ruled);
         // Editing a governed cell re-runs the rule: 500 loses the bold, 1200 gets it back.
@@ -179,7 +179,7 @@ try {
         let polishBar = polishDialog.getByRole("textbox", { name: "Cell contents" });
         await polishBar.fill("500");
         await polishBar.press("Enter");
-        await waitSource(page, polishPath, ruled.replace("**1200**", "500"));
+        await waitSource(page, polishPath, ruled.replace("**1200**", "500").replace("@B3,B4", "@B4"));
         await polishGrid.locator('[data-grid-cell="B3"]').click();
         polishBar = polishDialog.getByRole("textbox", { name: "Cell contents" });
         await polishBar.fill("1200");

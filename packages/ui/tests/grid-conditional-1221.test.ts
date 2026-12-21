@@ -70,8 +70,8 @@ test("applying a numeric rule bolds matching cells, leaves text alone, and is id
   assert.equal(once.rows[1][0], "900");
   assert.equal(once.rows[2][0], "**1200**");
   assert.equal(once.rows[3][0], "**done**", "a numeric rule must not strip a manually bolded text cell");
-  assert.equal(once.rows[0][0], "Total %%cf A2:A4 > 1000 bold%%", "the rule comment stays in the note");
-  assert.deepEqual(once.changed, [{ row: 2, column: 0 }]);
+  assert.equal(once.rows[0][0], "Total %%cf A2:A4 > 1000 bold @A3%%", "the rule comment records the cell it marked");
+  assert.deepEqual(once.changed, [{ row: 0, column: 0 }, { row: 2, column: 0 }]);
   const twice = apply!(once.rows);
   assert.deepEqual(twice.rows, once.rows, "the pass is idempotent");
   assert.deepEqual(twice.changed, []);
@@ -79,6 +79,7 @@ test("applying a numeric rule bolds matching cells, leaves text alone, and is id
   const lowered = once.rows.map((row) => row.map((cell) => cell.replace("**1200**", "500")));
   const after = apply!(lowered);
   assert.equal(after.rows[2][0], "500", "a cell that no longer matches loses the rule's mark");
+  assert.equal(after.rows[0][0], "Total %%cf A2:A4 > 1000 bold%%", "the provenance is dropped once no cell is marked");
 });
 
 test("text rules compare case-insensitively and support italic, strike, code and highlight", () => {

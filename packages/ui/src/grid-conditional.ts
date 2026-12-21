@@ -42,6 +42,8 @@ export type ConditionalRule = ConditionalRange & {
   op: ConditionalOp;
   value: string;
   format: ConditionalFormat;
+  /** Cells whose mark this rule wrote, so it only ever unwraps its own marks. */
+  applied?: string[];
   /** The cell holding the comment, which is where the rule is written back to. */
   row: number;
   col: number;
@@ -93,17 +95,20 @@ function parseNumber(value: string): number | null {
 /** Splits a cell into its display text and trailing `%%…%%` comments. */
 export function splitCellComments(raw: string): { display: string; comments: string[] } {
   const comments: string[] = [];
-  let value = raw.trimEnd();
+  let value = raw;
   for (;;) {
-    if (!value.endsWith("%%")) break;
-    const open = value.lastIndexOf("%%", value.length - 3);
+    const trimmed = value.replace(/\s+$/, "");
+    if (!trimmed.endsWith("%%")) break;
+    const open = trimmed.lastIndexOf("%%", trimmed.length - 3);
     if (open === -1) break;
-    const body = value.slice(open + 2, value.length - 2);
+    const body = trimmed.slice(open + 2, trimmed.length - 2);
     if (body.includes("%%")) break;
     comments.unshift(body);
-    value = value.slice(0, open).trimEnd();
+    value = trimmed.slice(0, open);
   }
-  return { display: value, comments };
+  // A cell with no comment keeps its trailing spaces byte-for-byte; before a
+  // comment they are the separator between the display and the comment.
+  return { display: comments.length === 0 ? raw : value.trimEnd(), comments };
 }
 
 export function joinCellComments(display: string, comments: readonly string[]): string {
@@ -114,16 +119,30 @@ export function joinCellComments(display: string, comments: readonly string[]): 
 
 /* ------------------------------------------------------------------- parsing */
 
+function encodeValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/\|/g, "\\|").replace(/"/g, '\\"');
+}
+
+function decodeValue(value: string): string {
+  return value.replace(/\\(.)/g, "$1");
+}
+
 function tokenize(text: string): string[] {
   const out: string[] = [];
   let index = 0;
   while (index < text.length) {
     if (/\s/.test(text[index]!)) { index += 1; continue; }
     if (text[index] === '"') {
-      const close = text.indexOf('"', index + 1);
-      if (close === -1) { out.push(text.slice(index + 1)); break; }
-      out.push(text.slice(index + 1, close));
-      index = close + 1;
+      let token = "";
+      let end = index + 1;
+      while (end < text.length) {
+        if (text[end] === "\\" && end + 1 < text.length) { token += text[end]! + text[end + 1]!; end += 2; continue; }
+        if (text[end] === '"') break;
+        token += text[end];
+        end += 1;
+      }
+      out.push(token);
+      index = text[end] === '"' ? end + 1 : end;
       continue;
     }
     let end = index;
@@ -138,7 +157,7 @@ function tokenize(text: string): string[] {
  * `cf [range] <op> <value> <format>` -> its parts, or null for anything that
  * is not a rule. A malformed rule stays in the note untouched and is ignored.
  */
-export function parseConditionalRule(body: string): { range: ConditionalRange | null; op: ConditionalOp; value: string; format: ConditionalFormat } | null {
+export function parseConditionalRule(body: string): { range: ConditionalRange | null; op: ConditionalOp; value: string; format: ConditionalFormat; applied?: string[] } | null {
   let rest = body.replace(/^cf\s+/i, "").trim();
   if (rest === "") return null;
   let range: ConditionalRange | null = null;
@@ -158,22 +177,29 @@ export function parseConditionalRule(body: string): { range: ConditionalRange | 
   const tokens = tokenize(rest);
   const op = tokens.shift() as ConditionalOp | undefined;
   if (op === undefined || !OPS.includes(op)) return null;
+  let applied: string[] | undefined;
+  if (tokens.length > 1 && tokens[tokens.length - 1]!.startsWith("@")) {
+    const list = tokens.pop()!.slice(1).split(",").filter(Boolean);
+    if (list.length > 0) applied = list;
+  }
   const formatToken = tokens.pop();
   if (formatToken === undefined) return null;
   const format = FORMAT_ALIASES[formatToken.toLowerCase()];
   if (format === undefined) return null;
-  const value = tokens.join(" ");
+  const value = decodeValue(tokens.join(" "));
   if (value === "" && op !== "=" && op !== "<>") return null;
-  return { range, op, value, format };
+  return applied ? { range, op, value, format, applied } : { range, op, value, format };
 }
 
 /** The full `%%cf …%%` comment for a rule, with the range always named. */
-export function formatConditionalRule(rule: ConditionalRange & { op: ConditionalOp; value: string; format: ConditionalFormat }): string {
+export function formatConditionalRule(rule: ConditionalRange & { op: ConditionalOp; value: string; format: ConditionalFormat; applied?: string[] }): string {
   const range = rule.r1 === rule.r2 && rule.c1 === rule.c2
     ? `${columnName(rule.c1)}${rule.r1 + 1}`
     : `${columnName(rule.c1)}${rule.r1 + 1}:${columnName(rule.c2)}${rule.r2 + 1}`;
-  const value = rule.value === "" ? "" : /\s/.test(rule.value) ? `"${rule.value}" ` : `${rule.value} `;
-  return `%%cf ${range} ${rule.op} ${value}${rule.format}%%`;
+  const encoded = encodeValue(rule.value);
+  const value = encoded === "" ? "" : /\s/.test(rule.value) ? `"${encoded}" ` : `${encoded} `;
+  const applied = rule.applied && rule.applied.length > 0 ? ` @${rule.applied.join(",")}` : "";
+  return `%%cf ${range} ${rule.op} ${value}${rule.format}${applied}%%`;
 }
 
 /** Every conditional rule in a table, in cell order, anchored at its comment. */
@@ -187,7 +213,11 @@ export function conditionalRules(rows: string[][]): ConditionalRule[] {
         const parsed = parseConditionalRule(body);
         if (parsed === null) continue;
         const range = parsed.range ?? { r1: rowIndex, c1: colIndexValue, r2: rowIndex, c2: colIndexValue };
-        out.push({ ...range, op: parsed.op, value: parsed.value, format: parsed.format, row: rowIndex, col: colIndexValue });
+        out.push({
+          ...range, op: parsed.op, value: parsed.value, format: parsed.format,
+          ...(parsed.applied ? { applied: parsed.applied } : {}),
+          row: rowIndex, col: colIndexValue,
+        });
       }
     });
   });
@@ -282,23 +312,82 @@ export function applyConditionalFormatting(rows: string[][]): { rows: string[][]
   const rules = conditionalRules(rows);
   if (rules.length === 0) return { rows, changed: [] };
   const next = rows.map((row) => [...row]);
-  const changed: { row: number; column: number }[] = [];
+  const changedKeys = new Set<string>();
+  const markChanged = (row: number, column: number) => {
+    while (next.length <= row) next.push([]);
+    if (!next[row]) next[row] = [];
+    changedKeys.add(`${row}:${column}`);
+  };
+  const sortAddresses = (list: string[]) => [...list].sort((a, b) => {
+    const one = /^([A-Za-z]+)(\d+)$/.exec(a);
+    const two = /^([A-Za-z]+)(\d+)$/.exec(b);
+    if (!one || !two) return a.localeCompare(b);
+    const rowOrder = Number(one[2]) - Number(two[2]);
+    return rowOrder !== 0 ? rowOrder : colIndex(one[1]!) - colIndex(two[1]!);
+  });
   for (const rule of rules) {
+    const previous = new Set(rule.applied ?? []);
+    const nextApplied = new Set(previous);
     for (let row = rule.r1; row <= rule.r2; row += 1) {
       for (let col = rule.c1; col <= rule.c2; col += 1) {
         const raw = next[row]?.[col] ?? "";
-        if (raw.trim() === "" && !(rule.op === "=" && rule.value.trim() === "")) continue;
         const { display, comments } = splitCellComments(raw);
-        if (display === "") continue;
-        const verdict = ruleVerdict(rule, display);
+        const core = display.trim();
+        if (core === "") continue;
+        const verdict = ruleVerdict(rule, core);
         if (verdict === null) continue;
-        const formatted = verdict ? addInlineFormat(display, rule.format) : removeInlineFormat(display, rule.format);
+        const address = `${columnName(col)}${row + 1}`;
+        let nextCore = core;
+        if (verdict) {
+          if (hasInlineFormat(core, rule.format)) {
+            // Already marked (by this rule earlier or by the user): keep the
+            // provenance as it was, never claim a user's mark.
+            continue;
+          }
+          nextCore = addInlineFormat(core, rule.format);
+          nextApplied.add(address);
+        } else {
+          if (!previous.has(address)) continue;
+          nextCore = removeInlineFormat(core, rule.format);
+          nextApplied.delete(address);
+        }
+        const leading = /^\s*/.exec(display)![0];
+        const trailing = /\s*$/.exec(display)![0];
+        const formatted = leading + nextCore + trailing;
         if (formatted === display) continue;
-        if (!next[row]) next[row] = [];
+        markChanged(row, col);
         next[row]![col] = joinCellComments(formatted, comments);
-        if (!changed.some((seen) => seen.row === row && seen.column === col)) changed.push({ row, column: col });
       }
     }
+    // Rewrite the rule comment with the cells it owns now; this is what lets
+    // a later pass remove its own mark without touching a user-typed one.
+    const anchorRaw = next[rule.row]?.[rule.col] ?? "";
+    const anchor = splitCellComments(anchorRaw);
+    const rewritten = formatConditionalRule({
+      ...rule, applied: nextApplied.size > 0 ? sortAddresses([...nextApplied]) : undefined,
+    }).slice(2, -2);
+    let replaced = false;
+    const comments = anchor.comments.map((body) => {
+      if (replaced) return body;
+      const parsed = parseConditionalRule(body);
+      if (!parsed) return body;
+      const range = parsed.range ?? { r1: rule.row, c1: rule.col, r2: rule.row, c2: rule.col };
+      const same = parsed.op === rule.op && parsed.value === rule.value && parsed.format === rule.format
+        && range.r1 === rule.r1 && range.c1 === rule.c1 && range.r2 === rule.r2 && range.c2 === rule.c2;
+      if (!same) return body;
+      replaced = true;
+      return rewritten;
+    });
+    if (!replaced) comments.push(rewritten);
+    const nextAnchor = joinCellComments(anchor.display, comments);
+    if (nextAnchor !== anchorRaw) {
+      markChanged(rule.row, rule.col);
+      next[rule.row]![rule.col] = nextAnchor;
+    }
   }
+  const changed = [...changedKeys].map((key) => {
+    const [row, column] = key.split(":").map(Number);
+    return { row: row!, column: column! };
+  }).sort((a, b) => a.row - b.row || a.column - b.column);
   return { rows: changed.length ? next : rows, changed };
 }
