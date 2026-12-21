@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { csvFromTableFence, noteEol } from "./csv-fence";
-import { downloadBytes } from "./grid-controls";
+import { downloadBytes, GridMenuItem } from "./grid-controls";
 import { tableTabIndex } from "./grid";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS, planExpandedTable } from "./grid-growth";
 import { splitCellComments, unescapeCell, type Position } from "./grid-parity";
@@ -323,9 +323,9 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       undo={canWrite ? () => history("undo") : undefined}
       redo={canWrite ? () => history("redo") : undefined}
       onFormula={canWrite && !csv ? () => setConverting(active) : undefined}
-      workbookActions={<button type="button" onClick={exportFile} disabled={busy}>{t("grid.exportWorkbook", "Export workbook as XLSX")}</button>}
-      importAction={canWrite ? <button type="button" onClick={() => fileInput.current?.click()} disabled={busy}>
-        {t("grid.importWorkbook", "Import CSV or XLSX…")}</button> : undefined} />
+      workbookActions={<GridMenuItem icon="download" onClick={exportFile} disabled={busy}>{t("grid.exportWorkbook", "Export workbook as XLSX")}</GridMenuItem>}
+      importAction={canWrite ? <GridMenuItem icon="upload" className="grid-menu-group-start" onClick={() => fileInput.current?.click()} disabled={busy}>
+        {t("grid.importWorkbook", "Import CSV or XLSX…")}</GridMenuItem> : undefined} />
       : <p className="instruction">{sheet?.error ?? (book ? sheets.length ? t("grid.tableMoved", "This table changed or moved. Choose a sheet to continue.")
       : t("grid.noSheets", "This note has no sheets.") : t("grid.loading", "Loading table…"))}</p>}
     {converting !== null && <div className="banner" role="dialog" aria-label={t("grid.convertTable", "Convert table")}>

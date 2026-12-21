@@ -169,33 +169,36 @@ try {
       await openNote(page, notePath);
       const { dialog, grid } = await fullGrid(page);
       const before = await source(page, notePath);
-      await grid.locator('[data-grid-cell="B2"]').click();
-      await dialog.locator('summary[aria-label="Sort"]').click();
-      await dialog.getByRole("button", { name: "Z → A", exact: true }).click();
-      assert.equal((await grid.locator("tbody tr").nth(1).innerText()).includes("Desk"), true, "view sort puts Desk first");
+      await grid.locator('[data-grid-cell="A2"]').click();
+      const options = grid.getByRole("button", { name: "Sort and filter column B", exact: true });
+      const columnMenu = dialog.getByRole("dialog", { name: "Sort and filter column B" });
+      await options.click();
+      await columnMenu.getByRole("button", { name: "Z → A", exact: true }).click();
+      assert.equal((await grid.locator("tbody tr").nth(1).innerText()).includes("Desk"), true, "column B sorts even when the selection is in A");
       assert.equal(await source(page, notePath), before, "view sort writes nothing");
       assert.match(await dialog.locator(".grid-status").innerText(), /Sorted in the view/);
-      await dialog.locator('summary[aria-label="Sort"]').click();
-      await dialog.getByRole("button", { name: "Clear sort", exact: true }).click();
+      await options.click();
+      await columnMenu.getByRole("button", { name: "Clear sort", exact: true }).click();
       assert.equal(await dialog.locator(".grid-status").count(), 0, "clearing the sort clears its status");
-      await dialog.locator('summary[aria-label="Sort"]').click();
-      await dialog.getByRole("button", { name: "Z → A", exact: true }).click();
+      await options.click();
+      await columnMenu.getByRole("button", { name: "Z → A", exact: true }).click();
 
-      // With no column chosen the filter searches names in every column.
-      await dialog.getByRole("button", { name: "Filter", exact: true }).click();
-      await dialog.getByLabel("Filter rows").fill("Řepa");
-      assert.equal(await grid.locator("tbody tr").count(), 2, "the header and the named row stay");
-      await dialog.getByLabel("Filter rows").fill("");
-      // A column choice stays optional and still scopes the search.
-      await dialog.getByLabel("Filter column").selectOption("1");
-      await dialog.getByLabel("Filter rows").fill("10");
+      await options.click();
+      await columnMenu.getByRole("checkbox", { name: "All columns" }).check();
+      await columnMenu.getByLabel("Filter rows").fill("Řepa");
+      await columnMenu.getByRole("button", { name: "Apply filter" }).click();
+      assert.equal(await grid.locator("tbody tr").count(), 2, "all columns can still be searched from column B");
+      await options.click();
+      await columnMenu.getByRole("checkbox", { name: "All columns" }).uncheck();
+      await columnMenu.getByLabel("Filter rows").fill("10");
+      await columnMenu.getByRole("button", { name: "Apply filter" }).click();
       assert.equal(await grid.locator("tbody tr").count(), 2, "the header and one matching row stay");
       assert.equal(await source(page, notePath), before, "view filter writes nothing");
       assert.match(await dialog.locator(".grid-status").innerText(), /Showing 1 of 3 rows/);
-      await dialog.getByLabel("Filter rows").fill("");
-
-      await dialog.locator('summary[aria-label="Sort"]').click();
-      await dialog.getByRole("button", { name: "Keep this order" }).click();
+      await options.click();
+      await columnMenu.getByRole("button", { name: "Clear filter" }).click();
+      await options.click();
+      await columnMenu.getByRole("button", { name: "Keep this order" }).click();
       const kept = await waitSource(page, notePath, (text) => text.indexOf("| Desk") < text.indexOf("| Řepa"));
       assert.notEqual(kept, before);
       assert.ok((await grid.locator("tbody tr").nth(1).innerText()).includes("Desk"),

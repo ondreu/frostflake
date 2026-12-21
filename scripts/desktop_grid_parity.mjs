@@ -91,18 +91,18 @@ try {
   await window.until(`return document.querySelector('.workbook-view [role="grid"]') !== null`);
 
   const tools = await window.run(`return ['[aria-label="Undo"]', '[data-grid-paste]', '.grid-menu-section[data-calculate]',
-    'summary[aria-label="Sort"]'].every((selector) =>
+    'button[aria-label="Sort and filter column B"]'].every((selector) =>
       document.querySelector('.workbook-view ' + selector) !== null)`);
   assert.equal(tools, true, "the desktop full grid exposes undo, paste, calculate and view sort");
 
   await window.click(await window.css('.workbook-view [data-grid-cell="B2"]'));
-  await window.click(await window.css('summary[aria-label="Sort"]'));
+  await window.click(await window.css('button[aria-label="Sort and filter column B"]'));
   await window.click(await window.find("xpath", "//button[normalize-space()='Z → A']"));
   const first = await window.run(`return document.querySelector('.workbook-view tbody tr:nth-child(2)')?.innerText ?? ''`);
   assert.match(first, /Desk/, "view sort puts Desk first");
   assert.equal((await readFile(join(vault, "Grid.md"))).toString("utf8"), note, "view sort wrote nothing");
 
-  await window.click(await window.css('summary[aria-label="Sort"]'));
+  await window.click(await window.css('button[aria-label="Sort and filter column B"]'));
   await window.click(await window.find("xpath", "//button[normalize-space()='Keep this order']"));
   const kept = await disk(join(vault, "Grid.md"), note.replace("| Řepa | 2 |\r\n| Desk | 10 |\r\n| Book | 3 |",
     "| Desk | 10 |\r\n| Book | 3 |\r\n| Řepa | 2 |"));

@@ -1,7 +1,7 @@
-import { useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { columnName, flattenCellText, gridDisplayShape, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
-import { CellBar, closeMenu, csvText, GridMenu, downloadGrid, gridAddress, type CellBarHandle, type GridPosition } from "./grid-controls";
+import { CellBar, closeMenu, csvText, GridMenu, GridMenuItem, downloadGrid, gridAddress, type CellBarHandle, type GridPosition } from "./grid-controls";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
@@ -11,7 +11,7 @@ import {
 } from "./grid-parity";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 
 export type GridHandle = { flush: () => Promise<boolean> };
 
@@ -42,7 +42,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
-  const [filterOpen, setFilterOpen] = useState(false);
+  const [columnMenu, setColumnMenu] = useState<{ index: number; trigger: HTMLButtonElement } | null>(null);
+  const [filterDraft, setFilterDraft] = useState({ all: false, mode: "contains" as FilterMode, query: "" });
+  const columnPopover = useRef<HTMLDivElement>(null);
+  const filterId = useId();
+
   const [filterColumn, setFilterColumn] = useState(-1);
   const [filterMode, setFilterMode] = useState<FilterMode>("contains");
   const [sort, setSort] = useState<{ column: number; direction: "ascending" | "descending" } | null>(null);
@@ -321,28 +325,28 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     { marker: "~~", icon: "strike", label: t("format.strike", "Strikethrough") },
     { marker: "`", icon: "code", label: t("format.code", "Code") },
   ] as const;
-  const items: { edit: TableEdit; label: string; disabled?: boolean }[] = [
-    { edit: { op: "insert_row", row: Math.max(1, row) }, label: t("grid.rowAbove", "Insert row above") },
-    { edit: { op: "insert_row", row: row + 1 }, label: t("grid.rowBelow", "Insert row below") },
-    { edit: { op: "insert_column", column }, label: t("grid.columnLeft", "Insert column left") },
-    { edit: { op: "insert_column", column: column + 1 }, label: t("grid.columnRight", "Insert column right") },
-    { edit: { op: "delete_row", row }, label: t("grid.removeRow", "Remove row"), disabled: row === 0 },
-    { edit: { op: "delete_column", column }, label: t("grid.removeColumn", "Remove column"), disabled: width < 2 },
-    { edit: { op: "duplicate_row", row }, label: t("grid.duplicateRow", "Duplicate row"), disabled: row === 0 },
-    { edit: { op: "duplicate_column", column }, label: t("grid.duplicateColumn", "Duplicate column") },
-    { edit: { op: "move_row", from: row, to: row - 1 }, label: t("grid.moveRowUp", "Move row up"), disabled: row < 2 },
-    { edit: { op: "move_row", from: row, to: row + 1 }, label: t("grid.moveRowDown", "Move row down"), disabled: row === 0 || row + 1 >= rows.length },
-    { edit: { op: "move_column", from: column, to: column - 1 }, label: t("grid.moveColumnLeft", "Move column left"), disabled: column < 1 },
-    { edit: { op: "move_column", from: column, to: column + 1 }, label: t("grid.moveColumnRight", "Move column right"), disabled: column + 1 >= width },
-    { edit: { op: "fill_down", column, from_row: row, to_row: rows.length - 1 }, label: t("grid.fillDown", "Fill to last row"),
+  const items: { icon: IconName; edit: TableEdit; label: string; disabled?: boolean }[] = [
+    { icon: "arrowUp", edit: { op: "insert_row", row: Math.max(1, row) }, label: t("grid.rowAbove", "Insert row above") },
+    { icon: "arrowDown", edit: { op: "insert_row", row: row + 1 }, label: t("grid.rowBelow", "Insert row below") },
+    { icon: "arrowLeft", edit: { op: "insert_column", column }, label: t("grid.columnLeft", "Insert column left") },
+    { icon: "arrowRight", edit: { op: "insert_column", column: column + 1 }, label: t("grid.columnRight", "Insert column right") },
+    { icon: "trash", edit: { op: "delete_row", row }, label: t("grid.removeRow", "Remove row"), disabled: row === 0 },
+    { icon: "trash", edit: { op: "delete_column", column }, label: t("grid.removeColumn", "Remove column"), disabled: width < 2 },
+    { icon: "copy", edit: { op: "duplicate_row", row }, label: t("grid.duplicateRow", "Duplicate row"), disabled: row === 0 },
+    { icon: "copy", edit: { op: "duplicate_column", column }, label: t("grid.duplicateColumn", "Duplicate column") },
+    { icon: "arrowUp", edit: { op: "move_row", from: row, to: row - 1 }, label: t("grid.moveRowUp", "Move row up"), disabled: row < 2 },
+    { icon: "arrowDown", edit: { op: "move_row", from: row, to: row + 1 }, label: t("grid.moveRowDown", "Move row down"), disabled: row === 0 || row + 1 >= rows.length },
+    { icon: "arrowLeft", edit: { op: "move_column", from: column, to: column - 1 }, label: t("grid.moveColumnLeft", "Move column left"), disabled: column < 1 },
+    { icon: "arrowRight", edit: { op: "move_column", from: column, to: column + 1 }, label: t("grid.moveColumnRight", "Move column right"), disabled: column + 1 >= width },
+    { icon: "arrowDown", edit: { op: "fill_down", column, from_row: row, to_row: rows.length - 1 }, label: t("grid.fillDown", "Fill to last row"),
       disabled: row === 0 || row + 1 >= rows.length },
   ];
   function structureActions(entries: typeof items) {
-    return entries.map((item) => <button key={item.label} type="button" disabled={item.disabled}
-      onClick={(event) => { lastEdits.current = []; trackEdit(() => plan?.(item.edit)); closeMenu(event.currentTarget); }}>{item.label}</button>);
+    return entries.map((item) => <GridMenuItem key={item.label} icon={item.icon} disabled={item.disabled}
+      onClick={(event) => { lastEdits.current = []; trackEdit(() => plan?.(item.edit)); closeMenu(event.currentTarget); }}>{item.label}</GridMenuItem>);
   }
   function formatActions(showLabel: boolean) {
-    return marks.map(({ marker, icon, label }) => <button key={icon} type="button" className="icobtn"
+    return marks.map(({ marker, icon, label }) => <button key={icon} type="button" className={showLabel ? undefined : "icobtn"}
       aria-label={label} title={label} onClick={(event) => {
         if (showLabel) closeMenu(event.currentTarget);
         if (!input) {
@@ -353,10 +357,39 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         write(wrapped ? input.slice(marker.length, -marker.length) : `${marker}${input}${marker}`);
       }}><Icon name={icon} />{showLabel && label}</button>);
   }
-  function changeSort(direction: boolean) {
-    setSort({ column, direction: direction ? "descending" : "ascending" });
+  function changeSort(index: number, direction: "ascending" | "descending") {
+    setSort({ column: index, direction });
     setStatus(t("grid.sortViewOnly", "Sorted in the view; the note is unchanged."));
   }
+  function toggleColumnMenu(index: number, trigger: HTMLButtonElement) {
+    if (columnMenu?.index === index && columnPopover.current?.matches(":popover-open")) {
+      columnPopover.current.hidePopover();
+      return;
+    }
+    const editingFilter = filterColumn === index || filterColumn === -1;
+    setFilterDraft({ all: query.trim() !== "" && filterColumn === -1, mode: editingFilter ? filterMode : "contains",
+      query: editingFilter ? query : "" });
+    setColumnMenu({ index, trigger });
+  }
+  function closeColumnMenu() {
+    columnPopover.current?.hidePopover();
+    columnMenu?.trigger.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    const popup = columnPopover.current;
+    if (!popup || !columnMenu) return;
+    const anchor = columnMenu.trigger.getBoundingClientRect();
+    if (!popup.matches(":popover-open")) popup.showPopover();
+    const viewport = document.documentElement;
+    popup.style.left = `${Math.max(8, Math.min(anchor.left, viewport.clientWidth - popup.offsetWidth - 8))}px`;
+    const below = anchor.bottom + 4;
+    popup.style.top = `${below + popup.offsetHeight <= viewport.clientHeight - 8
+      ? below : Math.max(8, anchor.top - popup.offsetHeight - 4)}px`;
+    popup.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    const dismiss = () => { if (popup.matches(":popover-open")) popup.hidePopover(); };
+    window.addEventListener("resize", dismiss);
+    return () => window.removeEventListener("resize", dismiss);
+  }, [columnMenu]);
   const typeHint = inferColumnType(rows, column);
   const statusMessage = gridStatusMessage({
     query, count: Math.max(0, shownRows.length - 1), total: Math.max(0, rows.length - 1), status,
@@ -370,120 +403,96 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         {tool("undo", undefined, actUndo, undefined, !undo)}
         {tool("redo", undefined, actRedo, undefined, !redo)}
       </div>}
-      <div className="grid-toolgroup">
-        {canWrite && plan && <GridMenu label={t("grid.insert", "Insert")} icon="plus">
+      {canWrite && plan && <div className="grid-toolgroup">
+        <GridMenu label={t("grid.insert", "Insert")} icon="plus">
           {structureActions(items.slice(0, 4))}
-        </GridMenu>}
-        {canWrite && plan && <GridMenu label={t("grid.deleteMenu", "Delete")} icon="trash" wideOnly>
-          {structureActions(items.slice(4, 6))}
-        </GridMenu>}
-        <GridMenu label={t("grid.sort", "Sort")} icon="arrowUp">
-          <button type="button" aria-pressed={sort?.direction === "ascending"} onClick={(event) => {
-            changeSort(false); closeMenu(event.currentTarget);
-          }}>{t("grid.sortAscending", "A → Z")}</button>
-          <button type="button" aria-pressed={sort?.direction === "descending"} onClick={(event) => {
-            changeSort(true); closeMenu(event.currentTarget);
-          }}>{t("grid.sortDescendingShort", "Z → A")}</button>
-          {sort !== null && <button type="button" onClick={(event) => {
-            setSort(null); setStatus(""); closeMenu(event.currentTarget);
-          }}>{t("grid.clearSort", "Clear sort")}</button>}
-          {canWrite && plan && sort !== null && <button type="button" data-keep-sort onClick={(event) => {
-            lastEdits.current = [];
-            trackEdit(() => plan({ op: "sort", ...sort }));
-            setSort(null);
-            setStatus(t("grid.keepSaved", "Writing this order to the note."));
-            closeMenu(event.currentTarget);
-          }}>{t("grid.keepOrder", "Keep this order")}</button>}
         </GridMenu>
-      </div>
+        <GridMenu label={t("grid.deleteMenu", "Delete")} icon="trash" wideOnly>
+          {structureActions(items.slice(4, 6))}
+        </GridMenu>
+      </div>}
       {canWrite && <div className="grid-toolgroup grid-wide-only" role="group" aria-label={t("grid.format", "Format")}>
         <span className="grid-format-label">{t("grid.format", "Format")}</span>
         {formatActions(false)}
       </div>}
       <div className="grid-toolgroup">
-        <button type="button" className="icobtn grid-labelled-tool" aria-pressed={filterOpen} onClick={() => {
-          if (filterOpen) setQuery("");
-          setFilterOpen(!filterOpen);
-        }} aria-label={t("grid.toggleFilter", "Filter")} title={t("grid.toggleFilter", "Filter")}>
-          <Icon name="search" /><span>{t("grid.toggleFilter", "Filter")}</span>
-        </button>
         <GridMenu label={t("grid.more", "More")} icon="dots" menuRef={actions} alignEnd>
           {canWrite && <details className="grid-menu-section grid-narrow-only">
-            <summary>{t("grid.format", "Format")}</summary>
+            <summary><Icon name="type" />{t("grid.format", "Format")}</summary>
             <div className="grid-menu-items">{formatActions(true)}</div>
           </details>}
           {canWrite && plan && <details className="grid-menu-section grid-narrow-only">
-            <summary>{t("grid.deleteMenu", "Delete")}</summary>
+            <summary><Icon name="trash" />{t("grid.deleteMenu", "Delete")}</summary>
             <div className="grid-menu-items">{structureActions(items.slice(4, 6))}</div>
           </details>}
-          <div className="grid-column-description">{t("grid.columnType", "Column type")}
+          <div className="grid-column-description"><Icon name="type" />{t("grid.columnType", "Column type")}
             <output title={t("grid.columnTypeHint", "Display hint; plain text is stored")}
               aria-label={t("grid.columnType", "Column type")}>{t(`grid.type.${typeHint}`, typeHint)}</output>
           </div>
           {importAction}
           <details className="grid-menu-section">
-            <summary>{t("grid.export", "Export")}</summary>
+            <summary><Icon name="download" />{t("grid.export", "Export")}</summary>
             <div className="grid-menu-items">
-          <button type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells) => cells.map(fromStored))))}>
+          <GridMenuItem icon="download" type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells) => cells.map(fromStored))))}>
             {t("grid.exportCsv", "Export CSV")}
-          </button>
-          <button type="button" className="secondary" data-grid-copy
-            onClick={() => runClipboard("copy")}>{t("grid.copy", "Copy selection as TSV")}</button>
-          <button type="button" className="secondary" data-grid-paste
-            disabled={!canWrite} onClick={() => runClipboard("paste")}>{t("grid.paste", "Paste TSV")}</button>
-          {!csv && <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>
-            {t("grid.exportMarkdown", "Export Markdown")}</button>}
+          </GridMenuItem>
+          <GridMenuItem icon="copy" type="button" className="secondary" data-grid-copy
+            onClick={() => runClipboard("copy")}>{t("grid.copy", "Copy selection as TSV")}</GridMenuItem>
+          <GridMenuItem icon="paste" type="button" className="secondary" data-grid-paste
+            disabled={!canWrite} onClick={() => runClipboard("paste")}>{t("grid.paste", "Paste TSV")}</GridMenuItem>
+          {!csv && <GridMenuItem icon="download" type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>
+            {t("grid.exportMarkdown", "Export Markdown")}</GridMenuItem>}
           {workbookActions}
             </div>
           </details>
-          <button type="button" aria-pressed={freeze} onClick={(event) => {
+          <GridMenuItem icon="pin" className="grid-menu-group-start" aria-pressed={freeze} onClick={(event) => {
             setFreeze(!freeze);
             closeMenu(event.currentTarget);
           }}>
-            {t("grid.freeze", "Freeze first column")}</button>
-          <button type="button" aria-pressed={rangeMode} onClick={(event) => {
+            {t("grid.freeze", "Freeze first column")}</GridMenuItem>
+          <GridMenuItem icon="square" type="button" aria-pressed={rangeMode} onClick={(event) => {
             setRangeMode(!rangeMode);
             closeMenu(event.currentTarget);
           }}>
-            {t("grid.touchRange", "Range")}</button>
-          {canWrite && <button type="button" onClick={(event) => {
+            {t("grid.touchRange", "Range")}</GridMenuItem>
+          {canWrite && <GridMenuItem icon="drawing" type="button" onClick={(event) => {
             closeMenu(event.currentTarget);
             if (isLongCell(input)) openPopout(active);
             else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
-          }}>{t("grid.touchEdit", "Edit")}</button>}
-          {canWrite && onFormula && <button type="button" onClick={(event) => {
+          }}>{t("grid.touchEdit", "Edit")}</GridMenuItem>}
+          {canWrite && onFormula && <GridMenuItem icon="table" type="button" onClick={(event) => {
             closeMenu(event.currentTarget);
             requestConversion();
-          }}>{t("grid.convertToCsv", "Convert to CSV")}</button>}
-          {canWrite && !csv && <button type="button" data-conditional-open onClick={(event) => {
+          }}>{t("grid.convertToCsv", "Convert to CSV")}</GridMenuItem>}
+          {canWrite && !csv && <GridMenuItem icon="palette" className="grid-menu-group-start" data-conditional-open onClick={(event) => {
             closeMenu(event.currentTarget);
             setConditionalOpen(true);
-          }}>{t("grid.cf.open", "Conditional formatting…")}</button>}
+          }}>{t("grid.cf.open", "Conditional formatting…")}</GridMenuItem>}
       {canWrite && <details className="grid-menu-section" data-calculate>
-        <summary>{t("grid.calculate", "Calculate")}</summary>
+        <summary><Icon name="matrix" />{t("grid.calculate", "Calculate")}</summary>
         <div className="grid-menu-items">
           <p>{multi ? t("grid.selectionStats", "Selected cells") : t("grid.columnStats", "Column {column}", { column: columnName(column) })}</p>
-          {(["sum", "average", "count", "min", "max"] as Stat[]).map((id) => <button key={id} type="button" className="secondary"
+          {(["sum", "average", "count", "min", "max"] as Stat[]).map((id) => <GridMenuItem key={id} icon="matrix" className="secondary"
             data-stat={id} onClick={() => setStatus(`${t(`grid.stat.${id}`, id)}: ${calculate(values, id) || "—"}`)}>
-            {t(`grid.stat.${id}`, id)}</button>)}
-          <button type="button" className="secondary" data-insert-calculation disabled={!sum}
+            {t(`grid.stat.${id}`, id)}</GridMenuItem>)}
+          <GridMenuItem icon="plus" type="button" className="secondary" data-insert-calculation disabled={!sum}
             onClick={() => { write(sum); setStatus(t("grid.insertedValue", "Inserted {value} as a plain value.", { value: sum })); }}>
-            {t("grid.insertResult", "Insert total into this cell")}</button>
+            {t("grid.insertResult", "Insert total into this cell")}</GridMenuItem>
         </div>
       </details>}
           {canWrite && plan && <details className="grid-menu-section">
-            <summary>{t("grid.structure", "Rows and columns")}</summary>
+            <summary><Icon name="table" />{t("grid.structure", "Rows and columns")}</summary>
             <div className="grid-menu-items">
               {structureActions(items.slice(6))}
-              <button type="button" onClick={(event) => {
+              <GridMenuItem icon="arrowDown" type="button" onClick={(event) => {
                 writeCells(fillDownCells(rows, selection)); closeMenu(event.currentTarget);
-              }}>{t("grid.touchFillDown", "Fill down")}</button>
+              }}>{t("grid.touchFillDown", "Fill down")}</GridMenuItem>
               {([[-24, "grid.narrowColumn", "Narrow column"], [24, "grid.widenColumn", "Widen column"]] as const).map(([step, key, label]) =>
-                <button key={key} type="button" onClick={(event) => {
+                <GridMenuItem key={key} icon="resize" onClick={(event) => {
                   const measured = table.current?.querySelectorAll<HTMLElement>("th.sheet-letter")[column]?.getBoundingClientRect().width ?? 120;
                   setColumnWidths((old) => ({ ...old, [column]: Math.max(72, Math.min(640, measured + step)) }));
                   closeMenu(event.currentTarget);
-                }}>{t(key, label)}</button>)}
+                }}>{t(key, label)}</GridMenuItem>)}
           {!csv && <label>{t("grid.alignment", "Column alignment")}
             <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
               const alignment = event.currentTarget.value as "left" | "center" | "right" | "none";
@@ -503,23 +512,70 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         </GridMenu>
       </div>
     </div>
-    {filterOpen && <div className="grid-filter grid-filter-bar">
-        <span className="sr-only">{t("grid.filter", "Filter rows")}</span>
-        <select aria-label={t("grid.filterColumn", "Filter column")} value={filterColumn}
-          onChange={(event) => setFilterColumn(Number(event.currentTarget.value))}>
-          {Array.from({ length: width }, (_, index) => <option key={index} value={index}>{columnName(index)}</option>)}
-          <option value={-1}>{t("grid.allColumns", "All columns")}</option>
-        </select>
-        <select aria-label={t("grid.filterMode", "Filter condition")} value={filterMode}
-          onChange={(event) => setFilterMode(event.currentTarget.value as FilterMode)}>
-          <option value="contains">{t("grid.contains", "Contains")}</option>
-          <option value="equals">{t("grid.equals", "Equals")}</option>
-          <option value="greater">{t("grid.greater", "Greater than")}</option>
-          <option value="less">{t("grid.less", "Less than")}</option>
-        </select>
-        <input type="search" value={query} placeholder={t("grid.filter", "Filter rows")}
-          aria-label={t("grid.filter", "Filter rows")} onChange={(event) => setQuery(event.currentTarget.value)} />
-      </div>}
+    <div ref={columnPopover} popover="auto" className="grid-column-popover"
+      role="dialog" aria-label={t("grid.columnOptions", "Sort and filter column {column}", { column: columnName(columnMenu?.index ?? 0) })}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        closeColumnMenu();
+      }}
+      onToggle={() => {
+        if (!columnPopover.current?.matches(":popover-open")) setColumnMenu(null);
+      }}>
+      {columnMenu && <>
+        <div className="grid-column-popup-title">
+          {rows[0]?.[columnMenu.index]?.trim()
+            ? fromStored(rows[0][columnMenu.index])
+            : t("grid.columnNumber", "Column {column}", { column: columnName(columnMenu.index) })}
+        </div>
+        <GridMenuItem icon="arrowUp" aria-pressed={sort?.column === columnMenu.index && sort.direction === "ascending"} onClick={() => {
+          changeSort(columnMenu.index, "ascending"); closeColumnMenu();
+        }}>{t("grid.sortAscending", "A → Z")}</GridMenuItem>
+        <GridMenuItem icon="arrowDown" aria-pressed={sort?.column === columnMenu.index && sort.direction === "descending"} onClick={() => {
+          changeSort(columnMenu.index, "descending"); closeColumnMenu();
+        }}>{t("grid.sortDescendingShort", "Z → A")}</GridMenuItem>
+        {sort?.column === columnMenu.index && <>
+          <GridMenuItem icon="x" onClick={() => {
+            setSort(null); setStatus(""); closeColumnMenu();
+          }}>{t("grid.clearSort", "Clear sort")}</GridMenuItem>
+          {canWrite && plan && <GridMenuItem icon="check" data-keep-sort onClick={() => {
+            lastEdits.current = [];
+            trackEdit(() => plan({ op: "sort", ...sort }));
+            setSort(null);
+            setStatus(t("grid.keepSaved", "Writing this order to the note."));
+            closeColumnMenu();
+          }}>{t("grid.keepOrder", "Keep this order")}</GridMenuItem>}
+        </>}
+        <form className="grid-column-filter" onSubmit={(event) => {
+          event.preventDefault();
+          setFilterColumn(filterDraft.all ? -1 : columnMenu.index);
+          setFilterMode(filterDraft.mode);
+          setQuery(filterDraft.query);
+          closeColumnMenu();
+        }}>
+          <label htmlFor={filterId}><Icon name="filter" />{t("grid.toggleFilter", "Filter")}</label>
+          <select aria-label={t("grid.filterMode", "Filter condition")} value={filterDraft.mode}
+            onChange={(event) => setFilterDraft({ ...filterDraft, mode: event.currentTarget.value as FilterMode })}>
+            <option value="contains">{t("grid.contains", "Contains")}</option>
+            <option value="equals">{t("grid.equals", "Equals")}</option>
+            <option value="greater">{t("grid.greater", "Greater than")}</option>
+            <option value="less">{t("grid.less", "Less than")}</option>
+          </select>
+          <input id={filterId} type="search" value={filterDraft.query}
+            placeholder={t("grid.filter", "Filter rows")} aria-label={t("grid.filter", "Filter rows")}
+            onChange={(event) => setFilterDraft({ ...filterDraft, query: event.currentTarget.value })} />
+          <label><input type="checkbox" checked={filterDraft.all}
+            onChange={(event) => setFilterDraft({ ...filterDraft, all: event.currentTarget.checked })} />
+            {t("grid.allColumns", "All columns")}</label>
+          <div className="grid-column-filter-actions">
+            {query.trim() !== "" && <button type="button" className="secondary" onClick={() => {
+              setQuery(""); closeColumnMenu();
+            }}>{t("grid.clearFilter", "Clear filter")}</button>}
+            <button type="submit">{t("grid.applyFilter", "Apply filter")}</button>
+          </div>
+        </form>
+      </>}
+    </div>
     {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
     <CellBar key={`${gridAddress(active)}:${typing?.id ?? 0}`} at={active} value={input} canWrite={canWrite} formula={csv} handle={cellBar} onCommit={write}
       onNavigate={(key, shift) => {
@@ -586,7 +642,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     {rows.every((cells) => cells.every((cell) => !cell.trim())) && <p className="grid-empty-hint">
       {t("grid.emptyHint", "Click a cell and type. Enter: next row. Tab: next column.")}
     </p>}
-    <div className="base-scroll fullscreen-table" onScroll={viewActive ? undefined : (event) => {
+    <div className="base-scroll fullscreen-table" onScroll={(event) => {
+      if (columnPopover.current?.matches(":popover-open")) columnPopover.current.hidePopover();
+      if (viewActive) return;
       const box = event.currentTarget;
       setReach((current) => reachAfterScroll(current, shape, {
         top: box.scrollTop, left: box.scrollLeft, height: box.clientHeight, width: box.clientWidth,
@@ -673,6 +731,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
                   }}
                   onClick={() => select(position, rangeMode)} onKeyDown={(event) => key(event, position)}
                   onDoubleClick={canWrite ? (event) => {
+                    if ((event.target as HTMLElement).closest(".grid-column-trigger")) return;
                     event.preventDefault();
                     select(position);
                     if (isLongCell(fromStored(cells[columnIndex] ?? ""))) openPopout(position);
@@ -695,6 +754,18 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
                     if (actions.current) { actions.current.open = true; actions.current.querySelector("summary")?.focus(); }
                   } : undefined}>
                   {render(position)}
+                  {rowIndex === 0 && columnIndex < width && <button type="button" className="grid-column-trigger"
+                    data-filtered={query.trim() !== "" && filterColumn === columnIndex}
+                    data-sorted={sort?.column === columnIndex}
+                    aria-haspopup="dialog" aria-expanded={columnMenu?.index === columnIndex}
+                    aria-label={t("grid.columnOptions", "Sort and filter column {column}", { column: columnName(columnIndex) })}
+                    title={t("grid.columnOptions", "Sort and filter column {column}", { column: columnName(columnIndex) })}
+                    onKeyDown={(event) => event.stopPropagation()}
+                    onClick={(event) => { event.stopPropagation(); toggleColumnMenu(columnIndex, event.currentTarget); }}>
+                    {query.trim() !== "" && filterColumn === columnIndex && <Icon name="filter" />}
+                    {sort?.column === columnIndex && <Icon name={sort.direction === "ascending" ? "arrowUp" : "arrowDown"} />}
+                    <Icon name="chevron" className="grid-menu-caret" />
+                  </button>}
                   {canWrite && sort === null && !query.trim() && rowIndex === selection.bottom && columnIndex === selection.right &&
                     <button type="button" className="grid-fill-handle" draggable
                       aria-label={t("grid.fillHandle", "Fill selection")}

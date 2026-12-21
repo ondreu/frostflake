@@ -32,7 +32,7 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 The note workbook is exercised by `scripts/web_tables_grid_probe.mjs` on
 Chromium and Firefox at desktop and phone sizes in both Glacier themes.
 It checks selection before pointer release, editing and saving on close,
-sheet changes, view sorting and filtering, CSV formulas across sheets, CSV
+sheet changes, column-header sorting and filtering, CSV formulas across sheets, CSV
 round trips, and XLSX formula and rich-text round trips. The probe writes
 the evidence matrix under `test-results/grid-redesign` when
 `FROSTFLAKE_GRID_EVIDENCE` points there. Run with `--before` against the

@@ -23,14 +23,14 @@ test("N5 Keep this order clears the view sort so the grid shows the saved order"
   has(keep, /setSort\(null\)/, "the view sort is cleared after the order is written");
 });
 
-test("N6 Filter rows searches all columns by default", () => {
-  has(src("markdown-grid.tsx"), /const \[filterColumn, setFilterColumn\] = useState\(-1\);/,
-    "all columns are the default filter scope");
+test("N6 Filter rows keeps an all-column option", () => {
+  has(src("markdown-grid.tsx"), /setFilterColumn\(filterDraft\.all \? -1 : columnMenu\.index\);/,
+    "the header filter can search all columns");
 });
 
 test("N12 clearing a view sort clears its status line", () => {
   const grid = src("markdown-grid.tsx");
-  const clear = section(grid, 'aria-pressed={sort?.direction === "descending"}', 'data-keep-sort');
+  const clear = section(grid, 'aria-pressed={sort?.column === columnMenu.index && sort.direction === "descending"}', 'data-keep-sort');
   has(clear, /setSort\(null\); setStatus\(""\);/, "the Clear sort action clears its status");
 });
 

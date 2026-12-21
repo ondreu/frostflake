@@ -104,7 +104,7 @@ async function evidenceJourney(page, name, device, excelRequests) {
     await panel.getByRole("button", { name: "Close", exact: true }).click();
     await page.locator(".preview .note-table").nth(1).getByRole("button", { name: openLabel, exact: true }).click();
   } else {
-    for (const label of ["Insert", "Sort", "Delete", "More"]) {
+    for (const label of ["Insert", "Delete", "More"]) {
       if (device === "phone" && label === "Delete") {
         await panel.locator('summary[aria-label="More"]').click();
         await panel.locator('.grid-menu-section > summary').getByText("Delete", { exact: true }).click();
@@ -118,6 +118,11 @@ async function evidenceJourney(page, name, device, excelRequests) {
       await capture(page, name, label.toLowerCase());
       await menu.click();
     }
+    const options = panel.getByRole("button", { name: "Sort and filter column A", exact: true });
+    await options.click();
+    await panel.getByRole("dialog", { name: "Sort and filter column A" }).waitFor();
+    await capture(page, name, "column-menu");
+    await page.keyboard.press("Escape");
     await panel.getByRole("tab", { name: "Empty" }).click();
     await panel.getByText("Click a cell and type.", { exact: false }).waitFor();
   }
@@ -139,24 +144,39 @@ async function evidenceJourney(page, name, device, excelRequests) {
   await grid.locator('[data-grid-cell="A2"]').click();
   await bar.fill("Carrot");
   await bar.press("Enter");
+  await grid.locator('[data-grid-cell="A2"]', { hasText: "Carrot" }).click();
   await panel.locator('summary[aria-label="Insert"]').click();
   await panel.getByRole("button", { name: "Insert row below", exact: true }).click();
+  await page.waitForFunction(async (path) => {
+    const { source } = await window.pkmSpike.host.readNote(path);
+    return /\| Carrot \|[^\n]*\n\|[^\n]*\n\r?\n## Totals/.test(source);
+  }, workbookPath);
+  await grid.locator('[data-grid-cell="A2"]', { hasText: "Carrot" }).click();
   await panel.locator('summary[aria-label="Insert"]').click();
   await panel.getByRole("button", { name: "Insert column right", exact: true }).click();
-  await page.waitForFunction(async (path) => (await window.pkmSpike.host.readNote(path)).source.includes("| Carrot |"), workbookPath);
+  await grid.locator('[data-grid-cell="C1"]', { hasText: "Price" }).waitFor();
+
 
   await panel.getByRole("tab", { name: "Costs" }).click();
   await grid.locator('[data-grid-cell="A2"]', { hasText: "Pear" }).waitFor();
   const beforeView = await source(page, workbookPath);
-  await panel.locator('summary[aria-label="Sort"]').click();
-  await panel.getByRole("button", { name: "A → Z", exact: true }).click();
+  const options = grid.locator('[data-grid-cell="A1"]').getByRole("button", { name: "Sort and filter column A", exact: true });
+  const columnMenu = panel.getByRole("dialog", { name: "Sort and filter column A" });
+  assert.equal(await panel.getByRole("toolbar").getByRole("button", { name: "Filter", exact: true }).count(), 0);
+  await options.click();
+  const ascending = columnMenu.getByRole("button", { name: "A → Z", exact: true });
+  assert.equal(await ascending.locator("svg").count(), 1);
+  await ascending.click();
   assert.match(await grid.locator("tbody tr").nth(1).innerText(), /Apple/);
-  assert.equal(await panel.getByRole("searchbox", { name: "Filter rows" }).count(), 0);
-  await panel.getByRole("button", { name: "Filter", exact: true }).click();
-  await panel.getByRole("searchbox", { name: "Filter rows" }).fill("Pear");
+  assert.equal(await options.getAttribute("data-sorted"), "true");
+  await options.click();
+  await columnMenu.getByRole("searchbox", { name: "Filter rows" }).fill("Pear");
+  await columnMenu.getByRole("button", { name: "Apply filter", exact: true }).click();
   assert.equal(await grid.locator("tbody tr").count(), 2);
+  assert.equal(await options.getAttribute("data-filtered"), "true");
   assert.equal(await source(page, workbookPath), beforeView, "sort and filter do not write to the note");
-  await panel.getByRole("button", { name: "Filter", exact: true }).click();
+  await options.click();
+  await columnMenu.getByRole("button", { name: "Clear filter", exact: true }).click();
 
   await panel.getByRole("tab", { name: "Totals" }).click();
   await grid.locator('[data-grid-cell="B2"]', { hasText: /^5$/ }).waitFor();
@@ -287,7 +307,7 @@ try {
           const ribbon = dialog.getByRole("toolbar", { name: "Grid formatting" });
           const ribbonBox = await ribbon.boundingBox();
           assert.ok(ribbonBox && ribbonBox.height <= 68, "phone grid tools fit one row");
-          for (const label of ["Undo", "Redo", "Filter"]) {
+          for (const label of ["Undo", "Redo"]) {
             const box = await ribbon.getByRole("button", { name: label, exact: true }).boundingBox();
             assert.ok(box && box.width >= 44 && box.height >= 44, `${label} has a touch-sized target`);
           }

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type Ref, type RefObject } from "react";
 import { acceptSuggestion, columnName, type GridSuggestion } from "./grid";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
@@ -14,6 +14,10 @@ export function closeMenu(control: HTMLElement) {
   if (!menu) return;
   menu.open = false;
   menu.querySelector("summary")?.focus();
+}
+
+export function GridMenuItem({ icon, children, ...props }: ComponentPropsWithoutRef<"button"> & { icon: IconName }) {
+  return <button type="button" {...props}><Icon name={icon} /><span>{children}</span></button>;
 }
 
 export function GridMenu({ label, icon, wideOnly, alignEnd, menuRef, children }: {
@@ -42,7 +46,7 @@ export function GridMenu({ label, icon, wideOnly, alignEnd, menuRef, children }:
       closeMenu(event.currentTarget);
     }}>
     <summary className="icobtn grid-labelled-tool" aria-label={label} title={label}>
-      <Icon name={icon} /><span>{label}</span>
+      <Icon name={icon} /><span>{label}</span><Icon name="chevron" className="grid-menu-caret" />
     </summary>
     <div className="grid-action-menu">{children}</div>
   </details>;
