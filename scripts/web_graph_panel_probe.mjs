@@ -292,6 +292,43 @@ try {
       await page.close();
     }
   }
+  {
+    // The force layout is a separate chunk. When it cannot load (a dropped
+    // connection, a navigation mid-load, or a deploy that removed it), the
+    // graph says so instead of an uncaught error and a blank stage.
+    const label = `${values.browser}/desktop`;
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+      await attempt(`${label} layout chunk fails to load`, async () => {
+        await page.route(/graph-force-[^/]*\.js$/, (route) => route.abort());
+        await seed(page);
+        await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+        const alert = page.locator(".graph-engine-failed");
+        await page.locator(".graph-node").first().waitFor({ timeout: 20000 }).catch(() => undefined);
+        await page.waitForTimeout(1000);
+        await shot(page, "desktop-graph-layout-failed");
+        await alert.waitFor({ timeout: 20000 });
+        assert.match(await alert.innerText(), /could not load/);
+        assert.deepEqual(errors, [], `${label}: no uncaught page error`);
+        await page.unroute(/graph-force-[^/]*\.js$/);
+        await alert.getByRole("button", { name: "Try again" }).click();
+        await alert.waitFor({ state: "detached", timeout: 20000 });
+        await page.waitForTimeout(1500);
+        assert.equal(await alert.count(), 0, `${label}: the retry loaded the layout and it stays loaded`);
+        const drawn = await page.evaluate(() => {
+          const canvas = document.querySelector(".graph-stage canvas");
+          const data = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+          return data ? data.some((value, index) => index % 4 === 3 && value > 0) : false;
+        });
+        assert.ok(drawn, `${label}: the graph is drawn after the retry`);
+        return "says so, no page error, Try again recovers";
+      });
+    } finally {
+      await page.close();
+    }
+  }
   for (const line of [...results, ...problems]) console.log(line);
   if (problems.length) {
     console.error(`FAIL ${values.browser}: ${problems.length} of ${results.length + problems.length} assertions failed`);
