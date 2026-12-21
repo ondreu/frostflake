@@ -302,6 +302,16 @@ function ruleVerdict(rule: ConditionalRule, display: string): boolean | null {
   }
 }
 
+/** A short, stable fingerprint of a cell's text (FNV-1a, base 36). */
+export function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36).padStart(7, "0").slice(-6);
+}
+
 /**
  * Applies every rule in the table to the cells it governs and returns the
  * cells that changed. The rule comment stays in its anchor cell; matching
@@ -326,8 +336,21 @@ export function applyConditionalFormatting(rows: string[][]): { rows: string[][]
     return rowOrder !== 0 ? rowOrder : colIndex(one[1]!) - colIndex(two[1]!);
   });
   for (const rule of rules) {
-    const previous = new Set(rule.applied ?? []);
-    const nextApplied = new Set(previous);
+    // Provenance entries are "A2~fingerprint": the cell and a fingerprint of
+    // the exact text this rule wrote there. A mark is removed only while the
+    // cell still holds that text; after any other edit (in the grid, in the
+    // source, or a hand-written entry without a fingerprint) the entry is
+    // dropped and the cell is left as the user wrote it.
+    const previous = new Map<string, string | null>();
+    for (const entry of rule.applied ?? []) {
+      const [address, print] = entry.split("~");
+      if (address) previous.set(address, print ?? null);
+    }
+    const nextApplied = new Map<string, string>();
+    for (const entry of rule.applied ?? []) {
+      const [address] = entry.split("~");
+      if (address) nextApplied.set(address, entry);
+    }
     for (let row = rule.r1; row <= rule.r2; row += 1) {
       for (let col = rule.c1; col <= rule.c2; col += 1) {
         const raw = next[row]?.[col] ?? "";
@@ -345,11 +368,13 @@ export function applyConditionalFormatting(rows: string[][]): { rows: string[][]
             continue;
           }
           nextCore = addInlineFormat(core, rule.format);
-          nextApplied.add(address);
+          nextApplied.set(address, `${address}~${fingerprint(nextCore)}`);
         } else {
           if (!previous.has(address)) continue;
-          nextCore = removeInlineFormat(core, rule.format);
           nextApplied.delete(address);
+          const print = previous.get(address);
+          if (print === null || print !== fingerprint(core)) continue;
+          nextCore = removeInlineFormat(core, rule.format);
         }
         const leading = /^\s*/.exec(display)![0];
         const trailing = /\s*$/.exec(display)![0];
@@ -364,7 +389,8 @@ export function applyConditionalFormatting(rows: string[][]): { rows: string[][]
     const anchorRaw = next[rule.row]?.[rule.col] ?? "";
     const anchor = splitCellComments(anchorRaw);
     const rewritten = formatConditionalRule({
-      ...rule, applied: nextApplied.size > 0 ? sortAddresses([...nextApplied]) : undefined,
+      ...rule, applied: nextApplied.size > 0
+        ? sortAddresses([...nextApplied.keys()]).map((address) => nextApplied.get(address)!) : undefined,
     }).slice(2, -2);
     let replaced = false;
     const comments = anchor.comments.map((body) => {

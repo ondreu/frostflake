@@ -97,8 +97,11 @@ not built, with the reason. The "where" column names the shared code or planner.
   `*…*`, `~~…~~`, `` `…` ``, `==…==`). Comparisons are `>`, `>=`, `<`, `<=`, `=`,
   `<>` and `contains`; the pass is idempotent, a numeric rule leaves text cells
   alone, and a cell that stops matching loses only the mark the rule wrote. The
-  rule comment records the cells it marked after the format (`… bold @B3,B4`),
-  so a user-typed mark on a cell the rule never marked stays byte-identical; a
+  rule comment records the cells it marked after the format, each with a
+  fingerprint of the text it wrote (`… bold @B3~1s9kf2,B4~0a1b2c`); a mark is
+  removed only while the cell still holds exactly that text, so a user-typed
+  mark (in the grid, in the source, or on a cell the rule once marked) stays
+  byte-identical; a
   rule value is escaped (`\|` for a pipe, `\%` for a percent) so it never
   splits a table row or closes the `%%` comment early. The parser and apply pass
   live in `packages/ui/src/grid-conditional.ts` with the plugin's MIT notice;

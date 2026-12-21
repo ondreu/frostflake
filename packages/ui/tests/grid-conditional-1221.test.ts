@@ -70,7 +70,7 @@ test("applying a numeric rule bolds matching cells, leaves text alone, and is id
   assert.equal(once.rows[1][0], "900");
   assert.equal(once.rows[2][0], "**1200**");
   assert.equal(once.rows[3][0], "**done**", "a numeric rule must not strip a manually bolded text cell");
-  assert.equal(once.rows[0][0], "Total %%cf A2:A4 > 1000 bold @A3%%", "the rule comment records the cell it marked");
+  assert.match(once.rows[0][0], /^Total %%cf A2:A4 > 1000 bold @A3~[0-9a-z]{6}%%$/, "the rule comment records the cell it marked and what it wrote");
   assert.deepEqual(once.changed, [{ row: 0, column: 0 }, { row: 2, column: 0 }]);
   const twice = apply!(once.rows);
   assert.deepEqual(twice.rows, once.rows, "the pass is idempotent");
@@ -181,4 +181,35 @@ test("a formatted cell keeps its trailing spaces outside the rule's mark", () =>
   const apply = (parity as unknown as { applyConditionalFormatting: (rows: string[][]) => { rows: string[][]; changed: { row: number; column: number }[] } }).applyConditionalFormatting;
   const result = apply([["H %%cf A2 > 1000 bold%%"], ["1200  "]]);
   assert.equal(result.rows[1][0], "**1200**  ");
+});
+
+test("a user's own mark on a cell the rule once marked is never stripped", async () => {
+  const { applyConditionalFormatting } = await import("../src/grid-conditional.ts");
+  // Text rule: the rule marks A2, then the user types their own **no** there.
+  const first = applyConditionalFormatting([["Head %%cf A2 = yes bold%%"], ["yes"]]);
+  assert.equal(first.rows[1][0], "**yes**");
+  const userEdit = first.rows.map((row) => [...row]);
+  userEdit[1][0] = "**no**";
+  const second = applyConditionalFormatting(userEdit);
+  assert.equal(second.rows[1][0], "**no**", "the user's mark stays");
+  assert.doesNotMatch(second.rows[0][0], /@A2/, "the rule no longer claims the cell");
+  // Numeric rule: marked 1200, the user retypes **500**.
+  const numeric = applyConditionalFormatting([["Total %%cf A2 > 1000 bold%%"], ["1200"]]);
+  const retyped = numeric.rows.map((row) => [...row]);
+  retyped[1][0] = "**500**";
+  assert.equal(applyConditionalFormatting(retyped).rows[1][0], "**500**");
+  // A hand-written claim without the rule's fingerprint never unwraps.
+  assert.equal(applyConditionalFormatting([["Head %%cf A2 = yes bold @A2%%"], ["**no**"]]).rows[1][0], "**no**");
+});
+
+test("the rule still removes the mark it wrote when the value stops matching", async () => {
+  const { applyConditionalFormatting } = await import("../src/grid-conditional.ts");
+  const first = applyConditionalFormatting([["Total %%cf A2 > 1000 bold%%"], ["1200"]]);
+  assert.equal(first.rows[1][0], "**1200**");
+  const lowered = first.rows.map((row) => [...row]);
+  // The grid edits the shown text inside the mark: the rule's own text, lowered.
+  lowered[0][0] = lowered[0][0].replace("> 1000", "> 5000");
+  const second = applyConditionalFormatting(lowered);
+  assert.equal(second.rows[1][0], "1200", "the rule's own mark goes when the threshold changes");
+  assert.doesNotMatch(second.rows[0][0], /@A2/);
 });
