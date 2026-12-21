@@ -5,6 +5,7 @@ import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
 import { ContextPanel, InfoSection, PeekMain, PropertiesSection } from "./context-panel";
+import { jumpInSource, OutlineSection } from "./outline-section";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -1518,6 +1519,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             const sections = <>
               {markdown && view === "preview" && <PropertiesSection target={setPropertiesTarget} />}
               {markdown && view === "source" && <PropertiesSection host={host} source={note.source} />}
+              {markdown && <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+                onJump={(item) => {
+                  if (view === "source" && jumpInSource(item, note.source)) return;
+                  void openPath(note.path, { byte: item.byte });
+                }} />}
               <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
                 onOpen={(next) => void openPath(next)} />
               <InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />
