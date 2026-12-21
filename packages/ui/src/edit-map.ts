@@ -1187,6 +1187,51 @@ export function shiftMap(map: CharMap, delta: number): CharMap {
 }
 
 /**
+ * Pasted plain text as the lines the editor will show. Blank lines are only
+ * separators: keeping them as empty editor nodes would make the DOM before the
+ * save disagree with the reparsed units after it. CRLF is normalised so the
+ * written bytes follow the note's own line ending instead of the clipboard's.
+ */
+export function pasteLines(text: string): string[] {
+  return text.replace(/\r\n?/g, "\n").split("\n").filter((line) => line.length > 0);
+}
+
+/**
+ * Splits a paste across one node: the caret keeps its prefix, the text after
+ * the selection moves to the LAST pasted line, and the anchor's whole old
+ * suffix is deleted. Without the `deleteTo` half the suffix survives in both
+ * places, silently duplicating the user's words on the next save.
+ */
+export function pasteParts(text: string, from: number, to: number, lines: string[]): {
+  first: string; suffix: string; last: string; deleteFrom: number; deleteTo: number;
+} {
+  const at = Math.min(Math.max(from, 0), text.length);
+  const end = Math.min(Math.max(to, at), text.length);
+  // `prefix` stays in the anchor node; only the first pasted line is inserted
+  // at the caret. Adding the prefix to `first` as well duplicates it.
+  const suffix = text.slice(end);
+  return {
+    first: lines[0],
+    suffix,
+    last: lines[lines.length - 1] + suffix,
+    deleteFrom: at,
+    deleteTo: text.length,
+  };
+}
+
+/**
+ * A paragraph typed above `before` (Enter at the start of a unit). The note
+ * has no empty paragraph yet, so the line stays a pending editor node until
+ * text is typed; the write then lands before the unit with a blank line, the
+ * same bytes a paragraph typed after its predecessor would produce.
+ */
+export function prependEdit(bytes: Uint8Array, before: UnitLike, typed: string): { patch: Patch } {
+  const eol = firstLineEnding(bytes);
+  const separator = before.kind === "list_item" || before.kind === "quote" ? eol : eol + eol;
+  return { patch: { startByte: before.start, endByte: before.start, replacement: typed + separator } };
+}
+
+/**
  * The separator written between consecutive Enter-separated pending lines.
  * Plain paragraphs must become separate blocks (a single newline would parse
  * as one paragraph with soft breaks and render the lines as one run of words);
