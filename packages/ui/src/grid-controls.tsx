@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { acceptSuggestion, columnName, type GridSuggestion } from "./grid";
 import { t } from "./i18n";
+import { Icon } from "./icons";
 
 export type GridPosition = { row: number; column: number };
 
@@ -35,13 +36,14 @@ export function downloadBytes(name: string, bytes: Uint8Array, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, onFill, initialDraft, suggest }: {
+export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, onFill, initialDraft, suggest, onPopout }: {
   at: GridPosition; value: string; canWrite: boolean; formula?: boolean;
   onCommit: (value: string) => void;
   onDraftChange?: (value: string) => void;
   onFill?: (value: string) => void;
   initialDraft?: string;
   suggest?: (value: string, caret: number, forced: boolean) => GridSuggestion[];
+  onPopout?: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(initialDraft ?? null);
   const [picker, setPicker] = useState<{ items: GridSuggestion[]; index: number } | null>(null);
@@ -145,6 +147,11 @@ export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange,
           setPicker(null);
           onDraftChange?.("");
         }} />
+      {canWrite && onPopout && <button type="button" className="icobtn grid-popout-open"
+        aria-label={t("grid.popoutOpen", "Open in pop-out editor")} title={t("grid.popoutOpen", "Open in pop-out editor")}
+        onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); onPopout(); }}>
+        <Icon name="table" />
+      </button>}
     </form>
     {picker && <div className="grid-suggest" role="listbox" aria-label={t("grid.suggestions", "Suggestions")}>
       {picker.items.map((item, index) => <div key={`${item.label}:${item.from}:${index}`} role="option"

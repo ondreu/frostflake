@@ -1,0 +1,304 @@
+/* Adapted from markdown-spreadsheets/src/feature/conditional.ts and the
+   inline-format helpers of src/feature/ops.ts.
+
+MIT License
+
+Copyright (c) 2026 ondreu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+// Conditional formatting stored as a Markdown comment in the first cell of the
+// range it governs:
+//
+//   | **Total** | 1 200 %%cf F2:F9 > 1000 bold%% |
+//
+// The note stays plain Markdown: the rule is an ordinary comment and the
+// format is written into the matching cells as inline Markdown, so a reader
+// without Frostflake still sees the bold value. The pass is idempotent:
+// matching adds the mark, a cell that no longer matches loses it, and a
+// comparison that cannot judge a cell leaves it alone.
+import { columnName } from "./grid.ts";
+
+export type ConditionalFormat = "bold" | "italic" | "strike" | "code" | "highlight";
+export type ConditionalOp = ">" | ">=" | "<" | "<=" | "=" | "<>" | "contains";
+export type ConditionalRange = { r1: number; c1: number; r2: number; c2: number };
+export type ConditionalRule = ConditionalRange & {
+  op: ConditionalOp;
+  value: string;
+  format: ConditionalFormat;
+  /** The cell holding the comment, which is where the rule is written back to. */
+  row: number;
+  col: number;
+};
+
+const OPS: readonly ConditionalOp[] = [">", ">=", "<", "<=", "=", "<>", "contains"];
+const FORMAT_ALIASES: Record<string, ConditionalFormat> = {
+  bold: "bold",
+  italic: "italic",
+  strike: "strike",
+  strikethrough: "strike",
+  code: "code",
+  mono: "code",
+  highlight: "highlight",
+  mark: "highlight",
+};
+const MARKERS: Record<ConditionalFormat, string> = {
+  bold: "**",
+  italic: "*",
+  strike: "~~",
+  code: "`",
+  highlight: "==",
+};
+const RANGE_RE = /^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/;
+
+/** A1 column letters to a zero-based index; -1 when the text is not letters. */
+function colIndex(letters: string): number {
+  let value = 0;
+  for (const char of letters.toUpperCase()) {
+    const code = char.charCodeAt(0);
+    if (code < 65 || code > 90) return -1;
+    value = value * 26 + (code - 64);
+  }
+  return value - 1;
+}
+
+/** Numbers accept space thousands and comma decimals, as the grid does. */
+function parseNumber(value: string): number | null {
+  const trimmed = value.trim().replace(/[\u00a0\u202f\u2009]/g, "");
+  if (!trimmed) return null;
+  const plain = trimmed.replace(/ (?=\d)/g, "").replace(",", ".");
+  if (!/^[-+]?\d+(?:\.\d+)?$/.test(plain)) return null;
+  const parsed = Number(plain);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/* ------------------------------------------------------------------ comments */
+
+/** Splits a cell into its display text and trailing `%%…%%` comments. */
+export function splitCellComments(raw: string): { display: string; comments: string[] } {
+  const comments: string[] = [];
+  let value = raw.trimEnd();
+  for (;;) {
+    if (!value.endsWith("%%")) break;
+    const open = value.lastIndexOf("%%", value.length - 3);
+    if (open === -1) break;
+    const body = value.slice(open + 2, value.length - 2);
+    if (body.includes("%%")) break;
+    comments.unshift(body);
+    value = value.slice(0, open).trimEnd();
+  }
+  return { display: value, comments };
+}
+
+export function joinCellComments(display: string, comments: readonly string[]): string {
+  if (comments.length === 0) return display;
+  const tail = comments.map((body) => `%%${body}%%`).join(" ");
+  return display === "" ? tail : `${display} ${tail}`;
+}
+
+/* ------------------------------------------------------------------- parsing */
+
+function tokenize(text: string): string[] {
+  const out: string[] = [];
+  let index = 0;
+  while (index < text.length) {
+    if (/\s/.test(text[index]!)) { index += 1; continue; }
+    if (text[index] === '"') {
+      const close = text.indexOf('"', index + 1);
+      if (close === -1) { out.push(text.slice(index + 1)); break; }
+      out.push(text.slice(index + 1, close));
+      index = close + 1;
+      continue;
+    }
+    let end = index;
+    while (end < text.length && !/\s/.test(text[end]!)) end += 1;
+    out.push(text.slice(index, end));
+    index = end;
+  }
+  return out;
+}
+
+/**
+ * `cf [range] <op> <value> <format>` -> its parts, or null for anything that
+ * is not a rule. A malformed rule stays in the note untouched and is ignored.
+ */
+export function parseConditionalRule(body: string): { range: ConditionalRange | null; op: ConditionalOp; value: string; format: ConditionalFormat } | null {
+  let rest = body.replace(/^cf\s+/i, "").trim();
+  if (rest === "") return null;
+  let range: ConditionalRange | null = null;
+  const first = /^(\S+)\s+/.exec(rest);
+  const head = first?.[1] ?? rest;
+  if (!OPS.includes(head as ConditionalOp)) {
+    const match = RANGE_RE.exec(head);
+    if (match === null) return null;
+    const c1 = colIndex(match[1]!);
+    const r1 = Number.parseInt(match[2]!, 10) - 1;
+    const c2 = match[3] === undefined ? c1 : colIndex(match[3]);
+    const r2 = match[4] === undefined ? r1 : Number.parseInt(match[4], 10) - 1;
+    if (c1 < 0 || c2 < 0 || r1 < 0 || r2 < 0) return null;
+    range = { r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) };
+    rest = rest.slice(first?.[0].length ?? head.length).trim();
+  }
+  const tokens = tokenize(rest);
+  const op = tokens.shift() as ConditionalOp | undefined;
+  if (op === undefined || !OPS.includes(op)) return null;
+  const formatToken = tokens.pop();
+  if (formatToken === undefined) return null;
+  const format = FORMAT_ALIASES[formatToken.toLowerCase()];
+  if (format === undefined) return null;
+  const value = tokens.join(" ");
+  if (value === "" && op !== "=" && op !== "<>") return null;
+  return { range, op, value, format };
+}
+
+/** The full `%%cf …%%` comment for a rule, with the range always named. */
+export function formatConditionalRule(rule: ConditionalRange & { op: ConditionalOp; value: string; format: ConditionalFormat }): string {
+  const range = rule.r1 === rule.r2 && rule.c1 === rule.c2
+    ? `${columnName(rule.c1)}${rule.r1 + 1}`
+    : `${columnName(rule.c1)}${rule.r1 + 1}:${columnName(rule.c2)}${rule.r2 + 1}`;
+  const value = rule.value === "" ? "" : /\s/.test(rule.value) ? `"${rule.value}" ` : `${rule.value} `;
+  return `%%cf ${range} ${rule.op} ${value}${rule.format}%%`;
+}
+
+/** Every conditional rule in a table, in cell order, anchored at its comment. */
+export function conditionalRules(rows: string[][]): ConditionalRule[] {
+  const out: ConditionalRule[] = [];
+  rows.forEach((row, rowIndex) => {
+    (row ?? []).forEach((raw, colIndexValue) => {
+      if (!raw || !raw.includes("%%cf")) return;
+      for (const body of splitCellComments(raw).comments) {
+        if (!/^cf\s/i.test(body)) continue;
+        const parsed = parseConditionalRule(body);
+        if (parsed === null) continue;
+        const range = parsed.range ?? { r1: rowIndex, c1: colIndexValue, r2: rowIndex, c2: colIndexValue };
+        out.push({ ...range, op: parsed.op, value: parsed.value, format: parsed.format, row: rowIndex, col: colIndexValue });
+      }
+    });
+  });
+  return out;
+}
+
+/* ------------------------------------------------------------------ formats */
+
+function wrapMarker(value: string, format: ConditionalFormat): string {
+  const marker = MARKERS[format];
+  return `${marker}${value}${marker}`;
+}
+
+/** Whether the exact outer layer is the given format's marker. */
+function outerIs(value: string, format: ConditionalFormat): boolean {
+  const marker = MARKERS[format];
+  if (value.length <= marker.length * 2) return false;
+  if (!value.startsWith(marker) || !value.endsWith(marker)) return false;
+  // `**x**` must not be read as italic `*…*` with an empty inner half.
+  if (format === "italic" && value.startsWith("**") && value.endsWith("**")) return false;
+  return true;
+}
+
+function stripOuter(value: string, format: ConditionalFormat): string {
+  const marker = MARKERS[format];
+  return value.slice(marker.length, value.length - marker.length);
+}
+
+export function hasInlineFormat(value: string, format: ConditionalFormat): boolean {
+  let current = value;
+  for (;;) {
+    const layer = (Object.keys(MARKERS) as ConditionalFormat[]).find((candidate) => outerIs(current, candidate));
+    if (!layer) return false;
+    if (layer === format) return true;
+    current = stripOuter(current, layer);
+  }
+}
+
+export function addInlineFormat(value: string, format: ConditionalFormat): string {
+  return hasInlineFormat(value, format) ? value : wrapMarker(value, format);
+}
+
+export function removeInlineFormat(value: string, format: ConditionalFormat): string {
+  if (outerIs(value, format)) return stripOuter(value, format);
+  const layer = (Object.keys(MARKERS) as ConditionalFormat[]).find((candidate) => outerIs(value, candidate));
+  if (!layer) return value;
+  return wrapMarker(removeInlineFormat(stripOuter(value, layer), format), layer);
+}
+
+/** The cell text without its inline Markdown marks, for comparisons. */
+export function plainCellText(value: string): string {
+  let current = value.trim();
+  for (;;) {
+    const layer = (Object.keys(MARKERS) as ConditionalFormat[]).find((candidate) => outerIs(current, candidate));
+    if (!layer) return current;
+    current = stripOuter(current, layer).trim();
+  }
+}
+
+/* ----------------------------------------------------------------- matching */
+
+function ruleVerdict(rule: ConditionalRule, display: string): boolean | null {
+  const text = plainCellText(display);
+  switch (rule.op) {
+    case "=":
+      return text.toLowerCase() === rule.value.trim().toLowerCase();
+    case "<>":
+      return text.toLowerCase() !== rule.value.trim().toLowerCase();
+    case "contains":
+      return text.toLowerCase().includes(rule.value.trim().toLowerCase());
+    default: {
+      const left = parseNumber(text);
+      const right = parseNumber(rule.value);
+      // A numeric rule cannot judge text; leaving the cell alone keeps a
+      // manually bolded "Done" out of the rule's reach.
+      if (left === null || right === null) return null;
+      if (rule.op === ">") return left > right;
+      if (rule.op === ">=") return left >= right;
+      if (rule.op === "<") return left < right;
+      return left <= right;
+    }
+  }
+}
+
+/**
+ * Applies every rule in the table to the cells it governs and returns the
+ * cells that changed. The rule comment stays in its anchor cell; matching
+ * cells gain the rule's inline Markdown and cells that no longer match lose
+ * only that mark.
+ */
+export function applyConditionalFormatting(rows: string[][]): { rows: string[][]; changed: { row: number; column: number }[] } {
+  const rules = conditionalRules(rows);
+  if (rules.length === 0) return { rows, changed: [] };
+  const next = rows.map((row) => [...row]);
+  const changed: { row: number; column: number }[] = [];
+  for (const rule of rules) {
+    for (let row = rule.r1; row <= rule.r2; row += 1) {
+      for (let col = rule.c1; col <= rule.c2; col += 1) {
+        const raw = next[row]?.[col] ?? "";
+        if (raw.trim() === "" && !(rule.op === "=" && rule.value.trim() === "")) continue;
+        const { display, comments } = splitCellComments(raw);
+        if (display === "") continue;
+        const verdict = ruleVerdict(rule, display);
+        if (verdict === null) continue;
+        const formatted = verdict ? addInlineFormat(display, rule.format) : removeInlineFormat(display, rule.format);
+        if (formatted === display) continue;
+        if (!next[row]) next[row] = [];
+        next[row]![col] = joinCellComments(formatted, comments);
+        if (!changed.some((seen) => seen.row === row && seen.column === col)) changed.push({ row, column: col });
+      }
+    }
+  }
+  return { rows: changed.length ? next : rows, changed };
+}

@@ -911,6 +911,27 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .grid-fill-handle { position: absolute; right: -4px; bottom: -4px; z-index: 3; width: 9px; height: 9px;
   min-width: 0; min-height: 0; padding: 0; border: 1px solid var(--color-surface); border-radius: 0;
   background: var(--color-focus); cursor: crosshair; }
+.cell-bar:has(.grid-popout-open) { grid-template-columns: minmax(3em, auto) minmax(0, 1fr) auto; }
+.grid-popout-open { min-width: var(--control-height); min-height: var(--control-height); }
+.grid-cf-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
+  background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); color: var(--color-text); }
+.grid-cf-form strong { font-size: var(--type-meta); }
+.grid-cf-form select, .grid-cf-form input { min-height: calc(var(--control-height) - 8px); min-width: 0; }
+.grid-cf-form input { width: 8em; }
+.markdown-grid { position: relative; }
+/* Long-cell editor, adapted from markdown-spreadsheets' growing cell editor:
+   the textarea sits above the neighbours and is wide and tall enough to read
+   the whole cell, while the saved value stays one Markdown line. */
+.grid-popout { position: absolute; z-index: 30; top: 84px; left: 50%; transform: translateX(-50%);
+  display: grid; gap: var(--space-2); width: min(560px, calc(100vw - 32px));
+  padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-card); box-shadow: var(--elevation-panel); }
+.grid-popout textarea { width: 100%; min-height: 96px; font-family: var(--mono); resize: vertical; }
+.grid-popout-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+@media (max-width: 600px) {
+  .grid-popout { position: fixed; top: auto; bottom: var(--space-3); left: var(--space-3); right: var(--space-3);
+    transform: none; width: auto; }
+}
 .markdown-grid.sheet-freeze .sheet-grid td:nth-child(2),
 .markdown-grid.sheet-freeze .sheet-grid th:nth-child(2) { position: sticky; left: 3em; z-index: 2; background: var(--color-surface); }
 .grid-view .formula { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3);

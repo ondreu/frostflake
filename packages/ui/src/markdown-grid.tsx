@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { columnName, gridDisplayShape, needsCsvForFormula, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
+import { columnName, flattenCellText, gridDisplayShape, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
-  calculate, columnValues, displayedOrder, escapeCell, gridCommand, inRange, jumpFocus,
-  moveFocus, normalizeRange, parseTsv, pasteCells, rangeCells, rangeValues, toTsv, unescapeCell,
-  usedBounds, type FilterMode, type GridRange, type Position, type Stat,
+  applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
+  gridCommand, inRange, joinCellComments, jumpFocus, moveFocus, normalizeRange, parseTsv, pasteCells,
+  rangeCells, rangeValues, splitCellComments, toTsv, unescapeCell, usedBounds,
+  type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Position, type Stat,
 } from "./grid-parity";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
@@ -53,6 +54,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
   const [rangeMode, setRangeMode] = useState(false);
   const [typing, setTyping] = useState<{ value: string; id: number } | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<number, number>>({});
+  const [popout, setPopout] = useState<{ at: GridPosition; draft: string } | null>(null);
+  const [conditionalOpen, setConditionalOpen] = useState(false);
+  const [conditionalOp, setConditionalOp] = useState<ConditionalOp>(">");
+  const [conditionalValue, setConditionalValue] = useState("1000");
+  const [conditionalFormat, setConditionalFormat] = useState<ConditionalFormat>("bold");
   const typingId = useRef(0);
   const resizing = useRef<{ column: number; pointer: number; x: number; width: number } | null>(null);
   const table = useRef<HTMLTableElement>(null);
@@ -83,16 +89,83 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     try { pendingEdit.current = Promise.resolve(run()).then(() => true, () => false); }
     catch { pendingEdit.current = Promise.resolve(false); }
   }
-  function write(value: string) {
-    if (!canWrite) return;
-    const stored = escapeCell(value);
-    lastEdits.current = [{ at: active, draft: value, value: stored }];
-    trackEdit(() => edit(active, stored));
+  /** Cells changed by a rule pass after this edit, in existing editCells batches. */
+  function conditionalCells(cells: { at: GridPosition; value: string }[]): { at: GridPosition; value: string }[] {
+    if (!cells.length) return cells;
+    const hasRule = rows.some((row) => row.some((cell) => (cell ?? "").includes("%%cf")))
+      || cells.some((cell) => cell.value.includes("%%cf"));
+    if (!hasRule) return cells;
+    const next = rows.map((row) => [...row]);
+    for (const { at, value } of cells) {
+      while (next.length <= at.row) next.push([]);
+      if (!next[at.row]) next[at.row] = [];
+      next[at.row]![at.column] = value;
+    }
+    const applied = applyConditionalFormatting(next);
+    const merged = new Map<string, { at: GridPosition; value: string }>();
+    for (const cell of cells) merged.set(`${cell.at.row}:${cell.at.column}`, cell);
+    for (const changed of applied.changed) {
+      merged.set(`${changed.row}:${changed.column}`, {
+        at: { row: changed.row, column: changed.column }, value: applied.rows[changed.row]?.[changed.column] ?? "",
+      });
+    }
+    for (const [key, cell] of merged) {
+      const value = applied.rows[cell.at.row]?.[cell.at.column];
+      if (value !== undefined) merged.set(key, { ...cell, value });
+    }
+    return [...merged.values()];
   }
-  function writeCells(cells: { at: GridPosition; value: string }[]) {
+  function commitCells(cells: { at: GridPosition; value: string }[]) {
     if (!canWrite || !cells.length) return;
     lastEdits.current = cells.map(({ at, value }) => ({ at, value, draft: unescapeCell(value) }));
     trackEdit(() => editCells(cells));
+  }
+  /** Writes a cell value already in Markdown storage form (pipes escaped). */
+  function writeStored(at: GridPosition, stored: string, status?: string) {
+    if (!canWrite) return;
+    const cells = conditionalCells([{ at, value: stored }]);
+    const single = cells.length === 1 && cells[0].at.row === at.row && cells[0].at.column === at.column && cells[0].value === stored;
+    if (single) {
+      lastEdits.current = [{ at, draft: unescapeCell(stored), value: stored }];
+      trackEdit(() => edit(at, stored));
+    } else commitCells(cells);
+    if (status) setStatus(status);
+  }
+  function writeAt(at: GridPosition, value: string) {
+    writeStored(at, escapeCell(value));
+  }
+  function write(value: string) {
+    if (!canWrite) return;
+    writeAt(active, flattenCellText(value));
+  }
+  function writeCells(cells: { at: GridPosition; value: string }[]) {
+    if (!canWrite || !cells.length) return;
+    commitCells(conditionalCells(cells));
+  }
+  function openPopout(at: GridPosition) {
+    if (!canWrite) return;
+    setPopout({ at, draft: unescapeCell(rows[at.row]?.[at.column] ?? "") });
+    setTyping(null);
+  }
+  function commitPopout() {
+    if (!popout) return;
+    const at = popout.at;
+    const value = flattenCellText(popout.draft);
+    setPopout(null);
+    setAt(at);
+    writeAt(at, value);
+  }
+  function applyConditionalRule() {
+    if (!canWrite) return;
+    const range = { r1: selection.top, c1: selection.left, r2: selection.bottom, c2: selection.right };
+    const comment = formatConditionalRule({ ...range, op: conditionalOp, value: conditionalValue.trim(), format: conditionalFormat });
+    const at = { row: range.r1, column: range.c1 };
+    const rawCell = rows[at.row]?.[at.column] ?? "";
+    const { display, comments } = splitCellComments(rawCell);
+    const body = comment.replace(/^%%/, "").replace(/%%$/, "");
+    const nextRaw = joinCellComments(display, [...comments, body]);
+    setConditionalOpen(false);
+    writeStored(at, nextRaw, t("grid.cf.applied", "Conditional formatting applied."));
   }
   function afterPendingEdit(action: () => void, switching: boolean) {
     if (converting) return;
@@ -145,8 +218,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
           value: escapeCell(pasted[at.row - selection.top]?.[at.column - selection.left] ?? ""),
         }));
         if (!canWrite || !batch.length) return;
-        lastEdits.current = batch.map(({ at, value }) => ({ at, value, draft: unescapeCell(value) }));
-        trackEdit(() => editCells(batch));
+        const applied = conditionalCells(batch);
+        lastEdits.current = applied.map(({ at, value }) => ({ at, value, draft: unescapeCell(value) }));
+        trackEdit(() => editCells(applied));
         setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));
         return;
       }
@@ -217,7 +291,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     }
     if (canWrite && (event.key === "Enter" || event.key === "F2")) {
       event.preventDefault();
-      table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
+      if (isLongCell(input)) openPopout(position);
+      else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
     }
     if (canWrite && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
@@ -346,6 +421,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
         <summary className="icobtn" aria-label={t("grid.actions", "Cell actions")}
           title={t("grid.actions", "Cell actions")}><Icon name="dots" /></summary>
         <div className="grid-action-menu">
+          <button type="button" className="secondary" data-conditional-open onClick={() => {
+            if (actions.current) actions.current.open = false;
+            setConditionalOpen(true);
+          }}>{t("grid.cf.open", "Conditional formatting…")}</button>
           {items.map((item) => <button key={item.label} type="button" className="secondary" disabled={item.disabled} onClick={() => {
             if (actions.current) { actions.current.open = false; actions.current.querySelector("summary")?.focus(); }
             plan(item.edit);
@@ -389,6 +468,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
       {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
     </div>
     <CellBar key={`${gridAddress(active)}:${typing?.id ?? 0}`} at={active} value={input} canWrite={canWrite} onCommit={write}
+      onPopout={() => openPopout(active)}
       initialDraft={typing?.value}
       suggest={(value, caret, forced) => suggestGrid(value, caret, {
         paths: notePaths ?? [], tags: tags ?? [],
@@ -401,6 +481,41 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
       {onFormula && <button type="button" className="grid-convert-link" onClick={requestConversion}>
         {t("grid.convertToCsv", "Convert to CSV")}</button>}
     </p>}
+    {canWrite && conditionalOpen && <form className="grid-cf-form" aria-label={t("grid.cf.title", "Conditional formatting")}
+      onSubmit={(event) => { event.preventDefault(); applyConditionalRule(); }}>
+      <strong>{t("grid.cf.title", "Conditional formatting")}</strong>
+      <span>{t("grid.cf.range", "Range")}: {gridAddress({ row: selection.top, column: selection.left })}
+        {selection.top === selection.bottom && selection.left === selection.right ? ""
+          : `:${gridAddress({ row: selection.bottom, column: selection.right })}`}</span>
+      <select aria-label={t("grid.cf.condition", "Condition")} value={conditionalOp}
+        onChange={(event) => setConditionalOp(event.currentTarget.value as ConditionalOp)}>
+        {([">", ">=", "<", "<=", "=", "<>", "contains"] as ConditionalOp[]).map((op) =>
+          <option key={op} value={op}>{op}</option>)}
+      </select>
+      <input aria-label={t("grid.cf.value", "Value")} value={conditionalValue}
+        onChange={(event) => setConditionalValue(event.currentTarget.value)} />
+      <select aria-label={t("grid.cf.format", "Format")} value={conditionalFormat}
+        onChange={(event) => setConditionalFormat(event.currentTarget.value as ConditionalFormat)}>
+        {(["bold", "italic", "strike", "code", "highlight"] as ConditionalFormat[]).map((format) =>
+          <option key={format} value={format}>{t(`grid.cf.format.${format}`, format)}</option>)}
+      </select>
+      <button type="submit">{t("grid.cf.apply", "Apply rule")}</button>
+      <button type="button" className="secondary" onClick={() => setConditionalOpen(false)}>
+        {t("grid.cf.cancel", "Cancel")}</button>
+    </form>}
+    {popout && <div className="grid-popout" role="dialog" aria-modal="false"
+      aria-label={t("grid.popoutTitle", "Edit cell {address}", { address: gridAddress(popout.at) })}>
+      <textarea aria-label={t("grid.popoutText", "Cell text")} autoFocus rows={popoutEditorRows(popout.draft)}
+        value={popout.draft} onChange={(event) => setPopout({ ...popout, draft: event.currentTarget.value })}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setPopout(null); }
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); commitPopout(); }
+        }} />
+      <div className="grid-popout-actions">
+        <button type="button" className="secondary" onClick={() => setPopout(null)}>{t("grid.cancel", "Cancel")}</button>
+        <button type="button" onClick={() => commitPopout()}>{t("grid.popoutSave", "Save cell")}</button>
+      </div>
+    </div>}
     <div className="base-scroll fullscreen-table" onScroll={viewActive ? undefined : (event) => {
       const box = event.currentTarget;
       setReach((current) => reachAfterScroll(current, shape, {
@@ -471,6 +586,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
                   aria-selected={inRange(position, selection)} tabIndex={rowIndex === row && columnIndex === column ? 0 : -1}
                   onFocus={() => { setAt(position); setTyping(null); setFormulaHint(false); }}
                   onClick={() => select(position, rangeMode)} onKeyDown={(event) => key(event, position)}
+                  onDoubleClick={canWrite ? (event) => {
+                    event.preventDefault();
+                    select(position);
+                    if (isLongCell(unescapeCell(cells[columnIndex] ?? ""))) openPopout(position);
+                  } : undefined}
                   onDragOver={(event) => { if (filling.current) event.preventDefault(); }}
                   onDrop={(event) => {
                     const source = filling.current;
@@ -518,7 +638,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, verifyEdi
     <div className="grid-touchbar" role="toolbar" aria-label={t("grid.touchActions", "Grid actions")}
       onPointerDown={(event) => event.preventDefault()}>
       <button type="button" disabled={!canWrite} onClick={() => {
-        table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
+        if (isLongCell(input)) openPopout(active);
+        else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
       }}><Icon name="drawing" /><span>{t("grid.touchEdit", "Edit")}</span></button>
       <button type="button" aria-pressed={rangeMode} onClick={() => setRangeMode(!rangeMode)}>
         <Icon name="matrix" /><span>{t("grid.touchRange", "Range")}</span></button>
