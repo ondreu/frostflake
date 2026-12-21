@@ -7,10 +7,10 @@ import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, typ
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 
 const LAYOUT_KEY = "pkm-layout";
-const LIMITS = { side: [180, 380], ctx: [200, 380], ai: [20, 80] } as const;
+const LIMITS = { side: [180, 380], ctx: [200, 420], ai: [20, 80] } as const;
 type Size = keyof typeof LIMITS;
-type Layout = { side: number; ctx: number; ai: number; rail: boolean; context: boolean; aiOpen: boolean };
-const defaults: Layout = { side: 270, ctx: 300, ai: 47, rail: false, context: true, aiOpen: false };
+type Layout = { side: number; ctx: number; ai: number; rail: boolean; context: boolean; aiOpen: boolean; ctxManual?: boolean };
+const defaults: Layout = { side: 270, ctx: 300, ai: 47, rail: false, context: true, aiOpen: false, ctxManual: false };
 
 function loadLayout(): Layout {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null") }; }
@@ -39,6 +39,8 @@ export type ShellProps = {
   contextTitle?: string;
   contextHidden?: boolean;
   contextRequest?: number;
+  /** Increment to give the context panel its maximum width, unless resized by hand. */
+  contextExpand?: number;
   onOpenAi?: () => void;
   mobileTitle?: string;
   /** The phone's list tab: "Objects" in an object notebook, else Explorer. */
@@ -98,7 +100,7 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  onOpenAi, settingsSections = [] }: ShellProps) {
+  contextExpand, onOpenAi, settingsSections = [] }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
@@ -112,6 +114,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const offsetFrame = useRef(0);
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const documentArea = useRef<HTMLElement>(null);
+  const expanded = useRef(0);
   const sideWidth = Math.min(layout.side, width <= 1050 ? 220 : LIMITS.side[1]);
   const rightWidth = Math.min(layout.ctx, width <= 1050 ? 240 : LIMITS.ctx[1]);
   const narrowContext = width < (layout.rail ? 64 : sideWidth) + rightWidth + 465;
@@ -132,6 +135,12 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     setLayout((current) => ({ ...current, context: true }));
     if (narrowContext) setNarrowOpen("ctx");
   }, [contextRequest]);
+  useEffect(() => {
+    if (!contextExpand || contextExpand === expanded.current) return;
+    expanded.current = contextExpand;
+    // A width the user chose with the grip wins over an automatic expansion.
+    setLayout((current) => current.ctxManual ? current : { ...current, ctx: LIMITS.ctx[1] });
+  }, [contextExpand]);
   useLayoutEffect(() => {
     // A read still pending belongs to the tab being left: drop it.
     cancelAnimationFrame(offsetFrame.current);
@@ -165,7 +174,8 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
 
   function size(which: Size, value: number) {
     setLayout((current) => ({ ...current, [which]: clamp(Math.round(value), LIMITS[which]),
-      ...(which === "ai" ? { aiOpen: true } : {}) }));
+      ...(which === "ai" ? { aiOpen: true } : {}),
+      ...(which === "ctx" ? { ctxManual: true } : {}) }));
   }
 
   function nudge(which: Size, event: KeyboardEvent, current: number) {

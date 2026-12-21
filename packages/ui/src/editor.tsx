@@ -343,6 +343,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const aiOn = activeTab.id === AI.id;
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
   const [contextRequest, setContextRequest] = useState(0);
+  const [contextExpand, setContextExpand] = useState(0);
   const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
@@ -866,6 +867,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       nextPath = hash[1];
       at = hash[2].startsWith("^") ? { block: hash[2].slice(1) } : { heading: hash[2].split("#").pop() };
     }
+    // A note opened from the Graph lives in Context until the main tab moves
+    // to another note; it must not stay pinned across tab changes.
+    if (beside && NOTE_LIKE.test(nextPath) && nextPath !== beside.path) {
+      besideRequest.current++;
+      setBeside(null);
+    }
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
@@ -976,6 +983,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = ++besideRequest.current;
     setBeside({ path });
     setContextRequest((current) => current + 1);
+    if (fromGraph) setContextExpand((current) => current + 1);
     try {
       const snapshot = await host.readNote(path);
       if (id !== besideRequest.current) return;
@@ -1188,6 +1196,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabPanelId={panelId}
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
+      contextExpand={contextExpand}
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
