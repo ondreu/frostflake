@@ -5,6 +5,7 @@ import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
+import { CustomiseSections } from "./panel-sections";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
 import { URGENT_DAYS } from "./tasks-model";
 
@@ -394,6 +395,10 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                 </Row>
                 <Row title="Panel shadows" hint="Lift the panels off the canvas.">
                   <Toggle label="Panel shadows" on={settings.shadows} onChange={(shadows) => update({ shadows })} />
+                </Row>
+                <Row title={t("settings.sidePanel", "Side panel")}
+                  hint={t("settings.sidePanelHint", "Which sections a note shows in the side panel, and in what order. Remembered on this device.")}>
+                  <CustomiseSections />
                 </Row>
                 <div className="set-actions">
                   <button type="button" className="secondary" onClick={() => update({
