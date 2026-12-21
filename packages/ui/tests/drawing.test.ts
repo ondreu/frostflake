@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SCENE_SOURCE, createDrawing, drawingAttemptName, drawingName, initialScene, isDrawingPath, joinPath,
-  drawingNameFor, holdDrawing, keptState, newDrawingName, parseScene, pictureBackground, pictureParts, sceneForSave, withDrawingSaved,
+  drawingNameFor, dropKeptDrawings, holdDrawing, keepDrawing, keptDrawing, keptState, newDrawingName, parseScene, pictureBackground, pictureParts, sceneForSave, setDrawingVault, withDrawingDeleted, withDrawingSaved, withFolderSaved,
 } from "../src/drawing-model.ts";
 import type { Snapshot } from "../src/host.ts";
 
@@ -127,7 +127,7 @@ test("a file moves with the snapshot its open drawing saved, and without one as 
   const saved = { path: "a.excalidraw.md", revision: "2", source: "" } as Snapshot;
   const seen: (string | undefined)[] = [];
   const move = async (from?: Snapshot) => { seen.push(from?.revision); return { ...saved, path: "b.excalidraw.md" }; };
-  const release = holdDrawing(saved.path, (change) => change(saved));
+  const release = holdDrawing(saved.path, async (change) => { await change(saved); });
   await withDrawingSaved(saved.path, move);
   await withDrawingSaved("other.md", move);
   release();
@@ -141,4 +141,61 @@ test("a drawing kept as the page closed is saved, dropped or asked about", () =>
   assert.equal(keptState({ revision: "1", scene: SCENE }, "2", file), "saved");
   assert.equal(keptState({ revision: "1", scene: mine }, "1", file), "save");
   assert.equal(keptState({ revision: "1", scene: mine }, "2", file), "conflict");
+});
+
+/** A stand-in for the device's storage: its keys are its own properties, as in a browser. */
+function deviceStorage(): Record<string, string> {
+  const store = Object.create({
+    getItem(this: Record<string, string>, key: string) { return this[key] ?? null; },
+    setItem(this: Record<string, string>, key: string, value: string) { this[key] = value; },
+    removeItem(this: Record<string, string>, key: string) { delete this[key]; },
+  }) as Record<string, string>;
+  Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true });
+  return store;
+}
+const COPY = { revision: "1", scene: SCENE };
+
+test("a kept copy follows a move or a folder's move, and nothing stays under the old path", async () => {
+  const store = deviceStorage();
+  setDrawingVault("v");
+  keepDrawing("v", "A/a.excalidraw.md", COPY);
+  await withDrawingSaved("A/a.excalidraw.md", async () => ({ path: "B/a.excalidraw.md" }));
+  assert.deepEqual(Object.keys(store), ["pkm.drawing.v.B/a.excalidraw.md"]);
+  await withFolderSaved("B", "C/B", async () => {});
+  assert.deepEqual(keptDrawing("v", "C/B/a.excalidraw.md"), COPY);
+  assert.equal(Object.keys(store).length, 1);
+  // A move that is refused moves nothing.
+  await assert.rejects(withDrawingSaved("C/B/a.excalidraw.md", async () => { throw new Error("taken"); }));
+  await assert.rejects(withFolderSaved("C", "D", async () => { throw new Error("taken"); }));
+  assert.deepEqual(keptDrawing("v", "C/B/a.excalidraw.md"), COPY);
+});
+
+test("deleting a drawing, a folder or a vault deletes its kept copies and no others", async () => {
+  const store = deviceStorage();
+  setDrawingVault("v");
+  for (const path of ["a.excalidraw.md", "F/b.excalidraw.md", "Folder/c.excalidraw.md"]) keepDrawing("v", path, COPY);
+  keepDrawing("other", "a.excalidraw.md", COPY);
+  await assert.rejects(withDrawingDeleted("a.excalidraw.md", async () => { throw new Error("conflict"); }));
+  assert.ok(keptDrawing("v", "a.excalidraw.md"), "a refused delete keeps it");
+  await withDrawingDeleted("a.excalidraw.md", async () => {});
+  await withFolderSaved("F", null, async () => {});
+  assert.deepEqual(Object.keys(store), ["pkm.drawing.v.Folder/c.excalidraw.md", "pkm.drawing.other.a.excalidraw.md"]);
+  dropKeptDrawings("v");
+  assert.deepEqual(Object.keys(store), ["pkm.drawing.other.a.excalidraw.md"]);
+});
+
+test("every drawing open in a folder is saved before the folder changes, and told where it is", async () => {
+  deviceStorage();
+  const seen: string[] = [];
+  const hold = (name: string) => holdDrawing(name, async (change, anyway) => {
+    seen.push(`save ${name}${anyway ? " anyway" : ""}`);
+    const moved = await change();
+    seen.push(`${name} -> ${moved?.path ?? "gone"}`);
+  });
+  const release = [hold("F/a.excalidraw.md"), hold("F/G/b.excalidraw.md"), hold("Else/c.excalidraw.md")];
+  assert.equal(await withFolderSaved("F", "H", async () => { seen.push("move"); return 7; }), 7);
+  assert.deepEqual(seen.splice(0).sort(), ["F/G/b.excalidraw.md -> H/G/b.excalidraw.md", "F/a.excalidraw.md -> H/a.excalidraw.md", "move", "save F/G/b.excalidraw.md", "save F/a.excalidraw.md"]);
+  await withFolderSaved("F/G", null, async () => {});
+  assert.deepEqual(seen, ["save F/G/b.excalidraw.md anyway", "F/G/b.excalidraw.md -> gone"]);
+  for (const each of release) each();
 });

@@ -81,22 +81,68 @@ export function loadExcalidrawFonts(): void {
 export const drawingSaves = new EventTarget();
 export const drawingSaved = (path: string) => drawingSaves.dispatchEvent(new CustomEvent("saved", { detail: path }));
 
-/** The drawings open in an editor, by path: how each lets something else change its file. */
-const openDrawings = new Map<string, (change: FileChange) => Promise<Snapshot>>();
-type FileChange = (saved?: Snapshot) => Promise<Snapshot>;
+/** Where a file is after a change: with its bytes when the change gives them, or null when it is deleted. */
+type Moved = { path: string; source?: string } | null;
+type FileChange<T extends Moved = Moved> = (saved?: Snapshot) => Promise<T>;
+/**
+ * How an open drawing lets something else change its file: it saves what is
+ * drawn, waits for the change, and goes on at the new place. `anyway` also
+ * runs a change when the drawing cannot be saved.
+ */
+export type HoldDrawing = (change: FileChange, anyway?: boolean) => Promise<void>;
+
+/** The drawings open in an editor, by path; one that has closed stays until its last save is done. */
+const openDrawings = new Map<string, HoldDrawing>();
 
 /** Announces an open drawing; returns how to take that back. */
-export function holdDrawing(path: string, hold: (change: FileChange) => Promise<Snapshot>): () => void {
+export function holdDrawing(path: string, hold: HoldDrawing): () => void {
   openDrawings.set(path, hold);
   return () => { if (openDrawings.get(path) === hold) openDrawings.delete(path); };
 }
 
 /**
- * Moves or renames a file. An open drawing first saves what is drawn, and gives
- * the snapshot that holds it; it throws when that cannot be saved.
+ * Moves, renames or processes a file. An open drawing first saves what is
+ * drawn, and gives the snapshot that holds it; it throws when that cannot be
+ * saved. A copy kept on this device goes along.
  */
-export function withDrawingSaved(path: string, change: FileChange): Promise<Snapshot> {
-  return openDrawings.get(path)?.(change) ?? change();
+export async function withDrawingSaved<T extends { path: string }>(path: string, change: FileChange<T>): Promise<T> {
+  const hold = openDrawings.get(path);
+  let result!: T;
+  if (hold) await hold(async (saved) => (result = await change(saved)));
+  else result = await change();
+  moveKept(path, result.path);
+  return result;
+}
+
+/** Deletes a file, with what is drawn in it so far; a copy kept on this device goes too. */
+export async function withDrawingDeleted<T>(path: string, change: (saved?: Snapshot) => Promise<T>): Promise<T> {
+  const hold = openDrawings.get(path);
+  let result!: T;
+  if (hold) await hold(async (saved) => { result = await change(saved); return null; }, true);
+  else result = await change();
+  dropKeptDrawing(openVault, path);
+  return result;
+}
+
+/** The same for a whole folder: `to` is its new path, or null when it is deleted. */
+export async function withFolderSaved<T>(from: string, to: string | null, change: () => Promise<T>): Promise<T> {
+  let result!: T;
+  let run = async () => { result = await change(); };
+  for (const [path, hold] of openDrawings) {
+    if (!path.startsWith(`${from}/`)) continue;
+    const next = run;
+    run = () => hold(async () => {
+      await next();
+      return to === null ? null : { path: to + path.slice(from.length) };
+    }, to === null);
+  }
+  await run();
+  for (const path of keptPaths(openVault)) {
+    if (!path.startsWith(`${from}/`)) continue;
+    if (to === null) dropKeptDrawing(openVault, path);
+    else moveKept(path, to + path.slice(from.length));
+  }
+  return result;
 }
 
 /**
@@ -121,6 +167,28 @@ export function keptDrawing(vault: string | undefined, path: string): KeptDrawin
     const kept = JSON.parse(localStorage.getItem(keptKey(vault, path)) ?? "null") as KeptDrawing | null;
     return typeof kept?.revision === "string" && typeof kept.scene === "string" ? kept : null;
   } catch { return null; }
+}
+
+/** The vault on the screen: moves and deletes look for kept copies there. */
+let openVault: string | undefined;
+export const setDrawingVault = (vault: string | undefined): void => { openVault = vault; };
+
+function keptPaths(vault: string | undefined): string[] {
+  if (!vault) return [];
+  try {
+    const start = keptKey(vault, "");
+    return Object.keys(localStorage).filter((key) => key.startsWith(start)).map((key) => key.slice(start.length));
+  } catch { return []; }
+}
+export const dropKeptDrawing = (vault: string | undefined, path: string): void => { keepDrawing(vault, path, null); };
+/** A deleted vault leaves no drawing behind on this device. */
+export const dropKeptDrawings = (vault: string): void => { for (const path of keptPaths(vault)) dropKeptDrawing(vault, path); };
+
+/** A kept copy follows its file: what is in it is not saved anywhere else. */
+function moveKept(from: string, to: string): void {
+  const kept = from === to ? null : keptDrawing(openVault, from);
+  // Without room for it at the new place it stays, rather than lose the drawing.
+  if (kept && keepDrawing(openVault, to, kept)) dropKeptDrawing(openVault, from);
 }
 
 /** What to do with a kept drawing: it is in the file already, it can be saved, or the file has changed since. */

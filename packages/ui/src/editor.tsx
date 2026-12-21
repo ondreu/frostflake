@@ -24,7 +24,7 @@ import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./ar
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
-import { createDrawing, isDrawingPath, withDrawingSaved } from "./drawing-model";
+import { createDrawing, isDrawingPath, setDrawingVault, withDrawingSaved } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
@@ -740,6 +740,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => {
     setWorkspace((previous) => applyHomeChoice(previous, homeTab));
   }, [homeTab]);
+
+  useEffect(() => setDrawingVault(vaultKey), [vaultKey]);
 
   const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
   renameTitleRef.current = renameTitle;

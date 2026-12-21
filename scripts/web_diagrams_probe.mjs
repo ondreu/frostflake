@@ -331,10 +331,12 @@ async function kinds(page, name, share, of) {
   await check(`${name}: the gallery offers every kind of diagram`, async () => assert.ok(all.length >= 29, `${all.length} kinds`));
   await page.locator("[data-mermaid-gallery-back]").click();
   for (const kind of all.filter((_, index) => index % of === share)) await check(`${name}: ${kind} is started, changed and added to without its source`, async () => {
+    const last = await read(page, "Kinds.md");
     await page.locator("[data-mermaid-gallery]").click();
     await page.locator(`[data-mermaid-template="${kind}"]`).click();
     await page.locator(`[data-mermaid-kind="${kind}"] .mermaid-svg svg.pele`).waitFor({ timeout: 10000 });
-    const started = await until(page, "Kinds.md", (value) => value !== flow);
+    // Not the diagram before it, whose own text would pass for this one's.
+    const started = await until(page, "Kinds.md", (value) => value !== last);
     await openPanel(page);
     const rows = page.locator(".mermaid-list [data-mermaid-part] > .mermaid-row");
     await rows.last().click();
