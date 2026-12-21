@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  isCollapsed, LAYOUT_KEY, layoutForStorage, loadSections, readSections, saveSections, withCollapsed,
+  isCollapsed, LAYOUT_KEY, layoutForStorage, loadSections, readSections, saveSections, shownWidth, WIDTH_DEFAULTS, widthLimits,
+  withCollapsed,
 } from "../src/panel-layout.ts";
 
 function memory(initial: Record<string, string> = {}) {
@@ -61,4 +62,24 @@ test("the shell's save does not overwrite a section choice with its stale copy",
   assert.deepEqual(JSON.parse(layoutForStorage({ ...stale, ctx: 340 }, stored)),
     { side: 270, ctx: 340, context: true, sections: [{ id: "backlinks", collapsed: true }] });
   assert.deepEqual(JSON.parse(layoutForStorage({ side: 1, sections: [] }, null)), { side: 1 });
+});
+
+test("widths: normal and peek have their own limits, scaled to the window", () => {
+  assert.deepEqual(widthLimits("ctx", 1440), [240, 520]);
+  assert.deepEqual(widthLimits("ctx", 1100), [240, 440]);
+  assert.deepEqual(widthLimits("peek", 1440), [360, 720]);
+  assert.deepEqual(widthLimits("peek", 1280), [360, 640]);
+  // A tiny window never inverts the range.
+  assert.deepEqual(widthLimits("peek", 500), [360, 360]);
+});
+
+test("shownWidth clamps the saved width, falls back to the default, and keeps the minimum in a narrow window", () => {
+  assert.equal(shownWidth("ctx", undefined, 1440), WIDTH_DEFAULTS.ctx);
+  assert.equal(shownWidth("peek", undefined, 1440), WIDTH_DEFAULTS.peek);
+  assert.equal(shownWidth("ctx", 900, 1440), 520);
+  assert.equal(shownWidth("ctx", 100, 1440), 240);
+  assert.equal(shownWidth("peek", 700, 1280), 640);
+  assert.equal(shownWidth("ctx", "wide", 1440), 300);
+  assert.equal(shownWidth("ctx", 400, 1050), 240);
+  assert.equal(shownWidth("peek", 600, 1000), 360);
 });

@@ -172,13 +172,16 @@ try {
           await seed(page);
           await openNote(page, "Graph center.md");
           await openGraph(page);
-          const max = Number(await page.locator('[aria-label="Resize context panel"]').getAttribute("aria-valuemax"));
-          assert.ok(max >= 380, `${label}: context panel max must not shrink (got ${max})`);
+          // docs/design/side-panel.md: a peeked note takes the peek width, which
+          // is remembered apart from the normal width.
+          const normal = await rect(page, ".right-col");
           await clickNode(page, "Leaf A");
           assert.ok(await page.locator(".beside-editor").count(), `${label}: graph node must open the second editor`);
+          const peek = Number(await page.locator('[aria-label="Resize context panel"]').getAttribute("aria-valuenow"));
           const right = await rect(page, ".right-col");
-          assert.ok(right.w >= max - 1,
-            `${label}: graph-opened note must widen the side panel to its maximum (${right.w.toFixed(1)} < ${max})`);
+          assert.ok(peek >= 360 && right.w > normal.w,
+            `${label}: graph-opened note must widen the side panel to the peek width (${normal.w.toFixed(1)} -> ${right.w.toFixed(1)}, peek ${peek})`);
+          near(right.w, peek, 1, `${label}: the panel shows the peek width`);
           await shot(page, `${viewport.name}-beside`);
           await page.getByRole("tab", { name: "Graph center" }).click();
           await settle(page);
@@ -186,18 +189,25 @@ try {
             `${label}: switching the main tab must return the side panel to Context`);
           assert.ok(await page.locator('[aria-label="Backlinks"]').count(),
             `${label}: Context view must return with the main note`);
-          // A hand-resized panel is the user's choice and must not be widened.
+          near((await rect(page, ".right-col")).w, normal.w, 1, `${label}: the normal width returns with Context`);
+          // A peek width set by hand is the user's choice and is kept for the next peek.
+          await page.getByRole("tab", { name: "Graph", exact: true }).click();
+          await settle(page);
+          await clickNode(page, "Leaf A");
           const grip = page.locator('[aria-label="Resize context panel"]');
           await grip.focus();
           await grip.press("Home");
           await settle(page);
           const manual = await rect(page, ".right-col");
+          await page.getByRole("tab", { name: "Graph center" }).click();
+          await settle(page);
           await page.getByRole("tab", { name: "Graph", exact: true }).click();
           await settle(page);
           await clickNode(page, "Leaf B");
           const kept = await rect(page, ".right-col");
-          near(kept.w, manual.w, 1, `${label}: hand-resized panel width must be kept`);
-          return `widened to ${max}px, Context restored, manual ${manual.w.toFixed(1)}px kept`;
+          near(kept.w, manual.w, 1, `${label}: hand-resized peek width must be kept`);
+          const max = peek;
+          return `peek ${max}px, normal restored, manual peek ${manual.w.toFixed(1)}px kept`;
         });
       } else {
         await attempt(`${label} graph note panel`, async () => {
