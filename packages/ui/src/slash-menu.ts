@@ -68,11 +68,15 @@ export const CODE_LANGUAGES: string[] = [
   "bash", "shell", "powershell", "plaintext", "tex",
 ];
 
-/** Items whose label, id or keywords contain the filter, in menu order. */
-export function filterItems(query: string): SlashItem[] {
+/** Insert commands that create a file or open a file-creating dialog. */
+export const CARD_WRITE_ITEMS = new Set(["base", "template", "drawing", "canvas", "new-task"]);
+
+/** Items whose label, id or keywords contain the filter, in menu order. In a canvas card the file-creating entries are absent. */
+export function filterItems(query: string, allowWrites = true): SlashItem[] {
   const q = query.trim().toLowerCase();
-  if (q === "") return SLASH_ITEMS.slice();
-  return SLASH_ITEMS.filter((item) => [item.label, item.id, ...item.keywords]
+  const items = allowWrites ? SLASH_ITEMS : SLASH_ITEMS.filter((item) => !CARD_WRITE_ITEMS.has(item.id));
+  if (q === "") return items.slice();
+  return items.filter((item) => [item.label, item.id, ...item.keywords]
     .some((value) => value.toLowerCase().includes(q)));
 }
 
@@ -115,12 +119,12 @@ export function moveIndex(current: number, delta: number, length: number): numbe
 export type BaseChoice = { path: string | null; name: string };
 
 /** "New base" first, then the vault's `.base` files whose path contains the filter. */
-export function baseChoices(paths: readonly string[], query: string): BaseChoice[] {
+export function baseChoices(paths: readonly string[], query: string, allowNew = true): BaseChoice[] {
   const q = query.trim().toLowerCase();
   const existing = paths.filter((path) => /\.base$/i.test(path) && path.toLowerCase().includes(q))
     .sort((a, b) => a.localeCompare(b))
     .map((path) => ({ path, name: path.slice(path.lastIndexOf("/") + 1).replace(/\.base$/i, "") }));
-  return [{ path: null, name: "New base" }, ...existing];
+  return allowNew ? [{ path: null, name: "New base" }, ...existing] : existing;
 }
 
 /** The embed a Base choice writes. */

@@ -8,6 +8,8 @@ export type SlashMenuState = {
   kind: "items" | "languages" | "templates" | "mentions" | "bases";
   query: string;
   selected: number;
+  /** Canvas cards only show entries that cannot write outside the card. */
+  cardOnly?: boolean;
   x: number;
   y: number;
   /** Template choices for the templates picker (path + display name). */
@@ -45,7 +47,7 @@ function place(x: number, y: number) {
 /** The floating card: grouped items or the code language picker. */
 export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const { left, top } = place(state.x, state.y);
-  const items = state.kind === "items" ? filterItems(state.query) : [];
+  const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly) : [];
   const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
   const mentions = state.kind === "mentions" ? filterMentions(state.paths ?? [], state.query) : [];
   const row = (index: number, icon: string, label: string, description: string, id: string) => (

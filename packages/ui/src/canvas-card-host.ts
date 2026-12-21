@@ -11,11 +11,27 @@
 import { applyPatches } from "./history.ts";
 import type { EditRequest, NoteHost, Snapshot } from "./host";
 
-/** Host calls a card must not make: they would store drafts, comments or files for a path that is not a file. */
+/**
+ * A card is one virtual note inside a .canvas file. Everything that writes,
+ * creates, moves, deletes or stores outside that note is withheld: the editor
+ * may parse, plan and resolve links through the real host, but it must never
+ * make a file (a base, a drawing, a note), change another note's properties,
+ * or leave a draft behind. Listed explicitly so a new write-capable host
+ * method is not silently delegated by the catch-all.
+ */
 const WITHHELD = new Set<string | symbol>([
-  "putDraft", "getDraft", "clearDraft", "draftTombstone",
+  "writeArtifactState", "hearthWrite", "hearthCardWrite", "hearthArtifactWrite",
+  "putDraft", "getDraft", "clearDraft", "draftTombstone", "readNoteVersion",
   "listComments", "planCommentAdd", "planCommentEdit", "planCommentRemove",
-  "importAttachment", "importPaths", "createDrawing", "moveNote", "readNoteVersion",
+  "moveNote", "renameNote", "deleteNote", "restoreFromTrash", "deleteForever",
+  "captureNote", "processInboxNote", "turnCaptureIntoTask", "moveCaptureIntoNote",
+  "createObject", "createNote", "insertTemplate", "importAttachment", "importPaths",
+  "importFolder", "createObjectType", "updateObjectType", "renameObjectType",
+  "removeObjectType", "adoptObjectCandidate", "setPropertyType", "saveObjectTypes",
+  "ensureObjectBase", "pin", "unpin", "movePinned", "applyTagRename",
+  "applySchemaChange", "undoSchemaChange", "applyTypeChange", "undoTypeChange",
+  "moveFolder", "renameFolder", "deleteFolder", "undoFolder", "createBaseFile",
+  "createDrawing", "addTask",
 ]);
 
 export type CardHost = {
@@ -35,13 +51,18 @@ export function cardHost(real: NoteHost, path: string, canvasPath: string, text:
   let counter = 0;
   const host = new Proxy(real, {
     get(target, key, receiver) {
+      if (key === "cardOnly") return true;
       if (WITHHELD.has(key)) return undefined;
       if (key === "readNote") {
         return async (asked: string) => asked === path ? current : target.readNote(asked);
       }
       if (key === "editNote") {
         return async (request: EditRequest) => {
-          if (request.path !== path) return target.editNote(request);
+          // A template, a Base property or a link edit can reach this proxy
+          // with another note's path. Refuse before the real host sees it.
+          if (request.path !== path) {
+            throw { kind: "failed", code: "read_only", message: "A canvas card can only edit its own text." };
+          }
           if (request.revision !== current.revision) {
             throw { kind: "conflict", current_revision: current.revision };
           }

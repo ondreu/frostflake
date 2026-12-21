@@ -622,6 +622,8 @@ export type ObjectOperationReceipt = { id: string; files: string[] };
 export type FolderReceipt = { id: string; from: string; to: string };
 
 export interface NoteHost {
+  /** True for the in-memory note behind a canvas text card: no vault file may be written through it. */
+  cardOnly?: boolean;
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
   planArtifactDailyAppend?(source: string, line: string): Promise<Patch>;

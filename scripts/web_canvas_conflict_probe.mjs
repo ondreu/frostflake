@@ -92,6 +92,24 @@ for (const phone of [false, true]) {
     const status = await page.locator("p.status").textContent();
     assert.match(status, /changed|conflict/i, `no conflict status: ${status}`);
   });
+  await check(`${browserName} ${phone ? "phone" : "desktop"}: a card hides slash commands that would write another file`, async () => {
+    const card = page.locator(`.canvas-node[data-id="${GOALS}"]`);
+    await card.dblclick({ position: { x: 20, y: 20 } });
+    const editor = page.locator(".canvas-card-editor .ProseMirror");
+    await editor.waitFor({ timeout: 15000 });
+    await editor.focus();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/base");
+    await page.locator(".slash-menu").waitFor({ timeout: 8000 });
+    const labels = await page.locator(".slash-menu .slash-item").allTextContents();
+    assert.ok(!labels.some((label) => /\bBase\b/i.test(label)), `file-creating Base entry shown: ${JSON.stringify(labels)}`);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+Enter");
+    await page.locator(".canvas-card-editor").waitFor({ state: "detached", timeout: 8000 });
+    const paths = await page.evaluate(async () => window.pkmSpike.store.list());
+    assert.ok(!paths.some((path) => /\.base$/i.test(path)), `a base file was created: ${JSON.stringify(paths)}`);
+  });
   if (pageErrors.length) failures.push(`${browserName} ${phone ? "phone" : "desktop"}: page errors ${pageErrors.join("; ")}`);
   await page.close();
 }

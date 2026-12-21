@@ -47,7 +47,7 @@ import { fenceKind } from "./fence-info";
 import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 
@@ -3549,11 +3549,11 @@ class NoteController {
     const previous = this.menu;
     if (previous && previous.from === from && previous.query === found.query
       && previous.to === sel.from && previous.x === x && previous.y === y) return;
-    const choices = filterItems(found.query);
+    const choices = filterItems(found.query, !this.env.host.cardOnly);
     const length = choices.length;
     const sameQuery = previous?.from === from && previous.query === found.query;
     this.menu = {
-      kind: "items", from, to: sel.from, query: found.query,
+      kind: "items", from, to: sel.from, query: found.query, cardOnly: !!this.env.host.cardOnly,
       selected: sameQuery ? Math.min(previous!.selected, Math.max(0, length - 1)) : 0, x, y,
     };
     this.env.changed();
@@ -3569,7 +3569,7 @@ class NoteController {
   moveMenu(delta: number): boolean {
     const menu = this.menu;
     if (!menu) return false;
-    const length = menu.kind === "items" ? filterItems(menu.query).length
+    const length = menu.kind === "items" ? filterItems(menu.query, !this.env.host.cardOnly).length
       : menu.kind === "templates" ? (menu.templates ?? []).length
       : menu.kind === "bases" ? (menu.bases ?? []).length
       : menu.kind === "mentions" ? filterMentions(menu.paths ?? [], menu.query).length
@@ -3612,6 +3612,7 @@ class NoteController {
     if (!(sel instanceof TextSelection) || !sel.empty || sel.$from.depth !== 1
       || sel.$from.parent.type.name !== "textUnit") return false;
     if (menu.kind === "templates") {
+      if (this.env.host.cardOnly) { this.closeMenu(); return true; }
       const template = (menu.templates ?? [])[menu.selected];
       this.menu = null;
       if (template) void this.insertTemplateAtCaret(template.path);
@@ -3619,6 +3620,7 @@ class NoteController {
       return true;
     }
     if (menu.kind === "bases") {
+      if (this.env.host.cardOnly && !(menu.bases ?? [])[menu.selected]?.path) { this.closeMenu(); return true; }
       // Finding 7: a Base embeds like a drawing or canvas; "New base" creates
       // the file first (next to the note), then embeds it.
       const choice = (menu.bases ?? [])[menu.selected];
@@ -3656,7 +3658,8 @@ class NoteController {
       void this.flush();
       return true;
     }
-    const item = filterItems(menu.query)[menu.selected];
+    const item = filterItems(menu.query, !this.env.host.cardOnly)[menu.selected];
+    if (this.env.host.cardOnly && item && CARD_WRITE_ITEMS.has(item.id)) { this.closeMenu(); return true; }
     if (!item) {
       this.closeMenu();
       return true;
@@ -3695,7 +3698,7 @@ class NoteController {
     if (item.id === "base") {
       void this.env.host.listPaths().catch(() => [] as string[]).then((paths) => {
         if (!this.menu) return;
-        this.menu = { ...this.menu, kind: "bases", query: "", selected: 0, bases: baseChoices(paths, "") };
+        this.menu = { ...this.menu, kind: "bases", query: "", selected: 0, cardOnly: !!this.env.host.cardOnly, bases: baseChoices(paths, "", !this.env.host.cardOnly) };
         this.env.changed();
       });
       return true;
@@ -3705,7 +3708,7 @@ class NoteController {
       // show it at the same card position.
       void this.loadTemplates().then((templates) => {
         if (!this.menu) return;
-        this.menu = { ...this.menu, kind: "templates", query: "", selected: 0, templates };
+        this.menu = { ...this.menu, kind: "templates", query: "", selected: 0, cardOnly: !!this.env.host.cardOnly, templates };
         this.env.changed();
       });
       return true;
@@ -4225,13 +4228,13 @@ export default function RichEditor(props: PreviewProps) {
   const propertiesInSide = settings.propertyPlacement === "side" && props.propertiesTarget !== undefined;
   const propertyCard = showCard && settings.propertyPlacement !== "hidden" && (
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
-      {properties && <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
+      {properties && <PropertiesCard properties={properties} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
         loadPaths={() => host.listPaths()} unknownType={unknownObjectType}
         propertyTypes={propertyTypes}
         typeConflicts={declaredObjectType ? conflictLines(declaredObjectType, propertyTypes) : undefined}
         onSetPropertyType={async (property, kind) => {
-          if (typeof host.setPropertyType !== "function") return false;
+          if (host.cardOnly || typeof host.setPropertyType !== "function") return false;
           try {
             const result = await host.setPropertyType({ property, kind, expected_revision: propertyTypesRevision });
             setPropertyTypes((current) => {
