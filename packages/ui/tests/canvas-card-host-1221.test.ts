@@ -41,3 +41,59 @@ test("a card never stores drafts, comments or files, and resolves links from its
   assert.deepEqual(await (host.blocks as Function)("# A"), [{ source: "# A" }]);
   assert.equal((await (host.readNote as Function)("Other.md")).source, "real Other.md");
 });
+
+// Reviewer NO-GO 1: a card editor must not be able to write another file.
+// Every method here writes, creates, moves, deletes or stores something;
+// the real methods below throw so a delegation is a failing test, not a
+// silent write.
+const WRITERS = [
+  "writeArtifactState", "hearthWrite", "hearthCardWrite", "hearthArtifactWrite",
+  "putDraft", "clearDraft", "draftTombstone",
+  "moveNote", "renameNote", "deleteNote", "restoreFromTrash", "deleteForever",
+  "captureNote", "processInboxNote", "turnCaptureIntoTask", "moveCaptureIntoNote",
+  "createObject", "createNote", "insertTemplate", "importAttachment", "importPaths",
+  "importFolder", "createObjectType", "updateObjectType", "renameObjectType",
+  "removeObjectType", "adoptObjectCandidate", "setPropertyType", "saveObjectTypes",
+  "ensureObjectBase", "pin", "unpin", "movePinned", "applyTagRename",
+  "applySchemaChange", "undoSchemaChange", "applyTypeChange", "undoTypeChange",
+  "moveFolder", "renameFolder", "deleteFolder", "undoFolder", "createBaseFile",
+  "addTask", "planCommentAdd", "planCommentEdit", "planCommentRemove", "listComments",
+];
+
+function writeHost() {
+  const called: string[] = [];
+  const target: Record<string, unknown> = {
+    readNote: async (path: string) => ({ path, source: "real", revision: "r" }),
+    readNoteVersion: async () => "r",
+    listPaths: async () => ["Notes/Other.md"],
+    blocks: async (source: string) => [{ source }],
+    resolveLink: async (from: string, link: string) => ({ path: `${from}->${link}` }),
+  };
+  for (const name of WRITERS) {
+    target[name] = async () => { called.push(name); throw new Error(`${name} must not be called`); };
+  }
+  const realEditCalls: unknown[] = [];
+  target.editNote = async (request: unknown) => { realEditCalls.push(request); throw new Error("foreign edit must not be called"); };
+  return { target, called, realEditCalls };
+}
+
+test("a card withholds every host method that writes, creates, moves or stores outside it", () => {
+  const { target } = writeHost();
+  const host = cardHost(target as never, "Board.canvas#card-a.md", "Board.canvas", "Hello", () => {})
+    .host as unknown as Record<string, unknown>;
+  assert.equal(host.cardOnly, true, "the editor can see the card-only flag");
+  for (const name of WRITERS) {
+    assert.equal(host[name], undefined, `${name} must be withheld from a card`);
+  }
+});
+
+test("a card refuses editNote for another note's path and never delegates it", async () => {
+  const { target, realEditCalls } = writeHost();
+  const host = cardHost(target as never, "Board.canvas#card-a.md", "Board.canvas", "Hello", () => {})
+    .host as unknown as Record<string, (...args: any[]) => Promise<any>>;
+  await assert.rejects(host.editNote({ path: "Notes/Other.md", revision: "r",
+    patches: [{ startByte: 0, endByte: 0, replacement: "bad" }] }),
+    (error: { kind?: string; code?: string }) => error.kind === "failed" && error.code === "read_only");
+  assert.deepEqual(realEditCalls, [], "the real host's editNote was not called");
+  assert.equal((await host.readNote("Board.canvas#card-a.md")).source, "Hello", "the card itself still reads");
+});
