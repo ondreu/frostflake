@@ -42,6 +42,8 @@ export type ShellProps = {
   /** Increment to give the context panel its maximum width, unless resized by hand. */
   contextExpand?: number;
   onOpenAi?: () => void;
+  /** An agent can answer. Until then the AI dock is not shown at all (user, December 21). */
+  aiAvailable?: boolean;
   mobileTitle?: string;
   /** The phone's list tab: "Objects" in an object notebook, else Explorer. */
   explorerLabel?: string;
@@ -100,7 +102,7 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  contextExpand, onOpenAi, settingsSections = [] }: ShellProps) {
+  contextExpand, onOpenAi, aiAvailable = false, settingsSections = [] }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
@@ -272,13 +274,13 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
             </div></div>
             <div className="ctx-scroll">{context}</div>
           </aside>
-          {showContext ? <>
+          {showContext ? aiAvailable && <>
             {grip("ai", t("workspace.resizeAi", "Resize AI panel"), layout.ai)}
             <AgentDock open={layout.aiOpen} onToggle={() => setLayout((current) => ({ ...current, aiOpen: !current.aiOpen }))}
               onExpand={() => onOpenAi?.()} />
           </> : <aside className="right-rail panel" aria-label={contextTitle}>
             <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
-            <ShellButton icon="chat" label={aiLabel} onClick={() => toggleContext(true)} />
+            {aiAvailable && <ShellButton icon="chat" label={aiLabel} onClick={() => toggleContext(true)} />}
             <button type="button" className="rail-space" aria-label={contextAction} onClick={() => toggleContext()} />
           </aside>}
         </div>
