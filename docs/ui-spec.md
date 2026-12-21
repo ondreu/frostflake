@@ -120,7 +120,11 @@ sections stay below the peek in one fold, and its properties stay there.
 The AI dock opens and closes on its own: with the inspector open it sits
 below it; alone it takes the whole right column, with a small head to show
 the inspector again; with both closed the rail's Show context and AI buttons
-each open only their own part. Each
+each open only their own part. On a phone the panel has no column: the
+note's ⋯ menu item Links & info opens a sheet (half height, a drag or tap on
+the handle makes it full; Escape or Close dismisses it) with Outline,
+Backlinks, Links from this note, Similar and Info, and a small chip under the
+note ("3 backlinks", hidden at zero) opens the same sheet. Each
 backlink row shows the surrounding sentence or block with the link
 highlighted: the core returns `context` (the block text, trimmed to about
 280 characters around the link with an ellipsis marker where cut),
