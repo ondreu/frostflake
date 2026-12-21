@@ -114,6 +114,10 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-corner.ne { left: 100%; top: 0; cursor: nesw-resize; }
 .canvas-corner.sw { left: 0; top: 100%; cursor: nesw-resize; }
 
+/* A card edited with the note editor: the card's own look, the editor's text. */
+.canvas-card-editor { overflow: auto; font-family: inherit; font-size: 15px; padding: 10px 14px; cursor: text; }
+.canvas-card-editor .preview { padding-bottom: 0; font-size: 15px; color: var(--ink); }
+.canvas-card-editor .preview .props-fold { display: none; }
 .canvas-text-editor { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none;
   padding: 12px 16px; border: 0; border-radius: 9px; outline: none; font: inherit; line-height: 1.5;
   font-family: var(--font-mono, ui-monospace, monospace); font-size: 14px; background: var(--panel); color: var(--ink); user-select: text; }

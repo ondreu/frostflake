@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent,
 } from "react";
 import {
@@ -19,7 +19,53 @@ import { CardMarkdown, FileCard, GroupBackground, fileName } from "./canvas-card
 import {
   ColorSwatches, EdgeLabelField, LinkPicker, PathPicker, ToolButton,
 } from "./canvas-tools";
+import { cardHost } from "./canvas-card-host";
 import "./canvas.css";
+
+/** The note editor, loaded only when a card is edited. */
+const RichEditor = lazy(() => import("./rich-editor"));
+
+/**
+ * A text card edited with the note editor (what you see is what you get):
+ * the card's text is a small in-memory note; every save of it reaches
+ * `onText`, which writes it into the canvas.
+ */
+function CardEditor({ host, canvasPath, id, text, onText, onDone }: {
+  host: NoteHost; canvasPath: string; id: string; text: string;
+  onText: (text: string) => void; onDone: () => void;
+}) {
+  const onTextRef = useRef(onText);
+  onTextRef.current = onText;
+  const [card] = useState(() => cardHost(host, `${canvasPath}#card-${id}.md`, canvasPath, text,
+    (next) => onTextRef.current(next)));
+  const wrap = useRef<HTMLDivElement>(null);
+  // The editor loads lazily: focus its text once it is drawn.
+  useEffect(() => {
+    let frame = 0;
+    let tries = 0;
+    const focus = () => {
+      const editable = wrap.current?.querySelector<HTMLElement>(".ProseMirror");
+      if (editable) { editable.focus(); return; }
+      if ((tries += 1) < 120) frame = requestAnimationFrame(focus);
+    };
+    frame = requestAnimationFrame(focus);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return <div className="canvas-text-editor canvas-card-editor" ref={wrap} aria-label={t("canvas.cardText", "Card text")}
+    onKeyDown={(event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); onDone(); return; }
+      // The editor's own Escape closes its menus first, then blurs the text:
+      // the card closes once focus has left it.
+      if (event.key === "Escape") {
+        window.setTimeout(() => { if (!wrap.current?.contains(document.activeElement)) onDone(); }, 250);
+      }
+    }}>
+    <Suspense fallback={null}>
+      <RichEditor host={card.host} note={card.snapshot} canWrite onNote={() => {}} onStatus={() => {}}
+        onRecovery={() => {}} openPath={() => {}} />
+    </Suspense>
+  </div>;
+}
 
 // A JSON Canvas editor (jsoncanvas.org/spec/1.0) in the manner of Obsidian's:
 // the canvas fills the panel; a floating icon toolbar adds cards and groups,
@@ -232,6 +278,29 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
    * Saves one change list after any earlier one, as one undo step; the
    * drafts of `drafted` go once it is saved (or refused).
    */
+  /** A card's newest text not yet written into the canvas file. */
+  const cardWrite = useRef<{ id: string; text: string; timer: number } | null>(null);
+  const saveRef = useRef<(changes: CanvasChange[]) => void>(() => {});
+  /** Every save of the card editor lands here; the canvas write follows a short pause. */
+  function cardText(id: string, text: string) {
+    if (cardWrite.current && cardWrite.current.id !== id) flushCardText();
+    if (cardWrite.current) window.clearTimeout(cardWrite.current.timer);
+    cardWrite.current = { id, text, timer: window.setTimeout(flushCardText, 400) };
+  }
+  function flushCardText() {
+    const pending = cardWrite.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    cardWrite.current = null;
+    saveRef.current([{ op: "edit", id: pending.id, text: pending.text }]);
+  }
+  /** What a card shows: its text from the file, or a newer one about to be written. */
+  function pendingCardText(node: { id: string; text: string }) {
+    return cardWrite.current?.id === node.id ? cardWrite.current.text : node.text;
+  }
+  // A canvas closed mid-edit still writes the card's last words.
+  useEffect(() => () => flushCardText(), []);
+
   function save(changes: CanvasChange[], drafted: string[] = []) {
     if (!changes.length) return;
     onStatus(t("canvas.saving", "Saving…"));
@@ -255,6 +324,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       }
     });
   }
+  saveRef.current = save;
 
   /** Undo (or redo) one write: its bytes go back only if the file still holds what it wrote. */
   function step(direction: "undo" | "redo") {
@@ -363,7 +433,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    if (target.closest(".canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, textarea, input")) return;
+    if (target.closest(".canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, .canvas-text-editor, textarea, input")) return;
+    // A press anywhere else on the canvas closes the card being edited.
+    if (editingRef.current) finishText(true);
     // A label typed in the selection bar saves before the bar goes away.
     const active = document.activeElement;
     if (active instanceof HTMLInputElement && active.closest(".canvas-selbar")) active.blur();
@@ -566,7 +638,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   // ---- Keyboard ------------------------------------------------------------
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("textarea, input, .canvas-popover")) return;
+    if ((event.target as HTMLElement).closest("textarea, input, .canvas-popover, .canvas-text-editor, [contenteditable]")) return;
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key;
     if (key === "Escape") {
@@ -631,16 +703,15 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
   const { problems } = parsed.canvas;
 
-  const finishText = (commit: boolean) => {
-    // Escape moves focus to the card, which blurs the editor: commit once.
+  function finishText(commit: boolean) {
     const current = editingRef.current;
     editingRef.current = null;
     setEditing(null);
     if (!current || !commit) return;
-    const node = byId.get(current.id);
-    if (node?.type === "text" && node.text !== current.text) save([{ op: "edit", id: current.id, text: current.text }]);
+    // The editor saves its last words as it closes; they reach cardText.
+    flushCardText();
     frame.current?.querySelector<HTMLElement>(`.canvas-node[data-id="${CSS.escape(current.id)}"]`)?.focus();
-  };
+  }
 
   const selectedNodes = selection.nodes.map((id) => byId.get(id)).filter((node): node is CanvasNode => !!node);
   const selectedEdges = selection.edges.map((id) => edges.find((edge) => edge.id === id)).filter((edge) => !!edge);
@@ -690,14 +761,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
           <div key={node.id} {...common} onDoubleClick={canWrite ? () => setEditing({ id: node.id, text: node.text }) : undefined}>
             <div className="canvas-card">
               {editing?.id === node.id ? (
-                <textarea className="canvas-text-editor" aria-label={t("canvas.cardText", "Card text")} autoFocus value={editing.text}
-                  onChange={(event) => setEditing({ id: node.id, text: event.currentTarget.value })}
-                  onBlur={() => finishText(true)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finishText(true); }
-                    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); finishText(true); }
-                  }} />
-              ) : <CardMarkdown text={node.text} ctx={ctx} />}
+                <CardEditor host={host} canvasPath={note.path} id={node.id} text={editing.text}
+                  onText={(text) => cardText(node.id, text)} onDone={() => finishText(true)} />
+              ) : <CardMarkdown text={pendingCardText(node)} ctx={ctx} />}
             </div>
             {handles}
           </div>
