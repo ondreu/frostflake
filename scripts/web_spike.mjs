@@ -4259,6 +4259,7 @@ async function mermaidEditor(kind, url) {
     // Rename node: only the id in its declaration changes.
     await editor.locator(`[data-mermaid-node="A"]`).click();
     await editor.locator("[data-mermaid-name]").fill("D");
+    await editor.locator("[data-mermaid-name]").press("Enter");
     await untilStored((value) => value.includes("D[Order]"));
     text = await stored();
     assert.equal(text.replace("D[Order]", "A[Order]").replace(added[0], ""), source,

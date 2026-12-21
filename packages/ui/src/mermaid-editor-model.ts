@@ -3,7 +3,8 @@ import type { MermaidModel } from "./host";
 import type { Patch } from "./units";
 
 export type EditorNode = { id: string; label: string; shape: string };
-export type EditorEdge = { from: string; to: string; label: string | null };
+/** `index` is the arrow's place among all arrows: two arrows can join the same nodes. */
+export type EditorEdge = { index: number; from: string; to: string; label: string | null };
 export type EditorModel = { direction: string; nodes: EditorNode[]; edges: EditorEdge[] };
 
 /** The subset the visual flowchart editor draws. Unknown shapes keep their id and text. */
@@ -15,21 +16,49 @@ export function editorModel(model: MermaidModel): EditorModel {
       label: node.label ?? node.id,
       shape: node.shape,
     })),
-    edges: (model.edges ?? []).map((edge) => ({ from: edge.from, to: edge.to, label: edge.label })),
+    edges: (model.edges ?? []).map((edge) => ({ index: edge.index, from: edge.from, to: edge.to, label: edge.label })),
   };
 }
 
-/** Which mermaid fence of a note starts before `start` (byte offset). */
+/**
+ * How many mermaid fences of a note open before `start` (a byte offset): the
+ * index of the one that opens there. Fences are paired as the shared core
+ * pairs them, so a diagram shown as text inside a longer fence is not counted.
+ */
 export function mermaidFenceIndex(source: string, start: number): number {
-  const fences = /^(`{3,}|~{3,})[ \t]*mermaid\b/gim;
   const encoder = new TextEncoder();
   let index = 0;
-  for (const match of source.matchAll(fences)) {
-    const byte = encoder.encode(source.slice(0, match.index ?? 0)).length;
+  let byte = 0;
+  let open: { mark: string; run: number } | null = null;
+  for (const line of source.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     if (byte >= start) break;
-    index += 1;
+    const fence = /^\s*(`{3,}|~{3,})(.*)/.exec(line);
+    if (fence) {
+      const mark = fence[1][0];
+      if (!open) {
+        open = { mark, run: fence[1].length };
+        if (fence[2].trim().split(/\s+/)[0].toLowerCase() === "mermaid") index += 1;
+      } else if (mark === open.mark && fence[1].length >= open.run) open = null;
+    }
+    byte += encoder.encode(line).length;
   }
   return index;
+}
+
+/** Words Mermaid reads as part of its own syntax, so a node cannot be called that. */
+const RESERVED = new Set(["end", "graph", "flowchart", "subgraph", "style", "linkstyle", "classdef", "class",
+  "click", "call", "href", "interpolate", "default", "direction"]);
+
+/** Why `name` cannot be a node's name in the source, or null when it can. */
+export function nodeNameProblem(name: string, taken: readonly string[]): "empty" | "syntax" | "taken" | null {
+  if (!name) return "empty";
+  if (!/^[\p{L}\p{N}_]+(-[\p{L}\p{N}_]+)*$/u.test(name) || RESERVED.has(name.toLowerCase())) return "syntax";
+  return taken.includes(name) ? "taken" : null;
+}
+
+/** Whether two texts are the same apart from line endings, which a text field does not keep. */
+export function sameText(a: string, b: string): boolean {
+  return a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
 }
 
 /**

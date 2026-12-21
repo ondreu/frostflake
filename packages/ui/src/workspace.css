@@ -339,6 +339,10 @@ form (or the board below it) down. */
   .mermaid-toolbar .seg button{flex:1;min-width:0;white-space:normal;line-height:1.2;min-height:var(--control-height)}
   .mermaid-toolbar .grow{display:none}
   .mermaid-toolbar .btn{justify-content:center}}
+.mermaid-problem{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);flex:none;
+  padding:var(--space-2) var(--space-3);border-top:1px solid var(--color-border);color:var(--color-text)}
+.mermaid-problem p{margin:0;flex:1 1 16rem}
+.mermaid-inspector .field-problem{color:var(--color-danger)}
 .glacier-callout { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4);
   border-inline-start: 2px solid var(--color-accent-ink); background: var(--color-accent-soft); }
 .glacier-callout > :is(header, summary) { display: flex; align-items: center; gap: var(--space-2); font-weight: 650; color: var(--color-accent-ink); }

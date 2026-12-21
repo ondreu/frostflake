@@ -204,7 +204,12 @@ fences and the rest of the note stay byte-identical. Undo uses the note editor's
 history. **Reload** re-reads the note after an outside write; the model also
 refreshes when the note source changes. The Source tab applies a hand edit as a
 byte-minimal patch (`mermaidSourcePatch` trims common prefix and suffix bytes),
-keeping CRLF and surrounding lines intact.
+keeping CRLF and surrounding lines intact. Every way out of the editor saves
+typed source; when the diagram changed elsewhere meanwhile, nothing is
+overwritten until the person picks their text or the latest version. A label or
+name is written once, when typing ends, and a name Mermaid cannot read is
+refused beside the field. An arrow is deleted by its index, so two arrows
+between the same nodes stay apart.
 
 The layout, controls and tokens follow `docs/design/examples` (both Glacier
 themes, both densities, phone width). All strings are stable `mermaid.*` i18n

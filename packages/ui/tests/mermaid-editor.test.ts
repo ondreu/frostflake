@@ -5,6 +5,8 @@ import {
   flowchartLayout,
   mermaidFenceIndex,
   mermaidSourcePatch,
+  nodeNameProblem,
+  sameText,
 } from "../src/mermaid-editor-model.ts";
 
 test("mermaidFenceIndex counts only mermaid fences before a byte", () => {
@@ -14,6 +16,31 @@ test("mermaidFenceIndex counts only mermaid fences before a byte", () => {
   assert.equal(mermaidFenceIndex(source, first), 0);
   assert.equal(mermaidFenceIndex(source, source.indexOf("```js")), 1);
   assert.equal(mermaidFenceIndex(source, second), 1);
+});
+
+test("mermaidFenceIndex skips a diagram shown as text inside a longer fence", () => {
+  const source = "# Žába\n\n````markdown\n```mermaid\ngraph TD\n```\n````\n\n```mermaid-notes\n```\n\n```mermaid\nflowchart LR\n```\n";
+  const real = Buffer.byteLength(source.slice(0, source.lastIndexOf("```mermaid")));
+  assert.equal(mermaidFenceIndex(source, real), 0);
+  assert.equal(mermaidFenceIndex(source, Infinity), 1);
+});
+
+test("nodeNameProblem refuses names Mermaid cannot read", () => {
+  for (const name of ["A", "čerpadlo", "a_b", "a-b", "1a", "endless"]) assert.equal(nodeNameProblem(name, ["B"]), null, name);
+  for (const name of ["my node", "end", "Style", "a&b", "a--b", "a=b", "a@b", "a[b"]) assert.equal(nodeNameProblem(name, []), "syntax", name);
+  assert.equal(nodeNameProblem("", []), "empty");
+  assert.equal(nodeNameProblem("B", ["A", "B"]), "taken");
+});
+
+test("sameText ignores line endings only", () => {
+  assert.ok(sameText("a\r\nb\n", "a\nb\n"));
+  assert.ok(!sameText("a\nb", "a\nB"));
+});
+
+test("editorModel keeps parallel arrows apart by index", () => {
+  const edge = { from: "A", to: "B", label: null, arrow: "-->", line: 1, segment: 0 };
+  const model = editorModel({ kind: "flowchart", edges: [{ ...edge, index: 0 }, { ...edge, index: 1 }] });
+  assert.deepEqual(model.edges.map((item) => item.index), [0, 1]);
 });
 
 test("mermaidSourcePatch changes only the edited line", () => {
@@ -96,7 +123,7 @@ test("editorModel reads flow, nodes and edges from the shared core model", () =>
       { id: "A", label: "Capture", shape: "rect" },
       { id: "B", label: "Review", shape: "diamond" },
     ],
-    edges: [{ from: "A", to: "B", label: null }],
+    edges: [{ index: 0, from: "A", to: "B", label: null }],
   });
 });
 

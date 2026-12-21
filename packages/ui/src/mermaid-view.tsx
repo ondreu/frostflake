@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { renderAsync } from "pele/lazy";
-import { FullScreen } from "./fullscreen";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { MermaidEditor, type MermaidEditorApi } from "./mermaid-editor";
+import { MermaidDialog, type MermaidEditorApi } from "./mermaid-editor";
 
 // A Mermaid diagram drawn by Pele (https://pele.run, the Obsidian team's
 // renderer: every Mermaid 12.1 diagram type, no runtime dependencies), each
@@ -118,9 +117,7 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
         <button type="button" className="menu-action" data-mermaid-source-edit onClick={() => editor?.openSource()}>
           <Icon name="file" /> {t("mermaid.editSource", "Edit source")}</button>
       </details>
-      {open && editor && <FullScreen title={t("mermaid.visualEditor", "Visual diagram editor")} onClose={() => setOpen(false)}>
-        <MermaidEditor api={editor} onClose={() => setOpen(false)} />
-      </FullScreen>}
+      {open && editor && <MermaidDialog api={editor} onClose={() => setOpen(false)} />}
     </figure>
   );
 }
