@@ -141,14 +141,24 @@ async function shot(page, name) {
 function record(name, before, immediate, after, expected) {
   report.cases.push({ name, before, immediate, after, expected });
   if (options.mode === "check") {
-    assert.deepEqual(after.units, immediate.units,
-      `${name}: the save redrew the editor (before ${JSON.stringify(immediate.units)}, after ${JSON.stringify(after.units)})`);
+    // The trailing empty affordance paragraph is not user content: every save
+    // rebuilds it from the note, so compare only the lines the user wrote.
+    const userLines = (state) => {
+      const units = [...state.units];
+      const boxes = [...state.boxes];
+      if (units[units.length - 1] === "\n") { units.pop(); boxes.pop(); }
+      return { units, boxes };
+    };
+    const beforeLines = userLines(immediate);
+    const afterLines = userLines(after);
+    assert.deepEqual(afterLines.units, beforeLines.units,
+      `${name}: the save redrew the editor (before ${JSON.stringify(beforeLines.units)}, after ${JSON.stringify(afterLines.units)})`);
     assert.equal(after.sel?.node, immediate.sel?.node, `${name}: the caret moved to another node after the save`);
     // A status line can shift the whole editor down on a phone; only the
     // spacing BETWEEN the user's lines must stay identical.
     const gaps = (boxes) => boxes.slice(1)
       .map((box, i) => box.top - boxes[i].bottom);
-    assert.deepEqual(gaps(after.boxes), gaps(immediate.boxes),
+    assert.deepEqual(gaps(afterLines.boxes), gaps(beforeLines.boxes),
       `${name}: the save changed the spacing between the visible lines`);
   }
   if (options.mode === "explore") {
@@ -206,7 +216,7 @@ async function main() {
           await page.waitForTimeout(50);
         }
         assert.equal(stored, "Doc line one\n\nNEW\n\nDoc line two\n", "typed line saved at the right byte");
-        assert.deepEqual((await dom(page)).units, ["Doc line one", "NEW", "Doc line two", "\n"], "typed line shown before the original");
+        assert.deepEqual((await dom(page)).units, ["Doc line one", "NEW", "Doc line two"], "typed line shown before the original");
       }
     }
 

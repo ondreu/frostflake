@@ -1824,10 +1824,7 @@ class NoteController {
       const entry = oldEntries[i];
       if (!entry || discard.has(entry)) return;
       if (entry.kind === "pending") {
-        const text = textAndMarks(node).text;
-        // A single trailing empty paragraph is the click-to-type line. A save
-        // must not delete it: that would remove a line the user never edited.
-        if (text.length === 0 && i !== oldNodes.length - 1) return;
+        if (textAndMarks(node).text.length === 0) return;
         // An unsaved paragraph above a unit must stay above it across a sync;
         // an `after`-anchored one belongs below its anchor as before.
         (entry.before ? beforePendings : pendings).push({ node, entry });
