@@ -109,6 +109,8 @@ async function newPage({ phone, dark }) {
   return page;
 }
 const card = (page, id) => page.locator(`.canvas-node[data-id="${id}"]`);
+/** A text card is edited by the lazily loaded note editor, not by a textarea. */
+const cardEditor = (scope) => scope.getByLabel("Card text").locator(".ProseMirror");
 const center = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 const shot = (page, name) => page.screenshot({ path: join(evidence, `${name}.png`) });
 async function drag(page, from, to, { steps = 8, before, during } = {}) {
@@ -342,28 +344,36 @@ for (const phone of [false, true]) {
     current = await until(page, BOARD, (text) => JSON.parse(text).edges.find((item) => item.id === "e1e2e3e4e5e6e7e8").color === "4", "the edge color");
   });
 
-  await check("double-click edits a text card's Markdown; Escape commits it (8)", async () => {
+  await check("double-click edits a text card in the note editor; Ctrl+Enter commits it (8)", async () => {
     const goals = card(page, GOALS);
     await goals.dblclick({ position: { x: 20, y: 20 } });
-    const editor = goals.getByLabel("Card text");
+    // A card is edited with the note editor, not a textarea: what is shown
+    // is the rendered Markdown, and the saved bytes are the card's text.
+    const editor = cardEditor(goals);
     await editor.waitFor();
-    assert.equal(await editor.inputValue(), nodeIn(current, GOALS).text, "the Markdown source");
-    await editor.fill("# Goals\n\nNow *with* a [link](https://example.org/)");
-    await editor.press("Escape");
+    assert.match(await editor.innerText(), /Ship the canvas editor/, "WYSIWYG text");
+    assert.doesNotMatch(await editor.innerText(), /\*\*|^#/m, "no Markdown syntax");
+    await editor.focus();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(" Now *with* a [link](https://example.org/)");
+    await page.keyboard.press("Control+Enter");
     current = await until(page, BOARD, (text) => nodeIn(text, GOALS).text.includes("*with*"), "the text edit");
+    assert.match(nodeIn(current, GOALS).text, /Now \*with\* a \[link\]\(https:\/\/example\.org\/\)\n$/, "the saved .canvas text");
     await goals.locator("em").waitFor();
-    assert.equal(await goals.locator("a").getAttribute("href"), "https://example.org/");
+    assert.equal(await goals.locator("a").last().getAttribute("href"), "https://example.org/");
   });
 
   await check("the toolbar adds text, note, group and link cards (2)", async () => {
     const tools = page.getByRole("toolbar", { name: "Canvas tools" });
     let count = JSON.parse(current).nodes.length;
     await tools.getByRole("button", { name: "Add text card" }).click();
-    const editor = page.getByLabel("Card text");
+    const editor = cardEditor(page.getByRole("region", { name: "Canvas" }));
     await editor.waitFor();
-    await editor.fill("Fresh card");
-    await editor.press("Control+Enter");
-    current = await until(page, BOARD, (text) => JSON.parse(text).nodes.some((node) => node.text === "Fresh card"), "the new text card");
+    await editor.focus();
+    await page.keyboard.type("Fresh card");
+    await page.keyboard.press("Control+Enter");
+    current = await until(page, BOARD, (text) => JSON.parse(text).nodes.some((node) => node.text?.trim() === "Fresh card"), "the new text card");
+    assert.match(JSON.parse(current).nodes.find((node) => node.text?.trim() === "Fresh card").text, /^Fresh card\n$/, "the saved .canvas text");
     count += 1;
     await tools.getByRole("button", { name: "Add note card" }).click();
     const find = page.getByRole("dialog", { name: "Add note card" }).getByRole("searchbox");
@@ -386,6 +396,43 @@ for (const phone of [false, true]) {
     assert.ok(current.startsWith("{\n\t\"nodes\":[\n\t\t{\"id\""), "Obsidian's layout stays");
   });
   await shot(page, "desktop-light-edited");
+  await page.close();
+}
+
+// The editor's own menus must be usable inside a transformed canvas card (12).
+{
+  const page = await newPage({ phone: false, dark: false });
+  await openCanvas(page, BOARD, false);
+  await check("the card editor's format bar does not cover its text (12)", async () => {
+    const goals = card(page, GOALS);
+    await goals.dblclick({ position: { x: 20, y: 20 } });
+    const editor = cardEditor(goals);
+    await editor.waitFor();
+    await editor.focus();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(" More words so the card is full of text to read");
+    await page.waitForTimeout(500);
+    const overlap = await page.evaluate(() => {
+      const bar = document.querySelector(".canvas-card-editor .format-bar")?.getBoundingClientRect();
+      const unit = document.querySelector(".canvas-card-editor .ProseMirror .unit")?.getBoundingClientRect();
+      return bar && unit ? Math.max(0, Math.min(bar.bottom, unit.bottom) - Math.max(bar.top, unit.top)) : null;
+    });
+    assert.equal(overlap, 0, `the format bar covers ${overlap}px of the first line`);
+  });
+  await check("the card editor's slash menu stays on screen (12)", async () => {
+    const editor = cardEditor(page.getByRole("region", { name: "Canvas" }));
+    await editor.focus();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/");
+    await page.locator(".slash-menu").waitFor();
+    const menu = await page.evaluate(() => {
+      const rect = document.querySelector(".slash-menu").getBoundingClientRect();
+      return { bottom: rect.bottom, right: rect.right, height: innerHeight, width: innerWidth };
+    });
+    assert.ok(menu.bottom <= menu.height - 4 && menu.right <= menu.width - 4, JSON.stringify(menu));
+    await page.keyboard.press("Escape");
+  });
   await page.close();
 }
 
