@@ -27,6 +27,16 @@ export function newDrawingName(now: Date): string {
   return `Drawing ${day} ${time}.excalidraw.md`;
 }
 
+/**
+ * The name of a drawing made in a note: `Pump.md` gives `Pump – drawing.excalidraw.md`.
+ * What a wikilink cannot hold is left out, and a long title is cut so that the name fits every disk.
+ */
+export function drawingNameFor(notePath: string): string {
+  const title = (notePath.split("/").pop() ?? "").replace(/\.md$/i, "").replace(/[#^[\]|]/g, " ").replace(/\s+/g, " ").trim();
+  const short = [...title].slice(0, 50).join("").trim();
+  return `${short ? `${short} – drawing` : "Drawing"}.excalidraw.md`;
+}
+
 /** The name for attempt `attempt` (1 is the plain name): ` 2`, ` 3`, ... before `.excalidraw.md`. */
 export function drawingAttemptName(name: string, attempt: number): string {
   if (attempt <= 1) return name;
@@ -39,7 +49,7 @@ export function joinPath(folder: string, name: string): string {
   return clean ? `${clean}/${name}` : name;
 }
 
-/** Attempts at a free name before giving up; a folder with this many drawings made in one second is unlikely. */
+/** Attempts at a free name before giving up; a note with this many drawings is unlikely. */
 const CREATE_ATTEMPTS = 50;
 
 /**
@@ -47,10 +57,9 @@ const CREATE_ATTEMPTS = 50;
  * snapshot. A taken name (`exists`, or `equivalent_exists` on a case-insensitive
  * disk) tries the next suffix; any other failure is thrown as it is.
  */
-export async function createDrawing(host: NoteHost, folder: string, now: Date = new Date()): Promise<Snapshot> {
+export async function createDrawing(host: NoteHost, folder: string, name = newDrawingName(new Date())): Promise<Snapshot> {
   if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: "This app cannot create drawings." };
   const create = host.createDrawing.bind(host);
-  const name = newDrawingName(now);
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await create(joinPath(folder, drawingAttemptName(name, attempt)));
@@ -61,6 +70,15 @@ export async function createDrawing(host: NoteHost, folder: string, now: Date = 
     }
   }
 }
+
+/** Excalidraw reads its font folder from this at run time: the app's own origin, so the CSP stays `font-src 'self'`. */
+export function loadExcalidrawFonts(): void {
+  (window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = new URL(".", document.baseURI).href;
+}
+
+/** Says that a drawing was saved, so that a note that shows it draws it again. */
+export const drawingSaves = new EventTarget();
+export const drawingSaved = (path: string) => drawingSaves.dispatchEvent(new CustomEvent("saved", { detail: path }));
 
 /** Excalidraw's own default for a scene's `source`. */
 export const DEFAULT_SCENE_SOURCE = "https://excalidraw.com";
@@ -81,6 +99,8 @@ export type DrawingApi = {
   getSceneElementsIncludingDeleted(): readonly unknown[];
   getAppState(): Record<string, unknown>;
   getFiles(): Record<string, unknown>;
+  setActiveTool(tool: { type: string; locked?: boolean }): void;
+  toggleSidebar(options: { name: string; tab?: string; force?: boolean }): boolean;
   updateScene(scene: { elements?: readonly unknown[]; appState?: Record<string, unknown>; files?: Record<string, unknown> }): void;
 };
 

@@ -106,6 +106,8 @@ Excalidraw and the Obsidian-compatible files stay; what surrounds them changes.
   under More.
 - Embed: the hand-drawn look, no notice, Edit on hover. An empty drawing shows
   a framed "Empty drawing – click to draw".
+- Start: a new drawing has the pen in hand, so the first stroke draws.
+- Menu: Save as PNG or SVG, the library, and the tools seldom needed.
 - Phone: full screen, main tools at the bottom, two fingers to move and zoom,
   Back returns to the note.
 

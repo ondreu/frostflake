@@ -16,7 +16,7 @@ import type { MermaidParts } from "./mermaid-editor";
 import { MermaidDialog, type MermaidResult } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch, sameText } from "./mermaid-editor-model";
 import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
-import { createDrawing } from "./drawing-model";
+import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
@@ -126,6 +126,8 @@ type Env = {
   createEmbedAsset?: (kind: "drawing" | "canvas") => Promise<string | null>;
   /** The Insert block's Mermaid item opens the visual editor, not only a fence. */
   onMermaidInserted?: (index: number) => void;
+  /** A drawing made from the Insert block menu opens at once. */
+  onDrawingInserted?: (path: string) => void;
   /** The document or the entries changed: redraw. */
   changed: () => void;
 };
@@ -3802,8 +3804,10 @@ class NoteController {
       // before the await, so a focus change cannot move the insertion.
       const at = { from: menu.from, to: menu.to };
       this.menu = null;
-      void this.createBlockAsset(item.id).then((path) => {
+      const kind = item.id;
+      void this.createBlockAsset(kind).then((path) => {
         if (path && this.editor.isEditable) this.insertMarkdownAt(`![[${path}]]`, at.from, at.to);
+        if (path && kind === "drawing") void this.flush().then(() => this.env.onDrawingInserted?.(path));
         else this.env.changed();
       });
       return true;
@@ -4071,11 +4075,12 @@ export default function RichEditor(props: PreviewProps) {
       // editor, so it reads the diagram the user just inserted.
       setMermaidVisual({ index, before: mermaidFenceIndex(base?.source ?? "", Infinity), pending: true });
     },
+    onDrawingInserted: (path) => openPath(path),
     createEmbedAsset: async (kind) => {
       if (!canWrite) return null;
       if (kind === "drawing") {
         if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: t("insert.drawingUnavailable", "This app cannot create drawings.") };
-        const made = await createDrawing(host, settings.excalidrawFolder);
+        const made = await createDrawing(host, settings.excalidrawFolder, drawingNameFor(note.path));
         onFilesImported?.();
         return made.path;
       }

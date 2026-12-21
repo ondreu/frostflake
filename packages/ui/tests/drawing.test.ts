@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SCENE_SOURCE, createDrawing, drawingAttemptName, drawingName, initialScene, isDrawingPath, joinPath,
-  newDrawingName, parseScene, sceneForSave,
+  drawingNameFor, newDrawingName, parseScene, sceneForSave,
 } from "../src/drawing-model.ts";
 
 test("drawing paths and names: both Obsidian forms, and the default name of a new drawing", () => {
@@ -87,10 +87,23 @@ test("a new drawing takes the plugin's name, or the next free suffix; other fail
       return { path, source: "", revision: "r1" };
     },
   };
-  const made = await createDrawing(host as never, "Excalidraw", new Date(2026, 11, 10, 9, 5, 7));
+  const made = await createDrawing(host as never, "Excalidraw", newDrawingName(new Date(2026, 11, 10, 9, 5, 7)));
   assert.equal(made.path, "Excalidraw/Drawing 2026-12-10 09.05.07 3.excalidraw.md");
 
   const disk = { createDrawing: async () => { throw { kind: "failed", code: "storage_failed", message: "full" }; } };
-  await assert.rejects(createDrawing(disk as never, "", new Date(2026, 11, 10, 9, 5, 7)), (error: { code: string }) => error.code === "storage_failed");
-  await assert.rejects(createDrawing({} as never, "", new Date()), (error: { code: string }) => error.code === "read_only");
+  await assert.rejects(createDrawing(disk as never, ""), (error: { code: string }) => error.code === "storage_failed");
+  await assert.rejects(createDrawing({} as never, ""), (error: { code: string }) => error.code === "read_only");
+});
+
+test("a drawing made in a note is named after the note, and its name fits a link and a disk", async () => {
+  assert.equal(drawingNameFor("Work/Pump.md"), "Pump – drawing.excalidraw.md");
+  assert.equal(drawingNameFor("Čerpadlo 2.md"), "Čerpadlo 2 – drawing.excalidraw.md");
+  assert.equal(drawingNameFor("C# [draft] | A^2.md"), "C draft A 2 – drawing.excalidraw.md");
+  assert.equal(drawingNameFor("##.md"), "Drawing.excalidraw.md");
+  assert.ok(new TextEncoder().encode(drawingNameFor(`${"😀".repeat(200)}.md`)).length < 240);
+  const host = { createDrawing: async (path: string) => {
+    if (path === "Excalidraw/Pump – drawing.excalidraw.md") throw { kind: "failed", code: "exists" };
+    return { path, source: "", revision: "r1" };
+  } };
+  assert.equal((await createDrawing(host as never, "Excalidraw", drawingNameFor("Pump.md"))).path, "Excalidraw/Pump – drawing 2.excalidraw.md");
 });

@@ -1095,7 +1095,7 @@ async function renderBugs(page) {
     assert.equal(box.radius, "0px", "the diagram has no card radius");
     assert.ok(box.width <= box.column + 1, `the diagram respects the line width (${box.width} > ${box.column})`);
     await figure.getByLabel("Diagram options", { exact: true }).press("Enter");
-    await figure.getByRole("button", { name: "Visual editor", exact: true }).waitFor();
+    await figure.locator("[data-mermaid-visual]").waitFor();
     await unchanged(29);
     report.render.push({ item: 29, store: page.store.kind, ...box });
   }
@@ -1873,15 +1873,14 @@ async function scenario(kind, url, workspace) {
   const storedText = (path) => page.evaluate(async (path) => new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes), path);
   const coreScene = async (path, text) => JSON.parse((await page.evaluate(([path, text]) => window.pkmSpike.core.drawingRead(path, text), [path, text])).scene);
   const live = (scene, type) => scene.elements.filter((element) => !element.isDeleted && (type === undefined || element.type === type));
-  // Clicks the canvas (to take focus), then drags a rectangle between two
+  // Gives the drawing the focus (a click would leave a dot of ink while the pen is in hand), then drags a rectangle between two
   // corners given as fractions of the canvas.
   const drawRectangle = async (fromX, fromY, toX, toY) => {
     const box = await canvas.boundingBox();
     const at = (x, y) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
     const start = at(fromX, fromY);
     const end = at(toX, toY);
-    const focus = at(0.5, 0.5);
-    await page.mouse.click(focus.x, focus.y);
+    await canvas.focus();
     await page.keyboard.press("r");
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
@@ -5077,6 +5076,7 @@ try {
       }
       continue;
     }
+    if (only === "scenario") { await scenario(kind, url, workspace); continue; }
     if (only === "objects") { await objects(kind, url); continue; }
     if (only === "tag-explorer") { await tagExplorer(kind, url); continue; }
     if (only === "seeded") { await seeded(kind, url); continue; }

@@ -79,7 +79,9 @@ saved in their own indentation. New files use two spaces.
 - **Form kept.** A compressed block stays compressed and a `json` block stays
   `json`. Line endings follow the file.
 - **New files** are written in the shape the plugin saves: its frontmatter,
-  the data section, and a `compressed-json` block. The default name is
+  the data section, and a `compressed-json` block. A drawing made in a note
+  is named after it (`Pump – drawing.excalidraw.md`; a taken name gets a
+  number); any other gets the plugin's default name,
   `Drawing YYYY-MM-DD HH.mm.ss.excalidraw.md` (the plugin's
   `drawingFilenamePrefix` and `drawingFilenameDateTime`), placed in the
   folder from Settings → Editor → Excalidraw folder, whose default is the
@@ -118,14 +120,22 @@ saved in their own indentation. New files use two spaces.
   (`EXCALIDRAW_ASSET_PATH`; `packages/ui/build/excalidraw-fonts.ts` copies
   them into the build), so the Content Security Policy keeps `font-src 'self'`.
 - Embeds `![[Name.excalidraw]]` and `![[Name.excalidraw.md]]` in notes show a
-  static SVG preview from the core's scene. A click opens the drawing.
+  plain SVG from the core's scene at once, then Excalidraw's own hand-drawn
+  picture (`drawing-picture.ts`, loaded lazily). It follows each save. An empty
+  drawing shows "Empty drawing – click to draw". A click opens the drawing.
   Obsidian resolves `Name.excalidraw` to `Name.excalidraw.md`, and so does
   the core's link resolver.
 - **New drawing** is in the Files header (it creates the drawing in the
   configured folder) and under each open folder (it creates the drawing
   there).
+- `/drawing` in a note opens the new drawing at once, with the pen in hand. On
+  the desktop it has its own tab; one line above it holds the way back to the
+  note, the name (click to rename) and whether it is saved. A save that fails
+  says so there and can be tried again.
+- The menu holds **Save as PNG**, **Save as SVG** (light, with the fonts
+  inside), the library, and the tools seldom needed.
 - On the phone the drawing fills the screen, with touch drawing on the
-  canvas.
+  canvas and the tools at the bottom.
 - Search (desktop, web, and MCP) indexes a `.excalidraw.md` drawing by its
   text: the lines above the data and the Text Elements, under the file name
   as its title. The `## Drawing` scene block, the plugin's "Switch to
@@ -186,8 +196,8 @@ a resend. Errors come back by code: `not_a_drawing`, `missing_drawing`,
 - When the scene JSON is rewritten (on a save that changes it), its keys
   come out in alphabetical order and whole numbers may be written as `1.0`.
   The plugin reads both. In a compressed block this is not visible anyway.
-- The static embed preview draws clean lines instead of the hand-drawn look,
-  and names what it does not draw (images, embedded pages).
+- When Excalidraw cannot draw an embed, the plain picture stays, with clean
+  lines, and names what it leaves out (images, embedded pages).
 - Images inside drawings are shown in the editor only when the scene's
   `files` holds them. Images the plugin keeps only as `## Embedded Files`
   links are not loaded from the vault yet.
