@@ -1571,3 +1571,9 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .grid-suggest-item:hover, .grid-suggest-item.is-selected { background: var(--color-accent-soft); }
 .grid-suggest-item small { color: var(--color-text-muted); font-size: var(--type-meta); }
 .sheet-letter[draggable="true"], .sheet-number[draggable="true"] { cursor: grab; }
+/* The AI dock alone in the right column (side-panel.md, phase 3): a small head
+   to show the inspector again, then the dock over the full height. */
+.glacier-shell .right-col.ai-alone { gap: var(--panel-gap); }
+.ai-alone-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); }
+.ai-alone-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--type-ui); }
+.right-col.ai-alone > .agent-dock { flex: 1 1 auto; min-height: 0; }
