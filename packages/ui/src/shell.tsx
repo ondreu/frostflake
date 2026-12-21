@@ -5,7 +5,7 @@ import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
-import { LAYOUT_KEY, layoutForStorage, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
+import { LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
 const LIMITS = { side: [180, 380], ai: [20, 80] } as const;
 /** The inspector's widths (normal and peek) have limits that follow the window; see panel-layout.ts. */
@@ -105,7 +105,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
-  const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | null>(null);
+  const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | "ai" | null>(null);
   const [dragging, setDragging] = useState<Size | null>(null);
   const drag = useRef<{ pointer: number; position: number; initial: number; height: number } | null>(null);
   const side = useRef<HTMLElement>(null);
@@ -122,6 +122,8 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const narrowSide = width < sideWidth + 48 + 560;
   const showSide = narrowSide ? narrowOpen === "side" : !layout.rail;
   const showContext = narrowContext ? narrowOpen === "ctx" : layout.context;
+  // The AI dock has its own open state: alone it takes the whole right column.
+  const column = rightColumn(showContext, narrowContext ? narrowOpen === "ai" : layout.aiOpen);
 
   useEffect(() => {
     const resize = () => setWidth(window.innerWidth);
@@ -160,11 +162,18 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     // another separator in the same frame (web_shell CI flake, Dec 13).
     side.current?.querySelector<HTMLElement>(".side-control")?.focus();
   }
-  function toggleContext(openAi = false) {
-    if (narrowContext) setNarrowOpen(!showContext || openAi ? "ctx" : null);
-    else setLayout((current) => ({ ...current, context: openAi || !current.context }));
-    if (openAi) setLayout((current) => ({ ...current, aiOpen: true }));
-    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .right-rail .context-control button")?.focus());
+  /** Shows or hides the inspector; the AI dock keeps its own state. */
+  function toggleContext() {
+    if (narrowContext) setNarrowOpen(showContext ? (layout.aiOpen ? "ai" : null) : "ctx");
+    else setLayout((current) => ({ ...current, context: !current.context }));
+    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button")?.focus());
+  }
+  /** Opens or closes the AI dock; the inspector keeps its own state. */
+  function toggleAi(open = !layout.aiOpen) {
+    setLayout((current) => ({ ...current, aiOpen: open }));
+    if (narrowContext && !showContext) setNarrowOpen(open ? "ai" : null);
+    if (open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".agent-toggle")?.focus());
+    if (!open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".right-rail .context-control button")?.focus());
   }
 
   function limits(which: Size): readonly [number, number] {
@@ -265,21 +274,26 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
         </div>}
       </main>
       {context !== undefined && (
-        <div ref={right} hidden={contextHidden || !!shown} className={`right-col${showContext ? "" : " right-collapsed"}`}>
-          {showContext && !narrowContext && grip(widthKind, t("workspace.resizeContext", "Resize context panel"), rightWidth)}
+        <div ref={right} hidden={contextHidden || !!shown} className={`right-col${column === "rail" ? " right-collapsed" : ""}${column === "ai" ? " ai-alone" : ""}`}>
+          {column !== "rail" && !narrowContext && grip(widthKind, t("workspace.resizeContext", "Resize context panel"), rightWidth)}
           <aside className="ctx panel" aria-label={contextTitle} hidden={!showContext}>
             <div className="ctx-head"><h2>{contextTitle}</h2><div className="context-control">
               <ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded />
             </div></div>
             <div className="ctx-scroll">{context}</div>
           </aside>
-          {showContext ? <>
+          {column === "inspector" ? <>
             {grip("ai", t("workspace.resizeAi", "Resize AI panel"), layout.ai)}
-            <AgentDock open={layout.aiOpen} onToggle={() => setLayout((current) => ({ ...current, aiOpen: !current.aiOpen }))}
-              onExpand={() => onOpenAi?.()} />
+            <AgentDock open={layout.aiOpen} onToggle={() => toggleAi()} onExpand={() => onOpenAi?.()} />
+          </> : column === "ai" ? <>
+            <div className="ai-alone-head panel">
+              <span className="ai-alone-title">{contextTitle}</span>
+              <ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} />
+            </div>
+            <AgentDock open onToggle={() => toggleAi(false)} onExpand={() => onOpenAi?.()} />
           </> : <aside className="right-rail panel" aria-label={contextTitle}>
             <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
-            <ShellButton icon="chat" label={aiLabel} onClick={() => toggleContext(true)} />
+            <ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} />
             <button type="button" className="rail-space" aria-label={contextAction} onClick={() => toggleContext()} />
           </aside>}
         </div>

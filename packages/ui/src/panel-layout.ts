@@ -106,3 +106,9 @@ export function shownWidth(kind: WidthKind, saved: unknown, windowWidth: number)
   const value = typeof saved === "number" && Number.isFinite(saved) ? saved : WIDTH_DEFAULTS[kind];
   return Math.min(max, Math.max(min, Math.round(value)));
 }
+
+/** What the right column shows: the inspector (with the AI dock below), the AI dock alone, or the rail. */
+export type RightColumn = "inspector" | "ai" | "rail";
+export function rightColumn(inspectorOpen: boolean, aiOpen: boolean): RightColumn {
+  return inspectorOpen ? "inspector" : aiOpen ? "ai" : "rail";
+}

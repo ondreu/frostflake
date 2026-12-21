@@ -113,7 +113,11 @@ from this note, Similar (from the local embedding index, with the score), and
 Info (kind, folder, words; collapsed by default). Empty sections say so in
 one line. Recovery to review comes first. In the Source view Properties are shown
 read-only. While a note is peeked beside the open note, the open note's
-sections stay below the peek in one fold, and its properties stay there. Each
+sections stay below the peek in one fold, and its properties stay there.
+The AI dock opens and closes on its own: with the inspector open it sits
+below it; alone it takes the whole right column, with a small head to show
+the inspector again; with both closed the rail's Show context and AI buttons
+each open only their own part. Each
 backlink row shows the surrounding sentence or block with the link
 highlighted: the core returns `context` (the block text, trimmed to about
 280 characters around the link with an ellipsis marker where cut),
