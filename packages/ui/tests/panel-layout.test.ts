@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  isCollapsed, LAYOUT_KEY, layoutForStorage, loadSections, readSections, saveSections, shownWidth, WIDTH_DEFAULTS, widthLimits,
+  isCollapsed, LAYOUT_KEY, layoutForStorage, loadSections, readSections, rightColumn, saveSections, shownWidth, WIDTH_DEFAULTS, widthLimits,
   withCollapsed,
 } from "../src/panel-layout.ts";
 
@@ -82,4 +82,12 @@ test("shownWidth clamps the saved width, falls back to the default, and keeps th
   assert.equal(shownWidth("ctx", "wide", 1440), 300);
   assert.equal(shownWidth("ctx", 400, 1050), 240);
   assert.equal(shownWidth("peek", 600, 1000), 360);
+});
+
+test("the inspector and the AI dock open independently", () => {
+  assert.equal(rightColumn(true, false), "inspector");
+  assert.equal(rightColumn(true, true), "inspector");
+  // Closing the inspector leaves an open AI dock in the whole column.
+  assert.equal(rightColumn(false, true), "ai");
+  assert.equal(rightColumn(false, false), "rail");
 });
