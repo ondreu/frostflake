@@ -111,12 +111,18 @@ try {
       if (!phone) {
         await attempt(`${label} workspace copy and planned tools`, async () => {
           await page.locator('[data-open-path="Hub.md"]').first().click();
-          await page.getByRole("button", { name: "Open AI workspace" }).first().click();
+          // With nothing to connect to there is no dock (user, December 21);
+          // the workspace still opens from the command switcher.
+          assert.equal(await page.locator(".agent-dock").count(), 0, `${label}: no AI dock while nothing can connect`);
+          await page.keyboard.press("Control+k");
+          await page.getByPlaceholder("Type a file name").fill("/AI");
+          await page.getByRole("option", { name: /^AI/ }).first().click();
           await page.locator(".ai-workspace").waitFor({ timeout: 20000 });
           await settle(page);
           const state = await workspace(page);
           assert.doesNotMatch(state.text, /Connect a model in Settings/, `${label}: no promise of a Settings option that does not exist`);
           assert.match(state.text, /Not connected/);
+          assert.doesNotMatch(state.text, /Local only/, `${label}: no chip repeating Not connected`);
           assert.deepEqual(state.planned.map((entry) => entry.text), ["ToolsPlanned", "SkillsPlanned", "ConnectionsPlanned", "AI settingsPlanned"],
             `${label}: the workspace bar of the design kit, each labelled Planned`);
           assert.ok(state.planned.every((entry) => entry.disabled), `${label}: planned entries are not actionable`);

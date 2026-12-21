@@ -152,7 +152,8 @@ counts, task details, inbox view settings). It collapses to the right edge.
 ### Agent
 
 The dock under the context panel ("Ask anything", connection state) opens the
-chat. The chat can also open as a tab, big and central; the user prefers that
+chat. While no agent can answer there is no dock at all (user, December 21);
+the workspace opens from the command switcher. The chat can also open as a tab, big and central; the user prefers that
 for longer work. Two kinds of agent:
 
 1. **An agent connected over MCP** (for example Iris on the NAS). The app talks

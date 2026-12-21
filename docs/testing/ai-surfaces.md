@@ -23,11 +23,11 @@ Desktop: no "Connect a model in Settings"; the workspace bar is exactly Tools, S
 - RED (`main`): 4 of 4 fail — `'"JetBrains Mono", ui-monospace, monospace' !== 'Inter, system-ui, sans-serif'`, `the workspace reaches the dock (570 vs 843)`, `the history takes the width (168)`, and the copy/planned check.
 - GREEN: 4/4; `web_mobile.mjs` and `web_shell.mjs` pass; UI unit tests pass; `tsc` web and desktop.
 
-## Not changed: questions for the user
+## User decisions (December 21)
 
-1. **The open dock while nothing can connect.** Opening the dock gives half the right column to "Not connected" and a disabled message box, and squeezes the inspector. Option A (recommended): until an agent is connected the dock stays a one-line header ("AI · Not connected") that opens the workspace, and the inspector keeps the height. Option B: keep it as now.
-2. **The "Local only" chip** in the workspace header repeats "Not connected" and will be wrong once an agent on the NAS is connected. The kit's V9 header has no chip (it shows "AI workspace" over the chat's title, New chat, Activity & changes, and chat options). Recommended: drop it now and follow the kit's header when the chat arrives.
-3. **Disabled starters** ("Summarize the open note", …) look like actions but do nothing. The kit's empty state offers capability starters (Web search, Vault search, Past chats, File tools). Recommended: keep them disabled until the chat exists, then switch to the kit's.
+1. **The dock while nothing can connect** disappears completely: no dock, no resize grip and no AI button on the collapsed context rail. The workspace still opens from the command switcher (`/AI`). `web_shell.mjs` and `web_ai_surfaces_probe.mjs` assert that no dock is shown. Before/after: `before-desktop-context*` / `after-desktop-context*`.
+2. **The "Local only" chip** is removed from the workspace header; the probe asserts its text is gone.
+3. **Disabled starters** stay until the chat exists.
 
 ## Screenshots
 

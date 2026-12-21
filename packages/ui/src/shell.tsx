@@ -45,6 +45,8 @@ export type ShellProps = {
   /** The panel's customise list, offered from its header while it shows a note. */
   contextCustomise?: ReactNode;
   onOpenAi?: () => void;
+  /** An agent can answer. Until then the AI dock is not shown at all (user, December 21). */
+  aiAvailable?: boolean;
   mobileTitle?: string;
   /** The phone's list tab: "Objects" in an object notebook, else Explorer. */
   explorerLabel?: string;
@@ -103,7 +105,7 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  contextPeek = false, contextCustomise, onOpenAi, settingsSections = [] }: ShellProps) {
+  contextPeek = false, contextCustomise, onOpenAi, aiAvailable = false, settingsSections = [] }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
@@ -128,7 +130,8 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const showSide = narrowSide ? narrowOpen === "side" : !layout.rail;
   const showContext = narrowContext ? narrowOpen === "ctx" : layout.context;
   // The AI dock has its own open state: alone it takes the whole right column.
-  const column = rightColumn(showContext, narrowContext ? narrowOpen === "ai" : layout.aiOpen);
+  // While nothing can answer there is no AI dock at all (user, December 21).
+  const column = rightColumn(showContext, aiAvailable && (narrowContext ? narrowOpen === "ai" : layout.aiOpen));
 
   useEffect(() => {
     const resize = () => setWidth(window.innerWidth);
@@ -305,7 +308,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
             </div>}
             <div className="ctx-scroll">{context}</div>
           </aside>
-          {column === "inspector" ? <>
+          {column === "inspector" ? aiAvailable && <>
             {grip("ai", t("workspace.resizeAi", "Resize AI panel"), layout.ai)}
             <AgentDock open={layout.aiOpen} onToggle={() => toggleAi()} onExpand={() => onOpenAi?.()} />
           </> : column === "ai" ? <>
@@ -316,7 +319,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
             <AgentDock open onToggle={() => toggleAi(false)} onExpand={() => onOpenAi?.()} />
           </> : <aside className="right-rail panel" aria-label={contextTitle}>
             <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
-            <ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} />
+            {aiAvailable && <ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} />}
             <button type="button" className="rail-space" aria-label={contextAction} onClick={() => toggleContext()} />
           </aside>}
         </div>

@@ -1327,8 +1327,6 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 .ai-thread-title { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .ai-thread-title b { font-size: var(--type-ui); }
 .ai-thread-title small { color: var(--color-text-muted); font-size: var(--type-meta); }
-.ai-status { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-text-muted); font-size: var(--type-meta); }
-.ai-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-text-muted); }
 .ai-home { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; align-content: center; gap: var(--space-2); padding: var(--space-6); text-align: center; }
 .ai-mark { width: 56px; height: 56px; opacity: .8; }
 .ai-home h2 { margin: 0; font-size: var(--type-heading); }

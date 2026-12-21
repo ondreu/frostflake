@@ -57,7 +57,6 @@ export function AgentWorkspace({ phone = false }: { phone?: boolean }) {
           <button type="button" className="icobtn" aria-label={historyTitle} title={historyTitle}
             aria-expanded={history} onClick={() => setHistory(!history)}><Icon name="panel" /></button>
           <div className="ai-thread-title"><b>{aiLabel}</b><small role="status">{disconnected}</small></div>
-          <span className="ai-status"><i aria-hidden="true" />{t("ai.offline", "Local only")}</span>
         </header>
         <div className="ai-home">
           <img className="ai-mark" src={mark} alt="" />
