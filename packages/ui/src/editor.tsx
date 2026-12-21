@@ -764,10 +764,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         setTitleCommit(null);
         return;
       }
+      // A note moved or deleted meanwhile (by a folder operation, say) has
+      // nothing left to rename: stay quiet rather than overwrite that
+      // operation's own status. Only the rename's own failure is reported.
       void host.readNote(path).then((latest) => {
         const title = titleRenameTarget(latest.source, latest.source, noteName(path), true);
-        return title ? renameTitleRef.current(path, title) : undefined;
-      }).catch((reason) => setStatus(errorMessage(reason)))
+        return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
+      }, () => undefined)
         .finally(() => setTitleCommit((current) => current === path ? null : current));
     }, 1500);
   }
