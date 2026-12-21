@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
-import type { BacklinkContext, NoteHost } from "./host";
+import type { BacklinkContext, NoteHost, Properties } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { isCollapsed, loadSections, saveSections, withCollapsed, type SectionId } from "./panel-layout";
@@ -54,6 +54,9 @@ function Backlink({ link, onOpen }: { link: ContextLink; onOpen: (path: string) 
   </article>;
 }
 
+// The properties card ships with the rich editor's lazy chunk; keep it out of the main bundle.
+const PropertiesCard = lazy(() => import("./properties").then((module) => ({ default: module.PropertiesCard })));
+
 function deviceStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
@@ -99,16 +102,55 @@ export function PanelSection({ id, title, count, label, busy, children }: {
 }
 
 /**
- * The open note's properties, when they are placed in the side panel. The
- * rich editor portals its properties card (or its empty state) into the target.
+ * The open note's properties, when they are placed in the side panel. In the
+ * rich editor it portals its properties card (or its empty state) into the
+ * target; in the Source view the panel shows them read-only.
  */
-export function PropertiesSection({ target }: { target: (element: HTMLDivElement | null) => void }) {
+export function PropertiesSection(props: { target: (element: HTMLDivElement | null) => void }
+  | { host: NoteHost; source: string }) {
   const { settings } = useSettings();
   if (settings.propertyPlacement !== "side") return null;
   return (
     <PanelSection id="properties" title={t("panel.properties", "Properties")}>
-      <div ref={target} className="properties-target" />
+      {"target" in props ? <div ref={props.target} className="properties-target" />
+        : <SourceProperties host={props.host} source={props.source} relativeDates={settings.relativeDates} />}
     </PanelSection>
+  );
+}
+
+/** Read-only properties of the text in the Source view; editing them happens in the text itself. */
+function SourceProperties({ host, source, relativeDates }: { host: NoteHost; source: string; relativeDates: boolean }) {
+  const [properties, setProperties] = useState<Properties | null>(null);
+  useEffect(() => {
+    let live = true;
+    host.properties(source).then((next) => { if (live) setProperties(next); }, () => { if (live) setProperties(null); });
+    return () => { live = false; };
+  }, [host, source]);
+  if (!properties) return null;
+  if (properties.properties?.length === 0) return <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>;
+  return <div className="properties-target source-properties">
+    <p className="ctx-empty">{t("panel.propertiesInSource", "Read-only in the Source view.")}</p>
+    <div className="unit k-frontmatter">
+      <Suspense fallback={null}>
+        <PropertiesCard properties={properties} canWrite={false} relativeDates={relativeDates} onEdit={async () => false} />
+      </Suspense>
+    </div>
+  </div>;
+}
+
+/** The main note's sections while a note is peeked: one fold, closed at first. */
+export function PeekMain({ name, children }: { name: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const body = useId();
+  return (
+    <div className="peek-main" role="group" aria-label={t("panel.peekMain", "Details of {name}", { name })}>
+      <button type="button" className="panel-section-toggle peek-main-toggle" aria-expanded={open} aria-controls={body}
+        onClick={() => setOpen(!open)}>
+        <Icon name="chevron" className="panel-section-chevron" />
+        <span className="panel-section-title">{t("panel.peekMain", "Details of {name}", { name })}</span>
+      </button>
+      <div id={body} hidden={!open}>{children}</div>
+    </div>
   );
 }
 
