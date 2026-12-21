@@ -300,6 +300,52 @@ try {
           await setView(page, "Preview");
           return "read-only card";
         });
+        await attempt(`${label} AI dock apart from the inspector`, async () => {
+          const right = () => page.evaluate(() => {
+            const column = document.querySelector(".right-col");
+            const aside = document.querySelector("aside.ctx");
+            const dock = document.querySelector(".right-col .agent-dock");
+            const box = (element) => element?.getBoundingClientRect().height ?? 0;
+            return { inspector: !!aside && !aside.hidden, dock: !!dock, chat: !!dock?.querySelector(".ai-composer"),
+              rail: !!document.querySelector(".right-rail"), column: box(column), dockHeight: box(dock) };
+          });
+          await openNote(page, "Hub.md");
+          // Start from the inspector with a closed AI dock.
+          const toggleDock = page.locator(".right-col .agent-toggle");
+          if (await toggleDock.getAttribute("aria-expanded") === "true") await toggleDock.click();
+          await page.getByRole("button", { name: "Close context" }).click();
+          await settle(page);
+          let state = await right();
+          assert.ok(state.rail && !state.inspector && !state.dock, `${label}: both closed shows the rail (${JSON.stringify(state)})`);
+          await page.locator(".right-rail").getByRole("button", { name: "AI", exact: true }).click();
+          await settle(page);
+          state = await right();
+          assert.ok(!state.inspector, `${label}: opening AI from the rail must not open the inspector`);
+          assert.ok(state.dock && state.chat, `${label}: the AI dock opens`);
+          assert.ok(state.dockHeight >= state.column * 0.8, `${label}: alone, the AI dock takes the column (${state.dockHeight} of ${state.column})`);
+          await shot(page, "desktop-ai-alone");
+          await page.reload();
+          await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+          await page.locator(".right-col .agent-dock").waitFor({ timeout: 20000 });
+          state = await right();
+          assert.ok(!state.inspector && state.dock, `${label}: the AI-only column survives a reload`);
+          await page.locator(".ai-alone-head").getByRole("button", { name: "Show context" }).click();
+          await settle(page);
+          state = await right();
+          assert.ok(state.inspector && state.chat, `${label}: showing the inspector keeps the AI dock open`);
+          await page.getByRole("button", { name: "Close context" }).click();
+          await settle(page);
+          state = await right();
+          assert.ok(!state.inspector && state.chat, `${label}: closing the inspector leaves the AI dock`);
+          await page.locator(".right-col .agent-toggle").click();
+          await settle(page);
+          assert.ok((await right()).rail, `${label}: closing the AI dock then shows the rail`);
+          await page.locator(".right-rail .context-control").getByRole("button", { name: "Show context" }).click();
+          await settle(page);
+          state = await right();
+          assert.ok(state.inspector && !state.chat, `${label}: the inspector opens without the AI chat`);
+          return "rail, AI alone, both, inspector alone";
+        });
       } else {
         await attempt(`${label} phone unchanged`, async () => {
           await seed(page, true);
