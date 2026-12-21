@@ -117,7 +117,9 @@ Info (kind, folder, words; collapsed by default). Empty sections say so in
 one line. Sections can be hidden and reordered (a checkbox and Up/Down per
 section) from the panel header's Customise panel… and from Settings →
 Appearance → Side panel; the phone sheet follows the same choice, and a
-hidden section is not fetched. Recovery to review comes first. In the Source view Properties are shown
+hidden section is not fetched. An open attachment shows Info (kind and folder),
+always open; its backlinks wait for a core query that resolves links to any
+file type (the note graph holds notes only). Recovery to review comes first. In the Source view Properties are shown
 read-only. While a note is peeked beside the open note, the open note's
 sections stay below the peek in one fold, and its properties stay there.
 The AI dock opens and closes on its own: with the inspector open it sits

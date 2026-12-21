@@ -1,12 +1,13 @@
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
-import type { BacklinkContext, NoteHost, Properties } from "./host";
+import type { BacklinkContext, FileKind, NoteHost, Properties } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import {
   ALL_SECTIONS, isCollapsed, linkRequests, loadSections, resolveSections, withCollapsed, type SectionId, type SectionState,
 } from "./panel-layout";
 import { storeSections, usePanelSections } from "./panel-sections";
+import { attachmentKind } from "./attachment-info";
 export { CustomiseSections } from "./panel-sections";
 import { useSettings } from "./settings";
 
@@ -274,4 +275,25 @@ export function NoteSections({ host, path, revision, refresh, onOpen, properties
     ),
     info: info ?? undefined,
   }} />;
+}
+
+/**
+ * An open attachment's panel: Info (kind and folder), always open. Backlinks
+ * wait for a core query that resolves links to any file type: the note graph
+ * holds notes only, and showing "nothing links here" for an embedded image
+ * would be wrong.
+ */
+export function AttachmentSections({ path, kind }: { path: string; kind: FileKind }) {
+  const folder = path.includes("/") ? path.split("/").slice(0, -1).join(" / ") : t("panel.vaultRoot", "Vault");
+  return (
+    <div className="panel-section ctx-section" data-panel-section="info" role="group" aria-label={t("panel.info", "Info")}>
+      <header><h3 className="panel-section-heading">{t("panel.info", "Info")}</h3></header>
+      <div className="panel-section-body">
+        <dl className="panel-info">
+          <dt>{t("panel.kind", "Kind")}</dt><dd>{attachmentKind(path, kind)}</dd>
+          <dt>{t("panel.folder", "Folder")}</dt><dd>{folder}</dd>
+        </dl>
+      </div>
+    </div>
+  );
 }
