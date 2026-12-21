@@ -223,7 +223,11 @@ Settings). The header has a scrollable date strip, Today and the Editor/Outline/
 
 ### Graph
 
-Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state.
+Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state. Opening a note from the graph gives the Context panel its maximum width, unless the width was set by hand; switching the main tab to another note restores the Context view.
+
+### Comments
+
+Obsidian `%%…%%` comments stay out of the note text, with a dotted anchor. On desktop the cards float in the free right margin; when that margin is small the text column gives up a little width but keeps its left edge. On phones a marker opens the comments in a sheet.
 
 ### Canvas
 
