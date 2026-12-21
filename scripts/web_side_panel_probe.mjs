@@ -86,12 +86,17 @@ async function phoneExplorer(page) {
   await page.locator('nav[aria-label="Main"] button').filter({ hasText: "Explorer" }).first().click();
   await page.locator('nav[aria-label="Files"]').waitFor({ timeout: 20000 });
 }
+/**
+ * The phone's open note: its editor under the note's header. The header itself
+ * can be empty (a note whose title heading is in the body shows no file-name
+ * line), so it is not the thing to wait for.
+ */
+const phoneNote = (page, path) => page.locator(`.phone-doc section:has(> .note-header[data-path="${path}"]) > .preview`).first();
 async function openNote(page, path, phone = false) {
   if (phone) await phoneExplorer(page);
   await page.locator(`[data-open-path="${path}"]`).first().click();
-  const opened = phone ? `.phone-doc .note-header[data-path="${path}"]`
-    : `.workspace-tab[data-tab-path="${path}"][data-active="true"]`;
-  await page.locator(opened).first().waitFor({ timeout: 20000 });
+  await (phone ? phoneNote(page, path)
+    : page.locator(`.workspace-tab[data-tab-path="${path}"][data-active="true"]`).first()).waitFor({ timeout: 20000 });
   if (!phone) await page.locator(".preview").first().waitFor({ timeout: 20000 });
   await settle(page);
 }
