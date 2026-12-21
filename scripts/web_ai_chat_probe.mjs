@@ -63,6 +63,8 @@ async function attempt(label, fn) {
 }
 
 const PROVIDER = "https://ai.probe.test/v1";
+/** A second server the user can switch to. */
+const PROVIDER2 = "https://other.probe.test/v1";
 const KEY = "probe-key-7f3a91";
 const HUB = "# Hub\n\nSee [[Leaf]] for more.\n";
 const FILES = { "Hub.md": HUB, "Leaf.md": "# Leaf\n\nBack to [[Hub]].\n" };
@@ -104,7 +106,7 @@ function script(body) {
 }
 
 async function fakeProvider(page, log, { refuse = false } = {}) {
-  await page.route(`${PROVIDER}/**`, async (route) => {
+  await page.route(/^https:\/\/(ai|other)\.probe\.test\/v1\//, async (route) => {
     const request = route.request();
     const headers = request.headers();
     const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST, OPTIONS" };
@@ -162,6 +164,24 @@ async function consent(scope, answer, label) {
   });
   return items;
 }
+/** WCAG contrast of an element's text against the nearest opaque background. */
+const contrastOf = (locator) => locator.evaluate((node) => {
+  const rgb = (value) => (value.match(/[\d.]+/g) ?? []).map(Number);
+  const lum = ([r, g, b]) => {
+    const c = [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  let back = node;
+  let bg = [255, 255, 255];
+  while (back) {
+    const parts = rgb(getComputedStyle(back).backgroundColor);
+    if (parts.length >= 3 && (parts.length < 4 || parts[3] > 0.9)) { bg = parts.slice(0, 3); break; }
+    back = back.parentElement;
+  }
+  const [a, b] = [lum(rgb(getComputedStyle(node).color)), lum(bg)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+});
+
 /** Every IndexedDB record of the AI secrets store, as bytes and text the page can see. */
 const secretRecords = (page) => page.evaluate(() => new Promise((resolve) => {
   const open = indexedDB.open("pkm-ai-secrets");
@@ -245,6 +265,11 @@ try {
         await send(ws, "Add a task to water the plants");
         await ws.locator(".ai-share.pending").waitFor({ timeout: 10000 });
         assert.equal(log.length, before, `${label}: nothing goes to the provider while the open note waits for consent`);
+        const stop = ws.getByRole("button", { name: "Stop", exact: true });
+        assert.equal((await stop.innerText()).trim(), "Stop", `${label}: Stop is a labelled button, not a bare ×`);
+        const noteLink = ws.locator(".ai-share.pending button.link").first();
+        const linkContrast = await contrastOf(noteLink);
+        assert.ok(linkContrast >= 4.5, `${label}: note links are readable (contrast ${linkContrast.toFixed(2)}, needs 4.5)`);
         await shot(page, "desktop-consent");
         assert.deepEqual(await consent(ws, "Send", label), [`The open noteHub${HUB.length} characters`],
           `${label}: the card names the note and its size`);
@@ -308,6 +333,32 @@ try {
         await page.locator(".ai-workspace .ai-msg.assistant").filter({ hasText: "Hello from the probe model." }).waitFor({ timeout: 10000 });
         assert.equal(log[log.length - 1].auth, `Bearer ${KEY}`, `${label}: the remembered key is used after a reload`);
         return "two conversations listed, reopened; key remembered";
+      });
+      await attempt(`${label} a new address asks again, after a reload`, async () => {
+        await page.evaluate((next) => localStorage.setItem("pkm-ai", JSON.stringify({
+          ...JSON.parse(localStorage.getItem("pkm-ai") ?? "{}"), baseUrl: next, attachOpenNote: false })), PROVIDER2);
+        await page.reload();
+        await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+        await page.locator('[data-open-path="Hub.md"]').first().waitFor({ timeout: 20000 });
+        await openWorkspace(page);
+        const ws = page.locator(".ai-workspace");
+        await page.locator(".ai-history-list").getByRole("button", { name: "Add a task to water the plants", exact: true }).click();
+        const before = log.length;
+        await send(ws, "What did we change?");
+        const card = ws.locator(".ai-share.pending");
+        await card.waitFor({ timeout: 10000 });
+        assert.match(await card.locator("header b").innerText(), /^Send to other\.probe\.test\?$/);
+        assert.match(await card.locator(".ai-share-note").innerText(), /ai\.probe\.test/, `${label}: the card names the earlier address`);
+        const items = await card.locator("li").evaluateAll((nodes) => nodes.map((node) => node.textContent));
+        assert.deepEqual(items.map((item) => item.replace(/\d+ characters$/, "")), ["Earlier: The open noteHub", "Earlier: ReadHub"]);
+        assert.equal(log.length, before, `${label}: nothing goes to the new address while the card waits`);
+        await shot(page, "desktop-address-changed");
+        await consent(ws, "Don't send", label);
+        await ws.locator(".ai-msg.assistant").last().waitFor({ timeout: 10000 });
+        const sent = log[log.length - 1];
+        assert.match(sent.url, /other\.probe\.test/);
+        assert.ok(!sent.body.includes("See [[Leaf]]"), `${label}: the earlier note stays away from the new address`);
+        return "asked with the earlier items; Don't send kept them away";
       });
       await attempt(`${label} the key never reaches the page`, async () => {
         assert.ok(!(await pageText(page)).includes(KEY), `${label}: key text in the page`);

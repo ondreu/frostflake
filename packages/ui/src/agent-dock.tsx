@@ -101,6 +101,8 @@ function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>
   return (
     <article className={`ai-share ${entry.status}`} aria-label={title}>
       <header><Icon name="shield" /><b>{title}</b><small>{characters(total)}</small></header>
+      {entry.previous && <p className="ai-share-note">{t("ai.share.previous",
+        "This conversation was sent to {host} until now. The address changed, so what it holds is asked about again.", { host: entry.previous })}</p>}
       <ul>{entry.items.map((item, index) => <li key={index}>
         <span>{item.label}</span>
         {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>
@@ -194,7 +196,7 @@ function Composer({ host, notePath, onChanged, ready, onSetup, compact = false, 
           ? config.writeMode === "read" ? t("ai.mode.readShort", "Read only") : t("ai.mode.confirmShort", "Changes wait for you")
           : <button type="button" className="link" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>}</small>}
         {running
-          ? <button type="button" className="icobtn ai-stop" aria-label={t("ai.stop", "Stop")} title={t("ai.stop", "Stop")} onClick={stopChat}><Icon name="x" /></button>
+          ? <button type="button" className="secondary ai-stop" onClick={stopChat}><Icon name="square" />{t("ai.stop", "Stop")}</button>
           : <button type="submit" className="icobtn ai-send" disabled={!ready || !text.trim()} aria-label={t("ai.send", "Send message")}><Icon name="arrowUp" /></button>}
       </div>
     </form>

@@ -5,9 +5,9 @@ import {
   setKeyVault, writeAiConfig, writeAiKey, type AiConfig, type KeyVault,
 } from "../src/ai-config.ts";
 import { runAgent, systemPrompt, withNote, WITHHELD } from "../src/ai-agent.ts";
-import { chatState, decideChange, decideShare, resetChatStore, sendMessage, type Entry } from "../src/ai-chat-store.ts";
+import { chatState, decideChange, decideShare, reloadChatStore, resetChatStore, selectChat, sendMessage, type Entry } from "../src/ai-chat-store.ts";
 import { ProviderError, sseData, streamChat, type StreamEvent } from "../src/ai-providers.ts";
-import { planReplace, resolvePath, runTool, toolSpecs, type ProposedChange } from "../src/ai-tools.ts";
+import { planReplace, resolvePath, resultCarriesVaultContent, runTool, toolSpecs, type ProposedChange } from "../src/ai-tools.ts";
 import type { NoteHost, Snapshot } from "../src/host.ts";
 
 function memoryStore() {
@@ -228,7 +228,8 @@ function vault(files: Record<string, string>) {
     },
     async search(query: string) { return { hits: [...notes.entries()].filter(([, text]) => text.includes(query)).map(([path]) => ({ path, title: path, excerpt: "" })) }; },
   } as unknown as NoteHost;
-  return { host, notes, bump: (path: string) => revs.set(path, (revs.get(path) ?? 0) + 1) };
+  const bump = (path: string) => revs.set(path, (revs.get(path) ?? 0) + 1);
+  return { host, notes, bump };
 }
 
 test("planReplace needs exactly one match and counts bytes", () => {
@@ -352,5 +353,67 @@ test("a proposed change is never written without Apply, even with the old auto-a
   await decideChange(change.id, true);
   await done;
   assert.equal(notes.get("A.md"), "Line\n\nnew line\n");
+});
+
+const shareCards = () => entries().filter((entry) => entry.kind === "share") as Extract<Entry, { kind: "share" }>[];
+const pendingShare = () => shareCards().find((entry) => entry.status === "pending");
+const answer = (text: string) => sse([{ choices: [{ delta: { content: text }, finish_reason: "stop" }] }]);
+
+test("a new provider address asks again before earlier note content goes to it, also after a reload", async () => {
+  for (const send of [false, true]) {
+    const { bodies, fetch } = storeSetup([answer("Summary."), answer("Again."), answer("Third.")]);
+    const { host } = vault({ "Diary.md": "my secret diary" });
+    const first = sendMessage({ host, text: "Summarise", note: { path: "Diary.md", source: "my secret diary" }, fetch });
+    await until(() => !!pendingShare());
+    decideShare(pendingShare()!.id, true);
+    await first;
+    assert.equal(bodies.length, 1);
+    // The user points the app at another server, and the app reloads.
+    (globalThis as any).localStorage.setItem("pkm-ai", JSON.stringify({ provider: "openai", baseUrl: "https://other.test/v1/", model: "m", writeMode: "confirm" }));
+    reloadChatStore();
+    selectChat(chatState().conversations[0].id);
+    const second = sendMessage({ host, text: "And the rest?", fetch });
+    await until(() => !!pendingShare());
+    const card = pendingShare()!;
+    assert.equal(card.destination, "other.test");
+    assert.equal(card.previous, "ai.test");
+    assert.deepEqual(card.items.map((item) => [item.label, item.paths]), [["Earlier: The open note", ["Diary.md"]]]);
+    assert.equal(bodies.length, 1, "nothing goes to the new address while the card waits");
+    decideShare(card.id, send);
+    await second;
+    assert.equal(bodies[1].includes("my secret diary"), send, send ? "a yes sends the history" : "a no keeps the note away from the new address");
+    assert.equal(bodies[1].includes("Summary."), send, "a no also keeps replies based on it away");
+    // Same address again: no new question.
+    reloadChatStore();
+    selectChat(chatState().conversations[0].id);
+    await sendMessage({ host, text: "Thanks", fetch });
+    assert.equal(shareCards().filter((entry) => entry.status === "pending").length, 0);
+    assert.equal(bodies.length, 3);
+  }
+});
+
+test("a failed write asks before its note path goes to the model", async () => {
+  assert.equal(resultCarriesVaultContent("replace_in_note", "The user did not apply this change (declined)."), false);
+  assert.equal(resultCarriesVaultContent("replace_in_note", "Done: Edit Private/Hub.md."), false);
+  assert.equal(resultCarriesVaultContent("replace_in_note", "Failed: No note matches “x”."), true);
+  for (const send of [false, true]) {
+    const { bodies, fetch } = storeSetup([
+      sse([toolChunk("c1", "replace_in_note", { path: "Hub", find: "old", replace: "new" })]),
+      answer("I could not."),
+    ]);
+    const { host, bump } = vault({ "Private/Hub.md": "old text" });
+    const done = sendMessage({ host, text: "Fix the hub", fetch });
+    await until(() => entries().some((entry) => entry.kind === "change"));
+    const change = entries().find((entry) => entry.kind === "change")!;
+    bump("Private/Hub.md"); // changed elsewhere before Apply: the write fails
+    await decideChange(change.id, true);
+    await until(() => !!pendingShare());
+    const card = pendingShare()!;
+    assert.deepEqual(card.items.map((item) => [item.label, item.paths]), [["Outcome of “Edit Private/Hub.md”", ["Private/Hub.md"]]]);
+    assert.equal(bodies.length, 1, "the failure waits for consent");
+    decideShare(card.id, send);
+    await done;
+    assert.equal(bodies[1].includes("Private/Hub.md"), send);
+  }
   delete (globalThis as any).localStorage;
 });

@@ -4,7 +4,7 @@
 import { loadAiKey, readAiConfig, readAiKey, redactKey } from "./ai-config.ts";
 import { runAgent, systemPrompt, titleFrom, withNote } from "./ai-agent.ts";
 import { ProviderError, streamChat, type ChatTurn } from "./ai-providers.ts";
-import { carriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
+import { resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import type { NoteHost } from "./host.ts";
 
 export type ChangeStatus = "pending" | "applying" | "applied" | "declined" | "undone" | "failed";
@@ -18,10 +18,16 @@ export type Entry =
   | { kind: "assistant"; id: string; text: string; streaming?: boolean }
   | { kind: "activity"; id: string; label: string; paths: string[] }
   | { kind: "change"; id: string; title: string; preview: ChangePreview; status: ChangeStatus; note?: string; canUndo?: boolean }
-  | { kind: "share"; id: string; destination: string; items: ShareItem[]; status: ShareStatus }
+  | { kind: "share"; id: string; destination: string; items: ShareItem[]; status: ShareStatus; previous?: string }
   | { kind: "error"; id: string; text: string };
 
-export type Conversation = { id: string; title: string; updated: number; entries: Entry[]; turns: ChatTurn[] };
+export type Conversation = {
+  id: string; title: string; updated: number; entries: Entry[]; turns: ChatTurn[];
+  /** The provider address the turns were last sent to. */
+  address?: string;
+  /** The vault content the turns hold, as the user consented to send it. */
+  shared?: ShareItem[];
+};
 
 export type ChatState = {
   conversations: Conversation[];
@@ -162,14 +168,28 @@ export function decideShare(entryId: string, send: boolean) {
   resolve(send);
 }
 
-/** Shows what would be sent and waits for the user; stopping the reply answers no. */
-function askShare(conversationId: string, destination: string, items: ShareItem[], signal: AbortSignal): Promise<boolean> {
+/** Shows what would be sent and waits for the user; stopping the reply answers no. A yes records what the turns now hold. */
+async function askShare(conversationId: string, destination: string, items: ShareItem[], signal: AbortSignal, previous?: string): Promise<boolean> {
   const entryId = newId("s");
-  update(conversationId, (current) => ({ ...current, entries: [...current.entries, { kind: "share", id: entryId, destination, items, status: "pending" }] }));
-  return new Promise<boolean>((resolve) => {
+  update(conversationId, (current) => ({ ...current, entries: [...current.entries,
+    { kind: "share", id: entryId, destination, items, status: "pending", ...(previous ? { previous } : {}) }] }));
+  const send = await new Promise<boolean>((resolve) => {
     shares.set(entryId, resolve);
     signal.addEventListener("abort", () => decideShare(entryId, false), { once: true });
   });
+  if (send && !previous) update(conversationId, (current) => ({ ...current,
+    shared: [...sharedIn({ ...current, entries: current.entries.filter((entry) => entry.id !== entryId) }), ...items] }));
+  return send;
+}
+
+/** What vault content a conversation's turns hold (older ones: every item sent). */
+function sharedIn(conversation: Conversation): ShareItem[] {
+  return conversation.shared ?? conversation.entries.flatMap((entry) => entry.kind === "share" && entry.status === "sent" && !entry.previous ? entry.items : []);
+}
+
+/** The address requests go to, compared as written apart from trailing slashes. */
+function addressOf(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "");
 }
 
 /** The provider's host, as the consent card names it. */
@@ -223,6 +243,17 @@ export async function sendMessage(options: SendOptions) {
   controller = new AbortController();
   const signal = controller.signal;
   const destination = destinationOf(config.baseUrl);
+  // Earlier vault content goes to a new address only with a new yes; a no keeps
+  // the earlier exchange (replies quoting notes included) away from it.
+  const address = addressOf(config.baseUrl);
+  const before = currentConversation();
+  const earlier = before ? sharedIn(before) : [];
+  if (before && before.address !== address && earlier.length) {
+    const previous = before.address ? destinationOf(before.address) : "another address";
+    const send = await askShare(id, destination, earlier.map((item) => ({ ...item, label: `Earlier: ${item.label}` })), signal, previous);
+    if (!send) update(id, (current) => ({ ...current, turns: [], shared: [] }));
+  }
+  update(id, (current) => ({ ...current, address }));
   // The open note goes only after the user has seen it named and sized, and said yes.
   let note = options.note ?? null;
   if (note) {
@@ -269,13 +300,14 @@ export async function sendMessage(options: SendOptions) {
         }
         update(id, (current) => ({ ...current, updated: Date.now(), turns: [...current.turns, turn] }));
       },
-      private: (call) => carriesVaultContent(call.name),
+      private: (call, result) => resultCarriesVaultContent(call.name, result),
       share: (results) => askShare(id, destination, results.map(({ call, result }) => ({
-        label: reads.get(call.id)?.label ?? call.name, paths: reads.get(call.id)?.paths ?? [], size: result.length,
+        label: reads.get(call.id)?.label ?? `Result of ${call.name.replace(/_/g, " ")}`, paths: reads.get(call.id)?.paths ?? [], size: result.length,
       })), signal),
       runTool: (call) => runTool(call, {
         host: options.host, mode: config.writeMode, changed: options.changed,
         report(activity) {
+          if (activity.kind === "change") reads.set(call.id, { label: `Outcome of “${activity.label}”`, paths: [activity.change.preview.path] });
           if (activity.kind === "read") {
             reads.set(call.id, { label: activity.label, paths: activity.paths });
             update(id, (current) => ({ ...current, entries: [...current.entries, { kind: "activity", id: newId("r"), label: activity.label, paths: activity.paths }] }), false);
@@ -304,6 +336,13 @@ export async function sendMessage(options: SendOptions) {
     controller = null;
     set({ ...chatState(), running: false });
   }
+}
+
+/** For tests: what a reload leaves, only what was kept on the device. */
+export function reloadChatStore() {
+  state = null;
+  live.clear();
+  shares.clear();
 }
 
 /** For tests: forget everything in memory. */

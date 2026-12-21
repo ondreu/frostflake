@@ -13,7 +13,7 @@ export type AgentRun = {
   onText?: (delta: string, fresh: boolean) => void;
   onTurn?: (turn: ChatTurn) => void;
   /** Whether a tool's result carries vault content, which needs the user's consent before it is sent. */
-  private?: (call: ToolCall) => boolean;
+  private?: (call: ToolCall, result: string) => boolean;
   /**
    * Asked once per step, before the model receives that step's private results;
    * false keeps them on this device and the model is told so.
@@ -51,7 +51,7 @@ export async function runAgent(run: AgentRun): Promise<ChatTurn[]> {
       results.push({ call, result: await run.runTool(call) });
     }
     // Nothing from the vault leaves the device before the user has seen it and said yes.
-    const held = results.filter(({ call }) => run.private?.(call) ?? true);
+    const held = results.filter(({ call, result }) => run.private?.(call, result) ?? true);
     const send = !held.length || !run.share || await run.share(held);
     if (run.signal?.aborted) throw new DOMException("Stopped", "AbortError");
     for (const { call, result } of results) {

@@ -90,3 +90,13 @@ desktop app). Local servers must allow the app's origin (CORS; for Ollama
   or a folder; images.
 - Running the chat probe in the `web-firefox` CI job (it runs in Chromium
   through `scripts/web_checks.sh`).
+
+### Second review (December 21)
+
+- Consent is per provider address. A conversation keeps the address it was
+  sent to and what vault content it holds; a different address asks for that
+  content again before the next message, and a no drops it from the model's
+  history.
+- Write outcomes other than the fixed ones (off, declined, applied) are vault
+  content: a failure is asked about like a read.
+- Stop is a labelled button; chat note links look like note wikilinks.

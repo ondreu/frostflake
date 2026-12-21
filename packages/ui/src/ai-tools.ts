@@ -83,9 +83,18 @@ const WRITE_TOOLS: ToolSpec[] = [
 
 const WRITE_NAMES = new Set(WRITE_TOOLS.map((tool) => tool.name));
 
-/** Whether a tool's result can carry vault content (every tool but the writes, which answer only with their outcome). */
-export function carriesVaultContent(name: string): boolean {
-  return !WRITE_NAMES.has(name);
+const WRITES_OFF = "Writing is turned off for the AI in Settings. Tell the user what you would change instead.";
+const DECLINED = "The user did not apply this change (declined).";
+
+/**
+ * Whether a tool's result can carry vault content and so needs the user's
+ * consent before the model gets it: every read, and every write outcome but
+ * the fixed ones. A failure can name a note path or describe the note, so it
+ * is asked about; "applied" names only the change the user saw and applied.
+ */
+export function resultCarriesVaultContent(name: string, result: string): boolean {
+  if (!WRITE_NAMES.has(name)) return true;
+  return !(result === WRITES_OFF || result === DECLINED || /^Done: (Edit|Add to|Create|Move) [^\n]*\.$/.test(result));
 }
 
 /** The tools offered for a host and write mode. */
@@ -241,11 +250,11 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
   const args = call.args;
   try {
     if (WRITE_NAMES.has(call.name)) {
-      if (context.mode === "read") return "Writing is turned off for the AI in Settings. Tell the user what you would change instead.";
+      if (context.mode === "read") return WRITES_OFF;
       const change = await proposeWrite(call, context);
       context.report?.({ kind: "change", label: change.title, change });
       const decision = await context.approve(change);
-      if (!decision.applied) return `The user did not apply this change (${decision.reason}).`;
+      if (!decision.applied) return decision.reason === "declined" ? DECLINED : `The user did not apply this change (${decision.reason}).`;
       context.changed?.(decision.path);
       return `Done: ${change.title}.`;
     }

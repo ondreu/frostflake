@@ -104,3 +104,29 @@ exist without one. Runs on the rebased head, Chromium: side panel 15/15 and
 AI chat 8/8 (light and dark), AI surfaces 4/4, `web_shell.mjs`, graph panel
 8/8, hearth fixes, all unit tests (833). `after-desktop-ai-alone*`: the chat
 dock alone in the right column.
+
+## Second review fixes (December 21)
+
+1. **A new provider address asks again.** A conversation remembers the
+   address its turns went to and the vault content they hold (as consented).
+   When the address in Settings differs, also after a reload, the next message
+   first shows "Send to {new host}?" with the earlier items ("Earlier: …") and
+   a line naming the earlier host. Nothing goes out while it waits; Don't send
+   drops the earlier exchange from what the model gets (the conversation stays
+   on screen). Only the trailing slash is ignored when comparing addresses.
+2. **A failed write asks before it is sent.** A write tool's outcome is sent
+   without asking only when it is one of the fixed answers (writing off,
+   declined, "Done: {the change the user applied}"). Any other outcome (a
+   failure names the note and can describe it) goes through the consent card
+   as "Outcome of “{change}”" with the note's path.
+3. **Readable links, a real Stop.** Note links in the chat use the note
+   wikilink style (`--color-accent-ink`, underlined): contrast 6.1:1 in light
+   (was 1.4:1 with `--color-accent`) and 8.9:1 in dark. Stop is a labelled
+   secondary button with a square icon instead of a red ×.
+
+Tests: `ai-chat.test.ts` "a new provider address asks again…" (yes and no,
+across a reload) and "a failed write asks before its note path goes to the
+model" (yes and no) fail on 342372e and pass now (23/23). The probe adds the
+address-change flow after a reload, Stop's label and link contrast ≥ 4.5 in
+both themes (9/9 light and dark). Screenshots: `before-fixes-*-consent*`
+(pale links, × Stop) and `after-*`, plus `after-desktop-address-changed*`.
