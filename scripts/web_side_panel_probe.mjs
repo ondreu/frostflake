@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+// Browser probe for the right side panel, phase 1 (docs/design/side-panel.md):
+// the header names the inspected view, note sections share one frame in a
+// fixed order with counts and empty states, Info replaces the note card, and
+// a collapsed section stays collapsed after a reload.
+//
+//   node scripts/web_side_panel_probe.mjs [--browser chromium|firefox]
+//     [--screenshots] [--dark] [--store opfs|indexeddb]
+//
+// Set FROSTFLAKE_TEST_DIST to probe a bundle outside apps/web/dist.
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { mkdir, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { extname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({ options: {
+  browser: { type: "string", default: "chromium" },
+  store: { type: "string", default: "opfs" },
+  screenshots: { type: "boolean", default: false },
+  dark: { type: "boolean", default: false },
+} });
+assert.ok(["chromium", "firefox"].includes(values.browser), "bad browser");
+assert.ok(["opfs", "indexeddb"].includes(values.store), "bad store");
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const root = resolve(new URL("../", import.meta.url).pathname);
+const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
+const shotDir = join(root, "test-results", `side-panel-${values.browser}`);
+if (values.screenshots) await mkdir(shotDir, { recursive: true });
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  const file = resolve(dist, `.${path === "/" ? "/index.html" : path}`);
+  const info = await stat(file).catch(() => null);
+  if (!file.startsWith(`${dist}/`) || !info?.isFile()) { response.writeHead(404).end(); return; }
+  response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
+  createReadStream(file).pipe(response);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const url = `http://127.0.0.1:${server.address().port}/?store=${values.store}`;
+const executablePath = values.browser === "chromium" ? process.env.FF_CHROMIUM_PATH : process.env.FF_FIREFOX_PATH;
+const browser = await playwright[values.browser].launch(executablePath ? { executablePath } : {});
+const results = [];
+const problems = [];
+const near = (a, b, tolerance, message) => assert.ok(Math.abs(a - b) <= tolerance,
+  `${message}: ${a.toFixed(1)} vs ${b.toFixed(1)} (tolerance ${tolerance})`);
+const shot = async (page, name) => {
+  if (values.screenshots) await page.screenshot({ path: join(shotDir, `${name}${values.dark ? "-dark" : ""}.png`) });
+};
+const settle = (page) => page.waitForTimeout(250);
+async function attempt(label, fn) {
+  try {
+    const detail = await fn();
+    results.push(`PASS ${label}${detail ? `: ${detail}` : ""}`);
+  } catch (error) {
+    problems.push(`FAIL ${label}: ${error.message}`);
+  }
+}
+
+const FILES = {
+  "Hub.md": "---\nstatus: active\n---\n# Hub\n\nSee [[Leaf]] for more.\n",
+  "Leaf.md": "# Leaf\n\nBack to [[Hub]] with a few more words here.\n",
+  "Lonely.md": "# Lonely\n\nNo links at all in this note.\n",
+};
+
+async function seed(page, phone = false) {
+  if (values.dark) await page.addInitScript(() => {
+    try { localStorage.setItem("pkm-settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("pkm-settings") ?? "{}"), mode: "dark" })); }
+    catch { /* Private mode: the default theme stays. */ }
+  });
+  await page.goto(url);
+  await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+  await page.evaluate(async (entries) => {
+    for (const [path, text] of Object.entries(entries)) {
+      await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+    }
+  }, FILES);
+  await page.reload();
+  await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+  if (!phone) await page.locator('[data-open-path="Hub.md"]').first().waitFor({ timeout: 20000 });
+}
+async function phoneExplorer(page) {
+  await page.locator('nav[aria-label="Main"] button').filter({ hasText: "Explorer" }).first().click();
+  await page.locator('nav[aria-label="Files"]').waitFor({ timeout: 20000 });
+}
+async function openNote(page, path, phone = false) {
+  if (phone) await phoneExplorer(page);
+  await page.locator(`[data-open-path="${path}"]`).first().click();
+  const opened = phone ? `.phone-doc .note-header[data-path="${path}"]`
+    : `.workspace-tab[data-tab-path="${path}"][data-active="true"]`;
+  await page.locator(opened).first().waitFor({ timeout: 20000 });
+  if (!phone) await page.locator(".preview").first().waitFor({ timeout: 20000 });
+  await settle(page);
+}
+/** The panel's title and its sections, in order, as the user sees them. */
+const panel = (page) => page.evaluate(() => {
+  const aside = document.querySelector("aside.ctx");
+  if (!aside || aside.hidden) return null;
+  return {
+    label: aside.getAttribute("aria-label"),
+    title: aside.querySelector(".ctx-head h2")?.textContent?.trim() ?? "",
+    text: aside.textContent ?? "",
+    sections: Array.from(aside.querySelectorAll("[data-panel-section]")).map((section) => {
+      const toggle = section.querySelector(":scope > header button[aria-expanded]");
+      return {
+        id: section.getAttribute("data-panel-section"),
+        title: toggle?.querySelector(".panel-section-title")?.textContent?.trim() ?? null,
+        count: toggle?.querySelector(".count")?.textContent?.trim() ?? null,
+        expanded: toggle?.getAttribute("aria-expanded") ?? null,
+        empty: section.querySelector(".ctx-empty:not([hidden])")?.textContent?.trim() ?? null,
+        body: section.querySelector(".panel-section-body")?.textContent ?? "",
+      };
+    }),
+  };
+});
+const section = (state, id) => state?.sections.find((entry) => entry.id === id);
+async function waitLinks(page) {
+  await page.waitForFunction(() => document.querySelector('[data-panel-section="backlinks"] .count')?.textContent !== undefined
+    && !document.querySelector('[data-panel-section="backlinks"][aria-busy="true"]'), null, { timeout: 20000 });
+  await settle(page);
+}
+async function toggle(page, id) {
+  await page.locator(`[data-panel-section="${id}"] > header button[aria-expanded]`).click();
+  await settle(page);
+}
+
+try {
+  for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 412, height: 915 }]) {
+    const label = `${values.browser}/${viewport.name}`;
+    const page = await browser.newPage({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce" });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+      if (viewport.name === "desktop") {
+        await attempt(`${label} note sections`, async () => {
+          await seed(page);
+          await openNote(page, "Hub.md");
+          await waitLinks(page);
+          const state = await panel(page);
+          assert.ok(state, `${label}: the side panel must be open`);
+          assert.equal(state.title, "Note", `${label}: the header names what is inspected`);
+          assert.equal(state.label, "Note", `${label}: the panel's accessible name follows its title`);
+          const order = state.sections.map((entry) => entry.id);
+          const expected = ["properties", "backlinks", "outgoing", "similar", "info"].filter((id) => order.includes(id));
+          assert.deepEqual(order, expected, `${label}: section order`);
+          for (const id of ["properties", "backlinks", "outgoing", "info"]) assert.ok(order.includes(id), `${label}: section ${id} missing (${order})`);
+          assert.equal(section(state, "properties").title, "Properties");
+          assert.equal(section(state, "backlinks").title, "Backlinks");
+          assert.equal(section(state, "backlinks").count, "1", `${label}: Leaf links to Hub`);
+          assert.equal(section(state, "outgoing").title, "Links from this note");
+          assert.equal(section(state, "outgoing").count, "1");
+          assert.match(section(state, "properties").body, /status/, `${label}: the properties card sits in its section`);
+          assert.equal(section(state, "info").title, "Info");
+          assert.equal(section(state, "info").expanded, "false", `${label}: Info starts collapsed`);
+          assert.equal(await page.locator("section.ctx-card[aria-label='Open note']").count(), 0, `${label}: the old note card is gone`);
+          await shot(page, "desktop-note");
+          await toggle(page, "info");
+          const info = section(await panel(page), "info");
+          assert.equal(info.expanded, "true");
+          assert.match(info.body, /Note/, `${label}: Info names the kind`);
+          assert.match(info.body, /\d+ words/, `${label}: Info counts words`);
+          assert.doesNotMatch(info.body, /\brev\b/, `${label}: Info shows no revision hash`);
+          assert.doesNotMatch(info.body, /Hub\.md/, `${label}: Info shows no file path`);
+          await shot(page, "desktop-info");
+          await toggle(page, "info");
+          return order.join(", ");
+        });
+
+        await attempt(`${label} empty states`, async () => {
+          await openNote(page, "Lonely.md");
+          await waitLinks(page);
+          const state = await panel(page);
+          assert.equal(section(state, "backlinks").empty, "No notes link here yet.");
+          assert.equal(section(state, "backlinks").count, "0");
+          assert.ok(section(state, "outgoing"), `${label}: Links from this note stays visible when empty`);
+          assert.equal(section(state, "outgoing").empty, "This note links to no other notes.");
+          assert.equal(section(state, "properties")?.empty, "No properties.", `${label}: Properties says it is empty`);
+          await shot(page, "desktop-empty");
+          return "backlinks, links, properties";
+        });
+
+        await attempt(`${label} collapse is remembered`, async () => {
+          await toggle(page, "backlinks");
+          assert.equal(section(await panel(page), "backlinks").expanded, "false");
+          await page.reload();
+          await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+          await openNote(page, "Leaf.md");
+          await waitLinks(page);
+          const state = await panel(page);
+          assert.equal(section(state, "backlinks").expanded, "false", `${label}: Backlinks stays collapsed after a reload`);
+          assert.equal(section(state, "backlinks").count, "1", `${label}: a collapsed section still shows its count`);
+          assert.equal(section(state, "outgoing").expanded, "true", `${label}: other sections keep their own state`);
+          await toggle(page, "backlinks");
+          return "after reload";
+        });
+
+        await attempt(`${label} other views`, async () => {
+          await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+          await page.locator(".graph-tools").waitFor({ timeout: 20000 });
+          await settle(page);
+          const graph = await panel(page);
+          assert.equal(graph.title, "Graph", `${label}: Graph view names itself`);
+          assert.doesNotMatch(graph.text, /No note selected/);
+          await shot(page, "desktop-graph");
+          return "graph";
+        });
+        await attempt(`${label} narrowest width`, async () => {
+          await openNote(page, "Hub.md");
+          await waitLinks(page);
+          const grip = page.locator('[aria-label="Resize context panel"]');
+          await grip.focus();
+          await grip.press("Home");
+          await settle(page);
+          const min = Number(await grip.getAttribute("aria-valuemin"));
+          const width = await page.evaluate(() => document.querySelector(".right-col").getBoundingClientRect().width);
+          assert.ok(Math.abs(width - min) <= 1,
+            `${label}: section titles must not hold the panel wider than its minimum (${width.toFixed(1)} vs ${min})`);
+          return `${width.toFixed(1)}px`;
+        });
+      } else {
+        await attempt(`${label} phone unchanged`, async () => {
+          await seed(page, true);
+          await openNote(page, "Hub.md", true);
+          assert.equal(await page.locator("aside.ctx").count(), 0, `${label}: no side panel on a phone yet`);
+          await shot(page, "phone-note");
+          return "no side panel; properties stay in the note";
+        });
+      }
+      assert.deepEqual(errors, [], `${label}: page errors`);
+    } finally {
+      await page.close();
+    }
+  }
+  for (const line of [...results, ...problems]) console.log(line);
+  if (problems.length) {
+    console.error(`FAIL ${values.browser}: ${problems.length} of ${results.length + problems.length} assertions failed`);
+    process.exitCode = 1;
+  } else console.log(`PASS ${values.browser}: ${results.length} side-panel assertions`);
+} catch (error) {
+  for (const line of [...results, ...problems]) console.log(line);
+  console.error(`FAIL ${values.browser}: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  server.close();
+}
