@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addedLine, contactLine, mapLayout, meshSummary, seenAgo, type DeviceMap, type MapDevice } from "../src/devices.ts";
+import { addedDevices, addedLine, contactLine, mapLayout, meshSummary, seenAgo, type DeviceMap, type MapDevice } from "../src/devices.ts";
 
 const device = (name: string, status: MapDevice["status"], extra: Partial<MapDevice> = {}): MapDevice => ({
-  name, fingerprint: "0123456789abcdef", status, added_by: null, last_session_at: null, sessions: 0, via: null, active: false, ...extra,
+  name, fingerprint: "0123456789abcdef", status, added_by: null, added: [], last_session_at: null, sessions: 0, via: null, active: false, ...extra,
 });
 const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({
-  as_of: 10_000, state, devices, last_round_at: 9_990, next_round_at: 10_020,
+  as_of: 10_000, state, this_removed: false, devices, last_round_at: 9_990, next_round_at: 10_020,
 });
 
 test("the device map says how each device is reached and who added it", () => {
@@ -33,6 +33,16 @@ test("the pill is ok only when sync works and another device synced recently", (
   assert.deepEqual(meshSummary(map([me, device("Gone", "removed")])), { tone: "ok", label: "Only this device" });
   assert.deepEqual(meshSummary(map([me, active], "error")), { tone: "trouble", label: "Sync problem" });
   assert.deepEqual(meshSummary(map([me], "starting")), { tone: "busy", label: "Connecting" });
+});
+
+test("a removed device says so instead of waiting, and removal offers what a device added", () => {
+  const phone = device("Phone", "member", { fingerprint: "b".repeat(16) });
+  const gone = device("Gone", "removed", { fingerprint: "c".repeat(16) });
+  const laptop = device("Laptop", "member", { added: [phone.fingerprint, gone.fingerprint] });
+  const all = map([device("Desktop", "this"), laptop, phone, gone]);
+  assert.deepEqual(addedDevices(all, laptop).map((one) => one.name), ["Phone"]);
+  assert.deepEqual(addedDevices(all, phone), []);
+  assert.deepEqual(meshSummary({ ...all, this_removed: true }), { tone: "trouble", label: "This device was removed" });
 });
 
 test("this device sits in the middle and the others around it; removed ones are not placed", () => {

@@ -20,7 +20,7 @@ use std::{
 
 use pkm_mesh_native::{
     config::MeshConfig,
-    service::MeshService,
+    service::{MeshService, RemoveError},
     setup::{self, JoinError, KitDraft, PairingHost, PairingStatus},
     state::MeshState,
 };
@@ -1369,6 +1369,46 @@ pub async fn mesh_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(
             .map_err(|error| worker_failed("mesh_cancel_pairing", &error))?;
     }
     Ok(())
+}
+
+/// Removes devices from the group by the fingerprints the device map shows.
+#[tauri::command]
+pub async fn mesh_remove_devices(
+    session: tauri::State<'_, Session>,
+    fingerprints: Vec<String>,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        running(&open)?
+            .service
+            .remove_devices(&fingerprints)
+            .map_err(|error| match error {
+                RemoveError::Unknown => failed(
+                    "unknown_device",
+                    "The device list has changed. Check it and try again.",
+                ),
+                RemoveError::NotAMember => failed(
+                    "not_a_member",
+                    "This device was removed from the group, so it cannot remove others.",
+                ),
+                RemoveError::ThisDevice => failed(
+                    "this_device",
+                    "This device cannot remove itself. Remove it from another device.",
+                ),
+                RemoveError::Busy => failed(
+                    "sync_busy",
+                    "Another device is being added right now. Finish that, then try again.",
+                ),
+                RemoveError::Save(error) => {
+                    log_line!("pkm-desktop: mesh: removal not saved: {error}");
+                    failed(
+                        "remove_not_saved",
+                        "The device is removed, but this could not be saved yet. Keep the app open and check that this computer has free space.",
+                    )
+                }
+            })
+    })
+    .await
 }
 
 /// Devices on the local network waiting to add this one, as addresses.

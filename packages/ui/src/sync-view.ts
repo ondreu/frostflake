@@ -61,6 +61,10 @@ export function serverGlance(status: ServerSyncView, server?: string | null): Sy
 export function meshGlance(map: DeviceMap): SyncGlance {
   const direct = t("sync.glance.direct", "Directly between your devices");
   const others = map.devices.filter((device) => device.status === "member");
+  if (map.this_removed) return {
+    tone: "trouble", title: t("sync.glance.removed", "This device was removed"),
+    lines: [t("sync.glance.meshRemovedHint", "It keeps the notes it already has, but it no longer syncs with your other devices.")],
+  };
   if (map.state === "error") return {
     tone: "trouble", title: t("sync.glance.meshProblem", "Sync could not read or write the vault folder"),
     lines: [t("sync.glance.meshProblemHint", "Changes stay on this device until it works again.")],

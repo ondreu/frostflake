@@ -283,6 +283,25 @@ fn the_map_names_who_added_each_device_and_which_are_active() {
         ]
     );
     assert_eq!(map.devices[1].fingerprint, laptop.hex()[..16]);
+    // What removing each device offers to take along: the laptop brought in
+    // the phone; nothing is offered for this device or a removed one.
+    assert_eq!(map.devices[1].added, [phone.hex()[..16].to_owned()]);
+    assert!([0, 2, 3].iter().all(|at| map.devices[*at].added.is_empty()));
+    assert!(!map.this_removed);
+    // Seen from the laptop, the desktop's additions stop at the laptop:
+    // neither it nor the phone it brought in is offered.
+    let mut from_laptop = status.clone();
+    from_laptop.device = laptop;
+    for view in &mut from_laptop.devices {
+        view.status = match view.key {
+            key if key == laptop => DeviceStatus::ThisDevice,
+            key if key == stolen => DeviceStatus::Removed,
+            _ => DeviceStatus::Member,
+        };
+    }
+    let seen = device_map(&from_laptop, now, 30);
+    let desktop = seen.devices.iter().find(|d| d.name == "Desktop").unwrap();
+    assert_eq!((desktop.status, desktop.added.len()), ("member", 0));
     // Nothing that locates a device: no address, no full key.
     let json = serde_json::to_string(&map).unwrap();
     assert!(

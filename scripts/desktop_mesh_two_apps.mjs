@@ -261,7 +261,18 @@ try {
     assert.doesNotMatch(text, /[0-9a-f]{64}/, "no full key is shown");
   }
 
-  console.log("Two desktop apps paired over loopback and synced a note byte for byte.");
+  console.log("two-app: removing the second device from the first");
+  await first.click(await first.css(".device-list button[aria-label='Remove Laptop']"));
+  await first.click(await first.button("Remove device"));
+  await first.until(`return [...document.querySelectorAll('.device-list li[data-status=removed] .device-name')]
+    .some((item) => item.textContent === 'Laptop')`);
+  assert.equal(await first.run("return document.querySelectorAll('.device-list button').length"), 0, "a removed device has nothing to remove");
+  assert.deepEqual(await readFile(target), note, "the removed device keeps the notes it already had");
+  // Discovery is off here, so the apps do not meet again; that the removed
+  // device hears of it and gets nothing new is tested in
+  // crates/pkm-mesh-native/tests/service.rs.
+
+  console.log("Two desktop apps paired over loopback, synced a note byte for byte, and one removed the other.");
 } finally {
   for (const { url, id } of sessions) await webdriver(url, "DELETE", `/session/${id}`).catch(() => {});
   if (secondDriverProcess) {

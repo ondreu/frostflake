@@ -16,6 +16,7 @@ export const tauriSyncSetup: SyncSetupHost = {
   cancelPairing: () => invoke("mesh_pairing_cancel"),
   findDevices: () => invoke<string[]>("mesh_find_devices"),
   join: (address, code, name) => invoke("mesh_join", { address, code, name }),
+  removeDevices: (fingerprints) => invoke("mesh_remove_devices", { fingerprints }),
   serverNeedsKit: () => invoke<boolean>("server_needs_kit"),
   serverNewKit: (passphrase = "") => invoke<KitView>("server_new_kit", { passphrase }),
   serverSetup: (address, setupCode, name, answers, restore) => invoke("server_setup", { server: address, setupCode, name, answers, restore }),

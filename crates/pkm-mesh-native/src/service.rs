@@ -8,7 +8,7 @@ use std::{
     collections::BTreeSet,
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -88,6 +88,26 @@ impl MeshStatus {
         self.recent_writes.last().map(|(at, _)| *at)
     }
 }
+
+/// Why [`MeshService::remove_devices`] did not finish. Nothing was removed,
+/// except for `Save`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemoveError {
+    /// A fingerprint names no current member, or more than one.
+    Unknown,
+    /// This device was removed itself, so its removals would not count.
+    NotAMember,
+    /// The list includes this device.
+    ThisDevice,
+    /// Another device is being added right now.
+    Busy,
+    /// The devices are removed in memory, but that could not be written to
+    /// this device's state folder. Every round tries again.
+    Save(String),
+}
+
+/// How long a removal waits for a session or a pairing to let go.
+const REMOVE_WAIT: Duration = Duration::from_secs(10);
 
 pub struct MeshService {
     state: Mutex<MeshState>,
@@ -286,6 +306,61 @@ impl MeshService {
             self.round_soon();
         }
         Ok(done)
+    }
+
+    /// Removes the members with these fingerprints (as the device map shows
+    /// them): all of them or, when one cannot be removed, none. The removal
+    /// is saved before this returns; the others learn of it in the round
+    /// that starts now, or whenever they next meet a device that knows.
+    pub fn remove_devices(&self, fingerprints: &[String]) -> Result<(), RemoveError> {
+        let mut state = self.lock_within(REMOVE_WAIT).ok_or(RemoveError::Busy)?;
+        let members = state.device.roster.members();
+        if !members.contains_key(&state.device.member_key()) {
+            return Err(RemoveError::NotAMember);
+        }
+        let mut keys = BTreeSet::new();
+        for fingerprint in fingerprints {
+            let mut matching = members
+                .keys()
+                .filter(|key| key.hex()[..16] == **fingerprint);
+            match (matching.next(), matching.next()) {
+                (Some(key), None) => keys.insert(*key),
+                _ => return Err(RemoveError::Unknown),
+            };
+        }
+        if keys.is_empty() {
+            return Err(RemoveError::Unknown);
+        }
+        let keys: Vec<MemberKey> = keys.into_iter().collect();
+        state
+            .device
+            .remove_each(&keys)
+            .map_err(|error| match error {
+                pkm_mesh::MembershipError::NotAMember(_) => RemoveError::NotAMember,
+                pkm_mesh::MembershipError::WouldRemoveSelf(_) => RemoveError::ThisDevice,
+            })?;
+        let saved = state.flush();
+        self.log(&format!("removed {} device(s)", keys.len()));
+        self.refresh(&state);
+        drop(state);
+        self.round_soon();
+        saved.map_err(|error| RemoveError::Save(error.to_string()))
+    }
+
+    /// The state, if it becomes free within `wait` (pairing holds it while
+    /// the user decides).
+    fn lock_within(&self, wait: Duration) -> Option<MutexGuard<'_, MeshState>> {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            match self.state.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => return None,
+            }
+        }
     }
 
     /// A note's retained mesh versions (T17), newest first. The writing
