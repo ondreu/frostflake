@@ -2415,7 +2415,7 @@ async function scenario(kind, url, workspace) {
   await waitForStored(page, HELD_CANVAS, (text) => text.includes("Alpha one"));
   assert.match(await heldEditor.innerText(), /Beta two/, "the typed card text survives the save");
   await page.keyboard.press("Control+Enter");
-  await waitForStored(page, HELD_CANVAS, (text) => text.includes('"Beta two'));
+  await waitForStored(page, HELD_CANVAS, (text) => JSON.parse(text).nodes.find((node) => node.id === "b")?.text?.includes("Beta two"));
   await holdWrites(page);
   await board.locator('.canvas-edge[data-id="e"]').focus();
   await board.getByLabel("Label", { exact: true }).fill("see it");
