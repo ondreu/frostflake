@@ -63,6 +63,7 @@ const FILES = {
   "Hub.md": "---\nstatus: active\n---\n# Hub\n\nSee [[Leaf]] for more.\n",
   "Leaf.md": "# Leaf\n\nBack to [[Hub]] with a few more words here.\n",
   "Lonely.md": "# Lonely\n\nNo links at all in this note.\n",
+  "Outlined.md": `---\ntags: [outline]\n---\n# Outlined\n\n${"Opening paragraph with enough words to take a line.\n\n".repeat(14)}## Second\n\n\`\`\`md\n# not a heading\n\`\`\`\n\n${"Middle paragraph that fills the page further down.\n\n".repeat(16)}### Third **bold**\n\n${"Closing paragraph so the last heading can reach the top.\n\n".repeat(30)}`,
 };
 
 async function seed(page, phone = false) {
@@ -163,9 +164,9 @@ try {
           assert.equal(state.title, "Note", `${label}: the header names what is inspected`);
           assert.equal(state.label, "Note", `${label}: the panel's accessible name follows its title`);
           const order = state.sections.map((entry) => entry.id);
-          const expected = ["properties", "backlinks", "outgoing", "similar", "info"].filter((id) => order.includes(id));
+          const expected = ["properties", "outline", "backlinks", "outgoing", "similar", "info"].filter((id) => order.includes(id));
           assert.deepEqual(order, expected, `${label}: section order`);
-          for (const id of ["properties", "backlinks", "outgoing", "info"]) assert.ok(order.includes(id), `${label}: section ${id} missing (${order})`);
+          for (const id of ["properties", "outline", "backlinks", "outgoing", "info"]) assert.ok(order.includes(id), `${label}: section ${id} missing (${order})`);
           assert.equal(section(state, "properties").title, "Properties");
           assert.equal(section(state, "backlinks").title, "Backlinks");
           assert.equal(section(state, "backlinks").count, "1", `${label}: Leaf links to Hub`);
@@ -300,6 +301,44 @@ try {
           await setView(page, "Preview");
           return "read-only card";
         });
+        await attempt(`${label} outline`, async () => {
+          await openNote(page, "Outlined.md");
+          const outline = page.locator('[data-panel-section="outline"]');
+          const rows = outline.locator(".panel-outline-row");
+          await rows.first().waitFor({ timeout: 20000 });
+          assert.deepEqual(await rows.allInnerTexts(), ["Outlined", "Second", "Third bold"], `${label}: headings outside code, markup removed`);
+          assert.equal(await outline.locator(".count").innerText(), "3");
+          const marked = () => outline.locator('.panel-outline-row[aria-current="location"]').allInnerTexts();
+          const headingTop = (text) => page.evaluate((text) => {
+            const pane = document.querySelector(".doc-scroll").getBoundingClientRect().top;
+            const heading = [...document.querySelectorAll(".doc-scroll .preview .unit[data-unit='heading']")]
+              .find((unit) => unit.textContent.trim() === text);
+            return heading ? heading.getBoundingClientRect().top - pane : null;
+          }, text);
+          await rows.nth(2).click();
+          await page.waitForTimeout(800);
+          const top = await headingTop("Third bold");
+          assert.ok(top !== null && top > -20 && top < 300, `${label}: clicking Third brings it to the top of the note (${top})`);
+          assert.deepEqual(await marked(), ["Third bold"], `${label}: the heading being read is marked`);
+          await shot(page, "desktop-outline");
+          await page.evaluate(() => { document.querySelector(".doc-scroll").scrollTop = 0; });
+          await page.waitForTimeout(300);
+          assert.deepEqual(await marked(), ["Outlined"], `${label}: the mark follows scrolling`);
+          await setView(page, "Source");
+          await rows.nth(1).click();
+          await settle(page);
+          const caret = await page.evaluate(() => {
+            const field = document.querySelector(".source-editor textarea[data-markdown-source]");
+            return { focused: document.activeElement === field, at: field.selectionStart, line: field.value.slice(field.selectionStart).split("\n")[0] };
+          });
+          assert.ok(caret.focused, `${label}: the Source view gets the caret`);
+          assert.equal(caret.line, "## Second", `${label}: the caret sits on the heading's line`);
+          assert.deepEqual(await marked(), ["Second"]);
+          await shot(page, "desktop-outline-source");
+          await setView(page, "Preview");
+          return "3 headings, preview jump and mark, source caret";
+        });
+
         await attempt(`${label} AI dock apart from the inspector`, async () => {
           const right = () => page.evaluate(() => {
             const column = document.querySelector(".right-col");
