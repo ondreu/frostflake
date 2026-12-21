@@ -117,9 +117,20 @@ Info (kind, folder, words; collapsed by default). Empty sections say so in
 one line. Sections can be hidden and reordered (a checkbox and Up/Down per
 section) from the panel header's Customise panel… and from Settings →
 Appearance → Side panel; the phone sheet follows the same choice, and a
-hidden section is not fetched. An open attachment shows Info (kind and folder),
-always open; its backlinks wait for a core query that resolves links to any
-file type (the note graph holds notes only). Recovery to review comes first. In the Source view Properties are shown
+hidden section is not fetched. An open attachment (image, PDF, media, text or
+any other non-note file) shows Backlinks and Info. Backlinks lists the notes
+that link to or embed the file (wikilinks, embeds such as `![[Chart.png|300]]`,
+Markdown links and images with relative or URL-encoded paths), with the same
+rows and snippets as a note's backlinks; the shared core resolves the links
+over every vault file the way Obsidian does (a written path, else the file of
+that name in the note's folder, else the shortest path). The section appears
+only when the host can run that query, so "No notes link here yet." always
+means the vault was searched; it follows the Backlinks collapse and hidden
+choice. Info (always open) gives Kind, Folder, Size ("70 bytes", "1.5 MB")
+and Modified (a local date and time) when the store keeps one; the web's
+IndexedDB and in-memory stores keep no modification time, so it is left out
+there. On a phone the attachment's ⋯ menu has Links & info, which opens the
+same sheet as a note's with Backlinks and Info. Recovery to review comes first. In the Source view Properties are shown
 read-only. While a note is peeked beside the open note, the open note's
 sections stay below the peek in one fold, and its properties stay there.
 The AI dock opens and closes on its own: with the inspector open it sits

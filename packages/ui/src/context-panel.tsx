@@ -1,13 +1,13 @@
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
-import type { BacklinkContext, FileKind, NoteHost, Properties } from "./host";
+import type { BacklinkContext, FileInfo, FileKind, NoteHost, Properties } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import {
-  ALL_SECTIONS, isCollapsed, linkRequests, loadSections, resolveSections, withCollapsed, type SectionId, type SectionState,
+  ALL_SECTIONS, isCollapsed, isHidden, linkRequests, loadSections, resolveSections, withCollapsed, type SectionId, type SectionState,
 } from "./panel-layout";
 import { storeSections, usePanelSections } from "./panel-sections";
-import { attachmentKind } from "./attachment-info";
+import { attachmentKind, fileBacklinkRows, fileSize, modifiedTime, type FileBacklinkRow } from "./attachment-info";
 export { CustomiseSections } from "./panel-sections";
 import { useSettings } from "./settings";
 
@@ -277,23 +277,66 @@ export function NoteSections({ host, path, revision, refresh, onOpen, properties
   }} />;
 }
 
+type FileLinks = { rows: FileBacklinkRow[]; total: number; shown: number } | { failed: true };
+
 /**
- * An open attachment's panel: Info (kind and folder), always open. Backlinks
- * wait for a core query that resolves links to any file type: the note graph
- * holds notes only, and showing "nothing links here" for an embedded image
- * would be wrong.
+ * An open attachment's panel: Backlinks (the notes that link to or embed the
+ * file, from the shared core's query over every file type, with the same rows
+ * as a note's backlinks) and Info (kind, folder, size, modified), always
+ * open. Backlinks appear only when the host can run that query, so "No notes
+ * link here" always means the vault was searched; Size and Modified appear
+ * once the host reports them.
  */
-export function AttachmentSections({ path, kind }: { path: string; kind: FileKind }) {
+export function AttachmentSections({ host, path, kind, refresh, onOpen }: {
+  host: Pick<NoteHost, "attachmentBacklinks" | "fileInfo">;
+  path: string;
+  kind: FileKind;
+  /** Changes when files were added, moved, or removed. */
+  refresh: number;
+  onOpen: (path: string) => void;
+}) {
   const folder = path.includes("/") ? path.split("/").slice(0, -1).join(" / ") : t("panel.vaultRoot", "Vault");
+  const saved = usePanelSections();
+  const withLinks = typeof host.attachmentBacklinks === "function" && !isHidden(saved, "backlinks");
+  const [links, setLinks] = useState<FileLinks | null>(null);
+  const [info, setInfo] = useState<FileInfo | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (withLinks) {
+      host.attachmentBacklinks!(path).then(
+        (found) => { if (live) setLinks({ rows: fileBacklinkRows(found.links), total: found.total, shown: found.links.length }); },
+        () => { if (live) setLinks({ failed: true }); },
+      );
+    }
+    host.fileInfo?.(path).then((next) => { if (live) setInfo(next); }, () => { if (live) setInfo(null); });
+    return () => { live = false; };
+  }, [host, path, refresh, withLinks]);
+  const found = links && !("failed" in links) ? links : null;
   return (
-    <div className="panel-section ctx-section" data-panel-section="info" role="group" aria-label={t("panel.info", "Info")}>
-      <header><h3 className="panel-section-heading">{t("panel.info", "Info")}</h3></header>
-      <div className="panel-section-body">
-        <dl className="panel-info">
-          <dt>{t("panel.kind", "Kind")}</dt><dd>{attachmentKind(path, kind)}</dd>
-          <dt>{t("panel.folder", "Folder")}</dt><dd>{folder}</dd>
-        </dl>
+    <>
+      {withLinks && (
+        <PanelSection id="backlinks" title={t("panel.backlinks", "Backlinks")} count={found?.rows.length} busy={!links}>
+          {links && "failed" in links && <p className="ctx-empty" role="status">{t("panel.backlinksFailed", "Backlinks could not be read.")}</p>}
+          {found && found.rows.length === 0 && <p className="ctx-empty">{t("panel.noBacklinks", "No notes link here yet.")}</p>}
+          {found?.rows.map((row) => <Backlink key={row.path} link={{ ...row, missing: false }} onOpen={onOpen} />)}
+          {found && found.total > found.shown && <small className="ctx-more">
+            {t("panel.firstLinks", "Showing the first {shown} of {total} links.", { shown: found.shown, total: found.total })}
+          </small>}
+        </PanelSection>
+      )}
+      <div className="panel-section ctx-section" data-panel-section="info" role="group" aria-label={t("panel.info", "Info")}>
+        <header><h3 className="panel-section-heading">{t("panel.info", "Info")}</h3></header>
+        <div className="panel-section-body">
+          <dl className="panel-info">
+            <dt>{t("panel.kind", "Kind")}</dt><dd>{attachmentKind(path, kind)}</dd>
+            <dt>{t("panel.folder", "Folder")}</dt><dd>{folder}</dd>
+            {info && <><dt>{t("panel.size", "Size")}</dt><dd>{fileSize(info.size)}</dd></>}
+            {info && typeof info.modified === "number" && <>
+              <dt>{t("panel.modified", "Modified")}</dt><dd>{modifiedTime(info.modified)}</dd>
+            </>}
+          </dl>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

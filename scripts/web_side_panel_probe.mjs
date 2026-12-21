@@ -65,7 +65,11 @@ const FILES = {
   "Lonely.md": "# Lonely\n\nNo links at all in this note.\n",
   // A 1×1 PNG; "base64:" values are written as bytes.
   "Chart.png": "base64:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
-  "Loose.txt": "A text file nothing links to.\n",
+  "Loose.txt": "A plain text file.\n",
+  "Never.txt": "A text file nothing links to.\n",
+  // Attachment backlinks: an embed with a width, and a wikilink to a text file.
+  "Report.md": "# Report\n\nThe trend ![[Chart.png|300]] keeps rising.\n",
+  "Index.md": "# Index\n\nRaw numbers live in [[Loose.txt]] for now.\n",
   "Outlined.md": `---\ntags: [outline]\n---\n# Outlined\n\n${"Opening paragraph with enough words to take a line.\n\n".repeat(14)}## Second\n\n\`\`\`md\n# not a heading\n\`\`\`\n\n${"Middle paragraph that fills the page further down.\n\n".repeat(16)}### Third **bold**\n\n${"Closing paragraph so the last heading can reach the top.\n\n".repeat(30)}`,
 };
 
@@ -276,20 +280,46 @@ try {
             await page.locator(`.workspace-tab[data-tab-path="${path}"][data-active="true"]`).waitFor({ timeout: 20000 });
             await page.locator(".att-view").waitFor({ timeout: 20000 });
             await settle(page);
+            // Backlinks, when shown, finish loading before the panel is read.
+            await page.waitForFunction(() => !document.querySelector('[data-panel-section="backlinks"][aria-busy="true"]'),
+              null, { timeout: 20000 });
+            await settle(page);
           };
           await openFile("Chart.png");
           await shot(page, "desktop-attachment");
           const state = await panel(page);
           assert.equal(state.title, "Attachment", `${label}: the header names an attachment`);
-          assert.deepEqual(state.sections.map((entry) => entry.id), ["info"], `${label}: Info, open (no folding)`);
+          assert.deepEqual(state.sections.map((entry) => entry.id), ["backlinks", "info"], `${label}: Backlinks, then Info`);
           assert.doesNotMatch(state.text, /No note selected|Nothing to inspect/);
-          assert.match(section(state, "info").body, /KindPNG image/, `${label}: Info names the kind`);
-          assert.match(section(state, "info").body, /FolderVault/, `${label}: Info names the folder`);
+          const info = section(state, "info");
+          assert.match(info.body, /KindPNG image/, `${label}: Info names the kind`);
+          assert.match(info.body, /FolderVault/, `${label}: Info names the folder`);
+          assert.match(info.body, /Size70 bytes/, `${label}: Info gives the size`);
+          if (values.store === "opfs") assert.match(info.body, /Modified\S.*\d{4}/, `${label}: Info gives the modified date`);
+          const back = section(state, "backlinks");
+          assert.equal(back.title, "Backlinks");
+          assert.equal(back.count, "1", `${label}: one note embeds the chart`);
+          assert.equal(back.empty, null, `${label}: no empty state when a note links here`);
+          const row = page.locator('[data-panel-section="backlinks"] .ctx-backlink');
+          assert.equal(await row.locator(".ctx-backlink-title").innerText(), "Report");
+          assert.equal(await row.locator(".ctx-snippet").innerText(), "The trend ![[Chart.png|300]] keeps rising.");
+          assert.equal(await row.locator(".ctx-snippet mark").innerText(), "![[Chart.png|300]]", `${label}: the embed is marked`);
           assert.equal(await page.getByRole("button", { name: "Customise panel…" }).count(), 0,
             `${label}: an attachment's panel offers no customising`);
           await openFile("Loose.txt");
-          assert.match(section(await panel(page), "info").body, /KindText/);
-          return "header, Info kind and folder";
+          const loose = await panel(page);
+          assert.match(section(loose, "info").body, /KindText/);
+          assert.equal(section(loose, "backlinks").count, "1", `${label}: Index links the text file`);
+          assert.match(section(loose, "backlinks").body, /Index.*Raw numbers live in \[\[Loose\.txt\]\] for now\./);
+          await openFile("Never.txt");
+          const never = await panel(page);
+          assert.equal(section(never, "backlinks").count, "0");
+          assert.equal(section(never, "backlinks").empty, "No notes link here yet.", `${label}: the real empty state`);
+          await shot(page, "desktop-attachment-empty");
+          await openFile("Chart.png");
+          await row.locator(".ctx-backlink-title").click();
+          await page.locator('.workspace-tab[data-tab-path="Report.md"][data-active="true"]').waitFor({ timeout: 20000 });
+          return "Backlinks with snippet, size, modified, empty state, open";
         });
 
         await attempt(`${label} other views`, async () => {
@@ -500,6 +530,30 @@ try {
           await settle(page);
           assert.equal(await page.locator(".phone-doc .backlink-chip").count(), 0, `${label}: no chip without backlinks`);
           return "menu and chip open it; half, full, Escape; backlink opens";
+        });
+        await attempt(`${label} attachment sheet`, async () => {
+          // Back from the open note to the home screen, where the Explorer is.
+          for (let step = 0; step < 3 && await page.locator(".phone-doc").count(); step++) {
+            await page.locator(".phone-pill").getByRole("button", { name: "Back" }).click();
+            await settle(page);
+          }
+          await phoneExplorer(page);
+          await page.locator('[data-open-path="Chart.png"]').first().click();
+          await page.locator(".phone-doc .att-view").waitFor({ timeout: 20000 });
+          await page.locator('button.phone-icon[aria-label="More"]').click();
+          await page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name: "Links & info" }).click();
+          const sheet = page.getByRole("dialog", { name: "Links & info" });
+          await sheet.waitFor({ timeout: 20000 });
+          await page.locator('.note-sheet [data-panel-section="backlinks"] .count').waitFor({ timeout: 20000 });
+          await settle(page);
+          const ids = await sheet.locator("[data-panel-section]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-panel-section")));
+          assert.deepEqual(ids, ["backlinks", "info"], `${label}: the attachment sheet has Backlinks and Info`);
+          assert.equal(await sheet.locator(".ctx-snippet mark").innerText(), "![[Chart.png|300]]");
+          assert.match(await sheet.locator('[data-panel-section="info"]').innerText(), /70 bytes/);
+          await shot(page, "phone-attachment");
+          await sheet.locator(".ctx-backlink-title", { hasText: "Report" }).click();
+          await page.locator('.phone-doc .note-header[data-path="Report.md"]').waitFor({ timeout: 20000 });
+          return "menu opens Backlinks and Info; backlink opens";
         });
       }
       assert.deepEqual(errors, [], `${label}: page errors`);

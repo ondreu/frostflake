@@ -678,6 +678,9 @@ struct ReadAttachment {
     /// Return the file's text (UTF-8, at most 2 MiB) instead of its bytes.
     /// Non-UTF-8 bytes are not_text.
     include_text: Option<bool>,
+    /// Also return the notes that link to or embed this file (at most 50
+    /// links), each with its block context.
+    include_backlinks: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3532,7 +3535,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Describe one attachment (a vault file that is not a note: an image, PDF, media, or other file): its path, size, kind (image, pdf, media, or other, with MIME type), and revision (the SHA-256 of its exact bytes, so a changed file is visible). With include_bytes, also its exact bytes as base64 (at most 64 MiB, otherwise too_large). With include_text, its UTF-8 text instead (at most 2 MiB; non-UTF-8 bytes are not_text). With neither flag only the metadata comes back, so listing large files stays cheap. Paths outside this client's read scope return out_of_scope. Read-only: an attachment changes only through import_attachment, which never overwrites.",
+        description = "Describe one attachment (a vault file that is not a note: an image, PDF, media, or other file): its path, size, kind (image, pdf, media, or other, with MIME type), and revision (the SHA-256 of its exact bytes, so a changed file is visible). With include_bytes, also its exact bytes as base64 (at most 64 MiB, otherwise too_large). With include_text, its UTF-8 text instead (at most 2 MiB; non-UTF-8 bytes are not_text). With neither flag only the metadata comes back, so listing large files stays cheap. With include_backlinks, also the notes that link to or embed the file (wikilinks, embeds, Markdown links and images; at most 50 links with total), each with its block context. Paths outside this client's read scope return out_of_scope. Read-only: an attachment changes only through import_attachment, which never overwrites.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_attachment(
@@ -3548,6 +3551,9 @@ impl Server {
                 "file_kind": info.file_kind,
                 "revision": info.revision,
             });
+            if input.include_backlinks == Some(true) {
+                base["backlinks"] = json!(vault.file_backlinks(&input.path, 50)?);
+            }
             if input.include_text == Some(true) {
                 let text = vault.read_text(&input.path, 2 * 1024 * 1024)?;
                 base["text"] = json!(text);
@@ -8697,6 +8703,44 @@ mod tests {
         );
         assert!(!ids.contains(&"Gamma.md"), "{focused}");
         assert_eq!(convention_files(root.path()), before);
+    }
+
+    #[tokio::test]
+    async fn read_attachment_lists_backlinks_only_when_asked() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Assets")).unwrap();
+        std::fs::write(root.path().join("Assets/Chart.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        fs_write(
+            &root.path().join("Report.md"),
+            "# Report\n\nThe figure ![[Chart.png|300]] shows it.\n",
+        );
+        let readonly = server(root.path(), false);
+        let plain = readonly
+            .read_attachment(Parameters(
+                serde_json::from_value(json!({"path": "Assets/Chart.png"})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        let plain = plain.structured_content.unwrap();
+        assert!(plain.get("backlinks").is_none(), "{plain}");
+        let linked = readonly
+            .read_attachment(Parameters(
+                serde_json::from_value(
+                    json!({"path": "Assets/Chart.png", "include_backlinks": true}),
+                )
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        let linked = linked.structured_content.unwrap();
+        assert_eq!(linked["backlinks"]["total"], 1, "{linked}");
+        let link = &linked["backlinks"]["links"][0];
+        assert_eq!(link["path"], "Report.md");
+        assert_eq!(link["kind"], "embed");
+        assert_eq!(
+            link["context"]["context"],
+            "The figure ![[Chart.png|300]] shows it."
+        );
     }
 
     #[tokio::test]

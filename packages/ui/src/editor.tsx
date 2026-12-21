@@ -1107,6 +1107,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const noteShown = note?.path === activeTab.path && !base && !overlay && !attachment;
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
+  // The phone's "Links & info" sheet also closes when another attachment opens.
+  useEffect(() => setNoteSheet(false), [shownAttachment?.path]);
   /** The side panel names what it inspects. */
   const panelTitle = graphOn ? GRAPH.label : tasksOn ? t("panel.tasks", "Tasks") : inboxOn ? t("panel.inbox", "Inbox")
     : dailyOn ? t("panel.daily", "Daily") : trashOn ? TRASH.label : hearthOn ? HEARTH.label : quickOn ? QUICK.label
@@ -1177,6 +1179,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
       onSelect: () => setOrganising("delete"),
     }] : []),
+  ] : shownAttachment ? [
+    { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
   ] : [];
   const phoneDock: MobileDockItem[] = [
     {
@@ -1521,7 +1525,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
-          {shownAttachment && <AttachmentSections key={shownAttachment.path} path={shownAttachment.path} kind={shownAttachment.kind} />}
+          {shownAttachment && <AttachmentSections key={shownAttachment.path} host={host} path={shownAttachment.path}
+            kind={shownAttachment.kind} refresh={filesVersion} onOpen={(next) => void openPath(next)} />}
           {note && noteShown && (() => {
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
             const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
@@ -1757,6 +1762,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
               : <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
           )}
+          {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
+            <AttachmentSections host={host} path={shownAttachment.path} kind={shownAttachment.kind} refresh={filesVersion}
+              onOpen={(next) => { setNoteSheet(false); void openPath(next); }} />
+          </NoteSheet>}
         </section>
       )}
       {note && noteShown && (
