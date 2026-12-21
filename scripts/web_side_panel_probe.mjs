@@ -100,7 +100,14 @@ async function openNote(page, path, phone = false) {
   await page.locator(`[data-open-path="${path}"]`).first().click();
   const opened = phone ? `.phone-doc .note-header[data-path="${path}"]`
     : `.workspace-tab[data-tab-path="${path}"][data-active="true"]`;
-  await page.locator(opened).first().waitFor({ timeout: 20000 });
+  await page.locator(opened).first().waitFor({ timeout: 20000 }).catch(async (error) => {
+    // Say what the phone screen shows instead, so a CI failure can be read from the log.
+    const shown = await page.evaluate(() => ({
+      doc: document.querySelector(".phone-doc")?.outerHTML.slice(0, 1200) ?? null,
+      status: [...document.querySelectorAll('[role="status"], [role="alert"]')].map((node) => node.textContent?.trim()).filter(Boolean).slice(0, 6),
+    })).catch(() => null);
+    throw new Error(`${error.message}\nshown: ${JSON.stringify(shown)}`);
+  });
   if (!phone) await page.locator(".preview").first().waitFor({ timeout: 20000 });
   await settle(page);
 }
@@ -552,7 +559,10 @@ try {
           assert.match(await sheet.locator('[data-panel-section="info"]').innerText(), /70 bytes/);
           await shot(page, "phone-attachment");
           await sheet.locator(".ctx-backlink-title", { hasText: "Report" }).click();
-          await page.locator('.phone-doc .note-header[data-path="Report.md"]').waitFor({ timeout: 20000 });
+          await page.locator('.phone-doc .note-header[data-path="Report.md"]').waitFor({ timeout: 20000 }).catch(async (error) => {
+            const doc = await page.evaluate(() => document.querySelector(".phone-doc")?.outerHTML.slice(0, 1200) ?? null).catch(() => null);
+            throw new Error(`${error.message}\nshown: ${doc}`);
+          });
           return "menu opens Backlinks and Info; backlink opens";
         });
       }
