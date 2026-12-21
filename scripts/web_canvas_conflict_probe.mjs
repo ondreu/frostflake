@@ -7,13 +7,16 @@ import { createReadStream, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = resolve("/opt/data/repos/canvas-wysiwyg-1221");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "apps/web/dist");
 const require = createRequire(join(root, "apps/web/package.json"));
 const { chromium, firefox } = require("playwright");
-const browserName = process.argv.includes("--browser=firefox") ? "firefox" : "chromium";
+const equals = process.argv.find((arg) => arg.startsWith("--browser="))?.slice("--browser=".length);
+const spaced = process.argv[process.argv.indexOf("--browser") + 1];
+const browserName = (equals ?? (process.argv.includes("--browser") ? spaced : undefined)) === "firefox" ? "firefox" : "chromium";
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
 const server = createServer(async (request, response) => {
   const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
