@@ -42,6 +42,8 @@ export type ShellProps = {
   contextRequest?: number;
   /** A note is peeked in the panel: it takes the peek width, remembered apart from the normal one. */
   contextPeek?: boolean;
+  /** The panel's customise list, offered from its header while it shows a note. */
+  contextCustomise?: ReactNode;
   onOpenAi?: () => void;
   mobileTitle?: string;
   /** The phone's list tab: "Objects" in an object notebook, else Explorer. */
@@ -101,11 +103,14 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  contextPeek = false, onOpenAi, settingsSections = [] }: ShellProps) {
+  contextPeek = false, contextCustomise, onOpenAi, settingsSections = [] }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
   const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | "ai" | null>(null);
+  const [customising, setCustomising] = useState(false);
+  const customiseButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!contextCustomise) setCustomising(false); }, [contextCustomise]);
   const [dragging, setDragging] = useState<Size | null>(null);
   const drag = useRef<{ pointer: number; position: number; initial: number; height: number } | null>(null);
   const side = useRef<HTMLElement>(null);
@@ -278,8 +283,26 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
           {column !== "rail" && !narrowContext && grip(widthKind, t("workspace.resizeContext", "Resize context panel"), rightWidth)}
           <aside className="ctx panel" aria-label={contextTitle} hidden={!showContext}>
             <div className="ctx-head"><h2>{contextTitle}</h2><div className="context-control">
+              {contextCustomise && <button type="button" ref={customiseButton} className="icobtn"
+                aria-label={t("panel.customise", "Customise panel…")} title={t("panel.customise", "Customise panel…")}
+                aria-expanded={customising} onClick={() => setCustomising(!customising)}><Icon name="dots" /></button>}
               <ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded />
             </div></div>
+            {contextCustomise && customising && <div className="panel-customise-pop" role="dialog"
+              aria-label={t("panel.customiseTitle", "Customise panel")}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.stopPropagation();
+                setCustomising(false);
+                customiseButton.current?.focus();
+              }}>
+              <div className="panel-customise-head">
+                <h3>{t("panel.customiseTitle", "Customise panel")}</h3>
+                <button type="button" className="secondary"
+                  onClick={() => { setCustomising(false); customiseButton.current?.focus(); }}>{t("common.done", "Done")}</button>
+              </div>
+              {contextCustomise}
+            </div>}
             <div className="ctx-scroll">{context}</div>
           </aside>
           {column === "inspector" ? <>

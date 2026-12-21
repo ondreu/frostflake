@@ -1,9 +1,13 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
 import type { BacklinkContext, NoteHost, Properties } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { isCollapsed, loadSections, saveSections, withCollapsed, type SectionId } from "./panel-layout";
+import {
+  ALL_SECTIONS, isCollapsed, linkRequests, loadSections, resolveSections, withCollapsed, type SectionId, type SectionState,
+} from "./panel-layout";
+import { storeSections, usePanelSections } from "./panel-sections";
+export { CustomiseSections } from "./panel-sections";
 import { useSettings } from "./settings";
 
 type Similar = { path: string; score: number }[];
@@ -62,6 +66,17 @@ function deviceStorage(): Storage | null {
 }
 
 /**
+ * The given sections in this device's order, without hidden ones. A section
+ * whose node is undefined is not available here (for example Similar without
+ * an embedding index); null means available but empty right now.
+ */
+export function SectionList({ nodes, saved }: { nodes: Partial<Record<SectionId, ReactNode>>; saved: SectionState[] }) {
+  const available = ALL_SECTIONS.filter((id) => nodes[id] !== undefined);
+  return <>{resolveSections(saved, available).filter((entry) => !entry.hidden)
+    .map((entry) => <Fragment key={entry.id}>{nodes[entry.id]}</Fragment>)}</>;
+}
+
+/**
  * One section of the side panel: a header button with title, count and
  * chevron, and a body. Collapse is remembered on this device. The body stays
  * mounted while collapsed (Properties is a portal target).
@@ -84,7 +99,7 @@ export function PanelSection({ id, title, count, label, busy, children }: {
     const next = !collapsed;
     setCollapsed(next);
     const store = deviceStorage();
-    if (store) saveSections(store, withCollapsed(loadSections(store), id, next));
+    storeSections(withCollapsed(store ? loadSections(store) : [], id, next));
   }
   return (
     <div className="panel-section ctx-section" data-panel-section={id} role="group" aria-label={label ?? title}
@@ -174,7 +189,10 @@ export function InfoSection({ kind, path, source }: { kind: string; path: string
  * notes. Lists stay while a reload runs; a late answer for an older note or
  * reload is ignored.
  */
-export function useNoteLinks(host: NoteHost, path: string, revision: string, refresh: number, withSimilar = true) {
+export function useNoteLinks(host: NoteHost, path: string, revision: string, refresh: number,
+  want: { links: boolean; similar: boolean } = { links: true, similar: true }) {
+  const withLinks = want.links;
+  const withSimilar = want.similar;
   const [links, setLinks] = useState<ContextLinks | null>(null);
   const [similar, setSimilar] = useState<Similar | null>(null);
   const latest = useRef(0);
@@ -185,43 +203,58 @@ export function useNoteLinks(host: NoteHost, path: string, revision: string, ref
     if (shown.current !== path) { shown.current = path; setLinks(null); setSimilar(null); }
     const request = ++latest.current;
     const current = () => request === latest.current;
-    host.graph(path, 1).then(
-      (graph) => { if (current()) setLinks(contextLinks(graph, path)); },
-      () => { if (current()) setLinks({ backlinks: [], outgoing: [] }); },
-    );
+    if (withLinks) {
+      host.graph(path, 1).then(
+        (graph) => { if (current()) setLinks(contextLinks(graph, path)); },
+        () => { if (current()) setLinks({ backlinks: [], outgoing: [] }); },
+      );
+    }
     if (withSimilar && host.similar) {
       host.similar(path, 5).then(
         (rows) => { if (current()) setSimilar(rows); },
         () => { if (current()) setSimilar([]); },
       );
     }
-  }, [host, path, revision, refresh, withSimilar]);
+  }, [host, path, revision, refresh, withLinks, withSimilar]);
   return { links, similar };
 }
 
-/** Backlinks, links from the note, and (when the host has it) similar notes, as side-panel sections. */
-export function ContextPanel({ host, path, revision, refresh, onOpen }: {
+/**
+ * The note's side-panel sections in this device's order: the given
+ * Properties, Outline and Info, plus Backlinks, Links from this note and (when
+ * the host has it) Similar. Hidden sections are not fetched.
+ */
+export function NoteSections({ host, path, revision, refresh, onOpen, properties, outline, info }: {
   host: NoteHost;
   path: string;
   revision: string;
   /** Changes when files were added, moved, or removed. */
   refresh: number;
   onOpen: (path: string) => void;
+  properties?: ReactNode;
+  outline?: ReactNode;
+  info?: ReactNode;
 }) {
-  const { links, similar } = useNoteLinks(host, path, revision, refresh);
+  const saved = usePanelSections();
+  const { links, similar } = useNoteLinks(host, path, revision, refresh, linkRequests(saved));
   const hasSimilar = typeof host.similar === "function";
 
-  return (
-    <>
+  return <SectionList saved={saved} nodes={{
+    properties: properties ?? undefined,
+    outline: outline ?? undefined,
+    backlinks: (
       <PanelSection id="backlinks" title={t("panel.backlinks", "Backlinks")} count={links?.backlinks.length} busy={!links}>
         {links && links.backlinks.length === 0 && <p className="ctx-empty">{t("panel.noBacklinks", "No notes link here yet.")}</p>}
         {links?.backlinks.map((link) => <Backlink key={link.path} link={link} onOpen={onOpen} />)}
       </PanelSection>
+    ),
+    outgoing: (
       <PanelSection id="outgoing" title={t("panel.outgoing", "Links from this note")} count={links?.outgoing.length} busy={!links}>
         {links && links.outgoing.length === 0 && <p className="ctx-empty">{t("panel.noOutgoing", "This note links to no other notes.")}</p>}
         {links?.outgoing.map((link) => <Row key={link.path} link={link} onOpen={onOpen} />)}
       </PanelSection>
-      {hasSimilar && (
+    ),
+    similar: !hasSimilar ? undefined : (
         <PanelSection id="similar" title={t("panel.similar", "Similar")} label={t("panel.similarNotes", "Similar notes")}
           count={similar?.length} busy={!similar}>
           {similar && similar.length === 0 && <p className="ctx-empty">{t("panel.noSimilar", "No similar notes found.")}</p>}
@@ -238,7 +271,7 @@ export function ContextPanel({ host, path, revision, refresh, onOpen }: {
             );
           })}
         </PanelSection>
-      )}
-    </>
-  );
+    ),
+    info: info ?? undefined,
+  }} />;
 }

@@ -4,7 +4,7 @@ import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Pin
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
-import { ContextPanel, InfoSection, PeekMain, PropertiesSection } from "./context-panel";
+import { CustomiseSections, InfoSection, NoteSections, PeekMain, PropertiesSection } from "./context-panel";
 import { jumpInSource, OutlineSection } from "./outline-section";
 import { BacklinkChip, linksAndInfo, NoteSheet } from "./note-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
@@ -1202,6 +1202,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       contextRequest={contextRequest}
       contextTitle={panelTitle}
       contextPeek={!!beside}
+      contextCustomise={note && noteShown ? <CustomiseSections /> : undefined}
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
@@ -1458,18 +1459,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           </section>}
           {note && noteShown && (() => {
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
-            const sections = <>
-              {markdown && view === "preview" && <PropertiesSection target={setPropertiesTarget} />}
-              {markdown && view === "source" && <PropertiesSection host={host} source={note.source} />}
-              {markdown && <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+            const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+              onOpen={(next) => void openPath(next)}
+              properties={!markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} />
+                : <PropertiesSection target={setPropertiesTarget} />}
+              outline={!markdown ? undefined : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
                 onJump={(item) => {
                   if (view === "source" && jumpInSource(item, note.source)) return;
                   void openPath(note.path, { byte: item.byte });
                 }} />}
-              <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
-                onOpen={(next) => void openPath(next)} />
-              <InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />
-            </>;
+              info={<InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />} />;
             // Under a peek the main note's sections stay reachable, folded.
             return beside ? <PeekMain name={noteName(note.path)}>{sections}</PeekMain> : sections;
           })()}
@@ -1779,17 +1778,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {mobile && <BacklinkChip host={host} path={note.path} revision={note.revision} refresh={filesVersion}
             onOpen={() => setNoteSheet(true)} />}
           {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
-            {/\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing && (
-              <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
-                onJump={(item) => {
-                  setNoteSheet(false);
-                  if (view === "source" && jumpInSource(item, note.source)) return;
-                  void openPath(note.path, { byte: item.byte });
-                }} />
-            )}
-            <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
-              onOpen={(next) => { setNoteSheet(false); void openPath(next); }} />
-            <InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />
+            <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+              onOpen={(next) => { setNoteSheet(false); void openPath(next); }}
+              outline={!/\.md$/i.test(note.path) || isCanvas(note.path) || drawing ? undefined
+                : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+                  onJump={(item) => {
+                    setNoteSheet(false);
+                    if (view === "source" && jumpInSource(item, note.source)) return;
+                    void openPath(note.path, { byte: item.byte });
+                  }} />}
+              info={<InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />} />
           </NoteSheet>}
         </section>
       )}

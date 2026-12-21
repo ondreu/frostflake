@@ -114,7 +114,10 @@ the heading in the Preview or puts the caret on its line in the Source view;
 the heading being read is marked), Backlinks, Links
 from this note, Similar (from the local embedding index, with the score), and
 Info (kind, folder, words; collapsed by default). Empty sections say so in
-one line. Recovery to review comes first. In the Source view Properties are shown
+one line. Sections can be hidden and reordered (a checkbox and Up/Down per
+section) from the panel header's Customise panel… and from Settings →
+Appearance → Side panel; the phone sheet follows the same choice, and a
+hidden section is not fetched. Recovery to review comes first. In the Source view Properties are shown
 read-only. While a note is peeked beside the open note, the open note's
 sections stay below the peek in one fold, and its properties stay there.
 The AI dock opens and closes on its own: with the inspector open it sits

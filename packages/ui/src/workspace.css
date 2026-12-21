@@ -1601,3 +1601,24 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 }
 .backlink-chip .icon { width: var(--icon-inline); height: var(--icon-inline); }
 @media (prefers-reduced-motion: reduce) { .note-sheet { transition: none; } }
+
+/* Customise the side panel: a list with a checkbox and Up/Down per section,
+   in the panel's header popover and in Settings → Appearance. */
+.ctx-head .context-control { display: flex; align-items: center; gap: var(--space-1); }
+.panel-customise-pop {
+  margin: 0 var(--space-3) var(--space-3); padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface-2);
+}
+.panel-customise-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.panel-customise-head h3 { margin: 0; font-size: var(--type-ui); }
+.panel-customise { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); min-width: 0; }
+.panel-customise li { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-height); }
+.panel-customise label { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+.panel-customise input[type="checkbox"] {
+  flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent-ink);
+}
+.panel-customise label span { flex: 1 1 0; min-width: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-row .panel-customise { flex: 0 0 min(320px, 50%); margin: 0; }
+.panel-customise .icobtn:disabled { opacity: .35; cursor: default; }
+.panel-customise .panel-customise-up { transform: rotate(-90deg); }
+.panel-customise .panel-customise-down { transform: rotate(90deg); }

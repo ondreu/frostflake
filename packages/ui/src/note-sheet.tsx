@@ -53,7 +53,7 @@ export function NoteSheet({ onClose, children }: { onClose: () => void; children
 export function BacklinkChip({ host, path, revision, refresh, onOpen }: {
   host: NoteHost; path: string; revision: string; refresh: number; onOpen: () => void;
 }) {
-  const { links } = useNoteLinks(host, path, revision, refresh, false);
+  const { links } = useNoteLinks(host, path, revision, refresh, { links: true, similar: false });
   const count = links?.backlinks.length ?? 0;
   if (!count) return null;
   return (

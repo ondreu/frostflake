@@ -43,12 +43,54 @@ export function isCollapsed(sections: readonly SectionState[], id: SectionId): b
   return DEFAULT_SECTIONS.find((entry) => entry.id === id)?.collapsed ?? false;
 }
 
-/** The sections with one section's collapse changed; order and other sections are kept. */
+/**
+ * The full saved list (every id, so the order is explicit) with one section's
+ * collapse changed; order and other choices are kept. Saving only the touched
+ * section would make it count as placed first.
+ */
 export function withCollapsed(sections: readonly SectionState[], id: SectionId, collapsed: boolean): SectionState[] {
-  if (sections.some((entry) => entry.id === id)) {
-    return sections.map((entry) => entry.id === id ? { ...entry, collapsed } : entry);
+  return resolveSections(sections, SECTION_IDS).map((entry) => entry.id === id ? { ...entry, collapsed } : entry);
+}
+
+/** Every section id, in the default order. */
+export const ALL_SECTIONS: readonly SectionId[] = SECTION_IDS;
+
+/**
+ * The sections to show, in display order: the saved order of the ids the host
+ * can provide, with any id missing from the saved list placed after its
+ * nearest default predecessor; unknown ids are dropped (readSections), ids the
+ * host cannot provide are left out. Collapse takes its default when unsaved.
+ */
+export function resolveSections(saved: readonly SectionState[] | undefined, available: readonly SectionId[]): SectionState[] {
+  const known = readSections(saved ?? []);
+  const order: SectionState[] = known.filter((entry) => available.includes(entry.id));
+  for (const id of SECTION_IDS) {
+    if (!available.includes(id) || order.some((entry) => entry.id === id)) continue;
+    const before = SECTION_IDS.slice(0, SECTION_IDS.indexOf(id)).reverse()
+      .map((prior) => order.findIndex((entry) => entry.id === prior)).find((index) => index >= 0);
+    order.splice(before === undefined ? 0 : before + 1, 0, { id });
   }
-  return [...sections, { id, collapsed }];
+  return order.map((entry) => ({ ...entry, collapsed: entry.collapsed ?? isCollapsed([], entry.id) }));
+}
+
+/** The full saved list (every id, so the order is explicit) with one section's hidden flag changed. */
+export function withHidden(sections: readonly SectionState[], id: SectionId, hidden: boolean): SectionState[] {
+  return resolveSections(sections, SECTION_IDS).map((entry) => entry.id === id ? { ...entry, hidden } : entry);
+}
+
+/** The full saved list with one section moved by one place (-1 up, 1 down); at an end nothing changes. */
+export function moveSection(sections: readonly SectionState[], id: SectionId, by: -1 | 1): SectionState[] {
+  const order = resolveSections(sections, SECTION_IDS);
+  const from = order.findIndex((entry) => entry.id === id);
+  const to = from + by;
+  if (from < 0 || to < 0 || to >= order.length) return order;
+  [order[from], order[to]] = [order[to]!, order[from]!];
+  return order;
+}
+
+/** Whether a section is hidden on this device. */
+export function isHidden(sections: readonly SectionState[], id: SectionId): boolean {
+  return sections.find((entry) => entry.id === id)?.hidden === true;
 }
 
 function parse(text: string | null): Record<string, unknown> {
@@ -111,4 +153,12 @@ export function shownWidth(kind: WidthKind, saved: unknown, windowWidth: number)
 export type RightColumn = "inspector" | "ai" | "rail";
 export function rightColumn(inspectorOpen: boolean, aiOpen: boolean): RightColumn {
   return inspectorOpen ? "inspector" : aiOpen ? "ai" : "rail";
+}
+
+/** What the note's sections need fetched: hidden sections fetch nothing (Similar queries the index). */
+export function linkRequests(sections: readonly SectionState[]): { links: boolean; similar: boolean } {
+  return {
+    links: !isHidden(sections, "backlinks") || !isHidden(sections, "outgoing"),
+    similar: !isHidden(sections, "similar"),
+  };
 }
