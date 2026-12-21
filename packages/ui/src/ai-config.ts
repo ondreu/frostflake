@@ -150,6 +150,14 @@ let vaultSource: (() => Promise<KeyVault | null>) = async () => {
 let keyState: { vault: KeyVault | null; key: string; remembered: boolean } | null = null;
 let loading: Promise<void> | null = null;
 
+/**
+ * Keeps the key in memory only and never tries IndexedDB: for the no-trace
+ * server mode, where any storage use is a violation even when it would fail.
+ */
+export function keepAiKeyInMemory() {
+  setKeyVault(null);
+}
+
 /** For tests: where keys are remembered (null: nowhere), and a fresh start. */
 export function setKeyVault(vault: KeyVault | null) {
   vaultSource = async () => vault;
