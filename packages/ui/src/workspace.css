@@ -1029,10 +1029,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 
 /* Sync settings: the draft's cards, not a bare form. */
 .sync-settings-view { display: grid; gap: var(--space-4); min-width: 0; }
-.sync-settings-view > section:not(.set-card), .sync-settings-view > details {
-  padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-card);
-  background: var(--color-surface-2); min-width: 0;
-}
 .sync-settings-view > h3, .sync-rules > h3 { margin: 0; font-size: var(--type-subheading); font-weight: 600; }
 .sync-summary {
   display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-3) var(--space-4);
@@ -1043,7 +1039,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .sync-summary[data-state="syncing"]::before, .sync-summary[data-state="starting"]::before { background: var(--color-warning); }
 .sync-summary[data-state="retrying"]::before, .sync-summary[data-state="stopped"]::before, .sync-summary[data-state="error"]::before { background: var(--color-danger); }
 .sync-warning { margin: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--color-warning-soft); color: var(--color-text); font-size: var(--type-ui); }
-.sync-server-setup summary { cursor: pointer; min-height: var(--control-height); align-content: center; color: var(--color-text-secondary); }
 .sync-rules { display: grid; gap: var(--space-2); }
 
 /* Version history: the draft's timeline and reading pane, not a diff dialog. */
@@ -1331,13 +1326,6 @@ th:hover > .table-col-handle .table-handle-trigger,
 .media-handle.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
 .media-handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
 
-.sync-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
-.sync-hero h3 { margin: 0; font-size: var(--type-subheading); font-weight: 600; }
-.sync-hero small { color: var(--color-text-muted); font-size: var(--type-meta); }
-.sync-pill { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-meta); white-space: nowrap; }
-.sync-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-success); }
-.sync-pill[data-state="syncing"] i, .sync-pill[data-state="starting"] i { background: var(--color-warning); }
-.sync-pill[data-state="error"] i, .sync-pill[data-state="retrying"] i, .sync-pill[data-state="stopped"] i { background: var(--color-danger); }
 
 /* Reload is a recovery action, not permanent chrome: it appears on header hover or focus. */
 .document-actions .reload-action { opacity: 0; }

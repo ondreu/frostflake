@@ -1,0 +1,83 @@
+import { seenAgo, type DeviceMap } from "./devices.ts";
+import { t } from "./i18n.ts";
+
+// Settings → Sync at a glance: what the top card says for each sync state.
+// Apart from React so node --test covers every state.
+
+/** The parts of the native and web `SyncStatus` the card reads. */
+export type ServerSyncView = {
+  state: "starting" | "syncing" | "idle" | "retrying" | "stopped";
+  pending: boolean;
+  last_success_seconds_ago: number | null;
+  last_error: string | null;
+  removed?: boolean;
+  retry_in_seconds: number | null;
+  rewound: boolean;
+  other_tab?: boolean;
+};
+
+/** `lines` explain the title; `problem` is the reason in the sync engine's words. */
+export type SyncGlance = { tone: "ok" | "busy" | "trouble"; title: string; lines: string[]; problem?: string };
+
+const lastSynced = (seconds: number) => t("sync.glance.last", "Last synced {ago}", { ago: seenAgo(seconds) });
+
+/** `server` is the host name to show, when the app knows it. */
+export function serverGlance(status: ServerSyncView, server?: string | null): SyncGlance {
+  const through = server ? t("sync.glance.throughHost", "Through {server}", { server }) : t("sync.glance.through", "Through your sync server");
+  const last = status.last_success_seconds_ago;
+  const where = last === null ? [through] : [`${lastSynced(last)} · ${through.replace(/^./, (c) => c.toLowerCase())}`];
+  const problem = status.last_error ?? undefined;
+  const saved = t("sync.glance.saved", "Your changes are saved on this device.");
+  if (status.removed) return {
+    tone: "trouble", title: t("sync.glance.removed", "This device was removed"), problem,
+    lines: [t("sync.glance.removedHint", "It keeps the notes it already downloaded, but it gets no new changes. To sync again, add it from one of your other devices.")],
+  };
+  if (status.other_tab) return {
+    tone: "busy", title: t("sync.glance.otherTab", "Another tab is syncing this vault"),
+    lines: [t("sync.glance.otherTabHint", "This tab takes over when you close the other one.")],
+  };
+  const rewound = status.rewound
+    ? [t("sync.glance.rewound", "The sync server was restored from an older backup. This device sent back what it had.")] : [];
+  switch (status.state) {
+    case "stopped": return {
+      tone: "trouble", title: t("sync.glance.stopped", "Sync stopped"), problem,
+      lines: [problem ? `${saved} ${t("sync.glance.stoppedHint", "Fix the problem below, then restart the app.")}` : saved, ...rewound],
+    };
+    case "retrying": return {
+      tone: "trouble", problem,
+      title: status.retry_in_seconds ? t("sync.glance.retryIn", "Offline, trying again in {seconds} s", { seconds: status.retry_in_seconds })
+        : t("sync.glance.retry", "Offline, trying again"),
+      lines: [saved, ...where, ...rewound],
+    };
+    case "starting": return { tone: "busy", title: t("sync.glance.starting", "Connecting…"), lines: [through], problem };
+    case "syncing": return { tone: "busy", title: t("sync.glance.syncing", "Syncing…"), lines: [...where, ...rewound], problem };
+    case "idle": return status.pending
+      ? { tone: "busy", title: t("sync.glance.pending", "Changes waiting to sync"), lines: [...where, ...rewound], problem }
+      : { tone: "ok", title: t("sync.glance.ok", "Everything is synced"), lines: [...where, ...rewound], problem };
+  }
+}
+
+/** Sync straight between the user's devices. */
+export function meshGlance(map: DeviceMap): SyncGlance {
+  const direct = t("sync.glance.direct", "Directly between your devices");
+  const others = map.devices.filter((device) => device.status === "member");
+  if (map.state === "error") return {
+    tone: "trouble", title: t("sync.glance.meshProblem", "Sync could not read or write the vault folder"),
+    lines: [t("sync.glance.meshProblemHint", "Changes stay on this device until it works again.")],
+  };
+  if (map.state === "starting") return { tone: "busy", title: t("sync.glance.starting", "Connecting…"), lines: [direct] };
+  if (!others.length) return {
+    tone: "busy", title: t("sync.glance.alone", "Only this device so far"),
+    lines: [t("sync.glance.aloneHint", "Add your other device below to start syncing.")],
+  };
+  const met = Math.max(...others.map((device) => device.last_session_at ?? -1));
+  const lines = met < 0 ? [direct] : [`${lastSynced(Math.max(0, map.as_of - met))} · ${direct.replace(/^./, (c) => c.toLowerCase())}`];
+  return others.some((device) => device.active)
+    ? { tone: "ok", title: t("sync.glance.synced", "Synced with your devices"), lines }
+    : { tone: "busy", title: t("sync.glance.waiting", "Waiting for your other devices"), lines: [...lines, t("sync.glance.waitingHint", "They sync when they are on and the app is open.")] };
+}
+
+/** The host name of a server address, or null when it is not an address. */
+export function serverHost(address: string | null | undefined): string | null {
+  try { return address ? new URL(address).host || null : null; } catch { return null; }
+}

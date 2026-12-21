@@ -89,6 +89,7 @@ rest2() {
   node scripts/web_hearth_embers_1219.mjs "$@"
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_settings_probe.mjs "$@"
+  node scripts/web_sync_page_probe.mjs "$@"
   node scripts/web_fix_hearth_1214.mjs "$@"
   node scripts/web_ui_polish_1218.mjs
   node scripts/web_phone_layout_1218.mjs

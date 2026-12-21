@@ -280,6 +280,15 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   schemes add no height. It opens at the chosen scheme. A scheme is one entry
   in `THEMES` (`theme.ts`); the picker and search read it from there.
 - **Saved settings** keep their keys when a setting moves to another page.
+- **Sync** (`sync-page.tsx`, `sync-view.ts`) opens with one card that says how
+  sync is doing: synced, waiting, offline with the next try, or stopped with
+  the reason. Conflicts, a server restore to confirm and files that are too
+  large stand at the top, never in a fold. While sync is off there are three
+  choices: set it up here, join another device, restore from the recovery kit.
+  Only the desktop then asks how (local network or a server). Setup shows its
+  steps. Below come Devices, with Add a device in the same card, and What syncs.
+  The device map, key fingerprints, own file rules, values by hand and details
+  are folded.
 - Later additions have a place: the side panel in Workspace, AI as its own page.
 
 ## Mobile

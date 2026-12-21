@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, type NoteHost } from "./host";
 import { Row, SetCard, Toggle } from "./settings";
 import { SCOPE } from "./settings-catalog";
+import { SyncFold } from "./sync-page";
 import {
   SYNC_CONFIG_PATH,
   formatSyncConfig,
@@ -91,7 +92,7 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
 
   return (
     <div className="sync-rules">
-      <SetCard title={t("sync.rules.title", "Files to sync")} scope={SCOPE.vault}>
+      <SetCard title={t("sync.rules.title", "What syncs")} scope={SCOPE.vault}>
       {obsidian && <>
         <Row title={t("sync.rules.obsidian", "Sync Obsidian settings")} hint="Obsidian's app.json and other settings files.">
           <Toggle label="Sync Obsidian settings" on={config?.form.sync_obsidian ?? true}
@@ -106,6 +107,7 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
         <Toggle label="Sync trash" on={config?.form.sync_trash ?? true}
           onChange={() => toggle("sync_trash")} />
       </Row>
+      <SyncFold title={t("sync.rules.own", "Your own file rules")}>
       <Row title={t("sync.rules.exclude", "Extra exclude patterns")} hint="One vault path or pattern per line. These files stay on this device.">
         <textarea aria-label="Extra exclude patterns" rows={3} value={exclude} placeholder="Private/*.md"
           disabled={!canWrite || !config}
@@ -118,6 +120,7 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
           onChange={(event) => setInclude(event.currentTarget.value)}
           onBlur={(event) => patterns("include", event.currentTarget.value)} />
       </Row>
+      </SyncFold>
       {message && <p className="sync-warning set-note" role="alert">{message}</p>}
       </SetCard>
     </div>

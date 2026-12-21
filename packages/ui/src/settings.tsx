@@ -389,6 +389,8 @@ function useFoundRow(body: RefObject<HTMLElement | null>, found: SearchHit | nul
       const row = Array.from(body.current?.querySelectorAll<HTMLElement>("[data-setting]") ?? [])
         .find((element) => element.dataset.setting === found.label);
       if (!row) { if (++tries < 15) timer = window.setTimeout(look, 100); return; }
+      const fold = row.closest("details");
+      if (fold) fold.open = true;
       row.scrollIntoView({ block: "center" });
       row.dataset.found = "true";
       // In a choice, the chosen option takes the focus.
