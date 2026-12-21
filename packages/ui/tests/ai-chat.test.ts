@@ -394,7 +394,7 @@ test("a new provider address asks again before earlier note content goes to it, 
 
 test("a failed write asks before its note path goes to the model", async () => {
   assert.equal(resultCarriesVaultContent("replace_in_note", "The user did not apply this change (declined)."), false);
-  assert.equal(resultCarriesVaultContent("replace_in_note", "Done: Edit Private/Hub.md."), false);
+  assert.equal(resultCarriesVaultContent("replace_in_note", "Done: Edit Private/Hub.md."), true);
   assert.equal(resultCarriesVaultContent("replace_in_note", "Failed: No note matches “x”."), true);
   for (const send of [false, true]) {
     const { bodies, fetch } = storeSetup([
@@ -415,5 +415,23 @@ test("a failed write asks before its note path goes to the model", async () => {
     await done;
     assert.equal(bodies[1].includes("Private/Hub.md"), send);
   }
+});
+
+test("an applied write tells the model nothing about where the note is, also at a new address", async () => {
+  const { bodies, fetch } = storeSetup([
+    sse([toolChunk("c1", "replace_in_note", { path: "Hub", find: "old", replace: "new" })]),
+    answer("Done."), answer("Sure."),
+  ]);
+  const { host, notes } = vault({ "Private/Hub.md": "old text" });
+  const done = sendMessage({ host, text: "Fix the hub", fetch });
+  await until(() => entries().some((entry) => entry.kind === "change"));
+  await decideChange(entries().find((entry) => entry.kind === "change")!.id, true);
+  await done;
+  assert.equal(notes.get("Private/Hub.md"), "new text");
+  assert.match(bodies[1], /the user applied this change/);
+  (globalThis as any).localStorage.setItem("pkm-ai", JSON.stringify({ provider: "openai", baseUrl: "https://other.test/v1", model: "m", writeMode: "confirm" }));
+  await sendMessage({ host, text: "Thanks", fetch });
+  assert.equal(bodies.length, 3);
+  assert.equal(bodies.some((body) => body.includes("Private")), false);
   delete (globalThis as any).localStorage;
 });

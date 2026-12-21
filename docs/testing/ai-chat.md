@@ -116,7 +116,7 @@ dock alone in the right column.
    on screen). Only the trailing slash is ignored when comparing addresses.
 2. **A failed write asks before it is sent.** A write tool's outcome is sent
    without asking only when it is one of the fixed answers (writing off,
-   declined, "Done: {the change the user applied}"). Any other outcome (a
+   declined, "Done: the user applied this change."). Any other outcome (a
    failure names the note and can describe it) goes through the consent card
    as "Outcome of “{change}”" with the note's path.
 3. **Readable links, a real Stop.** Note links in the chat use the note
