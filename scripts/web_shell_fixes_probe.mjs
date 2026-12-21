@@ -252,7 +252,10 @@ try {
           await retitle("Plan 2026");
           await leave();
           await until((list) => list.includes("Plan 2026.md") && !list.includes("Roadmap.md"), "the note was not renamed after leaving its title");
-          const index = await page.evaluate(() => window.pkmSpike.host.readNote("Index.md").then((note) => note.source));
+          // The file moves first and its inbound links are rewritten after it.
+          const readIndex = () => page.evaluate(() => window.pkmSpike.host.readNote("Index.md").then((note) => note.source));
+          let index = await readIndex();
+          for (let i = 0; i < 40 && index.includes("[[Roadmap"); i += 1) { await page.waitForTimeout(250); index = await readIndex(); }
           assert.match(index, /\[\[Plan 2026\]\]/);
           assert.doesNotMatch(index, /\[\[Roadmap/);
           const moved = await page.evaluate(() => window.pkmSpike.host.readNote("Plan 2026.md").then((note) => note.source));
