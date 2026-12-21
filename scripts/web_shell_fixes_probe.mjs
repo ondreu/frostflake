@@ -102,7 +102,7 @@ async function chooseFile(page, title, path, shown = path) {
   const search = page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox");
   await search.fill(title);
   await page.getByRole("dialog", { name: "Go to file" }).locator(`[role="option"][title="${path}"]`).click();
-  await page.locator(`.note-header[data-path="${shown}"]:visible`).waitFor();
+  await page.locator(`.note-header[data-path="${shown}"]`).waitFor({ state: "attached" });
 }
 
 async function rename(page, path, title, commit) {
