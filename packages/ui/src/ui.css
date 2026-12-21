@@ -690,7 +690,8 @@ svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; backgroun
 /* Mermaid diagrams are inline in the text column, not cards with a background. */
 figure.mermaid {
   display: inline-block; max-width: 100%; margin: 0; padding: 0; background: none; border-radius: 0;
-  --pele-bg: transparent; --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
+  /* Only behind the words on a line, so that the line does not cross them. */
+  --pele-bg: var(--panel); --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
   --pele-surface: var(--panel); --pele-surface-alt: var(--panel-3); --pele-border: var(--line-2);
   --pele-accent: var(--color-accent-ink); --pele-font: inherit; --pele-radius: 6px;
 }

@@ -8,6 +8,7 @@ import { drawnWords } from "./mermaid-draw";
 import { accept, addNext, addTo, changeField, clear, connect, nameProblem, readDiagram, removeFrom, type Accepted, type Draw } from "./mermaid-check";
 import { childrenOf, list, movePart, nestPart, partOf, ruleOf, text, title, type Doc, type Field, type Part, type Rule } from "./mermaid-parts";
 import { MermaidGallery } from "./mermaid-gallery";
+import { SavePicture } from "./mermaid-save";
 import { MermaidPicture } from "./mermaid-picture";
 import { canMove, dropPart, dragsToConnect, setFields } from "./mermaid-place";
 import { FieldInput, word } from "./mermaid-fields";
@@ -230,7 +231,13 @@ export function MermaidBuilder({ api, onClose, leave, start }: {
           setProblem({ message: (cause as { message?: string })?.message ?? t("mermaid.reloadFailed", "The note could not be reloaded."), changed: false })))}>
         <Icon name="sync" />
       </button>
-      <button type="button" className="btn" data-mermaid-panel aria-expanded={panel} onClick={() => setPanel(!panel)}><Icon name="panel" /> {t("mermaid.panel", "Details")}</button>
+      <details className="diagram-options" data-mermaid-export onKeyDown={(event) => {
+        if (event.key === "Escape" && event.currentTarget.open) { event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; }
+      }}>
+        <summary className="icobtn" aria-label={t("mermaid.savePicture", "Save as a picture")} title={t("mermaid.savePicture", "Save as a picture")}><Icon name="image" /></summary>
+        <div className="diagram-menu"><SavePicture code={body ?? ""} onProblem={setNotice} /></div>
+      </details>
+      <button type="button" className="btn" data-mermaid-panel aria-label={t("mermaid.panel", "Details")} aria-expanded={panel} onClick={() => setPanel(!panel)}><Icon name="panel" /> <span>{t("mermaid.panel", "Details")}</span></button>
     </div>
     {problem && <div className="mermaid-problem" role="alert" data-mermaid-error>
       <p>{problem.message}</p>

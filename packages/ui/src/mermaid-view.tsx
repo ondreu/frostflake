@@ -3,6 +3,7 @@ import { renderAsync } from "pele/lazy";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { svgNode } from "./mermaid-draw";
+import { SavePicture } from "./mermaid-save";
 import { MermaidDialog, type MermaidEditorApi } from "./mermaid-editor";
 
 // A Mermaid diagram drawn by Pele (https://pele.run, the Obsidian team's
@@ -20,6 +21,7 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
   const frame = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<Drawn>(null);
   const [open, setOpen] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     if (!autoOpen) return;
     setOpen(true);
@@ -59,6 +61,7 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
       {error && <pre><code>{code}</code></pre>}
       <details className="diagram-options">
         <summary className="icobtn" aria-label={t("mermaid.options", "Diagram options")}><Icon name="dots" /></summary>
+        <div className="diagram-menu">
         {editor && <button type="button" className="menu-action" data-mermaid-visual
           onClick={() => {
             const summary = document.activeElement?.closest("details");
@@ -67,7 +70,10 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
           }}><Icon name="drawing" /> {t("mermaid.editDiagram", "Edit diagram")}</button>}
         <button type="button" className="menu-action" data-mermaid-source-edit onClick={() => editor?.openSource()}>
           <Icon name="file" /> {t("mermaid.editSource", "Edit source")}</button>
+        {!error && <SavePicture code={code} onProblem={setProblem} />}
+        </div>
       </details>
+      {problem && <p className="diagram-note" role="alert">{problem}</p>}
       {open && editor && <MermaidDialog api={editor} onClose={() => setOpen(false)} />}
     </figure>
   );

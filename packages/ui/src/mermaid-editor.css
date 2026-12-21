@@ -107,6 +107,8 @@
   .mermaid-stage { padding: 72px 14px 150px; }
   .mermaid-add { order: 1; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; }
   .mermaid-add .btn { flex: none; }
+  [data-mermaid-panel] > span, .mermaid-toolbar > small { display: none; }
+  .mermaid-toolbar > small[data-mermaid-saved="false"] { display: inline; }
   .mermaid-inspector { flex: 0 0 52%; width: 100%; border-inline-start: 0; border-top: 1px solid var(--color-border); }
   .mermaid-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mermaid-gallery { padding: var(--space-3); }

@@ -11,7 +11,7 @@
 //   scripts/run_heavy.sh --exclusive --wait -- node scripts/web_diagrams_probe.mjs [--store indexeddb]
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
@@ -51,7 +51,7 @@ const notes = {
 const flow = "# Tok\n\nŘádek.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Konec]\n  A -.->|možná| B\n```\n\nZa.\n";
 Object.assign(notes, {
   "Label.md": flow, "Name.md": flow, "Parallel.md": flow, "Escape.md": flow, "Outside.md": flow, "Mistake.md": flow, "Finger.md": flow, "Kinds.md": flow,
-  "First.md": flow, "Insert.md": "# Vložit\n\nTop line\n\n```mermaid\nflowchart LR\n  X[Existing] --> Y\n```\n",
+  "First.md": flow, "Save.md": flow, "Insert.md": "# Vložit\n\nTop line\n\n```mermaid\nflowchart LR\n  X[Existing] --> Y\n```\n",
 });
 const read = (page, path) => page.evaluate(async (at) => {
   const found = await window.pkmSpike.store.read(at);
@@ -169,6 +169,34 @@ async function scenarios(page, name, phone) {
     await shot("flowchart");
     assert.match(text, /  D --> B\n  C --> n1\(\[Celebrate\]\)\n  n1 -->\|again\| A\n```\n/);
     assert.ok(text.endsWith("```mermaid\nflowchart LR\n  X[Existing] --> Y\n```\n"), "the diagram below is as it was");
+  });
+  await check(`${name}: a diagram is saved as PNG and SVG, from the note and from the editor`, async () => {
+    const saved = async (where, type) => {
+      await where.locator("summary").click();
+      if (type === "png") await shot(`save-${await where.evaluate((item) => item.closest(".mermaid-editor") ? "editor" : "note")}`);
+      const [file] = await Promise.all([page.waitForEvent("download", { timeout: 10000 }), where.locator(`[data-mermaid-save="${type}"]`).click()]);
+      const parts = [];
+      for await (const part of await file.createReadStream()) parts.push(part);
+      return { name: file.suggestedFilename(), bytes: Buffer.concat(parts) };
+    };
+    await openNote(page, "Save.md", phone);
+    await page.locator("figure.mermaid").first().hover();
+    const inNote = page.locator("figure.mermaid .diagram-options").first();
+    const svg = await saved(inNote, "svg");
+    assert.equal(svg.name, "diagram.svg");
+    const source = svg.bytes.toString("utf8");
+    assert.match(source, /^<svg [^]*možná[^]*<\/svg>$/);
+    assert.doesNotMatch(source, /var\(/, "it needs nothing from the app");
+    const png = await saved(inNote, "png");
+    await openEditor(page, "Save.md", phone);
+    const again = await saved(page.locator("[data-mermaid-export]"), "png");
+    for (const file of [png, again]) {
+      assert.equal(file.name, "diagram.png");
+      assert.equal(file.bytes.subarray(1, 4).toString("latin1"), "PNG");
+      assert.ok(file.bytes.readUInt32BE(16) > 400, `${file.bytes.readUInt32BE(16)} px wide`);
+    }
+    if (name === "desktop-dark") await writeFile(join(evidence, "saved.png"), png.bytes);
+    assert.equal(await read(page, "Save.md"), flow, "the note is as it was");
   });
   await check(`${name}: a first flowchart takes a few words and Tab`, async () => {
     await openEditor(page, "First.md", phone);

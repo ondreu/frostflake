@@ -81,6 +81,9 @@ one part of it, ready for typing.
 **Details**, closed until asked for: all parts as a list with a form for each,
 what belongs to the whole diagram (title, direction, axes), and the source.
 
+**Save as PNG or SVG**, from the editor and from a diagram's menu in the note:
+light on white, sharp enough for print, readable by any program.
+
 **Saving** is automatic, also on close. A change made elsewhere is never
 overwritten: the editor asks which version to keep.
 
