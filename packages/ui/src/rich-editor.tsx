@@ -37,7 +37,7 @@ import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, t
 import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
-  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pendingSeparator, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pasteParts, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import { UndoStack } from "./history";
@@ -64,6 +64,8 @@ type Entry = {
   baseMarks: string[];
   /** Pending nodes only: the unit the new paragraph follows (null: the end of the note). */
   after?: Unit | null;
+  /** Pending nodes above a unit (Enter at its start): the unit they precede. */
+  before?: Unit | null;
 };
 
 /** A cross-unit replacement to resolve against the base after its flush (slice 5). */
@@ -940,8 +942,51 @@ class NoteController {
       return true;
     }
     if (!this.inOneBlock(sel)) return true;
-    if (text) view.dispatch(state.tr.insertText(text, sel.from, sel.to));
+    if (text) this.insertPastedText(view, sel, text);
     return true;
+  }
+
+  /**
+   * Plain text is written as the lines the editor shows. A single newline
+   * inside a unit would parse back as a soft break (the words join with a
+   * space), so every pasted line becomes its own paragraph node: the DOM
+   * before the debounced save is then the same structure the bytes rebuild.
+   */
+  private insertPastedText(view: EditorView, sel: Selection, text: string): void {
+    const lines = pasteLines(text);
+    // A non-empty selection inside one block goes through the same split: the
+    // raw insertText fallback would keep the clipboard newlines in one unit
+    // and the next reparse would render them as a space.
+    if (lines.length <= 1 || !(sel instanceof TextSelection) || sel.$from.depth !== 1) {
+      view.dispatch(view.state.tr.insertText(text, sel.from, sel.to));
+      return;
+    }
+    const index = sel.$from.index(0);
+    const entry = this.entries[index];
+    const node = view.state.doc.child(index);
+    if (!entry || !node || (entry.kind !== "text" && entry.kind !== "pending")) {
+      view.dispatch(view.state.tr.insertText(text, sel.from, sel.to));
+      return;
+    }
+    const start = offsetOf(view.state.doc, index) + 1;
+    const from = Math.min(sel.$from.parentOffset, node.content.size);
+    const to = Math.min(sel.to - start, node.content.size);
+    if (from > to) return;
+    const parts = pasteParts(textAndMarks(node).text, from, to, lines);
+    const anchor = entry.unit ?? entry.after ?? null;
+    let tr = view.state.tr;
+    // The old suffix moves to the last pasted line: remove it here, or the
+    // user's words appear twice in the saved note.
+    tr = tr.delete(start + parts.deleteFrom, Math.min(start + parts.deleteTo, start + node.content.size));
+    tr = tr.insertText(parts.first, start + parts.deleteFrom);
+    view.dispatch(tr.setMeta("frostflake", "local"));
+    for (let i = 1; i < lines.length; i += 1) {
+      this.insertPendingAt(index + i, anchor);
+      const at = view.state.selection.from;
+      const line = i === lines.length - 1 ? parts.last : lines[i];
+      view.dispatch(view.state.tr.insertText(line, at).setMeta("frostflake", "local"));
+    }
+    void this.flush();
   }
 
   /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
@@ -1737,6 +1782,7 @@ class NoteController {
       if (skip.has(entry) || discard.has(entry)) continue;
       if (entry.kind === "pending") {
         if (entry.after) entry.after = findUnit(units, entry.after.hash, entry.after.start);
+        if (entry.before) entry.before = findUnit(units, entry.before.hash, entry.before.start);
         continue;
       }
       const found = findUnit(units, entry.unit!.hash, entry.unit!.start);
@@ -1777,11 +1823,15 @@ class NoteController {
     // Dirty nodes and non-empty pending nodes are the editor's own text: they stay.
     const kept = new Map<number, { node: PMNode; entry: Entry; last: number }>();
     const pendings: { node: PMNode; entry: Entry }[] = [];
+    const beforePendings: { node: PMNode; entry: Entry }[] = [];
     oldNodes.forEach((node, i) => {
       const entry = oldEntries[i];
       if (!entry || discard.has(entry)) return;
       if (entry.kind === "pending") {
-        if (textAndMarks(node).text.length > 0) pendings.push({ node, entry });
+        if (textAndMarks(node).text.length === 0) return;
+        // An unsaved paragraph above a unit must stay above it across a sync;
+        // an `after`-anchored one belongs below its anchor as before.
+        (entry.before ? beforePendings : pendings).push({ node, entry });
         return;
       }
       if (entry.kind !== "text" && entry.kind !== "code") return;
@@ -1823,7 +1873,8 @@ class NoteController {
       for (let u = first + 1; u <= keep.last; u += 1) if (isShown(units[u])) absorbed.add(u);
     }
 
-    type Slot = { node: PMNode; entry: Entry; first: number; last: number; pendings: { node: PMNode; entry: Entry }[] };
+    type Slot = { node: PMNode; entry: Entry; first: number; last: number;
+      pendings: { node: PMNode; entry: Entry }[]; beforePendings: { node: PMNode; entry: Entry }[] };
     const slots: Slot[] = [];
     units.forEach((unit, u) => {
       if (!isShown(unit) || absorbed.has(u)) return;
@@ -1833,15 +1884,22 @@ class NoteController {
         if (keep.node.type.name === "textUnit" && String(keep.node.attrs.displayMarker ?? "") !== markers[u]) {
           keep.node = keep.node.type.create({ ...keep.node.attrs, displayMarker: markers[u] }, keep.node.content);
         }
-        slots.push({ node: keep.node, entry: keep.entry, first: u, last: keep.last, pendings: [] });
+        slots.push({ node: keep.node, entry: keep.entry, first: u, last: keep.last, pendings: [], beforePendings: [] });
         return;
       }
       const made = this.build(unit, bytes, markers[u]);
-      if (made) slots.push({ node: made.node, entry: made.entry, first: u, last: u, pendings: [] });
+      if (made) slots.push({ node: made.node, entry: made.entry, first: u, last: u, pendings: [], beforePendings: [] });
     });
 
     // A pending node follows its unit; without one (or a vanished one) it goes last.
     const tail: { node: PMNode; entry: Entry }[] = [];
+    for (const pending of beforePendings) {
+      const target = pending.entry.before;
+      const index = target ? units.findIndex((u) => u.hash === target.hash && u.start === target.start) : -1;
+      const slot = index >= 0 ? slots.find((s) => s.first <= index && index <= s.last) : undefined;
+      if (slot) slot.beforePendings.push(pending);
+      else tail.push(pending);
+    }
     for (const pending of pendings) {
       const after = pending.entry.after;
       const index = after ? units.findIndex((u) => u.hash === after.hash && u.start === after.start) : -1;
@@ -1852,6 +1910,10 @@ class NoteController {
     const newNodes: PMNode[] = [];
     const newEntries: Entry[] = [];
     for (const slot of slots) {
+      for (const pending of slot.beforePendings) {
+        newNodes.push(pending.node);
+        newEntries.push(pending.entry);
+      }
       newNodes.push(slot.node);
       newEntries.push(slot.entry);
       for (const p of slot.pendings) {
@@ -2121,12 +2183,14 @@ class NoteController {
     const patches: Patch[] = [];
     for (const c of captured) {
       if (c.entry.kind === "pending") {
-        const edit = appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
+        const edit = c.entry.before && !c.entry.after
+          ? prependEdit(base.bytes, c.entry.before, c.text)
+          : appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
         if ("patch" in edit) {
           patches.push(edit.patch);
           continue;
         }
-        const at = c.entry.after ? c.entry.after.end : base.bytes.length;
+        const at = c.entry.after ? c.entry.after.end : c.entry.before ? c.entry.before.start : base.bytes.length;
         patches.push({ startByte: at, endByte: at, replacement: edit.step.text });
         continue;
       }
@@ -2428,7 +2492,11 @@ class NoteController {
     const unmatched: string[] = [];
     for (const c of captured) {
       if (c.entry.kind === "pending") {
-        const edit = appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
+        // Enter at the start of a unit wrote no bytes yet: insert the typed
+        // line before that unit instead of appending after an anchor.
+        const edit = c.entry.before && !c.entry.after
+          ? prependEdit(base.bytes, c.entry.before, c.text)
+          : appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
         if ("step" in edit) steps.push(edit.step);
         else direct.push(edit.patch);
         live.push(c);
@@ -2504,7 +2572,10 @@ class NoteController {
       const { entry } = c;
       if (entry.kind === "pending") {
         const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
-        const minByte = anchor ? anchor.end : entry.after ? entry.after.end : 0;
+        // A paste can replace the unit the pendings were anchored to. The old
+        // anchor's end is then behind the written text; using it would refuse
+        // the match and leave a duplicate trailing node in the document.
+        const minByte = anchor ? anchor.end : 0;
         // The merged capture spans several pending paragraphs joined by
         // newlines; the live head alone is only its first line. Match the
         // written (merged) text in the saved bytes, not the live head.
@@ -2528,10 +2599,16 @@ class NoteController {
           if (options.caret && (options.caret.entry === entry
             || (c.extraEntries ?? []).includes(options.caret.entry))) {
             const last = "units" in match ? match.units[match.units.length - 1] : match.unit;
-            mergedCaretEnd = Math.min(last.end, bytesNow.length);
+            // The caret belongs at the end of the WRITTEN TEXT, not past its
+            // line ending: `unit.end` is outside `positionAt`'s content range
+            // and would drop the caret into the trailing empty paragraph.
+            mergedCaretEnd = Math.min(last.content_end, bytesNow.length);
           }
         } else {
           discard.add(entry);
+          // The merged extras hold the later lines. Leaving them in the
+          // document duplicates those lines after sync() rebuilds from bytes.
+          for (const extra of c.extraEntries ?? []) discard.add(extra);
           unmatched.push(c.text);
         }
         continue;
@@ -3084,6 +3161,24 @@ class NoteController {
   }
 
   /**
+   * Enter at the start of a unit: an empty paragraph ABOVE it. Writing the
+   * break as text inside the unit (the old path) reparses to a blank line, so
+   * the empty paragraph is dropped and the caret snaps back to the old line.
+   * A pending node is the editor's own representation of an empty paragraph;
+   * its bytes are written only when the user types into it.
+   */
+  private insertPendingBefore(index: number, before: Unit | null, after: Unit | null): void {
+    const { state } = this.editor;
+    const pos = index < state.doc.childCount ? offsetOf(state.doc, index) : state.doc.content.size;
+    const node = this.editor.schema.nodes.textUnit.create(PENDING_ATTRS);
+    this.entries.splice(index, 0, { kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], before, after });
+    const tr = state.tr.insert(pos, node).setMeta("frostflake", "local");
+    tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+    this.editor.view.dispatch(tr);
+    this.env.changed();
+  }
+
+  /**
    * A click below the last block: caret in a new empty paragraph at the end.
    * ProseMirror's own click handling runs first and places the caret in the
    * last node for clicks inside the editor box; this catches clicks in the
@@ -3428,6 +3523,17 @@ class NoteController {
     }
     if (p === n && kind !== "list_item") {
       this.insertPendingAt(index + 1, unit ?? entry.after ?? null);
+      return true;
+    }
+    if (p === 0) {
+      // The new line belongs above this one. Keep its text untouched: a
+      // leading Markdown break would be lost on the reparse and move the caret.
+      let after: Unit | null = null;
+      for (let i = index - 1; i >= 0; i -= 1) {
+        const previous = this.entries[i];
+        if (previous?.unit) { after = previous.unit; break; }
+      }
+      this.insertPendingBefore(index, unit ?? entry.after ?? null, after);
       return true;
     }
     // One Enter function for the editor's text and the bytes it writes; the
