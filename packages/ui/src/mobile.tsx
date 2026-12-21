@@ -167,7 +167,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
       : { id: "home", label: t("workspace.quick", "Quick access"), icon: "spark", render: () => null },
     ...(home ? [{ id: "files", label: listLabel, icon: explorerLabel ? "objects" as const : "folder" as const, render: () => null }] : []),
     ...dock,
-    { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },
+    { id: "agent", label: aiLabel, icon: "chat", render: () => <AgentScreen /> },
   ]);
   const tab = activeDock(items, nav.tab);
 
