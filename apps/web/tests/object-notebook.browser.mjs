@@ -1,19 +1,32 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(new URL("../package.json", import.meta.url));
-const { chromium } = require("playwright");
+const playwright = require("playwright");
 const { createServer } = await import("vite");
 const web = fileURLToPath(new URL("../", import.meta.url));
-const wasmDir = process.env.PKM_WASM_DIR;
+const browserArg = process.argv.indexOf("--browser");
+const browserName = browserArg >= 0 ? process.argv[browserArg + 1]
+  : process.argv.find((arg) => arg.startsWith("--browser="))?.slice("--browser=".length)
+  ?? process.env.PKM_TEST_BROWSER ?? "chromium";
+if (!playwright[browserName]) throw new Error(`Unknown browser ${browserName}`);
+const wasmDir = process.env.PKM_WASM_DIR ? resolve(process.env.PKM_WASM_DIR) : join(web, "public");
+// The build copies the release wasms to public/ under the short names; a
+// checkout that builds the wasm crates directly has the `_web` outputs.
 const wasmFiles = new Map([
-  ["/pkm_web.wasm", "pkm_web.wasm"],
-  ["/pkm_workflows.wasm", "pkm_workflows_web.wasm"],
-  ["/pkm_sheets.wasm", "pkm_sheets_web.wasm"],
+  ["/pkm_web.wasm", ["pkm_web.wasm"]],
+  ["/pkm_workflows.wasm", ["pkm_workflows.wasm", "pkm_workflows_web.wasm"]],
+  ["/pkm_sheets.wasm", ["pkm_sheets.wasm", "pkm_sheets_web.wasm"]],
 ]);
+async function readWasm(names) {
+  for (const name of names) {
+    try { return await readFile(join(wasmDir, name)); } catch { /* try the next name */ }
+  }
+  return null;
+}
 const vite = await createServer({
   root: web,
   optimizeDeps: { noDiscovery: true, include: [] },
@@ -27,9 +40,10 @@ const vite = await createServer({
           response.end("<!doctype html><title>Object notebook fixture</title>");
           return;
         }
-        const file = wasmFiles.get(request.url);
-        if (!wasmDir || !file) return next();
-        void readFile(join(wasmDir, file)).then((bytes) => {
+        const names = wasmFiles.get(request.url);
+        if (!names) return next();
+        void readWasm(names).then((bytes) => {
+          if (!bytes) return response.writeHead(404).end();
           response.setHeader("Content-Type", "application/wasm");
           response.end(bytes);
         }, next);
@@ -41,7 +55,7 @@ const vite = await createServer({
 let browser;
 try {
   await vite.listen();
-  browser = await chromium.launch(process.env.PKM_BROWSER_EXECUTABLE
+  browser = await playwright[browserName].launch(browserName === "chromium" && process.env.PKM_BROWSER_EXECUTABLE
     ? { executablePath: process.env.PKM_BROWSER_EXECUTABLE }
     : {});
   for (const kind of ["opfs", "indexeddb"]) {
