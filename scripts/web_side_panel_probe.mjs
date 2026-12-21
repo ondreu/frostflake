@@ -217,6 +217,54 @@ try {
           return "after reload";
         });
 
+        await attempt(`${label} customise sections`, async () => {
+          const ids = async () => (await panel(page)).sections.map((entry) => entry.id).join(",");
+          const before = await ids();
+          assert.match(before, /^properties,outline,backlinks,outgoing,(similar,)?info$/, `${label}: default order (${before})`);
+          const opener = page.getByRole("button", { name: "Customise panel…" });
+          await opener.click();
+          const pop = page.getByRole("dialog", { name: "Customise panel" });
+          await pop.waitFor({ timeout: 20000 });
+          const list = pop.getByRole("list", { name: "Side panel sections" });
+          await list.getByRole("checkbox", { name: "Similar" }).uncheck();
+          await list.getByRole("button", { name: "Move Backlinks up" }).click();
+          await list.getByRole("button", { name: "Move Backlinks up" }).click();
+          await settle(page);
+          assert.equal(await ids(), "backlinks,properties,outline,outgoing,info", `${label}: hidden and moved at once`);
+          assert.equal(await page.evaluate(() => document.activeElement?.closest("li")?.getAttribute("data-section-row")), "backlinks",
+            `${label}: the focus stays on the moved section's row`);
+          assert.ok(await list.getByRole("button", { name: "Move Backlinks up" }).isDisabled(), `${label}: the first section cannot move up`);
+          await shot(page, "desktop-customise");
+          await page.keyboard.press("Escape");
+          await pop.waitFor({ state: "detached", timeout: 20000 });
+          assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Customise panel…",
+            `${label}: Escape returns the focus to the header button`);
+          await page.reload();
+          await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+          await openNote(page, "Leaf.md");
+          await waitLinks(page);
+          assert.equal(await ids(), "backlinks,properties,outline,outgoing,info", `${label}: order and hidden kept after a reload`);
+          // Settings shows the same choice and changes the panel.
+          await page.getByRole("button", { name: "Settings", exact: true }).click();
+          const settings = page.getByRole("region", { name: "Settings" });
+          await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Appearance", exact: true }).click();
+          const inSettings = settings.getByRole("list", { name: "Side panel sections" });
+          await inSettings.waitFor({ timeout: 20000 });
+          const rows = await inSettings.locator("li").evaluateAll((items) => items.map((item) =>
+            `${item.getAttribute("data-section-row")}${item.querySelector("input")?.checked ? "" : "-"}`));
+          assert.deepEqual(rows, ["backlinks", "properties", "outline", "outgoing", "similar-", "info"], `${label}: Settings lists the same order`);
+          await inSettings.scrollIntoViewIfNeeded();
+          await shot(page, "desktop-settings");
+          await inSettings.getByRole("checkbox", { name: "Similar" }).check();
+          await inSettings.getByRole("button", { name: "Move Backlinks down" }).click();
+          await inSettings.getByRole("button", { name: "Move Backlinks down" }).click();
+          await page.keyboard.press("Escape");
+          await settings.waitFor({ state: "detached", timeout: 20000 });
+          await settle(page);
+          assert.equal(await ids(), before, `${label}: Settings restores the default order`);
+          return "hide, move, reload, Settings";
+        });
+
         await attempt(`${label} other views`, async () => {
           await page.getByRole("button", { name: "Graph", exact: true }).first().click();
           await page.locator(".graph-tools").waitFor({ timeout: 20000 });
