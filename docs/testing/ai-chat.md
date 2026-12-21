@@ -91,3 +91,16 @@ remembered stores nothing; the phone's search results wait for consent.
 Screenshots: `ai-chat/before-review-*` (Settings with three modes, the phone
 chat sending at once) and `ai-chat/after-*` including `after-desktop-consent`
 and `after-phone-consent`, light and dark.
+
+## Rebased on main after #160 (December 21)
+
+Conflicts resolved in `shell.tsx` (the side panel's inspector / AI-alone /
+rail column now gets the chat props in both dock positions, and the AI
+column, grip and rail button exist only while a model is set up),
+`web_shell.mjs` (no AI-alone step without a model), `editor.tsx` and
+`workspace.css` (both sides kept). The side-panel probe's "AI dock apart
+from the inspector" check now sets up a model first, since the dock does not
+exist without one. Runs on the rebased head, Chromium: side panel 15/15 and
+AI chat 8/8 (light and dark), AI surfaces 4/4, `web_shell.mjs`, graph panel
+8/8, hearth fixes, all unit tests (833). `after-desktop-ai-alone*`: the chat
+dock alone in the right column.
