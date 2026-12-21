@@ -104,6 +104,7 @@ rest2() {
   node scripts/web_grid_parity.mjs "$@"
   node scripts/web_tables_grid_probe.mjs "$@"
   node scripts/web_canvas_probe.mjs
+  node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_headers.mjs
   node scripts/web_startup_perf.mjs --budget --only=load --vault=empty --net=fast --cpu=1 --cache=cold
   node scripts/web_startup_perf.mjs --budget --only=create --net=fast --cpu=1

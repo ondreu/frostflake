@@ -576,6 +576,8 @@ jobs:
         run: NODE_PATH="$(npm root --global)" PKM_WASM_DIR="$PWD/apps/web/public" node apps/web/tests/object-notebook.browser.mjs --browser=firefox
       - name: Run the clear-site-data probe in Firefox
         run: NODE_PATH="$(npm root --global)" node --experimental-strip-types scripts/web_clear_site_data.mjs --browser firefox
+      - name: Run the canvas conflict probe in Firefox
+        run: NODE_PATH="$(npm root --global)" node scripts/web_canvas_conflict_probe.mjs --browser firefox
 
   web-rest1:
     needs: web-build
