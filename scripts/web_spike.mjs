@@ -249,6 +249,8 @@ async function openPage(context, url, kind) {
 const status = (page) => page.locator("p.status");
 const statusIs = (page, text) => page.waitForFunction((wanted) => document.querySelector("p.status")?.textContent === wanted, text);
 const markdown = (page) => page.getByLabel("Markdown");
+/** A canvas text card is edited by the lazily loaded note editor, not a textarea. */
+const cardEditor = (board) => board.getByLabel("Card text").locator(".ProseMirror");
 
 // Opens a note in the given view: "source" (the byte-range tools) or "preview".
 async function openNote(page, path, view = "source") {
@@ -1615,12 +1617,20 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, CANVAS, encode(withMove));
   // Double-click edits a text card; Ctrl+Enter saves it, escaped as JSON.
   await card.dblclick();
-  await board.getByLabel("Card text").fill('# Pump\n\nCheck "both" seals');
-  await board.getByLabel("Card text").press("Control+Enter");
-  const withText = withMove.replace('"# Pump\\n\\nCheck the seals"', '"# Pump\\n\\nCheck \\"both\\" seals"');
+  const cardEdit = cardEditor(board);
+  await cardEdit.waitFor();
+  assert.doesNotMatch(await cardEdit.innerText(), /\*\*|^#/m, "the card shows rendered text, not Markdown syntax");
+  await cardEdit.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(' "both" seals');
+  await page.keyboard.press("Control+Enter");
+  await cardEdit.waitFor({ state: "detached" });
+  const movedText = JSON.parse(withMove).nodes.find((node) => node.id === "t").text;
+  const newText = `${movedText}\n\n "both" seals\n`;
+  const withText = withMove.replace(JSON.stringify(movedText), JSON.stringify(newText));
   assert.notEqual(withText, withMove);
   await waitForBytes(page, CANVAS, encode(withText));
-  assert.match(await card.textContent(), /Check "both" seals/);
+  assert.match(await card.textContent(), /"both" seals/);
   // A focused card moves with the arrow keys, saved when the key is let go.
   await board.locator('.canvas-node[data-id="f"]').focus();
   await page.keyboard.press("ArrowRight");
@@ -1646,13 +1656,17 @@ async function scenario(kind, url, workspace) {
   // Add a card, give it text, and connect it to the pump; the file keeps
   // its layout and gains one node and one edge.
   await board.getByRole("button", { name: "Add text card" }).click();
-  await board.getByLabel("Card text").fill("Gasket");
-  await board.getByLabel("Card text").press("Control+Enter");
+  const fresh = cardEditor(board);
+  await fresh.waitFor();
+  await fresh.focus();
+  await page.keyboard.type("Gasket");
+  await page.keyboard.press("Control+Enter");
+  await fresh.waitFor({ state: "detached" });
   const gasket = board.getByRole("application").getByLabel("Card: Gasket");
   await gasket.waitFor();
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
   let onCanvas = JSON.parse(await storedCanvas());
-  const added = onCanvas.nodes.find((node) => node.text === "Gasket");
+  const added = onCanvas.nodes.find((node) => node.text?.trim() === "Gasket");
   assert.match(added.id, /^[0-9a-f]{16}$/);
   assert.equal(onCanvas.nodes.length, 5);
   // A connection is drawn from a dot on the card's side to another card,
@@ -2386,14 +2400,22 @@ async function scenario(kind, url, workspace) {
   await board.locator('.canvas-node[data-id="b"]').waitFor();
   await holdWrites(page);
   await board.locator('.canvas-node[data-id="a"]').dblclick();
-  await board.getByLabel("Card text").fill("Alpha one");
+  let heldEditor = cardEditor(board);
+  await heldEditor.waitFor();
+  await heldEditor.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" Alpha one");
   await board.locator('.canvas-node[data-id="b"]').dblclick();
-  await board.getByLabel("Card text").fill("Beta two");
+  heldEditor = cardEditor(board);
+  await heldEditor.waitFor();
+  await heldEditor.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" Beta two");
   await page.evaluate(() => window.releaseEdit());
   await waitForStored(page, HELD_CANVAS, (text) => text.includes("Alpha one"));
-  assert.equal(await board.getByLabel("Card text").inputValue(), "Beta two", "the typed card text survives the save");
-  await board.getByLabel("Card text").press("Control+Enter");
-  await waitForStored(page, HELD_CANVAS, (text) => text.includes('"Beta two"'));
+  assert.match(await heldEditor.innerText(), /Beta two/, "the typed card text survives the save");
+  await page.keyboard.press("Control+Enter");
+  await waitForStored(page, HELD_CANVAS, (text) => JSON.parse(text).nodes.find((node) => node.id === "b")?.text?.includes("Beta two"));
   await holdWrites(page);
   await board.locator('.canvas-edge[data-id="e"]').focus();
   await board.getByLabel("Label", { exact: true }).fill("see it");
@@ -2405,8 +2427,8 @@ async function scenario(kind, url, workspace) {
   assert.equal(await board.getByLabel("Label", { exact: true }).inputValue(), "see it soon", "the typed label survives the save");
   await board.getByLabel("Label", { exact: true }).press("Enter");
   await waitForBytes(page, HELD_CANVAS, encode(heldCanvas
-    .replace('"text": "Alpha"', '"text": "Alpha one"')
-    .replace('"text": "Beta"', '"text": "Beta two"')
+    .replace('"text": "Alpha"', `"text": ${JSON.stringify("Alpha\n\n Alpha one\n")}`)
+    .replace('"text": "Beta"', `"text": ${JSON.stringify("Beta\n\n Beta two\n")}`)
     .replace('"label": "see"', '"label": "see it soon"')));
   // Chip removals with a save held: each removal builds on the pending list,
   // not on the stale props, so the second removal does not bring the first back.

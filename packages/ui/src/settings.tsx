@@ -5,6 +5,7 @@ import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
+import { CustomiseSections } from "./panel-sections";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
 import { comboKeys, groupPages, PAGE_SCOPE, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
 import { URGENT_DAYS } from "./tasks-model";
@@ -544,6 +545,12 @@ function WorkspacePage({ children }: { children?: ReactNode }) {
       </Row>
       <Row title={snowfall} hint={t("settings.snowfallHint", "Show snowfall on the welcome screen.")}>
         <Toggle label={snowfall} on={settings.welcomeSnow} onChange={(welcomeSnow) => update({ welcomeSnow })} />
+      </Row>
+    </SetCard>
+    <SetCard title={t("settings.sidePanel", "Side panel")}>
+      <Row wide title={t("settings.sidePanelSections", "Side panel sections")}
+        hint={t("settings.sidePanelHint", "Which sections a note shows in the side panel, and in what order.")}>
+        <CustomiseSections />
       </Row>
     </SetCard>
     {children}

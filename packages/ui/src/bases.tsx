@@ -25,6 +25,9 @@ export function columnProperty(id: string): string | null {
 
 /** Writes a property edit to one note, planning it again on a newer version. */
 export async function writeProperty(host: NoteHost, path: string, edit: PropertyEdit): Promise<void> {
+  // A canvas card has no other note to write; its host refuses foreign edits,
+  // so a Base embedded in a card stays read-only instead of showing an error.
+  if (host.cardOnly) return;
   let latest = await host.readNote(path);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const patch = await host.planPropertyEdit(latest.source, edit);

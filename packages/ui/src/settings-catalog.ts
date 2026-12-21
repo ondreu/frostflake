@@ -59,6 +59,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "workspace", label: t("hearth.settings.home", "Home page"), words: "hearth quick access start" },
   { page: "workspace", label: t("settings.hearthAmbient", "Hearth ambient effects"), words: "embers animation glow" },
   { page: "workspace", label: t("welcome.snowfall", "Snowfall"), words: "welcome animation snow" },
+  { page: "workspace", label: t("settings.sidePanelSections", "Side panel sections"), words: "outline backlinks properties similar info hide order inspector" },
   { page: "editor", label: t("settings.textSize", "Text size"), words: "font bigger smaller zoom" },
   { page: "editor", label: t("settings.noteFont", "Note font"), words: "typeface serif mono sans" },
   { page: "editor", label: t("settings.lineSpacing", "Line spacing"), words: "leading height" },
