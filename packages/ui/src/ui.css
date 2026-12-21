@@ -1308,3 +1308,8 @@ dialog.task-dialog::backdrop { background: rgba(26, 25, 22, .22); }
   border-bottom: 1px solid var(--color-border);
 }
 .ctx .beside-editor > .beside-head h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Outline (side-panel.md, phase 4): headings indented by level; the one being read is marked. */
+.ctx ol.panel-outline { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; font-size: var(--type-ui); }
+.ctx ol.panel-outline li { padding-inline-start: calc(var(--outline-depth, 0) * var(--space-3)); }
+.ctx .panel-outline-row { min-height: calc(var(--control-height) - 4px); padding-block: var(--space-1); }
+.ctx .panel-outline-row[aria-current="location"] { color: var(--color-accent-ink); background: var(--color-accent-soft); font-weight: 550; }
