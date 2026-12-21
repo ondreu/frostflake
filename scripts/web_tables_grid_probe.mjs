@@ -153,6 +153,8 @@ try {
 
         // Grid polish: a %%cf comment formats matching cells in plain Markdown,
         // and a long cell opens in the pop-out editor without breaking the row.
+        await page.goto(`${base}?store=opfs`);
+        await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
         await openNote(page, polishPath);
         await page.locator(".preview .note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();
         const polishDialog = page.getByRole("dialog", { name: "Table", exact: true });
@@ -208,12 +210,15 @@ try {
         const popout2 = polishDialog.getByRole("dialog", { name: "Edit cell A2", exact: true });
         await popout2.getByLabel("Cell text", { exact: true }).fill("Ada line one\nAda line two");
         await popout2.getByRole("button", { name: "Save cell", exact: true }).click();
+        await popout2.waitFor({ state: "detached" });
         const polished = ruled.replace("| Ada |", "| Ada line one Ada line two |");
         await waitSource(page, polishPath, polished);
         await polishGrid.locator('[data-grid-cell="A2"]').waitFor();
         assert.equal((await polishGrid.locator('[data-grid-cell="A2"]').textContent())?.trim(), "Ada line one Ada line two");
         await polishDialog.getByRole("button", { name: "Close", exact: true }).click();
         await polishDialog.waitFor({ state: "detached" });
+        await page.goto(`${base}?store=opfs`);
+        await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
         await openNote(page, csvPath);
         const sheet = page.getByRole("grid", { name: "Sheet" });
         await sheet.waitFor();
