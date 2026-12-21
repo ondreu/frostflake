@@ -1,5 +1,5 @@
 import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
-import { columnName, flattenCellText, gridDisplayShape, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
+import { columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { clipboardCells, clipboardHtml, clipboardMarkdown, readGridClipboard } from "./grid-clipboard";
 import { CellBar, closeMenu, csvText, GridMenu, GridMenuItem, downloadGrid, gridAddress, type CellBarHandle, type GridPosition } from "./grid-controls";
@@ -34,7 +34,7 @@ type Props = {
   /** Opens the table→CSV conversion dialog: Markdown tables cannot hold formulas. */
   onFormula?: () => void;
   workbookActions?: ReactNode;
-  importAction?: ReactNode;
+  importAction?: { onClick: () => void; disabled: boolean };
 };
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
@@ -66,6 +66,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const typingId = useRef(0);
   const resizing = useRef<{ column: number; pointer: number; x: number; width: number } | null>(null);
   const table = useRef<HTMLTableElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const corner = useRef<HTMLTableCellElement>(null);
+  const [viewport, setViewport] = useState({ width: 0, rows: 0 });
   const cellBar = useRef<CellBarHandle>(null);
   const movingFocus = useRef(false);
   const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -73,15 +76,44 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
   const filling = useRef<GridRange | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
+  const wideActions = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const sheet = table.current;
+    const label = corner.current;
+    if (!box || !sheet || !label) return;
+    const measure = () => {
+      const { width } = label.getBoundingClientRect();
+      const body = sheet.tBodies[0]?.rows;
+      const rowCount = body?.length ?? 0;
+      const rowHeight = body?.[rowCount - 1]?.getBoundingClientRect().height ?? 0;
+      // Use a trailing empty row as the growth height and retain any extra height in the populated rows.
+      const fixedHeight = sheet.getBoundingClientRect().height - rowCount * rowHeight;
+      const next = {
+        width: box.clientWidth - width,
+        rows: gridViewportRows(box.clientHeight - fixedHeight, rowHeight),
+      };
+      setViewport((current) => current.width === next.width && current.rows === next.rows ? current : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(sheet);
+    return () => observer.disconnect();
+  }, []);
   const width = csv ? rows.reduce((largest, line) => Math.max(largest, line.length), 0) : rows[0]?.length ?? 0;
   const toStored = csv ? (value: string) => value : escapeCell;
   const fromStored = csv ? (value: string) => value : unescapeCell;
   const viewActive = sort !== null || query.trim() !== "";
   const [reach, setReach] = useState<GridReach>({ row: 0, column: 0 });
   const display = gridDisplayShape(rows, viewActive, reach);
-  const shape = { rows: display.rows, columns: Math.max(display.columns, width) };
+  const viewportColumns = viewActive ? 0 : gridViewportColumns(viewport.width, columnWidths);
+  const shape = {
+    rows: viewActive ? display.rows : Math.max(display.rows, viewport.rows),
+    columns: Math.max(display.columns, width, viewportColumns),
+  };
   const bounds = viewActive ? { ...usedBounds(rows), columns: shape.columns } : shape;
-  const displayedWidths = Array.from({ length: shape.columns }, (_, column) => columnWidths[column] ?? 120);
+  const displayedWidths = Array.from({ length: shape.columns }, (_, column) => columnWidths[column] ?? GRID_COLUMN_WIDTH);
   const columnTotal = displayedWidths.reduce((total, width) => total + width, 0);
   const active = { row: Math.min(at.row, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
   const raw = rows[active.row]?.[active.column] ?? "";
@@ -427,6 +459,89 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const copyLabel = t("grid.copy", "Copy selection as TSV");
   const pasteLabel = t("grid.pasteFormats", "Paste from clipboard");
 
+  const clipboardLabel = t("grid.clipboardFormats", "Clipboard formats");
+  const importLabel = t("grid.importWorkbook", "Import CSV or XLSX…");
+  const clipboardActions = <>
+    <GridMenuItem icon="code" onClick={(event) => {
+      closeMenu(event.currentTarget);
+      void clipboard("copy", "markdown");
+    }}>{t("grid.copyMarkdown", "Copy as Markdown")}</GridMenuItem>
+    <GridMenuItem icon="table" onClick={(event) => {
+      closeMenu(event.currentTarget);
+      void clipboard("copy", "html");
+    }}>{t("grid.copyHtml", "Copy as HTML")}</GridMenuItem>
+  </>;
+  const columnDescription = (
+    <div className="grid-column-description"><Icon name="type" />{t("grid.columnType", "Column type")}
+      <output title={t("grid.columnTypeHint", "Display hint; plain text is stored")}
+        aria-label={t("grid.columnType", "Column type")}>{t(`grid.type.${typeHint}`, typeHint)}</output>
+    </div>
+  );
+  const freezeLabel = t("grid.freeze", "Freeze first column");
+  const rangeLabel = t("grid.touchRange", "Range");
+  const editLabel = t("grid.touchEdit", "Edit");
+  const conditionalLabel = t("grid.cf.open", "Conditional formatting…");
+  const viewActions = (onToolbar = false) => <>
+    <GridMenuItem icon="pin" className={onToolbar ? "icobtn grid-icon-tool" : "grid-menu-group-start"}
+      aria-pressed={freeze} aria-label={freezeLabel} title={freezeLabel} onClick={(event) => {
+      setFreeze(!freeze);
+      closeMenu(event.currentTarget);
+    }}>{freezeLabel}</GridMenuItem>
+    <GridMenuItem icon="square" className={onToolbar ? "icobtn grid-icon-tool" : undefined}
+      aria-pressed={rangeMode} aria-label={rangeLabel} title={rangeLabel} onClick={(event) => {
+      setRangeMode(!rangeMode);
+      closeMenu(event.currentTarget);
+    }}>{rangeLabel}</GridMenuItem>
+  </>;
+  const editAndFormatActions = (onToolbar = false) => canWrite && <>
+    <GridMenuItem icon="drawing" className={onToolbar ? "icobtn grid-icon-tool" : "grid-roomiest-menu-item"}
+      aria-label={editLabel} title={editLabel} onClick={(event) => {
+      closeMenu(event.currentTarget);
+      if (isLongCell(input)) openPopout(active);
+      else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
+    }}>{editLabel}</GridMenuItem>
+    {!csv && <GridMenuItem icon="palette" className={onToolbar ? "icobtn grid-icon-tool" : "grid-roomiest-menu-item grid-menu-group-start"}
+      aria-label={conditionalLabel} title={conditionalLabel} data-conditional-open onClick={(event) => {
+      closeMenu(event.currentTarget);
+      setConditionalOpen(true);
+    }}>{conditionalLabel}</GridMenuItem>}
+  </>;
+  const cellActions = <>
+    {editAndFormatActions()}
+    {canWrite && onFormula && <GridMenuItem icon="table" type="button" onClick={(event) => {
+      closeMenu(event.currentTarget);
+      requestConversion();
+    }}>{t("grid.convertToCsv", "Convert to CSV")}</GridMenuItem>}
+  </>;
+  const structureMenu = canWrite && plan && <details className="grid-menu-section">
+      <summary><Icon name="table" />{t("grid.structure", "Rows and columns")}</summary>
+      <div className="grid-menu-items">
+        {structureActions(items.slice(6))}
+        <GridMenuItem icon="arrowDown" type="button" onClick={(event) => {
+          writeCells(fillDownCells(rows, selection)); closeMenu(event.currentTarget);
+        }}>{t("grid.touchFillDown", "Fill down")}</GridMenuItem>
+        {([[-24, "grid.narrowColumn", "Narrow column"], [24, "grid.widenColumn", "Widen column"]] as const).map(([step, key, label]) =>
+          <GridMenuItem key={key} icon="resize" onClick={(event) => {
+            const measured = table.current?.querySelectorAll<HTMLElement>("th.sheet-letter")[column]?.getBoundingClientRect().width ?? GRID_COLUMN_WIDTH;
+            setColumnWidths((old) => ({ ...old, [column]: Math.max(72, Math.min(640, measured + step)) }));
+            closeMenu(event.currentTarget);
+          }}>{t(key, label)}</GridMenuItem>)}
+        {!csv && <label>{t("grid.alignment", "Column alignment")}
+          <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
+            const alignment = event.currentTarget.value as "left" | "center" | "right" | "none";
+            lastEdits.current = [];
+            trackEdit(() => plan({ op: "set_alignment", column, alignment }));
+          }}>
+            <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
+            <option value="none">{t("grid.unsetAlignment", "Default")}</option>
+            <option value="left">{t("grid.left", "Left")}</option>
+            <option value="center">{t("grid.center", "Center")}</option>
+            <option value="right">{t("grid.right", "Right")}</option>
+          </select>
+        </label>}
+      </div>
+    </details>;
+
   return <div className={`markdown-grid${freeze ? " sheet-freeze" : ""}`} aria-busy={converting}
     onKeyDownCapture={(event) => { if (converting) { event.preventDefault(); event.stopPropagation(); } }}>
     <div className="grid-toolbar workbook-toolbar" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
@@ -454,94 +569,48 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       <div className="grid-toolgroup">
         {canWrite && <GridMenu label={calculateLabel} icon="matrix" wideOnly alignEnd>{calculateActions}</GridMenu>}
         <GridMenu label={exportLabel} icon="download" wideOnly alignEnd>{exportActions}</GridMenu>
-        <GridMenu label={t("grid.more", "More")} icon="dots" menuRef={actions} alignEnd>
-          <details className="grid-menu-section">
-            <summary><Icon name="copy" />{t("grid.clipboardFormats", "Clipboard formats")}</summary>
-            <div className="grid-menu-items">
-              <GridMenuItem icon="code" onClick={(event) => {
-                closeMenu(event.currentTarget);
-                void clipboard("copy", "markdown");
-              }}>{t("grid.copyMarkdown", "Copy as Markdown")}</GridMenuItem>
-              <GridMenuItem icon="table" onClick={(event) => {
-                closeMenu(event.currentTarget);
-                void clipboard("copy", "html");
-              }}>{t("grid.copyHtml", "Copy as HTML")}</GridMenuItem>
-            </div>
-          </details>
-          {canWrite && <details className="grid-menu-section grid-narrow-only">
-            <summary><Icon name="type" />{t("grid.format", "Format")}</summary>
-            <div className="grid-menu-items">{formatActions(true)}</div>
-          </details>}
-          {canWrite && plan && <details className="grid-menu-section grid-narrow-only">
-            <summary><Icon name="trash" />{t("grid.deleteMenu", "Delete")}</summary>
-            <div className="grid-menu-items">{structureActions(items.slice(4, 6))}</div>
-          </details>}
-          <div className="grid-column-description"><Icon name="type" />{t("grid.columnType", "Column type")}
-            <output title={t("grid.columnTypeHint", "Display hint; plain text is stored")}
-              aria-label={t("grid.columnType", "Column type")}>{t(`grid.type.${typeHint}`, typeHint)}</output>
-          </div>
-          {importAction}
-          <details className="grid-menu-section grid-narrow-only">
-            <summary><Icon name="download" />{exportLabel}</summary>
-            <div className="grid-menu-items">{exportActions}</div>
-          </details>
-          <GridMenuItem icon="pin" className="grid-menu-group-start" aria-pressed={freeze} onClick={(event) => {
-            setFreeze(!freeze);
-            closeMenu(event.currentTarget);
-          }}>
-            {t("grid.freeze", "Freeze first column")}</GridMenuItem>
-          <GridMenuItem icon="square" type="button" aria-pressed={rangeMode} onClick={(event) => {
-            setRangeMode(!rangeMode);
-            closeMenu(event.currentTarget);
-          }}>
-            {t("grid.touchRange", "Range")}</GridMenuItem>
-          {canWrite && <GridMenuItem icon="drawing" type="button" onClick={(event) => {
-            closeMenu(event.currentTarget);
-            if (isLongCell(input)) openPopout(active);
-            else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
-          }}>{t("grid.touchEdit", "Edit")}</GridMenuItem>}
-          {canWrite && onFormula && <GridMenuItem icon="table" type="button" onClick={(event) => {
-            closeMenu(event.currentTarget);
-            requestConversion();
-          }}>{t("grid.convertToCsv", "Convert to CSV")}</GridMenuItem>}
-          {canWrite && !csv && <GridMenuItem icon="palette" className="grid-menu-group-start" data-conditional-open onClick={(event) => {
-            closeMenu(event.currentTarget);
-            setConditionalOpen(true);
-          }}>{t("grid.cf.open", "Conditional formatting…")}</GridMenuItem>}
-          {canWrite && <details className="grid-menu-section grid-narrow-only" data-calculate>
-            <summary><Icon name="matrix" />{calculateLabel}</summary>
-            <div className="grid-menu-items">{calculateActions}</div>
-          </details>}
-          {canWrite && plan && <details className="grid-menu-section">
-            <summary><Icon name="table" />{t("grid.structure", "Rows and columns")}</summary>
-            <div className="grid-menu-items">
-              {structureActions(items.slice(6))}
-              <GridMenuItem icon="arrowDown" type="button" onClick={(event) => {
-                writeCells(fillDownCells(rows, selection)); closeMenu(event.currentTarget);
-              }}>{t("grid.touchFillDown", "Fill down")}</GridMenuItem>
-              {([[-24, "grid.narrowColumn", "Narrow column"], [24, "grid.widenColumn", "Widen column"]] as const).map(([step, key, label]) =>
-                <GridMenuItem key={key} icon="resize" onClick={(event) => {
-                  const measured = table.current?.querySelectorAll<HTMLElement>("th.sheet-letter")[column]?.getBoundingClientRect().width ?? 120;
-                  setColumnWidths((old) => ({ ...old, [column]: Math.max(72, Math.min(640, measured + step)) }));
-                  closeMenu(event.currentTarget);
-                }}>{t(key, label)}</GridMenuItem>)}
-          {!csv && <label>{t("grid.alignment", "Column alignment")}
-            <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
-              const alignment = event.currentTarget.value as "left" | "center" | "right" | "none";
-              lastEdits.current = [];
-              trackEdit(() => plan({ op: "set_alignment", column, alignment }));
-            }}>
-              <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
-              <option value="none">{t("grid.unsetAlignment", "Default")}</option>
-              <option value="left">{t("grid.left", "Left")}</option>
-              <option value="center">{t("grid.center", "Center")}</option>
-              <option value="right">{t("grid.right", "Right")}</option>
-            </select>
-          </label>}
-            </div>
-          </details>}
+        <div className="grid-roomy-tools">
+          <GridMenu label={clipboardLabel} icon="copy" alignEnd>{clipboardActions}</GridMenu>
+          {viewActions(true)}
+          {canWrite ? <GridMenu label={t("grid.cells", "Cells")} icon="table" alignEnd menuRef={wideActions}>
+            {columnDescription}
+            {cellActions}
+            {structureMenu}
+          </GridMenu> : <GridMenu label={t("grid.view", "View")} icon="sidebar" alignEnd>{columnDescription}</GridMenu>}
+          {canWrite && <div className="grid-roomiest-tools">{editAndFormatActions(true)}</div>}
+          {importAction && <button type="button" className="icobtn grid-labelled-tool" aria-label={importLabel} title={importLabel}
+            {...importAction}><Icon name="upload" /><span>{t("grid.importShort", "Import")}</span></button>}
+        </div>
+        <div className="grid-overflow-tools">
+          <GridMenu label={t("grid.more", "More")} icon="dots" menuRef={actions} alignEnd>
+            <details className="grid-menu-section">
+              <summary><Icon name="copy" />{clipboardLabel}</summary>
+              <div className="grid-menu-items">{clipboardActions}</div>
+            </details>
+            {canWrite && <details className="grid-menu-section grid-narrow-only">
+              <summary><Icon name="type" />{t("grid.format", "Format")}</summary>
+              <div className="grid-menu-items">{formatActions(true)}</div>
+            </details>}
+            {canWrite && plan && <details className="grid-menu-section grid-narrow-only">
+              <summary><Icon name="trash" />{t("grid.deleteMenu", "Delete")}</summary>
+              <div className="grid-menu-items">{structureActions(items.slice(4, 6))}</div>
+            </details>}
+            {columnDescription}
+            {importAction && <GridMenuItem icon="upload" className="grid-menu-group-start" {...importAction}>{importLabel}</GridMenuItem>}
+            <details className="grid-menu-section grid-narrow-only">
+              <summary><Icon name="download" />{exportLabel}</summary>
+              <div className="grid-menu-items">{exportActions}</div>
+            </details>
+            {viewActions()}
+            {cellActions}
+            {canWrite && <details className="grid-menu-section grid-narrow-only" data-calculate>
+              <summary><Icon name="matrix" />{calculateLabel}</summary>
+              <div className="grid-menu-items">{calculateActions}</div>
+            </details>}
+            {structureMenu}
 
-        </GridMenu>
+          </GridMenu>
+        </div>
       </div>
     </div>
     <div ref={columnPopover} popover="auto" className="grid-column-popover"
@@ -674,7 +743,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     {rows.every((cells) => cells.every((cell) => !cell.trim())) && <p className="grid-empty-hint">
       {t("grid.emptyHint", "Click a cell and type. Enter: next row. Tab: next column.")}
     </p>}
-    <div className="base-scroll fullscreen-table" onScroll={(event) => {
+    <div ref={scroller} className="base-scroll fullscreen-table" onScroll={(event) => {
       if (columnPopover.current?.matches(":popover-open")) columnPopover.current.hidePopover();
       if (viewActive) return;
       const box = event.currentTarget;
@@ -687,7 +756,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         ref={table} style={{ width: `calc(3em + ${columnTotal}px)` }}>
         <colgroup><col className="grid-row-label" />{displayedWidths.map((width, index) =>
           <col key={index} style={{ width }} />)}</colgroup>
-        <thead><tr><th className="sheet-corner" aria-hidden="true" />
+        <thead><tr><th ref={corner} className="sheet-corner" aria-hidden="true" />
           {Array.from({ length: shape.columns }, (_, index) => <th key={index} className="sheet-letter" scope="col"
             draggable={canWrite && !!plan} data-column-header={index}
             onDragStart={(event) => {
@@ -705,10 +774,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
             }}>{columnName(index)}
             <span className="grid-column-resizer" role="separator" tabIndex={0} aria-orientation="vertical"
               aria-label={t("grid.resizeColumn", "Resize column {column}", { column: columnName(index) })}
-              aria-valuemin={72} aria-valuemax={640} aria-valuenow={Math.round(columnWidths[index] ?? 120)}
+              aria-valuemin={72} aria-valuemax={640} aria-valuenow={Math.round(columnWidths[index] ?? GRID_COLUMN_WIDTH)}
               onPointerDown={(event) => {
                 event.preventDefault(); event.stopPropagation();
-                const measured = event.currentTarget.parentElement?.getBoundingClientRect().width ?? 120;
+                const measured = event.currentTarget.parentElement?.getBoundingClientRect().width ?? GRID_COLUMN_WIDTH;
                 resizing.current = { column: index, pointer: event.pointerId, x: event.clientX, width: measured };
                 event.currentTarget.setPointerCapture(event.pointerId);
               }}
@@ -732,7 +801,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
               onKeyDown={(event) => {
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                 event.preventDefault(); event.stopPropagation();
-                const measured = event.currentTarget.parentElement?.getBoundingClientRect().width ?? 120;
+                const measured = event.currentTarget.parentElement?.getBoundingClientRect().width ?? GRID_COLUMN_WIDTH;
                 setColumnWidths((old) => ({ ...old, [index]: Math.max(72, Math.min(640, measured + (event.key === "ArrowRight" ? 16 : -16))) }));
               }} />
           </th>)}
@@ -788,7 +857,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
                   onContextMenu={plan && canWrite ? (event) => {
                     event.preventDefault();
                     select(position);
-                    if (actions.current) { actions.current.open = true; actions.current.querySelector("summary")?.focus(); }
+                    const menu = wideActions.current?.getClientRects().length ? wideActions.current : actions.current;
+                    if (menu) { menu.open = true; menu.querySelector("summary")?.focus(); }
                   } : undefined}>
                   {render(position)}
                   {rowIndex === 0 && columnIndex < width && <button type="button" className="grid-column-trigger"

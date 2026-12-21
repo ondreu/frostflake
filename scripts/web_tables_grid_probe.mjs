@@ -116,6 +116,63 @@ async function evidenceJourney(page, name, device, excelRequests) {
       for (const label of ["Calculate", "Export"]) {
         assert.ok(await toolbar.locator(`summary[aria-label="${label}"]`).isVisible(), `${label} is directly available on desktop`);
       }
+      const scroller = panel.locator(".fullscreen-table");
+      const openWidth = await scroller.evaluate((element) => element.clientWidth);
+      const columns = panel.locator("[data-column-header]");
+      const openColumns = await columns.count();
+      const sheetSource = await source(page, workbookPath);
+      await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+      await page.getByRole("button", { name: "Close context", exact: true }).click();
+      const expanded = await scroller.evaluate((element) => ({ width: element.clientWidth }));
+      assert.ok(expanded.width > openWidth, "collapsing both panels makes the grid viewport wider");
+      await page.waitForFunction((previous) => {
+        const grid = document.querySelector(".workbook-view .fullscreen-table");
+        return grid.querySelectorAll("[data-column-header]").length > previous &&
+          grid.querySelector("table").getBoundingClientRect().width >= grid.clientWidth - 1;
+      }, openColumns);
+      assert.equal(await source(page, workbookPath), sheetSource, "viewport columns do not change the stored sheet");
+      assert.ok(await toolbar.evaluate((element) => element.scrollWidth <= element.clientWidth), "the expanded toolbar fits");
+      for (const label of ["Clipboard formats", "Cells"]) {
+        assert.ok(await toolbar.locator(`summary[aria-label="${label}"]`).isVisible(), `${label} moves onto the wider toolbar`);
+      }
+      for (const label of ["Freeze first column", "Range", "Edit", "Conditional formatting…", "Import CSV or XLSX…"]) {
+        assert.ok(await toolbar.getByRole("button", { name: label, exact: true }).isVisible(), `${label} is a direct toolbar action`);
+      }
+      const freeze = toolbar.getByRole("button", { name: "Freeze first column", exact: true });
+      await freeze.click();
+      assert.equal(await freeze.getAttribute("aria-pressed"), "true");
+      await freeze.click();
+      assert.equal(await freeze.getAttribute("aria-pressed"), "false");
+      await capture(page, name, "panels-collapsed");
+      const closeClipboard = await openToolbarMenu(panel, "Clipboard formats");
+      await panel.getByRole("button", { name: "Copy as HTML", exact: true }).waitFor();
+      await capture(page, name, "panels-collapsed-clipboard");
+      await closeClipboard();
+      await page.getByRole("button", { name: "Expand sidebar", exact: true }).first().click();
+      await page.getByRole("button", { name: "Show context", exact: true, expanded: false }).click();
+      await page.waitForFunction((count) => document.querySelectorAll(".workbook-view [data-column-header]").length === count, openColumns);
+      assert.ok(await toolbar.locator('summary[aria-label="More"]').isVisible(), "the narrower toolbar restores More");
+      const rows = await panel.locator("[data-row-header]").count();
+      const desktopViewport = page.viewportSize();
+      await page.setViewportSize({ width: desktopViewport.width, height: 1600 });
+      await page.waitForFunction((previous) => {
+        const grid = document.querySelector(".workbook-view .fullscreen-table");
+        return grid.querySelectorAll("[data-row-header]").length > previous &&
+          grid.querySelector("table").getBoundingClientRect().height >= grid.clientHeight;
+      }, rows);
+      await page.setViewportSize(desktopViewport);
+      await page.waitForFunction((count) => document.querySelectorAll(".workbook-view [data-row-header]").length === count, rows);
+      await scroller.evaluate((element) => element.scrollTo(element.scrollWidth, element.scrollHeight));
+      await page.waitForFunction(({ columns, rows }) => {
+        const grid = document.querySelector(".workbook-view .fullscreen-table");
+        return grid.querySelectorAll("[data-column-header]").length > columns && grid.querySelectorAll("[data-row-header]").length > rows;
+      }, { columns: openColumns, rows });
+      assert.equal(await source(page, workbookPath), sheetSource, "scroll growth does not change the stored sheet");
+      await panel.getByRole("tab", { name: "Empty", exact: true }).click();
+      await panel.getByRole("tab", { name: "Empty", exact: true, selected: true }).waitFor();
+      await panel.getByRole("tab", { name: "Costs", exact: true }).click();
+      await panel.getByRole("tab", { name: "Costs", exact: true, selected: true }).waitFor();
+      await panel.getByRole("grid").locator('[data-grid-cell="A1"]', { hasText: "Item" }).waitFor();
     } else {
       const viewport = page.viewportSize();
       await page.setViewportSize({ width: 360, height: 800 });

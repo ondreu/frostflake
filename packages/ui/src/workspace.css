@@ -1232,6 +1232,16 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 .markdown-grid .workbook-toolbar { flex-wrap: nowrap; gap: var(--space-3); padding: var(--space-2); overflow: visible; }
 .grid-toolgroup { display: flex; align-items: center; gap: var(--space-1); }
 .grid-toolgroup + .grid-toolgroup { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--color-border); }
+.grid-roomy-tools, .grid-roomiest-tools { display: none; align-items: center; gap: var(--space-1); }
+.grid-icon-tool > span { display: none; }
+@container (min-width: 1160px) {
+  .workbook-toolbar .grid-roomy-tools { display: flex; }
+  .workbook-toolbar .grid-overflow-tools { display: none; }
+}
+@container (min-width: 1240px) {
+  .workbook-toolbar .grid-roomiest-tools { display: flex; }
+  .workbook-toolbar .grid-roomy-tools .workbook-menu .grid-roomiest-menu-item { display: none; }
+}
 .workbook-toolbar .grid-labelled-tool { display: flex; align-items: center; justify-content: center;
   width: auto; gap: var(--space-1); padding-inline: var(--space-2); white-space: nowrap; }
 .workbook-toolbar .grid-labelled-tool .icon { flex: none; }

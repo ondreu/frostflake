@@ -324,8 +324,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       redo={canWrite ? () => history("redo") : undefined}
       onFormula={canWrite && !csv ? () => setConverting(active) : undefined}
       workbookActions={<GridMenuItem icon="download" onClick={exportFile} disabled={busy}>{t("grid.exportWorkbook", "Export workbook as XLSX")}</GridMenuItem>}
-      importAction={canWrite ? <GridMenuItem icon="upload" className="grid-menu-group-start" onClick={() => fileInput.current?.click()} disabled={busy}>
-        {t("grid.importWorkbook", "Import CSV or XLSX…")}</GridMenuItem> : undefined} />
+      importAction={canWrite ? { onClick: () => fileInput.current?.click(), disabled: busy } : undefined} />
       : <p className="instruction">{sheet?.error ?? (book ? sheets.length ? t("grid.tableMoved", "This table changed or moved. Choose a sheet to continue.")
       : t("grid.noSheets", "This note has no sheets.") : t("grid.loading", "Loading table…"))}</p>}
     {converting !== null && <div className="banner" role="dialog" aria-label={t("grid.convertTable", "Convert table")}>

@@ -75,3 +75,13 @@ test("the flat grid always keeps a margin past the furthest cell reached and gro
   const reach = grid.reachAfterScroll({ row: 0, column: 0 }, shape, atEdge);
   assert.deepEqual(grid.gridDisplayShape(rows, false, reach), { rows: 80, columns: 18 }, "a scroll at the edge adds a step of rows and columns");
 });
+
+test("the grid viewport fits whole and partial columns using their actual widths", () => {
+  assert.equal(grid.gridViewportColumns(0, {}), 0);
+  assert.equal(grid.gridViewportColumns(960, {}), 9, "an exact fit still leaves room to scroll");
+  assert.equal(grid.gridViewportColumns(1240, {}), 11);
+  assert.equal(grid.gridViewportColumns(1240, { 0: 400, 4: 80 }), 9);
+  assert.equal(grid.gridViewportColumns(100_000, {}), 128);
+  assert.equal(grid.gridViewportRows(1200, 40), 31);
+  assert.equal(grid.gridViewportRows(100_000, 28), 2000);
+});

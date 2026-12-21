@@ -22,7 +22,15 @@ filtering. Filtering starts in the chosen column and can search all columns.
 The cell bar accepts plain Markdown values or CSV
 body formulas, and Enter and Tab move through the sheet. Closing the Grid
 or switching sheets waits for the current edit. Markdown headers stay
-visible when scrolling, and column edges support resizing and fitting.
+visible when scrolling, and column edges support resizing and fitting. The
+unfiltered, unsorted grid measures the available viewport and displays enough
+rows and columns to fill it at their current sizes. Scrolling near its right or bottom
+edge adds columns or rows up to 128 columns and 2,000 rows. These empty cells
+are display space until edited.
+
+On a roomy pane, Clipboard formats, Freeze first column, Range, Cells and
+Import move onto the toolbar. On the widest panes, Edit and Conditional
+formatting have direct toolbar buttons. More exposes the commands on narrower panes.
 
 Copy uses TSV. **More → Clipboard formats** also copies the selected range
 as a GFM table or an HTML table with a TSV fallback. The first selected row
