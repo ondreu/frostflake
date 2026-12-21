@@ -160,6 +160,7 @@ try {
 
   console.log("two-app: opening first device setup");
   await openSync(first);
+  await first.click(await first.button("Set up sync on this device"));
   await first.click(await first.button("Set up local network sync"));
   await first.fill("form[aria-label='Set up the first device'] input", "Desk");
   await first.click(await first.button("Continue"));
@@ -217,6 +218,7 @@ try {
 
   console.log("two-app: opening join on the second device");
   await openSync(second);
+  await second.click(await second.button("Join my other device"));
   await second.click(await second.button("Join over the local network"));
   await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'No device is waiting on this network yet.'");
   await second.click(await second.button("Type its address"));

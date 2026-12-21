@@ -237,8 +237,9 @@ try {
   const firstVault = join(firstPlaces, "First");
   await writeFile(join(firstVault, "Start.md"), "# Start\r\n\r\nFirst note.\r\n");
   await openSync(first.window);
-  await first.window.until("return [...document.querySelectorAll('button')].some((button) => button.textContent === 'Set up sync for my phone')");
-  await first.window.click(await first.window.button("Set up sync for my phone"));
+  await first.window.until("return [...document.querySelectorAll('button')].some((button) => button.textContent === 'Set up sync on this device')");
+  await first.window.click(await first.window.button("Set up sync on this device"));
+  await first.window.click(await first.window.button("Use my sync server"));
   await first.window.fill("form[aria-label='Set up this server'] input[placeholder]", proxy.address);
   await first.window.fill("form[aria-label='Set up this server'] input[autocomplete=off]", setupCode.stdout.trim());
   await first.window.fill("form[aria-label='Set up this server'] label:nth-of-type(3) input", "Desktop");
@@ -276,6 +277,7 @@ try {
   await createVault(second.window, "Second");
   const secondVault = join(secondPlaces, "Second");
   await openSync(second.window);
+  await second.window.click(await second.window.button("Join my other device"));
   await second.window.click(await second.window.button("Join a server vault"));
   await second.window.fill("form[aria-label='Join a server vault'] input[placeholder]", joinUrl);
   await second.window.fill("form[aria-label='Join a server vault'] input[inputmode=numeric]", code);

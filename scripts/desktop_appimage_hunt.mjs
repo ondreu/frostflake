@@ -328,7 +328,7 @@ async function conventionsScenario(space) {
   assert.equal(detected.ok.daily.date_format, "DD.MM.YYYY", JSON.stringify(detected.ok.daily));
   assert.deepEqual(await files(vault), before, "detection is read-only");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.until("return !!document.querySelector('.vault-conventions')");
   assert.match(await window.run("return document.querySelector('.vault-conventions').textContent"), /Confirm editing to apply these conventions/);
   await window.click(await window.button("Allow editing"));
@@ -337,7 +337,7 @@ async function conventionsScenario(space) {
   await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   // The confirmation closes the settings panel; reopen it before applying.
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.until("return !!document.querySelector('.vault-conventions button')");
   await window.click(await window.button("Apply detected conventions"));
   await window.until("return document.querySelector('dialog.vault-permission[open]') !== null");

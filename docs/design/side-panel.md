@@ -87,7 +87,7 @@ The right panel is the **inspector for what the main area shows**. Its header na
 | **Left + right panels with adjustable width, user-chosen reorderable sections (chosen)** | 3–4 small PRs once the section frame exists | Hidden or collapsed sections must not fetch (Similar queries the index); view cards are not choosable; defaults must stay good | The sheet reuses order and hidden flags |
 | Moving sections between left and right | Medium on top | Focus order and overflow against the Explorer column | None |
 
-Most of the value is in one section frame with collapse and hide; reordering is cheap after that. Reordering is an accessible list (Settings → Appearance → Side panel, and *Customise panel…* in the panel header menu) with Up/Down buttons; drag is optional and later. Moving sections between left and right is deferred: the data model allows it, but nothing builds on it yet.
+Most of the value is in one section frame with collapse and hide; reordering is cheap after that. Reordering is an accessible list (Settings → Workspace → Side panel, and *Customise panel…* in the panel header menu) with Up/Down buttons; drag is optional and later. Moving sections between left and right is deferred: the data model allows it, but nothing builds on it yet.
 
 **Data model**: per device, inside the existing localStorage key `pkm-layout`. Missing fields take their defaults, so no migration is needed.
 

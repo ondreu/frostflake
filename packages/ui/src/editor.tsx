@@ -47,7 +47,7 @@ import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
-import { readHomeStart, useSettings } from "./settings";
+import { readHomeStart, SetCard, useSettings, type SettingsSection } from "./settings";
 import { resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen } from "./hearth-history";
@@ -62,7 +62,6 @@ import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { openCount } from "./tasks-model";
-import type { SettingsSection } from "./settings";
 
 export type PanelContext = {
   capabilities: Capabilities;
@@ -1114,6 +1113,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     : dailyOn ? t("panel.daily", "Daily") : trashOn ? TRASH.label : hearthOn ? HEARTH.label : quickOn ? QUICK.label
     : base ? t("panel.base", "Base") : shownAttachment ? t("panel.attachment", "Attachment")
     : noteShown && note ? kindOf(note.path) : t("panel.details", "Details");
+  /** What the AI chat sees of the app: the note last open, opening notes, and reloading after its changes. */
+  const agentProps = {
+    host, notePath: note?.path ?? null,
+    onOpen: (next: string) => void openPath(next),
+    onChanged: (changed: string) => {
+      refreshFiles();
+      if (note?.path === changed) void loadNote(changed);
+    },
+  };
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
@@ -1273,6 +1281,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       contextCustomise={note && noteShown ? <CustomiseSections /> : undefined}
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
+      agent={agentProps}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
         workspace={settingsOpen ? activateTab(workspace, SETTINGS_TAB) : workspace} panelId={panelId} settingsOpen={settingsOpen}
         onActivate={(tab) => {
@@ -1591,10 +1600,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         ...(objects.available ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
-            <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
-              onOpenTemplate={objectShell ? undefined : (path) => { void openPath(path); }} />
+            <SetCard><ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
+              onOpenTemplate={objectShell ? undefined : (path) => { void openPath(path); }} /></SetCard>
             {objectShell && objects.types.length > 0 && <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
-              <SchemaEditor host={host} types={objects.types} canWrite={canWrite} onChanged={() => { void objects.reload(); refreshFiles(); }} />
+              <SetCard><SchemaEditor host={host} types={objects.types} canWrite={canWrite} onChanged={() => { void objects.reload(); refreshFiles(); }} /></SetCard>
             </Suspense>}
           </>,
         }] : []),
@@ -1711,7 +1720,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <summary>{t("search.citations", "Search with citations")}</summary>{searchExtras(context)}
         </details>}
       </div>}
-      {aiOn && <AgentWorkspace />}
+      {aiOn && <AgentWorkspace {...agentProps} />}
       {hearthOn && !mobile && renderHearth()}
       {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
         refresh={filesVersion} onOpen={(next) => void openPath(next)} actions={<div className="quick-actions">

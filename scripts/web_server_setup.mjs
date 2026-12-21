@@ -200,7 +200,7 @@ try {
   }, { bom, attachment: Array.from(attachment) });
 
   await openSync(page);
-  await page.getByRole("button", { name: "Set up this server" }).click();
+  await page.getByRole("button", { name: "Set up sync on this device" }).click();
   const setupForm = page.locator("form[aria-label='Set up this server']");
   await setupForm.getByLabel("Server address").fill(serverUrl);
   await setupForm.getByLabel("Setup code").fill(server.code);

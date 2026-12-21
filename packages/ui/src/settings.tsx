@@ -1,13 +1,16 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { CustomiseSections } from "./panel-sections";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
+import { comboKeys, groupPages, PAGE_SCOPE, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
 import { URGENT_DAYS } from "./tasks-model";
+import "./settings.css";
 
 // App settings: kept on this device (app config), never in the vault.
 
@@ -35,6 +38,13 @@ export type Settings = {
   relativeDates: boolean;
   bodySize: 14 | 15 | 16 | 18;
   lineWidth: number;
+  /** The typeface of note text; code keeps the monospaced one. */
+  noteFont: "sans" | "serif" | "mono";
+  lineSpacing: "tight" | "normal" | "loose";
+  /** Off turns the browser's or system's spell checking off; on leaves it as it is. */
+  spellcheck: boolean;
+  /** Less movement in the app, also when the device does not ask for it. */
+  reduceMotion: boolean;
   propertyPlacement: "side" | "below" | "hidden";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
@@ -67,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
   density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
   home: "hearth", hearthAmbient: true,
+  noteFont: "sans", lineSpacing: "normal", spellcheck: true, reduceMotion: false,
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
@@ -78,6 +89,11 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 const KEY = "pkm-settings";
+
+const NOTE_FONTS: Record<string, string> = {
+  serif: 'Charter, "Iowan Old Style", Georgia, "Noto Serif", "Liberation Serif", serif', mono: "var(--font-mono)",
+};
+const LINE_SPACING: Record<string, string> = { tight: "1.5", loose: "1.95" };
 
 // `defaults` sits between the built-in defaults and the saved values: a host
 // can choose its own starting point, and the user's saved choice still wins.
@@ -166,6 +182,12 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     const vars = themeVariables(settings, dark);
     for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
     root.style.setProperty("--type-ui", `${settings.uiSize}px`);
+    // The defaults come from tokens.css; only another choice overrides them.
+    const font = NOTE_FONTS[settings.noteFont], leading = LINE_SPACING[settings.lineSpacing];
+    if (font) root.style.setProperty("--font-editor", font); else root.style.removeProperty("--font-editor");
+    if (leading) root.style.setProperty("--leading-editor", leading); else root.style.removeProperty("--leading-editor");
+    if (settings.spellcheck) root.removeAttribute("spellcheck"); else root.setAttribute("spellcheck", "false");
+    if (settings.reduceMotion) root.dataset.motion = "reduce"; else delete root.dataset.motion;
     applied.current = Object.keys(vars);
   }, [settings, dark, lineMode]);
 
@@ -200,12 +222,23 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
 }
 
 
-export function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+/** One setting: its name, a hint only where the choice needs one, and its control. `wide` puts the control under the text. */
+export function Row({ title, hint, wide = false, children }: { title: string; hint?: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className="set-row">
+    <div className="set-row" data-setting={title} data-wide={wide || undefined}>
       <div className="txt"><b>{title}</b>{hint && <span>{hint}</span>}</div>
       <div className="set-control">{children}</div>
     </div>
+  );
+}
+
+/** A group of settings that belong together. `scope` says where they are kept when the page's cards differ. */
+export function SetCard({ title, scope, children }: { title?: string; scope?: string; children: ReactNode }) {
+  return (
+    <section className="set-card" aria-label={title}>
+      {title && <header className="set-card-head"><h3>{title}</h3>{scope && <small>{scope}</small>}</header>}
+      <div className="set-card-body">{children}</div>
+    </section>
   );
 }
 
@@ -229,6 +262,64 @@ export function Toggle({ label, on, onChange }: { label: string; on: boolean; on
   );
 }
 
+/** The built-in look's base colors, as tokens.css has them: the swatches and pictures show what is applied. */
+const GLACIER = {
+  light: { accent: "#89DCEB", canvas: "#E3EDF2", panel: "#F7FBFD", ink: "#101820" },
+  dark: { accent: "#89DCEB", canvas: "#101820", panel: "#18242E", ink: "#E2EDF3" },
+};
+
+/** The color schemes as small pictures of the app in their own colors: one row that scrolls sideways, however many there are. */
+function Schemes({ label, value, dark, onChange }: { label: string; value: string; dark: boolean; onChange: (value: string) => void }) {
+  const strip = useRef<HTMLDivElement>(null);
+  /** Which ends have more schemes beyond them. */
+  const [more, setMore] = useState({ back: false, on: false });
+  const look = () => {
+    const row = strip.current;
+    if (!row) return;
+    const back = row.scrollLeft > 2, on = row.scrollLeft + row.clientWidth < row.scrollWidth - 2;
+    setMore((was) => was.back === back && was.on === on ? was : { back, on });
+  };
+  useLayoutEffect(() => {
+    const row = strip.current;
+    if (!row) return;
+    // Open with the chosen scheme in the middle.
+    const chosen = row.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (chosen) row.scrollLeft = chosen.offsetLeft - (row.clientWidth - chosen.offsetWidth) / 2;
+    look();
+    const resized = new ResizeObserver(look);
+    resized.observe(row);
+    return () => resized.disconnect();
+  }, []);
+  const page = (way: number) => strip.current?.scrollBy({ left: way * strip.current.clientWidth * .8,
+    behavior: document.documentElement.dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  return (
+    <div className="scheme-picker" data-back={more.back || undefined} data-on={more.on || undefined}>
+      <div className="schemes" role="group" aria-label={label} ref={strip} onScroll={look}>
+        {THEMES.map((theme) => {
+          const colors = theme.id === "default" ? (dark ? GLACIER.dark : GLACIER.light) : dark ? theme.dark : theme.light;
+          const style = {
+            "--scheme-canvas": colors.canvas, "--scheme-panel": colors.panel ?? colors.canvas,
+            "--scheme-ink": colors.ink ?? (dark ? GLACIER.dark.ink : GLACIER.light.ink), "--scheme-accent": colors.accent,
+          } as CSSProperties;
+          return (
+            <button key={theme.id} type="button" className="scheme" aria-pressed={value === theme.id} onClick={() => onChange(theme.id)}>
+              <span className="scheme-art" style={style} aria-hidden="true">
+                <span><i /><i /><i /></span><span><i /><i /><i /><i /></span>
+              </span>
+              <span className="scheme-name" title={theme.name}>{theme.name}</span>
+            </button>
+          );
+        })}
+      </div>
+      {/* For the mouse only: touch swipes the row and the keyboard tabs through it. */}
+      {more.back && <button type="button" className="scheme-step back" tabIndex={-1} aria-label={t("settings.schemesBack", "Previous color schemes")} onClick={() => page(-1)}><Icon name="chevron" /></button>}
+      {more.on && <button type="button" className="scheme-step" tabIndex={-1} aria-label={t("settings.schemesOn", "More color schemes")} onClick={() => page(1)}><Icon name="chevron" /></button>}
+    </div>
+  );
+}
+
+const ownColor = t("settings.ownColor", "Your own color");
+
 function Swatches({ label, value, options, dark, onChange }: {
   label: string; value: string; options: { id: string; name: string; light: string; dark: string }[];
   dark: boolean; onChange: (value: string) => void;
@@ -241,9 +332,9 @@ function Swatches({ label, value, options, dark, onChange }: {
           aria-label={option.name} className="swatch" style={{ background: dark ? option.dark : option.light }}
           onClick={() => onChange(option.id)} />
       ))}
-      <label className="swatch custom" title="Your own color" aria-checked={custom !== null} role="radio"
+      <label className="swatch custom" title={ownColor} aria-checked={custom !== null} role="radio"
         style={custom ? { background: custom } : undefined}>
-        <span className="visually-hidden">Your own color</span>
+        <span className="visually-hidden">{ownColor}</span>
         <input type="color" value={custom ?? (dark ? options[0].dark : options[0].light)}
           onChange={(event) => onChange(event.currentTarget.value)} />
         {!custom && <Icon name="plus" />}
@@ -288,13 +379,40 @@ const HOME_CHOICES: { value: HomeStart; label: string }[] = [
 ];
 const homeTitle = t("hearth.settings.home", "Home page");
 
+type Page = { id: string; name: string; icon: IconName };
+
+/** Opens the found setting's row: scrolls to it, marks it for a moment and focuses its control. */
+function useFoundRow(body: RefObject<HTMLElement | null>, found: SearchHit | null) {
+  useEffect(() => {
+    if (!found?.row) return;
+    let timer = 0, tries = 0;
+    // A page may still be loading its rows; look again for a short while.
+    const look = () => {
+      const row = Array.from(body.current?.querySelectorAll<HTMLElement>("[data-setting]") ?? [])
+        .find((element) => element.dataset.setting === found.label);
+      if (!row) { if (++tries < 15) timer = window.setTimeout(look, 100); return; }
+      const fold = row.closest("details");
+      if (fold) fold.open = true;
+      row.scrollIntoView({ block: "center" });
+      row.dataset.found = "true";
+      // In a choice, the chosen option takes the focus.
+      (row.querySelector<HTMLElement>('[aria-pressed="true"], [aria-checked="true"]')
+        ?? row.querySelector<HTMLElement>(".set-control :is(button, input, select, textarea, a):not(:disabled)"))?.focus({ preventScroll: true });
+      timer = window.setTimeout(() => { delete row.dataset.found; }, 2000);
+    };
+    look();
+    return () => window.clearTimeout(timer);
+  }, [body, found]);
+}
+
 function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
-  const { settings, update, lineMode, setLineMode } = useSettings();
-  const dark = useDarkMode();
-  const [section, setSection] = useState(initial);
+  const [section, setSection] = useState(pageFor(initial));
   const [importing, setImporting] = useState(false);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<SearchHit | null>(null);
   const categoryButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const lastCategory = useRef("");
   const categories = phone && section === "categories";
   useEffect(() => {
@@ -302,17 +420,37 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     if (categories) categoryButton.current?.focus();
     else heading.current?.focus();
   }, [categories, phone]);
+  useEffect(() => { body.current?.scrollTo(0, 0); }, [section]);
+  useFoundRow(body, found);
 
-  const sections: { id: string; name: string; icon: IconName }[] = [
-    { id: "appearance", name: "Appearance", icon: "palette" },
+  // The catalog puts each page in its group; the order here does not matter.
+  const pages: Page[] = [
+    { id: "appearance", name: t("settings.appearance", "Appearance"), icon: "palette" },
     { id: "workspace", name: t("settings.workspace", "Workspace"), icon: "panel" },
-    { id: "editor", name: "Editor", icon: "type" },
-    { id: "inbox", name: "Inbox", icon: "inbox" },
-    ...extra,
-    { id: "about", name: t("settings.about", "About"), icon: "code" },
+    { id: "editor", name: t("settings.editor", "Editor"), icon: "type" },
+    { id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" },
+    { id: "files", name: t("settings.files", "Files"), icon: "file" },
+    ...extra.filter((item) => pageFor(item.id) === item.id),
+    { id: "ai", name: t("ai.title", "AI"), icon: "chat" },
+    { id: "privacy", name: t("settings.privacy", "Privacy"), icon: "eye" },
+    ...(phone ? [] : [{ id: "keyboard", name: t("settings.keyboard", "Keyboard"), icon: "keyboard" as const }]),
+    { id: "about", name: t("settings.about", "About"), icon: "info" },
   ];
-  const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
-  const added = extra.find((item) => item.id === section);
+  const groups = groupPages(pages);
+  const title = (pages.find((item) => item.id === section) ?? pages[0]).name;
+  const hits = searchSettings(query, groups.flatMap((group) => group.pages));
+  const hasVaultPage = pages.some((item) => item.id === "vault");
+  const show = (page: string, hit: SearchHit | null = null) => {
+    lastCategory.current = page;
+    setFound(hit);
+    setSection(page);
+    if (hit) setQuery("");
+  };
+  const importRow = <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Preview a folder or Notion export before writing into one new folder. The source is never changed.")}>
+    <button type="button" className="secondary" data-settings-import onClick={() => setImporting(true)}>
+      {t("import.open", "Open import wizard")}
+    </button>
+  </Row>;
   return (
     <div className="settings-box" data-phone={phone}>
       {importing ? (
@@ -326,157 +464,59 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
             {categories && <button type="button" className="icobtn set-close" aria-label={closeSettings}
               title={closeSettings} onClick={onClose}><Icon name="x" /></button>}
           </div>
-          {sections.map((item) => (
-            <button key={item.id} type="button" aria-current={section === item.id} ref={lastCategory.current === item.id ? categoryButton : undefined}
-              onClick={() => { lastCategory.current = item.id; setSection(item.id); }}>
-              <Icon name={item.icon} />{item.name}
-            </button>
+          <div className="set-search">
+            <Icon name="search" />
+            <input type="text" role="searchbox" value={query} autoComplete="off" spellCheck={false} enterKeyHint="search"
+              aria-label={t("settings.search", "Search settings")} placeholder={t("settings.search", "Search settings")}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && hits[0]) { event.preventDefault(); show(hits[0].page, hits[0]); }
+                // The first Escape clears the search; the next one closes Settings.
+                if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); }
+              }} />
+          </div>
+          {query.trim() ? <div className="set-hits" role="group" aria-label={t("settings.results", "Found settings")}>
+            {hits.map((hit) => (
+              <button key={`${hit.page}:${hit.row}:${hit.label}`} type="button" onClick={() => show(hit.page, hit)}>
+                <span><b>{hit.label}</b>{hit.row && <small>{hit.pageName}</small>}</span>
+              </button>
+            ))}
+            {!hits.length && <p role="status">{t("settings.noResults", "No setting matches “{query}”.", { query: query.trim() })}</p>}
+          </div> : groups.map((group) => (
+            <div key={group.id} className="set-group" role="group" aria-label={group.name || undefined}>
+              {group.name && <h3 aria-hidden="true">{group.name}</h3>}
+              <div>{group.pages.map((item) => (
+                <button key={item.id} type="button" aria-current={section === item.id} ref={lastCategory.current === item.id ? categoryButton : undefined}
+                  onClick={() => show(item.id)}>
+                  <Icon name={item.icon} /><span>{item.name}</span>{phone && <Icon name="chevron" className="set-go" />}
+                </button>
+              ))}</div>
+            </div>
           ))}
         </nav>
         <section className="set-body" hidden={categories}>
           <div className="set-head">
             {phone && <button type="button" className="icobtn set-back" aria-label={t("settings.back", "Back to settings sections")}
-              onClick={() => setSection("categories")}><Icon name="chevron" /></button>}
-            <h2 ref={heading} tabIndex={-1}>{title}</h2>
+              onClick={() => { setFound(null); setSection("categories"); }}><Icon name="chevron" /></button>}
+            <div>
+              <h2 ref={heading} tabIndex={-1}>{title}</h2>
+              {PAGE_SCOPE[section] && <p>{PAGE_SCOPE[section]}</p>}
+            </div>
             <button type="button" className="icobtn" aria-label={closeSettings} onClick={onClose}><Icon name="x" /></button>
           </div>
-          <div className="set-scroll">
-            {added?.render()}
-            {section === "workspace" && <>
-              <Row title={homeTitle}>
-                <Choice label={homeTitle} value={settings.home} onChange={(home) => update({ home })} options={HOME_CHOICES} />
-              </Row>
-              <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Preview a folder or Notion export before writing into one new folder. The source is never changed.")}>
-                <button type="button" className="secondary" data-settings-import onClick={() => setImporting(true)}>
-                  {t("import.open", "Open import wizard")}
-                </button>
-              </Row>
-            </>}
-            {section === "appearance" && (
-              <>
-                <Row title="Theme" hint="System follows your device's light or dark setting.">
-                  <Choice label="Theme" value={settings.mode} onChange={(mode) => update({ mode })} options={[
-                    { value: "system", label: "System" },
-                    { value: "light", label: <><Icon name="sun" />Light</> },
-                    { value: "dark", label: <><Icon name="moon" />Dark</> },
-                  ]} />
-                </Row>
-                <Row title="Color scheme" hint="Colors for light and dark together. Accent and canvas below can still change.">
-                  <Choice label="Color scheme" value={settings.theme}
-                    onChange={(theme) => update({ theme, accent: "theme", canvas: "theme" })}
-                    options={THEMES.map((theme) => ({
-                      value: theme.id,
-                      label: <><span className="scheme-dots" aria-hidden="true">
-                        <i style={{ background: (dark ? theme.dark : theme.light).canvas }} />
-                        <i style={{ background: (dark ? theme.dark : theme.light).accent }} />
-                      </span>{theme.id === "default" ? t("settings.scheme.glacier", "Glacier") : theme.name}</>,
-                    }))} />
-                </Row>
-                <Row title="Accent" hint="Buttons, links, selection, and focus follow this color.">
-                  <Swatches label="Accent" value={settings.accent} options={ACCENTS} dark={dark}
-                    onChange={(accent) => update({ accent })} />
-                </Row>
-                <Row title={t("settings.background", "Background")} hint={t("settings.backgroundHint", "The color behind the panels (canvas); the panels are tinted from it.")}>
-                  <Swatches label={t("settings.background", "Background")} value={settings.canvas} options={CANVASES} dark={dark}
-                    onChange={(canvas) => update({ canvas })} />
-                </Row>
-                <Row title={t("settings.spacing", "Spacing")} hint={t("settings.densityHint", "How much room is between controls and rows (density).")}>
-                  <Choice label={t("settings.spacing", "Spacing")} value={settings.density} onChange={(density) => update({ density })} options={[
-                    { value: "comfortable", label: t("settings.density.comfortable", "Comfortable") },
-                    { value: "compact", label: t("settings.density.compact", "Compact") },
-                  ]} />
-                </Row>
-                <Row title={t("settings.uiTextSize", "Interface text size")} hint={t("settings.uiTextSizeHint", "Text in navigation and controls.")}>
-                  <Choice label={t("settings.uiTextSize", "Interface text size")} value={settings.uiSize} onChange={(uiSize) => update({ uiSize })}
-                    options={([13, 15, 17] as const).map((value) => ({ value, label: String(value) }))} />
-                </Row>
-                <Row title={t("welcome.snowfall", "Snowfall")} hint={t("settings.snowfallHint", "Show snowfall on the welcome screen.")}>
-                  <Toggle label={t("welcome.snowfall", "Snowfall")} on={settings.welcomeSnow} onChange={(welcomeSnow) => update({ welcomeSnow })} />
-                </Row>
-                <Row title="Panel shadows" hint="Lift the panels off the canvas.">
-                  <Toggle label="Panel shadows" on={settings.shadows} onChange={(shadows) => update({ shadows })} />
-                </Row>
-                <Row title={t("settings.sidePanel", "Side panel")}
-                  hint={t("settings.sidePanelHint", "Which sections a note shows in the side panel, and in what order. Remembered on this device.")}>
-                  <CustomiseSections />
-                </Row>
-                <div className="set-actions">
-                  <button type="button" className="secondary" onClick={() => update({
-                    theme: DEFAULT_SETTINGS.theme, accent: DEFAULT_SETTINGS.accent, canvas: DEFAULT_SETTINGS.canvas,
-                    shadows: DEFAULT_SETTINGS.shadows,
-                  })}>Reset colors</button>
-                </div>
-              </>
-            )}
-            {section === "editor" && (
-              <>
-                <Row title="Text size" hint="The size of note text.">
-                  <Choice label="Text size" value={settings.bodySize} onChange={(bodySize) => update({ bodySize })}
-                    options={[14, 15, 16, 18].map((size) => ({ value: size as 14 | 15 | 16 | 18, label: String(size) }))} />
-                </Row>
-                <Row title="Line width" hint="How wide the writing column may grow.">
-                  <Choice label={t("editor.column", "Writing column")} value={lineMode} onChange={setLineMode} options={[
-                    { value: "readable", label: t("editor.readable", "Readable") },
-                    { value: "full", label: t("editor.fullWidth", "Full width") },
-                  ]} />
-                  <input type="range" aria-label="Line width" min={560} max={960} step={20} value={settings.lineWidth}
-                    disabled={lineMode === "full"}
-                    onChange={(event) => update({ lineWidth: Number(event.currentTarget.value) })} />
-                </Row>
-                <Row title={t("properties.placement", "Properties placement")} hint={t("properties.placementHint", "Choose where to show the note’s properties.")}>
-                  <Choice label={t("properties.placement", "Properties placement")} value={settings.propertyPlacement}
-                    onChange={(propertyPlacement) => update({ propertyPlacement })} options={[
-                      { value: "side", label: t("properties.side", "Side panel") },
-                      { value: "below", label: t("properties.below", "Below title") },
-                      { value: "hidden", label: t("properties.hidden", "Hidden") },
-                    ]} />
-                </Row>
-                <Row title="Relative dates" hint="Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.">
-                  <Toggle label="Relative dates" on={settings.relativeDates}
-                    onChange={(relativeDates) => update({ relativeDates })} />
-                </Row>
-                <Row title="Excalidraw folder" hint="Where new drawings go. The Obsidian Excalidraw plugin's default is Excalidraw.">
-                  <input aria-label="Excalidraw folder" value={settings.excalidrawFolder}
-                    onChange={(event) => update({ excalidrawFolder: event.currentTarget.value })} />
-                </Row>
-                <Row title={t("settings.attachmentFolder", "Attachment folder")}
-                  hint={t("settings.attachmentFolderHint", "Where pasted and dropped files go. Leave empty for the default Attachments folder; / is the vault root, ./ beside the note, ./sub a subfolder of the note's folder, or a named folder. A vault from another app keeps its own attachmentFolderPath.")}>
-                  <input aria-label={t("settings.attachmentFolder", "Attachment folder")} value={settings.attachmentFolder}
-                    placeholder={t("settings.attachmentFolderDefault", "Attachments (default)")}
-                    onChange={(event) => update({ attachmentFolder: event.currentTarget.value })} />
-                </Row>
-                <Row title="Load remote content (images and web embeds)"
-                  hint="Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.">
-                  <Toggle label="Load remote content (images and web embeds)" on={settings.loadRemote}
-                    onChange={(loadRemote) => update({ loadRemote })} />
-                </Row>
-              </>
-            )}
-            {section === "inbox" && (
-              <>
-                <Row title="Show the inbox"
-                  hint="Captures are notes with an inbox property (inbox: agent, inbox: mobile, ...) that are not processed yet.">
-                  <Toggle label="Show the inbox" on={settings.inboxEnabled}
-                    onChange={(inboxEnabled) => update({ inboxEnabled })} />
-                </Row>
-                <Row title="Processing a capture"
-                  hint="Flag adds processed: true and keeps the source. Replace sets inbox: processed. Move puts the note in the folder below.">
-                  <Choice label="Processing a capture" value={settings.inboxProcessing}
-                    onChange={(inboxProcessing) => update({ inboxProcessing })} options={[
-                      { value: "flag", label: "Flag" },
-                      { value: "replace", label: "Replace" },
-                      { value: "move", label: "Move" },
-                    ]} />
-                </Row>
-                <Row title="Move folder" hint="Where a processed capture goes when the mode above is Move.">
-                  <input aria-label="Move folder" value={settings.inboxFolder}
-                    disabled={settings.inboxProcessing !== "move"}
-                    onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
-                </Row>
-              </>
-            )}
+          <div className="set-scroll" ref={body}><div className="set-page" data-page={section}>
+            {section === "privacy" && <PrivacyPage />}
+            {extra.filter((item) => pageFor(item.id) === section).map((item) => <Fragment key={item.id}>{item.render()}</Fragment>)}
+            {section === "vault" && <SetCard>{importRow}</SetCard>}
+            {section === "ai" && <AiSettings />}
+            {section === "workspace" && <WorkspacePage>{!hasVaultPage && <SetCard>{importRow}</SetCard>}</WorkspacePage>}
+            {section === "appearance" && <AppearancePage />}
+            {section === "editor" && <EditorPage />}
+            {section === "files" && <FilesPage />}
+            {section === "inbox" && <InboxPage />}
+            {section === "keyboard" && <KeyboardPage />}
             {section === "about" && (
-              <>
+              <SetCard title={t("app.name", "Frostflake")}>
                 <Row title={t("settings.about.source", "Source code")}
                   hint={t("settings.about.sourceHint", "Read Frostflake's source in the public repository. The link opens in your browser.")}>
                   <a className="about-source-link" href="https://github.com/ondreu/frostflake"
@@ -485,11 +525,218 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                   </a>
                 </Row>
                 <p className="about-license">{t("settings.about.license", "License: AGPL-3.0-or-later")}</p>
-              </>
+              </SetCard>
             )}
-          </div>
+          </div></div>
         </section>
       </>}
     </div>
   );
+}
+
+function WorkspacePage({ children }: { children?: ReactNode }) {
+  const { settings, update } = useSettings();
+  const ambient = t("settings.hearthAmbient", "Hearth ambient effects");
+  const snowfall = t("welcome.snowfall", "Snowfall");
+  return <>
+    <SetCard title={t("settings.card.home", "Home")}>
+      <Row title={homeTitle}>
+        <Choice label={homeTitle} value={settings.home} onChange={(home) => update({ home })} options={HOME_CHOICES} />
+      </Row>
+      <Row title={ambient} hint={t("settings.hearthAmbientHint", "Soft light and embers behind the cards.")}>
+        <Toggle label={ambient} on={settings.hearthAmbient} onChange={(hearthAmbient) => update({ hearthAmbient })} />
+      </Row>
+      <Row title={snowfall} hint={t("settings.snowfallHint", "Show snowfall on the welcome screen.")}>
+        <Toggle label={snowfall} on={settings.welcomeSnow} onChange={(welcomeSnow) => update({ welcomeSnow })} />
+      </Row>
+    </SetCard>
+    <SetCard title={t("settings.sidePanel", "Side panel")}>
+      <Row wide title={t("settings.sidePanelSections", "Side panel sections")}
+        hint={t("settings.sidePanelHint", "Which sections a note shows in the side panel, and in what order.")}>
+        <CustomiseSections />
+      </Row>
+    </SetCard>
+    {children}
+  </>;
+}
+
+function AppearancePage() {
+  const { settings, update } = useSettings();
+  const dark = useDarkMode();
+  const theme = t("settings.theme", "Theme"), scheme = t("settings.scheme", "Color scheme"), accent = t("settings.accent", "Accent");
+  const background = t("settings.background", "Background"), shadows = t("settings.shadows", "Panel shadows");
+  const spacing = t("settings.spacing", "Spacing"), uiText = t("settings.uiTextSize", "Interface text size");
+  const motion = t("settings.reduceMotion", "Reduce motion");
+  const builtIn = settings.theme === "default" || !THEMES.some((item) => item.id === settings.theme);
+  const accents = ACCENTS.map((item) => item.id === "frost" && builtIn
+    ? { ...item, light: GLACIER.light.accent, dark: GLACIER.dark.accent } : item);
+  const canvases = CANVASES.map((item) => item.id === "dirty" ? { ...item, light: GLACIER.light.canvas, dark: GLACIER.dark.canvas } : item);
+  return <>
+    <SetCard title={t("settings.card.colors", "Colors")}>
+      <Row title={theme} hint={t("settings.themeHint", "System follows your device's light or dark setting.")}>
+        <Choice label={theme} value={settings.mode} onChange={(mode) => update({ mode })} options={[
+          { value: "system", label: t("settings.theme.system", "System") },
+          { value: "light", label: <><Icon name="sun" />{t("settings.theme.light", "Light")}</> },
+          { value: "dark", label: <><Icon name="moon" />{t("settings.theme.dark", "Dark")}</> },
+        ]} />
+      </Row>
+      <Row wide title={scheme} hint={t("settings.schemeHint", "Sets the accent and background too; you can change them below.")}>
+        <Schemes label={scheme} value={builtIn ? "default" : settings.theme} dark={dark}
+          onChange={(theme) => update({ theme, accent: "theme", canvas: "theme" })} />
+      </Row>
+      <Row title={accent} hint={t("settings.accentHint", "Buttons, links and selection.")}>
+        <Swatches label={accent} value={settings.accent} options={accents} dark={dark} onChange={(accent) => update({ accent })} />
+      </Row>
+      <Row title={background} hint={t("settings.backgroundHint", "The color behind the panels; the panels are tinted from it.")}>
+        <Swatches label={background} value={settings.canvas} options={canvases} dark={dark} onChange={(canvas) => update({ canvas })} />
+      </Row>
+      <Row title={shadows} hint={t("settings.shadowsHint", "Lift the panels off the background.")}>
+        <Toggle label={shadows} on={settings.shadows} onChange={(shadows) => update({ shadows })} />
+      </Row>
+      <div className="set-actions">
+        <button type="button" className="ghost" onClick={() => update({
+          theme: DEFAULT_SETTINGS.theme, accent: DEFAULT_SETTINGS.accent, canvas: DEFAULT_SETTINGS.canvas,
+          shadows: DEFAULT_SETTINGS.shadows,
+        })}>{t("settings.resetColors", "Reset colors")}</button>
+      </div>
+    </SetCard>
+    <SetCard title={t("settings.card.size", "Size and movement")}>
+      <Row title={spacing} hint={t("settings.densityHint", "How much room is between controls and rows.")}>
+        <Choice label={spacing} value={settings.density} onChange={(density) => update({ density })} options={[
+          { value: "comfortable", label: t("settings.density.comfortable", "Comfortable") },
+          { value: "compact", label: t("settings.density.compact", "Compact") },
+        ]} />
+      </Row>
+      <Row title={uiText} hint={t("settings.uiTextSizeHint", "Text in navigation and controls.")}>
+        <Choice label={uiText} value={settings.uiSize} onChange={(uiSize) => update({ uiSize })}
+          options={([13, 15, 17] as const).map((value) => ({ value, label: String(value) }))} />
+      </Row>
+      <Row title={motion} hint={t("settings.reduceMotionHint", "Turns animations off. Your device's own setting always counts too.")}>
+        <Toggle label={motion} on={settings.reduceMotion} onChange={(reduceMotion) => update({ reduceMotion })} />
+      </Row>
+    </SetCard>
+  </>;
+}
+
+function EditorPage() {
+  const { settings, update, lineMode, setLineMode } = useSettings();
+  const size = t("settings.textSize", "Text size"), font = t("settings.noteFont", "Note font");
+  const leading = t("settings.lineSpacing", "Line spacing"), width = t("settings.lineWidth", "Line width");
+  const placement = t("properties.placement", "Properties placement");
+  const dates = t("settings.relativeDates", "Relative dates"), spelling = t("settings.spellcheck", "Check spelling");
+  return <>
+    <SetCard title={t("settings.card.text", "Note text")}>
+      <Row title={font}>
+        <Choice label={font} value={settings.noteFont} onChange={(noteFont) => update({ noteFont })} options={[
+          { value: "sans", label: t("settings.font.sans", "Sans") },
+          { value: "serif", label: <span className="font-serif">{t("settings.font.serif", "Serif")}</span> },
+          { value: "mono", label: <span className="font-mono">{t("settings.font.mono", "Mono")}</span> },
+        ]} />
+      </Row>
+      <Row title={size}>
+        <Choice label={size} value={settings.bodySize} onChange={(bodySize) => update({ bodySize })}
+          options={([14, 15, 16, 18] as const).map((value) => ({ value, label: String(value) }))} />
+      </Row>
+      <Row title={leading}>
+        <Choice label={leading} value={settings.lineSpacing} onChange={(lineSpacing) => update({ lineSpacing })} options={[
+          { value: "tight", label: t("settings.leading.tight", "Tight") },
+          { value: "normal", label: t("settings.leading.normal", "Normal") },
+          { value: "loose", label: t("settings.leading.loose", "Loose") },
+        ]} />
+      </Row>
+      <Row title={width} hint={t("settings.lineWidthHint", "Full width uses the whole panel; that choice is remembered for each vault.")}>
+        <div className="set-width">
+          <Choice label={t("editor.column", "Writing column")} value={lineMode} onChange={setLineMode} options={[
+            { value: "readable", label: t("editor.readable", "Readable") },
+            { value: "full", label: t("editor.fullWidth", "Full width") },
+          ]} />
+          <input type="range" aria-label={width} min={560} max={960} step={20} value={settings.lineWidth}
+            disabled={lineMode === "full"}
+            onChange={(event) => update({ lineWidth: Number(event.currentTarget.value) })} />
+        </div>
+      </Row>
+    </SetCard>
+    <SetCard title={t("settings.card.writing", "Writing")}>
+      <Row title={placement} hint={t("properties.placementHint", "Choose where to show the note’s properties.")}>
+        <Choice label={placement} value={settings.propertyPlacement}
+          onChange={(propertyPlacement) => update({ propertyPlacement })} options={[
+            { value: "side", label: t("properties.side", "Side panel") },
+            { value: "below", label: t("properties.below", "Below title") },
+            { value: "hidden", label: t("properties.hidden", "Hidden") },
+          ]} />
+      </Row>
+      <Row title={dates} hint={t("settings.relativeDatesHint", "Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.")}>
+        <Toggle label={dates} on={settings.relativeDates} onChange={(relativeDates) => update({ relativeDates })} />
+      </Row>
+      <Row title={spelling} hint={t("settings.spellcheckHint", "Underline misspelled words, where your browser or device offers it.")}>
+        <Toggle label={spelling} on={settings.spellcheck} onChange={(spellcheck) => update({ spellcheck })} />
+      </Row>
+    </SetCard>
+  </>;
+}
+
+function FilesPage() {
+  const { settings, update } = useSettings();
+  const attachments = t("settings.attachmentFolder", "Attachment folder"), drawings = t("settings.excalidrawFolder", "Excalidraw folder");
+  return (
+    <SetCard title={t("settings.card.newFiles", "Where new files go")}>
+      <Row title={attachments}
+        hint={t("settings.attachmentFolderHint", "For pasted and dropped files. Type a folder name, / for the top of the vault, or ./ for the note's own folder. A vault from another app keeps its own choice.")}>
+        <input aria-label={attachments} value={settings.attachmentFolder}
+          placeholder={t("settings.attachmentFolderDefault", "Attachments (default)")}
+          onChange={(event) => update({ attachmentFolder: event.currentTarget.value })} />
+      </Row>
+      <Row title={drawings} hint={t("settings.excalidrawFolderHint", "For new drawings. Obsidian's Excalidraw plugin uses Excalidraw too.")}>
+        <input aria-label={drawings} value={settings.excalidrawFolder}
+          onChange={(event) => update({ excalidrawFolder: event.currentTarget.value })} />
+      </Row>
+    </SetCard>
+  );
+}
+
+function InboxPage() {
+  const { settings, update } = useSettings();
+  const inbox = t("settings.inbox.show", "Show the inbox"), processing = t("settings.inbox.processing", "Processing a capture");
+  const folder = t("settings.inbox.folder", "Move folder");
+  return <SetCard>
+    <Row title={inbox}
+      hint={t("settings.inbox.showHint", "Captures are notes with an inbox property (inbox: agent, inbox: mobile, ...) that are not processed yet.")}>
+      <Toggle label={inbox} on={settings.inboxEnabled} onChange={(inboxEnabled) => update({ inboxEnabled })} />
+    </Row>
+    <Row title={processing}
+      hint={t("settings.inbox.processingHint", "Flag adds processed: true and keeps the source. Replace sets inbox: processed. Move puts the note in the folder below.")}>
+      <Choice label={processing} value={settings.inboxProcessing}
+        onChange={(inboxProcessing) => update({ inboxProcessing })} options={[
+          { value: "flag", label: t("settings.inbox.flag", "Flag") },
+          { value: "replace", label: t("settings.inbox.replace", "Replace") },
+          { value: "move", label: t("settings.inbox.move", "Move") },
+        ]} />
+    </Row>
+    <Row title={folder} hint={t("settings.inbox.folderHint", "Where a processed capture goes when the choice above is Move.")}>
+      <input aria-label={folder} value={settings.inboxFolder} disabled={settings.inboxProcessing !== "move"}
+        onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
+    </Row>
+  </SetCard>;
+}
+
+function PrivacyPage() {
+  const { settings, update } = useSettings();
+  const remote = t("settings.loadRemote", "Load remote content (images and web embeds)");
+  return <SetCard title={t("settings.card.internet", "Internet")} scope={SCOPE.device}>
+    <Row title={remote}
+      hint={t("settings.loadRemoteHint", "Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.")}>
+      <Toggle label={remote} on={settings.loadRemote} onChange={(loadRemote) => update({ loadRemote })} />
+    </Row>
+  </SetCard>;
+}
+
+function KeyboardPage() {
+  const mac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+  return <>{SHORTCUTS.map((group) => (
+    <SetCard key={group.name} title={group.name}>
+      <dl className="set-keys">{group.keys.map((item) => (
+        <div key={item.label}><dt>{item.label}</dt><dd>{comboKeys(item.combo, mac).map((key) => <kbd key={key}>{key}</kbd>)}</dd></div>
+      ))}</dl>
+    </SetCard>
+  ))}</>;
 }
