@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aiReady, DEFAULT_AI_CONFIG, readAiConfig, readAiKey, redactKey, writeAiConfig, writeAiKey, type AiConfig } from "../src/ai-config.ts";
-import { runAgent, systemPrompt, withNote } from "../src/ai-agent.ts";
+import {
+  aiKeyRemembered, aiKeyStorage, aiReady, DEFAULT_AI_CONFIG, encryptedVault, loadAiKey, readAiConfig, readAiKey, redactKey,
+  setKeyVault, writeAiConfig, writeAiKey, type AiConfig, type KeyVault,
+} from "../src/ai-config.ts";
+import { runAgent, systemPrompt, withNote, WITHHELD } from "../src/ai-agent.ts";
+import { chatState, decideChange, decideShare, resetChatStore, sendMessage, type Entry } from "../src/ai-chat-store.ts";
 import { ProviderError, sseData, streamChat, type StreamEvent } from "../src/ai-providers.ts";
 import { planReplace, resolvePath, runTool, toolSpecs, type ProposedChange } from "../src/ai-tools.ts";
 import type { NoteHost, Snapshot } from "../src/host.ts";
@@ -19,16 +23,59 @@ function stream(text: string): ReadableStream<Uint8Array> {
 
 async function collect(events: AsyncIterable<StreamEvent>) { const out: StreamEvent[] = []; for await (const event of events) out.push(event); return out; }
 
-test("the key is kept apart from the config and never in it", () => {
+test("the config never holds the key, and an old auto-apply mode reads as Ask first", () => {
   const store = memoryStore();
   writeAiConfig({ provider: "anthropic", baseUrl: " https://api.example ", model: "m" }, store);
-  writeAiKey("sk-secret-123", store);
-  const saved = store.map.get("pkm-ai") ?? "";
-  assert.doesNotMatch(saved, /sk-secret/);
   assert.equal(readAiConfig(store).baseUrl, "https://api.example");
-  assert.equal(readAiKey(store), "sk-secret-123");
-  writeAiKey("", store);
-  assert.equal(readAiKey(store), "");
+  assert.doesNotMatch(store.map.get("pkm-ai") ?? "", /key/i);
+  store.setItem("pkm-ai", JSON.stringify({ writeMode: "undo" }));
+  assert.equal(readAiConfig(store).writeMode, "confirm");
+});
+
+function recordMap() {
+  const map = new Map<string, unknown>();
+  return { map, get: async (id: string) => map.get(id), put: async (id: string, value: unknown) => void map.set(id, value), delete: async (id: string) => void map.delete(id) };
+}
+
+test("a remembered key is stored encrypted under a key that cannot be exported", async () => {
+  const records = recordMap();
+  const vault = encryptedVault(records);
+  await vault.save("sk-secret-123");
+  const saved = records.map.get("provider-key") as { wrap: CryptoKey; iv: Uint8Array; data: ArrayBuffer };
+  const plain = new TextEncoder().encode("sk-secret-123");
+  const bytes = new Uint8Array(saved.data);
+  const contains = bytes.some((_, at) => plain.every((byte, index) => bytes[at + index] === byte));
+  assert.equal(contains, false, "the record holds ciphertext, not the key");
+  assert.doesNotMatch(JSON.stringify(saved, (_, value) => value instanceof ArrayBuffer ? [...new Uint8Array(value)] : value), /sk-secret/);
+  assert.equal(saved.wrap.extractable, false);
+  await assert.rejects(globalThis.crypto.subtle.exportKey("raw", saved.wrap));
+  assert.equal(await vault.load(), "sk-secret-123");
+  await vault.clear();
+  assert.equal(await vault.load(), null);
+});
+
+test("the key stays in memory only where nothing can be encrypted, or when not remembered", async () => {
+  setKeyVault(null);
+  await writeAiKey("sk-memory-1");
+  assert.equal(aiKeyStorage(), "memory");
+  assert.equal(readAiKey(), "sk-memory-1");
+  assert.equal(aiKeyRemembered(), false);
+  const saved: string[] = [];
+  const fake: KeyVault = { load: async () => saved[0] ?? null, save: async (key) => { saved[0] = key; }, clear: async () => { saved.length = 0; } };
+  setKeyVault(fake);
+  await writeAiKey("sk-tab-only", false);
+  assert.deepEqual(saved, [], "not remembered: nothing stored");
+  assert.equal(readAiKey(), "sk-tab-only");
+  await writeAiKey("sk-kept", true);
+  assert.deepEqual(saved, ["sk-kept"]);
+  assert.equal(aiKeyRemembered(), true);
+  setKeyVault(fake); // a new session
+  assert.equal(readAiKey(), "", "nothing before the load");
+  await loadAiKey();
+  assert.equal(readAiKey(), "sk-kept");
+  await writeAiKey("");
+  assert.deepEqual(saved, []);
+  setKeyVault(null);
 });
 
 test("ready needs an address and a model, and a key for Anthropic", () => {
@@ -121,6 +168,29 @@ test("the agent runs tools and feeds results back until the model answers", asyn
   assert.deepEqual(seen, [1, 3]);
   assert.deepEqual(added.map((turn) => turn.role), ["assistant", "tool", "assistant"]);
   assert.equal((added[2] as { text: string }).text, "Found it.");
+});
+
+test("results that carry vault content wait for consent; declined ones never reach the model", async () => {
+  const requests: string[] = [];
+  const step = async function* (turns: any[]): AsyncGenerator<StreamEvent> {
+    requests.push(JSON.stringify(turns));
+    if (turns.length === 1) {
+      yield { type: "tool", call: { id: "1", name: "read_note", args: { path: "Diary" } } };
+      yield { type: "tool", call: { id: "2", name: "append_to_note", args: { path: "A", text: "x" } } };
+      yield { type: "done", reason: "tool_calls" };
+    } else { yield { type: "text", delta: "ok" }; yield { type: "done", reason: "stop" }; }
+  };
+  const asked: string[][] = [];
+  const added = await runAgent({
+    step, turns: [{ role: "user", text: "q" }],
+    runTool: async (call) => call.name === "read_note" ? "Diary.md\n\nmy secret diary" : "Done: Append to A.md.",
+    private: (call) => call.name === "read_note",
+    share: async (results) => { asked.push(results.map(({ call }) => call.name)); assert.equal(requests.length, 1, "asked before the next request"); return false; },
+  });
+  assert.deepEqual(asked, [["read_note"]], "only the read is held");
+  assert.doesNotMatch(requests[1], /secret diary/);
+  const tools = added.filter((turn) => turn.role === "tool") as { result: string }[];
+  assert.deepEqual(tools.map((turn) => turn.result), [WITHHELD, "Done: Append to A.md."]);
 });
 
 test("prompt and attached note", () => {
@@ -224,4 +294,63 @@ test("append adds a separated paragraph; create can be undone", async () => {
   assert.equal(notes.get("Ideas/New.md"), "# New\n");
   await (approve as any).undo();
   assert.equal(notes.has("Ideas/New.md"), false);
+});
+
+// The store end to end: a fake OpenAI-compatible server and a tiny vault.
+function sse(chunks: unknown[]) {
+  return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+}
+function toolChunk(id: string, name: string, args: unknown) {
+  return { choices: [{ delta: { tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: "tool_calls" }] };
+}
+async function until(check: () => boolean) {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 2));
+  assert.ok(check(), "the store did not get there");
+}
+const entries = () => chatState().conversations[0]?.entries ?? [];
+function storeSetup(answers: Response[], writeMode = "confirm") {
+  const local = memoryStore();
+  (globalThis as any).localStorage = local;
+  // Raw, as a device may have kept it (including the old auto-apply mode).
+  local.setItem("pkm-ai", JSON.stringify({ provider: "openai", baseUrl: "https://ai.test/v1", model: "m", writeMode }));
+  setKeyVault(null);
+  resetChatStore();
+  const bodies: string[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return answers.shift()!; }) as unknown as typeof globalThis.fetch;
+  return { bodies, fetch };
+}
+
+test("the open note is sent only after the user says yes, and not at all after no", async () => {
+  for (const send of [true, false]) {
+    const { bodies, fetch } = storeSetup([sse([{ choices: [{ delta: { content: "Hi" }, finish_reason: "stop" }] }])]);
+    const { host } = vault({ "Diary.md": "my secret diary" });
+    const done = sendMessage({ host, text: "Summarise", note: { path: "Diary.md", source: "my secret diary" }, fetch });
+    await until(() => entries().some((entry) => entry.kind === "share"));
+    const card = entries().find((entry) => entry.kind === "share") as Extract<Entry, { kind: "share" }>;
+    assert.equal(card.destination, "ai.test");
+    assert.deepEqual(card.items, [{ label: "The open note", paths: ["Diary.md"], size: 15 }]);
+    assert.equal(bodies.length, 0, "nothing sent while the card waits");
+    decideShare(card.id, send);
+    await done;
+    assert.equal(bodies.length, 1);
+    assert.equal(bodies[0].includes("my secret diary"), send);
+  }
+});
+
+test("a proposed change is never written without Apply, even with the old auto-apply setting", async () => {
+  const { fetch } = storeSetup([
+    sse([toolChunk("c1", "append_to_note", { path: "A", text: "new line" })]),
+    sse([{ choices: [{ delta: { content: "Added." }, finish_reason: "stop" }] }]),
+  ], "undo");
+  const { host, notes } = vault({ "A.md": "Line" });
+  const done = sendMessage({ host, text: "Add a line", fetch });
+  await until(() => entries().some((entry) => entry.kind === "change"));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const change = entries().find((entry) => entry.kind === "change") as Extract<Entry, { kind: "change" }>;
+  assert.equal(change.status, "pending");
+  assert.equal(notes.get("A.md"), "Line", "nothing written while the card waits");
+  await decideChange(change.id, true);
+  await done;
+  assert.equal(notes.get("A.md"), "Line\n\nnew line\n");
+  delete (globalThis as any).localStorage;
 });

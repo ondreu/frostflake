@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { writeAiConfig } from "./ai-config";
 import {
-  chatState, currentConversation, decideChange, deleteChat, newChat, selectChat, sendMessage, stopChat, subscribeChat,
+  chatState, currentConversation, decideChange, decideShare, deleteChat, newChat, selectChat, sendMessage, stopChat, subscribeChat,
   undoChange, type Entry,
 } from "./ai-chat-store";
 import { useAiSetup } from "./ai-settings";
@@ -87,6 +87,35 @@ function ChangeCard({ entry, onOpen, onChanged }: { entry: Extract<Entry, { kind
   );
 }
 
+/** "1,234 characters", the size a consent card names. */
+function characters(count: number): string {
+  return count === 1 ? t("ai.share.char", "1 character") : t("ai.share.chars", "{count} characters", { count: count.toLocaleString("en-US") });
+}
+
+/** Which vault content would leave the device, to which host, and how much; nothing goes until Send. */
+function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>; onOpen: (path: string) => void }) {
+  const total = entry.items.reduce((sum, item) => sum + item.size, 0);
+  const title = entry.status === "pending" ? t("ai.share.ask", "Send to {host}?", { host: entry.destination })
+    : entry.status === "sent" ? t("ai.share.sent", "Sent to {host}", { host: entry.destination })
+    : t("ai.share.withheld", "Not sent to {host}", { host: entry.destination });
+  return (
+    <article className={`ai-share ${entry.status}`} aria-label={title}>
+      <header><Icon name="shield" /><b>{title}</b><small>{characters(total)}</small></header>
+      <ul>{entry.items.map((item, index) => <li key={index}>
+        <span>{item.label}</span>
+        {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>
+          {(path.split("/").pop() ?? path).replace(/\.md$/, "")}</button>)}
+        {item.paths.length > 6 && <small>+{item.paths.length - 6}</small>}
+        <small className="ai-share-size">{characters(item.size)}</small>
+      </li>)}</ul>
+      {entry.status === "pending" && <footer>
+        <button type="button" className="primary" onClick={() => decideShare(entry.id, true)}>{t("ai.share.send", "Send")}</button>
+        <button type="button" className="secondary" onClick={() => decideShare(entry.id, false)}>{t("ai.share.keep", "Don't send")}</button>
+      </footer>}
+    </article>
+  );
+}
+
 function Message({ entry, host, notePath, follow, onOpen, onChanged }: {
   entry: Entry; host: NoteHost; notePath: string; follow: (target: string) => void; onOpen: (path: string) => void; onChanged?: (path: string) => void;
 }) {
@@ -111,6 +140,8 @@ function Message({ entry, host, notePath, follow, onOpen, onChanged }: {
       </div>;
     case "change":
       return <ChangeCard entry={entry} onOpen={onOpen} onChanged={onChanged} />;
+    case "share":
+      return <ShareCard entry={entry} onOpen={onOpen} />;
     case "error":
       return <p className="ai-error" role="alert">{entry.text}</p>;
   }
@@ -160,7 +191,7 @@ function Composer({ host, notePath, onChanged, ready, onSetup, compact = false, 
         {attach ? <span className="ai-attach-chip"><Icon name="file" />{attach.split("/").pop()?.replace(/\.md$/, "")}
           <button type="button" className="icobtn" aria-label={t("ai.detach", "Don't send the open note")} onClick={() => setSkipNote(attach)}><Icon name="x" /></button>
         </span> : <small>{ready
-          ? config.writeMode === "read" ? t("ai.mode.readShort", "Read only") : config.writeMode === "confirm" ? t("ai.mode.confirmShort", "Changes wait for you") : t("ai.mode.undoShort", "Changes apply with Undo")
+          ? config.writeMode === "read" ? t("ai.mode.readShort", "Read only") : t("ai.mode.confirmShort", "Changes wait for you")
           : <button type="button" className="link" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>}</small>}
         {running
           ? <button type="button" className="icobtn ai-stop" aria-label={t("ai.stop", "Stop")} title={t("ai.stop", "Stop")} onClick={stopChat}><Icon name="x" /></button>
@@ -178,8 +209,8 @@ function ToolsPanel({ host, onSetup }: { host: NoteHost; onSetup?: () => void })
       : t("ai.tools.write", "Every change shows up as a card first.")}</p>
     <ul>{tools.map((tool) => <li key={tool.name}><code>{tool.name}</code></li>)}</ul>
     <div className="seg" role="group" aria-label={t("ai.writes", "AI changes")}>
-      {(["read", "confirm", "undo"] as const).map((mode) => <button key={mode} type="button" aria-pressed={config.writeMode === mode}
-        onClick={() => writeAiConfig({ writeMode: mode })}>{mode === "read" ? t("ai.mode.read", "Read only") : mode === "confirm" ? t("ai.mode.confirm", "Ask first") : t("ai.mode.undo", "Apply, then undo")}</button>)}
+      {(["read", "confirm"] as const).map((mode) => <button key={mode} type="button" aria-pressed={config.writeMode === mode}
+        onClick={() => writeAiConfig({ writeMode: mode })}>{mode === "read" ? t("ai.mode.read", "Read only") : t("ai.mode.confirm", "Ask first")}</button>)}
     </div>
     {onSetup && <button type="button" className="link" onClick={onSetup}>{t("ai.settings", "AI settings")}</button>}
   </div>;

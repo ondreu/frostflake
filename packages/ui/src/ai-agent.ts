@@ -12,9 +12,19 @@ export type AgentRun = {
   /** Text as it arrives; `fresh` is true for the first delta of a new assistant message. */
   onText?: (delta: string, fresh: boolean) => void;
   onTurn?: (turn: ChatTurn) => void;
+  /** Whether a tool's result carries vault content, which needs the user's consent before it is sent. */
+  private?: (call: ToolCall) => boolean;
+  /**
+   * Asked once per step, before the model receives that step's private results;
+   * false keeps them on this device and the model is told so.
+   */
+  share?: (results: { call: ToolCall; result: string }[]) => Promise<boolean>;
   signal?: AbortSignal;
   maxSteps?: number;
 };
+
+/** What the model receives in place of content the user chose not to send. */
+export const WITHHELD = "The user chose not to send this content to the model. Do not ask for it again in this reply; answer with what you have.";
 
 /** Runs until the model stops calling tools (or the step limit), and returns the turns it added. */
 export async function runAgent(run: AgentRun): Promise<ChatTurn[]> {
@@ -35,10 +45,18 @@ export async function runAgent(run: AgentRun): Promise<ChatTurn[]> {
     const assistant: ChatTurn = { role: "assistant", text, ...(calls.length ? { toolCalls: calls } : {}) };
     turns.push(assistant); added.push(assistant); run.onTurn?.(assistant);
     if (!calls.length) return added;
+    const results: { call: ToolCall; result: string }[] = [];
     for (const call of calls) {
       if (run.signal?.aborted) throw new DOMException("Stopped", "AbortError");
-      const result = await run.runTool(call);
-      const turn: ChatTurn = { role: "tool", callId: call.id, name: call.name, result };
+      results.push({ call, result: await run.runTool(call) });
+    }
+    // Nothing from the vault leaves the device before the user has seen it and said yes.
+    const held = results.filter(({ call }) => run.private?.(call) ?? true);
+    const send = !held.length || !run.share || await run.share(held);
+    if (run.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+    for (const { call, result } of results) {
+      const kept = !send && held.some((item) => item.call === call);
+      const turn: ChatTurn = { role: "tool", callId: call.id, name: call.name, result: kept ? WITHHELD : result };
       turns.push(turn); added.push(turn); run.onTurn?.(turn);
     }
   }
@@ -50,16 +68,14 @@ export async function runAgent(run: AgentRun): Promise<ChatTurn[]> {
 export function systemPrompt(mode: AiWriteMode, today: string, tools: ToolSpec[]): string {
   const writes = mode === "read"
     ? "Writing is turned off: you can read and search, and you describe changes for the user to make."
-    : mode === "confirm"
-      ? "You can change the vault with the write tools. The user sees and approves each change before it is written; if they decline, accept it and do not retry the same change."
-      : "You can change the vault with the write tools. Changes are written at once and the user can undo each one.";
+    : "You can propose changes to the vault with the write tools. Nothing is written until the user applies the change; if they decline, accept it and do not retry the same change.";
   return [
     "You are the assistant inside Frostflake, a local-first Markdown notes app (an Obsidian-compatible vault).",
     "You help the user think with their notes, find things, write, and organise the vault.",
     "Look things up with the tools instead of guessing. Mention notes as [[Note name]] wikilinks so the user can open them.",
     writes,
     "Keep edits small and keep the user's formatting, frontmatter and links intact. Read a note before you edit it, and quote the passage to replace exactly.",
-    "Never claim a change you did not make. Answer in the user's language, briefly, in Markdown.",
+    "The user approves what you read before it reaches you, so read only what the request needs. Never claim a change you did not make. Answer in the user's language, briefly, in Markdown.",
     `Today is ${today}. Tools available: ${tools.map((tool) => tool.name).join(", ") || "none"}.`,
   ].join("\n");
 }

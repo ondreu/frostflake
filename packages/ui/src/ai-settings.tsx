@@ -1,6 +1,6 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  aiReady, hasAiKey, PROVIDER_URLS, readAiConfig, readAiKey, subscribeAiConfig, writeAiConfig, writeAiKey,
+  aiKeyRemembered, aiKeyStorage, aiReady, hasAiKey, loadAiKey, PROVIDER_URLS, readAiConfig, readAiKey, subscribeAiConfig, writeAiConfig, writeAiKey,
   type AiConfig, type AiProviderKind, type AiWriteMode,
 } from "./ai-config";
 import { listModels } from "./ai-providers";
@@ -10,6 +10,7 @@ import { t } from "./i18n";
 export function useAiSetup(): { config: AiConfig; hasKey: boolean; ready: boolean } {
   const config = useSyncExternalStore(subscribeAiConfig, () => readAiConfig(), () => readAiConfig());
   const hasKey = useSyncExternalStore(subscribeAiConfig, () => hasAiKey(), () => false);
+  useEffect(() => { void loadAiKey(); }, []);
   return { config, hasKey, ready: aiReady(config, hasKey) };
 }
 
@@ -36,13 +37,15 @@ function Segments<T extends string>({ label, value, options, onChange }: {
 const MODES: { value: AiWriteMode; label: string; hint: string }[] = [
   { value: "read", label: t("ai.mode.read", "Read only"), hint: t("ai.mode.readHint", "The AI reads and searches; it cannot change anything.") },
   { value: "confirm", label: t("ai.mode.confirm", "Ask first"), hint: t("ai.mode.confirmHint", "Each change is shown and written only when you apply it.") },
-  { value: "undo", label: t("ai.mode.undo", "Apply, then undo"), hint: t("ai.mode.undoHint", "Changes are written at once; each one has an Undo.") },
 ];
 
 /** Settings → AI: which model this device talks to, and what it may change. */
 export function AiSettings() {
   const { config, hasKey, ready } = useAiSetup();
   const [key, setKey] = useState("");
+  const [remember, setRemember] = useState(true);
+  const remembered = useSyncExternalStore(subscribeAiConfig, () => aiKeyRemembered(), () => false);
+  const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage() === "encrypted", () => false);
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,7 +75,7 @@ export function AiSettings() {
   return (
     <div className="ai-settings">
       <p className="ai-settings-note">{t("ai.settings.privacy",
-        "The AI runs on the provider you choose. Notes it reads or searches are sent to that provider; on a local server they stay on your network. Everything here is kept on this device only and is never synced.")}</p>
+        "The AI runs on the provider you choose. Before any note content goes to it, the chat shows which notes and how much, and sends nothing until you press Send. Changes are written only when you apply them. Everything here is kept on this device only and is never synced.")}</p>
       <SetRow title={t("ai.provider", "Provider")} hint={config.provider === "anthropic"
         ? t("ai.provider.anthropicHint", "The Anthropic API with your key.")
         : t("ai.provider.openaiHint", "Any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, or one on your NAS.")}>
@@ -88,13 +91,17 @@ export function AiSettings() {
           placeholder={PROVIDER_URLS[config.provider]} onChange={(event) => writeAiConfig({ baseUrl: event.currentTarget.value })} />
       </SetRow>
       <SetRow title={t("ai.key", "API key")} hint={hasKey
-        ? t("ai.key.saved", "A key is saved on this device. It is never shown again.")
-        : config.provider === "openai" ? t("ai.key.optional", "Optional; local servers need none.") : t("ai.key.required", "Required.")}>
+        ? remembered ? t("ai.key.saved", "Saved on this device, encrypted. It is never shown again.")
+          : t("ai.key.session", "Kept until this tab closes. It is never shown again.")
+        : <>{config.provider === "openai" ? t("ai.key.optional", "Optional; local servers need none.") : t("ai.key.required", "Required.")}
+          {" "}{canRemember ? "" : t("ai.key.memoryOnly", "This browser keeps it only until the tab closes.")}</>}>
         {hasKey
-          ? <button type="button" className="secondary" onClick={() => { writeAiKey(""); setCheck(null); }}>{t("ai.key.remove", "Remove key")}</button>
-          : <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { writeAiKey(key.trim()); setKey(""); } }}>
+          ? <button type="button" className="secondary" onClick={() => { void writeAiKey(""); setCheck(null); }}>{t("ai.key.remove", "Remove key")}</button>
+          : <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { void writeAiKey(key.trim(), canRemember && remember); setKey(""); } }}>
             <input type="password" autoComplete="off" spellCheck={false} aria-label={t("ai.key", "API key")} value={key}
               onChange={(event) => setKey(event.currentTarget.value)} />
+            {canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
+              onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
             <button type="submit" className="secondary" disabled={!key.trim()}>{t("ai.key.save", "Save key")}</button>
           </form>}
       </SetRow>

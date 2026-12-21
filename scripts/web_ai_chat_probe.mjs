@@ -151,6 +151,31 @@ async function openWorkspace(page) {
   await page.locator(".ai-workspace").waitFor({ timeout: 20000 });
 }
 
+/** The consent card waiting now: what it lists, then the user's answer. */
+async function consent(scope, answer, label) {
+  const card = scope.locator(".ai-share.pending").last();
+  await card.waitFor({ timeout: 10000 });
+  const items = await card.locator("li").evaluateAll((nodes) => nodes.map((node) => node.textContent));
+  await card.getByRole("button", { name: answer, exact: true }).click();
+  await scope.locator(".ai-share.pending").waitFor({ state: "detached", timeout: 10000 }).catch(() => {
+    throw new Error(`${label}: the consent card stayed after ${answer}`);
+  });
+  return items;
+}
+/** Every IndexedDB record of the AI secrets store, as bytes and text the page can see. */
+const secretRecords = (page) => page.evaluate(() => new Promise((resolve) => {
+  const open = indexedDB.open("pkm-ai-secrets");
+  open.onerror = () => resolve(null);
+  open.onsuccess = () => {
+    const request = open.result.transaction("secrets").objectStore("secrets").getAll();
+    request.onsuccess = () => resolve(request.result.map((record) => ({
+      extractable: record.wrap?.extractable ?? null,
+      data: [...new Uint8Array(record.data ?? new ArrayBuffer(0))],
+    })));
+    request.onerror = () => resolve(null);
+  };
+}));
+
 async function send(scope, text) {
   const box = scope.getByRole("textbox", { name: "Message" });
   await box.fill(text);
@@ -178,9 +203,21 @@ try {
         await settings.getByRole("heading", { name: "AI" }).waitFor();
         await settings.getByRole("textbox", { name: "Address" }).fill(PROVIDER);
         await settings.getByLabel("API key").fill(KEY);
+        assert.equal(await settings.getByRole("checkbox", { name: "Remember on this device (encrypted)" }).isChecked(), true,
+          `${label}: remembering is offered where it can be encrypted`);
         await settings.getByRole("button", { name: "Save key" }).click();
-        await settings.getByText("A key is saved on this device").waitFor();
+        await settings.getByText("Saved on this device, encrypted.").waitFor();
         assert.equal(await settings.getByLabel("API key").count(), 0, `${label}: the saved key is never shown again`);
+        const modes = await settings.getByRole("group", { name: "AI changes" }).getByRole("button").allInnerTexts();
+        assert.deepEqual(modes, ["Read only", "Ask first"], `${label}: no mode writes without Apply`);
+        const storage = await page.evaluate(() => Object.keys(localStorage).map((key) => `${key}=${localStorage.getItem(key)}`).join("\n"));
+        assert.ok(!storage.includes(KEY), `${label}: the key is nowhere in localStorage`);
+        const records = await secretRecords(page);
+        assert.equal(records?.length, 1, `${label}: one encrypted record`);
+        assert.equal(records[0].extractable, false, `${label}: the wrapping key cannot be exported`);
+        const plain = [...new TextEncoder().encode(KEY)];
+        assert.ok(!records[0].data.some((_, at) => plain.every((byte, index) => records[0].data[at + index] === byte)),
+          `${label}: the record holds ciphertext, not the key`);
         await settings.getByRole("button", { name: "Check connection" }).click();
         await settings.getByText("Connected. 2 models available.").waitFor();
         await settings.getByRole("combobox", { name: "Model" }).fill("probe-model");
@@ -204,7 +241,15 @@ try {
         await openWorkspace(page);
         const ws = page.locator(".ai-workspace");
         await ws.locator(".ai-attach-chip").getByText("Hub").waitFor();
+        const before = log.length;
         await send(ws, "Add a task to water the plants");
+        await ws.locator(".ai-share.pending").waitFor({ timeout: 10000 });
+        assert.equal(log.length, before, `${label}: nothing goes to the provider while the open note waits for consent`);
+        await shot(page, "desktop-consent");
+        assert.deepEqual(await consent(ws, "Send", label), [`The open noteHub${HUB.length} characters`],
+          `${label}: the card names the note and its size`);
+        assert.deepEqual(await consent(ws, "Send", label), [`ReadHub${HUB.length + "Hub.md\n\n".length} characters`],
+          `${label}: what the model read is shown before it is sent`);
         await ws.locator(".ai-activity").filter({ hasText: "Read" }).getByRole("button", { name: "Hub", exact: true }).waitFor({ timeout: 10000 });
         const card = ws.locator(".ai-change").filter({ hasText: "Add to Hub.md" });
         await card.getByText("Waiting for you").waitFor({ timeout: 10000 });
@@ -231,7 +276,11 @@ try {
         const ws = page.locator(".ai-workspace");
         await ws.locator(".ai-thread-head").getByRole("button", { name: "New chat" }).click();
         await send(ws, "Rename the heading");
+        await consent(ws, "Don't send", label);
+        await ws.locator(".ai-share.withheld").getByText("Not sent to ai.probe.test").waitFor();
         const card = ws.locator(".ai-change").filter({ hasText: "Edit Hub.md" });
+        await card.waitFor({ timeout: 10000 });
+        assert.doesNotMatch(log[log.length - 1].body, /<note path=/, `${label}: Don't send keeps the open note on this device`);
         await card.getByRole("button", { name: "Discard" }).click();
         await card.getByText("Not applied").waitFor();
         await ws.locator(".ai-msg.assistant").filter({ hasText: "Understood, I left it." }).waitFor({ timeout: 10000 });
@@ -241,6 +290,8 @@ try {
       await attempt(`${label} conversations persist on this device`, async () => {
         await page.reload();
         await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+        // window.pkmSpike appears before React mounts; the shortcut needs the app.
+        await page.locator('[data-open-path="Hub.md"]').first().waitFor({ timeout: 20000 });
         await openWorkspace(page);
         const history = page.locator(".ai-history-list");
         await history.getByRole("button", { name: "Add a task to water the plants", exact: true }).click();
@@ -249,7 +300,14 @@ try {
         assert.deepEqual(cards, ["Add to Hub.mdUndone"], `${label}: the reopened conversation shows its one change, undone`);
         const vault = await page.evaluate(async () => (await window.pkmSpike.store.list?.()) ?? null);
         if (Array.isArray(vault)) assert.ok(vault.every((path) => !/ai|chat/i.test(String(path))), `${label}: no chat file in the vault`);
-        return "two conversations listed, reopened";
+        // The encrypted key outlives the reload.
+        await page.locator(".ai-workspace .ai-thread-head").getByRole("button", { name: "New chat" }).click();
+        const attached = await page.locator(".ai-workspace .ai-attach-chip").count();
+        await send(page.locator(".ai-workspace"), "Hello");
+        if (attached) await consent(page.locator(".ai-workspace"), "Send", label);
+        await page.locator(".ai-workspace .ai-msg.assistant").filter({ hasText: "Hello from the probe model." }).waitFor({ timeout: 10000 });
+        assert.equal(log[log.length - 1].auth, `Bearer ${KEY}`, `${label}: the remembered key is used after a reload`);
+        return "two conversations listed, reopened; key remembered";
       });
       await attempt(`${label} the key never reaches the page`, async () => {
         assert.ok(!(await pageText(page)).includes(KEY), `${label}: key text in the page`);
@@ -267,15 +325,23 @@ try {
     const page = await context.newPage();
     const log = [];
     await fakeProvider(page, log, { refuse: true });
-    await page.addInitScript(({ provider, key }) => {
+    await page.addInitScript(({ provider }) => {
       localStorage.setItem("pkm-ai", JSON.stringify({ provider: "openai", baseUrl: provider, model: "probe-model", writeMode: "confirm", attachOpenNote: false }));
-      localStorage.setItem("pkm-ai-key", key);
-    }, { provider: PROVIDER, key: KEY });
+    }, { provider: PROVIDER });
     try {
       await seed(page);
       await attempt(`${label} refused key`, async () => {
         await openWorkspace(page);
         const ws = page.locator(".ai-workspace");
+        // A key for this tab only: nothing is stored.
+        await ws.getByRole("button", { name: "AI settings" }).first().click();
+        const settings = page.getByRole("region", { name: "Settings" });
+        await settings.getByLabel("API key").fill(KEY);
+        await settings.getByRole("checkbox", { name: "Remember on this device (encrypted)" }).uncheck();
+        await settings.getByRole("button", { name: "Save key" }).click();
+        await settings.getByText("Kept until this tab closes.").waitFor();
+        assert.deepEqual(await secretRecords(page), [], `${label}: a key not remembered is not stored`);
+        await page.getByRole("button", { name: "Close settings" }).click();
         await send(ws, "Hello");
         const alert = ws.locator(".ai-error");
         await alert.waitFor({ timeout: 10000 });
@@ -308,6 +374,10 @@ try {
         await ws.waitFor();
         await send(ws, "What links to Hub?");
         await ws.locator(".ai-activity").getByText("Searched “Hub”").waitFor({ timeout: 10000 });
+        await ws.locator(".ai-share.pending").waitFor({ timeout: 10000 });
+        assert.equal(log.length, 1, `${label}: the search results wait for consent`);
+        await shot(page, "phone-consent");
+        await consent(ws, "Send", label);
         await ws.locator(".ai-msg.assistant").filter({ hasText: "links to" }).waitFor({ timeout: 10000 });
         const sent = JSON.parse(log[0].body);
         assert.ok(sent.tools.every((tool) => !/append|replace|create|move/.test(tool.function.name)), `${label}: read-only offers no write tools`);

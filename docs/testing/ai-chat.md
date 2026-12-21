@@ -53,3 +53,41 @@ Scenarios run: synthetic two-note vault (OPFS) on desktop 1440×900 and phone
 `ai-chat/before-*` (the disconnected workspace of #158) and
 `ai-chat/after-*`: Settings → AI, the dock, a proposed change, the applied
 change with Undo, and the phone chat, light and dark.
+
+## Review fixes (December 21, second head)
+
+Reviewer findings on #159: (a) the *Apply, then undo* mode wrote without an
+Apply click; (b) note content went to the provider without the user seeing
+it first; (c) the key was kept in plain text in localStorage.
+
+- (a) The mode is gone; every change waits for **Apply**. A stored
+  `writeMode: "undo"` reads as Ask first.
+- (b) Consent cards: the open note, and every step's read or search
+  results, wait for **Send**; **Don't send** withholds them and the model is
+  told. Stop or a reload answers no.
+- (c) The key is in memory and, when remembered, AES-GCM encrypted in
+  IndexedDB under a generated non-extractable key; with no IndexedDB (the
+  no-trace server mode) it stays in memory. It is never in localStorage.
+
+Tests, RED on the previous head's sources (6 of 21 fail: the stored
+auto-apply mode writes without Apply; the open note and read results reach
+the model without consent; the key record and memory-only behaviour) and
+GREEN after (21 of 21):
+`the config never holds the key, and an old auto-apply mode reads as Ask
+first`; `a remembered key is stored encrypted under a key that cannot be
+exported`; `the key stays in memory only where nothing can be encrypted, or
+when not remembered`; `results that carry vault content wait for consent;
+declined ones never reach the model`; `the open note is sent only after the
+user says yes, and not at all after no`; `a proposed change is never written
+without Apply, even with the old auto-apply setting`.
+
+Browser probe, 8/8 in Chromium, light and dark (twice each): only two
+modes; the key nowhere in localStorage, one IndexedDB record with a
+non-extractable key and no plain key bytes; nothing sent while a consent
+card waits; the cards name the note and the size; **Don't send** keeps the
+note out of the request; the remembered key works after a reload; a key not
+remembered stores nothing; the phone's search results wait for consent.
+
+Screenshots: `ai-chat/before-review-*` (Settings with three modes, the phone
+chat sending at once) and `ai-chat/after-*` including `after-desktop-consent`
+and `after-phone-consent`, light and dark.

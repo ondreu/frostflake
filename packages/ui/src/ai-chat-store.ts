@@ -1,19 +1,24 @@
 // Conversations with the AI, kept on this device (never in the vault). The
 // dock and the workspace read the same store, so a chat started in one
 // continues in the other.
-import { readAiConfig, readAiKey, redactKey } from "./ai-config.ts";
+import { loadAiKey, readAiConfig, readAiKey, redactKey } from "./ai-config.ts";
 import { runAgent, systemPrompt, titleFrom, withNote } from "./ai-agent.ts";
 import { ProviderError, streamChat, type ChatTurn } from "./ai-providers.ts";
-import { runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
+import { carriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import type { NoteHost } from "./host.ts";
 
 export type ChangeStatus = "pending" | "applying" | "applied" | "declined" | "undone" | "failed";
+
+/** One piece of vault content waiting to be sent: what it is, which notes, and how many characters. */
+export type ShareItem = { label: string; paths: string[]; size: number };
+export type ShareStatus = "pending" | "sent" | "withheld";
 
 export type Entry =
   | { kind: "user"; id: string; text: string; attached?: string }
   | { kind: "assistant"; id: string; text: string; streaming?: boolean }
   | { kind: "activity"; id: string; label: string; paths: string[] }
   | { kind: "change"; id: string; title: string; preview: ChangePreview; status: ChangeStatus; note?: string; canUndo?: boolean }
+  | { kind: "share"; id: string; destination: string; items: ShareItem[]; status: ShareStatus }
   | { kind: "error"; id: string; text: string };
 
 export type Conversation = { id: string; title: string; updated: number; entries: Entry[]; turns: ChatTurn[] };
@@ -25,6 +30,8 @@ export type ChatState = {
 };
 
 const STORE_KEY = "pkm-ai-chats";
+/** The most of the open note sent with a message, in characters. */
+const NOTE_LIMIT = 12_000;
 const KEEP = 50;
 
 let seq = 0;
@@ -40,6 +47,8 @@ function load(): ChatState {
         entries: conversation.entries.map((entry) => entry.kind === "change" && (entry.status === "pending" || entry.status === "applying")
           ? { ...entry, status: "declined" as const, note: "Not applied: the app was closed first.", canUndo: false }
           : entry.kind === "change" ? { ...entry, canUndo: false }
+          // Content waiting for consent when the app closed was never sent.
+          : entry.kind === "share" && entry.status === "pending" ? { ...entry, status: "withheld" as const }
           : entry.kind === "assistant" ? { ...entry, streaming: false } : entry),
       }));
       return { conversations, currentId: saved.currentId ?? conversations[0]?.id ?? null, running: false };
@@ -53,6 +62,8 @@ const listeners = new Set<() => void>();
 let controller: AbortController | null = null;
 /** Live change objects and their resolvers, by entry id; they do not survive a reload. */
 const live = new Map<string, { change: ProposedChange; resolve?: (decision: ChangeDecision) => void; undo?: () => Promise<void> }>();
+/** Consent questions waiting for the user, by entry id. */
+const shares = new Map<string, (send: boolean) => void>();
 
 export function chatState(): ChatState {
   if (!state) state = load();
@@ -141,6 +152,31 @@ export async function decideChange(entryId: string, apply: boolean) {
   }
 }
 
+/** The user's answer on sending vault content to the model. */
+export function decideShare(entryId: string, send: boolean) {
+  const resolve = shares.get(entryId);
+  const conversation = chatState().conversations.find((candidate) => candidate.entries.some((entry) => entry.id === entryId));
+  if (!resolve || !conversation) return;
+  shares.delete(entryId);
+  patchEntry(conversation.id, entryId, { status: send ? "sent" : "withheld" });
+  resolve(send);
+}
+
+/** Shows what would be sent and waits for the user; stopping the reply answers no. */
+function askShare(conversationId: string, destination: string, items: ShareItem[], signal: AbortSignal): Promise<boolean> {
+  const entryId = newId("s");
+  update(conversationId, (current) => ({ ...current, entries: [...current.entries, { kind: "share", id: entryId, destination, items, status: "pending" }] }));
+  return new Promise<boolean>((resolve) => {
+    shares.set(entryId, resolve);
+    signal.addEventListener("abort", () => decideShare(entryId, false), { once: true });
+  });
+}
+
+/** The provider's host, as the consent card names it. */
+function destinationOf(baseUrl: string): string {
+  try { return new URL(baseUrl).host || baseUrl; } catch { return baseUrl; }
+}
+
 export async function undoChange(entryId: string, changed?: (path: string) => void) {
   const item = live.get(entryId);
   const conversation = chatState().conversations.find((candidate) => candidate.entries.some((entry) => entry.id === entryId));
@@ -173,6 +209,7 @@ export async function sendMessage(options: SendOptions) {
   const text = options.text.trim();
   if (!text || chatState().running) return;
   const config = readAiConfig();
+  await loadAiKey();
   const key = readAiKey();
   let conversation = currentConversation();
   if (!conversation) {
@@ -181,11 +218,30 @@ export async function sendMessage(options: SendOptions) {
   }
   const id = conversation.id;
   const userEntry: Entry = { kind: "user", id: newId("u"), text, ...(options.note ? { attached: options.note.path } : {}) };
-  const userTurn: ChatTurn = { role: "user", text: withNote(text, options.note ?? null) };
-  update(id, (current) => ({ ...current, updated: Date.now(), entries: [...current.entries, userEntry], turns: [...current.turns, userTurn] }));
+  update(id, (current) => ({ ...current, updated: Date.now(), entries: [...current.entries, userEntry] }));
   set({ ...chatState(), running: true }, false);
   controller = new AbortController();
   const signal = controller.signal;
+  const destination = destinationOf(config.baseUrl);
+  // The open note goes only after the user has seen it named and sized, and said yes.
+  let note = options.note ?? null;
+  if (note) {
+    const send = await askShare(id, destination, [{ label: "The open note", paths: [note.path], size: Math.min(note.source.length, NOTE_LIMIT) }], signal);
+    if (!send) {
+      note = null;
+      patchEntry(id, userEntry.id, { attached: undefined });
+    }
+  }
+  if (signal.aborted) {
+    controller = null;
+    update(id, (current) => ({ ...current, entries: [...current.entries, { kind: "error", id: newId("e"), text: "Stopped." }] }));
+    set({ ...chatState(), running: false });
+    return;
+  }
+  const userTurn: ChatTurn = { role: "user", text: withNote(text, note, NOTE_LIMIT) };
+  update(id, (current) => ({ ...current, turns: [...current.turns, userTurn] }));
+  /** What each tool call read, for the consent card. */
+  const reads = new Map<string, { label: string; paths: string[] }>();
   const tools = toolSpecs(options.host, config.writeMode);
   const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), tools);
   let assistantId: string | null = null;
@@ -213,23 +269,27 @@ export async function sendMessage(options: SendOptions) {
         }
         update(id, (current) => ({ ...current, updated: Date.now(), turns: [...current.turns, turn] }));
       },
+      private: (call) => carriesVaultContent(call.name),
+      share: (results) => askShare(id, destination, results.map(({ call, result }) => ({
+        label: reads.get(call.id)?.label ?? call.name, paths: reads.get(call.id)?.paths ?? [], size: result.length,
+      })), signal),
       runTool: (call) => runTool(call, {
         host: options.host, mode: config.writeMode, changed: options.changed,
         report(activity) {
           if (activity.kind === "read") {
+            reads.set(call.id, { label: activity.label, paths: activity.paths });
             update(id, (current) => ({ ...current, entries: [...current.entries, { kind: "activity", id: newId("r"), label: activity.label, paths: activity.paths }] }), false);
           }
         },
         approve(change) {
+          // Written only when the user presses Apply: there is no automatic mode.
           const entryId = newId("c");
-          const auto = config.writeMode === "undo" && change.reversible;
           update(id, (current) => ({ ...current, entries: [...current.entries,
             { kind: "change", id: entryId, title: change.title, preview: change.preview, status: "pending" }] }));
           return new Promise<ChangeDecision>((resolve) => {
             live.set(entryId, { change, resolve });
             const onAbort = () => { if (live.get(entryId)?.resolve) void decideChange(entryId, false); };
             signal.addEventListener("abort", onAbort, { once: true });
-            if (auto) void decideChange(entryId, true);
           });
         },
       }),
@@ -250,5 +310,6 @@ export async function sendMessage(options: SendOptions) {
 export function resetChatStore() {
   state = { conversations: [], currentId: null, running: false };
   live.clear();
+  shares.clear();
   listeners.forEach((listener) => listener());
 }

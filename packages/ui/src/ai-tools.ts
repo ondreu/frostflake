@@ -21,7 +21,7 @@ export type ProposedChange = {
 
 export type ChangeDecision = { applied: true; path: string } | { applied: false; reason: string };
 
-/** Asks the user about a change (or applies it, in undo mode) and reports what happened. */
+/** Shows the user a change and waits: it is written only when they apply it. */
 export type Approver = (change: ProposedChange) => Promise<ChangeDecision>;
 
 export type Activity =
@@ -82,6 +82,11 @@ const WRITE_TOOLS: ToolSpec[] = [
 ];
 
 const WRITE_NAMES = new Set(WRITE_TOOLS.map((tool) => tool.name));
+
+/** Whether a tool's result can carry vault content (every tool but the writes, which answer only with their outcome). */
+export function carriesVaultContent(name: string): boolean {
+  return !WRITE_NAMES.has(name);
+}
 
 /** The tools offered for a host and write mode. */
 export function toolSpecs(host: NoteHost, mode: AiWriteMode): ToolSpec[] {
