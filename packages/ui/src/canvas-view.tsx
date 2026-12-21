@@ -20,6 +20,7 @@ import {
   ColorSwatches, EdgeLabelField, LinkPicker, PathPicker, ToolButton,
 } from "./canvas-tools";
 import { cardHost } from "./canvas-card-host";
+import { writeCardText, type CardBase, type CardOutcome } from "./canvas-card-save";
 import "./canvas.css";
 
 /** The note editor, loaded only when a card is edited. */
@@ -151,11 +152,22 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
-  /** The card's text in the file when its editor opened, before any outside edit. */
-  const cardBase = useRef<{ id: string; text: string } | null>(null);
-  function openCard(id: string, text: string, fromFile = true) {
-    cardBase.current = fromFile ? { id, text } : null;
-    setEditing({ id, text });
+  /** For each edited card, the text its editor last read from or wrote to the file. */
+  const cardBases = useRef(new Map<string, CardBase>());
+  /** Card texts not yet in the file; an entry stays until it is written. */
+  const cardWrites = useRef(new Map<string, { text: string; timer: number }>());
+  /** Cards whose text went into a new card, for words the closing editor still sends. */
+  const cardMoved = useRef(new Map<string, string>());
+  function openCard(id: string, text: string) {
+    // A double-click inside the open editor selects a word; it opens nothing.
+    if (editingRef.current?.id === id) return;
+    const waiting = cardWrites.current.get(id);
+    if (!waiting) {
+      const node = saved.get(id);
+      cardMoved.current.delete(id);
+      cardBases.current.set(id, { text, ...(node ? { box: boxOf(node) } : {}) });
+    }
+    setEditing({ id, text: waiting?.text ?? text });
   }
   const [selection, setSelection] = useState<Selection>(NOTHING);
   const [guides, setGuides] = useState<Guide[]>([]);
@@ -280,61 +292,81 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     return () => element.removeEventListener("wheel", onWheel);
   }, [zoom]);
 
+  const mounted = useRef(true);
+  /** Every save of the card editor lands here; the canvas write follows a short pause. */
+  function cardText(id: string, text: string) {
+    window.clearTimeout(cardWrites.current.get(id)?.timer);
+    cardWrites.current.set(id, { text, timer: window.setTimeout(() => { void flushCard(id); }, 400) });
+  }
+  /**
+   * Writes a card's waiting text, after every earlier write. False when it is
+   * not in the file: the text then stays waiting and its editor stays open.
+   * A card that is closing (or closed) has no editor to keep the text, so a
+   * refused text goes into a new card beside it instead.
+   */
+  async function flushCard(id: string, closing = false): Promise<boolean> {
+    window.clearTimeout(cardWrites.current.get(id)?.timer);
+    let done = true;
+    queue.current = queue.current.then(async () => {
+      const waiting = cardWrites.current.get(id);
+      if (!waiting) return;
+      const target = cardMoved.current.get(id) ?? id;
+      const base = cardBases.current.get(target) ?? { text: waiting.text };
+      const rescue = closing || !mounted.current || target !== id || editingRef.current?.id !== id;
+      let outcome: CardOutcome;
+      try {
+        outcome = await writeCardText(host, note.path, target, waiting.text, base, rescue);
+      } catch (error) {
+        done = false;
+        onStatus(errorMessage(error));
+        return;
+      }
+      if (outcome.kind === "blocked") {
+        done = false;
+        onStatus(t("canvas.cardChangedOutside", "This card changed outside the editor. Your text is not saved yet; closing the card puts it in a new card."));
+        return;
+      }
+      if (cardWrites.current.get(id) === waiting) cardWrites.current.delete(id);
+      const { before, written } = outcome;
+      if (outcome.kind === "rescued") cardMoved.current.set(id, outcome.id);
+      cardBases.current.set(outcome.kind === "rescued" ? outcome.id : target, { ...base, text: waiting.text });
+      if (written.source !== before.source) {
+        history.current.record(before.source, written.source, Date.now(), false);
+        setHistoryTick((tick) => tick + 1);
+      }
+      latest.current = written;
+      onNote(written);
+      onStatus(outcome.kind === "rescued"
+        ? t("canvas.cardRescued", "This card changed outside the editor. Your text is in a new card next to it.")
+        : t("canvas.saved", "Saved."));
+    });
+    await queue.current;
+    return done;
+  }
+  /** What a card shows: its text from the file, or a newer one about to be written. */
+  function pendingCardText(node: { id: string; text: string }) {
+    return cardWrites.current.get(node.id)?.text ?? node.text;
+  }
+  // A canvas closed mid-edit still writes its cards' last words.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      for (const id of cardWrites.current.keys()) void flushCard(id, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /**
    * Saves one change list after any earlier one, as one undo step; the
    * drafts of `drafted` go once it is saved (or refused).
    */
-  /** A card's newest text not yet written into the canvas file. */
-  const cardWrite = useRef<{ id: string; text: string; timer: number } | null>(null);
-  const saveRef = useRef<(changes: CanvasChange[], drafted?: string[], base?: Snapshot) => void>(() => {});
-  /** Every save of the card editor lands here; the canvas write follows a short pause. */
-  function cardText(id: string, text: string) {
-    if (cardWrite.current && cardWrite.current.id !== id) flushCardText();
-    if (cardWrite.current) window.clearTimeout(cardWrite.current.timer);
-    cardWrite.current = { id, text, timer: window.setTimeout(flushCardText, 400) };
-  }
-  async function flushCardText(): Promise<boolean> {
-    const pending = cardWrite.current;
-    if (!pending) return true;
-    window.clearTimeout(pending.timer);
-    cardWrite.current = null;
-    const base = cardBase.current;
-    const changes: CanvasChange[] = [{ op: "edit", id: pending.id, text: pending.text }];
-    if (base?.id === pending.id) {
-      // The file, not the prop, is authoritative: another tab (or a sync)
-      // may have edited this same card while the editor was open.
-      let current: Snapshot | null = null;
-      try { current = await host.readNote(note.path); } catch { /* refuse below */ }
-      let parsedNow: { canvas: Canvas } | null = null;
-      if (current) {
-        try { parsedNow = { canvas: parseCanvas(current.source) as Canvas }; }
-        catch { /* refuse below */ }
-      }
-      const node = parsedNow?.canvas.nodes.find((item: CanvasNode) => item.id === pending.id);
-      if (!current || !node || node.type !== "text" || node.text !== base.text) {
-        onStatus(t("canvas.cardChangedOutside", "This card changed outside the editor. Your text is kept; nothing was saved."));
-        return false;
-      }
-      saveRef.current(changes, [], current);
-      if (cardBase.current === base) cardBase.current = null;
-      return true;
-    }
-    saveRef.current(changes);
-    return true;
-  }
-  /** What a card shows: its text from the file, or a newer one about to be written. */
-  function pendingCardText(node: { id: string; text: string }) {
-    return cardWrite.current?.id === node.id ? cardWrite.current.text : node.text;
-  }
-  // A canvas closed mid-edit still writes the card's last words.
-  useEffect(() => () => { void flushCardText(); }, []);
-
-  function save(changes: CanvasChange[], drafted: string[] = [], base?: Snapshot) {
+  function save(changes: CanvasChange[], drafted: string[] = []) {
     if (!changes.length) return;
     onStatus(t("canvas.saving", "Saving…"));
     queue.current = queue.current.then(async () => {
       try {
-        const before = base ?? latest.current;
+        const before = latest.current;
         const written = await writeChanges(host, before, changes);
         if (written.source !== before.source) {
           history.current.record(before.source, written.source, Date.now(), false);
@@ -352,7 +384,6 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       }
     });
   }
-  saveRef.current = save;
 
   /** Undo (or redo) one write: its bytes go back only if the file still holds what it wrote. */
   function step(direction: "undo" | "redo") {
@@ -379,6 +410,11 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         if (direction === "undo") { stack.popUndo(); stack.pushRedo(entry); } else { stack.popRedo(); stack.pushUndo(entry); }
         setHistoryTick((tick) => tick + 1);
         latest.current = written;
+        // The step may have changed the open card's text: that is no outside change.
+        const open = editingRef.current?.id;
+        const base = open ? cardBases.current.get(open) : undefined;
+        const node = open ? parseCanvas(written.source).nodes.find((item) => item.id === open) : undefined;
+        if (open && base && node?.type === "text") cardBases.current.set(open, { ...base, text: node.text });
         onNote(written);
         onStatus(direction === "undo" ? t("canvas.undone", "Undone.") : t("canvas.redone", "Redone."));
       } catch (error) {
@@ -414,7 +450,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
 
   function addText(at?: Point) {
     const id = addNode({ type: "text", text: "", width: 260, height: 140 }, at);
-    openCard(id, "", false);
+    openCard(id, "");
   }
 
   function addGroup() {
@@ -431,6 +467,11 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
 
   function removeSelection() {
     const changes = deleteChanges(selection, edges);
+    // A deleted card's waiting text goes with it.
+    for (const id of selection.nodes) {
+      window.clearTimeout(cardWrites.current.get(id)?.timer);
+      cardWrites.current.delete(id);
+    }
     setSelection(NOTHING);
     setPanel(null);
     save(changes);
@@ -739,8 +780,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       return;
     }
     // The editor saves its last words as it closes; they reach cardText.
-    // A refused flush keeps the editor open with the user's text in it.
-    if (!(await flushCardText())) return;
+    // Text that could not be written keeps the editor open.
+    if (!(await flushCard(current.id, true))) return;
+    // Another card may have been opened meanwhile.
+    if (editingRef.current?.id !== current.id) return;
     editingRef.current = null;
     setEditing(null);
     frame.current?.querySelector<HTMLElement>(`.canvas-node[data-id="${CSS.escape(current.id)}"]`)?.focus();

@@ -95,13 +95,92 @@ for (const phone of [false, true]) {
     const status = await page.locator("p.status").textContent();
     assert.match(status, /changed|conflict/i, `no conflict status: ${status}`);
   });
-  await check(`${browserName} ${phone ? "phone" : "desktop"}: a card hides slash commands that would write another file`, async () => {
-    const card = page.locator(`.canvas-node[data-id="${GOALS}"]`);
-    await card.dblclick({ position: { x: 20, y: 20 } });
+  // Typed words must survive every way of closing the card after a refusal:
+  // the outside text stays in its card, the typed text goes into a new one.
+  const openBoard = async (files) => {
+    await page.evaluate(async (entries) => {
+      for (const [path, bytes] of Object.entries(entries)) await window.pkmSpike.store.put(path, new TextEncoder().encode(bytes));
+    }, files);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
+    if (phone) {
+      const dock = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
+      if (await dock.count()) await dock.click();
+    }
+    await page.locator(`[data-explorer-note="${BOARD}"]`).click();
+    await page.locator(".canvas-frame .canvas-node").first().waitFor({ timeout: 20000 });
+    await page.locator(`.canvas-node[data-id="${GOALS}"]`).dblclick({ position: { x: 20, y: 20 } });
     const editor = page.locator(".canvas-card-editor .ProseMirror");
     await editor.waitFor({ timeout: 15000 });
     await editor.focus();
     await page.keyboard.press("Control+End");
+    return editor;
+  };
+  const outside = async (text) => {
+    const board = JSON.parse(await read(page, BOARD));
+    board.nodes.find((node) => node.id === GOALS).text = text;
+    await page.evaluate(async ([path, bytes]) => { await window.pkmSpike.store.put(path, new TextEncoder().encode(bytes)); },
+      [BOARD, JSON.stringify(board)]);
+  };
+  const holding = (text, words) => JSON.parse(text).nodes.filter((node) => node.type === "text" && node.text.includes(words));
+  const closes = {
+    "Ctrl+Enter": () => page.keyboard.press("Control+Enter"),
+    Escape: () => page.keyboard.press("Escape"),
+    "a press elsewhere": async () => {
+      const box = await page.locator(".canvas-frame").boundingBox();
+      const spot = await page.evaluate(({ x, y, width, height }) => {
+        for (let top = y + 8; top < y + height - 8; top += 12) for (let left = x + 8; left < x + width - 8; left += 12) {
+          const hit = document.elementFromPoint(left, top);
+          if (hit?.closest(".canvas-frame") && !hit.closest(".canvas-node, .canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, button")) return { left, top };
+        }
+        return null;
+      }, box);
+      assert.ok(spot, "an empty spot on the canvas");
+      await page.mouse.click(spot.left, spot.top);
+    },
+  };
+  for (const [how, close] of Object.entries(closes)) {
+    // A press right after typing (no pause) and one after the refusal was shown.
+    for (const pause of [0, 2200]) {
+      await check(`${browserName} ${phone ? "phone" : "desktop"}: ${how} ${pause ? "after the refusal" : "right after typing"} keeps both texts`, async () => {
+        const editor = await openBoard({ [BOARD]: source });
+        await page.keyboard.type(" TYPED HERE");
+        await outside("EXTERNAL EDIT");
+        if (pause) {
+          await page.waitForTimeout(pause);
+          assert.match(await editor.innerText(), /TYPED HERE/, "the refused text stays in the open editor");
+        }
+        await close();
+        await page.locator(".canvas-card-editor").waitFor({ state: "detached", timeout: 8000 });
+        const after = await until(page, (text) => holding(text, "TYPED HERE").length > 0, "the typed text in the file");
+        assert.equal(nodeText(after), "EXTERNAL EDIT");
+        await page.waitForTimeout(2000);
+        assert.equal(holding(await read(page, BOARD), "TYPED HERE").length, 1, "exactly one new card");
+        assert.match(await page.locator("p.status").textContent(), /new card/i);
+      });
+    }
+  }
+  await check(`${browserName} ${phone ? "phone" : "desktop"}: an outside change after a first save is not overwritten either`, async () => {
+    await openBoard({ [BOARD]: source });
+    await page.keyboard.type(" FIRST WORDS");
+    await until(page, (text) => nodeText(text).includes("FIRST WORDS"), "the first save");
+    await outside("EXTERNAL EDIT");
+    await page.keyboard.type(" SECOND WORDS");
+    await page.waitForTimeout(2200);
+    assert.equal(nodeText(await read(page, BOARD)), "EXTERNAL EDIT");
+    // A double-click in the open editor selects a word; it must not accept the outside text.
+    await page.locator(".canvas-card-editor .ProseMirror").dblclick();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(" THIRD");
+    await page.waitForTimeout(2200);
+    assert.equal(nodeText(await read(page, BOARD)), "EXTERNAL EDIT");
+    await page.keyboard.press("Control+Enter");
+    const after = await until(page, (text) => holding(text, "THIRD").length > 0, "the typed text in the file");
+    assert.equal(nodeText(after), "EXTERNAL EDIT");
+    assert.match(holding(after, "THIRD")[0].text, /FIRST WORDS SECOND WORDS/);
+  });
+  await check(`${browserName} ${phone ? "phone" : "desktop"}: a card hides slash commands that would write another file`, async () => {
+    await openBoard({ [BOARD]: source });
     await page.keyboard.press("Enter");
     await page.keyboard.type("/base");
     await page.locator(".slash-menu").waitFor({ timeout: 8000 });
