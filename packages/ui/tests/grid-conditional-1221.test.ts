@@ -116,3 +116,68 @@ test("the rule lives in the first cell of its range and can be read back from ro
     r1: 1, c1: 1, r2: 2, c2: 1, op: ">=", value: "10", format: "bold", row: 0, col: 0,
   });
 });
+
+test("a pipe in a rule value stays one Markdown cell and re-parses", () => {
+  const formatRule = (parity as unknown as { formatConditionalRule: (rule: Record<string, unknown>) => string }).formatConditionalRule;
+  const splitComments = (parity as unknown as { splitCellComments: (raw: string) => { display: string; comments: string[] } }).splitCellComments;
+  const parseRule = (parity as unknown as { parseConditionalRule: (body: string) => Record<string, unknown> | null }).parseConditionalRule;
+  const comment = formatRule({ r1: 1, c1: 0, r2: 1, c2: 0, op: "contains", value: "a|b", format: "bold" });
+  const row = `| Header ${comment} | Right |`;
+  const cells = row.split(/(?<!\\)\|/).slice(1, -1);
+  assert.equal(cells.length, 2, "a pipe in the rule value must not add a Markdown column");
+  const { comments } = splitComments(`Header ${comment}`);
+  assert.equal(comments.length, 1);
+  const parsed = parseRule(comments[0]!);
+  assert.ok(parsed, "the escaped rule comment must parse again");
+  assert.equal(parsed!.value, "a|b");
+});
+
+test("a %% in a rule value is escaped so the comment round-trips", () => {
+  const formatRule = (parity as unknown as { formatConditionalRule: (rule: Record<string, unknown>) => string }).formatConditionalRule;
+  const splitComments = (parity as unknown as { splitCellComments: (raw: string) => { display: string; comments: string[] } }).splitCellComments;
+  const parseRule = (parity as unknown as { parseConditionalRule: (body: string) => Record<string, unknown> | null }).parseConditionalRule;
+  const comment = formatRule({ r1: 1, c1: 0, r2: 2, c2: 0, op: "=", value: "50%%", format: "bold" });
+  const inner = comment.slice(2, -2);
+  assert.ok(!inner.includes("%%"), "the rule body must not contain an unescaped comment delimiter");
+  const { display, comments } = splitComments(`Header ${comment}`);
+  assert.equal(display, "Header");
+  assert.equal(comments.length, 1);
+  const parsed = parseRule(comments[0]!);
+  assert.ok(parsed, "a value with %% must still parse back");
+  assert.equal(parsed!.value, "50%%");
+});
+
+test("a text rule leaves a user-typed mark on a non-matching cell byte-identical", () => {
+  const apply = (parity as unknown as { applyConditionalFormatting: (rows: string[][]) => { rows: string[][]; changed: { row: number; column: number }[] } }).applyConditionalFormatting;
+  const rows = [
+    ["H %%cf A2:A3 = yes bold%%"],
+    ["**no**"],
+    ["yes"],
+  ];
+  const first = apply(rows);
+  assert.equal(first.rows[1][0], "**no**", "a user-typed **no** must not lose its mark");
+  assert.equal(first.rows[2][0], "**yes**", "a matching cell gains the rule's mark");
+  assert.match(first.rows[0][0]!, /@A3/, "the rule records the cell it marked");
+
+  const lowered = first.rows.map((row, index) => index === 2 ? ["no"] : row);
+  const second = apply(lowered);
+  assert.equal(second.rows[1][0], "**no**", "the user's mark stays after another pass");
+  assert.equal(second.rows[2][0], "no", "only the rule's own mark is removed when the value stops matching");
+  assert.doesNotMatch(second.rows[0][0]!, /@A3/);
+});
+
+test("a user-typed mark on a matching cell is never claimed or stripped by the rule", () => {
+  const apply = (parity as unknown as { applyConditionalFormatting: (rows: string[][]) => { rows: string[][]; changed: { row: number; column: number }[] } }).applyConditionalFormatting;
+  const first = apply([["H %%cf A2 = yes bold%%"], ["**yes**"]]);
+  assert.equal(first.rows[1][0], "**yes**");
+  assert.doesNotMatch(first.rows[0][0]!, /@A2/);
+  const changed = first.rows.map((row, index) => index === 1 ? ["**no**"] : row);
+  const second = apply(changed);
+  assert.equal(second.rows[1][0], "**no**", "the user's mark is byte-identical when the value no longer matches");
+});
+
+test("a formatted cell keeps its trailing spaces outside the rule's mark", () => {
+  const apply = (parity as unknown as { applyConditionalFormatting: (rows: string[][]) => { rows: string[][]; changed: { row: number; column: number }[] } }).applyConditionalFormatting;
+  const result = apply([["H %%cf A2 > 1000 bold%%"], ["1200  "]]);
+  assert.equal(result.rows[1][0], "**1200**  ");
+});
