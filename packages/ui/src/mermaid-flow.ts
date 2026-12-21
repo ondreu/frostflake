@@ -84,8 +84,10 @@ function readArrow(line: string, at: number): Arrow | null {
     const open = /^([<xo](?=[-=]))?(--|==|-\.)(?![-.=])/.exec(line.slice(from));
     if (!open) return null;
     const body = line.slice(from + open[0].length);
-    const close = (open[2] === "--" ? /\s*(-{2,}[>xo]|-{3,})/ : open[2] === "==" ? /\s*(={2,}[>xo]|={3,})/ : /\s*(\.+-[>xo]?)/).exec(body);
+    const quoted = /^\s*"[^"]*"/.exec(body)?.[0].length ?? 0;
+    const close = (open[2] === "--" ? /\s*(-{2,}[>xo]|-{3,})/ : open[2] === "==" ? /\s*(={2,}[>xo]|={3,})/ : /\s*(\.+-[>xo]?)/).exec(body.slice(quoted));
     if (!close) return null;
+    close.index += quoted;
     found = arrow(open[0].length + close.index + close[0].length, open[2], open[1] ?? "", /[>xo]$/.exec(close[1])?.[0] ?? "");
     const gap = indentOf(body).length;
     found.label = plain(body.slice(gap, close.index));
@@ -143,7 +145,7 @@ function readLine(line: string): { statement: Statement; start: number; end: num
 }
 
 const DIRECTIVE = /^(style|classDef|linkStyle|click|class|direction|href|accTitle|accDescr)\b/;
-const GROUP = /^subgraph\b\s*(.*?)\s*;?$/;
+const GROUP = /^subgraph\b\s*(.*?)\s*;?$/s;
 
 function read(doc: Doc): void {
   const open: Part[] = [];

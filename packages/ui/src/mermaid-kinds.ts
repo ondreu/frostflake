@@ -193,7 +193,7 @@ export const KINDS: readonly Kind[] = [
         fields: [label(), { name: "shape", label: "Shape", type: "choice", options: [["", "Plain"], ...MIND.map(([shape, , , name]) => [shape, name] as const)] }],
         write: (values, q) => {
           const marks = MIND.find(([shape]) => shape === text(values.shape));
-          if (!marks) return /^[^()[\]{}]+$/.test(text(values.label)) ? text(values.label) : `idea[${q(text(values.label), "quoted")}]`;
+          if (!marks) return /^[^()[\]{}\n]+$/.test(text(values.label)) ? text(values.label) : `idea[${q(text(values.label), "quoted")}]`;
           return `${text(values.id)}${marks[1]}${q(text(values.label))}${marks[2]}`;
         },
         add: (doc, parent) => (parent || !doc.parts.length ? { label: freshText(doc, "New idea") } : null),

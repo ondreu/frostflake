@@ -126,6 +126,7 @@ export type Kind = {
 
 export type Doc = {
   text: string;
+  /** A text in quotes can hold line breaks; its lines stand together as one here. */
   lines: string[];
   kind: Kind | null;
   /** The first word of the diagram. */
@@ -158,7 +159,7 @@ export function quoting(level: number): Quote {
   return (value, mode = "bare") => {
     if (mode === "raw") return value;
     if (mode === "quoted") return level < 2 ? quotes(value) : `"${entities(value)}"`;
-    const safe = value !== "" && !/["#;|[\]{}()<>\\@]/.test(value);
+    const safe = value !== "" && !/["#;|[\]{}()<>\\@\n]/.test(value);
     return level === 0 ? (safe ? value : quotes(value)) : level === 1 ? quotes(value) : level === 2 ? entities(value) : `"${entities(value)}"`;
   };
 }
@@ -214,9 +215,51 @@ export function headerLine(lines: readonly string[]): number {
   return at < lines.length ? at : -1;
 }
 
+/** The types, besides flowcharts, where a text in quotes can hold line breaks. In the others a quote is a mark like any other. */
+const LONG_TEXTS = new Set(["mindmap", "kanban", "block", "class", "state", "pie", "requirement", "c4", "architecture", "treemap", "venn", "quadrant"]);
+
+/** How many of the lines that follow `row` belong to a text that is still open at its end. */
+function textGoesOn(row: string, rest: readonly string[], kind: Kind): number {
+  const count = (found: string) => found.split("\n").length;
+  const opens = kind.flow || kind.id === "requirement" ? /(?:^|[[({|>/\\,:]|--|==|-\.|\bsubgraph)\s*$/ : /(?:^|[[({|>/\\,]|\bstate)\s*$/;
+  let bare = "";
+  for (let at = 0; at < row.length; at += 1) {
+    if (row[at] !== '"' || !opens.test(bare)) { bare += row[at]; continue; }
+    const close = row.indexOf('"', at + 1);
+    if (close < 0) {
+      const after = rest.join("\n");
+      const end = after.indexOf('"');
+      return end < 0 ? 0 : count(after.slice(0, end));
+    }
+    bare += "x".repeat(close + 1 - at);
+    at = close;
+  }
+  // `A[One⏎two]`: a flowchart takes line breaks in a shape without quotes too.
+  if (!kind.flow || !/[\p{L}\p{N}_-][[({]+[^[\](){}"|]*$/u.test(bare)) return 0;
+  const end = /^[^[\](){}"|]*[\])}]/.exec(rest.join("\n"));
+  return end ? count(end[0]) : 0;
+}
+
+/** The lines of a diagram, with those that hold one text together. */
+function joinTexts(lines: string[], from: number, kind: Kind): string[] {
+  if (!kind.flow && !LONG_TEXTS.has(kind.id)) return lines;
+  const out = lines.slice(0, from);
+  for (let at = from; at < lines.length; at += 1) {
+    let row = lines[at];
+    if (!row.trim().startsWith("%%")) for (let more; (more = textGoesOn(row, lines.slice(at + 1), kind)); at += more) {
+      row = [row, ...lines.slice(at + 1, at + 1 + more)].join("\n");
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+/** A rule's pattern for this text; a text can hold line breaks. */
+const patternOf = (rule: Rule, slice: string, flags = "") => new RegExp(rule.re.source, [...new Set(rule.re.flags + flags + (slice.includes("\n") ? "s" : ""))].join(""));
+
 /** Reads one part out of `slice`, which starts at column `offset`. */
 export function match(rule: Rule, slice: string, offset: number): Pick<Part, "values" | "spans" | "id"> | null {
-  const found = new RegExp(rule.re.source, rule.re.flags.includes("d") ? rule.re.flags : `${rule.re.flags}d`).exec(slice) as RegExpExecArray & {
+  const found = patternOf(rule, slice, "d").exec(slice) as RegExpExecArray & {
     indices?: { groups?: Record<string, [number, number] | undefined> } } | null;
   if (!found) return null;
   const groups = found.groups ?? {};
@@ -247,10 +290,11 @@ export const setFlowReader = (reader: FlowReader): void => { readFlow = reader; 
 
 export function parseDiagram(source: string, kinds: readonly Kind[]): Doc {
   const body = source.replace(/\r\n?/g, "\n");
-  const lines = body.split("\n");
-  const headLine = headerLine(lines);
-  const word = /^[^\s;:{]+/.exec(lines[headLine]?.trim() ?? "")?.[0] ?? "";
+  const written = body.split("\n");
+  const headLine = headerLine(written);
+  const word = /^[^\s;:{]+/.exec(written[headLine]?.trim() ?? "")?.[0] ?? "";
   const kind = kinds.find((item) => item.words.includes(word)) ?? null;
+  const lines = kind ? joinTexts(written, headLine + 1, kind) : written;
   const doc: Doc = { text: body, lines, kind, word, headLine, head: null, parts: [], opaque: [], mentions: [] };
   if (!kind) return doc;
   if (kind.head) {
@@ -303,11 +347,11 @@ function readLines(doc: Doc, kind: Kind): void {
         if (!allowed(rule) || (at > start && !rule.many)) continue;
         const found = match(rule, rest, at);
         if (!found) continue;
-        const size = rule.many ? new RegExp(rule.re.source, rule.re.flags).exec(rest)![0].trimEnd().length : rest.length;
+        const size = rule.many ? patternOf(rule, rest).exec(rest)![0].trimEnd().length : rest.length;
         const holder: Part | null = rule.section ? open.at(-1)?.part ?? null : parent;
         next = { key: `${line}:${at}`, kind: rule.kind, line, start: at, end: at + size, last: line,
           depth: holder ? holder.depth + 1 : 0, parent: holder?.key ?? null, ...found };
-        const groups = new RegExp(rule.re.source, rule.re.flags).exec(rest)!.groups ?? {};
+        const groups = patternOf(rule, rest).exec(rest)!.groups ?? {};
         if (rule.section) section = next;
         if (kind.nesting === "indent") open.push({ part: next, width: width(lines[line]) });
         else if (rule.opens?.(groups)) open.push({ part: next, width: 0 });
@@ -409,9 +453,18 @@ const edit = (focus: string | null, make: (q: Quote) => string | null): Edit => 
 export { edit as makeEdit };
 const splice = (line: string, start: number, end: number, value: string) => line.slice(0, start) + value + line.slice(end);
 
+/** New words in the place of `"`some **bold** words`"` are formatted too. */
+const formatted = (old: string, next: string) => (/^\s*"`.*`"\s*$/s.test(old) ? next.replace(/^"(.*)"$/s, '"`$1`"') : next);
+
 /** The part written again from its values; the rest of its line stays. */
-function rewrite(doc: Doc, part: Part, values: Values, q: Quote): string[] {
+function rewrite(doc: Doc, part: Part, values: Values, quote: Quote): string[] {
   const lines = [...doc.lines];
+  // The label as it is written: one that stays, with its own lines or bold words, is not written anew.
+  const slice = lines[part.line].slice(part.start, part.end);
+  const label = part.spans.label ? lines[part.line].slice(...part.spans.label).trim() : /"[^"]*"/.exec(slice)?.[0] ?? "";
+  const own = /^"(`|[^"]*\n)/.test(label) && plain(label) === part.values.label;
+  const q: Quote = (value, mode) => (!own || value !== values.label ? quote(value, mode)
+    : value === part.values.label ? label : formatted(label, quote(value, "quoted")));
   lines[part.line] = splice(lines[part.line], part.start, part.end, ruleOf(doc, part.kind)!.write(values, q));
   return lines;
 }
@@ -449,7 +502,7 @@ export function setField(source: Doc, at: Part, name: string, value: string | st
       const old = doc.lines[part.line].slice(...span);
       const written = field.type === "list"
         ? writeList(field, list(value), old, q)
-        : q(text(value), field.type === "text" ? (old.trim().startsWith('"') ? "quoted" : field.mode) : "raw");
+        : formatted(old, q(text(value), field.type === "text" ? (old.trim().startsWith('"') ? "quoted" : field.mode) : "raw"));
       if (field.type !== "ref" || !/\s/.test(written) || old.trim().startsWith('"')) {
         const lines = [...doc.lines];
         lines[part.line] = splice(lines[part.line], span[0], span[1], written);

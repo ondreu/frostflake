@@ -77,6 +77,8 @@ one part of it, ready for typing.
   follows while dragging.
 - "+ Arrow" asks where it starts and where it goes.
 - Touch: a finger picks first, then drags what is picked.
+- A text written over several lines keeps them: it is one text, and its field
+  shows every line (Shift+Enter in Details adds one).
 
 **Details**, closed until asked for: all parts as a list with a form for each,
 what belongs to the whole diagram (title, direction, axes), and the source.

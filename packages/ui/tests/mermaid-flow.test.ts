@@ -82,3 +82,37 @@ test("deleting an arrow leaves no second mention of a box that has a line in its
   const doc = readDiagram(source);
   assert.equal(removeFlow(doc, doc.parts.find((part) => part.kind === "arrow")!).texts[0], source.replace("a --> b[Pack]", "b[Pack]"));
 });
+
+test("a label with several lines in quotes is one label, and every edit keeps it", () => {
+  const long = '"One\n    two --> three\n  four [x]"';
+  const source = `flowchart TD\n  A[${long}] --> B[Two]\n  B -->|"yes\n  or no"| C\n  B -- "p --> q\n  r" --> D\n  subgraph g["Top\n  floor"]\n    E@{ shape: cyl, label: "a\n  b" }\n  end\n  F[five\n  six\n  seven]\n`;
+  const doc = readDiagram(source);
+  assert.deepEqual(doc.opaque, []);
+  assert.equal(doc.lines.join("\n"), source);
+  assert.deepEqual(shape(doc), {
+    boxes: { A: "One\n    two --> three\n  four [x]", B: "Two", C: "C", D: "D", E: "a\n  b", F: "five\n  six\n  seven" },
+    arrows: ["A->B", "B-yes\n  or no>C", "B-p --> q\n  r>D"],
+  });
+  assert.equal(box(doc, "g").values.label, "Top\n  floor");
+  assert.equal(setFlowField(doc, box(doc, "B"), "label", "New").texts[0], source.replace("Two", "New"));
+  assert.equal(setFlowField(doc, box(doc, "A"), "label", "One\ntwo").texts[0], source.replace(long, '"One\ntwo"'));
+  assert.equal(setFlowField(doc, box(doc, "A"), "shape", "circle").texts[0], source.replace(`[${long}]`, `((${long}))`));
+  assert.equal(setFlowField(doc, arrow(doc, "B", "C"), "line", "dotted").texts[0], source.replace('-->|"yes', '-.->|"yes'));
+  assert.equal(removeFlow(doc, box(doc, "C")).texts[0], source.replace('  B -->|"yes\n  or no"| C\n', ""));
+  assert.equal(removeFlow(doc, arrow(doc, "A", "B")).texts[0].includes(`  A[${long}]\n`), true);
+  assert.equal(rename(doc, box(doc, "A"), "start").texts[0], source.replace("A[", "start["));
+});
+
+test("a lone quote or an unfinished shape joins nothing", () => {
+  for (const source of ['flowchart TD\n  A[5" pipe] --> B\n  C[6" pipe] --> D\n', 'flowchart TD\n  A["One --> B\n  C --> D\n', "flowchart TD\n  A[One\n  B[Two] --> C\n", 'sequenceDiagram\n  A->>B: "one\n  B->>A: two"\n']) {
+    assert.deepEqual(readDiagram(source).lines, source.split("\n"));
+  }
+});
+
+test("formatted labels stay formatted when the words or the shape change", () => {
+  const source = 'flowchart TD\n  A["`One **bold**\n  two`"] --> B\n';
+  const doc = readDiagram(source);
+  assert.equal(box(doc, "A").values.label, "One **bold**\n  two");
+  assert.equal(setFlowField(doc, box(doc, "A"), "label", "One **big**\ntwo").texts[0], source.replace("bold**\n  two", "big**\ntwo"));
+  assert.equal(setFlowField(doc, box(doc, "A"), "shape", "round").texts[0], source.replace('["', '("').replace('"]', '")'));
+});

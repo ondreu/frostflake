@@ -471,9 +471,14 @@ function TextInput({ frame, value, onDone }: { frame: Frame; value: string; onDo
   const [typed, setTyped] = useState(value);
   useLayoutEffect(() => { input.current!.focus({ preventScroll: true }); input.current!.select(); }, []);
   const done = (next: string | null, then?: "next" | "beside") => { if (closed.current) return; closed.current = true; onDone(next, then); };
-  const width = Math.max(frame.width + 32, 150, typed.length * 9 + 32);
-  return <input ref={input} className="mermaid-type" data-mermaid-typing value={typed} aria-label={t("mermaid.text", "Text")} autoComplete="off"
-    style={{ left: Math.max(frame.left + frame.width / 2 - width / 2, 4), top: frame.top + frame.height / 2 - 18, width }}
+  // A text of several lines keeps them.
+  const many = value.includes("\n");
+  const rows = typed.split("\n");
+  const height = many ? rows.length * 22 + 14 : 36;
+  const width = Math.max(frame.width + 32, 150, Math.max(...rows.map((row) => row.length)) * 9 + 32);
+  const Tag = (many ? "textarea" : "input") as "input";
+  return <Tag ref={input} className="mermaid-type" data-mermaid-typing value={typed} aria-label={t("mermaid.text", "Text")} autoComplete="off"
+    style={{ left: Math.max(frame.left + frame.width / 2 - width / 2, 4), top: frame.top + frame.height / 2 - height / 2, width, height }}
     onChange={(event) => setTyped(event.target.value)} onBlur={() => done(typed.trim())}
     onKeyDown={(event) => {
       if (event.key === "Enter") { event.preventDefault(); done(typed.trim(), event.shiftKey ? "beside" : undefined); }
