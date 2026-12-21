@@ -151,6 +151,12 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
+  /** The card's text in the file when its editor opened, before any outside edit. */
+  const cardBase = useRef<{ id: string; text: string } | null>(null);
+  function openCard(id: string, text: string, fromFile = true) {
+    cardBase.current = fromFile ? { id, text } : null;
+    setEditing({ id, text });
+  }
   const [selection, setSelection] = useState<Selection>(NOTHING);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [pending, setPending] = useState<{ from: string; fromSide: Side; point: Point; target?: { id: string; side: Side } } | null>(null);
@@ -280,33 +286,55 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
    */
   /** A card's newest text not yet written into the canvas file. */
   const cardWrite = useRef<{ id: string; text: string; timer: number } | null>(null);
-  const saveRef = useRef<(changes: CanvasChange[]) => void>(() => {});
+  const saveRef = useRef<(changes: CanvasChange[], drafted?: string[], base?: Snapshot) => void>(() => {});
   /** Every save of the card editor lands here; the canvas write follows a short pause. */
   function cardText(id: string, text: string) {
     if (cardWrite.current && cardWrite.current.id !== id) flushCardText();
     if (cardWrite.current) window.clearTimeout(cardWrite.current.timer);
     cardWrite.current = { id, text, timer: window.setTimeout(flushCardText, 400) };
   }
-  function flushCardText() {
+  async function flushCardText(): Promise<boolean> {
     const pending = cardWrite.current;
-    if (!pending) return;
+    if (!pending) return true;
     window.clearTimeout(pending.timer);
     cardWrite.current = null;
-    saveRef.current([{ op: "edit", id: pending.id, text: pending.text }]);
+    const base = cardBase.current;
+    const changes: CanvasChange[] = [{ op: "edit", id: pending.id, text: pending.text }];
+    if (base?.id === pending.id) {
+      // The file, not the prop, is authoritative: another tab (or a sync)
+      // may have edited this same card while the editor was open.
+      let current: Snapshot | null = null;
+      try { current = await host.readNote(note.path); } catch { /* refuse below */ }
+      let parsedNow: { canvas: Canvas } | null = null;
+      if (current) {
+        try { parsedNow = { canvas: parseCanvas(current.source) as Canvas }; }
+        catch { /* refuse below */ }
+      }
+      const node = parsedNow?.canvas.nodes.find((item: CanvasNode) => item.id === pending.id);
+      if (!current || !node || node.type !== "text" || node.text !== base.text) {
+        onStatus(t("canvas.cardChangedOutside", "This card changed outside the editor. Your text is kept; nothing was saved."));
+        return false;
+      }
+      saveRef.current(changes, [], current);
+      if (cardBase.current === base) cardBase.current = null;
+      return true;
+    }
+    saveRef.current(changes);
+    return true;
   }
   /** What a card shows: its text from the file, or a newer one about to be written. */
   function pendingCardText(node: { id: string; text: string }) {
     return cardWrite.current?.id === node.id ? cardWrite.current.text : node.text;
   }
   // A canvas closed mid-edit still writes the card's last words.
-  useEffect(() => () => flushCardText(), []);
+  useEffect(() => () => { void flushCardText(); }, []);
 
-  function save(changes: CanvasChange[], drafted: string[] = []) {
+  function save(changes: CanvasChange[], drafted: string[] = [], base?: Snapshot) {
     if (!changes.length) return;
     onStatus(t("canvas.saving", "Saving…"));
     queue.current = queue.current.then(async () => {
       try {
-        const before = latest.current;
+        const before = base ?? latest.current;
         const written = await writeChanges(host, before, changes);
         if (written.source !== before.source) {
           history.current.record(before.source, written.source, Date.now(), false);
@@ -386,7 +414,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
 
   function addText(at?: Point) {
     const id = addNode({ type: "text", text: "", width: 260, height: 140 }, at);
-    setEditing({ id, text: "" });
+    openCard(id, "", false);
   }
 
   function addGroup() {
@@ -681,7 +709,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       nudge.current = { dx: offset.dx + dx * stepSize, dy: offset.dy + dy * stepSize };
       draftMove(alongWith(selection.nodes), nudge.current.dx, nudge.current.dy);
     } else if (canWrite && only?.type === "text" && key === "Enter") {
-      setEditing({ id: only.id, text: only.text });
+      openCard(only.id, only.text);
     } else if (arrows[key]) {
       const [dx, dy] = arrows[key];
       setView((current) => ({ ...current, x: current.x - dx * 60, y: current.y - dy * 60 }));
@@ -703,13 +731,18 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
   const { problems } = parsed.canvas;
 
-  function finishText(commit: boolean) {
+  async function finishText(commit: boolean) {
     const current = editingRef.current;
+    if (!current || !commit) {
+      editingRef.current = null;
+      setEditing(null);
+      return;
+    }
+    // The editor saves its last words as it closes; they reach cardText.
+    // A refused flush keeps the editor open with the user's text in it.
+    if (!(await flushCardText())) return;
     editingRef.current = null;
     setEditing(null);
-    if (!current || !commit) return;
-    // The editor saves its last words as it closes; they reach cardText.
-    flushCardText();
     frame.current?.querySelector<HTMLElement>(`.canvas-node[data-id="${CSS.escape(current.id)}"]`)?.focus();
   }
 
@@ -758,7 +791,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         );
       case "text":
         return (
-          <div key={node.id} {...common} onDoubleClick={canWrite ? () => setEditing({ id: node.id, text: node.text }) : undefined}>
+          <div key={node.id} {...common} onDoubleClick={canWrite ? () => openCard(node.id, node.text) : undefined}>
             <div className="canvas-card">
               {editing?.id === node.id ? (
                 <CardEditor host={host} canvasPath={note.path} id={node.id} text={editing.text}
@@ -921,7 +954,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
               onClick={() => fitTo(selectionBox.around)} />
             {single && selectedNodes[0]?.type === "text" && (
               <ToolButton icon="edit" label={t("canvas.editText", "Edit text")}
-                onClick={() => { const node = selectedNodes[0]; if (node.type === "text") setEditing({ id: node.id, text: node.text }); }} />
+                onClick={() => { const node = selectedNodes[0]; if (node.type === "text") openCard(node.id, node.text); }} />
             )}
             {single && selectedEdges[0] && (
               <EdgeLabelField key={selectedEdges[0].id} label={selectedEdges[0].label ?? ""}
