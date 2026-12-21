@@ -40,6 +40,7 @@ const vault = t("settings.scope.vault", "Saved in this vault");
 /** Where a page's settings are kept; a page whose cards differ says it on the cards. */
 export const PAGE_SCOPE: Readonly<Record<string, string>> = {
   appearance: device, workspace: device, editor: device, daily: device, inbox: device, files: device,
+  ai: device,
   objects: vault,
 };
 export const SCOPE = { device, vault } as const;
@@ -92,6 +93,12 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "safety", label: t("safety.retention", "Keep backups"), words: "retention history" },
   { page: "safety", label: t("safety.snapshotRetention", "Local version retention"), words: "history snapshots versions" },
   { page: "safety", label: t("safety.includeTrash", "Include Recently deleted"), words: "trash backup" },
+  { page: "ai", label: t("ai.provider", "Provider"), words: "model chat assistant openai anthropic ollama" },
+  { page: "ai", label: t("ai.address", "Address"), words: "server url endpoint" },
+  { page: "ai", label: t("ai.key", "API key"), words: "token secret password forget" },
+  { page: "ai", label: t("ai.model", "Model"), words: "llm chat" },
+  { page: "ai", label: t("ai.writes", "AI changes"), words: "write edit apply read only permission" },
+  { page: "ai", label: t("ai.attach", "Send the open note"), words: "attach context share" },
   { page: "privacy", label: t("settings.loadRemote", "Load remote content (images and web embeds)"), words: "internet tracking youtube external" },
   { page: "privacy", label: t("artifactPermissions.askAgain", "Ask again when code changes"), words: "artifact permissions grants" },
   { page: "about", label: t("settings.about.source", "Source code"), words: "github license agpl" },

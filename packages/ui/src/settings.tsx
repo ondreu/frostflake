@@ -1,6 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
@@ -430,6 +431,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     { id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" },
     { id: "files", name: t("settings.files", "Files"), icon: "file" },
     ...extra.filter((item) => pageFor(item.id) === item.id),
+    { id: "ai", name: t("ai.title", "AI"), icon: "chat" },
     { id: "privacy", name: t("settings.privacy", "Privacy"), icon: "eye" },
     ...(phone ? [] : [{ id: "keyboard", name: t("settings.keyboard", "Keyboard"), icon: "keyboard" as const }]),
     { id: "about", name: t("settings.about", "About"), icon: "info" },
@@ -506,6 +508,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
             {section === "privacy" && <PrivacyPage />}
             {extra.filter((item) => pageFor(item.id) === section).map((item) => <Fragment key={item.id}>{item.render()}</Fragment>)}
             {section === "vault" && <SetCard>{importRow}</SetCard>}
+            {section === "ai" && <AiSettings />}
             {section === "workspace" && <WorkspacePage>{!hasVaultPage && <SetCard>{importRow}</SetCard>}</WorkspacePage>}
             {section === "appearance" && <AppearancePage />}
             {section === "editor" && <EditorPage />}
