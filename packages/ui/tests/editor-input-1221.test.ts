@@ -26,6 +26,17 @@ test("pasteParts moves the text after the caret exactly once", () => {
   assert.equal(written.split("Beta").length - 1, 1, "text after the caret is written once");
 });
 
+test("pasteParts moves a selected range's suffix exactly once", () => {
+  const parts = map.pasteParts("abcdef", 2, 3, ["X", "Y"]);
+  assert.equal(parts.first, "X", "the selected range is replaced by the first pasted line");
+  assert.equal(parts.suffix, "def");
+  assert.equal(parts.last, "Ydef");
+  assert.equal(parts.deleteFrom, 2);
+  assert.equal(parts.deleteTo, 6, "the old range and its suffix are removed");
+  const written = "ab" + parts.first + "\n\n" + parts.last;
+  assert.equal(written.split("def").length - 1, 1, "the suffix after the selection is written once");
+});
+
 test("prependEdit writes typed text before a unit with a paragraph separator", () => {
   assert.equal(typeof map.prependEdit, "function", "prependEdit must exist in the edit map");
   const tail = { kind: "paragraph", start: 5, end: 11, content_start: 5, content_end: 10, hash: "bbbb", inline: [] };

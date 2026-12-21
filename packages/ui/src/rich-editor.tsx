@@ -955,7 +955,10 @@ class NoteController {
    */
   private insertPastedText(view: EditorView, sel: Selection, text: string): void {
     const lines = pasteLines(text);
-    if (lines.length <= 1 || !(sel instanceof TextSelection) || !sel.empty || sel.$from.depth !== 1) {
+    // A non-empty selection inside one block goes through the same split: the
+    // raw insertText fallback would keep the clipboard newlines in one unit
+    // and the next reparse would render them as a space.
+    if (lines.length <= 1 || !(sel instanceof TextSelection) || sel.$from.depth !== 1) {
       view.dispatch(view.state.tr.insertText(text, sel.from, sel.to));
       return;
     }
