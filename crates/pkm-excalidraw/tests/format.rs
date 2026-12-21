@@ -522,3 +522,34 @@ fn lz_garbage_is_none_without_panicking() {
         let _ = lz::decompress_from_base64(&text);
     }
 }
+
+#[test]
+fn saving_again_does_not_repeat_the_text_elements_heading() {
+    // The first entry stands directly under the heading, on one line.
+    let name = "Pump.excalidraw.md";
+    let mut source = format::new_file(name, &format::blank_scene()).unwrap();
+    for round in 0..4 {
+        let mut scene = scene_of(name, &source);
+        let mut elements = scene["elements"].as_array().unwrap().clone();
+        if round == 0 {
+            elements
+                .push(json!({ "id": "motor", "type": "text", "text": "Motor", "x": 0, "y": 0 }));
+        } else {
+            elements.push(
+                json!({ "id": format!("box{round}"), "type": "rectangle", "x": round, "y": 0 }),
+            );
+        }
+        scene["elements"] = json!(elements);
+        let patch = format::plan_save(name, &source, &scene)
+            .unwrap()
+            .expect("a patch");
+        source = apply(&source, &patch);
+        assert_eq!(source.matches("## Text Elements").count(), 1, "{source}");
+        assert!(
+            source.contains(
+                "# Excalidraw Data\n\n## Text Elements\nMotor ^motor\n\n%%\n## Drawing\n"
+            ),
+            "{source}"
+        );
+    }
+}
