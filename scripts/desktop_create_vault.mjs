@@ -110,7 +110,7 @@ async function create(window, { name, starter, fromWelcome = false }) {
   if (!fromWelcome) {
     await window.click(await window.css(".side-foot button[aria-label='Settings']"));
     await window.click(await window.find("xpath",
-      "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+      "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
     await window.click(await window.button("Switch vault…"));
   }
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");

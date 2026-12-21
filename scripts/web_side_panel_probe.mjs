@@ -257,7 +257,7 @@ try {
           // Settings shows the same choice and changes the panel.
           await page.getByRole("button", { name: "Settings", exact: true }).click();
           const settings = page.getByRole("region", { name: "Settings" });
-          await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Appearance", exact: true }).click();
+          await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Workspace", exact: true }).click();
           const inSettings = settings.getByRole("list", { name: "Side panel sections" });
           await inSettings.waitFor({ timeout: 20000 });
           const rows = await inSettings.locator("li").evaluateAll((items) => items.map((item) =>
@@ -454,7 +454,14 @@ try {
             return { inspector: !!aside && !aside.hidden, dock: !!dock, chat: !!dock?.querySelector(".ai-composer"),
               rail: !!document.querySelector(".right-rail"), column: box(column), dockHeight: box(dock) };
           });
+          // The dock exists only once a model is set up (user, December 21): a
+          // local address and a model are enough; no request is made here.
+          await page.evaluate(() => {
+            localStorage.setItem("pkm-ai", JSON.stringify({ provider: "openai", baseUrl: "http://localhost:11434/v1", model: "probe-model" }));
+            window.dispatchEvent(new Event("pkm-ai-config"));
+          });
           await openNote(page, "Hub.md");
+          await page.locator(".right-col .agent-toggle").waitFor({ timeout: 20000 });
           // Start from the inspector with a closed AI dock.
           const toggleDock = page.locator(".right-col .agent-toggle");
           if (await toggleDock.getAttribute("aria-expanded") === "true") await toggleDock.click();

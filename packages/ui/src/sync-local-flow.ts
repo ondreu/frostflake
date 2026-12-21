@@ -46,7 +46,7 @@ export function localSyncLabels(t: Translate, peerAvailable: boolean) {
 export function pairingStatusText(status: LocalPairingStatus, t: Translate): string {
   switch (status.state) {
     case "waiting":
-      return t(localPairWaitingKey, "On your other device, choose Join over the local network and type this code:");
+      return t(localPairWaitingKey, "On your other device, open Settings → Sync → Join my other device, choose Join over the local network and type this code:");
     case "approve":
       return t(localPairApproveKey, "Add {name} to your devices?", { name: status.name });
     case "syncing":

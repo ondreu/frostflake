@@ -369,7 +369,7 @@ try {
   await offPage.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = offPage.getByRole("region", { name: "Settings" });
   await settings.waitFor();
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Editor", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Privacy", exact: true }).click();
   const toggle = settings.getByRole("switch", { name: "Load remote content (images and web embeds)" });
   assert.equal(await toggle.getAttribute("aria-checked"), "false", "the remote content switch is off");
   await settings.getByRole("button", { name: "Close settings" }).click();

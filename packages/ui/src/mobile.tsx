@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { AgentWorkspace, aiLabel } from "./agent-dock";
+import { AgentWorkspace, aiLabel, type AgentProps } from "./agent-dock";
 import { AppContextMenu } from "./context-menu";
 import { activeDock, dockItems } from "./dock";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
@@ -77,6 +77,8 @@ type MobileShellProps = {
   /** Sync state, shown on Home and in the note's top pill. */
   topRight?: ReactNode;
   panels?: MobilePanel[];
+  /** The chat's view of the app; without it the AI tab explains that it is not connected. */
+  agent?: AgentProps;
   /** Dock items besides Home and Agent. */
   dock?: MobileDockItem[];
   /** Entries for the note screen's more menu, before the panels. */
@@ -94,7 +96,7 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", onDocumentBack, onDocumentForward, panels = [], dock = [], menu = [], status, fab, explorerLabel }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", onDocumentBack, onDocumentForward, panels = [], dock = [], menu = [], status, fab, explorerLabel, agent }: MobileShellProps) {
   const { open: openSettings } = useSettings();
   const listLabel = explorerLabel ?? t("workspace.explorer", "Explorer");
   const [nav, setNav] = useState<Nav>(HOME);
@@ -167,7 +169,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
       : { id: "home", label: t("workspace.quick", "Quick access"), icon: "spark", render: () => null },
     ...(home ? [{ id: "files", label: listLabel, icon: explorerLabel ? "objects" as const : "folder" as const, render: () => null }] : []),
     ...dock,
-    { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },
+    { id: "agent", label: aiLabel, icon: "chat", render: () => <AgentScreen agent={agent} /> },
   ]);
   const tab = activeDock(items, nav.tab);
 
@@ -308,10 +310,10 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
   );
 }
 
-function AgentScreen() {
+function AgentScreen({ agent }: { agent?: AgentProps }) {
   return (
     <div className="phone-agent">
-      <AgentWorkspace phone />
+      {agent ? <AgentWorkspace phone {...agent} /> : <p className="ai-empty">{t("ai.notConnected", "Not connected")}</p>}
     </div>
   );
 }

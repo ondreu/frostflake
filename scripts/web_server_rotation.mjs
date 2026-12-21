@@ -126,7 +126,7 @@ try {
   // a. The browser claims the vault with its recovery kit; a wrapping key is created with it.
   await durable.getByRole("button", { name: "Settings", exact: true }).click();
   await durable.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
-  await durable.getByRole("button", { name: "Set up this server" }).click();
+  await durable.getByRole("button", { name: "Set up sync on this device" }).click();
   const setupForm = durable.locator("form[aria-label='Set up this server']");
   await setupForm.getByLabel("Server address").fill(serverUrl);
   await setupForm.getByLabel("Setup code").fill(setupCode);

@@ -84,7 +84,7 @@ saved in their own indentation. New files use two spaces.
   number); any other gets the plugin's default name,
   `Drawing YYYY-MM-DD HH.mm.ss.excalidraw.md` (the plugin's
   `drawingFilenamePrefix` and `drawingFilenameDateTime`), placed in the
-  folder from Settings → Editor → Excalidraw folder, whose default is the
+  folder from Settings → Files → Excalidraw folder, whose default is the
   plugin's `Excalidraw`.
 - **Elements written by the core** carry the fields the plugin and
   Excalidraw 0.18 need: `id`, `type`, geometry, colors, `fillStyle`,

@@ -466,7 +466,7 @@ try {
   // A file written outside the app is noticed by the periodic round (every
   // 30 s), so this waits longer than one period.
   await window.untilWithin(45_000, "return document.querySelector('.sync-too-large summary')?.textContent"
-    + " === '1 file is too large to sync and stay on this device'");
+    + " === '1 file is too large to sync and stays on this device'");
   syncLaptop();
   assert.equal((await files(laptop))["Research/recording.wav"], undefined);
 

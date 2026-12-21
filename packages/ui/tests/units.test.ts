@@ -243,6 +243,12 @@ test("color schemes set the base colors and derive the rest", async () => {
   assert.equal(custom["--color-text"], undefined);
 });
 
+test("every color scheme has its own id and name", async () => {
+  const { THEMES } = await import("../src/theme.ts");
+  assert.equal(new Set(THEMES.map((theme) => theme.id)).size, THEMES.length);
+  assert.equal(new Set(THEMES.map((theme) => theme.name)).size, THEMES.length);
+});
+
 test("a canvas file is read into nodes and edges, skipping what cannot be drawn", async () => {
   const { parseCanvas, canvasColor, bounds, fit, edgeGeometry, facing, isCanvas } = await import("../src/canvas.ts");
   const source = "\uFEFF" + JSON.stringify({

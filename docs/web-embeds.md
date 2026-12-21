@@ -173,7 +173,7 @@ For the redesign; markup is unstyled and reuses existing classes.
   `span.att-remote` with a link when remote content is off.
 - `p.diagram-note` "This embed's address is not allowed: …" above the raw
   block.
-- Settings → Editor: "Load remote content (images and web embeds)".
+- Settings → Privacy: "Load remote content (images and web embeds)".
 
 ## Verification
 

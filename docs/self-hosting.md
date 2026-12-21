@@ -309,7 +309,7 @@ and `token <token>` to stdout, so avoid it except in a terminal you control.
 
 ## 6. Removing a device
 
-Removing a device (Settings → Sync, Devices on this server → Remove) revokes
+Removing a device (Settings → Sync, Devices → Remove) revokes
 its server access at once. Every later request with its token gets `HTTP 404`,
 the same as an unknown token, and the device leaves the device list. The
 other devices keep syncing.

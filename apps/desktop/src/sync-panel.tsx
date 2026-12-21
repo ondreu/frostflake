@@ -6,11 +6,13 @@ import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
 import { t } from "../../../packages/ui/src/i18n";
+import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page";
 import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
   AddDevice, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup,
 } from "../../../packages/ui/src/sync-setup";
-import { useSettings } from "../../../packages/ui/src/settings";
+import { meshGlance, serverGlance } from "../../../packages/ui/src/sync-view";
+import { SetCard, useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
 import { tauriSyncSetup } from "./tauri-sync-setup";
 
@@ -54,13 +56,6 @@ export function syncSummary(status: SyncStatus): string {
     return `${label}${retry}${status.pending ? "; changes are saved on this device" : ""}`;
   }
   return label;
-}
-
-function ago(seconds: number | null): string {
-  if (seconds === null) return "not yet";
-  if (seconds < 60) return `${seconds} s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
-  return `${Math.floor(seconds / 3600)} h ago`;
 }
 
 type SyncView = { status: SyncStatus | null; mesh: DeviceMap | null; error: string };
@@ -183,105 +178,61 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
     return () => { live = false; };
   }, [status]);
   const open = (path: string) => { close(); return openNote(path); };
+  const reviews = (refresh: unknown) => <>
+    <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
+      open={(path) => void open(path)} onChanged={refreshFiles} />
+    <PendingConflictReview host={tauriHost} refresh={refresh} canWrite={canWrite && !busy}
+      open={(path) => void open(path)} onChanged={refreshFiles} />
+  </>;
+  const rules = <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />;
+  const problem = error && <p className="sync-warning" role="alert">{error}</p>;
+  const serverDevices = server && (
+    <SetCard title={t("sync.devices", "Devices")}>
+      <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} thisDevice={status?.device} />
+      <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
+    </SetCard>
+  );
   if (mesh && !server) {
     return (
       <div className="sync-settings-view">
-        <header className="sync-hero">
-          <div><h3>Devices &amp; sync</h3><small>Local-first mesh</small></div>
-          <span className="sync-pill" data-state={mesh.state}><i />{meshSummary(mesh).label}</span>
-        </header>
-      <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
-        {mesh.state === "error" && (
-          <p className="sync-warning">
-            The last sync round could not read or write the vault folder. Changes stay on this device until it works
-            again.
-          </p>
-        )}
-        {error && <p className="sync-warning">{error}</p>}
-        <DeviceMapView map={mesh} />
-        <AddDevice host={tauriSyncSetup} />
-        <details className="sync-server-setup">
-          <summary>Sync server</summary>
-          <ServerCreate host={tauriSyncSetup} suggested="This device"
-            onDone={() => void store.refresh()} onBack={() => undefined} />
-        </details>
-        <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
-          open={(path) => void open(path)} onChanged={refreshFiles} />
-        <PendingConflictReview host={tauriHost} refresh={mesh.last_round_at} canWrite={canWrite && !busy}
-          open={(path) => void open(path)} onChanged={refreshFiles} />
-      </div>
-    );
-  }
-  if (!status && server) {
-    return (
-      <div className="sync-settings-view">
-        <header className="sync-hero"><div><h3>Sync server</h3><small>Self-hosted devices</small></div></header>
-      <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
-        {error && <p className="sync-warning">{error}</p>}
-        <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />
-        <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
+        {problem}
+        <SyncStatusCard glance={meshGlance(mesh)} />
+        {reviews(mesh.last_round_at)}
+        <SetCard title={t("sync.devices", "Devices")}>
+          <DeviceMapView map={mesh} />
+          <AddDevice host={tauriSyncSetup} />
+        </SetCard>
+        {rules}
+        <SyncFold className="sync-card sync-server-setup" title={t("sync.serverToo", "Use a sync server")}>
+          <ServerCreate host={tauriSyncSetup} suggested="This device" onDone={() => void store.refresh()} />
+        </SyncFold>
       </div>
     );
   }
   if (!status) {
     return (
       <div className="sync-settings-view">
-        <header className="sync-hero"><div><h3>Devices &amp; sync</h3><small>Set up sync for this vault</small></div></header>
-        <SyncSetup host={tauriSyncSetup} joining={joining} onStarted={() => void store.refresh()} />
-        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
+        {problem}
+        {server ? serverDevices : <SyncSetup host={tauriSyncSetup} joining={joining} onStarted={() => void store.refresh()} />}
+        {rules}
       </div>
     );
   }
   return (
     <div className="sync-settings-view">
-      <header className="sync-hero">
-        <div><h3>Devices &amp; sync</h3><small>Local-first mesh</small></div>
-        <span className="sync-pill" data-state={status.state}><i />{syncSummary(status)}</span>
-      </header>
-      <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
-      <dl className="sync-details">
-        <dt>This device</dt><dd>{status.device}</dd>
-        <dt>Last synced</dt><dd>{ago(status.last_success_seconds_ago)}</dd>
-        {(status.last_error || error) && <><dt>Problem</dt><dd>{status.last_error ?? error}</dd></>}
-      {status.restore_notice && (
-        <div className="sync-restore" role="alert">
-          <p>{t("sync.restore.prompt", "The sync server's history is older than this device has seen. If you restored the server from a backup, confirm to continue. A malicious rollback needs the same confirmation: confirm only when you trust the restore.")}</p>
-          <p>{t("sync.restore.sequences", "History sequence {old} on this device, {now} on the server.", { old: status.restore_notice.old_sequence, now: status.restore_notice.new_sequence })}</p>
-          <button type="button" onClick={() => void invoke("sync_confirm_restore", { notice: status.restore_notice }).then(() => store.refresh())}>
-            {t("sync.restore.confirm", "Confirm restore and continue")}
-          </button>
-        </div>
-      )}
-      </dl>
-      {status.removed && (
-        <p className="sync-warning">
-          This device was removed from the vault. It keeps the notes it already downloaded and the key it holds,
-          but it will not receive new changes. Ask an owner for a new pairing.
-        </p>
-      )}
-      {status.state === "stopped" && !status.removed && (
-        <p className="sync-warning">
-          Changes stay on this device until sync works again. Restart the app after fixing the problem above.
-        </p>
-      )}
-      {status.rewound && (
-        <p className="sync-warning">
-          The sync server was restored from an older backup. This device sent back what it had.
-        </p>
-      )}
-      {status.too_large.length > 0 && (
-        <details className="sync-too-large">
-          <summary>{status.too_large.length === 1 ? "1 file is" : `${status.too_large.length} files are`}{" "}
-            too large to sync and stay on this device</summary>
-          <ul>{status.too_large.map((path) => <li key={path}>{path}</li>)}</ul>
-        </details>
-      )}
-      {server && <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />}
-      {server && <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />}
-      <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
-        open={(path) => void open(path)} onChanged={refreshFiles} />
-      <PendingConflictReview host={tauriHost} refresh={status.rounds} canWrite={canWrite && !busy}
-        open={(path) => void open(path)} onChanged={refreshFiles} />
+      {problem}
+      <SyncStatusCard glance={serverGlance(status)} tooLarge={status.too_large} restore={status.restore_notice}
+        onConfirmRestore={() => void invoke("sync_confirm_restore", { notice: status.restore_notice }).then(() => store.refresh())} />
+      {reviews(status.rounds)}
+      {serverDevices}
+      {rules}
+      <SyncFold className="sync-card" title={t("sync.details", "Details")}>
+        <dl className="sync-details">
+          <dt>{t("sync.details.device", "This device")}</dt><dd>{status.device}</dd>
+          <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{status.pulled}</dd>
+          <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{status.pushed}</dd>
+        </dl>
+      </SyncFold>
     </div>
   );
 }

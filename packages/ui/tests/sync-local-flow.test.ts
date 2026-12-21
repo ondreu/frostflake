@@ -40,7 +40,7 @@ test("pairing states explain progress, result and plain failures", () => {
   const added: LocalPairingStatus = { state: "added", name: "Laptop" };
   const failed: LocalPairingStatus = { state: "failed", reason: "The pairing code expired. Request a new code." };
   assert.equal(pairingStatusText(waiting, t),
-    "On your other device, choose Join over the local network and type this code:");
+    "On your other device, open Settings → Sync → Join my other device, choose Join over the local network and type this code:");
   assert.equal(pairingStatusText(approve, t), "Add Laptop to your devices?");
   assert.equal(pairingStatusText(syncing, t), "Adding Laptop and sending it your notes…");
   assert.equal(pairingStatusText(added, t), "Laptop was added. It now syncs with your devices.");

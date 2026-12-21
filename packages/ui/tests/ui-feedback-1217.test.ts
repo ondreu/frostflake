@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { resolveHomeView } from "../src/home-choice.ts";
+import { groupPages } from "../src/settings-catalog.ts";
 
 const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
 const repo = (name: string) => readFileSync(new URL(`../../../${name}`, import.meta.url), "utf8");
@@ -27,12 +28,11 @@ test("F2: the task dialog drops the long hint but keeps field labels and placeho
 });
 
 test("F3: About is the last Settings section, after every host section", () => {
-  const settings = source("settings.tsx");
-  const about = settings.indexOf('{ id: "about"');
-  const extra = settings.indexOf("...extra,");
-  assert.ok(extra >= 0, "host sections must be spread into the section list");
-  assert.ok(about > extra,
-    `About (offset ${about}) must follow the host sections (offset ${extra}) on desktop and phone`);
+  // The catalog orders the pages, so the order they are listed in cannot move About.
+  const host = ["vault", "sync", "safety", "daily", "tasks", "objects", "ai", "new-host-page"];
+  const pages = groupPages(["about", "keyboard", "appearance", ...host].map((id) => ({ id }))).flatMap((group) => group.pages);
+  assert.equal(pages.length, host.length + 3, "every host section is shown");
+  assert.equal(pages.at(-1)!.id, "about");
 });
 
 test("F4: Settings has a keyboard close X on the desktop tab and the phone categories header", () => {

@@ -184,7 +184,7 @@ try {
   ]);
   assert.match(rows[1][1], /^Synced (just now|1 min ago) over the local network$/);
   // The laptop's fingerprint is the start of its key, in groups of four.
-  const fingerprint = await window.run("return document.querySelectorAll('.device-list .device-fingerprint')[1].textContent");
+  const fingerprint = await window.run("return document.querySelectorAll('.device-keys .device-fingerprint')[1].textContent");
   assert.equal(fingerprint, keys[1].slice(0, 16).match(/.{4}/g).join(" "));
   const edges = await window.run("return [...document.querySelectorAll('.map-edge')].map((e) => e.dataset.kind).sort()");
   assert.deepEqual(edges, ["active", "never"]);

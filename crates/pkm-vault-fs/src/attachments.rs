@@ -211,7 +211,7 @@ impl Vault {
     }
 
     /// Like [`Vault::import_attachment_limited`] with the device's
-    /// attachment-folder setting (Settings → Editor, in the Obsidian
+    /// attachment-folder setting (Settings → Files, in the Obsidian
     /// spellings): it names the folder only in our own vaults, exactly as
     /// the web host plans it, so an external vault's own
     /// `attachmentFolderPath` still wins on every host.

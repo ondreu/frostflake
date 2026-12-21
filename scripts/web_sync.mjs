@@ -195,13 +195,14 @@ try {
   assert.equal(storage.kind, storeKind, `sync needs ${storeKind}; this browser fell back: ${storage.reason}`);
   // The form lives in Settings → Sync and says what is missing or wrong, in words.
   await openSyncSettings(tab);
+  await tab.getByText("Enter the values by hand (advanced)").click();
   await tab.getByRole("button", { name: "Start sync" }).click();
   assert.equal(await tab.getByRole("alert").textContent(), "Enter the server address, vault id, device token, vault key.");
   await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: "0".repeat(64), key: "abc" });
   await tab.getByRole("button", { name: "Start sync" }).click();
   assert.equal(await tab.getByRole("alert").textContent(), "The vault key is 64 characters (digits and the letters a to f). Paste the whole key from your other device.");
   // The browser joins for real: the laptop host approves its request.
-  await tab.getByRole("button", { name: "Join a server vault" }).click();
+  await tab.getByRole("button", { name: "Join my other device" }).click();
   await tab.getByLabel("Join link or server address").fill(offer.join_url);
   await tab.getByLabel("Pairing code").fill(offer.code);
   await tab.getByLabel("Name this device").fill("browser");
