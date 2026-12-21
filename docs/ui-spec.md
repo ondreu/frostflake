@@ -111,7 +111,9 @@ sections share one frame (title, count, chevron; collapse remembered on the
 device) in this order: Properties (frontmatter, editable), Backlinks, Links
 from this note, Similar (from the local embedding index, with the score), and
 Info (kind, folder, words; collapsed by default). Empty sections say so in
-one line. Recovery to review comes first. Each
+one line. Recovery to review comes first. In the Source view Properties are shown
+read-only. While a note is peeked beside the open note, the open note's
+sections stay below the peek in one fold, and its properties stay there. Each
 backlink row shows the surrounding sentence or block with the link
 highlighted: the core returns `context` (the block text, trimmed to about
 280 characters around the link with an ellipsis marker where cut),
@@ -227,7 +229,7 @@ Settings). The header has a scrollable date strip, Today and the Editor/Outline/
 
 ### Graph
 
-Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state. Opening a note from the graph gives the Context panel its maximum width, unless the width was set by hand; switching the main tab to another note restores the Context view.
+Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state. Opening a note from the graph shows it as a peek in the side panel at the peek width (480 px by default, 360 to min(720, 50 % of the window)), which is remembered apart from the normal width (300 px by default, 240 to min(520, 40 % of the window)); double-clicking the grip resets either. Switching the main tab to another note closes the peek and restores the normal width.
 
 ### Comments
 

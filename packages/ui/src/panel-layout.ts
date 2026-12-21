@@ -82,3 +82,27 @@ export function layoutForStorage(layout: object, stored: string | null): string 
   const sections = parse(stored).sections;
   return JSON.stringify(sections === undefined ? own : { ...own, sections });
 }
+
+/** The inspector's two remembered widths: normal, and while a note is peeked. */
+export type WidthKind = "ctx" | "peek";
+export const WIDTH_DEFAULTS: Readonly<Record<WidthKind, number>> = { ctx: 300, peek: 480 };
+const WIDTH_RULES: Readonly<Record<WidthKind, { min: number; cap: number; share: number }>> = {
+  ctx: { min: 240, cap: 520, share: 0.4 },
+  peek: { min: 360, cap: 720, share: 0.5 },
+};
+/** Below this window width the inspector keeps its minimum, leaving room for the document. */
+export const NARROW_WINDOW = 1050;
+
+/** The grip's range for a width at this window width: the minimum, and the cap or a share of the window. */
+export function widthLimits(kind: WidthKind, windowWidth: number): [number, number] {
+  const { min, cap, share } = WIDTH_RULES[kind];
+  return [min, Math.max(min, Math.min(cap, Math.floor(windowWidth * share)))];
+}
+
+/** The width to show: the saved one (or the default) within the limits; the minimum in a narrow window. */
+export function shownWidth(kind: WidthKind, saved: unknown, windowWidth: number): number {
+  const [min, max] = widthLimits(kind, windowWidth);
+  if (windowWidth <= NARROW_WINDOW) return min;
+  const value = typeof saved === "number" && Number.isFinite(saved) ? saved : WIDTH_DEFAULTS[kind];
+  return Math.min(max, Math.max(min, Math.round(value)));
+}

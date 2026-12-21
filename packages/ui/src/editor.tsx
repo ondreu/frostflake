@@ -4,7 +4,7 @@ import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Pin
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
-import { ContextPanel, InfoSection, PropertiesSection } from "./context-panel";
+import { ContextPanel, InfoSection, PeekMain, PropertiesSection } from "./context-panel";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -338,7 +338,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const aiOn = activeTab.id === AI.id;
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
   const [contextRequest, setContextRequest] = useState(0);
-  const [contextExpand, setContextExpand] = useState(0);
   const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
@@ -1030,7 +1029,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = ++besideRequest.current;
     setBeside({ path });
     setContextRequest((current) => current + 1);
-    if (fromGraph) setContextExpand((current) => current + 1);
     try {
       const snapshot = await host.readNote(path);
       if (id !== besideRequest.current) return;
@@ -1260,7 +1258,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
       contextTitle={panelTitle}
-      contextExpand={contextExpand}
+      contextPeek={!!beside}
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
@@ -1515,14 +1513,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
-          {note && noteShown && !beside && view === "preview" && /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing && (
-            <PropertiesSection target={setPropertiesTarget} />
-          )}
-          {note && noteShown && !beside && (
-            <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
-              onOpen={(next) => void openPath(next)} />
-          )}
-          {note && noteShown && !beside && <InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />}
+          {note && noteShown && (() => {
+            const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
+            const sections = <>
+              {markdown && view === "preview" && <PropertiesSection target={setPropertiesTarget} />}
+              {markdown && view === "source" && <PropertiesSection host={host} source={note.source} />}
+              <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+                onOpen={(next) => void openPath(next)} />
+              <InfoSection kind={kindOf(note.path)} path={note.path} source={note.source} />
+            </>;
+            // Under a peek the main note's sections stay reachable, folded.
+            return beside ? <PeekMain name={noteName(note.path)}>{sections}</PeekMain> : sections;
+          })()}
           {tasksOn && tasks.selected && (
             <TaskDetails task={tasks.selected} today={tasks.today} canWrite={canWrite}
               busy={tasks.pending !== null} onStatus={(status) => void tasks.setStatus(tasks.selected!, status)}
@@ -1780,7 +1782,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
-              propertiesTarget={mobile || beside ? undefined : propertiesTarget} taskRefresh={filesVersion}
+              propertiesTarget={mobile ? undefined : propertiesTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}
