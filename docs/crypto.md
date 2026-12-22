@@ -44,7 +44,7 @@ Versions from `Cargo.lock` (resolved) and the crate `Cargo.toml` requirement.
 | SHA-256 | `sha2` 0.10 / 0.10.9 | ids, KDF for wrap key and mesh root key, token digests, discovery tag, blob ids |
 | BIP39 (24 words, 256-bit entropy) | `bip39` 2 / 2.2.2 | `crates/pkm-mesh/src/membership.rs:117-153` (seed via `to_seed(passphrase)`, PBKDF2 inside the crate) |
 | Noise `Noise_NN_25519_ChaChaPoly_BLAKE2s` | `snow` 0.10.3 (`crates/pkm-mesh-native/Cargo.toml:17`) | `crates/pkm-mesh-native/src/noise.rs:20`. Which snow crypto backend is compiled (RustCrypto or ring) is unclear: features are not pinned and the lock shows both. |
-| QUIC/TLS 1.3 for internet mesh | `iroh` 1.6 (tls-ring) / 1.6.0 | `crates/pkm-mesh-iroh/src/lib.rs` (exported keying material is the binding, line ~219) |
+| QUIC/TLS 1.3 for internet mesh | `iroh` 1.6 (tls-ring) / 1.7.0 | `crates/pkm-mesh-iroh/src/lib.rs` (exported keying material is the binding, line ~219) |
 | TLS client (HTTPS sync) | `ureq` 3 / 3.6.0 with `rustls` 0.23 / 0.23.48, `webpki-roots` | `crates/pkm-sync-native/src/lib.rs:60-210` |
 | OS randomness | `getrandom` 0.3 / 0.3.4 (`getrandom::fill`) | everywhere keys, nonces, ids, tokens, codes are made |
 | WebCrypto AES-GCM (non-extractable) | browser | `apps/web/src/server-keys.ts:73` |
@@ -73,6 +73,7 @@ Not found in the workspace Cargo.toml files: `subtle` (direct), `hkdf` (direct),
 | Pairing slot id | 16 random bytes, hex (`store.rs:626`-area `random_hex(16)`) | SQLite, URL path | Capability to find the slot | 300 s TTL |
 | MCP HTTP bearer tokens (not sync) | Operator-set. Hashed, compared in constant time over digests (`crates/pkm-mcp/src/http.rs:152-182`) | Config | `pkm-mcp --http` access | Config edit |
 | TLS | None in `pkm-sync-server` itself. Client uses rustls via ureq, public roots plus optional `ca_file` (`pkm-sync-native/src/lib.rs:60-210`, `config.rs:20,64`). The iroh path uses TLS 1.3 with Ed25519 raw keys. | Reverse-proxy certificates (Caddy), outside the code | Transport to the sync server | Proxy-managed |
+| Own relay's token | 32 random bytes as 64 hex (`crates/pkm-relay/src/lib.rs`) | `token` in the relay's private folder, 0600; on each device in the file `relay` beside `device.key`, 0600 (`pkm-mesh-native/src/relay.rs`). Compared in constant time. | Use of the relay. It gives no membership and opens no notes. | `pkm-relay DIR new-token` and a restart; one token serves all devices, so a removed device keeps it until then. |
 | Mesh discovery tag | `SHA-256("pkm-mesh discovery v1\0" \|\| create_op_id_hex \|\| hour_be)[..16]` (`discovery.rs:223-229`) | Broadcast on UDP 7421 | Reveals "same vault" only to those who know the vault id | Changes hourly |
 | Web token/key wrapper | WebCrypto AES-GCM 256, `extractable=false`, random 96-bit IV, per secret (`server-keys.ts:73-90`) | IndexedDB, key and ciphertext together | Token and vault key at rest in the browser | Per secret |
 

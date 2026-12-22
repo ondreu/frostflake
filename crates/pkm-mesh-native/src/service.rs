@@ -1,29 +1,32 @@
-//! A device that keeps running on the local network: it accepts sessions
+//! A device that keeps running. On the local network it accepts sessions
 //! at any time (TCP with Noise), announces itself and listens for the
 //! vault's other devices when discovery is on, and every interval
-//! reconciles the vault folder and syncs with each peer it knows. The
+//! reconciles the vault folder and syncs with each peer it knows. Members
+//! not met there are then dialed over the internet, when that path is on
+//! ([`MeshService::set_internet`]). The
 //! `pkm-mesh run` tool and `pkm-mcp --mesh` both use it.
 
 use std::{
-    collections::BTreeSet,
-    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
+    collections::{BTreeMap, BTreeSet},
+    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use pkm_mesh::{MemberKey, disk::Report};
+use pkm_mesh::{DeviceKey, MemberKey, disk::Report};
 use pkm_vault_fs::Vault;
 
 use crate::{
     contacts::{self, Via},
     discovery,
+    internet::{Internet, InternetConn, OpenInternet, RelayState},
     noise::NoiseConn,
     running,
-    state::{DeviceView, MeshState},
+    state::{DeviceStatus, DeviceView, MeshState},
 };
 
 /// Where to listen and whom to reach.
@@ -112,7 +115,29 @@ pub enum RemoveError {
 /// How long a removal waits for a session or a pairing to let go.
 const REMOVE_WAIT: Duration = Duration::from_secs(10);
 
+/// How long a local peer may take to answer. Without a limit one address
+/// that swallows packets (a laptop away from home) holds up every round for
+/// minutes.
+const LAN_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The longest pause between attempts to reach a device over the internet
+/// that is not answering. It dials the others itself when it comes back.
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
+
+/// Dialing one member over the internet.
+#[derive(Default)]
+struct Dial {
+    /// An attempt or its session is running.
+    busy: bool,
+    failures: u32,
+    not_before: Option<Instant>,
+}
+
 pub struct MeshService {
+    /// This device's key, for the internet path (it is dialed by it).
+    key: Arc<DeviceKey>,
+    internet: Mutex<Option<Arc<dyn Internet>>>,
+    dials: Mutex<BTreeMap<MemberKey, Dial>>,
     state: Mutex<MeshState>,
     vault: Vault,
     settings: LanSettings,
@@ -136,6 +161,24 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Connects to a peer on the local network, trying each of its addresses.
+fn connect_lan(peer: &str) -> std::io::Result<TcpStream> {
+    let mut last = std::io::ErrorKind::AddrNotAvailable.into();
+    for address in peer.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, LAN_CONNECT_TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+/// The pause after `failures` attempts in a row: the interval doubled each
+/// time, up to [`MAX_BACKOFF`].
+fn backoff(interval: u64, failures: u32) -> Duration {
+    Duration::from_secs(interval.saturating_mul(1 << failures.min(16))).min(MAX_BACKOFF)
 }
 
 impl MeshService {
@@ -176,6 +219,9 @@ impl MeshService {
         };
         let service = Arc::new(Self {
             vault_id: state.device.roster.create_op().id().hex(),
+            key: Arc::clone(&state.device.key),
+            internet: Mutex::new(None),
+            dials: Mutex::new(BTreeMap::new()),
             state: Mutex::new(state),
             vault,
             settings,
@@ -204,10 +250,7 @@ impl MeshService {
                 // `running::session`; finished handles are swept here so
                 // `stop` joins only what is live.
                 let service = Arc::clone(&accepting);
-                let handle = std::thread::spawn(move || service.session(stream, false));
-                let mut threads = lock(&accepting.threads);
-                threads.retain(|handle| !handle.is_finished());
-                threads.push(handle);
+                accepting.track(std::thread::spawn(move || service.session(stream, false)));
             }
         });
         lock(&service.threads).push(accept);
@@ -234,24 +277,138 @@ impl MeshService {
 
     fn session(&self, stream: TcpStream, initiator: bool) {
         match NoiseConn::handshake(stream, initiator) {
-            Ok(mut conn) => {
-                let reports = running::session(
-                    &self.state,
-                    &self.vault,
-                    &mut conn,
-                    initiator,
-                    Via::Lan,
-                    &|message| self.log(message),
-                );
-                self.wrote(&reports);
-                // The device list changes with the session's contact; a
-                // session that has started since is left alone (its own
-                // end refreshes it).
-                if let Ok(state) = self.state.try_lock() {
-                    self.refresh(&state);
-                }
-            }
+            Ok(mut conn) => self.sync_over(&mut conn, initiator, Via::Lan),
             Err(error) => self.log(&format!("session failed: {error}")),
+        }
+    }
+
+    /// One session over an open connection.
+    fn sync_over(&self, conn: &mut dyn pkm_mesh::session::Conn, initiator: bool, via: Via) {
+        let reports =
+            running::session(&self.state, &self.vault, conn, initiator, via, &|message| {
+                self.log(message)
+            });
+        self.wrote(&reports);
+        // The device list changes with the session's contact; a
+        // session that has started since is left alone (its own
+        // end refreshes it).
+        if let Ok(state) = self.state.try_lock() {
+            self.refresh(&state);
+        }
+    }
+
+    /// Keeps a thread for [`MeshService::stop`] to join.
+    fn track(&self, handle: JoinHandle<()>) {
+        let mut threads = lock(&self.threads);
+        threads.retain(|handle| !handle.is_finished());
+        threads.push(handle);
+    }
+
+    /// Turns the path beyond the local network on, replaces it, or turns it
+    /// off (`None`). `open` gets this device's secret key. Sessions running
+    /// over the previous path are cut; what they delivered is kept. When
+    /// `open` fails the path is off.
+    pub fn set_internet(self: &Arc<Self>, open: Option<OpenInternet<'_>>) -> Result<(), String> {
+        let mut current = lock(&self.internet);
+        if let Some(previous) = current.take() {
+            previous.close();
+        }
+        lock(&self.dials).retain(|_, dial| {
+            (dial.failures, dial.not_before) = (0, None);
+            dial.busy
+        });
+        // Checked under the lock `stop` takes to close the path.
+        if self.stopped() {
+            return Ok(());
+        }
+        let Some(open) = open else { return Ok(()) };
+        let internet = open(self.key.secret())?;
+        *current = Some(Arc::clone(&internet));
+        drop(current);
+        let service = Arc::clone(self);
+        self.track(std::thread::spawn(move || {
+            while let Some(conn) = internet.accept() {
+                let (session, path) = (Arc::clone(&service), Arc::clone(&internet));
+                service.track(std::thread::spawn(move || {
+                    session.internet_session(conn, false);
+                    drop(path);
+                }));
+            }
+        }));
+        self.round_soon();
+        Ok(())
+    }
+
+    /// How this device stands with its relay; `None` when the path beyond
+    /// the local network is off.
+    pub fn relay_state(&self) -> Option<RelayState> {
+        let internet = lock(&self.internet).clone();
+        internet.map(|internet| internet.relay())
+    }
+
+    fn internet_session(&self, mut conn: Box<dyn InternetConn>, initiator: bool) {
+        self.sync_over(&mut *conn, initiator, Via::Internet);
+        conn.finish();
+    }
+
+    /// Dials the members not met since `since` over the internet, each on a
+    /// thread of its own, so one that is off holds up neither the others
+    /// nor the round. One that did not answer is tried less and less often.
+    fn dial_internet(self: &Arc<Self>, since: u64) {
+        let Some(internet) = lock(&self.internet).clone() else {
+            return;
+        };
+        let devices = lock(&self.snapshot).devices.clone();
+        // Removed: the others refuse it.
+        if devices
+            .iter()
+            .any(|device| device.status == DeviceStatus::RemovedSelf)
+        {
+            return;
+        }
+        let now = Instant::now();
+        for device in devices {
+            let met = device.contact.is_some_and(|contact| contact.last >= since);
+            if device.status != DeviceStatus::Member || met {
+                continue;
+            }
+            {
+                let mut dials = lock(&self.dials);
+                let dial = dials.entry(device.key).or_default();
+                if dial.busy || dial.not_before.is_some_and(|at| at > now) {
+                    continue;
+                }
+                dial.busy = true;
+            }
+            let (service, internet) = (Arc::clone(self), Arc::clone(&internet));
+            self.track(std::thread::spawn(move || {
+                let reached = match internet.connect(device.key) {
+                    Ok(conn) => {
+                        service.internet_session(conn, true);
+                        true
+                    }
+                    Err(error) => {
+                        service.log(&format!(
+                            "{} not reached over the internet: {error}",
+                            &device.key.hex()[..16]
+                        ));
+                        false
+                    }
+                };
+                // Without the relay nobody can be reached: that says
+                // nothing about the other device.
+                let counts = internet.relay() == RelayState::Connected;
+                let mut dials = lock(&service.dials);
+                let dial = dials.entry(device.key).or_default();
+                dial.busy = false;
+                if reached {
+                    (dial.failures, dial.not_before) = (0, None);
+                } else if counts {
+                    dial.failures += 1;
+                    dial.not_before =
+                        Some(Instant::now() + backoff(service.settings.interval, dial.failures));
+                }
+            }));
         }
     }
 
@@ -444,8 +601,10 @@ impl MeshService {
         }
     }
 
-    /// One round: announce, reconcile, and sync with every known peer.
-    pub fn round(&self) {
+    /// One round: announce, reconcile, sync with every known peer on the
+    /// local network, then dial the members not met there over the internet.
+    pub fn round(self: &Arc<Self>) {
+        let started = contacts::now();
         if let Some((socket, to)) = &self.announce {
             let tag = discovery::tag(&self.vault_id, discovery::hour_now());
             let datagram = discovery::encode(self.instance, &tag, self.listening.port());
@@ -484,10 +643,18 @@ impl MeshService {
             if self.stopped() {
                 break;
             }
-            match TcpStream::connect(peer.as_str()) {
+            match connect_lan(peer) {
                 Ok(stream) => self.session(stream, true),
-                Err(error) => self.log(&format!("{peer} unreachable: {error}")),
+                Err(error) => {
+                    self.log(&format!("{peer} unreachable: {error}"));
+                    // A device that is still here announces itself again;
+                    // one that left must not be dialed forever.
+                    lock(&self.heard).remove(peer);
+                }
             }
+        }
+        if !self.stopped() {
+            self.dial_internet(started);
         }
         // Auto-compaction trigger (mesh stress hunt, MESH-STRESS-03):
         // `flush()` is where a log past its byte budget is rewritten.
@@ -504,8 +671,9 @@ impl MeshService {
     }
 
     /// Runs rounds on this thread, `rounds` of them or forever, until
-    /// [`MeshService::stop`].
-    pub fn run(&self, rounds: Option<u64>) {
+    /// [`MeshService::stop`]. A given number of rounds also waits for the
+    /// internet sessions they started.
+    pub fn run(self: &Arc<Self>, rounds: Option<u64>) {
         let mut round = 0;
         while !self.stopped() {
             self.round();
@@ -526,6 +694,9 @@ impl MeshService {
             self.soon.store(false, Ordering::SeqCst);
         }
         lock(&self.snapshot).next_round_at = None;
+        while rounds.is_some() && lock(&self.dials).values().any(|dial| dial.busy) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Runs rounds forever on a thread of its own.
@@ -536,12 +707,17 @@ impl MeshService {
     }
 
     /// Stops the service: no new round or session starts, a session in
-    /// progress finishes, the listener closes, and every thread ends. Once
+    /// progress on the local network finishes (one over the internet is
+    /// cut; what it delivered is kept), the listener closes, and every
+    /// thread ends. Once
     /// the last handle to the service is dropped, its device (and owner
     /// lock) is free for another process or a new service.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.wake.1.notify_all();
+        if let Some(internet) = lock(&self.internet).take() {
+            internet.close();
+        }
         // Unblocks the listener; it sees the stop and closes.
         let _ = TcpStream::connect_timeout(
             &SocketAddr::new(
@@ -554,11 +730,18 @@ impl MeshService {
             ),
             Duration::from_secs(1),
         );
-        let threads: Vec<JoinHandle<()>> = lock(&self.threads).drain(..).collect();
         let current = std::thread::current().id();
-        for thread in threads {
-            if thread.thread().id() != current {
-                let _ = thread.join();
+        loop {
+            // Until none is left: a connection accepted just before the
+            // stop may have started one more.
+            let threads: Vec<JoinHandle<()>> = lock(&self.threads).drain(..).collect();
+            if threads.is_empty() {
+                break;
+            }
+            for thread in threads {
+                if thread.thread().id() != current {
+                    let _ = thread.join();
+                }
             }
         }
         drop(lock(&self.state));
@@ -753,5 +936,46 @@ mod tests {
         let again = MeshState::open(dirs[0].path()).unwrap();
         assert_eq!(view(&again, "Plan.md").unwrap(), b"after\n");
         assert_eq!(again.devices().len(), 2);
+    }
+
+    /// A laptop away from home: an address that swallows packets must not
+    /// hold the round up for minutes, and one only ever heard is forgotten.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_peer_that_left_does_not_stall_the_rounds() {
+        // A listener whose queue is full ignores further connections, as an
+        // absent host does.
+        let silent =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        silent
+            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        silent.listen(0).unwrap();
+        let address = silent.local_addr().unwrap().as_socket().unwrap();
+        let mut queued = Vec::new();
+        while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(300)) {
+            queued.push(stream);
+        }
+        let (service, _, _dirs) = running();
+        let service = &service;
+        lock(&service.heard).insert(address.to_string());
+        let started = Instant::now();
+        service.round();
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            lock(&service.heard).is_empty(),
+            "it announces itself when it is back"
+        );
+        service.stop();
+    }
+
+    #[test]
+    fn a_device_that_is_off_is_tried_less_and_less_often() {
+        let pauses: Vec<u64> = [1, 2, 3, 4, 40].map(|n| backoff(30, n).as_secs()).into();
+        assert_eq!(pauses, [60, 120, 240, 300, 300]);
     }
 }

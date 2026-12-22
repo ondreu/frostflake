@@ -228,7 +228,8 @@ jobs:
         run: cargo test --locked -p pkm-core -p pkm-vault-fs -p pkm-mcp
 
   docker:
-    # The self-hosting image and Compose file (scripts/docker_sync_server.py).
+    # The self-hosting images and Compose files (scripts/docker_sync_server.py,
+    # scripts/docker_relay.py).
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -237,12 +238,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the client and the image
         run: |
-          cargo build --locked -p pkm-sync-native
+          cargo build --locked -p pkm-sync-native -p pkm-mesh-native -p pkm-mesh-iroh
           docker build -f Dockerfile.sync-server -t rust-pkm-sync-server .
+          docker build -f Dockerfile.relay -t frostflake-relay .
           docker pull -q caddy:2
           docker pull -q debian:bookworm-slim
       - name: Check the image and the Compose file with Caddy
         run: python3 scripts/docker_sync_server.py target/debug
+      - name: Check the relay image and its Compose files with Caddy
+        run: python3 scripts/docker_relay.py target/debug
 
   desktop:
     needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3]
@@ -364,7 +368,8 @@ jobs:
         run: |
           strip --strip-debug apps/desktop/src-tauri/target/debug/pkm-desktop
           strip --strip-debug target/debug/pkm-mcp target/debug/pkm-sync-server \
-            target/debug/pkm-sync-client target/debug/pkm-mesh tauri-driver-bin
+            target/debug/pkm-sync-client target/debug/pkm-mesh \
+            target/debug/examples/local_relay tauri-driver-bin
       - name: Pack the shared build
         run: |
           tar -cf desktop-build.tar \
@@ -374,6 +379,7 @@ jobs:
             target/debug/pkm-sync-server \
             target/debug/pkm-sync-client \
             target/debug/pkm-mesh \
+            target/debug/examples/local_relay \
             tauri-driver-bin
       - uses: actions/upload-artifact@v4
         with:

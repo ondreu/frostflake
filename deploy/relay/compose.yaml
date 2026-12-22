@@ -1,0 +1,33 @@
+# Frostflake relay behind Caddy. It helps your own devices sync when they
+# are not on the same network; it stores no notes. See docs/self-hosting.md.
+#
+#   docker compose up -d
+#   docker compose exec relay pkm-relay /data link
+#
+# The second command prints the link to paste into Frostflake.
+name: frostflake-relay
+
+services:
+  relay:
+    image: frostflake-relay
+    build:
+      context: https://github.com/ondreu/frostflake.git#main
+      dockerfile: Dockerfile.relay
+    restart: unless-stopped
+    command: ["serve", "relay.example.com", "0.0.0.0:3340"]
+    volumes:
+      - relay-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from https://relay.example.com --to relay:3340
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - caddy-data:/data
+
+volumes:
+  relay-data:
+  caddy-data:

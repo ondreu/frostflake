@@ -34,6 +34,7 @@ fn own_relay(runtime: &tokio::runtime::Runtime) -> (Server, Relay) {
             server,
             Relay {
                 url: url.parse().unwrap(),
+                token: None,
                 ca,
             },
         )
@@ -98,6 +99,7 @@ fn a_relay_with_a_certificate_from_another_ca_is_not_used() {
     // Trusting the other relay's certificate only.
     let wrong = Relay {
         url: relay.url.clone(),
+        token: None,
         ca: other.ca,
     };
     let root = RecoveryKit::generate().root_key("pass");
