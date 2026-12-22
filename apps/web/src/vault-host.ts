@@ -48,14 +48,16 @@ export function webVaultHost(
           list.forget(vault.id);
           throw new Error("This vault's storage is not empty. Choose another name.");
         }
+        // "My own way" starts empty: no types, folders, templates or marker.
+        const folders = options?.style === "folders";
         const now = new Date();
         const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
         const encoder = new TextEncoder();
-        for (const file of await core.seedPlan(today, true, options?.starterContent !== false)) {
+        for (const file of folders ? [] : await core.seedPlan(today, true, options?.starterContent !== false)) {
           await store.writeIf(file.path, encoder.encode(file.source), null);
         }
       }
-      if (options?.intent !== "join") initializeHearthOnDevice(vault.id, Boolean(core && options?.starterContent !== false));
+      if (options?.intent !== "join") initializeHearthOnDevice(vault.id, Boolean(core && options?.style !== "folders" && options?.starterContent !== false));
       go(`${vaultUrl(vault)}${options?.intent === "join" ? "&setup=join" : ""}`);
     },
     ...(core && currentVault ? {

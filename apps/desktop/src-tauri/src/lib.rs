@@ -2284,7 +2284,8 @@ async fn switch_to(
     Ok(info)
 }
 
-/// Creates a new object notebook, or an empty local destination for joining.
+/// Creates a new object notebook, or an empty one: for joining a synced
+/// notebook, or (`folders`) for a person who arranges their own folders.
 #[tauri::command]
 async fn create_vault(
     session: tauri::State<'_, Session>,
@@ -2292,6 +2293,7 @@ async fn create_vault(
     folder: String,
     name: String,
     starter_content: Option<bool>,
+    folders: Option<bool>,
     joining: Option<bool>,
 ) -> Result<VaultInfo, CommandError> {
     let path = new_vault_path(&config, &folder)?;
@@ -2300,7 +2302,7 @@ async fn create_vault(
         return Err(failed("invalid_name", "Give the vault a name."));
     }
     vaults::prepare_new(&path).map_err(|error| failed("invalid_folder", error.to_string()))?;
-    if !joining.unwrap_or(false) {
+    if !joining.unwrap_or(false) && !folders.unwrap_or(false) {
         let seeded_path = path.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
             let vault = Vault::open(&seeded_path)

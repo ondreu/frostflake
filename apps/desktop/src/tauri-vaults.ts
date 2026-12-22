@@ -36,8 +36,8 @@ export const tauriVaults: VaultHost = {
   defaultFolder: defaultVaultFolder,
   setDefaultFolder: setDefaultVaultFolder,
   async createVault(folder, name, options) {
-    const vault = await invoke<VaultInfo>("create_vault", { folder, name, starterContent: options?.starterContent, joining: options?.intent === "join" });
-    if (options?.intent !== "join") initializeHearthOnDevice(vault.id ?? vault.path, options?.starterContent !== false);
+    const vault = await invoke<VaultInfo>("create_vault", { folder, name, starterContent: options?.starterContent, folders: options?.style === "folders", joining: options?.intent === "join" });
+    if (options?.intent !== "join") initializeHearthOnDevice(vault.id ?? vault.path, options?.style !== "folders" && options?.starterContent !== false);
   },
   copyHearthArtifact: (cardId, targetId, fileName) =>
     invoke<void>("hearth_export_to_vault", { cardId, targetId, fileName }),

@@ -20,7 +20,7 @@ const body = (text: string, start: string, end: string) => {
 
 test("New notebook is the primary way in and says what it is in plain words", () => {
   assert.equal(WELCOME_COPY.newNotebook, "New notebook");
-  assert.match(WELCOME_COPY.newNotebookDescription, /typed notes/i);
+  assert.match(WELCOME_COPY.newNotebookDescription, /objects or your own folders/i);
   const welcome = source("welcome.tsx");
   assert.match(welcome, /WELCOME_COPY\.newNotebook/, "the primary choice uses the new copy");
   assert.match(welcome, /primary/, "the primary choice is marked for the renderer");
@@ -61,6 +61,16 @@ test("Welcome renders before core or template WASM is loaded", () => {
   assert.match(start, /<SettingsProvider>[\s\S]*<Welcome host=\{host\}/, "the welcome screen renders in start()");
   assert.doesNotMatch(start, /loadCoreOnce|import\("\.\/core\.ts"\)/, "start() does not load the core");
   assert.match(main, /seedPlan: async[\s\S]*?loadCoreOnce\(\)\)?\.seedPlan/, "the core loads on Create through seedPlan");
+});
+
+test("A new notebook asks how notes are kept: objects first, or the person's own way", () => {
+  const welcome = source("welcome.tsx");
+  const styles = body(welcome, "const NOTEBOOK_STYLES", "];");
+  assert.match(styles, /value: "objects"[\s\S]*recommended: true[\s\S]*value: "folders"/, "objects come first, recommended");
+  assert.doesNotMatch(body(styles, 'value: "folders"', "}"), /recommended/);
+  assert.match(welcome, /useState<NotebookStyle>\("objects"\)/, "objects are chosen to begin with");
+  const web = readFileSync(new URL("../../../apps/web/src/vault-host.ts", import.meta.url), "utf8");
+  assert.match(web, /folders \? \[\] : await core\.seedPlan/, "the person's own way writes no files");
 });
 
 test("No preset choice and no sliders remain on Welcome", () => {
