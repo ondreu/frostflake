@@ -79,6 +79,56 @@ pub fn socket(port: u16) -> std::io::Result<UdpSocket> {
     Ok(socket.into())
 }
 
+/// This device's local networks: its address and the broadcast address of
+/// each. Tunnels and single-address links have nobody to call to.
+pub fn networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    netdev::get_interfaces()
+        .iter()
+        .filter(|found| found.is_up() && !found.is_loopback() && !found.is_point_to_point())
+        .filter(|found| !found.is_tun())
+        .flat_map(|found| found.ipv4.iter())
+        .filter(|net| net.prefix_len() <= 30)
+        .map(|net| (net.addr(), net.broadcast()))
+        .collect()
+}
+
+/// Whether a datagram to `to` reaches every device there.
+pub fn is_broadcast(to: SocketAddr) -> bool {
+    matches!(to, SocketAddr::V4(to) if to.ip().octets()[3] == 255)
+}
+
+/// Where a datagram meant for `to` goes. The system sends one for
+/// 255.255.255.255 to a single network, which with a VPN on is the tunnel,
+/// so each local network is called by its own address too.
+pub fn targets(to: SocketAddr) -> Vec<SocketAddr> {
+    let mut all = vec![to];
+    if to.ip() == Ipv4Addr::BROADCAST {
+        all.extend(
+            networks()
+                .into_iter()
+                .map(|(_, broadcast)| SocketAddr::from((broadcast, to.port()))),
+        );
+    }
+    all.dedup();
+    all
+}
+
+/// Sends `packet` to every target of `to`; an error only when none took it.
+pub fn send(socket: &UdpSocket, packet: &[u8], to: SocketAddr) -> std::io::Result<()> {
+    let mut failed = None;
+    let mut sent = false;
+    for target in targets(to) {
+        match socket.send_to(packet, target) {
+            Ok(_) => sent = true,
+            Err(error) => failed = Some(error),
+        }
+    }
+    match failed {
+        Some(error) if !sent => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// A random number for this process.
 pub fn instance() -> u64 {
     let mut bytes = [0u8; 8];
@@ -89,6 +139,20 @@ pub fn instance() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a VPN on, 255.255.255.255 leaves through the tunnel only.
+    #[test]
+    fn a_call_to_everyone_goes_to_each_local_network() {
+        let to = targets(SocketAddr::from((Ipv4Addr::BROADCAST, 7421)));
+        assert_eq!(to[0], SocketAddr::from((Ipv4Addr::BROADCAST, 7421)));
+        for (address, broadcast) in networks() {
+            assert!(!address.is_loopback());
+            assert!(to.contains(&SocketAddr::from((broadcast, 7421))));
+        }
+        let one = SocketAddr::from(([127, 0, 0, 1], 7421));
+        assert_eq!(targets(one), [one]);
+        assert!(is_broadcast(to[0]) && !is_broadcast(one));
+    }
 
     /// Regression (fuzz, noise_framing target): `hour + 1` overflowed
     /// in debug builds when hour == u64::MAX. The neighbouring-hour

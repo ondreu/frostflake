@@ -13,7 +13,7 @@ use pkm_mesh_native::{
     config::MeshConfig,
     service::{LanSettings, MeshService},
     setup::{
-        JoinError, KitDraft, PairingHost, PairingStatus, find_pairing, join_group,
+        JoinError, KitDraft, PairingHost, PairingStatus, find_pairing, find_pairing_at, join_group,
         join_group_with_server_key, suggested_device_name,
     },
     state::MeshState,
@@ -227,6 +227,50 @@ fn a_native_join_receives_the_server_content_key() {
     let (state, key) = joiner.join().unwrap().unwrap();
     assert_eq!(key, Some(member.server_key));
     drop(state);
+    member.stop();
+}
+
+/// Regression: a phone hears no broadcasts, so it never saw a waiting
+/// device. Its own call is answered to the port it called from. The member
+/// calls out into a network of its own here, so only the answer can arrive.
+#[test]
+fn a_device_that_hears_no_broadcast_finds_the_member_by_calling() {
+    let member = Member::new(Duration::from_secs(60));
+    let port = free_udp_port();
+    let host = PairingHost::open(
+        Arc::clone(&member.service),
+        "127.0.0.1",
+        Some(SocketAddr::from(([127, 255, 255, 255], port))),
+        Duration::from_secs(60),
+        None,
+    )
+    .unwrap();
+    let PairingStatus::Waiting { addresses, .. } = host.status() else {
+        panic!("the host is waiting");
+    };
+    let calling = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    calling.set_broadcast(true).unwrap();
+    calling
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut buffer = [0u8; 64];
+    let mut answered = None;
+    wait_until(|| {
+        calling
+            .send_to(b"pkm-seek\x01", ("127.255.255.255", port))
+            .unwrap();
+        answered = calling
+            .recv_from(&mut buffer)
+            .ok()
+            .and_then(|(length, _)| pkm_mesh_native::setup::decode_beacon(&buffer[..length], 0));
+        answered.is_some()
+    });
+    assert!(addresses[0].ends_with(&format!(":{}", answered.unwrap())));
+    let to = SocketAddr::from(([127, 255, 255, 255], port));
+    let found = find_pairing_at(to, Duration::from_secs(2)).unwrap();
+    assert!(found.iter().any(|at| at.port() == answered.unwrap()));
+    host.cancel();
+    drop(host);
     member.stop();
 }
 
