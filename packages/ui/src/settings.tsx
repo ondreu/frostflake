@@ -271,7 +271,7 @@ export function Toggle({ label, on, onChange }: { label: string; on: boolean; on
 /** The built-in look's base colors, as tokens.css has them: the swatches and pictures show what is applied. */
 const GLACIER = {
   light: { accent: "#89DCEB", canvas: "#E3EDF2", panel: "#F7FBFD", ink: "#101820" },
-  dark: { accent: "#89DCEB", canvas: "#101820", panel: "#18242E", ink: "#E2EDF3" },
+  dark: { accent: "#89DCEB", canvas: "#13181C", panel: "#1E2328", ink: "#E5ECF3" },
 };
 
 /** The color schemes as small pictures of the app in their own colors: one row that scrolls sideways, however many there are. */

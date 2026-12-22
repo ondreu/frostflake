@@ -30,7 +30,7 @@
   --hearth-tint: #e3a15c17;
 }
 .hearth[data-glacier="true"][data-dark="true"] {
-  --hearth-canvas: #192229;
+  --hearth-canvas: var(--color-canvas);
   --hearth-surface: #292e2e;
   --hearth-border: #50443a;
   --hearth-boundary: #96806b;
