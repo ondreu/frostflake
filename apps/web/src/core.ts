@@ -1134,7 +1134,9 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       return output as BaseResult;
     },
     async graph(notes, center, depth) {
-      const [status, text] = await askVault("pkm_graph", { notes, center, depth }, notes.length);
+      const [status, text] = await askVault("pkm_graph",
+        // The same as `GraphOptions::for_app` in pkm-retrieval.
+        { notes, center, depth, ...(center ? {} : { limit: 20_000, contexts: false }) }, notes.length);
       const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
       return output as GraphData;

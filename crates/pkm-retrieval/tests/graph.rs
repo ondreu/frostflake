@@ -148,22 +148,25 @@ fn a_local_graph_keeps_the_neighbourhood_and_the_limit_keeps_hubs() {
 }
 
 #[test]
-fn a_large_vault_is_shown_whole_and_without_sentences() {
+fn the_app_shows_a_large_vault_whole_and_without_sentences() {
     let mut notes = vec![note("Hub.md", "")];
     notes.extend((0..1_000).map(|i| note(&format!("Note {i}.md"), "To [[Hub]].")));
-    let whole = build(&notes, &GraphOptions::default());
+    let whole = build(&notes, &GraphOptions::for_app(None, 1));
     assert_eq!((whole.nodes.len(), whole.total), (1_001, 1_001));
     assert_eq!(whole.edges.len(), 1_000);
     assert!(whole.edges.iter().all(|e| e.context.context.is_empty()));
-    let near = build(
-        &notes,
-        &GraphOptions {
-            center: Some("Hub.md".into()),
-            ..GraphOptions::default()
-        },
-    );
+    let near = build(&notes, &GraphOptions::for_app(Some("Hub.md".into()), 1));
     assert_eq!((near.nodes.len(), near.total), (400, 1_001));
     assert_eq!(near.edges[0].context.context, "To [[Hub]].");
+    // Other callers keep the sentences and set their own limit.
+    let asked = build(&notes, &GraphOptions::default());
+    assert_eq!((asked.nodes.len(), asked.total), (400, 1_001));
+    assert_eq!(asked.edges[0].context.context, "To [[Hub]].");
+    let wide = GraphOptions {
+        limit: 2_000,
+        ..GraphOptions::for_app(Some("Hub.md".into()), 1)
+    };
+    assert_eq!(build(&notes, &wide).nodes.len(), 1_001);
 }
 
 #[test]

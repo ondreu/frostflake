@@ -36,8 +36,8 @@ pub struct Edge {
     /// Indexes into `nodes`.
     pub source: usize,
     pub target: usize,
-    /// The block the link sits in, for showing its sentence; empty in the
-    /// graph of the whole vault.
+    /// The block the link sits in, for showing its sentence; empty
+    /// without [`GraphOptions::contexts`].
     pub context: BacklinkContext,
 }
 
@@ -72,9 +72,11 @@ pub struct GraphOptions {
     #[serde(default = "yes")]
     pub ghosts: bool,
     /// The most nodes returned, best connected first (the center always).
-    /// The neighbourhood of a note never has more than [`NEAR_LIMIT`].
     #[serde(default = "default_limit")]
     pub limit: usize,
+    /// Whether each edge says which block its link sits in.
+    #[serde(default = "yes")]
+    pub contexts: bool,
 }
 
 fn default_depth() -> usize {
@@ -83,12 +85,26 @@ fn default_depth() -> usize {
 fn yes() -> bool {
     true
 }
-/// The whole vault is shown up to this many notes.
 fn default_limit() -> usize {
-    20_000
+    400
 }
-/// The most notes around one note: more would not be a neighbourhood.
-const NEAR_LIMIT: usize = 400;
+/// The app shows a whole vault up to this many notes.
+pub const WHOLE_LIMIT: usize = 20_000;
+
+impl GraphOptions {
+    /// What the app's graph asks for. It shows a whole vault without the
+    /// links' sentences: they would be most of a large vault's text again.
+    pub fn for_app(center: Option<String>, depth: usize) -> Self {
+        let whole = center.is_none();
+        Self {
+            center,
+            depth: depth.clamp(1, 3),
+            limit: if whole { WHOLE_LIMIT } else { default_limit() },
+            contexts: !whole,
+            ..Self::default()
+        }
+    }
+}
 
 impl Default for GraphOptions {
     fn default() -> Self {
@@ -97,6 +113,7 @@ impl Default for GraphOptions {
             depth: default_depth(),
             ghosts: true,
             limit: default_limit(),
+            contexts: true,
         }
     }
 }
@@ -206,9 +223,7 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
                 }
             };
             if to != from {
-                // The sentences of every link would be most of a large
-                // vault's text again, and its graph shows none of them.
-                let context = if options.center.is_some() {
+                let context = if options.contexts {
                     contexts.link(link.start_byte, link.end_byte)
                 } else {
                     BacklinkContext::default()
@@ -263,11 +278,7 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
         }
     };
     let total = keep.len();
-    let limit = match options.center {
-        Some(_) => options.limit.min(NEAR_LIMIT),
-        None => options.limit,
-    };
-    keep.truncate(limit.max(1));
+    keep.truncate(options.limit.max(1));
     keep.sort_unstable();
     let position: HashMap<usize, usize> = keep
         .iter()
