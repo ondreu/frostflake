@@ -57,8 +57,14 @@ export class Rig {
   async note(path) {
     const { page } = this;
     if (this.phone) {
-      const back = page.locator(".phone-doc").getByRole("button", { name: "Back" });
-      if (await back.count() && await back.first().isVisible()) await back.first().click();
+      // Back stands under the keyboard's bar until the keyboard is gone.
+      const hide = page.getByRole("button", { name: "Hide keyboard" });
+      if (this.path && await hide.count()) await hide.click();
+      // Back goes through the notes that were open, then to the list.
+      for (let i = 0; this.path && i < 9 && !(await page.locator('nav[aria-label="Files"]').isVisible()); i += 1) {
+        await page.getByRole("button", { name: "Back" }).first().click();
+        await page.waitForTimeout(300);
+      }
       const explorer = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
       if (await explorer.count()) await explorer.click();
     }

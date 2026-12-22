@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildUnit, type CharMap } from "../src/edit-map.ts";
+import { planDocument, sliceMap, type LiveBlock } from "../src/block-writer.ts";
+import { applyPatches } from "../src/history.ts";
+
+// Plain-text notes only: every shape of Markdown is tried against the real
+// core by scripts/block_writer_property.mjs.
+const encoder = new TextEncoder();
+
+function note(source: string) {
+  const bytes = encoder.encode(source);
+  let at = 0;
+  const units = source.split(/(?<=\n)/).flatMap((line) => {
+    const start = at;
+    at += encoder.encode(line).length;
+    const text = line.replace(/\r?\n$/, "");
+    if (!text) return [];
+    const lead = /^(?:# |- |> )?/.exec(text)![0];
+    const kind = ({ "# ": "heading", "- ": "list_item", "> ": "quote" } as Record<string, string>)[lead] ?? "paragraph";
+    const content = start + lead.length;
+    const end = start + encoder.encode(text).length;
+    return [{ kind, level: lead === "# " ? 1 : 0, start, end: at, content_start: content, content_end: end, hash: String(start), ordered: false, task: null,
+      inline: [{ t: "text", text: text.slice(lead.length), start: content, end }], cells: [], aligns: [] }];
+  }) as unknown as Parameters<typeof planDocument>[1];
+  const blocks = units.map((unit): LiveBlock => {
+    const { map } = buildUnit(bytes, unit);
+    return { type: unit.kind as LiveBlock["type"], unit, lead: null, map, text: map.text, marks: [...map.marks] };
+  });
+  return { blocks, write: () => applyPatches(source, planDocument(bytes, units, blocks).patches) };
+}
+const type = (block: LiveBlock, text: string, marks = "") => { block.text = text; block.marks = Array(text.length).fill(marks); };
+const fresh = (kind: LiveBlock["type"], lead: string, text: string, map: CharMap | null = null): LiveBlock =>
+  ({ type: kind, unit: null, lead, map, text, marks: Array(text.length).fill("") });
+
+test("a note nobody edited is written back byte for byte", () => {
+  for (const source of ["a\n\n\n\nb  \n", "\ufeff# T\r\n\r\ntext\r\n", "- a\n- b\n\n> q", "a"]) assert.equal(note(source).write(), source);
+});
+
+test("only the edited block's bytes change, line endings included", () => {
+  const made = note("one  \r\n\r\ntwo\r\n\r\n\r\nthree\r\n");
+  type(made.blocks[1], "twos");
+  assert.equal(made.write(), "one  \r\n\r\ntwos\r\n\r\n\r\nthree\r\n");
+});
+
+test("a new block gets the blank line it needs, in the note's own line ending", () => {
+  const made = note("one\r\n\r\ntwo\r\n");
+  made.blocks.splice(1, 0, fresh("paragraph", "", "new"));
+  assert.equal(made.write(), "one\r\n\r\nnew\r\n\r\ntwo\r\n");
+});
+
+test("an empty new paragraph is not written, an empty list item is", () => {
+  const made = note("one\n");
+  made.blocks.push(fresh("paragraph", "", ""));
+  assert.equal(made.write(), "one\n");
+  made.blocks[1] = fresh("list_item", "- ", "");
+  assert.equal(made.write(), "one\n\n- \n");
+});
+
+test("splitting a paragraph and deleting blocks keep the rest of the note", () => {
+  const made = note("first line\n\nsecond\n\nthird\n");
+  const [one] = made.blocks;
+  const right = fresh("paragraph", "", "line", sliceMap(one.map!, 6, 10));
+  one.map = sliceMap(one.map!, 0, 6);
+  type(one, "first ");
+  made.blocks.splice(1, 1, right); // "second" is deleted
+  assert.equal(made.write(), "first \n\nline\n\nthird\n");
+});
+
+test("text that would open another block is escaped where the block starts", () => {
+  const made = note("one\n");
+  made.blocks.push(fresh("paragraph", "", "- not a list"), fresh("paragraph", "", "# nor a heading"));
+  assert.equal(made.write(), "one\n\n\\- not a list\n\n\\# nor a heading\n");
+});
+
+test("marks never take in the spaces at their edges", () => {
+  const made = note("one\n");
+  const block = fresh("paragraph", "", "a bold b");
+  block.marks = ["", "strong", "strong", "strong", "strong", "strong", "strong", ""];
+  made.blocks.push(block);
+  assert.equal(made.write(), "one\n\na **bold** b\n");
+});
