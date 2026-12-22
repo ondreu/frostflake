@@ -19,6 +19,8 @@ export type PreviewProps = {
   /** Files were imported into the vault (paste/drop): refresh the explorer. */
   onFilesImported?: () => void;
   taskRefresh?: number;
+  /** On the phone: the type chip under the title opens "Change type". */
+  onChangeType?: () => void;
   /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */
   propertiesTarget?: HTMLElement | null;
   commentsTarget?: HTMLElement | null;

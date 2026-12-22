@@ -80,15 +80,11 @@ test("F6: embers fade across a full-card rise instead of a visible linear snap",
     "reduced motion stops the rise, leaving the layer visible and static");
 });
 
-test("F7: the home icon is Hearth when Hearth is on and Quick access only when it is off", () => {
+test("F7: the home page is Hearth when Hearth is on and Quick access only when it is off", () => {
   assert.equal(resolveHomeView("auto", true), "hearth");
   assert.equal(resolveHomeView("hearth", true), "hearth");
   assert.equal(resolveHomeView("quick", true), "quick");
   assert.equal(resolveHomeView("auto", false), "quick");
-  const mobile = source("mobile.tsx");
-  assert.match(mobile,
-    /homeView === "hearth" && panels\.some\(\(\{ id \}\) => id === "hearth"\)[\s\S]{0,500}: homeView === "quick" && panels\.some\(\(\{ id \}\) => id === "quick"\)/,
-    "the Quick access icon must be gated on the Quick preference, never shown as a Hearth fallback");
 });
 
 test("F8: the built meta CSP allows the app manifest, and the page links it", () => {

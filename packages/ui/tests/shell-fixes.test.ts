@@ -10,12 +10,12 @@ test("compact is the default and stored spacing still takes precedence", () => {
   assert.match(settings, /\.\.\.base, \.\.\.preferences/);
 });
 
-test("one home choice drives every new tab and the phone home", () => {
+test("one home choice drives every new tab, and the phone keeps its own", () => {
   const settings = source("settings.tsx");
   assert.equal((settings.match(/"Home page"/g) ?? []).length, 1);
   const editor = source("editor.tsx");
   assert.match(editor, /selectView\(\{ \.\.\.homeTab, id: /);
-  assert.match(editor, /mobileHomeView=\{homeView\}/);
+  assert.match(editor, /resolveHomeView\(mobile \? phoneHome : homePreference, hearthAvailable\)/);
 });
 
 test("the shell leaves base discovery to Objects and links", () => {

@@ -6,7 +6,10 @@ import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
 import { AttachmentSections, CustomiseSections, InfoSection, NoteSections, PeekMain, PropertiesSection } from "./context-panel";
 import { jumpInSource, OutlineSection } from "./outline-section";
-import { BacklinkChip, linksAndInfo, NoteSheet } from "./note-sheet";
+import { BacklinkChip, BacklinkCount, linksAndInfo, NoteSheet } from "./note-sheet";
+import { PhoneAdd } from "./phone-capture";
+import { PhoneQuick, type HomeParts } from "./phone-home";
+import type { SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -25,10 +28,10 @@ import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath } from "./drawing-model";
-import { Icon, type IconName } from "./icons";
+import { Icon, iconFor, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
-import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
+import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
@@ -48,7 +51,7 @@ import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, SetCard, useSettings, type SettingsSection } from "./settings";
-import { resolveHomeView } from "./home-choice";
+import { readPhoneHome, resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen } from "./hearth-history";
 import type { VaultHost } from "./welcome";
@@ -314,13 +317,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (hearthSession.current.key !== vaultKey) hearthSession.current = { key: vaultKey, state: { cards: new Map() } };
   const hearthAvailable = Boolean(vaultKey && host.hearthRead);
   const [homePreference, setHomePreference] = useState(readHomeStart);
+  const [phoneHome, setPhoneHome] = useState(readPhoneHome);
   useEffect(() => {
-    const changed = () => setHomePreference(readHomeStart());
+    const changed = () => { setHomePreference(readHomeStart()); setPhoneHome(readPhoneHome()); };
     window.addEventListener("pkm-settings-changed", changed);
     window.addEventListener("storage", changed);
     return () => { window.removeEventListener("pkm-settings-changed", changed); window.removeEventListener("storage", changed); };
   }, []);
-  const homeView = resolveHomeView(homePreference, hearthAvailable);
+  const homeView = resolveHomeView(mobile ? phoneHome : homePreference, hearthAvailable);
   const homeTab = homeView === "hearth" ? HEARTH : QUICK;
   useEffect(() => () => clearArtifactSession(vaultKey), [vaultKey]);
   const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? applyHomeChoice(readWorkspace(workspaceKey(vaultKey), homeTab), homeTab)
@@ -1126,31 +1130,58 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
   };
-  function renderHearth(showNote?: () => void) {
+  const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
+    kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
+    current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
+  const pinnedNotes = host.listPinned && (!mobile || !!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
+      <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
+      {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
+        <button type="button" className="row" title={pin.path} disabled={busy || pin.missing}
+          aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
+          <Icon name="pin" /><span>{noteName(pin.path)}</span>
+          {pin.missing && <small>{t("pins.missing", "Missing")}</small>}
+        </button>
+        {canPin && <details>
+          <summary className="icobtn" aria-label={t("pins.options", "Pin options for {note}", { note: noteName(pin.path) })}>
+            <Icon name="dots" />
+          </summary>
+          <div className="pin-tools">
+            {host.movePinned && <>
+              <button type="button" className="secondary" disabled={pinBusy || index === 0}
+                onClick={() => void changePins(() => host.movePinned!(pin.path, index - 1))}>{t("pins.moveUp", "Move up")}</button>
+              <button type="button" className="secondary" disabled={pinBusy || index + 1 === pins.length}
+                onClick={() => void changePins(() => host.movePinned!(pin.path, index + 1))}>{t("pins.moveDown", "Move down")}</button>
+            </>}
+            <button type="button" className="secondary" disabled={pinBusy}
+              onClick={() => void changePins(() => host.unpin!(pin.path))}>{t("pins.unpin", "Unpin note")}</button>
+          </div>
+        </details>}
+      </div>)}
+      {pinError && <p className="notice" role="alert">{pinError}</p>}
+    </section>;
+  function renderHearth(parts?: HomeParts) {
     if (capabilityHost !== host) return <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>;
     const usage = hearthUsage(vaultKey ?? "");
-    return <Hearth key={vaultKey} host={host} vaultKey={vaultKey ?? ""} vaultSwitcher={vaultSwitcher} canWrite={canWrite} phone={mobile}
+    return <Hearth key={vaultKey} host={host} vaultKey={vaultKey ?? ""} vaultSwitcher={vaultSwitcher} canWrite={canWrite} phone={mobile} phoneParts={parts}
       refresh={filesVersion} recent={[...new Set([...recent, ...usage.recent])]} frequent={usage.frequent} selectedNotePath={note?.path}
       commands={switcherCommands} session={hearthSession.current.state} shortcutLabel={shortcutLabel}
       onDeepSearch={(text) => { setDeepSearchQuery(text); selectView(SEARCH); }}
       defaultSession={Boolean(externalVault && !canWrite)}
-      openNote={(path) => { void openPath(path); if (path === activeTab.path) showNote?.(); }}
+      openNote={(path) => { void openPath(path); if (path === activeTab.path) parts?.showNote(); }}
       openTasks={() => selectView(TASKS)}
       onVaultChanged={refreshFiles} />;
   }
-  function renderPhoneQuick(showNote: () => void) {
-    return <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} refresh={filesVersion}
-      onOpen={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} />;
+  function renderPhoneQuick(parts: HomeParts) {
+    return <PhoneQuick parts={parts} vault={vaultTop} status={statusSlot?.(context)} recent={recent} typeOf={switcherType}
+      onOpen={(path) => { void openPath(path); if (path === activeTab.path) parts.showNote(); }} />;
   }
   const phonePanels: MobilePanel[] = [
-    ...(homeView === "hearth" ? [{ id: HEARTH.id, label: HEARTH.label, render: renderHearth }] : []),
-    { id: "search", label: t("search.submit", "Search"), render: (showNote) => <MobileSearch host={host}
-      open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
+    { id: "search", label: t("search.submit", "Search"), render: (showNote, back) => <MobileSearch host={host} back={back} recent={recent}
+      typeOf={switcherType} commands={switcherCommands} open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
     ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: () => void) => (
         <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
           onRestored={(path) => afterTrashRestore(path, showNote)}
           onStatus={setStatus} />) }] : []),
-    ...(homeView === "quick" ? [{ id: QUICK.id, label: QUICK.label, render: renderPhoneQuick }] : []),
     ...(statusSlot ? [{
       id: "sync", label: "Sync",
       render: () => (
@@ -1202,16 +1233,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       ),
     },
     {
-      id: "capture", label: t("inbox.capture", "Capture"), icon: "inbox",
-      visible: inboxStatus.enabled && canCapture,
-      onSelect: () => setCapturing(true),
-      render: () => (
-        <section className="inbox-view" aria-label={t("inbox.capture", "Capture")}>
-          <p className="instruction">{t("inbox.captureDockHint", "Tap Capture to save a note to the Inbox.")}</p>
-        </section>
-      ),
-    },
-    {
       id: "tasks", label: "Tasks", icon: "tasks", visible: tasks.enabled,
       badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
       onSelect: () => void tasks.reload(),
@@ -1240,16 +1261,43 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(mobileDock ?? []),
   ];
   const creationAvailable = canCreateNote || canCreateObject;
-  function newButton(floating = false) {
+  // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
+  const objectEntries = () => newMenuEntries(canCreateObject ? objects.types : [], lastObjectType(),
+    { drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
+  /** What the phone's add button can create. */
+  const phoneItems = (): SheetItem[] => !canWrite ? [] : objectShell
+    ? objectEntries().map((entry) => ({ id: entry.kind === "type" ? `type:${entry.type}` : entry.kind, label: entry.label,
+      icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) }))
+    : [
+      ...(canCreateNote ? [{ id: "note", label: t("note.new", "New note"), icon: "file" as const, disabled: busy, onSelect: () => setCreatingNote(true) }] : []),
+      ...(host.addTask ? [{ id: "task", label: t("tasks.new", "New task"), icon: "tasks" as const, disabled: busy, onSelect: () => openTaskDialog() }] : []),
+      ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), disabled: busy,
+        onSelect: () => setCreating({ type: type.name }) })) : []),
+    ];
+  const phoneInbox = inboxStatus.enabled && canCapture;
+  const listType = objectShell && canWrite && canCreateObject && base?.base ? objects.types.find((type) => type.base === base.base) : undefined;
+  const phone: PhoneApp = {
+    home: homeView, hearthAvailable, pinned: mobile ? pinnedNotes : undefined,
+    add: phoneInbox || phoneItems().length ? () => setCapturing(true) : undefined,
+    ownTitle: phoneNote && !isSheet(note.path) && !isCanvas(note.path) && !drawing,
+    links: phoneNote ? { open: () => setNoteSheet(true), count: <BacklinkCount host={host} path={note.path} revision={note.revision} refresh={filesVersion} /> }
+      : shownAttachment ? { open: () => setNoteSheet(true), count: null } : undefined,
+    explorerMenu: canWrite && !objectShell ? ([
+      ["newNote", t("explorer.newNote", "New note"), "file", true], ["newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file", true],
+      ["newBase", t("bases.newBase", "New base"), "table", !!host.createBaseFile], ["newFolder", t("files.newFolder", "New folder"), "folder", true],
+      ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
+    ] as const).filter((entry) => entry[3]).map(([command, label, icon]) => ({ id: command, label, icon, disabled: busy,
+      onSelect: () => window.dispatchEvent(new CustomEvent("pkm-explorer-command", { detail: { command, path: "" } })) })) : [],
+    create: listType && { label: t("objects.newType", "New {type}", { type: listType.name }), run: () => setCreating({ type: listType.name }) },
+  };
+  function newButton() {
     if (objectShell) {
-      // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
-      const entries = newMenuEntries(canCreateObject ? objects.types : [], lastObjectType(),
-        { drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
+      const entries = objectEntries();
       return entries.length > 0 && <NewObjectButton entries={entries} types={[]} plain={false}
-        disabled={busy || !canWrite} floating={floating} onEntry={newEntry} onPick={(type) => setCreating({ type })} onNote={() => {}} />;
+        disabled={busy || !canWrite} onEntry={newEntry} onPick={(type) => setCreating({ type })} onNote={() => {}} />;
     }
     return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
-      disabled={busy || !canWrite} floating={floating} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
+      disabled={busy || !canWrite} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
   }
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
@@ -1257,8 +1305,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
-      mobileHome={({ showNote }) => homeView === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote)}
-      mobileHomeView={homeView}
+      mobileHome={(parts) => homeView === "hearth" ? renderHearth(parts) : renderPhoneQuick(parts)}
+      phone={phone}
       mobileDocumentBack={() => goHistory(-1)}
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
@@ -1300,9 +1348,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           tabs.splice(to, 0, tabs.splice(from, 1)[0]);
           return { ...current, tabs };
         })} />}
-      top={<VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
-        kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
-        current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />}
+      top={vaultTop}
       railActions={<>
         {homeView === "hearth"
           ? <button type="button" className="icobtn" aria-label={HEARTH.label} title={HEARTH.label}
@@ -1355,32 +1401,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </>}
       sidebarTop2={(
         <>
-          {host.listPinned && (!mobile || !!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
-            <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
-            {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
-              <button type="button" className="row" title={pin.path} disabled={busy || pin.missing}
-                aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
-                <Icon name="pin" /><span>{noteName(pin.path)}</span>
-                {pin.missing && <small>{t("pins.missing", "Missing")}</small>}
-              </button>
-              {canPin && <details>
-                <summary className="icobtn" aria-label={t("pins.options", "Pin options for {note}", { note: noteName(pin.path) })}>
-                  <Icon name="dots" />
-                </summary>
-                <div className="pin-tools">
-                  {host.movePinned && <>
-                    <button type="button" className="secondary" disabled={pinBusy || index === 0}
-                      onClick={() => void changePins(() => host.movePinned!(pin.path, index - 1))}>{t("pins.moveUp", "Move up")}</button>
-                    <button type="button" className="secondary" disabled={pinBusy || index + 1 === pins.length}
-                      onClick={() => void changePins(() => host.movePinned!(pin.path, index + 1))}>{t("pins.moveDown", "Move down")}</button>
-                  </>}
-                  <button type="button" className="secondary" disabled={pinBusy}
-                    onClick={() => void changePins(() => host.unpin!(pin.path))}>{t("pins.unpin", "Unpin note")}</button>
-                </div>
-              </details>}
-            </div>)}
-            {pinError && <p className="notice" role="alert">{pinError}</p>}
-          </section>}
+          {pinnedNotes}
         </>
       )}
       sidebar={(
@@ -1405,11 +1426,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               refreshFiles();
               if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(activeTab.id); }
             }}
-            tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
-              <Icon name="graph" />{GRAPH.label}
-            </button>}
             open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
-          {recent.length > 0 && (
+          {recent.length > 0 && !mobile && (
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>
               {recent.map((recentPath) => (
@@ -1609,7 +1627,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }] : []),
         ...(settings?.(context) ?? []),
       ]}
-      mobileFab={newButton(true)}
       probe={(
         <>
           {switching && <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} shortcutLabel={shortcutLabel}
@@ -1619,7 +1636,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
-          {capturing && canCapture && <CaptureDialog host={host} source={captureSource}
+          {capturing && mobile && <PhoneAdd host={host} vaultKey={vaultKey ?? ""} source={captureSource} inbox={phoneInbox} items={phoneItems()}
+            onClose={() => setCapturing(false)}
+            onCaptured={() => { setCapturing(false); setFilesVersion((version) => version + 1); setStatus(t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")); }} />}
+          {capturing && !mobile && canCapture && <CaptureDialog host={host} source={captureSource}
             onClose={() => setCapturing(false)}
             onCaptured={(path) => { setCapturing(false); setFilesVersion((version) => version + 1); setStatus(t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")); void path; }} />}
           {insertingTemplate && note && typeof host.insertTemplate === "function" && (
@@ -1812,6 +1832,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
+              onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
               propertiesTarget={mobile ? undefined : propertiesTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />

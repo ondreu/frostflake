@@ -300,6 +300,28 @@ export function AgentWorkspace({ phone = false, host, notePath = null, onOpen, o
   );
 }
 
+/** The same conversation in the phone's sheet over a note, with that note attached. */
+export function AgentSheetBody({ host, notePath, onOpen, onChanged }: AgentProps) {
+  const onSetup = useOpenAiSettings();
+  const chat = useChat();
+  const conversation = currentConversation();
+  async function starter(prompt: string) {
+    if (chat.running) return;
+    const note = notePath && /\.md$/i.test(notePath)
+      ? await host.readNote(notePath).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
+    await sendMessage({ host, text: prompt, note, changed: onChanged });
+  }
+  return <div className="agent-sheet">
+    {conversation?.entries.length
+      ? <Thread entries={conversation.entries} host={host} notePath={notePath ?? ""} onOpen={onOpen} onChanged={onChanged} compact />
+      : <div className="ai-starters">
+        {STARTERS.filter((item) => item.note).map((item) => <button key={item.label} type="button" disabled={chat.running || !notePath}
+          onClick={() => void starter(item.prompt)}><Icon name="chat" /><span>{item.label}</span></button>)}
+      </div>}
+    <Composer host={host} notePath={notePath} onChanged={onChanged} ready onSetup={onSetup} compact />
+  </div>;
+}
+
 /** The chat under the context panel; shown only while a model is set up. */
 export function AgentDock({ open, onToggle, onExpand, host, notePath, onOpen, onChanged }: AgentProps & {
   open: boolean; onToggle: () => void; onExpand: () => void;

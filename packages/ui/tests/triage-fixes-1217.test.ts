@@ -69,9 +69,9 @@ test("R5-11: the phone Properties summary shows a chevron", () => {
 });
 
 test("R5-12: no Ctrl K hint on the phone search bar", () => {
-  const hearth = source("hearth.tsx");
-  assert.match(hearth, /shortcutLabel=\{phone \? undefined : props\.shortcutLabel\}/,
-    "the phone Hearth must not pass a desktop shortcut label");
+  assert.match(source("hearth.tsx"), /\{!phone && <QuickSwitcher anchored[^>]*shortcutLabel=\{props\.shortcutLabel\}/,
+    "the phone Hearth has no search bar of its own, so no desktop shortcut on one");
+  assert.doesNotMatch(source("phone-search.tsx"), /shortcut/i);
 });
 
 test("R5-13: the Hearth Notes card has one Notes heading", () => {

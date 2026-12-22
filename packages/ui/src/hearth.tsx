@@ -1,6 +1,8 @@
 import { newId } from "./id.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
+import type { HomeParts } from "./phone-home";
+import { usePhoneLayer } from "./phone-sheet";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { useDarkMode, useSettings } from "./settings";
@@ -46,6 +48,8 @@ const uiError = () => t("hearth.writeFailed", "Hearth could not save the change.
 export type HearthSession = { layout?: HearthLayout; cards: Map<string, string> };
 
 type Props = {
+  /** On the phone: the tiles and menu every home page carries; its search field is the shell's. */
+  phoneParts?: HomeParts;
   host: NoteHost; vaultKey: string; vaultSwitcher?: VaultHost; canWrite: boolean; phone?: boolean; refresh: number;
   recent: string[]; frequent: string[]; selectedNotePath?: string; commands: SwitcherCommand[]; session: HearthSession; defaultSession?: boolean;
   /** The configured quick-switcher shortcut, read where the editor reads it. */
@@ -161,6 +165,8 @@ export function Hearth(props: Props) {
   const [drag, setDrag] = useState<{ id: string; rect?: HearthGridRect } | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const settingsMenu = useRef<HTMLDetailsElement>(null);
+  const [options, setOptions] = useState(false);
+  usePhoneLayer(phone && options, () => { if (settingsMenu.current) settingsMenu.current.open = false; });
   const permissionDialog = useRef<HTMLDialogElement>(null);
   const configureDialog = useRef<HTMLDialogElement>(null);
   const targetDialog = useRef<HTMLDialogElement>(null);
@@ -544,11 +550,11 @@ export function Hearth(props: Props) {
     <div className="hearth-light" aria-hidden="true">{EMBERS.map((style, index) => <i key={index} style={style} />)}</div>
     <header className="hearth-header">
       <div className="hearth-brand"><img src={mark} alt="" /><h1>{hearthLabel}</h1></div>
-      <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh}
-        shortcutLabel={phone ? undefined : props.shortcutLabel} onDeepSearch={props.onDeepSearch} />
+      {!phone && <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh}
+        shortcutLabel={props.shortcutLabel} onDeepSearch={props.onDeepSearch} />}
       <div className="hearth-toolbar">
         {editing && <button className="hearth-text-button" onClick={() => setEditing(false)}>{t("hearth.done", "Done")}</button>}
-        <details ref={settingsMenu} className="hearth-settings" onBlur={(event) => {
+        <details ref={settingsMenu} className="hearth-settings" onToggle={(event) => setOptions(event.currentTarget.open)} onBlur={(event) => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
         }} onKeyDown={(event) => {
           if (event.key === "Escape" && event.currentTarget.open) {
@@ -571,6 +577,7 @@ export function Hearth(props: Props) {
               <Icon name="refresh" />{t("hearth.bringBack", "Bring back previous cards ({id})", { id: recovery.id })}</button>}
           </div>
         </details>
+        {props.phoneParts?.menu}
       </div>
     </header>
     <div className="hearth-notices">
@@ -590,6 +597,7 @@ export function Hearth(props: Props) {
         }}>{t("common.undo", "Undo")}</button></p>}
     </div>
     <div className="hearth-scroll" ref={viewport} data-editing={editing}>
+      {props.phoneParts?.tiles}
       <div className="hearth-grid" style={{ "--hearth-columns": phone ? 1 : columns,
         "--hearth-row": `${HEARTH_ROW}px` } as CSSProperties}>
         {cards.map((card, index) => {

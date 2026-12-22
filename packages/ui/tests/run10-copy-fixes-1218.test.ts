@@ -33,14 +33,13 @@ const person = type([
   { key: "active", kind: "checkbox", default: true },
 ]);
 
-test("R10 #4 (RED): the phone dock names the Hearth page Hearth through the shared i18n key", () => {
+test("R10 #4: the phone names the Hearth page Hearth through the shared i18n key", () => {
   const mobile = source("mobile.tsx");
-  assert.match(mobile, /id:\s*"home",\s*label:\s*t\("workspace\.hearth",\s*"Hearth"\)/,
-    "the built-in phone dock item must use the page's Hearth name and key");
-  assert.doesNotMatch(mobile, /id:\s*"home",\s*label:\s*"Home"/,
-    "no hardcoded Home label may remain on the dock");
+  assert.match(mobile, /id: "hearth", label: t\("workspace\.hearth", "Hearth"\)/,
+    "the phone's home page choice must use the page's Hearth name and key");
+  assert.doesNotMatch(mobile, /label:\s*"Home"/, "no hardcoded Home label may remain on the dock");
   assert.match(source("hearth.tsx"), /t\("workspace\.hearth",\s*"Hearth"\)/,
-    "the page heading and the dock must read the same key and English default");
+    "the page heading and the choice must read the same key and English default");
 });
 
 test("R10 #3 (RED): new-object fields start empty with examples as grey placeholders, never as values", async () => {
