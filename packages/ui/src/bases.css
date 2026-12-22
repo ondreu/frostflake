@@ -324,6 +324,9 @@ textarea.bv-code { min-height: 72px; }
 .bv-edit-type { height: var(--control-height); font-size: var(--type-ui); }
 .bv-top [data-edit-type][aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .bv-empty-icon { width: 28px; height: 28px; opacity: .6; }
+.template-blank { display: inline-block; max-width: 100%; font-size: 0; }
+.template-blank::before { -webkit-box-decoration-break: clone; box-decoration-break: clone; content: attr(data-says); padding: 0 .35em; border-radius: var(--radius-control); background: var(--color-surface-2); color: var(--color-text-muted); font-size: var(--type-ui); font-weight: 500; letter-spacing: 0; }
+h1 .template-blank::before, .unit-h1 .template-blank::before { font-size: 20px; }
 .type-chip-row { display: flex; margin: 0 0 var(--space-3); }
 .type-chip { gap: var(--space-2); height: 26px; min-height: 0; padding: 0 var(--space-3); border-radius: var(--radius-pill); background: var(--color-accent-soft); color: var(--color-accent-ink); font-size: var(--type-meta); font-weight: 550; }
 .type-chip .icon { width: 14px; height: 14px; }

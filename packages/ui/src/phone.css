@@ -153,6 +153,8 @@
     justify-content: flex-start; gap: var(--space-5); width: 100%; height: auto; min-height: 52px; padding: var(--space-2) var(--space-4); border-radius: var(--radius-card);
     background: none; color: var(--color-text); font-size: .9375rem; font-weight: 450; text-align: start;
   }
+  /* A long list of types scrolls under New type. */
+  .phone-sheet .sheet-menu > [data-sheet-item="newType"] { position: sticky; z-index: 1; bottom: 0; background: var(--color-surface); }
   .phone-sheet .sheet-menu > button:active { background: var(--color-surface-2); filter: none; }
   .phone-sheet .sheet-menu > button:disabled { color: var(--color-text-muted); opacity: .6; }
   .phone-sheet .sheet-menu > button.danger { box-shadow: none; color: var(--color-danger); }

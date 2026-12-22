@@ -334,6 +334,10 @@ In an object notebook (user, December 22):
   is added to and removed from every object and template of the type. Removing
   one that is filled in lists the notes and what they lose. Every change has
   Undo.
+- **A template** has one title, which says "The name of the new <type> goes
+  here"; the template's own name is in the chip above it ("Book template ·
+  Novel"). The text keeps `{{title}}`; only its look changes.
+- **New** scrolls when types are many; **New type** stays in view at its end.
 
 The core design — where definitions live, the schema, creation, base
 generation, and errors — is in [objects.md](objects.md).

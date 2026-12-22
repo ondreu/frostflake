@@ -225,7 +225,12 @@ async function walk(browser, view) {
     await page.keyboard.press("Enter");
     await until("the template", async () => (await text("Templates/Novel.md")) !== null);
     assert.match(await text("Templates/Novel.md"), /\nstatus: To read\n/);
-    await page.locator("[data-type-chip]").getByText("Template · Book").waitFor();
+    await page.locator("[data-type-chip]").getByText("Book template · Novel").waitFor();
+    assert.equal(await page.locator(".note-header h1").count(), 0, `${label}: a template has one title`);
+    const blank = page.locator(".template-blank");
+    await blank.first().waitFor();
+    assert.equal(await blank.first().evaluate((node) => getComputedStyle(node, "::before").content), '"The name of the new book goes here"');
+    assert.match(await text("Templates/Novel.md"), /\n# \{\{title\}\}\n/, `${label}: only the look of the title changed`);
     await shot("template");
     await overview("Book");
     if (!phone && await panel("Book").count()) await page.locator("[data-edit-type]").click();
@@ -260,8 +265,16 @@ async function walk(browser, view) {
     assert.deepEqual(await snapshot(), all, `${label}: back from the trash`);
 
     // 6. A new type in one step, from the New menu; then its first object.
-    if (phone) { await toDock(page); await (await openCreate(page)).locator('[data-sheet-item="newType"]').click(); }
-    else { await page.locator(".side button.new-obj").click(); await shot("new-menu"); await page.locator('[data-new-entry="newType"]').click(); }
+    if (phone) { await toDock(page); await openCreate(page); } else await page.locator(".side button.new-obj").click();
+    const newType = page.locator(phone ? '[data-sheet-item="newType"]' : '[data-new-entry="newType"]');
+    await newType.waitFor();
+    await shot("new-menu");
+    // Whole, and nothing over it, without scrolling.
+    assert.ok(await newType.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return box.bottom <= innerHeight && [box.top + 3, box.bottom - 3].every((y) => node.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+    }), `${label}: New type is in view in a long New menu`);
+    await newType.click();
     await page.locator("[data-new-type-name]").fill("Recipe");
     await shot("new-type");
     await page.locator("[data-new-type-create]").click();

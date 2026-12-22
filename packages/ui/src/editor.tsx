@@ -1920,8 +1920,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
-            chip={noteType && <TypeChip type={noteType} template={isTemplate} onOverview={() => void openPath(noteType.base)}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody || (isTemplate && !!noteType && view === "preview" && firstTitleHeading(note.source) !== null)} source={note.source}
+            chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
               onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}

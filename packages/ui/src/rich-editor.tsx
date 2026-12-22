@@ -8,6 +8,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
+import { typeWord } from "./object-props.ts";
 import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 
 /** One-time table calculations stay with their table, not in Comments. */
@@ -109,6 +110,8 @@ function mentionQuery(before: string): { from: number; query: string } | null {
 
 /** What the React shell passes in on every render. */
 type Env = {
+  /** The note is a template: the words shown for {{title}} and {{date}}. */
+  blanks?: Record<string, string>;
   host: NoteHost;
   canWrite: boolean;
   /** Stable vault identity from the host; scopes unload-safe device storage. */
@@ -836,7 +839,29 @@ class NoteController {
         })];
       },
     });
-    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments];
+    // A template's {{title}} reads as what will stand there. Only its look changes, never the text.
+    const blanks = Extension.create({
+      name: "frostflakeBlanks",
+      addProseMirrorPlugins() {
+        return [new Plugin({
+          props: {
+            decorations: (state) => {
+              const words = ctl.env.blanks;
+              if (!words) return null;
+              const found: Decoration[] = [];
+              state.doc.descendants((node, pos) => {
+                for (const match of (node.isText && node.text || "").matchAll(/\{\{\s*(\w+)\s*\}\}/g)) {
+                  const says = words[match[1]];
+                  if (says) found.push(Decoration.inline(pos + match.index, pos + match.index + match[0].length, { class: "template-blank", "data-says": says }));
+                }
+              });
+              return DecorationSet.create(state.doc, found);
+            },
+          },
+        })];
+      },
+    });
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, blanks];
   }
 
   /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
@@ -4101,7 +4126,12 @@ export default function RichEditor(props: PreviewProps) {
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
 
+  const templateType = props.objects?.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
   const env: Env = {
+    blanks: templateType && {
+      title: t("objects.blankTitle", "The name of the new {type} goes here", { type: typeWord(templateType) }),
+      date: t("objects.blankDate", "the day it is made"),
+    },
     host, canWrite, vaultKey, onNote, onStatus, onRecovery, onFilesImported,
     onMermaidInserted: (index) => {
       // The save is async; wait for the fence to land before opening the
@@ -4147,6 +4177,11 @@ export default function RichEditor(props: PreviewProps) {
   };
   const [controller] = useState(() => new NoteController(env));
   controller.env = env;
+  // The types can arrive after the text: draw the template's words then.
+  const isTemplate = !!templateType;
+  useEffect(() => {
+    if (isTemplate && !controller.editor.isDestroyed) controller.editor.view.dispatch(controller.editor.state.tr.setMeta("frostflake", "local").setMeta("addToHistory", false));
+  }, [controller, isTemplate]);
   const lastActivation = useRef(activation);
   useLayoutEffect(() => {
     if (activation !== lastActivation.current) {
