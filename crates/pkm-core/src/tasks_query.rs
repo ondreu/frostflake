@@ -25,6 +25,9 @@ use crate::task_dates::{
 use crate::task_script::{self as script, Pattern, Script, Value, day_of, iso_week, period};
 use crate::tasks::{TaskSettings, status_info};
 
+/// The values one group row stands for (each with its words), and its tasks.
+type Bucket = (Vec<(Value, String)>, Vec<QueryTask>);
+
 /// One task as the query reads it: the metadata task shape plus its path
 /// and the heading above it in its note.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -283,6 +286,8 @@ pub struct Query {
     file: Option<String>,
     /// Whether a function reads frontmatter, so the host must supply it.
     pub needs_properties: bool,
+    /// A function reads `query.allTasks`.
+    all_tasks: bool,
 }
 
 impl Query {
@@ -671,6 +676,7 @@ impl Parser<'_> {
         if source.contains("roperty") {
             self.query.needs_properties = true;
         }
+        self.query.all_tasks |= source.contains("allTasks");
         script::parse(source).map_err(|message| format!("{message} in the function `{source}`"))
     }
 
@@ -1105,10 +1111,10 @@ fn resolve(text: &str, today: i64) -> Option<(i64, i64)> {
             };
         }
     }
-    if let [word] = words[..] {
-        if let Some(range) = numbered(word) {
-            return Some(range);
-        }
+    if let [word] = words[..]
+        && let Some(range) = numbered(word)
+    {
+        return Some(range);
     }
     let day = day_of(&parse_natural_date(
         &text,
@@ -1274,7 +1280,7 @@ pub fn evaluate_in(
         .iter()
         .flat_map(|task| task.depends_on.iter().map(String::as_str))
         .collect();
-    run.query_value = run.query_object();
+    run.query_value = run.query_object(tasks);
     run.finish(tasks).unwrap_or_else(failed)
 }
 
@@ -1542,7 +1548,7 @@ impl Run<'_> {
     }
 
     fn group(&self, tasks: &[&QueryTask]) -> Result<Vec<QueryGroup>, String> {
-        let mut buckets: Vec<(Vec<(Value, String)>, Vec<QueryTask>)> = Vec::new();
+        let mut buckets: Vec<Bucket> = Vec::new();
         let mut index: HashMap<Vec<String>, usize> = HashMap::new();
         for task in tasks {
             // A task with several values at a level stands in each group.
@@ -1691,9 +1697,14 @@ impl Run<'_> {
         .map_err(|message| format!("{message} (task “{}”)", task.text))
     }
 
-    fn query_object(&self) -> Value {
+    fn query_object(&self, tasks: &[QueryTask]) -> Value {
         let file = self.query.file.as_deref().unwrap_or("");
-        Value::Object(Rc::new(BTreeMap::from([("file", self.file_object(file))])))
+        let mut query = BTreeMap::from([("file", self.file_object(file))]);
+        if self.query.all_tasks {
+            let all = tasks.iter().map(|task| self.task_object(task)).collect();
+            query.insert("allTasks", script::list(all));
+        }
+        Value::Object(Rc::new(query))
     }
 
     fn file_object(&self, path: &str) -> Value {

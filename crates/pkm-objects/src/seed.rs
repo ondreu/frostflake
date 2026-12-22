@@ -36,7 +36,7 @@ pub fn seed_plan(today: &str) -> Vec<SeedFile> {
     }
     files.push(SeedFile {
         path: "Templates/Daily.md".into(),
-        bytes: "# {{date}}\n\n## Tasks\n\n- [ ] \n".as_bytes().to_vec(),
+        bytes: "# {{date}}\n\n## Tasks\n\n".as_bytes().to_vec(),
     });
     files.push(SeedFile {
         path: "Inbox.base".into(),
@@ -86,7 +86,7 @@ pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
     for kind in crate::object_notebook_types().types() {
         let template = match kind.name.as_str() {
             "Daily" => crate::generated_template(kind)
-                .replace("# {{title}}\n", "# {{date}}\n\n## Tasks\n\n- [ ] \n"),
+                .replace("# {{title}}\n", "# {{date}}\n\n## Tasks\n\n"),
             _ => crate::default_template(&kind.name)
                 .map(str::to_owned)
                 .unwrap_or_else(|| crate::generated_template(kind)),
@@ -151,8 +151,8 @@ views:
 const TASKS_BASE: &str = "\
 filters:
   and:
-    - 'file.hasTag(\"task\")'
-    - 'done != true'
+    - 'type == \"Task\"'
+    - 'status != \"Done\"'
 views:
   - type: table
     name: Tasks
@@ -233,7 +233,6 @@ type: Task
 status: Todo
 due:
 priority: medium
-done: false
 project: \"[[Projects/Atlas]]\"
 ---
 # Plan the week

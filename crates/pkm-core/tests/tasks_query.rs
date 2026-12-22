@@ -518,6 +518,36 @@ fn the_vaults_settings_and_the_blocks_note_reach_the_query() {
 }
 
 #[test]
+fn the_hearth_tasks_card_queries_run() {
+    let card = include_str!("../src/hearth_templates/tasks.html");
+    let views = card.split_once("const views = [").unwrap().1;
+    let queries: Vec<String> = views
+        .lines()
+        .take_while(|line| !line.starts_with("];"))
+        .filter_map(|line| line.split('"').nth(3))
+        .map(|query| query.replace("\\n", "\n"))
+        .collect();
+    assert_eq!(queries.len(), 4);
+    assert_eq!(
+        run(&queries[0])[..2],
+        ["Call Ada", "Repair pump"],
+        "open tasks, the earliest due first"
+    );
+    for query in &queries {
+        run(query);
+    }
+}
+
+#[test]
+fn a_function_sees_the_whole_vaults_tasks() {
+    // Every task whose note holds another task; the filtered list is not the whole one.
+    assert_eq!(
+        run("done\nfilter by function query.allTasks.filter((other) => other.file.path === task.file.path).length > 1"),
+        ["Buy stamps"]
+    );
+}
+
+#[test]
 fn a_broken_function_is_an_error_not_a_wrong_answer() {
     for source in [
         "filter by function task.description",

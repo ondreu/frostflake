@@ -625,6 +625,12 @@ async function slashInsert(page, query, expected, language) {
     await card.screenshot({ path: join(shots, "slash-desktop.png") });
   }
   await page.keyboard.press("Enter");
+  if (query === "/task") {
+    // A task is made in the one edit window, which writes the whole line.
+    const dialog = page.locator("dialog.task-dialog[open]");
+    await dialog.getByLabel("Task name").fill("Call Ada");
+    await dialog.getByRole("button", { name: /^(Add|Save)/ }).click();
+  }
   if (language) {
     const picker = page.locator('[data-slash-kind="languages"]');
     await picker.waitFor();
@@ -643,8 +649,8 @@ async function bytesOf(page, path) {
 }
 
 async function slashMenu(page) {
-  const task = await slashInsert(page, "/task", "- [ ] #task \n");
-  assert.equal(task, "- [ ] #task \n", "a slash Task carries the vault filter tag so the Tasks view lists it");
+  const task = await slashInsert(page, "/task", "- [ ] Call Ada #task\n");
+  assert.equal(task, "- [ ] Call Ada #task\n", "a slash Task carries the vault filter tag so the Tasks view lists it");
   const code = await slashInsert(page, "/code", "```rust\n\n```\n", "rust");
   assert.equal(code, "```rust\n\n```\n", "the chosen language is written after the backticks");
   await slashStart(page);
@@ -1374,11 +1380,8 @@ async function scenario(kind, url, workspace) {
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
   await waitForBytes(page, DAILY, encode(current));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Agent task" }).getByRole("checkbox").click();
-  const agentToday = await page.evaluate(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  });
-  current = current.replace("- [ ] Agent task [due:: 2026-12-07]", `- [x] Agent task [due:: 2026-12-07] [completion:: ${agentToday}]`);
+  // Without the vault's task tag it is an ordinary checkbox: one byte.
+  current = current.replace("- [ ] Agent task [due:: 2026-12-07]", "- [x] Agent task [due:: 2026-12-07]");
   await waitForBytes(page, DAILY, encode(current));
   current += "External line.\r\n";
   await putExternal(otherTab, DAILY, encode(current));
@@ -1530,7 +1533,7 @@ async function scenario(kind, url, workspace) {
   const pad = (value) => String(value).padStart(2, "0");
   const now = new Date();
   const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  await tasksView.getByRole("checkbox", { name: "Write the spike note: Open" }).click();
+  await tasksView.getByRole("checkbox", { name: "Write the spike note: To do" }).click();
   await waitForBytes(page, TASKS, encode(fixture[TASKS].replace(
     "- [ ] Write the spike note #task [due:: 2026-12-12] [priority:: high]",
     `- [x] Write the spike note #task [due:: 2026-12-12] [priority:: high] [completion:: ${today}]`,
@@ -2097,11 +2100,7 @@ async function scenario(kind, url, workspace) {
   slice = slice.replace("First para here.", "First para here. Typed.");
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Task one" }).getByRole("checkbox").click();
-  const sliceToday = await page.evaluate(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  });
-  slice = slice.replace("- [ ] Task one", `- [x] Task one [completion:: ${sliceToday}]`);
+  slice = slice.replace("- [ ] Task one", "- [x] Task one");
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
@@ -3272,30 +3271,29 @@ async function tasksQuery(kind, url) {
     await putExternal(page, queryPath, encode(querySource));
     await page.reload();
     await openNote(page, queryPath, "preview");
-    const queries = page.getByRole("region", { name: "Task query", exact: true });
+    const queries = page.getByRole("region", { name: "Task overview", exact: true });
     const live = queries.nth(0);
     await live.getByRole("button", { name: "Soon", exact: true }).waitFor();
-    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Soon", "Repair pump #ops"]);
+    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Soon", "Repair pump"]);
     assert.equal(await live.locator("h4").count(), 1);
-    assert.doesNotMatch(await live.textContent(), /Due 2026/);
-    await queries.nth(1).getByText("No tasks match this query.").waitFor();
+    assert.doesNotMatch(await live.textContent(), /Dec|20\d\d|Yesterday|Today|#ops #task|#task/, "a hidden due date and the task tag do not show");
+    await queries.nth(1).getByText("No task matches.").waitFor();
     assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
-    await live.getByRole("button", { name: "Refresh task query" }).click();
 
     // Ticking a rendered result completes through the one planner: the
-    // mark flips and the completion stamp is appended (the line's own
-    // emoji due form is kept), at the revision the query read; the
+    // mark flips, the completion stamp is appended and the emoji due date
+    // becomes a field, at the revision the query read; the
     // query block itself is intact.
-    await live.getByRole("checkbox", { name: "Soon: Open", exact: true }).click();
-    const completedSoon = source.replace("- [ ] Soon 📅 2026-12-11 #task", "- [x] Soon 📅 2026-12-11 #task [completion:: " + (await page.evaluate(() => {
+    await live.getByRole("checkbox", { name: "Soon: To do", exact: true }).click();
+    const completedSoon = source.replace("- [ ] Soon 📅 2026-12-11 #task", "- [x] Soon [due:: 2026-12-11] #task [completion:: " + (await page.evaluate(() => {
       const now = new Date();
       return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     })) + "]");
     await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
     // The query clears its old results while it refreshes after the write.
-    await live.getByRole("button", { name: "Repair pump #ops", exact: true }).waitFor();
-    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
+    await live.getByRole("button", { name: "Repair pump", exact: true }).waitFor();
+    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
 

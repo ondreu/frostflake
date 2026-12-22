@@ -1912,7 +1912,6 @@ lead:
 
 ## Tasks
 
-- [ ] 
 ";
 
 const MEETING_TEMPLATE: &str = "\

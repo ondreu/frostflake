@@ -69,15 +69,6 @@ function captureTitle(text: string, createdAt: string, unique: string): string {
   const clean = first.replace(/[#*_>`~[\]]/g, "").trim().slice(0, 60);
   return `${clean} — ${day} ${unique}`;
 }
-/** The core task parser reads a sort direction before the field. The Hearth
- *  Tasks template still sends `sort by due asc`; adapt that trailing form at
- *  the bridge so both web and desktop hosts see a query they can parse. */
-export function normalizeTaskQuery(source: string): string {
-  return source.split("\n").map((line) => {
-    const match = /^(\s*sort\s+by\s+)([a-z][\w-]*)\s+(asc|desc)\s*$/i.exec(line);
-    return match ? `${match[1]}${match[3]} ${match[2]}` : line;
-  }).join("\n");
-}
 /** Host failures are shaped objects, not Error instances. Keep the message
  *  the host already wrote instead of hiding it behind a generic sentence. */
 export function bridgeErrorText(error: unknown): string {
@@ -214,7 +205,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const source = boundedString(args.query, 2_000);
       if (!source) throw new Error("A task query is required.");
       if (!await allowed(capability, "Allow this artifact to query tasks?")) throw new Error("Permission denied.");
-      const result = await options.host.queryTasks(normalizeTaskQuery(source), options.today?.());
+      const result = await options.host.queryTasks(source, options.today?.());
       return result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((task) => safeTask(task, rememberTask(task),
         isNotePath(task.path) ? { token: rememberNote(task.path, capability), title: safeNoteTitle(task.path) } : null));
     }

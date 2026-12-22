@@ -377,7 +377,8 @@ try {
   assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Databases"]);
   await switcher.getByRole("button", { name: "Tags", exact: true }).tap();
   const phoneTags = home.getByRole("navigation", { name: "Tags", exact: true });
-  await phoneTags.locator('[data-tag="task"]').waitFor();
+  await phoneTags.locator('[data-tag="journal"]').waitFor();
+  assert.equal(await phoneTags.locator('[data-tag="task"]').count(), 0, "the vault's task mark is not a tag to look at");
   assert.equal(await switcher.getByRole("button", { name: "Tags", exact: true }).getAttribute("aria-pressed"), "true");
   await switcher.getByRole("button", { name: "Databases" }).click();
   // A folder notebook lists its .base files under Databases; the fixture has none yet.

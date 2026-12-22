@@ -175,12 +175,12 @@ fn repeat_calls_are_fast_and_fresh() {
         rep_qt
             .tasks
             .iter()
-            .map(|t| (t.path.clone(), t.task.line))
+            .map(|t| (t.task.path.clone(), t.task.line))
             .collect::<Vec<_>>(),
         cold_qt
             .tasks
             .iter()
-            .map(|t| (t.path.clone(), t.task.line))
+            .map(|t| (t.task.path.clone(), t.task.line))
             .collect::<Vec<_>>()
     );
     assert!(
@@ -270,14 +270,14 @@ fn repeat_calls_are_fast_and_fresh() {
         qt_renamed
             .tasks
             .iter()
-            .any(|t| t.path == "a/Renamed 0002.md"),
+            .any(|t| t.task.path == "a/Renamed 0002.md"),
         "rename not seen by query_tasks"
     );
     assert!(
         !qt_renamed
             .tasks
             .iter()
-            .any(|t| t.path == "a/b/Note 0003.md"),
+            .any(|t| t.task.path == "a/b/Note 0003.md"),
         "stale path after rename in query_tasks"
     );
 

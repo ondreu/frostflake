@@ -1176,6 +1176,7 @@ dependencies = [
  "pkm-formula",
  "pkm-syntax",
  "pkm-xlsx",
+ "regex-lite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
