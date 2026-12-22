@@ -46,11 +46,13 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   const open = useRef(false);
   /** What the open cell held, and the version it was read from: the edit is checked against these. */
   const opened = useRef<{ place: CellPlace; before: string } | null>(null);
+  /** The version the rows on screen were read from. */
+  const loaded = useRef<CellPlace>({ note, blockIndex });
   /** Versions this grid wrote itself; any other waits while a cell is open. */
   const own = useRef(new Set<string>());
   const setEditing = (next: { at: Position; draft: string } | null) => {
     if (!next) opened.current = null;
-    else if (!open.current) opened.current = { place: { note, blockIndex }, before: value(next.at) };
+    else if (!open.current) opened.current = { place: loaded.current, before: value(next.at) };
     open.current = next !== null;
     setEditingState(next);
   };
@@ -68,6 +70,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
         (next) => {
           if (!live) return;
           setBlock(next);
+          loaded.current = { note, blockIndex };
           setGrid(next.grid);
           setFormulas({ values: next.values });
         },
@@ -75,7 +78,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
       );
     } else {
       host.sheet(note.source).then(
-        (next) => { if (live) setGrid(next); },
+        (next) => { if (live) { loaded.current = { note }; setGrid(next); } },
         (error) => { if (live) setGrid({ error: errorMessage(error) }); },
       );
       // Values are display-only: the CSV is never rewritten with them.
@@ -85,7 +88,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
       );
     }
     return () => { live = false; };
-  }, [host, note.source, blockIndex, waits]);
+  }, [host, note, blockIndex, waits]);
 
   // Keep the focus on the active cell after moves and edits.
   useEffect(() => {
@@ -120,7 +123,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
     });
 
   async function commit(at: Position, next: string) {
-    const { place, before } = opened.current ?? { place: { note, blockIndex }, before: value(at) };
+    const { place, before } = opened.current ?? { place: loaded.current, before: value(at) };
     setEditing(null);
     if (next === before) return;
     onStatus("Saving…");

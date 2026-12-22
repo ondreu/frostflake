@@ -514,8 +514,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           if (wanted === was) return;
           // The rows may have been read again while the editor was open.
           const row = fresh!.groups.flatMap((group) => group.rows).find((item) => item.path === open.row.path);
-          const now = row && JSON.stringify(cellOf(fresh!, row, open.id) ?? null);
-          if (now !== undefined && now !== wanted && now !== JSON.stringify(cellOf(fresh!, open.row, open.id) ?? null)) {
+          const now = row ? JSON.stringify(cellOf(fresh!, row, open.id) ?? null) : "gone";
+          if (now !== wanted && now !== JSON.stringify(cellOf(fresh!, open.row, open.id) ?? null)) {
             setNotice({ text: t("bases.changedElsewhere", "“{name}” of {note} changed elsewhere, so “{value}” was not saved.",
               { name: choice.name, note: rowTitle(open.row), value: Array.isArray(next) ? next.join(", ") : String(next ?? "") }), problem: true });
             return;

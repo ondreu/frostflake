@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { CellConflict, CellWriter, type Position, type Unsaved } from "./cell-write";
+import { CellConflict, CellWriter, type CellMark, type Position, type Unsaved } from "./cell-write";
 import { EmbedBar } from "./embed-frame";
 import { FullScreen } from "./fullscreen";
 import { inPlaceCellEditable, inferColumnType, selectsCell } from "./grid-tools";
@@ -34,7 +34,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   const [rows, setRows] = useState<string[][] | null>(null);
   const [values, setValues] = useState<(string | null)[][]>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const [cell, setCellState] = useState<Position & { before: string } | null>(null);
+  const [cell, setCellState] = useState<Position & { before: string; mark: CellMark } | null>(null);
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [all, setAll] = useState(false);
   const [large, setLarge] = useState(false);
@@ -51,7 +51,6 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   // While a cell is open the table stays as it was opened: what is typed is
   // checked against that version, not written into whatever stands there now.
   const open = cell !== null;
-  useEffect(() => { if (!open) writer.adopt({ note, blockIndex }); }, [writer, note, blockIndex, open]);
 
   useEffect(() => {
     if (open) return;
@@ -62,18 +61,19 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
         if (!live) return;
         if ("error" in next.grid) { setProblem(next.grid.error); return; }
         setProblem(null);
+        writer.adopt({ note, blockIndex });
         setRows(writer.over(next.grid.rows));
         setValues(next.values);
       }, failed);
     } else {
       host.sheet(note.source).then((next) => {
         if (!live) return;
-        if ("error" in next) setProblem(next.error); else { setProblem(null); setRows(writer.over(next.rows)); }
+        if ("error" in next) setProblem(next.error); else { setProblem(null); writer.adopt({ note, blockIndex }); setRows(writer.over(next.rows)); }
       }, failed);
       host.sheetFormulas(note.source).then((next) => { if (live && !("error" in next)) setValues(next.values); }, () => undefined);
     }
     return () => { live = false; };
-  }, [host, writer, note.source, blockIndex, open]);
+  }, [host, writer, note, blockIndex, open]);
 
   if (!rows) return problem
     ? <p className="notice" role="alert">{t("csv.unreadable", "This table cannot be shown: {reason}", { reason: problem })}</p>
@@ -85,7 +85,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   const complete = shown === rows.length;
   const raw = (at: Position) => rows[at.row]?.[at.column] ?? "";
   /** Opens a cell, keeping what it held then: a change from elsewhere meanwhile is noticed. */
-  const setCell = (next: Position | null) => { token.current += 1; setCellState(next && { ...next, before: raw(next) }); };
+  const setCell = (next: Position | null) => { token.current += 1; setCellState(next && { ...next, before: raw(next), mark: writer.mark() }); };
   const formula = (at: Position) => raw(at).startsWith("=");
   const visible = rows.map((row, r) => row.map((text, c) => text.startsWith("=") ? values[r]?.[c] ?? "" : text));
   const numeric = Array.from({ length: width }, (_, column) => inferColumnType(visible, column) === "number" && visible.slice(1).some((row) => row[column]?.trim()));
@@ -116,11 +116,11 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
     const align = numeric[at.column] ? "num" : undefined;
     if (cell?.row === at.row && cell.column === at.column) {
       const opened = token.current;
-      const { before } = cell;
+      const { before, mark } = cell;
       const close = (element: HTMLElement) => {
         const next = element.textContent ?? "";
         setCell(null);
-        if (next !== before) void writer.write(at, before, next);
+        if (next !== before) void writer.write(at, before, next, mark);
       };
       return <Tag key={at.column} className={align} aria-label={label} {...inPlaceCellEditable(true, canWrite)}
         ref={(node: HTMLTableCellElement | null) => {
@@ -161,6 +161,10 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   }
   const line = (row: number) => <tr key={row}>{Array.from({ length: width }, (_, column) => cellView({ row, column }))}</tr>;
 
+  // The open cell keeps its row, also a new one and one that is gone from the file.
+  const lines = Array.from({ length: Math.max(0, shown - 1) }, (_, row) => row + 1);
+  if (cell && cell.row >= Math.max(1, shown)) lines.push(cell.row);
+
   const label = name ?? t("csv.table", "CSV table");
   const adding = canWrite && complete;
   return <div className="note-table csv-table" data-csv-table={blockIndex ?? name} contentEditable={false}>
@@ -170,7 +174,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
     <div className="table-body" data-adding={adding ? "" : undefined}>
       <div className="u-table"><table ref={table}>
         <thead>{line(0)}</thead>
-        <tbody>{Array.from({ length: Math.max(0, shown - 1) }, (_, row) => line(row + 1))}{complete && cell?.row === rows.length && line(rows.length)}</tbody>
+        <tbody>{lines.map(line)}</tbody>
       </table></div>
       {adding && <button type="button" className="table-edge-add row" aria-label={t("grid.addRow", "Add row")} title={t("grid.addRow", "Add row")}
         onClick={() => { setCell({ row: rows.length, column: 0 }); }}>+</button>}

@@ -110,6 +110,9 @@ export function put(rows: Rows, at: Position, value: string): Rows {
 /** A cell that was not saved, what was typed there, and why. */
 export type Unsaved = { at: Position; value: string; error: unknown; undo: boolean };
 
+/** When a cell was opened, among the changes made elsewhere. */
+export type CellMark = { steps: { before: CellPlace; after: CellPlace }[]; from: number };
+
 /** What a table in a note shows and saves: one write after another, each checked against the file. */
 export class CellWriter {
   private host: CellHost;
@@ -120,6 +123,8 @@ export class CellWriter {
   /** After a failed write, what the file holds where a later write in the queue expects the failed value. */
   private held = new Map<string, string>();
   private problems = new Map<string, Unsaved>();
+  /** What others changed since the last version taken over, in order: a cell opened before a step is looked for across it. */
+  private steps: { before: CellPlace; after: CellPlace }[] = [];
   private done: { at: Position; before: string; after: string; rows: Rows }[] = [];
   /** Every version seen so far: one of them that comes late is not news. */
   private known = new Set<string>();
@@ -139,10 +144,10 @@ export class CellWriter {
     if (place.note.path !== this.place.note.path) { this.done = []; this.known.clear(); }
     else if (this.known.has(place.note.revision)) return;
     this.known.add(place.note.revision);
-    if (!this.waiting.length) { this.place = place; return; }
+    if (!this.waiting.length) { this.place = place; this.steps = []; return; }
     // A cell still being saved is checked against the version it was typed over.
     const from = this.place;
-    void this.enqueue(async () => { if (this.place === from) this.place = place; });
+    void this.enqueue(async () => { if (this.place === from) this.follow(place); });
   }
 
   /** `rows` from the file, with what is still being saved on top. */
@@ -153,7 +158,10 @@ export class CellWriter {
 
   canUndo = () => this.done.length > 0;
 
-  write(at: Position, before: string, value: string): Promise<void> {
+  /** Taken when a cell is opened, and given back when it is written. */
+  mark = (): CellMark => ({ steps: this.steps, from: this.steps.length });
+
+  write(at: Position, before: string, value: string, mark = this.mark()): Promise<void> {
     const wait = { at, value };
     this.waiting.push(wait);
     this.view.show((rows) => put(rows, at, value));
@@ -161,6 +169,9 @@ export class CellWriter {
       const expected = this.held.get(key(at)) ?? before;
       this.held.delete(key(at));
       try {
+        for (const { before, after } of mark.steps.slice(mark.from)) {
+          if (!sameCell(await readRows(this.host, before), await readRows(this.host, after), at)) throw new CellConflict(this.place);
+        }
         await this.save(at, expected, value);
         this.waiting.splice(this.waiting.indexOf(wait), 1);
         const rows = await readRows(this.host, this.place).catch(() => null);
@@ -195,7 +206,10 @@ export class CellWriter {
   }
 
   private async save(at: Position, before: string, value: string) {
-    this.place = await writeCell(this.host, this.place, at, before, value);
+    const from = this.place;
+    const { previous, ...place } = await writeCell(this.host, from, at, before, value);
+    if (previous !== from.note.source) this.steps.push({ before: from, after: { ...place, note: { ...place.note, source: previous } } });
+    this.place = place;
     this.known.add(this.place.note.revision);
     if (this.problems.delete(key(at))) this.view.unsaved([...this.problems.values()]);
     this.view.saved(this.place);
@@ -210,11 +224,16 @@ export class CellWriter {
     const rows = await readRows(this.host, place).catch(() => null);
     if (!rows) return;
     if (place.note.revision !== this.place.note.revision) {
-      this.place = place;
+      this.follow(place);
       this.known.add(place.note.revision);
       this.view.saved(place);
     }
     this.view.show(() => this.over(rows));
+  }
+
+  private follow(place: CellPlace) {
+    this.steps.push({ before: this.place, after: place });
+    this.place = place;
   }
 
   private enqueue(job: () => Promise<void>): Promise<void> {

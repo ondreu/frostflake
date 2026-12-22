@@ -441,6 +441,15 @@ if (options.only !== "phone") {
     await page.getByText(/changed elsewhere, so “130” was not saved/).first().waitFor();
     assert.equal(await read(page, file), text);
   });
+  await check("a property is not written over when its row left the view meanwhile", async () => {
+    const file = "Projects/Rime.md";
+    await at(page, "base").getByText("80", { exact: true }).click();
+    await page.getByRole("dialog").getByRole("textbox").fill("90");
+    const text = await elsewhere(file, (was) => was.replace("type: Project", "type: Closed").replace("budget: 80", "budget: 85"));
+    await page.keyboard.press("Enter");
+    await page.getByText(/changed elsewhere, so “90” was not saved/).first().waitFor();
+    assert.equal(await read(page, file), text);
+  });
   await focusOn(page, "marked");
   await check("editing an overview changes its fence alone, a hidden mark before the text included", async () => {
     await at(page, "marked").getByRole("button", { name: "Edit overview" }).click();
