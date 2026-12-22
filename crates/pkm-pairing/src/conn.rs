@@ -7,7 +7,12 @@
 /// Hello/Proof/PAKE: 64 KiB is far above them (each is under a KiB) and
 /// far below anything worth buffering for a stranger.
 pub const PRE_AUTH_CAP: u64 = 64 * 1024;
-/// The largest message a peer may announce once its proof has verified
+/// The largest message a peer may announce once its proof has verified but
+/// before both sides agree that it is a member (`ROSTER_CAP`). Anybody can
+/// prove a key of their own, so until then only the membership operations
+/// are let through: a few hundred bytes each, thousands of them.
+pub const ROSTER_CAP: u64 = 4 * 1024 * 1024;
+/// The largest message a member may announce
 /// (`AUTH_CAP`). History moves in rounds capped by entry content (see
 /// `pkm_mesh::session::MAX_HISTORY_CHUNK`), but one oversized entry
 /// always moves whole, so the round cap bounds *sender-selected*
@@ -24,9 +29,12 @@ pub trait Conn {
     fn send(&mut self, message: &[u8]) -> std::io::Result<()>;
     fn recv(&mut self) -> std::io::Result<Vec<u8>>;
     /// Raises the announce cap applied by subsequent [`recv`] calls
-    /// from [`PRE_AUTH_CAP`] to [`AUTH_CAP`]. The session calls this
+    /// from [`PRE_AUTH_CAP`] to [`ROSTER_CAP`]. The session calls this
     /// only after the peer's proof over this connection's binding
-    /// verifies; transports without a phase gate keep the default
+    /// verifies.
+    fn proved(&mut self) {}
+    /// Raises the cap to [`AUTH_CAP`]. The session calls this only after
+    /// both sides said that the other is a member; transports without a phase gate keep the default
     /// no-op (their `recv` already enforces [`AUTH_CAP`]).
     fn authenticate(&mut self) {}
     /// A value both ends of this connection share and nobody else can
