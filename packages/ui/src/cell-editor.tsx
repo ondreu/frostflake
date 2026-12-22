@@ -7,7 +7,7 @@ import type { Node as PMNode, Schema } from "@tiptap/pm/model";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { PARAGRAPH } from "./block-model";
-import { planDocument } from "./block-writer";
+import { barsEscaped, planDocument } from "./block-writer";
 import { buildUnit } from "./edit-map";
 import type { FormatMark } from "./format-bar";
 import { applyPatches } from "./history";
@@ -56,9 +56,7 @@ function openView(mount: HTMLElement, latest: { current: Props }): () => void {
     const line = doc.child(0);
     if (line.content.eq(start.content)) return raw;
     const { patches } = planDocument(bytes, [unit], [{ type: "heading", unit, lead: null, map, ...textAndMarks(line) }]);
-    return applyPatches(raw, patches.map((patch) => ({ ...patch, startByte: patch.startByte - cell.start, endByte: patch.endByte - cell.start }))).trim()
-      // A bar would end the cell, inside code and links as well.
-      .replace(/(\\*)\|/g, (bar, slashes: string) => slashes.length % 2 ? bar : `${slashes}\\|`);
+    return barsEscaped(applyPatches(raw, patches.map((patch) => ({ ...patch, startByte: patch.startByte - cell.start, endByte: patch.endByte - cell.start }))).trim());
   };
   let closed = false;
   const done = (value: boolean, key?: "Tab" | "Enter", shift = false) => {

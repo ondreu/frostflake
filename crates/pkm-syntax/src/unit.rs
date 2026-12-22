@@ -703,6 +703,31 @@ mod unit_tests {
     }
 
     #[test]
+    fn an_escaped_backslash_before_an_escaped_bar_in_a_cell_is_one_backslash() {
+        for (raw, shown) in [
+            (r"a\\\|b", r"a\|b"),
+            (r"\\\|", r"\|"),
+            (r"a\|\*b", "a|*b"),
+            (r"a\\\\\|b", r"a\\|b"),
+            (r"x\\\| y", r"x\| y"),
+        ] {
+            let source = format!("| h |\n| - |\n| {raw} |\n");
+            let tree = parse(&source);
+            let data = unit_data(&source, &tree, 0..source.len());
+            assert_eq!(data.cells[1].len(), 1);
+            let text: String = data.cells[1][0]
+                .inline
+                .iter()
+                .map(|node| match node {
+                    Inline::Text { text, .. } => text.as_str(),
+                    _ => "?",
+                })
+                .collect();
+            assert_eq!(text, shown, "{raw}");
+        }
+    }
+
+    #[test]
     fn every_inline_node_slices_its_source() {
         let source = "A **bold *and* nested** and `code` with [[Note|label]] and [link](x.md).\n\n| a | `b|c` |\n| --- | --- |\n| d | e |\n";
         let tree = parse(source);

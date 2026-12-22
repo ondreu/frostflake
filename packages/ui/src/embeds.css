@@ -200,6 +200,8 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
     border-top: 1px solid var(--color-border); background: var(--color-surface); }
   .table-dock button { flex: 1; display: grid; justify-items: center; gap: 2px; min-height: 48px; padding: 4px; border: 0; border-radius: var(--radius-control); background: none; box-shadow: none; color: var(--color-text); font-size: var(--type-meta); }
   .table-dock .icon { width: 20px; height: 20px; }
+  /* The note's own bar gives way to the table's tools; it keeps its room, so that no line moves. */
+  body:has(> .table-dock) .phone-shell :is(.phone-bar, .phone-foot) { visibility: hidden; }
 }
 
 /* A page from the web: its address and the way out are always in sight, because some sites refuse to be shown here. */

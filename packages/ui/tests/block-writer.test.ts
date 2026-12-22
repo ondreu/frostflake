@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildUnit, type CharMap } from "../src/edit-map.ts";
-import { planDocument, sliceMap, type LiveBlock } from "../src/block-writer.ts";
+import { barsEscaped, planDocument, sliceMap, type LiveBlock } from "../src/block-writer.ts";
 import { applyPatches } from "../src/history.ts";
 
 // Plain-text notes only: every shape of Markdown is tried against the real
@@ -87,4 +87,46 @@ test("a line made an item leaves the blank line above a list nobody touched", ()
   Object.assign(made.blocks[0], { type: "list_item", lead: "- " });
   Object.assign(made.blocks[1], { type: "list_item", lead: "- " });
   assert.equal(made.write(), "- one\n- two\n\n- a\n- b\n");
+});
+
+/** The first block with `added` typed at `at` (the end by default). */
+const typed = (source: string, added: string, at = Infinity, marks?: string): string => {
+  const made = note(source);
+  const [block] = made.blocks;
+  const place = Math.min(at, block.text.length);
+  block.text = block.text.slice(0, place) + added + block.text.slice(place);
+  block.marks.splice(place, 0, ...Array(added.length).fill(marks ?? ""));
+  return made.write();
+};
+
+test("hidden bytes at the edges of a text stay when something is typed there", () => {
+  assert.equal(typed("words ^my-id\n", "X"), "wordsX ^my-id\n");
+  assert.equal(typed("words <u>x</u>\n", "X"), "words <u>x</u>X\n");
+  assert.equal(typed("- H<sub>2</sub>\n", "X"), "- H<sub>2</sub>X\n");
+  assert.equal(typed("- <u>x</u> w\n", "X", 0), "- X<u>x</u> w\n");
+});
+
+test("a typed backslash stays a backslash", () => {
+  assert.equal(typed("abc\n", "\\*"), "abc\\\\\\*\n");
+  assert.equal(typed("abc\n", "\\"), "abc\\\n");
+  const made = note("one\n");
+  const block = fresh("paragraph", "", "ab\\ c");
+  block.marks = ["strong", "strong", "strong", "", ""];
+  made.blocks.push(block);
+  assert.equal(made.write(), "one\n\n**ab\\\\** c\n");
+});
+
+test("a bracket typed in a link's text does not end the link", () => {
+  for (const [text, want] of [["te]xt", "te\\]xt"], ["te[xt", "te\\[xt"], ["te[a]xt", "te\\[a\\]xt"]]) {
+    const made = note("one\n");
+    const block = fresh("paragraph", "", text);
+    block.marks = Array(text.length).fill("link:u");
+    made.blocks.push(block);
+    assert.equal(made.write(), `one\n\n[${want}](u)\n`);
+  }
+});
+
+test("a bar typed in a table cell keeps the backslash before it", () => {
+  assert.equal(barsEscaped(typed("a\n", "\\|").trim()), "a\\\\\\|");
+  assert.equal(barsEscaped("a | b \\| c"), "a \\| b \\| c");
 });

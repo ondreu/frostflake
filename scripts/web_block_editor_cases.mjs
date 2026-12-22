@@ -1,8 +1,8 @@
 // Notes, what a person does to them, and the exact bytes (and the blocks in sight)
-// that must come of it. `c(name, note, keys and clicks, bytes, blocks)`.
+// that must come of it. `c(name, note, keys and clicks, bytes, blocks, blocks after reopening)`.
 const P = "# T\n\nalpha beta gamma\n\nsecond line here\n";
 export const cases = [];
-const c = (name, src, run, want, shows) => cases.push({ name, src, run, want, shows });
+const c = (name, src, run, want, shows, reopened = shows) => cases.push({ name, src, run, want, shows, reopened });
 // typing
 c("type fast end", P,
   async (r) => { await r.click(1); await r.type(" příliš žluťoučký kůň úpěl"); }, P.replace("gamma", "gamma příliš žluťoučký kůň úpěl"));
@@ -327,7 +327,7 @@ c("dragging in one block selects text", two,
   }, two.replace("two", "Xo"));
 c("formula closes on its last dollar", two,
   async (r) => { await r.click(1); await r.press("Enter"); await r.type("$$\nx^2\n$$", 60); }, two.replace("two\n", () => "two\n\n$$\nx^2\n$$\n"),
-  ["paragraph:one", "paragraph:two", "math_block:", "paragraph:", "paragraph:three"]);
+  ["paragraph:one", "paragraph:two", "math_block:", "paragraph:", "paragraph:three"], ["paragraph:one", "paragraph:two", "math_block:x2", "paragraph:three"]);
 c("dollars in a sentence stay", two,
   async (r) => { await r.click(1); await r.type(" costs 5$ or $6"); }, two.replace("two", "two costs 5$ or $6"));
 c("every mark is one press on the bar", two,
@@ -418,3 +418,21 @@ c("Backspace after a task selects it before it removes it", chores,
 c("a pasted task is a panel", two,
   async (r) => { await r.click(1); await r.press("Enter"); await r.paste("- [ ] Call Ada [due:: 2030-01-02] #task"); await r.press("ArrowDown"); await r.press("ArrowDown"); await panels(r, 1); },
   "one\n\ntwo\n\n- [ ] Call Ada [due:: 2030-01-02] #task\n\nthree\n");
+// hidden bytes, quotes with layout, and typed Markdown signs: the bytes, and the same words after reopening
+const typeAt = (text, block = 0, at) => async (r) => { await r.click(block, at); await r.type(text); };
+c("typed after a word before a block id", "words ^my-id\n", typeAt("X"), "wordsX ^my-id\n", ["paragraph:wordsX"]);
+c("typed after an item before its id", "- it ^id\n", typeAt("X"), "- itX ^id\n", ["bullet:itX"]);
+c("typed after underlined words", "words <u>x</u>\n", typeAt("X"), "words <u>x</u>X\n", ["paragraph:words xX"]);
+c("typed after a low number", "H<sub>2</sub>\n", typeAt("X"), "H<sub>2</sub>X\n", ["paragraph:H2X"]);
+c("typed at the end of a quote's inner list", "> - x\n>   - y\n", typeAt("Z"), "> - x\n>   - yZ\n", ["quote:• x\u00a0\u00a0• yZ"]);
+const fenced = "> a\n> ```js\n> b\n> ```\n";
+c("typed above a quote's code", fenced, typeAt("Z", 0, 1), "> aZ\n> ```js\n> b\n> ```\n", ["quote:aZb"]);
+c("typed in a quote's code", fenced, typeAt("Z"), "> a\n> ```js\n> bZ\n> ```\n", ["quote:abZ"]);
+c("typed backslash and star", "abc\n", typeAt("\\*"), "abc\\\\\\*\n", ["paragraph:abc\\*"]);
+c("typed backslash at the end of bold", "x **abc** d\n", typeAt("\\", 0, 5), "x **abc\\\\** d\n", ["paragraph:x abc\\ d"]);
+c("typed closing bracket in a link", "[text](u) z\n", typeAt("]", 0, 2), "[te\\]xt](u) z\n", ["paragraph:te]xt z"]);
+c("typed opening bracket in a link", "[text](u) z\n", typeAt("[", 0, 2), "[te\\[xt](u) z\n", ["paragraph:te[xt z"]);
+c("typed after what looks like a fence", "~~~\ncode\n```\n", typeAt("X"), "~~~\ncode\n```X\n", ["fence:code\n```X"]);
+const water = "a\n\n| h |\n| --- |\n| H<sub>2</sub> |\n\nb\n";
+c("typed after a low number in a cell", water, async (r) => { await cell(r,"1:0").click(); await r.press("End"); await r.type("X"); await r.click(0); }, water.replace("</sub>", "</sub>X"));
+c("typed backslash and bar in a cell", tbl, async (r) => { await cell(r,"2:1").click(); await r.type("a\\|b"); await r.click(0); await r.wait(400); await r.page.reload(); await cell(r,"2:1").waitFor(); const shown = (await cell(r,"2:1").innerText()).trim(); if (shown !== "a\\|b") throw new Error("the cell shows " + shown); }, tbl.replace("| `c` | |", "| `c` | a\\\\\\|b|"));

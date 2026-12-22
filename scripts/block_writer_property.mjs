@@ -6,7 +6,7 @@
 //   node --experimental-strip-types scripts/block_writer_property.mjs [wasm] [--seeds 1,2] [--runs 8000]
 import { readFileSync } from "node:fs";
 import { buildPlain, buildUnit, fenceBody, isAtomKey, markKey, marksOf } from "../packages/ui/src/edit-map.ts";
-import { isUnwritten, joinMaps, mapPosition, planDocument, sliceMap } from "../packages/ui/src/block-writer.ts";
+import { barsEscaped, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap } from "../packages/ui/src/block-writer.ts";
 import { applyPatches } from "../packages/ui/src/history.ts";
 
 const option = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
@@ -36,6 +36,9 @@ const NOTES = [
   "- one\n- two **b**\n  - kid\n\nend\n", "> quote *it*\n> more\n\np\n", "# H *i*\ntext\n", "příliš žluť 😀 **😀b** x\n", "1. a\n2. b\n",
   "p\n\n```js\nlet a\nb\n```\n\nq\n", "T *x*\n===\n\nz\n", "a %%c%% b **c%%d%%e** f\r\n\r\ng\r\n", "__under__ _em_ x\n", "(**\"q\"**) \"**foo**\", x\n",
   "x H<sub>2</sub>O &amp; **a <u>b</u>** \\&amp; x ^id\n", "## head *x* ##\n", "> a\n> - b **c**\n> - [ ] d\n> ### e\n",
+  "> - x\n>   - y *z*\n> - w\n", "> a\n> ```js\n> let b\n> c\n> ```\n> d **e**\n", "> ~~~\n> a\n> ```\n> b\n> ~~~\n", "> - x\n>   - y\n> \n> ```\n> b\n> ```\n",
+  "words ^my-id\n", "- it **b** ^id\n- two\n", "## h ^id\n", "words <u>x</u>\n", "a <u>**b** c</u> d <sub>2</sub>\n", "- H<sub>2</sub>O\n",
+  "[te **xt** a](u) z\n", "[a [b] c](u) z\n", "**abc** d *e*\n", "~~~\ncode\n```\n~~~\n", "````\na\n```\n````\n",
 ];
 
 let state = 0;
@@ -101,12 +104,14 @@ function change(note, lists) {
   const kind = random();
   if (kind < 0.35) {
     const beside = block.marks[p - 1] ?? block.marks[p] ?? "";
-    splice(p, 0, pick(["x", " ", "word", "Ž", "a b"]), code ? "" : pick(["", isAtomKey(beside) ? "" : beside, "strong", "em"]));
+    splice(p, 0, pick(["x", " ", "word", "Ž", "a b", "\\", "[", "]", "|", "\\*", "\\|", "a]b"]), code ? "" : pick(["", isAtomKey(beside) ? "" : beside, "strong", "em"]));
   } else if (kind < 0.6) splice(p, end - p, "", "");
   else if (code) return;
   else if (kind < 0.8) {
     const type = pick(["strong", "em", "del", "mark", "code"]);
     const on = random() < 0.7;
+    // Code that holds a backtick shows the spaces its longer delimiters need.
+    if (type === "code" && block.text.slice(p, end).includes("`")) return;
     for (let at = p; at < end; at += 1) {
       const atom = isAtomKey(block.marks[at]);
       if (atom && type === "code") continue;
@@ -138,7 +143,7 @@ function seen(blocks, bytes, loose) {
   return JSON.stringify(blocks.filter((block) => !(bytes && isUnwritten(bytes, block))).map((block) => {
     let { text } = block;
     // Typed in front of a quote's own bullet, or at the end of an id, the characters are read anew.
-    if (loose) text = text.replace(/\uFFFC|- |\[ \] ?|\s\^\w+\s*$/g, " ");
+    if (loose) text = text.replace(/\uFFFC|- |\[ \] ?|(^|\s)\^[\w-]+\s*$/g, " ");
     return [block.type === "list_paragraph" ? "paragraph" : block.type, text.replace(/\s+/g, " ").trim()];
   }));
 }
@@ -147,7 +152,9 @@ function check(note, loose) {
   const wanted = seen(note.blocks, note.bytes, loose);
   const { out, placed } = write(note);
   // A line that now opens with an HTML tag is a block of HTML, and a mark over a heading in a quote is none: the core's reading, not a loss.
-  if (/(^|\n)<\/?(sub|u)>/.test(out) || /> #.*[=*`~]/.test(out)) return false;
+  if (/(^|\n) *<\/?(sub|u)>/.test(out) || /> #.*[=*`~]/.test(out)) return false;
+  // Text pulled into a quote's code shows its links, tags and comments as they are written.
+  if ([...out.matchAll(/^> (```|~~~)[^\n]*\n([\s\S]*?)^> \1/gm)].some(([, , body]) => /\[\[|%%|&amp;|<\/?(sub|u)>/.test(body))) return false;
   const next = open(out);
   const got = seen(next.blocks, null, loose);
   if (wanted !== got) throw new Error(`reads differently\n  want ${wanted}\n  got  ${got}\n  note ${JSON.stringify(out)}`);
@@ -157,12 +164,60 @@ function check(note, loose) {
     for (let i = 0; i < map.text.length; i += 1) {
       if (Number.isNaN(map.right[i]) || Number.isNaN(map.left[i + 1]) || isAtomKey(map.marks[i]) || map.marks[i] === "\0unwritten") continue;
       const raw = decoder.decode(next.bytes.subarray(map.right[i], map.left[i + 1]));
-      if (raw !== map.text[i] && raw !== `\\${map.text[i]}` && !(/^\r?\n[ \t>]*$/.test(raw) && /\s/.test(map.text[i]))) {
+      if (raw !== map.text[i] && raw !== `\\${map.text[i]}` && !(/^(> )?\r?\n[ \t>`~\r\n]*$/.test(raw) && /\s/.test(map.text[i]))) {
         throw new Error(`character ${i} maps to ${JSON.stringify(raw)} in ${JSON.stringify(out)}`);
       }
     }
   }
   return true;
+}
+
+const CELLS = ["", "a", "H<sub>2</sub>", "a \\| b", "**b** c", "[t **x**](u) z", "a \\\\ b", "*i* <u>x</u>"];
+
+/** One cell of a table, as cell-editor.tsx writes it: it stays one cell and shows what was typed. */
+function checkCell() {
+  const raw = pick(CELLS);
+  const head = "| h | k |\n| - | - |\n| ";
+  const open = (text) => {
+    const source = `${head}${text} | z |\n`;
+    const bytes = encoder.encode(source);
+    const row = parse(source)[0].cells[1];
+    if (row.length !== 2 || decoder.decode(bytes.subarray(row[1].start, row[1].end)) !== "z") throw new Error(`the row has other cells: ${source}`);
+    const [cell] = row;
+    const unit = { kind: "heading", level: 1, start: cell.start, end: cell.end, content_start: cell.start, content_end: cell.end, inline: cell.inline, cells: [] };
+    return { bytes, unit, cell, map: buildUnit(bytes, unit).map };
+  };
+  const { bytes, unit, cell, map } = open(raw);
+  const block = { type: "heading", unit, lead: null, map, text: map.text, marks: [...map.marks], raws: [] };
+  for (let steps = 1 + below(3); steps > 0; steps -= 1) {
+    const at = pick([0, below(block.text.length + 1), block.text.length]);
+    const count = random() < 0.3 ? below(3) : 0;
+    const text = pick(["X", "\\", "\\|", "|", "[", "]", " ", "\\*", "Ž"]);
+    block.text = block.text.slice(0, at) + text + block.text.slice(at + count);
+    block.marks.splice(at, count, ...Array(text.length).fill(pick(["", block.marks[at - 1] ?? ""])));
+  }
+  const { patches } = planDocument(bytes, [unit], [block]);
+  const text = barsEscaped(applyPatches(raw, patches.map((patch) => ({ ...patch, startByte: patch.startByte - cell.start, endByte: patch.endByte - cell.start }))).trim());
+  const plain = (shown) => shown.replace(/\s+/g, " ").trim();
+  const got = plain(open(text).map.text);
+  if (got !== plain(block.text)) throw new Error(`the cell reads differently\n  from ${raw}\n  want ${plain(block.text)}\n  got  ${got}\n  cell ${text}`);
+}
+
+/** One letter typed into a note, wherever a caret can stand, changes its own line and no other byte. */
+function checkLine() {
+  const source = pick(NOTES);
+  const note = open(source);
+  const block = pick(note.blocks.filter((each) => each.type !== "atom"));
+  const at = outsideSurrogate(block.text, below(block.text.length + 1));
+  block.text = `${block.text.slice(0, at)}X${block.text.slice(at)}`;
+  block.marks.splice(at, 0, "");
+  block.raws.splice(at, 0, "");
+  const { out } = write(note);
+  const [before, after] = [source.split("\n"), out.split("\n")];
+  const other = after.findIndex((line, i) => line !== before[i]);
+  if (after.length !== before.length || other < 0 || after.some((line, i) => i !== other && line !== before[i]) || !after[other].includes("X")) {
+    throw new Error(`more than its line changed\n  from ${JSON.stringify(source)}\n  to   ${JSON.stringify(out)}`);
+  }
 }
 
 let failed = 0;
@@ -172,7 +227,7 @@ for (const seed of SEEDS) {
   for (let run = 0; run < RUNS && failed < 5; run += 1) {
     let source = pick(NOTES) + (random() < 0.5 ? (random() < 0.5 ? "\n" : "") + pick(NOTES) : "");
     if (source.includes("\r")) source = source.replace(/\r?\n/g, "\r\n");
-    const lists = source.includes("> - b");
+    const lists = /> (- |```|~~~)/.test(source);
     try {
       const note = open(source);
       if (write(note).patches.length) throw new Error("an unedited note is changed");
@@ -181,6 +236,15 @@ for (const seed of SEEDS) {
     } catch (error) {
       failed += 1;
       console.error(`FAIL seed ${seed} run ${run}: ${JSON.stringify(source)}\n  ${error.message}`);
+    }
+  }
+}
+for (const seed of SEEDS) {
+  state = seed;
+  for (let run = 0; run < RUNS / 4 && failed < 10; run += 1) {
+    try { checkCell(); checkLine(); } catch (error) {
+      failed += 1;
+      console.error(`FAIL seed ${seed} single ${run}: ${error.message}`);
     }
   }
 }

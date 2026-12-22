@@ -45,6 +45,11 @@ async function typing(shard) {
     await rig.wait(1150);
     await rig.saved(each.want, "after the autosave");
     if (each.shows) await rig.shows(each.shows, "after the autosave");
+    if (!each.shows) return;
+    await rig.page.reload();
+    await rig.page.waitForFunction(() => window.pkmSpike, null, { timeout: 30_000 });
+    await rig.note(path(i));
+    await rig.shows(each.reopened, "after reopening");
   });
   await rig.page.context().close();
 }
@@ -122,7 +127,7 @@ async function still(phone) {
 
 async function onPhone() {
   const start = "# T\n\none\n\ntwo\n\nthree\n";
-  const rig = await Rig.open(browser, url, { "a.md": start, "b.md": start, "c.md": "- a\n- b\n- c\n" }, { phone: true });
+  const rig = await Rig.open(browser, url, { "a.md": start, "b.md": start, "c.md": "- a\n- b\n- c\n", "d.md": "one\n\n| a | b |\n| --- | --- |\n| c | d |\n" }, { phone: true });
   const tool = (label) => rig.page.getByRole("toolbar", { name: "Formatting" }).getByRole("button", { name: label, exact: true });
   const select = async (index, more) => {
     await rig.click(index);
@@ -144,6 +149,21 @@ async function onPhone() {
     await rig.saved("# T\n\nthree\n\none\n\ntwo\n");
     await tool("Delete block").click();
     await rig.saved("# T\n\nthree\n");
+  });
+  await attempt(rig, "phone: a table's tools stand alone at the bottom", async () => {
+    await rig.note("d.md");
+    const { page } = rig;
+    const cell = page.locator(".preview [data-cell='1:0']");
+    const was = await cell.boundingBox();
+    await cell.tap();
+    await page.locator(".table-dock").waitFor();
+    const seen = await page.locator(".phone-shell :is(.phone-bar, .phone-foot, .phone-tools)").evaluateAll((bars) =>
+      bars.filter((bar) => bar.getClientRects().length && getComputedStyle(bar).visibility !== "hidden").map((bar) => bar.className));
+    assert.deepEqual(seen, [], "another bar shows behind the table's tools");
+    assert.deepEqual(await cell.boundingBox(), was, "the table moved");
+    if (process.env.PROBE_SHOT) await page.screenshot({ path: process.env.PROBE_SHOT });
+    await page.keyboard.press("Escape");
+    await page.locator(".phone-shell .phone-bar").waitFor();
   });
   await attempt(rig, "phone: selected items indent", async () => {
     await rig.note("c.md");

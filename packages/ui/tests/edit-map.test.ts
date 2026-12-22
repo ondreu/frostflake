@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ATOM, ATOM_KEY, EditMapError, buildPlain, buildUnit, byteAt, cellStep, changes, continuation, dressed, fenceBody, markKey, readings, shiftMap, tableStep, utf16At, type CharMap, type Step } from "../src/edit-map.ts";
+import { ATOM, ATOM_KEY, EditMapError, buildPlain, buildUnit, byteAt, cellStep, changes, closesFence, continuation, dressed, fenceBody, markKey, readings, shiftMap, tableStep, utf16At, type CharMap, type Step } from "../src/edit-map.ts";
 import * as editMap from "../src/edit-map.ts";
 
 type UnitLike = Parameters<typeof buildUnit>[1];
@@ -376,4 +376,23 @@ test("a block's id and a heading's closing marks are not part of its text", () =
   assert.equal(map.text, "Head");
   assert.equal(map.right[4], 7, "typing at the end goes before the closing marks");
   assert.equal(shownOf("heading", "## C#", 3).map.text, "C#");
+});
+
+test("a code block is closed only by its own fence", () => {
+  assert.equal(closesFence("~~~", "```"), false);
+  assert.equal(closesFence("````js", "```"), false);
+  assert.equal(closesFence("```js", "````"), true);
+  assert.equal(closesFence("  ~~~", "~~~ "), true);
+  for (const [source, code] of [["~~~\ncode\n```", "code\n```"], ["````\ncode\n```", "code\n```"], ["~~~\ncode\n~~~", "code"]]) {
+    const bytes = new TextEncoder().encode(source);
+    const body = fenceBody(bytes, { kind: "fence", content_start: 0, content_end: bytes.length } as Parameters<typeof fenceBody>[1]);
+    assert.equal(new TextDecoder().decode(bytes.subarray(body.start, body.end)), code);
+  }
+});
+
+test("an escaped backslash is one character with both its bytes", () => {
+  const bytes = bytesOf("a \\\\ b");
+  const { map } = buildUnit(bytes, { kind: "paragraph", content_start: 0, content_end: 6, start: 0, end: 6,
+    inline: [{ t: "text", text: "a \\ b", start: 0, end: 6 }] } as unknown as UnitLike);
+  assert.deepEqual([map.text, map.left, map.right], ["a \\ b", [0, 1, 2, 4, 5, 6], [0, 1, 2, 4, 5, 6]]);
 });

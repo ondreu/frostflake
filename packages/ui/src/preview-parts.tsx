@@ -1,6 +1,6 @@
 import { createElement, createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { readings } from "./edit-map";
+import { closesFence, readings } from "./edit-map";
 import { createPortal } from "react-dom";
 import "./embeds.css";
 import { MermaidDiagram } from "./mermaid-view";
@@ -1017,7 +1017,7 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
     case "fence": {
       const lines = content.split("\n");
       const info = lines[0].replace(/^\s*(`{3,}|~{3,})/, "").trim();
-      const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
+      const closed = lines.length > 1 && closesFence(lines[0], lines[lines.length - 1]);
       const code = lines.slice(1, closed ? -1 : undefined).join("\n");
       const kind = fenceKind(info);
       if (kind === "mermaid") {
