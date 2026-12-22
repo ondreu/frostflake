@@ -205,6 +205,12 @@
 .settings .device-list :is(.device-contact, .device-added) { color: var(--color-text-muted); font-size: var(--type-meta); }
 .settings .device-list li[data-active] .device-contact { color: var(--color-accent-ink); }
 .device-list .device-confirm { display: grid; flex: 1 1 100%; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-control); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.5; }
+.device-confirm p, .device-confirm fieldset { margin: 0; }
+.device-confirm fieldset { display: grid; gap: var(--space-2); min-width: 0; padding: 0; border: 0; }
+.device-confirm legend { padding: 0 0 var(--space-2); }
+.settings .device-confirm .sync-setup-choice { display: flex; align-items: center; gap: var(--space-3); min-height: 32px; color: var(--color-text); cursor: pointer; }
+.settings .device-confirm .sync-setup-choice input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent-ink); }
+.phone-settings .device-confirm .sync-setup-choice { min-height: var(--target-touch); }
 .device-map { gap: 0; }
 .device-map > .sync-fold { border-block-end: 1px solid var(--color-border); }
 .device-keys { display: grid; gap: var(--space-2); margin: var(--space-4) 0 0; font-size: var(--type-meta); }

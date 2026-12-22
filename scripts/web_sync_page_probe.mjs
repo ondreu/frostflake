@@ -45,11 +45,11 @@ const host = {
 const notes = { listPaths: async () => [], readText: async () => { throw new Error("none"); }, writeConfig: async () => {} };
 const base = { state: "idle", pending: false, last_success_seconds_ago: 120, last_error: null, retry_in_seconds: null, rewound: false };
 const now = 1000000, key = (c) => c.repeat(16);
-const map = { as_of: now, state: "running", last_round_at: now, next_round_at: null, devices: [
-  { name: "Desktop", fingerprint: key("a"), status: "this", added_by: null, last_session_at: null, sessions: 0, via: null, active: false },
-  { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", last_session_at: now - 40, sessions: 4, via: "lan", active: true },
-  { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", last_session_at: null, sessions: 0, via: null, active: false },
-  { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: "Desktop", last_session_at: now - 900000, sessions: 9, via: "lan", active: false }] };
+const map = { as_of: now, state: "running", this_removed: false, removal_unsaved: false, last_round_at: now, next_round_at: null, devices: [
+  { name: "Desktop", fingerprint: key("a"), status: "this", added_by: null, added: [], last_session_at: null, sessions: 0, via: null, active: false },
+  { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", added: [key("c")], last_session_at: now - 40, sessions: 4, via: "lan", active: true },
+  { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", added: [], last_session_at: null, sessions: 0, via: null, active: false },
+  { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: null, added: [], last_session_at: now - 900000, sessions: 9, via: "lan", active: false }] };
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
 const server = (change, extra = {}) => [h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), devices];
 const states = {
@@ -58,7 +58,9 @@ const states = {
   "server-ok": () => server({}),
   "server-offline": () => server({ state: "retrying", retry_in_seconds: 30, last_error: "The server refused the connection." },
     { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
-  mesh: () => [h(SyncStatusCard, { glance: meshGlance(map) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map }), h(AddDevice, { host }))],
+  mesh: () => [h(SyncStatusCard, { glance: meshGlance(map) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; } }), h(AddDevice, { host }))],
+  "mesh-unsaved": () => [h(SyncStatusCard, { glance: meshGlance({ ...map, removal_unsaved: true }) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, removal_unsaved: true }, onRemove: async () => {} }))],
+  "mesh-removed": () => [h(SyncStatusCard, { glance: meshGlance({ ...map, this_removed: true }) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, this_removed: true }, onRemove: async () => {} }))],
 };
 const sections = [{ id: "sync", name: "Sync", icon: "sync", render: () => h("div", { className: "sync-settings-view" }, ...states[state](), h(SyncRules, { host: notes })) }];
 function Open() { const { open } = useSettings(); return h("button", { onClick: () => open("sync") }, "open"); }
@@ -170,6 +172,40 @@ try {
     await tab.locator(".map-picture").waitFor();
     assert.equal(await tab.locator(".device-keys .device-fingerprint").count(), 4);
     await look(tab, "mesh-map");
+    // Removing a device names what it does and offers the devices it added.
+    const removal = await visit("mesh");
+    assert.equal(await removal.getByRole("button", { name: /^Remove / }).count(), 2, "only other members can be removed");
+    await removal.getByRole("button", { name: "Remove Laptop" }).click();
+    const question = removal.getByRole("group", { name: "Remove Laptop?" });
+    await question.getByText("stay only there").waitFor();
+    assert.equal(await question.getByRole("checkbox", { name: "Remove Phone too" }).isChecked(), true);
+    const box = await question.getByRole("checkbox").boundingBox(), row = await question.locator(".sync-setup-choice").boundingBox();
+    assert.ok(box.width <= 24 && box.height <= 24 && box.x - row.x < 8 && row.height >= (phone ? 44 : 32), `${shell}: the checkbox sits in its row`);
+    await question.getByRole("button", { name: "Keep" }).scrollIntoViewIfNeeded();
+    await look(removal, "mesh-remove");
+    await question.getByRole("button", { name: "Remove device" }).click();
+    await question.waitFor({ state: "detached" });
+    assert.deepEqual(await removal.evaluate(() => window.removed), ["b".repeat(16), "c".repeat(16)]);
+    await removal.getByRole("button", { name: "Remove Laptop" }).click();
+    await question.getByRole("checkbox", { name: "Remove Phone too" }).uncheck();
+    await question.getByRole("button", { name: "Remove device" }).click();
+    await question.waitFor({ state: "detached" });
+    assert.deepEqual(await removal.evaluate(() => window.removed), ["b".repeat(16)], "an unticked device stays");
+    await removal.close();
+    const failing = await visit("mesh", "&fail");
+    await failing.getByRole("button", { name: "Remove Phone" }).click();
+    await failing.getByRole("button", { name: "Remove device" }).click();
+    await failing.getByRole("alert").filter({ hasText: "Try again." }).waitFor();
+    await failing.close();
+    const removedSelf = await visit("mesh-removed");
+    assert.equal(await removedSelf.locator(".sync-glance h3").textContent(), "This device was removed");
+    assert.equal(await removedSelf.getByRole("button", { name: /^Remove / }).count(), 0);
+    await look(removedSelf, "mesh-removed");
+    await removedSelf.close();
+    const unsaved = await visit("mesh-unsaved");
+    assert.equal(await unsaved.locator(".sync-glance h3").textContent(), "The removal is not saved yet");
+    await look(unsaved, "mesh-unsaved");
+    await unsaved.close();
     // Pairing between devices, with the address help open.
     const pairing = await visit("mesh", "&pair=waiting");
     await pairing.getByText("The new device cannot find this one?").click();

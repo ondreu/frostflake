@@ -320,7 +320,10 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   choices: set it up here, join another device, restore from the recovery kit.
   Only the desktop then asks how (local network or a server). Setup shows its
   steps. Below come Devices, with Add a device in the same card, and What syncs.
-  The device map, key fingerprints, own file rules, values by hand and details
+  With device-to-device
+  sync each other device has Remove, which asks first and offers the devices
+  that one added. A removal that could not be saved stays in the status card
+  until it is. The device map, key fingerprints, own file rules, values by hand and details
   are folded.
 
 ## Mobile

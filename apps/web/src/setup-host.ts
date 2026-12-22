@@ -64,6 +64,7 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
     cancelPairing: unsupported,
     findDevices: async () => [],
     join: unsupported,
+    removeDevices: unsupported,
     async serverNeedsKit() {
       return worker.call<boolean>({ op: "kitNeeds", stateKey });
     },

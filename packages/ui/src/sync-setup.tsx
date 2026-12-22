@@ -62,6 +62,8 @@ export interface SyncSetupHost {
   /** Devices on the local network waiting to add this one, as addresses. */
   findDevices(): Promise<string[]>;
   join(address: string, code: string, name: string): Promise<void>;
+  /** Removes devices from the group, by the fingerprints the device map shows. */
+  removeDevices(fingerprints: string[]): Promise<void>;
   /** Whether first server setup still needs the recovery-kit screen. */
   serverNeedsKit(): Promise<boolean>;
   /** Creates the recovery kit for a first server setup. */
