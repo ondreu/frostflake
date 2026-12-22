@@ -24,7 +24,7 @@ export function glideList(root: HTMLElement, selector: string): () => void {
   /** Where each item belongs, whatever glides or scrolls right now. */
   function measure(): Map<HTMLElement, Place> {
     const found = new Map<HTMLElement, Place>();
-    const items = root.querySelectorAll<HTMLElement>(selector);
+    const items = Array.from(root.querySelectorAll<HTMLElement>(selector));
     if (items.length > MANY) return found;
     const origin = root.getBoundingClientRect();
     const scrolled = new Map<HTMLElement, Place>([[root, { left: root.scrollLeft, top: root.scrollTop }]]);

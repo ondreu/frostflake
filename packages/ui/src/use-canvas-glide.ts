@@ -11,15 +11,15 @@ export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iter
   const paint = () => {
     const [state, root] = [glide.current!, frame.current];
     if (!root) return;
-    for (const card of root.querySelectorAll<HTMLElement>(".canvas-node")) {
+    for (const card of Array.from(root.querySelectorAll<HTMLElement>(".canvas-node"))) {
       const box = state.box(card.dataset.id!);
       if (box) Object.assign(card.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
     }
-    for (const edge of root.querySelectorAll<SVGElement>("[data-glide]")) {
+    for (const edge of Array.from(root.querySelectorAll<SVGElement>("[data-glide]"))) {
       const curve = state.curve(edge.dataset.glide!);
       if (!curve) continue;
       const { path, middle } = drawCurve(curve);
-      for (const line of edge.matches("path") ? [edge] : edge.querySelectorAll("path")) line.setAttribute("d", path);
+      for (const line of edge.matches("path") ? [edge] : Array.from(edge.querySelectorAll("path"))) line.setAttribute("d", path);
       const label = edge.querySelector("text");
       label?.setAttribute("x", `${middle.x}`);
       label?.setAttribute("y", `${middle.y}`);
