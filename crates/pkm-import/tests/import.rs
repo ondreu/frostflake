@@ -278,6 +278,28 @@ fn notion_id_suffixes_are_stripped_and_links_rewritten() {
 }
 
 #[test]
+fn links_in_a_table_follow_a_renamed_note() {
+    let source = Fixture::new();
+    let id = "0123456789abcdef0123456789abcdef";
+    source.write(format!("Pump {id}.md").as_str(), b"# Pump\n");
+    let row = |name: &str| {
+        format!("| a | b |\n| - | - |\n| [[{name}\\|the pump]] | ![[{name}#Use\\|200]] |\n")
+    };
+    source.write("Index.md", row(&format!("Pump {id}")).as_bytes());
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+
+    let plan = plan_import(source.path(), &destination).unwrap();
+    assert_eq!(plan.counts.links_broken, 0);
+    run_import(&plan).unwrap();
+    assert_eq!(
+        fs::read_to_string(destination.join("Index.md")).unwrap(),
+        row("Pump")
+    );
+}
+
+#[test]
 fn a_partial_run_names_every_skipped_item() {
     let source = Fixture::new();
     source.write("Good.md", b"# Good\n");

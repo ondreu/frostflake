@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
@@ -34,6 +34,10 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
 }) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
+  // In a narrow window the strip scrolls: the open tab, with its close button, stays in sight.
+  useEffect(() => {
+    list.current?.querySelector('.workspace-tab[data-active="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [workspace.active, workspace.tabs.length]);
 
   function keys(event: KeyboardEvent, index: number) {
     const { tabs } = workspace;

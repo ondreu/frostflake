@@ -35,8 +35,11 @@ import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import { CsvFenceView } from "./sheet";
+import { changedEmbed, type EmbedChange } from "./embed-edit";
+import { EmbedActionsContext, EmbedPlaceContext, type EmbedActions, type EmbedPlace } from "./embed-frame";
+import { cellEmbed, embedAddress, embedAt, exactEmbed, type EmbedSpot } from "./embed-spot";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pasteParts, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -487,7 +490,10 @@ type ViewState = {
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
-  resizeMedia: (unit: Unit, inline: Inline, width: number) => void;
+  /** Changes one embed's own text; `spot` finds it in the block as it is once typed text is saved. */
+  changeEmbed: (getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit) => Promise<boolean>;
+  /** Opens a block's Markdown in the source editor. */
+  openSource: (unit: Unit) => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -508,22 +514,28 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
     : view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && u.kind === kind) ?? null;
   const text = (start: number, end: number) => visibleOf(view.bytes, start, end);
   let body: ReactNode = null;
+  /** An embed drawn in this block, by its bytes from `from` on. */
+  const embeds = (from: number, find: (unit: Unit, bytes: Uint8Array, start: number, end: number) => EmbedSpot | null): EmbedPlace | null =>
+    view.canWrite && unit ? (embed) => {
+      const spot = find(unit, view.bytes, from + embed.start, from + embed.end);
+      return spot && embedActions(embed, (change) => view.changeEmbed(getPos, spot, change, unit), () => view.openSource(unit));
+    } : null;
   if (unit) {
     if (kind === "table") {
       body = (
-        <TableGrid unit={unit} tableUnits={view.units.filter((candidate) => candidate.kind === "table")}
-          text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
-          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell} onCellsEdit={view.editCells}
-          waitForTableWrites={view.waitForTableWrites}
-          onStructure={view.canWrite ? view.structure : undefined}
-          onPlanEdit={view.canWrite ? view.planTable : undefined}
-          onUndo={view.undo} onRedo={view.redo} />
+        <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
+          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
+          onPlanEdit={view.canWrite ? view.planTable : undefined} embedPlace={embeds(0, cellEmbed)} />
       );
     } else if (kind === "callout") {
-      body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
+      body = <EmbedPlaceContext.Provider value={embeds(unit.start, exactEmbed)}>
+        <CalloutBlock raw={visibleRaw(view.bytes, unit.start, unit.end)} ctx={view.parts} />
+      </EmbedPlaceContext.Provider>;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
-      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
-        onStatus={() => {}} onConverted={view.onConverted} />;
+      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start} unitHash={unit.hash}
+        canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted}
+        openWorkbook={/^ {0,3}(?:`{3,}|~{3,})\s*csv[ \t]*(?:\r?\n|$)/i.test(text(unit.start, unit.end))
+          && view.parts.openWorkbook ? () => view.parts.openWorkbook?.(unit) : undefined} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -537,56 +549,33 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   );
 }
 
-/** Corner handles that set an image embed's persisted width. */
-function ResizableMedia({ children, width, onResize }: { children: ReactNode; width?: number; onResize: (width: number) => void }) {
-  const [live, setLive] = useState<number | undefined>(width);
-  const drag = useRef<{ pointer: number; start: number; width: number; side: -1 | 1 } | null>(null);
-  useEffect(() => { setLive(width); }, [width]);
-  const start = (event: React.PointerEvent<HTMLButtonElement>, side: -1 | 1) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const box = event.currentTarget.parentElement?.getBoundingClientRect();
-    if (!box) return;
-    drag.current = { pointer: event.pointerId, start: event.clientX, width: box.width, side };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const move = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const state = drag.current;
-    if (state?.pointer !== event.pointerId) return;
-    const next = Math.max(96, Math.min(1400, state.width + (event.clientX - state.start) * state.side));
-    setLive(next);
-  };
-  const finish = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const state = drag.current;
-    if (state?.pointer !== event.pointerId) return;
-    drag.current = null;
-    if (live !== undefined) onResize(Math.round(live));
-  };
-  return <span className="media-resize" style={live ? { width: live } : undefined}>
-    {children}
-    <button type="button" className="media-handle nw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle ne" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle sw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle se" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
-  </span>;
-}
-
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
 function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const inline = node.attrs.node as Inline;
-  let content: ReactNode;
-  if (inline.t === "text") content = inline.text;
-  else if (inline.t === "code") content = <code>{inline.text}</code>;
-  else content = view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
-  const resizable = view?.canWrite && (inline.t === "image"
-    || (inline.t === "embed" && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(inline.target)));
-  if (resizable) {
-    const unit = view?.unitAt(getPos());
-    const size = inline.t === "image" ? imageSizeFromAlt(inline.alt).width : (inline as { width?: number }).width;
-    content = <ResizableMedia width={size} onResize={(width) => { if (unit) view?.resizeMedia(unit, inline, width); }}>{content}</ResizableMedia>;
-  }
-  return <NodeViewWrapper as="span">{content}</NodeViewWrapper>;
+  const latest = useRef(view);
+  latest.current = view;
+  const embed = inline.t === "image" || inline.t === "embed";
+  const canWrite = view?.canWrite ?? false;
+  /** What the embed's bar may do to its text; the same object while the note may be written. */
+  const actions = useMemo<EmbedActions | null>(() => {
+    if (!embed || !canWrite) return null;
+    return embedActions(inline, (change) => latest.current!.changeEmbed(getPos, inline, change),
+      () => { const unit = latest.current?.unitAt(getPos()); if (unit) latest.current!.openSource(unit); });
+  }, [embed, canWrite, getPos, inline]);
+  const content: ReactNode = inline.t === "text" ? inline.text : inline.t === "code" ? <code>{inline.text}</code>
+    : view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
+  return <NodeViewWrapper as="span"><EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></NodeViewWrapper>;
+}
+
+/** What an embed's bar may do, given how its text is changed. */
+function embedActions(embed: Inline, change: (change: EmbedChange) => Promise<boolean>, editSource: () => void): EmbedActions {
+  return {
+    // `![[file|words]]` has no room for a size as well (see changedEmbed).
+    resize: embed.t === "embed" && embed.label !== embed.target ? null : (width) => change({ width }),
+    asLink: () => void change("link"),
+    editSource,
+  };
 }
 
 const schemaMarks = [
@@ -1567,22 +1556,42 @@ class NoteController {
     this.insertFormatted(text && text !== target ? `[[${target}|${text}]]` : `[[${target}]]`);
   }
 
-  /** Persists a new width on an image or image embed, leaving the rest of its syntax alone. */
-  resizeMedia(unit: Unit, inline: Inline, width: number) {
-    const base = this.base;
-    if (!base) return;
-    const raw = visibleRaw(base.bytes, unit.start, unit.end);
-    let next = raw;
-    if (inline.t === "image") {
-      const alt = inline.alt.replace(/\|\s*\d+(?:x\d+)?\s*$/, "");
-      const src = inline.src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      next = raw.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${src}(\\s+"[^"]*")?\\)`),
-        (_match, _old, title = "") => `![${alt}|${width}](${inline.src}${title})`);
-    } else if (inline.t === "embed") {
-      const target = inline.target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      next = raw.replace(new RegExp(`!\\[\\[${target}(?:\\|[^\\]]*)?\\]\\]`), `![[${inline.target}|${width}]]`);
-    }
-    if (next !== raw) void this.editBlockSource(unit, raw, next);
+  /**
+   * Changes one embed's own text (its width, or into a link); every other byte of the note stays.
+   * The embed is looked up only once the text being typed is saved, for that may move it.
+   */
+  changeEmbed(getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return false;
+      const pos = getPos();
+      // A block redrawn by that save has no place on the page any more; it is found by its text.
+      const unit = this.unitAt(pos) ?? (drawn && this.tableAt(base.units, drawn));
+      const found = !unit ? null : typeof spot === "function" ? spot(unit, base.bytes)
+        : pos === undefined ? null : this.inlineEmbed(pos, spot);
+      const token = found && visibleRaw(base.bytes, found.start, found.end);
+      const next = token && changedEmbed(token, change, unit?.kind === "table");
+      if (!found || !next) {
+        this.env.onStatus(t("embed.conflict", "This file's place in the note changed, so nothing was written. Try again."));
+        return false;
+      }
+      if (next === token) return false;
+      const saved = await this.commitPatches([{ startByte: found.start, endByte: found.end, replacement: next }],
+        t("embed.conflict", "This file's place in the note changed, so nothing was written. Try again."));
+      if (saved) this.env.onStatus(t("editor.saved", "Saved."));
+      return saved;
+    }).then((result) => result ?? false);
+  }
+
+  /** The bytes of the embed drawn at `pos` in a line of text, or null when `embed` is not there. */
+  private inlineEmbed(pos: number, embed: Inline): { start: number; end: number } | null {
+    const at = this.editor.state.doc.resolve(pos);
+    const drawn = at.nodeAfter?.attrs.node as Inline | undefined;
+    const entry = this.entries[at.index(0)];
+    if (at.depth !== 1 || !drawn || embedAddress(drawn) !== embedAddress(embed) || !entry?.unit || !entry.map) return null;
+    return embedAt(entry.unit.inline, embed, entry.map.right[at.parentOffset]);
   }
 
   attach(files: File[]) {
@@ -4028,7 +4037,7 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
   const phone = useIsMobile();
-  const { host, note, canWrite, vaultKey, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
+  const { host, note, canWrite, vaultKey, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh, onOpenWorkbook } = props;
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   /** Lost text belongs to one note; a different note must not inherit the banner. */
@@ -4310,6 +4319,14 @@ export default function RichEditor(props: PreviewProps) {
   }, [anchor?.nonce, version, controller.base]);
 
   const base = controller.base;
+  const openBlockSource = (unit: Unit) => {
+    const current = controller.base;
+    if (!current) return;
+    const raw = visibleRaw(current.bytes, unit.start, unit.end);
+    sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setBlockProblem(false);
+    setBlockDraft({ unit, raw, value: visible(raw) });
+  };
   const view = useMemo<ViewState>(() => ({
     units: base?.units ?? [],
     bytes: base?.bytes ?? new Uint8Array(),
@@ -4317,10 +4334,15 @@ export default function RichEditor(props: PreviewProps) {
     parts: {
       host,
       notePath: note.path,
+      canWrite,
       settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow: (target) => void follow(target),
       openPath,
       taskRefresh,
+      openWorkbook: onOpenWorkbook ? (unit) => {
+        void controller.waitForTableWrites().then(() => host.readNote(note.path)).then((saved) =>
+          onOpenWorkbook(saved, { start: unit.start, hash: unit.hash }), (error) => onStatus(errorMessage(error)));
+      } : undefined,
       /** Block conversions plan their own patches; record them so Ctrl+Z works. */
       applyPatches: canWrite ? (patches) => controller.applyExternalPatches(patches) : undefined,
       onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
@@ -4344,10 +4366,7 @@ export default function RichEditor(props: PreviewProps) {
           const current = controller.base;
           const unit = current?.units.find((candidate) => candidate.kind === "fence" && candidate.start === start);
           if (!current || !unit) return;
-          const raw = visibleRaw(current.bytes, unit.start, unit.end);
-          sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          setBlockProblem(false);
-          setBlockDraft({ unit, raw, value: visible(raw) });
+          openBlockSource(unit);
         },
       } : undefined,
     },
@@ -4362,9 +4381,10 @@ export default function RichEditor(props: PreviewProps) {
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,
-    resizeMedia: (unit, inline, width) => controller.resizeMedia(unit, inline, width),
+    changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
+    openSource: openBlockSource,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook]);
 
   useEffect(() => {
     if (!mermaidVisual?.pending) return;

@@ -113,6 +113,7 @@ rest2() {
   node scripts/web_diagrams_probe.mjs --store indexeddb "$@"
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
+  node scripts/web_embeds_look_probe.mjs "$@"
   node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_graph_panel_probe.mjs "$@"
   node scripts/web_side_panel_probe.mjs "$@"

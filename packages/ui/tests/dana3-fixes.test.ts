@@ -23,24 +23,23 @@ test("N5 Keep this order clears the view sort so the grid shows the saved order"
   has(keep, /setSort\(null\)/, "the view sort is cleared after the order is written");
 });
 
-test("N6 Filter rows searches all columns by default", () => {
-  has(src("markdown-grid.tsx"), /const \[filterColumn, setFilterColumn\] = useState\(-1\);/,
-    "all columns are the default filter scope");
+test("N6 Filter rows keeps an all-column option", () => {
+  has(src("markdown-grid.tsx"), /setFilterColumn\(filterDraft\.all \? -1 : columnMenu\.index\);/,
+    "the header filter can search all columns");
 });
 
 test("N12 clearing a view sort clears its status line", () => {
   const grid = src("markdown-grid.tsx");
-  const asc = section(grid, "tool(\"sort\"", "tool(\"sortDesc\"");
-  const desc = section(grid, "tool(\"sortDesc\"", "{canWrite && plan && sort !== null");
-  for (const [name, handler] of [["ascending", asc], ["descending", desc]] as const) {
-    has(handler, /setStatus\(sort === (?:false|true) \? "" :/,
-      `${name} toggle clears the status when it turns the sort off`);
-  }
+  const clear = section(grid, 'aria-pressed={sort?.column === columnMenu.index && sort.direction === "descending"}', 'data-keep-sort');
+  has(clear, /setSort\(null\); setStatus\(""\);/, "the Clear sort action clears its status");
 });
 
 test("N4 a multi-cell paste is one undoable write", () => {
-  const paste = section(src("markdown-grid.tsx"), "if (mode === \"paste\")", "setStatus(t(\"grid.pasted\"");
-  has(paste, /editCells\(/, "the whole paste goes through one batch edit");
+  const grid = src("markdown-grid.tsx");
+  const paste = section(grid, "function pasteSelection", "setStatus(t(\"grid.pasted\"");
+  const commit = section(grid, "function commitCells", "function writeStored");
+  has(paste, /commitCells\(conditionalCells\(batch\)\)/, "the whole paste goes through one batch edit");
+  has(commit, /editCells\(cells\)/, "the batch uses the undoable edit entry point");
   hasNot(paste, /for \(const at of cells\)/, "paste does not call edit once per cell");
 });
 

@@ -39,16 +39,16 @@ export function initialNoteFolder(path: string): string {
 }
 
 /** One open tab, as the workspace keeps it. */
-export type NoteTab = { id: string; label: string; path?: string; baseView?: number };
+export type NoteTab = { id: string; label: string; path?: string; baseView?: number; workbook?: { start: number; hash: string } };
 
 /**
  * The tab list after `from` moved to `to` under `label`: the note's tab
  * follows it, and a tab already open on the destination is not doubled.
  * Returns a new list; the input is not changed.
  */
-export function retargetTabs<Tab extends NoteTab>(tabs: readonly Tab[], from: string, to: string, label: string): Tab[] {
+export function retargetTabs<Tab extends NoteTab>(tabs: readonly Tab[], from: string, to: string, label: string, workbookLabel = label): Tab[] {
   const retargeted = tabs.map((tab) => tab.path === from
-    ? { ...tab, id: `file:${to}`, label, path: to }
+    ? { ...tab, id: `${tab.workbook ? "grid" : "file"}:${to}`, label: tab.workbook ? workbookLabel : label, path: to }
     : tab);
   const seen = new Set<string>();
   return retargeted.filter((tab) => {

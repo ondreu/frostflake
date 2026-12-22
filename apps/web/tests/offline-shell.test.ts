@@ -22,3 +22,9 @@ test("the offline shell lists the app's files and never the signed-out page", as
     if (/signed-out/.test(name)) assert.equal(inOfflineShell(name), false, name);
   }
 });
+
+test("Excel's codec and bridge are fetched on demand", () => {
+  assert.equal(inOfflineShell("assets/exceljs.min-example.js"), false);
+  assert.equal(inOfflineShell("assets/grid-excel-example.js"), false);
+  assert.equal(inOfflineShell("assets/workbook-view-example.js"), true);
+});

@@ -619,9 +619,7 @@ figure.mermaid {
 .embed-window > .embed-full::before { content: "\2922"; font-size: 15px; line-height: 1; }
 .embed-window:is(:hover, :focus-within) > .embed-full { opacity: .92; }
 @media (hover: none) { .embed-window > .embed-full { opacity: .92; } }
-.artefact-tools, .table-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
-.table-tools { flex-wrap: wrap; gap: 4px; }
-.table-tools button { white-space: nowrap; }
+.artefact-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
 .artefact-frame { display: block; width: 100%; height: 320px; border: 0; background: var(--panel); }
 
 /* Full screen: an overlay for an artefact frame or a Markdown table. */
@@ -745,15 +743,9 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .preview img { max-width: 100%; height: auto; }
 /* PDF/media embeds: first page against the column width, players capped
    to the column so a note never scrolls sideways for an attachment. */
-.att-pdf-embed { display: block; margin: 10px 0; }
-.att-pdf { width: 100%; height: 420px; border: 1px solid var(--line-2); border-radius: var(--r-card); background: var(--canvas); }
 .att-media { display: block; max-width: 100%; margin: 10px 0; }
 
 /* Embedded notes and bases: read-only content with a link to the source. */
-.embed-note, .base-embed { max-width: 100%; margin: 10px 0; border-left: 2px solid var(--line-2); padding: 4px 0 4px 12px; }
-.embed-head { display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 13px; }
-.embed-open { border: 0; background: none; padding: 0; color: var(--color-accent-ink); cursor: pointer; font: inherit; }
-.embed-body { overflow-wrap: anywhere; }
 .embed-heading { margin: 8px 0 4px; }
 .embed-line { margin: 4px 0; }
 .att-text { overflow: auto; margin: 0; }

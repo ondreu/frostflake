@@ -38,6 +38,14 @@ export function gridStatusMessage(o: {
   return o.query.trim() ? o.label(o.count, o.total) : o.status;
 }
 
+/** Ctrl/Cmd+A in an edited cell takes the cell's words, not the note around it. */
+export function selectsCell(event: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; currentTarget: Node; preventDefault: () => void }): boolean {
+  if (event.key.toLowerCase() !== "a" || event.altKey || !(event.ctrlKey || event.metaKey)) return false;
+  event.preventDefault();
+  window.getSelection()?.selectAllChildren(event.currentTarget);
+  return true;
+}
+
 /** Editing happens on the cell itself; replacing it with an input changes column widths. */
 export function inPlaceCellEditable(editing: boolean, canWrite: boolean) {
   return {

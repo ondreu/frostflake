@@ -222,6 +222,9 @@ pub enum CsvBlockEdit {
     DeleteRow {
         row: usize,
     },
+    ReplaceRows {
+        rows: Vec<Vec<String>>,
+    },
 }
 
 /// Plans one edit inside a block as a note-level byte patch. `None` when
@@ -243,6 +246,28 @@ pub fn edit(
             sheet.insert_row(body, *row, &values)
         }
         CsvBlockEdit::DeleteRow { row } => sheet.delete_row(body, *row),
+        CsvBlockEdit::ReplaceRows { rows } => {
+            let delimiter = block.delimiter.to_string();
+            let replacement: String = rows
+                .iter()
+                .map(|row| {
+                    let record = if row.len() == 1 && row[0].is_empty() {
+                        "\"\"".to_owned()
+                    } else {
+                        row.iter()
+                            .map(|value| sheet::quote(value, block.delimiter))
+                            .collect::<Vec<_>>()
+                            .join(&delimiter)
+                    };
+                    record + block.eol
+                })
+                .collect();
+            Some(Patch {
+                start: 0,
+                end: body.len(),
+                replacement,
+            })
+        }
     };
     let Some(patch) = patch else {
         return Ok(None);

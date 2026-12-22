@@ -23,8 +23,8 @@ pub enum LinkKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LinkQuery {
     pub kind: LinkKind,
-    /// The target without the alias or subpath, exactly as written (Markdown
-    /// targets keep their escapes).
+    /// The target without the alias or subpath, as written (Markdown targets
+    /// keep their escapes; the `\` of a table's `\|` is not part of it).
     pub target: String,
     /// The `|alias` of a wikilink/embed, or the label of a Markdown link.
     pub alias: Option<String>,
@@ -58,6 +58,15 @@ pub struct HeadingQuery {
     pub range: Range<usize>,
 }
 
+/// What stands between `[[` and `]]`, cut at its first `|`. In a table that
+/// `|` is written `\|`: the backslash belongs to the table, not to the target.
+pub fn split_alias(inner: &str) -> (&str, Option<&str>) {
+    match inner.split_once('|') {
+        Some((target, alias)) => (target.strip_suffix('\\').unwrap_or(target), Some(alias)),
+        None => (inner, None),
+    }
+}
+
 /// Links in source order: wikilinks, embeds, and Markdown links and images.
 /// Links inside code, comments, math, and frontmatter are not in the tree as
 /// links, so they never appear here.
@@ -76,10 +85,8 @@ pub fn links(source: &str, tree: &Tree) -> Vec<LinkQuery> {
                 else {
                     continue;
                 };
-                let (target, alias) = match inner.split_once('|') {
-                    Some((target, alias)) => (target, Some(alias.trim().to_owned())),
-                    None => (inner, None),
-                };
+                let (target, alias) = split_alias(inner);
+                let alias = alias.map(|alias| alias.trim().to_owned());
                 let (target, subpath) = match target.split_once('#') {
                     Some((note, rest)) => (note.trim().to_owned(), Some(rest.trim().to_owned())),
                     None => (target.trim().to_owned(), None),

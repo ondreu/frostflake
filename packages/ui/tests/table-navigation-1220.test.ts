@@ -27,11 +27,14 @@ test("Markdown formula guidance appears only for an equals-prefixed draft", asyn
   assert.equal(needsCsvForFormula(""), false);
 });
 
-test("the full-screen Markdown grid is loaded only when opened", async () => {
+test("the workbook and Excel library load only when used", async () => {
   const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("../src/preview-parts.tsx", import.meta.url), "utf8");
-  assert.match(source, /lazy\(\(\) => import\("\.\/markdown-grid"\)/);
-  assert.doesNotMatch(source, /import\s+\{\s*MarkdownGrid\s*\}\s+from/);
+  const source = await readFile(new URL("../src/editor.tsx", import.meta.url), "utf8");
+  assert.match(source, /lazy\(\(\) => import\("\.\/workbook-view"\)/);
+  assert.doesNotMatch(source, /import\s+WorkbookView\s+from/);
+  const workbook = await readFile(new URL("../src/workbook-view.tsx", import.meta.url), "utf8");
+  assert.match(workbook, /await import\("\.\/grid-excel"\)/);
+  assert.doesNotMatch(workbook, /import[^\n]*from "\.\/grid-excel"/);
 });
 
 test("table tabs follow a uniquely moved table and refuse ambiguous duplicates", async () => {
@@ -42,4 +45,9 @@ test("table tabs follow a uniquely moved table and refuse ambiguous duplicates",
   assert.equal(tableTabIndex(tables, { start: 50, hash: "old" }), 1);
   assert.equal(tableTabIndex([{ start: 10, hash: "same" }, { start: 50, hash: "same" }], { start: 30, hash: "same" }), -1);
   assert.equal(tableTabIndex(tables, { start: 80, hash: "gone" }), -1);
+});
+
+test("Tab in the last cell goes on into a new row", () => {
+  const two = [["Part", "Qty"], ["Valve", "2"]];
+  assert.deepEqual(nextInNoteCell(two, { row: 1, column: 1 }, "Tab", false), { row: 2, column: 0, draft: "", insertRow: true });
 });

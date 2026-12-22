@@ -276,10 +276,8 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
                 .strip_prefix("[[")
                 .and_then(|inner| inner.strip_suffix("]]"))
                 .unwrap_or(raw);
-            let (target, label) = match inner.split_once('|') {
-                Some((target, label)) => (target.trim(), label.trim()),
-                None => (inner.trim(), inner.trim()),
-            };
+            let (target, label) = crate::query::split_alias(inner);
+            let (target, label) = (target.trim(), label.unwrap_or(target).trim());
             out.push(Inline::Wikilink {
                 target: target.to_owned(),
                 label: label.to_owned(),
@@ -356,6 +354,8 @@ struct EmbedParts {
 /// is removed from the label; the parts between target and size, joined by
 /// `|`, are the label. With no label, the target is the label.
 fn parse_embed(inner: &str) -> EmbedParts {
+    // In a table every `|` of an embed is written `\|`.
+    let inner = inner.replace("\\|", "|");
     let parts: Vec<&str> = inner.split('|').collect();
     let target = parts[0].trim();
     let (size, tail) = match parts.last() {

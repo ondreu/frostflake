@@ -27,6 +27,34 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 
 `scripts/web_ui_slice2.mjs` (wired into `web_checks.sh`) runs against the real built web app on a synthetic OPFS vault at 1440x900 and 412x915: it checks the tab menu entries and shortcuts, Copy path, Reveal in Explorer selecting the row, view-only tabs, Close others/Close to the right, Rename through the Explorer inline row, Delete to Trash with Undo, and byte-exact preservation of every note outside the edited range. It also exercises the link menu (Open, Copy link) and measures placement near the bottom edge and above the phone dock. Captures go to `test-results/ui-slice2/` for desktop light/dark in both densities and phone light/dark. No new data operation was added; rename and trash call the existing revision-checked host commands. Pin is hidden because tabs have no pin capability, and Ctrl/Cmd+W is not advertised because the app does not handle it.
 
+## Note workbook evidence (December 21)
+
+The note workbook is exercised by `scripts/web_tables_grid_probe.mjs` on
+Chromium and Firefox at desktop and phone sizes in both Glacier themes.
+It checks selection before pointer release, editing and saving on close,
+sheet changes, column-header sorting and filtering, CSV formulas across sheets, CSV
+round trips, and XLSX formula and rich-text round trips. The probe writes
+the evidence matrix under `test-results/grid-redesign` when
+`FROSTFLAKE_GRID_EVIDENCE` points there. Run with `--before` against the
+previous web build for matching baseline captures.
+
+The toolbar follow-up checks direct Copy and Paste, the Calculate menu and
+its result, the location of Export, and that the toolbar fits at 360 px.
+The same probe captures the toolbar menus, empty and filled sheets, and sheet
+tabs under `test-results/grid-toolbar-review`.
+
+The clipboard follow-up checks HTML paste through the grid paste event, rich
+HTML and Markdown copy, Markdown paste through the toolbar, preservation of
+escaped pipes and inline marks, and byte-exact undo of each pasted range. It
+captures More → Clipboard formats under `test-results/grid-clipboard-final`.
+
+The viewport follow-up collapses and reopens both desktop panels, checks that
+the wider grid gains columns and exposes Clipboard formats, Cells and direct
+editing, view and import actions, and resizes the viewport vertically to check row coverage. Scrolling
+to the bottom-right grows both axes. Panel changes and scrolling preserve
+the source bytes. The collapsed-panel captures are in
+`test-results/grid-viewport-review`.
+
 ## Hearth preparation
 
 Reviewed the handoff contact sheet and mapped its 20 reference states to the [Hearth design and verification scope](hearth.md#acceptance-coverage). The Flamefold SVGs match the supplied source assets byte for byte. Solid reference colors passed text and control contrast for the checked pairs, with the input boundary at 3.67:1 dark and 4.27:1 light. Composited contrast, live interactions and production captures are pending.
@@ -57,6 +85,7 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 | mobile.tsx, dock.ts, phone-*.tsx, phone.css | One-hand phone layout (December 22): dock and Home tiles, bottom sheets with system back (`phone-history.ts`), note bar, toolbar on the keyboard, bottom search, capture with a kept draft, AI sheet, object tiles. Inspected at 412×915 light and 360×740 dark in Chromium (home, Hearth, explorer, note, toolbar states, sheets, search, capture, tasks, daily, objects); `web_mobile.mjs`, `web_object_shell_probe.mjs` and `web_side_panel_probe.mjs` cover it. A real keyboard and the system back gesture on an Android device are still to be checked. |
 | hearth*.tsx, hearth*.css, hearth-card-sources.ts, hearth_templates/*.html | Hearth finish and built-in cards (December 22): first visit, card library, habit setup, note picker, card parts, message bar with Undo, card menu as a sheet on the phone. Inspected in Chromium at 1440×900 in both themes, 412×915 light and 360×740 dark, in compact and comfortable density; the probe also runs 1280×720 dark, 412×915 dark and 320×640 light; before and after in `evidence/hearth-1222/`. | Physical Android, screen reader and 200% zoom not run. | `web_hearth_cards_1222.mjs`, `web_hearth.mjs` (OPFS, IndexedDB), `web_fix_hearth_1214.mjs` |
 | drawing-editor.tsx, drawing-excalidraw.tsx, drawing-embed.tsx | One bar with the way back, name and save state; reload latest / keep my drawing; library, tool lock and pictures in the menu; hand-drawn embed. Evidence: `docs/testing/diagrams-2/drawing-*.png`, `scripts/web_drawings_probe.mjs`. |
+| preview-parts.tsx, embed-frame.tsx, pop-menu.tsx, media-viewer.tsx, pdf-embed.tsx, sound-embed.tsx, csv-table.tsx | Tables, images, files and embeds in a note: one bar, one menu, large view, own PDF pages, calm CSV table (`note-embeds.md`). Evidence: `docs/testing/note-embeds/`, `scripts/web_embeds_look_probe.mjs`. |
 | mermaid-view.tsx | SVG renderer and error handling; visual editor remains planned. Invalid source must stay editable. |
 | explorer.tsx | Files/Objects; Tags disabled. Preserve tree expansion, drawing creation and object navigation. |
 | new-object.tsx | Typed property form, type picker, Create/Cancel, disabled/busy states; single-column picker must not discard form. |

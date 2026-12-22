@@ -189,7 +189,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
 
     // 2. New is always "New <type>": create a Task.
     const before = new Set(await taskPaths());
-    if (!phone) await page.locator(".side button.new-obj").first().click();
+    if (!phone) await page.locator(".side button.new-obj-arrow").first().click();
     const menu = phone ? await openCreate(page) : page.getByRole("menu", { name: "Object types" });
     const entries = await menu.getByRole("menuitem").allTextContents();
     assert.ok(entries.length > 3 && entries.every((entry) => /^New /.test(entry)), `${label}: typed entries only (${entries.join(", ")})`);

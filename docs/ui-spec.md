@@ -74,7 +74,11 @@ tabs), context, and the agent dock under the context panel.
 - **Editor toolbar** (notes): block type, bold, italic, strikethrough,
   inline code; H2, H3, quote; list, task, task query; link, table, image,
   Mermaid diagram; undo, redo; full screen; more.
-- **Table "Grid" button** opens the table in the full-screen grid.
+- **Table "Grid" button** opens the table in the full-screen grid. It stands in
+  the bar at the table's top right; Tab in the last cell adds a row.
+- **Images, files and embeds in a note** (user, December 21) show only their
+  content at rest, with one bar and one menu for all of them:
+  `docs/design/note-embeds.md`.
 - **Version history** (user request, December 10). A note's earlier versions
   on every device: a list with time and device, a compare view, and restore
   as a new version. It reads the versions sync already keeps (the server keeps
