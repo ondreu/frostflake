@@ -2445,8 +2445,8 @@ async function scenario(kind, url, workspace) {
   assert.equal(await board.getByLabel("Label", { exact: true }).inputValue(), "see it soon", "the typed label survives the save");
   await board.getByLabel("Label", { exact: true }).press("Enter");
   await waitForBytes(page, HELD_CANVAS, encode(heldCanvas
-    .replace('"text": "Alpha"', `"text": ${JSON.stringify("Alpha\n\n Alpha one\n")}`)
-    .replace('"text": "Beta"', `"text": ${JSON.stringify("Beta\n\n Beta two\n")}`)
+    .replace('"text": "Alpha"', `"text": ${JSON.stringify("Alpha\n\nAlpha one\n")}`)
+    .replace('"text": "Beta"', `"text": ${JSON.stringify("Beta\n\nBeta two\n")}`)
     .replace('"label": "see"', '"label": "see it soon"')));
   // Chip removals with a save held: each removal builds on the pending list,
   // not on the stale props, so the second removal does not bring the first back.
