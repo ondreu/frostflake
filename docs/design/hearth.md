@@ -64,7 +64,7 @@ This week replaces Upcoming dates, which read dates only from the twelve notes o
 
 **Rules for a built-in card.**
 
-- It reads without a question and writes only after a press or Enter in the card. Opening Hearth, refreshing, scrolling and coming back never write to a note. Every write shows a message with Undo.
+- It reads without a question and writes only after a press or Enter in the card. Opening Hearth, refreshing, scrolling and coming back never write to a note. Every write shows a message with Undo. When a card creates today's daily note, that note stays; Undo takes back the line or the property.
 - Its access is a fixed list per card (`hearth-builtin-access.ts`) and holds only while the code is byte for byte what the app ships and the card may run on this device. A Habits card is checked by generating it again from its own setup. Any other code, from an import, sync, an agent or Edit source, starts inert behind Run and asks for each kind of access once; after a no it asks again only when the person presses something in it.
 - An untouched built-in card from an earlier version shows the current version. That happens in memory; the saved file is not rewritten and an edited card is never replaced.
 - It names its parts with `data-ui` (list, row, check, chip, primary, field and so on). `artifact-dom.tsx` holds the allowlist and `hearth-cards.css` draws them with semantic tokens, so a card follows theme, density and phone sizes without CSS of its own.
