@@ -3,7 +3,7 @@
 // them as property / operator / value rows. An expression that has no row
 // form stays exactly as written and shows as a formula.
 
-import type { BaseDefinition, BaseFilter, BaseLayout, BaseProperty, BaseResult, Json } from "./host";
+import type { BaseDefinition, BaseFilter, BaseLayout, BaseProperty, BaseResult, Json, ObjectType } from "./host";
 import { t } from "./i18n.ts";
 
 export type ValueKind = BaseProperty["kind"] | "choice" | "file";
@@ -38,7 +38,15 @@ export function cellOf(result: BaseResult, row: BaseResult["groups"][number]["ro
 // ---------------------------------------------------------------------------
 // Properties
 
-export type PropertyChoice = { id: string; name: string; kind: ValueKind; values: string[] };
+export type PropertyChoice = {
+  id: string; name: string; kind: ValueKind; values: string[];
+  /** A number shown as this many stars. */
+  stars?: number;
+  /** The type a link points at: the picker offers its objects. */
+  target?: ObjectType;
+  /** The icon beside its name, when its kind alone does not say enough. */
+  icon?: string;
+};
 
 const FILE_FACTS: [string, string, ValueKind][] = [
   ["file.name", "Name", "file"], ["file.folder", "Folder", "text"], ["file.tags", "Tags in the note", "tags"],

@@ -40,9 +40,9 @@ Tables/  Drawings/  Canvases/  Attachments/
 
 ### The template is the schema
 
-- The template's plain frontmatter is the type's property list (as `docs/objects.md` already defines). It is **not** opened like other notes: it is edited only in **Settings → Objects → <Type>**.
+- The template's plain frontmatter is the type's property list (as `docs/objects.md` already defines). It is edited beside the type's overview or one of its objects (**Edit type**), or in **Settings → Objects → <Type>**; its text is written like any note's (user, December 22).
 - **Add a property** to any object of a type (or in Object settings): it is added to the template, to every existing object of the type (with an empty value or the template's preset) and so to every future one.
-- **Remove** or **rename** a property: the same, for all of them. The confirmation names the count ("Changes 37 notes"); removing says that the values are kept only in version history.
+- **Remove** or **rename** a property: the same, for all of them. The confirmation names the count ("Changes 37 notes"); removing names every object that has something written there, with what is lost (user, December 22).
 - Every such change is **one transaction** (see Data safety) and **one Undo**.
 - An object edited outside the app that lacks a property is shown with the property empty; the app never rewrites it silently. Object settings shows "3 objects differ from the template — fix" as an explicit action.
 
@@ -55,7 +55,7 @@ Tables/  Drawings/  Canvases/  Attachments/
 
 ### Changing an object's type
 
-- Available on any typed note: **Change type…** opens a mapping dialog: each old property → a property of the new type, or dropped; or "start the frontmatter from the new template".
+- Available on any typed note: **Change type…** opens a mapping dialog: each old property → a property of the new type, or it stays with the note, or it is left out; for one object or many at once; or "start the frontmatter from the new template".
 - Applying it moves the note to the new type's folder (the existing note move with link updates) and rewrites its frontmatter, in one transaction with one Undo.
 
 ## Folder notebook

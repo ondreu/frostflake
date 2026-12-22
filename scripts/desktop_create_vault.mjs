@@ -143,7 +143,7 @@ async function verify(window, { target, name, starter }) {
     await window.until("return document.querySelectorAll('.hearth .hearth-card').length === 4");
   } else {
     assert.ok(seeded["Templates/Note.md"]);
-    assert.ok(Object.keys(seeded).every((path) => path === ".frostflake/notebook.json"
+    assert.ok(Object.keys(seeded).every((path) => path === ".frostflake/notebook.json" || path === ".obsidian/types.json"
       || path.startsWith("Templates/") || path.startsWith("Views/")), "starter content off keeps only notebook definitions");
   }
   const canonical = await realpath(target);

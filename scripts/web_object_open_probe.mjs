@@ -101,7 +101,7 @@ async function run(browser, kind) {
       assert.doesNotMatch(messages, /temporarily unavailable|could not be read/i, `${kind} ${label}: status was "${messages}"`);
       if (expected) {
         const body = await page.locator("body").innerText();
-        const shown = await page.locator(expected).count() > 0 || /No notes match the filters|No notes here yet/.test(body);
+        const shown = await page.locator(expected).count() > 0 || /No notes match the filters|No notes here yet|No [\w ]+ yet/.test(body);
         assert.ok(shown, `${kind} ${label}: expected ${expected} or the empty-state sentence; body "${body.slice(0, 400)}"`);
       }
       opened.push(`${label} -> ${expected ?? "opened"}`);
@@ -111,7 +111,10 @@ async function run(browser, kind) {
     // 1. Every object type opens its base view; its rows open the objects.
     const typeRows = await nav.locator("[data-object-row^='type:']").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
     for (const row of typeRows) {
-      await nav.locator(`[data-object-row="${row}"]`).click();
+      const target = nav.locator(`[data-object-row="${row}"]`);
+      // A type without an object yet waits in a fold.
+      if (!await target.isVisible()) await nav.locator('details[data-fold]', { has: page.locator(`[data-object-row="${row}"]`) }).locator("summary").click();
+      await target.click();
       await check(`type ${row}`, "table.bv-table");
       await page.waitForFunction(() => document.querySelectorAll("button.base-open").length > 0, null, { timeout: 5000 }).catch(() => undefined);
       const titles = page.locator("button.base-open");
@@ -125,6 +128,8 @@ async function run(browser, kind) {
     // built-in File type is the Files row: it opens the File base view, whose
     // rows are the File wrappers around binary attachments.
     for (const kindRow of ["tables", "drawings", "canvases", "views"]) {
+      const kindTarget = nav.locator(`[data-object-row="${kindRow}"]`);
+      if (!await kindTarget.isVisible()) await nav.locator('details[data-fold]', { has: page.locator(`[data-object-row="${kindRow}"]`) }).locator("summary").click();
       await nav.locator(`[data-object-row="${kindRow}"]`).click();
       try { await nav.locator("button[data-open-path]").first().waitFor({ timeout: 6000 }); }
       catch { throw new Error(`${kind} ${kindRow}: no rows; nav="${(await nav.innerText()).slice(0, 600)}"`); }

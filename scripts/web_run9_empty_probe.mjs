@@ -105,8 +105,8 @@ try {
   // templates and views belong to the initial object notebook.
   const seedPlan = await first.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20", true, false));
   const seeded = seedPlan.map(({ path, source }) => [path, Buffer.from(source).toString("base64")]);
-  assert.equal(seeded.length, 21);
-  assert.equal(fingerprint(seeded), "7fd1dc151ddc15f9aa2ce05b3890836e6915b8adcf0b86172563ded182c6c4d8",
+  assert.equal(seeded.length, 22);
+  assert.equal(fingerprint(seeded), "4f854d5f90019e6aa084d3330b53f1af1a50c60d62edfdba2d85a6fb3e426e63",
     "mandatory object notebook seed bytes or paths changed");
 
   // Synthetic notes and a custom artifact folder. CRLF and non-UTF-8 bytes

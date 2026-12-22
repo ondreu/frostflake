@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ObjectType, SchemaChangePlan } from "../src/host.ts";
+import type { ObjectType } from "../src/host.ts";
 import {
   appendText, databaseRows, initialMapping, inboxOrder, mappedProperties, mappingCounts, mappingMode, newMenuEntries,
   objectRows, operationProblem, panelModes, planInboxAction, propertyKeyProblem, remap, resolvePanelMode, restorePatch,
-  schemaChangeSummary, toInboxItem,
+  toInboxItem,
 } from "../src/object-shell-model.ts";
 
 const type = (name: string, plural: string, properties: ObjectType["properties"] = [], icon = "file"): ObjectType => ({
@@ -40,7 +40,7 @@ test("Objects lists each type with its count, then the file kinds; templates and
   ];
   const rows = objectRows([note, task, file], paths);
   assert.deepEqual(rows.map((row) => [row.label, row.count]), [
-    ["Note", 1], ["Task", 2], ["Tables", 2], ["Drawings", 1], ["Canvases", 1], ["Views", 2], ["Files", 1],
+    ["Notes", 1], ["Task pages", 2], ["Tables", 2], ["Drawings", 1], ["Canvases", 1], ["Views", 2], ["Files", 1],
   ]);
   const files = rows.find((row) => row.id === "files");
   assert.equal(files?.kind === "files" && files.type?.name, "File");
@@ -52,12 +52,17 @@ test("Objects lists each type with its count, then the file kinds; templates and
 
 test("the New menu offers only typed creation: last used type first, Note by default, then table, drawing and canvas", () => {
   const entries = newMenuEntries([person, note, task, file], null, { drawing: true, files: true });
-  assert.deepEqual(entries.map((entry) => entry.label), ["New Note", "New Person", "New Task", "New table", "New drawing", "New canvas"]);
-  assert.ok(!entries.some((entry) => /folder/i.test(entry.label) || entry.label === "New note"));
+  assert.deepEqual(entries.map((entry) => entry.label), ["Note", "Person", "Task", "Table", "Drawing", "Canvas"]);
+  assert.ok(!entries.some((entry) => /folder/i.test(entry.label)));
   assert.deepEqual(newMenuEntries([person, note, task], "Task", { drawing: false, files: false }).map((entry) => entry.label),
-    ["New Task", "New Person", "New Note"]);
+    ["Task", "Person", "Note"]);
   assert.deepEqual(newMenuEntries([person, note], "Gone", { drawing: false, files: false }).map((entry) => entry.label),
-    ["New Note", "New Person"]);
+    ["Note", "Person"]);
+  // A line under each says what it holds; further templates follow their type; a new type comes last.
+  const own = newMenuEntries([{ ...person, templates: ["Templates/Client.md"] }, type("Recipe", "Recipes", [{ key: "serves", kind: "number" }])], null, { drawing: false, files: false, types: true });
+  assert.deepEqual(own.map((entry) => [entry.label, entry.kind === "type" ? entry.template : entry.kind]),
+    [["Person", undefined], ["Client", "Templates/Client.md"], ["Recipe", undefined], ["New type", "newType"]]);
+  assert.ok(own.every((entry) => entry.hint));
 });
 
 test("Databases lists every .base once and shows the folder only when names repeat", () => {
@@ -69,38 +74,8 @@ test("Databases lists every .base once and shows the folder only when names repe
   ]);
 });
 
-const plan = (files: SchemaChangePlan["files"]): SchemaChangePlan => ({ id: "p", files, registry_revision: null });
-const splice = { start_byte: 0, end_byte: 0, replacement: "x" };
-
-test("the schema dialog states the exact counts from the preview", () => {
-  const tasks = Array.from({ length: 41 }, (_, index) => ({ path: `Tasks/T${index}.md`, expected_revision: "r", splice }));
-  const add = schemaChangeSummary(task, { action: "add", key: "due", kind: "date" },
-    plan([{ path: "Templates/Task.md", expected_revision: "r", splice }, ...tasks]));
-  assert.equal(add.sentence, "Adds due to 41 Tasks and the Task template.");
-  assert.equal(add.valueNote, "");
-  const one = schemaChangeSummary(task, { action: "add", key: "due", kind: "date" },
-    plan([{ path: "Tasks/T.md", expected_revision: "r", splice }, { path: "Tasks/U.md", expected_revision: "r", splice: null }]));
-  assert.equal(one.sentence, "Adds due to 1 Task.");
-  const removed = schemaChangeSummary(task, { action: "remove", key: "status" }, plan([
-    { path: "Templates/Task.md", expected_revision: "r", splice, former_value: "" },
-    { path: "Tasks/A.md", expected_revision: "r", splice, former_value: "open" },
-    { path: "Tasks/B.md", expected_revision: "r", splice, former_value: null },
-    { path: "Tasks/C.md", expected_revision: "r", splice, former_value: ["x"] },
-  ]));
-  assert.equal(removed.sentence, "Removes status from 3 Tasks and the Task template.");
-  assert.equal(removed.valueNote, "2 of them have a value for status; after this it is kept only in version history.");
-  const renamed = schemaChangeSummary(task, { action: "rename", key: "status", to: "state" }, plan([
-    { path: "Tasks/A.md", expected_revision: "r", splice, former_value: "open" },
-  ]));
-  assert.equal(renamed.sentence, "Renames status to state in 1 Task.");
-  assert.equal(renamed.valueNote, "1 of them have a value for status; it moves to state.");
-  for (const summary of [add, removed, renamed]) {
-    assert.doesNotMatch(`${summary.title} ${summary.sentence} ${summary.valueNote}`, /fingerprint|receipt|journal|frontmatter/i);
-  }
-});
-
 test("refusals are plain sentences without internal words", () => {
-  for (const code of ["conflict", "invalid_receipt", "property_kind_mismatch", "duplicate_destination_property", "exists", "whatever"]) {
+  for (const code of ["conflict", "property_kind_conflict", "type_in_use", "invalid_choices", "invalid_type", "unsupported_frontmatter_layout", "invalid_receipt", "property_kind_mismatch", "duplicate_destination_property", "exists", "whatever"]) {
     const sentence = operationProblem({ kind: "failed", code });
     assert.match(sentence, /\.$/);
     assert.doesNotMatch(sentence, /fingerprint|receipt|journal|frontmatter|_/i);
