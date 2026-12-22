@@ -56,7 +56,7 @@ tabs), context, and the agent dock under the context panel.
 | --- | --- |
 | Vault switcher (mark, name, kind) | Switch or add vaults; the second line says local, synced, or read-only. |
 | Collapse | Sidebar becomes a rail of icons. |
-| **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). |
+| **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). In an object notebook the one **New** button opens a list of types, each with a line about what it holds, then a table, a drawing, a canvas and **New type**. |
 | Home button (Hearth / Quick access) | Exactly one button beside Search, chosen in Settings → Workspace: Hearth by default, or Quick access when selected. It opens that home; the other is not offered as a second shortcut. Quick access itself holds recent notes and a searchable file and command list, and Ctrl/⌘ K still opens its command palette from any workspace. |
 | Search (magnifier) | Opens Deep search with vault filters. The native local model supplies semantic ranking when available. Browser semantic search is planned. |
 | Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
@@ -311,6 +311,27 @@ properties. Each type has a base listing its objects, created from the
 settings and kept as a `.base` file in the vault, so it is visible in the file
 explorer and in Obsidian.
 
+In an object notebook (user, December 22):
+
+- **The list** shows types by their plural with counts; types without an object
+  wait under "Empty so far", other kinds under "Tables and files". The open
+  type's row has a "+".
+- **An overview** is the type's base with its icon, name, count, **Edit type**
+  and **New <type>**. Columns have the properties' names and controls. On the
+  phone a table reads as a list. Selected objects can be given a property,
+  another type, or go to the trash; each has Undo.
+- **An object's page** has its type above the title (all of the type, edit the
+  type, change the type) and its properties under it, one line each, edited in
+  place: a date, options, stars, a link that finds or makes the other object.
+  They fold to one line; Settings → Editor puts them in the side panel or hides
+  them. Below the text are the objects that link here, by property, and other
+  mentions.
+- **Edit type** opens beside the overview or the object (a sheet on the phone):
+  name, icon, properties with their order and options, templates. A property
+  is added to and removed from every object and template of the type. Removing
+  one that is filled in lists the notes and what they lose. Every change has
+  Undo.
+
 The core design — where definitions live, the schema, creation, base
 generation, and errors — is in [objects.md](objects.md).
 
@@ -385,7 +406,8 @@ thing at a time. Android and the mobile web share it. Styles: `phone.css`.
 - **Note**: the title appears in the top line once it has scrolled away,
   beside the save and sync state. The bottom bar has Back, AI (Search while no
   model is set up), add, Links with the backlink count, and More. Under the title
-  one chip opens the properties in a sheet; an object also has a type chip.
+  one chip opens the properties in a sheet; an object shows its type above the
+  title and its properties under it.
   Opening a note with text does not bring up the keyboard; a tap starts writing.
 - **Toolbar**: on the keyboard, edge to edge, in place of the bottom bar while
   writing; the same for Preview and Source. Three states: one row, two rows,

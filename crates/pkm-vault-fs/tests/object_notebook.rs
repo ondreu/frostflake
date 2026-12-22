@@ -382,7 +382,10 @@ fn property_edits_reach_objects_templates_and_overview_and_undo_exactly() {
     let extra = vault.create_type_template("Book", "Short review").unwrap();
     assert_eq!(extra, "Templates/Short review.md");
     let types = vault.object_types().unwrap();
-    assert_eq!(types.get("Book").unwrap().templates, std::slice::from_ref(&extra));
+    assert_eq!(
+        types.get("Book").unwrap().templates,
+        std::slice::from_ref(&extra)
+    );
     let start = tree(root);
 
     let steps = [

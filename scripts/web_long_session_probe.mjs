@@ -238,6 +238,11 @@ const step = async (name, fn) => {
 const objectsNav = (page) => page.getByRole("navigation", { name: "Objects" });
 const openObjectRow = async (page, row) => {
   const nav = objectsNav(page);
+  for (const fold of ["empty", "files"]) {
+    if (await nav.locator(`[data-object-row="${row}"]`).isVisible()) break;
+    const summary = nav.locator(`details[data-fold="${fold}"]:not([open]) > summary`);
+    if (await summary.count()) await summary.click();
+  }
   await nav.locator(`[data-object-row="${row}"]`).click({ timeout: 5000 });
   return nav;
 };

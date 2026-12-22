@@ -166,6 +166,7 @@ try {
           assert.equal(await page.locator('.bases-nav, .side-pinned button[title="Example.base"]').count(), 0);
           if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Objects", exact: true }).click();
           const objects = page.getByRole("navigation", { name: "Objects", exact: true });
+          if (!await objects.locator('[data-object-row="views"]').isVisible()) await objects.locator('details[data-fold="files"] > summary').click();
           await objects.locator('[data-object-row="views"]').click();
           await objects.locator('[data-open-path="Example.base"]').waitFor();
           await objects.getByRole("button", { name: "All objects" }).click();
@@ -205,6 +206,7 @@ try {
           await page.locator('.note-header[data-path="Alpha.md"]:visible').waitFor();
           if (!phone) {
             const objects = page.getByRole("navigation", { name: "Objects", exact: true });
+            if (!await objects.locator('[data-object-row="views"]').isVisible()) await objects.locator('details[data-fold="files"] > summary').click();
             await objects.locator('[data-object-row="views"]').click();
             await objects.locator('[data-open-path="Example.base"]').click();
             await page.locator('[data-workspace-tab="file:Example.base"][data-active=true]').waitFor();
@@ -302,6 +304,7 @@ try {
               assert.deepEqual([old, moved], [false, true]);
             }
             const objects = page.getByRole("navigation", { name: "Objects", exact: true });
+            if (!await objects.locator('[data-object-row="views"]').isVisible()) await objects.locator('details[data-fold="files"] > summary').click();
             await objects.locator('[data-object-row="views"]').click();
             await objects.locator('[data-open-path="Example.base"]').click();
             await page.locator(".base-title [data-document-title]").click();

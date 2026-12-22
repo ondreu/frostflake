@@ -31,6 +31,19 @@ bytes by receipt ID and refuses if a participating file was edited later.
 Changing an object's type uses the same transaction with the note's move,
 its link edits and its type and property mapping.
 
+A schema change is one of `add`, `remove`, `rename`, `define` (kind, options,
+stars, link target and starting value), `rename_choice`, `move` (order in the
+template), `rename_type` and `remove_type`. All of them reach every template of
+the type and every object of it: objects of a type always share its properties
+(user, December 22). Removing a property removes it everywhere, after a warning
+that names the notes and what is written there. Renaming a type follows into
+its objects, templates, overview and the links of other types; the objects keep
+their paths. Removing a type keeps the objects and the overview, and is refused
+with `type_in_use` while another type links to it.
+
+In a type change with a mapping, a property that the mapping does not name
+stays in the note byte for byte; only `null` drops one.
+
 ## Where definitions live
 
 The definition IS the template file in the vault's templates folder
@@ -64,6 +77,23 @@ The body below the frontmatter is the object body template. Applying the
 template strips the whole `frostflake:` block: definition keys never leak
 into created objects, and a caller-supplied value wins over the template's
 line at that line's own position.
+
+Two more maps say how a value is edited. `choices` lists the options of a text
+property in their order; `stars` gives a number property a scale of 2 to 10:
+
+```yaml
+frostflake:
+  plural: Books
+  choices:
+    status: [To read, Reading, Read]
+  stars:
+    rating: 5
+```
+
+A value outside the options is kept and shown as it is. A type can have
+further templates: notes in the templates folder with the type and
+`frostflake: {template: true}`. They hold no definition; `ObjectType.templates`
+lists their paths, and `create_object` takes one as `template`.
 
 Property **kinds are not in the template**: they are vault-wide, one type per
 key in `.obsidian/types.json` (see below). A preset's own value implies its
@@ -100,7 +130,8 @@ other notes (templates are skipped): list, number, checkbox, date, datetime,
 else text; a key no note carries has no type.
 `Vault::record_inferred_property_type` records it only when the registry has
 no entry. Defining a type records an entry for each of its properties on
-first define (the "first define" path in `Vault::create_type`); editing a
+first define (the "first define" path in `Vault::create_type`), and a new object
+notebook starts with the kinds of its starting types; editing a
 property records it the same way, without ever rewriting an existing entry.
 A type change is vault-wide but writes no note:
 `Vault::property_type_mismatches` names the notes whose values do not fit and
@@ -151,14 +182,15 @@ for its own notes until the person fixes one side.
 filters: 'type == "Person" && file.ext == "md"'
 views:
   - type: table
-    name: People
+    name: All people
     order: [file.name, company, met, active]
     sort:
       - property: file.name
         direction: ASC
 ```
 
-It is written after the note, by the same audited staged write, because a
+A type with options also gets a board grouped by the first of them. The base
+is written after the note, by the same audited staged write, because a
 `.base` is not a note and must not go through a note create:
 
 - **Missing:** created at `base`.
@@ -189,6 +221,8 @@ The codes are stable for MCP, desktop, and web:
 | `unsafe_path` | the folder or name would leave the vault or hide the note |
 | `exists` / `equivalent_exists` | the note path is taken |
 | `equivalent_folder_exists` | a folder differs only by case or Unicode form |
+| `property_kind_conflict` | another type declares the property with another kind (kinds are vault-wide) |
+| `type_in_use` | another type links to the type being removed |
 | `out_of_scope` | the client may not write there (read-only vault or scope) |
 | `property_kind_mismatch` | a caller value does not match its property's declared kind; the error names the property, the kind and the given value |
 
