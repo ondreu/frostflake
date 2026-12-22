@@ -43,8 +43,19 @@ export type Patch = { startByte: number; endByte: number; replacement: string };
 /** The editor's character for one inline atom (U+FFFC). */
 export const ATOM = "￼";
 
-/** The mark key of an atom: never equal to the key of any text. */
+/** The mark key of an atom: never equal to the key of any text. Marks around it follow after `+`. */
 export const ATOM_KEY = "\u0000atom";
+
+/** Whether a mark key is an atom's. */
+export function isAtomKey(key: string | undefined): boolean {
+  return key !== undefined && key.startsWith(ATOM_KEY);
+}
+
+/** The key of an atom inside `marks`. */
+export function atomKey(marks: MarkSpec[]): string {
+  const key = markKey(marks);
+  return key ? `${ATOM_KEY}+${key}` : ATOM_KEY;
+}
 
 /** One mark on a run of text. */
 export type MarkSpec = { type: "strong" | "em" | "del" | "mark" | "code" | "link"; href?: string };
@@ -52,7 +63,7 @@ export type MarkSpec = { type: "strong" | "em" | "del" | "mark" | "code" | "link
 /** A run of text with its marks, or one inline atom that the editor shows read-only. */
 export type Piece =
   | { kind: "text"; text: string; marks: MarkSpec[] }
-  | { kind: "atom"; node: Inline };
+  | { kind: "atom"; node: Inline; marks?: MarkSpec[] };
 
 /** The char span `[from, to)` and byte span `[start, end)` of one mark node. */
 export type Container = {
@@ -63,6 +74,13 @@ export type Container = {
   /** Syntax delimiters outside `start..end` (code spans): put back on a break. */
   syntaxStart?: number;
   syntaxEnd?: number;
+  /** The mark, and where its opening delimiter ends and its closing one starts. */
+  type?: MarkSpec["type"];
+  href?: string;
+  openEnd?: number;
+  closeStart?: number;
+  /** Part of a mark whose text was split: one of its delimiters is gone. */
+  clipped?: boolean;
 };
 
 /**
@@ -76,6 +94,8 @@ export type CharMap = {
   left: number[];
   right: number[];
   containers: Container[];
+  /** Where two blocks' texts were joined: only these bytes of the gap before position `at` are still text. */
+  cuts?: { at: number; ranges: [number, number][] }[];
 };
 
 /** Error codes of this module. */
@@ -130,7 +150,7 @@ function isLow(code: number): boolean {
 export function markKey(marks: MarkSpec[]): string {
   return [...marks]
     .sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0))
-    .map((mark) => (mark.type === "link" ? `link:${mark.href ?? ""}` : mark.type))
+    .map((mark) => (mark.type === "link" ? `link:${(mark.href ?? "").replace(/\+/g, "\u0001")}` : mark.type))
     .join("+");
 }
 
@@ -251,21 +271,24 @@ type Builder = {
   right: number[];
   leftAfter: number[];
   containers: Container[];
+  /** The unit is a quote: its lines start with `>`. */
+  quote: boolean;
 };
 
 /** An empty builder over `bytes`. */
-function newBuilder(bytes: Uint8Array): Builder {
-  return { bytes, pieces: [], text: [], marks: [], right: [], leftAfter: [], containers: [] };
+function newBuilder(bytes: Uint8Array, quote = false): Builder {
+  return { bytes, pieces: [], text: [], marks: [], right: [], leftAfter: [], containers: [], quote };
 }
 
 /** Adds one atom character covering the node's bytes. */
-function addAtom(b: Builder, node: Inline): void {
-  b.pieces.push({ kind: "atom", node });
+function addAtom(b: Builder, node: Inline, marks: MarkSpec[] = []): void {
+  b.pieces.push(marks.length > 0 ? { kind: "atom", node, marks: marks.slice() } : { kind: "atom", node });
   b.text.push(ATOM);
-  b.marks.push(ATOM_KEY);
+  b.marks.push(atomKey(marks));
   b.right.push(node.start);
   b.leftAfter.push(node.end);
 }
+
 
 /**
  * The bytes of a code span's content, without its backtick delimiters. A
@@ -281,11 +304,59 @@ function codeContent(bytes: Uint8Array, node: { start: number; end: number }): {
 }
 
 /** Adds a text or code node: its aligned characters, or one atom when it cannot be aligned. */
+/** The end of a line break at `start` with the next line's own layout: its indent, and a quote's `> `. */
+function breakEnd(b: Builder, start: number): number {
+  let at = start + (b.bytes[start] === CR ? 2 : 1);
+  const spaces = (): void => { while (b.bytes[at] === 0x20 || b.bytes[at] === 0x09) at += 1; };
+  spaces();
+  while (b.quote && b.bytes[at] === 0x3e) { at += 1; spaces(); }
+  return at;
+}
+
+/**
+ * The line break between what was added last and `node`, in a quote: the core
+ * gives it as the space after the next line's `>`, or not at all inside a mark.
+ */
+function quoteBreak(b: Builder, node: { start: number }): { start: number; end: number } | null {
+  if (!b.quote || b.text.length === 0) return null;
+  let at = Math.min(node.start, b.bytes.length);
+  // Back over the opening delimiters' own line layout only.
+  while (at > 0 && (b.bytes[at - 1] === 0x20 || b.bytes[at - 1] === 0x09 || b.bytes[at - 1] === 0x3e)) at -= 1;
+  if (at === 0 || b.bytes[at - 1] !== LF) return null;
+  at -= at > 1 && b.bytes[at - 2] === CR ? 2 : 1;
+  const last = b.leftAfter[b.leftAfter.length - 1];
+  if (last > at) return b.text[b.text.length - 1] === ATOM ? { start: last, end: breakEnd(b, at) } : null;
+  return { start: at, end: breakEnd(b, at) };
+}
+
+/** Adds the line break before `node` when it is a quote's; returns the text left of the node. */
+function addQuoteBreak(b: Builder, node: { start: number; text?: string }, marks: MarkSpec[]): string | undefined {
+  const found = quoteBreak(b, node);
+  if (!found) return node.text;
+  const rest = node.text?.replace(/^ /, "");
+  if (found.start === b.leftAfter[b.leftAfter.length - 1] && b.text[b.text.length - 1] === ATOM && b.bytes[found.start - 1] === LF) {
+    // A hard break: the next line's `> ` belongs to it.
+    b.leftAfter[b.leftAfter.length - 1] = found.end;
+    return rest;
+  }
+  b.pieces.push({ kind: "text", text: " ", marks: marks.slice() });
+  b.text.push(" ");
+  b.marks.push(markKey(marks));
+  b.right.push(found.start);
+  b.leftAfter.push(found.end);
+  return rest;
+}
+
 function addText(b: Builder, node: Extract<Inline, { t: "text" | "code" }>, marks: MarkSpec[]): void {
+  if (node.t === "text") {
+    const text = addQuoteBreak(b, node, marks);
+    if (text === "") return;
+    if (text !== node.text) node = { ...node, text: text!, start: Math.max(node.start, b.leftAfter[b.leftAfter.length - 1]) };
+  }
   const range = node.t === "code" ? codeContent(b.bytes, node) : node;
   const segs = align(b.bytes, range.start, range.end, node.text);
   if (!segs) {
-    addAtom(b, node);
+    addAtom(b, node, marks.filter((mark) => mark.type !== "code"));
     return;
   }
   if (node.text.length > 0) b.pieces.push({ kind: "text", text: node.text, marks: marks.slice() });
@@ -294,13 +365,20 @@ function addText(b: Builder, node: Extract<Inline, { t: "text" | "code" }>, mark
     b.text.push(node.text[j]);
     b.marks.push(key);
     b.right.push(segs[j].h === 2 ? NaN : segs[j].s);
-    b.leftAfter.push(segs[j].h === 1 ? NaN : segs[j].e);
+    const broken = node.text[j] === " " && node.t === "text" && (b.bytes[segs[j].s] === LF || b.bytes[segs[j].s] === CR);
+    b.leftAfter.push(segs[j].h === 1 ? NaN : broken ? breakEnd(b, segs[j].s) : segs[j].e);
   }
 }
 
 /** Opens a container at the current char position; `close` sets its end. */
-function open(b: Builder, node: Inline): number {
-  b.containers.push({ from: b.text.length, to: b.text.length, start: node.start, end: node.end });
+function open(b: Builder, node: Extract<Inline, { children: Inline[] }>): number {
+  const first = node.children[0];
+  const last = node.children[node.children.length - 1];
+  b.containers.push({
+    from: b.text.length, to: b.text.length, start: node.start, end: node.end,
+    type: node.t, ...(node.t === "link" ? { href: node.href } : {}),
+    openEnd: first ? first.start : node.start, closeStart: last ? last.end : node.end,
+  });
   return b.containers.length - 1;
 }
 
@@ -324,12 +402,13 @@ function walk(b: Builder, nodes: Inline[], marks: MarkSpec[]): void {
       case "comment":
         break;
       case "code": {
+        addQuoteBreak(b, node, marks);
         // Track the content, not the delimiters: an edit inside the span
         // must leave the backticks (and any surrounding marks) in the bytes.
         const content = codeContent(b.bytes, node);
         const index = b.containers.push({
           from: b.text.length, to: b.text.length, start: content.start, end: content.end,
-          syntaxStart: node.start, syntaxEnd: node.end,
+          syntaxStart: node.start, syntaxEnd: node.end, type: "code", openEnd: content.start, closeStart: content.end,
         }) - 1;
         addText(b, node, [...marks, { type: "code" }]);
         close(b, index);
@@ -339,19 +418,22 @@ function walk(b: Builder, nodes: Inline[], marks: MarkSpec[]): void {
       case "em":
       case "del":
       case "mark": {
+        addQuoteBreak(b, node, marks);
         const index = open(b, node);
         walk(b, node.children, [...marks, { type: node.t }]);
         close(b, index);
         break;
       }
       case "link": {
+        addQuoteBreak(b, node, marks);
         const index = open(b, node);
         walk(b, node.children, [...marks, { type: "link", href: node.href }]);
         close(b, index);
         break;
       }
       default:
-        addAtom(b, node);
+        addQuoteBreak(b, node, marks);
+        addAtom(b, node, marks);
     }
   }
 }
@@ -543,14 +625,16 @@ export function matchSavedPending<T extends UnitLike>(
  * read-only atom.
  */
 export function buildUnit(bytes: Uint8Array, unit: UnitLike): { pieces: Piece[]; map: CharMap } {
-  const b = newBuilder(bytes);
+  const b = newBuilder(bytes, unit.kind === "quote");
   walk(b, unit.inline, []);
   // An empty unit has nothing to anchor its caret: text typed into it belongs
   // after its markers. The core reports an empty quote's content from its
   // `>` ("> " is content 0..2), so inserting at content_start wrote the text
   // before the marker.
   if (b.text.length === 0) return finish(b, unit.content_end, unit.content_end);
-  return finish(b, unit.content_start, unit.content_end);
+  // A quote's own `> ` is no text either: what is typed first goes after it.
+  const marker = unit.kind === "quote" ? /^[ \t]*>[ \t]?/.exec(decode(bytes, unit.content_start, unit.content_end))?.[0].length ?? 0 : 0;
+  return finish(b, unit.content_start + marker, unit.content_end);
 }
 
 /**
@@ -851,11 +935,12 @@ export type Planned = { change: Change; startByte: number; endByte: number; text
 const MARK_ORDER = ["strong", "em", "del", "mark"] as const;
 
 /** The marks of a canonical key, or null for an atom key. */
-function marksOf(key: string): MarkSpec[] | null {
+export function marksOf(key: string): MarkSpec[] | null {
   if (key === ATOM_KEY) return null;
+  if (isAtomKey(key)) return marksOf(key.slice(ATOM_KEY.length + 1));
   if (key === "") return [];
   return key.split("+").map((part): MarkSpec => part.startsWith("link:")
-    ? { type: "link", href: part.slice(5) }
+    ? { type: "link", href: part.slice(5).replace(/\u0001/g, "+") }
     : { type: part as MarkSpec["type"] });
 }
 
