@@ -18,6 +18,7 @@
 // fingerprint, the phone never seen from here (a dashed line) and added by
 // the laptop; no full key or address appears on the page; a second app on
 // the same mesh device stops with the owner-lock message.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -50,7 +51,10 @@ class Window {
     return (await this.call("POST", "/element", { using: "css selector", value: selector }))[ELEMENT];
   }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
-  click(element) { return this.call("POST", `/element/${element}/click`, {}); }
+  async click(element) {
+    await this.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
+    return this.call("POST", `/element/${element}/click`, {});
+  }
   async until(script, ...args) {
     for (let attempt = 0; attempt < 300; attempt++) {
       // A click can reload the page while we poll; those errors mean "not yet".

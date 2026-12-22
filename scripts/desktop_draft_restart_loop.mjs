@@ -9,6 +9,7 @@
 // before that sample to widen the race for the control arm (milliseconds;
 // parseArgs does not map kebab-case flags to camelCase option keys).
 // Needs tauri-driver on TAURI_DRIVER_URL (default 127.0.0.1:4444) and DISPLAY.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -54,7 +55,10 @@ class Window {
   }
   css(selector) { return this.find("css selector", selector); }
   async type(element, text) { await this.call("POST", `/element/${element}/value`, { text }); }
-  async click(element) { await this.call("POST", `/element/${element}/click`, {}); }
+  async click(element) {
+    await this.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
+    await this.call("POST", `/element/${element}/click`, {});
+  }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   invoke(command, args = {}) {
     return this.call("POST", "/execute/async", {

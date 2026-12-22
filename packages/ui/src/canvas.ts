@@ -204,24 +204,31 @@ const OUT: Record<Side, { x: number; y: number }> = {
   top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 },
 };
 
-/**
- * An edge as an SVG path: a curve leaving each node straight out of its
- * side, and the middle of the curve for the label.
- */
-export function edgeGeometry(from: Rect, to: Rect, fromSide?: Side, toSide?: Side):
-  { path: string; middle: { x: number; y: number } } {
+/** A curve: its start, its two handles and its end, as x and y in turn. */
+export type Curve = [number, number, number, number, number, number, number, number];
+
+/** The curve of an edge, leaving each node straight out of its side. */
+export function edgeCurve(from: Rect, to: Rect, fromSide?: Side, toSide?: Side): Curve {
   const start = fromSide ?? facing(from, to);
   const end = toSide ?? facing(to, from);
   const a = anchor(from, start);
   const b = anchor(to, end);
   const reach = Math.max(40, Math.min(240, Math.hypot(b.x - a.x, b.y - a.y) / 2));
-  const c1 = { x: a.x + OUT[start].x * reach, y: a.y + OUT[start].y * reach };
-  const c2 = { x: b.x + OUT[end].x * reach, y: b.y + OUT[end].y * reach };
-  const middle = {
-    x: 0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * b.x,
-    y: 0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * b.y,
+  return [a.x, a.y, a.x + OUT[start].x * reach, a.y + OUT[start].y * reach,
+    b.x + OUT[end].x * reach, b.y + OUT[end].y * reach, b.x, b.y];
+}
+
+/** A curve as an SVG path, and its middle for the label. */
+export function drawCurve([ax, ay, bx, by, cx, cy, dx, dy]: Curve): { path: string; middle: { x: number; y: number } } {
+  return {
+    path: `M ${ax} ${ay} C ${bx} ${by}, ${cx} ${cy}, ${dx} ${dy}`,
+    middle: { x: 0.125 * ax + 0.375 * bx + 0.375 * cx + 0.125 * dx, y: 0.125 * ay + 0.375 * by + 0.375 * cy + 0.125 * dy },
   };
-  return { path: `M ${a.x} ${a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${b.x} ${b.y}`, middle };
+}
+
+/** An edge as an SVG path, and the middle of the curve for the label. */
+export function edgeGeometry(from: Rect, to: Rect, fromSide?: Side, toSide?: Side) {
+  return drawCurve(edgeCurve(from, to, fromSide, toSide));
 }
 
 /** Whether a path names a canvas. */
@@ -306,13 +313,17 @@ export function connectChange(id: string, fromNode: string, fromSide: Side, toNo
   return { op: "connect", edge: { id, fromNode, fromSide, toNode, toSide } };
 }
 
-/** A path from one side of a card to a free point, for an edge being drawn. */
-export function pendingEdgePath(from: Rect, fromSide: Side, to: Point, toSide?: Side): string {
+/** The curve from one side of a card to a free point, for an edge being drawn. */
+export function pendingEdgeCurve(from: Rect, fromSide: Side, to: Point, toSide?: Side): Curve {
   const a = anchor(from, fromSide);
   const reach = Math.max(30, Math.min(200, Math.hypot(to.x - a.x, to.y - a.y) / 2));
-  const c1 = { x: a.x + OUT[fromSide].x * reach, y: a.y + OUT[fromSide].y * reach };
-  const c2 = toSide ? { x: to.x + OUT[toSide].x * reach, y: to.y + OUT[toSide].y * reach } : to;
-  return `M ${a.x} ${a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${to.x} ${to.y}`;
+  const end = toSide ? { x: to.x + OUT[toSide].x * reach, y: to.y + OUT[toSide].y * reach } : to;
+  return [a.x, a.y, a.x + OUT[fromSide].x * reach, a.y + OUT[fromSide].y * reach, end.x, end.y, to.x, to.y];
+}
+
+/** A path from one side of a card to a free point, for an edge being drawn. */
+export function pendingEdgePath(from: Rect, fromSide: Side, to: Point, toSide?: Side): string {
+  return drawCurve(pendingEdgeCurve(from, fromSide, to, toSide)).path;
 }
 
 /** An alignment line shown while dragging: vertical (`x`) or horizontal (`y`) at `at`, from `from` to `to`. */

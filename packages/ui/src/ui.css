@@ -811,6 +811,8 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); overflow: hidden; }
 .inbox-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
 .inbox-row + .inbox-row { border-top: 1px solid var(--color-border); }
+.inbox-row { transition: opacity var(--motion-normal) var(--ease-ui); }
+.inbox-row[data-leaving] { opacity: .35; }
 .inbox-row:hover { background: var(--color-surface-2); }
 .inbox-row[aria-current] { background: var(--color-accent-soft); }
 .inbox-row[data-done] .inbox-title { color: var(--color-text-secondary); font-weight: 500; }

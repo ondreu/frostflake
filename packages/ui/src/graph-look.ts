@@ -126,6 +126,17 @@ export function zoomAt(camera: Camera, factor: number, at: { x: number; y: numbe
   return { x: at.x - (at.x - camera.x) * k, y: at.y - (at.y - camera.y) * k, size };
 }
 
+type Stage = { left: number; top: number; width: number; height: number };
+/** The camera that leaves everything where it was on the screen when the stage changed from `was` to `now`. */
+export function keepPlace(camera: Camera, was: Stage, now: Stage): Camera {
+  const unit = camera.size / Math.max(1, Math.min(was.width, was.height));
+  const size = unit * Math.max(1, Math.min(now.width, now.height));
+  const middle = (stage: Stage) => [stage.left + stage.width / 2, stage.top + stage.height / 2];
+  const [[wasX, wasY], [nowX, nowY]] = [middle(was), middle(now)];
+  return { x: camera.x + camera.size / 2 + (nowX - wasX) * unit - size / 2,
+    y: camera.y + camera.size / 2 + (nowY - wasY) * unit - size / 2, size };
+}
+
 export type LabelBox = { index: number; x: number; y: number; width: number; height: number };
 /** The names that fit without covering one another; the first in the list win. */
 export function roomForNames(boxes: LabelBox[]): LabelBox[] {

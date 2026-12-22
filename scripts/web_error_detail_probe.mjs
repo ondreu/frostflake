@@ -85,9 +85,10 @@ async function detailScenario() {
     await page.evaluate((path) => {
       const store = window.pkmSpike.store;
       const original = store.read.bind(store);
-      let once = true;
+      // Set just before the note is opened: the search reads it too, and must not use the failure up.
+      window.__failNext = false;
       store.read = async (at) => {
-        if (once && at === path) { once = false; throw new DOMException("busy", "NotReadableError"); }
+        if (window.__failNext && at === path) { window.__failNext = false; throw new DOMException("busy", "NotReadableError"); }
         return original(at);
       };
       window.__copied = "";
@@ -96,7 +97,11 @@ async function detailScenario() {
     await page.keyboard.press("Control+k");
     const box = page.getByRole("combobox").last();
     await box.fill("Probe note");
-    await page.getByRole("option", { name: /Probe note/ }).first().click();
+    const option = page.getByRole("option", { name: /Probe note/ }).first();
+    await option.click({ trial: true });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => { window.__failNext = true; });
+    await option.click();
     await page.waitForFunction(() => document.body?.innerText?.includes("A browser file is temporarily unavailable"), null, { timeout: 15_000 });
     const notices = (await page.locator('[role="status"]').allTextContents()).join(" | ");
     assert.doesNotMatch(notices, /NotReadableError|at host\./, `plain status shows no browser name: "${notices}"`);
