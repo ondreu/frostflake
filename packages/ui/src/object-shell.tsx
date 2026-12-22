@@ -3,8 +3,8 @@ import "./object-shell.css";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
+import { NewBaseDialog } from "./base-new";
 import { useIsMobile } from "./mobile";
-import { announceNewBase, createNewBase } from "./new-base.ts";
 import { databaseRows, objectFileTitle, objectRows, type DatabaseRow, type ObjectRow } from "./object-shell-model.ts";
 
 // The left panel of an object notebook (Objects: one row per type, then the
@@ -170,23 +170,9 @@ export function DatabasesList({ host, current, open, refresh, canWrite }: {
   host: NoteHost; current?: string; open: (path: string) => void; refresh: number; canWrite: boolean;
 }) {
   const { paths, error } = usePaths(host, refresh);
-  const [problem, setProblem] = useState("");
-  const [busy, setBusy] = useState(false);
+  const mobile = useIsMobile();
+  const [creating, setCreating] = useState(false);
   const rows: DatabaseRow[] = databaseRows(paths ?? []);
-  async function create() {
-    if (busy) return;
-    setBusy(true);
-    setProblem("");
-    try {
-      const created = await createNewBase(host, "");
-      announceNewBase("", created.path);
-      open(created.path);
-    } catch (failure) {
-      setProblem(errorMessage(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <nav aria-label={t("explorer.databases", "Databases")} data-databases>
       {paths && rows.length === 0 && <p className="tree-note">{t("explorer.noDatabases", "No databases yet. A database is a .base file that lists notes by their properties.")}</p>}
@@ -198,9 +184,11 @@ export function DatabasesList({ host, current, open, refresh, canWrite }: {
           </button>
         </li>)}
       </ul>
-      {canWrite && host.createBaseFile && <button type="button" className="secondary new-database" disabled={busy}
-        onClick={() => void create()}><Icon name="plus" />{t("bases.new", "New base")}</button>}
-      {(problem || error) && <p className="tree-note" role="alert">{problem || error}</p>}
+      {canWrite && host.createBaseFile && <button type="button" className="secondary new-database"
+        onClick={() => setCreating(true)}><Icon name="plus" />{t("bases.new", "New base")}</button>}
+      {error && <p className="tree-note" role="alert">{error}</p>}
+      {creating && <NewBaseDialog host={host} folder="" mobile={mobile} onClose={() => setCreating(false)}
+        onCreated={(path) => { setCreating(false); open(path); }} />}
     </nav>
   );
 }

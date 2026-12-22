@@ -48,7 +48,7 @@ const ALL = visible;
 let activePage = null;
 const paths = (page) => page.evaluate(() => window.pkmSpike.store.list());
 const rowPaths = (page) => page.evaluate(() =>
-  [...document.querySelectorAll("table.base-grid tbody tr[data-path]")].map((row) => row.getAttribute("data-path")));
+  [...document.querySelectorAll("table.bv-table tbody tr[data-path]")].map((row) => row.getAttribute("data-path")));
 const tabNames = (page) => page.evaluate(() =>
   [...document.querySelectorAll('[role="tablist"][aria-label="Views"] button[role="tab"]')].map((b) => b.textContent.trim()));
 async function waitFor(page, what, fn) {
@@ -83,14 +83,14 @@ async function assertNoForeignRows(page, view, expected) {
 }
 async function clickView(page, name) {
   await page.locator('[role="tablist"][aria-label="Views"] button[role="tab"]', { hasText: name }).first().click();
-  await page.locator("table.base-grid").first().waitFor();
+  await page.locator("table.bv-table").first().waitFor();
 }
 async function openBases(page) {
   await page.keyboard.press("Control+K");
   const switcher = page.getByRole("dialog", { name: "Go to file" });
   await switcher.getByRole("combobox").fill("/open all notes view");
   await switcher.getByRole("option", { name: /^Open all notes view/ }).click();
-  await page.locator("section.base-view").waitFor();
+  await page.locator("section.base-view").getByRole("tab").first().waitFor();
 }
 async function seedPage(page) {
   await page.goto(url);
@@ -134,13 +134,13 @@ try {
     await clickView(page, "Person");
     await assertNoForeignRows(page, "Person", PERSON);
     await page.waitForFunction((expected) => {
-      const rows = [...document.querySelectorAll("table.base-grid tbody tr[data-path]")].map((r) => r.getAttribute("data-path")).sort();
+      const rows = [...document.querySelectorAll("table.bv-table tbody tr[data-path]")].map((r) => r.getAttribute("data-path")).sort();
       return JSON.stringify(rows) === JSON.stringify(expected);
     }, PERSON.slice().sort(), { timeout: 1500 }).catch(() => {});
     const rows = await waitFor(page, "person rows", () => rowPaths(page));
     assert.deepEqual(rows.slice().sort(), PERSON.slice().sort());
     const columns = await page.evaluate(() =>
-      [...document.querySelectorAll("table.base-grid thead th")].map((th) => th.getAttribute("title")));
+      [...document.querySelectorAll("table.bv-table thead th[data-column]")].map((th) => th.dataset.column));
     assert.ok(columns.length > 0, "Person view has no columns");
     assert.ok(!columns.includes("note.status"), "Person view should not use Project-only columns");
   });
@@ -149,13 +149,13 @@ try {
     await clickView(page, "Project");
     await assertNoForeignRows(page, "Project", PROJECT);
     await page.waitForFunction((expected) => {
-      const rows = [...document.querySelectorAll("table.base-grid tbody tr[data-path]")].map((r) => r.getAttribute("data-path")).sort();
+      const rows = [...document.querySelectorAll("table.bv-table tbody tr[data-path]")].map((r) => r.getAttribute("data-path")).sort();
       return JSON.stringify(rows) === JSON.stringify(expected);
     }, PROJECT.slice().sort(), { timeout: 1500 }).catch(() => {});
     const rows = await waitFor(page, "project rows", () => rowPaths(page));
     assert.deepEqual(rows.slice().sort(), PROJECT.slice().sort());
     const columns = await page.evaluate(() =>
-      [...document.querySelectorAll("table.base-grid thead th")].map((th) => th.getAttribute("title")));
+      [...document.querySelectorAll("table.bv-table thead th[data-column]")].map((th) => th.dataset.column));
     assert.ok(columns.includes("note.status"), "Project view should show its status column");
   });
 
@@ -163,7 +163,7 @@ try {
     await clickView(page, "All notes");
     await assertNoForeignRows(page, "All notes", ALL);
     await page.waitForFunction((expected) => {
-      const rows = [...document.querySelectorAll("table.base-grid tbody tr[data-path]")].map((r) => r.getAttribute("data-path")).sort();
+      const rows = [...document.querySelectorAll("table.bv-table tbody tr[data-path]")].map((r) => r.getAttribute("data-path")).sort();
       return JSON.stringify(rows) === JSON.stringify(expected);
     }, ALL.slice().sort(), { timeout: 1500 }).catch(() => {});
     const rows = await waitFor(page, "all notes rows again", () => rowPaths(page));

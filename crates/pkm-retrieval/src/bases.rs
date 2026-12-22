@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value as Json};
 use yaml_rust2::{Yaml, YamlLoader};
 
+use crate::bases_edit::yaml_scalar;
+pub use crate::bases_edit::{BasePatch, FilterEdit, GroupEdit, ViewEdit, ViewOp, plan_view_edit};
 use crate::metadata;
 
 /// A note as a base sees it: its file facts and its text.
@@ -50,6 +52,8 @@ pub struct CachedNote<'a> {
     pub properties: &'a Map<String, Json>,
     pub tags: &'a [String],
     pub links: &'a [String],
+    /// The targets of `![[embeds]]`, which `links` holds too.
+    pub embeds: &'a [String],
 }
 
 /// Parsed data kept alive for one JSON query of [`RowRef::from_inputs`].
@@ -60,6 +64,7 @@ struct ParsedRows {
     properties: Vec<Map<String, Json>>,
     tags: Vec<Vec<String>>,
     links: Vec<Vec<String>>,
+    embeds: Vec<Vec<String>>,
 }
 
 impl ParsedRows {
@@ -68,6 +73,7 @@ impl ParsedRows {
             properties: Vec::with_capacity(notes),
             tags: Vec::with_capacity(notes),
             links: Vec::with_capacity(notes),
+            embeds: Vec::with_capacity(notes),
         }
     }
 }
@@ -84,6 +90,8 @@ pub struct RowRef<'a> {
     pub properties: &'a Map<String, Json>,
     pub tags: &'a [String],
     pub links: &'a [String],
+    /// The targets of `![[embeds]]`, which `links` holds too.
+    pub embeds: &'a [String],
 }
 
 impl<'a> RowRef<'a> {
@@ -96,6 +104,7 @@ impl<'a> RowRef<'a> {
             properties: note.properties,
             tags: note.tags,
             links: note.links,
+            embeds: note.embeds,
         }
     }
 
@@ -116,12 +125,17 @@ impl<'a> RowRef<'a> {
         };
         owned.properties.push(properties);
         owned.tags.push(metadata::tags(text));
-        owned.links.push(
-            metadata::links(text)
-                .into_iter()
-                .map(|link| link.target)
+        let links = metadata::links(text);
+        owned.embeds.push(
+            links
+                .iter()
+                .filter(|link| link.kind == metadata::LinkKind::Embed)
+                .map(|link| link.target.clone())
                 .collect(),
         );
+        owned
+            .links
+            .push(links.into_iter().map(|link| link.target).collect());
         owned.properties.len() - 1
     }
 
@@ -144,6 +158,7 @@ impl<'a> RowRef<'a> {
                 properties: &owned.properties[index],
                 tags: &owned.tags[index],
                 links: &owned.links[index],
+                embeds: &owned.embeds[index],
             })
             .collect()
     }
@@ -198,9 +213,111 @@ enum Value {
     Bool(bool),
     Number(f64),
     Text(String),
-    Date { ms: i64, time: bool },
+    Date {
+        ms: i64,
+        time: bool,
+    },
     List(Vec<Value>),
     Object(Map<String, Json>),
+    /// A file of the vault, by path.
+    File(String),
+    /// A regular expression literal.
+    Pattern {
+        source: String,
+        flags: String,
+    },
+}
+
+/// The file a link names: `[[target#heading|text]]` or a plain path.
+fn link_target(text: &str) -> &str {
+    let text = text.trim();
+    let inner = text
+        .strip_prefix('!')
+        .unwrap_or(text)
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(text);
+    inner.split(['|', '#']).next().unwrap_or(inner).trim()
+}
+
+fn is_wikilink(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("[[") && text.ends_with("]]")
+}
+
+fn stem(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+/// Whether a link's target names the file at `path`, by path or by name.
+fn names_path(target: &str, path: &str) -> bool {
+    let target = target.trim_end_matches(".md").to_lowercase();
+    let path = path.trim_end_matches(".md").to_lowercase();
+    target == path || (!target.contains('/') && target == stem(&path))
+}
+
+fn regex(source: &str, flags: &str) -> Result<regex_lite::Regex, String> {
+    regex_lite::RegexBuilder::new(source)
+        .case_insensitive(flags.contains('i'))
+        .multi_line(flags.contains('m'))
+        .dot_matches_new_line(flags.contains('s'))
+        .build()
+        .map_err(|_| format!("/{source}/ is not a supported pattern"))
+}
+
+fn title_case(text: &str) -> String {
+    let mut start = true;
+    text.chars()
+        .flat_map(|c| {
+            let first = start && c.is_alphanumeric();
+            start = c.is_whitespace() || (start && !first);
+            if first {
+                c.to_uppercase().collect::<Vec<_>>()
+            } else {
+                c.to_lowercase().collect()
+            }
+        })
+        .collect()
+}
+
+/// "3 days ago", "in 2 hours": the distance of a date from now.
+fn relative(ms: i64, now: i64) -> String {
+    let distance = (now - ms).abs();
+    let (amount, unit) = [
+        (365 * DAY_MS, "year"),
+        (30 * DAY_MS, "month"),
+        (DAY_MS, "day"),
+        (3_600_000, "hour"),
+        (60_000, "minute"),
+    ]
+    .into_iter()
+    .find(|(step, _)| distance >= *step)
+    .map_or((0, ""), |(step, unit)| (distance / step, unit));
+    if amount == 0 {
+        return "just now".into();
+    }
+    let plural = if amount == 1 { "" } else { "s" };
+    if ms <= now {
+        format!("{amount} {unit}{plural} ago")
+    } else {
+        format!("in {amount} {unit}{plural}")
+    }
+}
+
+/// The text of an HTML snippet: a value never becomes markup in the app.
+fn html_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => tag = true,
+            '>' if tag => tag = false,
+            _ if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_owned()
 }
 
 impl Value {
@@ -224,6 +341,8 @@ impl Value {
             Self::Date { ms, time } => Json::String(format_date(*ms, *time)),
             Self::List(items) => Json::Array(items.iter().map(Self::to_json).collect()),
             Self::Object(object) => Json::Object(object.clone()),
+            Self::File(path) => Json::String(format!("[[{path}|{}]]", stem(path))),
+            Self::Pattern { .. } => Json::String(self.text()),
         }
     }
 
@@ -236,6 +355,7 @@ impl Value {
             Self::Date { .. } => true,
             Self::List(items) => !items.is_empty(),
             Self::Object(object) => !object.is_empty(),
+            Self::File(_) | Self::Pattern { .. } => true,
         }
     }
 
@@ -259,6 +379,8 @@ impl Value {
             Self::Date { ms, time } => format_date(*ms, *time),
             Self::List(items) => items.iter().map(Self::text).collect::<Vec<_>>().join(", "),
             Self::Object(object) => Json::Object(object.clone()).to_string(),
+            Self::File(path) => path.clone(),
+            Self::Pattern { source, flags } => format!("/{source}/{flags}"),
         }
     }
 }
@@ -282,6 +404,15 @@ fn equal(left: &Value, right: &Value) -> bool {
         }
         (Value::List(a), Value::List(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(x, y)| equal(x, y))
+        }
+        (Value::File(path), Value::Text(text)) | (Value::Text(text), Value::File(path)) => {
+            names_path(link_target(text), path)
+        }
+        (Value::Text(a), Value::Text(b)) => {
+            a == b
+                || (is_wikilink(a)
+                    && is_wikilink(b)
+                    && link_target(a).eq_ignore_ascii_case(link_target(b)))
         }
         _ => left == right,
     }
@@ -655,6 +786,7 @@ enum Token {
     Number(f64),
     Name(String),
     Op(&'static str),
+    Pattern { source: String, flags: String },
 }
 
 const OPERATORS: &[&str] = &[
@@ -693,6 +825,44 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 }
             }
             tokens.push(Token::Text(text));
+        } else if c == '/'
+            && matches!(tokens.last(), None | Some(Token::Op(_)))
+            && !matches!(tokens.last(), Some(Token::Op(")" | "]")))
+        {
+            // After a value `/` divides; anywhere else it opens a pattern.
+            let mut pattern = String::new();
+            let mut class = false;
+            index += 1;
+            loop {
+                let Some(&next) = chars.get(index) else {
+                    return Err("a pattern is not closed".into());
+                };
+                index += 1;
+                match next {
+                    '\\' => {
+                        let escaped = chars.get(index).copied().unwrap_or('\\');
+                        index += 1;
+                        if escaped != '/' {
+                            pattern.push('\\');
+                        }
+                        pattern.push(escaped);
+                        continue;
+                    }
+                    '[' => class = true,
+                    ']' => class = false,
+                    '/' if !class => break,
+                    _ => {}
+                }
+                pattern.push(next);
+            }
+            let start = index;
+            while chars.get(index).is_some_and(char::is_ascii_alphabetic) {
+                index += 1;
+            }
+            tokens.push(Token::Pattern {
+                source: pattern,
+                flags: chars[start..index].iter().collect(),
+            });
         } else if c.is_ascii_digit() {
             let start = index;
             while index < chars.len() && (chars[index].is_ascii_digit() || chars[index] == '.') {
@@ -855,6 +1025,7 @@ impl Parser {
         Ok(match token {
             Token::Text(text) => Expr::Literal(Value::Text(text)),
             Token::Number(number) => Expr::Literal(Value::Number(number)),
+            Token::Pattern { source, flags } => Expr::Literal(Value::Pattern { source, flags }),
             Token::Name(name) => match name.as_str() {
                 "true" => Expr::Literal(Value::Bool(true)),
                 "false" => Expr::Literal(Value::Bool(false)),
@@ -884,6 +1055,8 @@ struct Scope<'a> {
     /// The implicit `value`, `index`, and `acc` inside a list method's
     /// argument; `None` outside those arguments.
     lambda: Option<Lambda<'a>>,
+    /// `values` in a summary formula; `None` everywhere else.
+    values: Option<&'a [Value]>,
 }
 
 /// The implicit variables of one evaluation of a list method's argument.
@@ -912,8 +1085,13 @@ impl Scope<'_> {
                 ("index", Some(lambda)) => Ok(Value::Number(lambda.index as f64)),
                 ("acc", Some(Lambda { acc: Some(acc), .. })) => Ok(acc.clone()),
                 // Without a base file, `this` is null, as in the automatic view.
-                ("this", None) => Ok(Value::Null),
-                ("file" | "note" | "formula" | "this", _) => {
+                ("this", _) => Ok(self.this_file()),
+                ("file", _) => Ok(Value::File(self.row.path.to_owned())),
+                // A summary formula reads the column's values.
+                ("values", None) if self.values.is_some() => {
+                    Ok(Value::List(self.values.unwrap_or_default().to_vec()))
+                }
+                ("note" | "formula", _) => {
                     Err(format!("{name} needs a property, as in {name}.name"))
                 }
                 _ => Ok(self.property(name)),
@@ -1072,6 +1250,19 @@ impl Scope<'_> {
             ("day", Value::Date { ms, .. }) => {
                 Value::Number(civil_from_days(ms.div_euclid(DAY_MS)).2 as f64)
             }
+            ("hour" | "minute" | "second" | "millisecond", Value::Date { ms, .. }) => {
+                let ms = ms.rem_euclid(DAY_MS);
+                Value::Number(match name {
+                    "hour" => ms / 3_600_000,
+                    "minute" => ms / 60_000 % 60,
+                    "second" => ms / 1000 % 60,
+                    _ => ms % 1000,
+                } as f64)
+            }
+            (_, Value::File(_)) => match self.find_file(&value) {
+                Some(row) => self.file_field_of(row, name)?,
+                None => Value::Null,
+            },
             (_, Value::Object(object)) => object.get(name).map_or(Value::Null, Value::from_json),
             // A missing property has no fields; that is empty, not an error.
             (_, Value::Null) => Value::Null,
@@ -1079,14 +1270,82 @@ impl Scope<'_> {
         })
     }
 
-    /// `this.<name>` for a name other than `file`: a base has no frontmatter
-    /// properties, so this is null. Bare `this.file` is an error, as bare
-    /// `file` is, unless there is no base file.
+    /// `this.<name>`: a property of the note the base is embedded in, or
+    /// `this.file`. A base file itself has no properties, so null.
     fn this_property(&self, name: &str) -> Eval {
-        match (name, self.this) {
-            ("file", Some(_)) => Err("this.file needs a property, as in this.file.name".into()),
-            _ => Ok(Value::Null),
+        Ok(match name {
+            "file" => self.this_file(),
+            _ => self
+                .this
+                .and_then(|row| row.properties.get(name))
+                .map_or(Value::Null, Value::from_json),
+        })
+    }
+
+    fn this_file(&self) -> Value {
+        self.this
+            .map_or(Value::Null, |row| Value::File(row.path.to_owned()))
+    }
+
+    /// The vault file a path, link, or file value names.
+    fn find_file(&self, value: &Value) -> Option<&RowRef<'_>> {
+        let text = value.text();
+        let target = link_target(&text);
+        if target.is_empty() {
+            return None;
         }
+        self.rows
+            .iter()
+            .find(|row| row.path == target)
+            .or_else(|| self.rows.iter().find(|row| row.is_named_by(target)))
+    }
+
+    /// `hasTag`, `inFolder`, `hasLink`, `hasProperty` and `asLink` of a file.
+    fn file_method(&self, row: &RowRef, method: &str, args: &[Value]) -> Eval {
+        let texts = || args.iter().map(Value::text);
+        Ok(Value::Bool(match method {
+            "hasTag" => texts().any(|wanted| {
+                let wanted = metadata::normalize_tag(&wanted);
+                row.tags
+                    .iter()
+                    .any(|tag| metadata::tag_matches(tag, &wanted, metadata::TagMatch::Descendants))
+            }),
+            // Null (for example `this.file.folder` without a base file) is
+            // no folder, so it matches nothing; only an explicit empty
+            // string is the vault root.
+            "inFolder" => args.iter().any(|value| match value {
+                Value::Null => false,
+                value => {
+                    let text = value.text();
+                    let folder = text.trim_matches('/');
+                    folder.is_empty()
+                        || row.folder() == folder
+                        || row.folder().starts_with(&format!("{folder}/"))
+                }
+            }),
+            "hasLink" => texts().any(|target| {
+                let target = link_target(&target).trim_end_matches(".md");
+                !target.is_empty()
+                    && row.links.iter().any(|link| {
+                        let link = link.trim_end_matches(".md");
+                        link.eq_ignore_ascii_case(target)
+                            || link.rsplit('/').next().is_some_and(|name| {
+                                target
+                                    .rsplit('/')
+                                    .next()
+                                    .is_some_and(|wanted| name.eq_ignore_ascii_case(wanted))
+                            })
+                    })
+            }),
+            "hasProperty" => texts().any(|name| row.properties.contains_key(&name)),
+            "asLink" => {
+                let shown = args
+                    .first()
+                    .map_or_else(|| stem(row.path).to_owned(), Value::text);
+                return Ok(Value::Text(format!("[[{}|{shown}]]", row.path)));
+            }
+            _ => return Err(format!("file.{method}() is not supported")),
+        }))
     }
 
     fn file_field(&self, name: &str) -> Eval {
@@ -1107,6 +1366,8 @@ impl Scope<'_> {
             "mtime" => date(row.mtime),
             "ctime" => date(row.ctime),
             "tags" => Value::List(row.tags.iter().map(|tag| text(tag)).collect()),
+            "file" => Value::File(row.path.to_owned()),
+            "embeds" => Value::List(row.embeds.iter().map(|link| text(link)).collect()),
             "links" => Value::List(row.links.iter().map(|link| text(link)).collect()),
             "backlinks" => Value::List(
                 self.rows
@@ -1123,8 +1384,6 @@ impl Scope<'_> {
     fn call(&self, callee: &Expr, args: &[Expr]) -> Eval {
         let values =
             || -> Result<Vec<Value>, String> { args.iter().map(|arg| self.eval(arg)).collect() };
-        let texts =
-            || -> Result<Vec<String>, String> { Ok(values()?.iter().map(Value::text).collect()) };
         match callee {
             Expr::Name(function) if function == "if" => {
                 // Only the branch taken is evaluated, as in Obsidian.
@@ -1186,64 +1445,149 @@ impl Scope<'_> {
                     "number" => Ok(match first {
                         Value::Number(number) => Value::Number(number),
                         Value::Bool(value) => Value::Number(f64::from(u8::from(value))),
+                        Value::Date { ms, .. } => Value::Number(ms as f64),
                         Value::Text(text) => text.trim().parse().map_or(Value::Null, Value::Number),
                         _ => Value::Null,
                     }),
+                    "file" => Ok(self
+                        .find_file(&first)
+                        .map_or(Value::Null, |row| Value::File(row.path.to_owned()))),
+                    "link" => {
+                        let text = first.text();
+                        let shown = args.get(1).map(Value::text);
+                        let target = link_target(&text);
+                        Ok(Value::Text(if text.is_empty() {
+                            return Ok(Value::Null);
+                        } else if target.contains("://") {
+                            shown.map_or(text.clone(), |shown| format!("[{shown}]({text})"))
+                        } else {
+                            let shown = shown.unwrap_or_else(|| stem(target).to_owned());
+                            if shown == target {
+                                format!("[[{target}]]")
+                            } else {
+                                format!("[[{target}|{shown}]]")
+                            }
+                        }))
+                    }
+                    "image" => {
+                        let text = first.text();
+                        Ok(match link_target(&text) {
+                            "" => Value::Null,
+                            url if url.contains("://") => Value::Text(format!("![]({url})")),
+                            path => Value::Text(format!("![[{path}]]")),
+                        })
+                    }
+                    "html" => Ok(Value::Text(html_text(&first.text()))),
+                    "icon" => Ok(Value::Text(first.text())),
+                    "escapeHTML" => Ok(Value::Text(
+                        first
+                            .text()
+                            .replace('&', "&amp;")
+                            .replace('<', "&lt;")
+                            .replace('>', "&gt;")
+                            .replace('"', "&quot;")
+                            .replace('\'', "&#39;"),
+                    )),
+                    // New on every query; the row's path keeps rows apart.
+                    "random" => {
+                        let seed = self
+                            .row
+                            .path
+                            .bytes()
+                            .fold(self.now_ms as u64 ^ 0xcbf2_9ce4_8422_2325, |hash, byte| {
+                                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                            });
+                        let mixed = (seed ^ (seed >> 31)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                        Ok(Value::Number((mixed >> 11) as f64 / (1u64 << 53) as f64))
+                    }
                     _ => Err(format!("{function}() is not supported")),
                 }
             }
             Expr::Member(target, method) => {
-                if matches!(target.as_ref(), Expr::Name(name) if name == "file") {
-                    let row = self.row;
-                    return Ok(Value::Bool(match method.as_str() {
-                        "hasTag" => texts()?.iter().any(|wanted| {
-                            let wanted = metadata::normalize_tag(wanted);
-                            row.tags.iter().any(|tag| {
-                                metadata::tag_matches(tag, &wanted, metadata::TagMatch::Descendants)
-                            })
-                        }),
-                        // Null (for example `this.file.folder` without a base
-                        // file) is no folder, so it matches nothing; only an
-                        // explicit empty string is the vault root.
-                        "inFolder" => values()?.iter().any(|value| match value {
-                            Value::Null => false,
-                            value => {
-                                let text = value.text();
-                                let folder = text.trim_matches('/');
-                                folder.is_empty()
-                                    || row.folder() == folder
-                                    || row.folder().starts_with(&format!("{folder}/"))
-                            }
-                        }),
-                        "hasLink" => texts()?.iter().any(|target| {
-                            let target = target.trim().trim_end_matches(".md");
-                            row.links.iter().any(|link| {
-                                let link = link.trim_end_matches(".md");
-                                link.eq_ignore_ascii_case(target)
-                                    || link.rsplit('/').next().is_some_and(|name| {
-                                        target
-                                            .rsplit('/')
-                                            .next()
-                                            .is_some_and(|wanted| name.eq_ignore_ascii_case(wanted))
-                                    })
-                            })
-                        }),
-                        "hasProperty" => texts()?
-                            .iter()
-                            .any(|name| row.properties.contains_key(name)),
-                        _ => return Err(format!("file.{method}() is not supported")),
-                    }));
-                }
                 let value = self.eval(target)?;
                 if matches!(method.as_str(), "filter" | "map" | "reduce") {
                     return self.list_method(method, &value, args);
                 }
                 let args = values()?;
                 let arg = |index: usize| args.get(index).cloned().unwrap_or(Value::Null);
+                if let Value::File(path) = &value
+                    && !matches!(
+                        method.as_str(),
+                        "isEmpty" | "isTruthy" | "toString" | "isType"
+                    )
+                {
+                    if path == self.row.path {
+                        return self.file_method(self.row, method, &args);
+                    }
+                    return match self.rows.iter().find(|row| row.path == path) {
+                        Some(row) => self.file_method(row, method, &args),
+                        None => Ok(Value::Null),
+                    };
+                }
                 Ok(match (method.as_str(), &value) {
                     ("isEmpty", _) => Value::Bool(value.is_empty()),
                     ("isTruthy", _) => Value::Bool(value.truthy()),
                     ("toString", _) => Value::Text(value.text()),
+                    ("isType", _) => {
+                        let kind = match &value {
+                            Value::Null => "null",
+                            Value::Bool(_) => "boolean",
+                            Value::Number(_) => "number",
+                            Value::Text(text) if is_wikilink(text) => "link",
+                            Value::Text(_) => "string",
+                            Value::Date { .. } => "date",
+                            Value::List(_) => "list",
+                            Value::Object(_) => "object",
+                            Value::File(_) => "file",
+                            Value::Pattern { .. } => "regexp",
+                        };
+                        let wanted = arg(0).text();
+                        Value::Bool(wanted == kind || (kind == "link" && wanted == "string"))
+                    }
+                    ("keys", Value::Object(object)) => {
+                        Value::List(object.keys().cloned().map(Value::Text).collect())
+                    }
+                    ("values", Value::Object(object)) => {
+                        Value::List(object.values().map(Value::from_json).collect())
+                    }
+                    ("matches", Value::Pattern { source, flags }) => {
+                        Value::Bool(regex(source, flags)?.is_match(&arg(0).text()))
+                    }
+                    ("asFile", Value::Text(_)) => self
+                        .find_file(&value)
+                        .map_or(Value::Null, |row| Value::File(row.path.to_owned())),
+                    ("linksTo", Value::Text(_)) => match self.find_file(&value) {
+                        Some(row) => self.file_method(row, "hasLink", &args)?,
+                        None => Value::Bool(false),
+                    },
+                    ("containsAll", Value::Text(text)) => {
+                        Value::Bool(args.iter().all(|wanted| text.contains(&wanted.text())))
+                    }
+                    ("containsAny", Value::Text(text)) => {
+                        Value::Bool(args.iter().any(|wanted| text.contains(&wanted.text())))
+                    }
+                    ("repeat", Value::Text(text)) => {
+                        let count = digits(&arg(0), 10_000) as usize;
+                        if text.len().saturating_mul(count) > 1 << 20 {
+                            return Err("repeat() makes a text that is too long".into());
+                        }
+                        Value::Text(text.repeat(count))
+                    }
+                    ("reverse", Value::Text(text)) => Value::Text(text.chars().rev().collect()),
+                    ("title", Value::Text(text)) => Value::Text(title_case(text)),
+                    ("time", Value::Date { ms, .. }) => {
+                        Value::Text(format_date(*ms, true)[11..].to_owned())
+                    }
+                    ("relative", Value::Date { ms, .. }) => Value::Text(relative(*ms, self.now_ms)),
+                    ("mean" | "sum", Value::List(items)) => {
+                        let numbers = numbers(items);
+                        let sum: f64 = numbers.iter().sum();
+                        match (method.as_str(), numbers.len()) {
+                            ("sum", _) => Value::Number(sum),
+                            (_, 0) => Value::Null,
+                            (_, count) => Value::Number(sum / count as f64),
+                        }
+                    }
                     ("contains", Value::List(items)) => {
                         Value::Bool(items.iter().any(|item| equal(item, &arg(0))))
                     }
@@ -1282,19 +1626,47 @@ impl Scope<'_> {
                         time: false,
                     },
                     ("split", Value::Text(text)) => {
+                        let limit = match arg(1) {
+                            Value::Number(limit) if limit >= 0.0 => limit as usize,
+                            _ => usize::MAX,
+                        };
+                        if let Value::Pattern { source, flags } = arg(0) {
+                            let parts = regex(&source, &flags)?;
+                            return Ok(Value::List(
+                                parts
+                                    .split(text)
+                                    .take(limit)
+                                    .map(|part| Value::Text(part.to_owned()))
+                                    .collect(),
+                            ));
+                        }
                         let separator = arg(0).text();
-                        Value::List(if separator.is_empty() {
+                        let mut parts: Vec<Value> = if separator.is_empty() {
                             text.chars().map(|c| Value::Text(c.to_string())).collect()
                         } else {
                             text.split(separator.as_str())
                                 .map(|part| Value::Text(part.to_owned()))
                                 .collect()
-                        })
+                        };
+                        parts.truncate(limit);
+                        Value::List(parts)
                     }
-                    ("replace", Value::Text(text)) => {
-                        Value::Text(text.replacen(&arg(0).text(), &arg(1).text(), 1))
+                    ("replace", Value::Text(text)) if matches!(arg(0), Value::Pattern { .. }) => {
+                        let Value::Pattern { source, flags } = arg(0) else {
+                            return Ok(Value::Null);
+                        };
+                        let pattern = regex(&source, &flags)?;
+                        // `$1a` is group 1 and an `a`, as in JavaScript.
+                        let with = arg(1).text();
+                        let limit = usize::from(!flags.contains('g'));
+                        let replaced =
+                            pattern.replacen(text, limit, |found: &regex_lite::Captures| {
+                                expand(&with, found)
+                            });
+                        Value::Text(replaced.into_owned())
                     }
-                    ("replaceAll", Value::Text(text)) => {
+                    // A text pattern replaces every occurrence, as in Obsidian.
+                    ("replace" | "replaceAll", Value::Text(text)) => {
                         Value::Text(text.replace(&arg(0).text(), &arg(1).text()))
                     }
                     ("slice", Value::Text(text)) => {
@@ -1400,6 +1772,107 @@ impl Scope<'_> {
     }
 }
 
+/// A replacement with `$1`…`$99` filled in from a match.
+fn expand(with: &str, found: &regex_lite::Captures) -> String {
+    let mut out = String::new();
+    let mut rest = with;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let count = after.bytes().take(2).take_while(u8::is_ascii_digit).count();
+        // `$12` is group 1 and a 2 when there are fewer than twelve groups.
+        let group = (1..=count).rev().find_map(|len| {
+            let index: usize = after[..len].parse().ok()?;
+            (index > 0 && index < found.len()).then_some((index, len))
+        });
+        match group {
+            Some((index, len)) => {
+                out.push_str(found.get(index).map_or("", |part| part.as_str()));
+                rest = &after[len..];
+            }
+            None => {
+                out.push('$');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn numbers(values: &[Value]) -> Vec<f64> {
+    values
+        .iter()
+        .filter_map(|value| match value {
+            Value::Number(number) if number.is_finite() => Some(*number),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One of Obsidian's named summaries; `None` for an unknown name.
+fn summary(name: &str, values: &[Value]) -> Option<Value> {
+    let count = |test: &dyn Fn(&Value) -> bool| {
+        Value::Number(values.iter().filter(|value| test(value)).count() as f64)
+    };
+    let numbers = numbers(values);
+    let mut dates: Vec<(i64, bool)> = values
+        .iter()
+        .filter_map(|value| match value {
+            Value::Date { ms, time } => Some((*ms, *time)),
+            _ => None,
+        })
+        .collect();
+    dates.sort_unstable();
+    let of = |value: Option<f64>| value.map_or(Value::Null, Value::Number);
+    let date = |value: Option<&(i64, bool)>| {
+        value.map_or(Value::Null, |&(ms, time)| Value::Date { ms, time })
+    };
+    let min = numbers.iter().copied().reduce(f64::min);
+    let max = numbers.iter().copied().reduce(f64::max);
+    let mean = (!numbers.is_empty()).then(|| numbers.iter().sum::<f64>() / numbers.len() as f64);
+    Some(match name {
+        "Average" => of(mean),
+        "Min" => of(min),
+        "Max" => of(max),
+        "Sum" => of((!numbers.is_empty()).then(|| numbers.iter().sum())),
+        "Range" if numbers.is_empty() && !dates.is_empty() => {
+            let days = (dates[dates.len() - 1].0 - dates[0].0) / DAY_MS;
+            Value::Text(format!("{days} day{}", if days == 1 { "" } else { "s" }))
+        }
+        "Range" => of(max.zip(min).map(|(max, min)| max - min)),
+        "Median" => {
+            let mut sorted = numbers;
+            sorted.sort_by(f64::total_cmp);
+            let middle = sorted.len() / 2;
+            of(match sorted.len() {
+                0 => None,
+                len if len % 2 == 1 => Some(sorted[middle]),
+                _ => Some(f64::midpoint(sorted[middle - 1], sorted[middle])),
+            })
+        }
+        "Stddev" => of(mean.map(|mean| {
+            let squares: f64 = numbers.iter().map(|n| (n - mean).powi(2)).sum();
+            (squares / numbers.len() as f64).sqrt()
+        })),
+        "Earliest" => date(dates.first()),
+        "Latest" => date(dates.last()),
+        "Checked" => count(&|value| matches!(value, Value::Bool(true))),
+        "Unchecked" => count(&|value| matches!(value, Value::Bool(false))),
+        "Empty" => count(&Value::is_empty),
+        "Filled" => count(&|value| !value.is_empty()),
+        "Unique" => {
+            let unique: std::collections::HashSet<String> = values
+                .iter()
+                .filter(|value| !value.is_empty())
+                .map(Value::text)
+                .collect();
+            Value::Number(unique.len() as f64)
+        }
+        _ => return None,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // The base file
 
@@ -1421,20 +1894,40 @@ struct View {
     sort: Vec<(String, bool)>,
     group_by: Option<(String, bool)>,
     limit: Option<usize>,
-    /// Render hint (`frostflake.render`, or the shared `plainva.render` on
-    /// disk): board/calendar/timeline/pinboard in Frostflake and Plainva.
-    render: Option<String>,
-    /// `render: gallery` cover property (a column id) for Gallery views.
+    /// How the view is drawn: table, list, cards, gallery, board, calendar
+    /// or timeline.
+    layout: String,
+    /// The groups shown and their order (`groupOrder`); null is the group
+    /// without a value.
+    group_order: Option<Vec<Json>>,
+    /// Column order only, from an older hint: other groups follow.
+    board_order: Vec<Json>,
+    /// Card cover property (a column id).
     cover_image: Option<String>,
+    image_fit: Option<String>,
     /// Calendar start / Timeline start date property (a column id).
     date_field: Option<String>,
     /// Timeline end date property (a column id).
     end_field: Option<String>,
-    /// Manual board column order (group values; `__UNGROUPED__` = no value).
-    board_column_order: Vec<String>,
-    /// Pinboard manual order of unpinned/pinned card paths.
-    pinboard_order: Vec<String>,
-    pinboard_pinned: Vec<String>,
+    /// Summary name by column id.
+    summaries: BTreeMap<String, String>,
+    column_size: BTreeMap<String, u32>,
+    /// What this view uses that is not supported, in words.
+    unsupported: Vec<String>,
+}
+
+impl Filter {
+    /// The filter as JSON: an expression, or `{and|or|not: [...]}`.
+    fn to_json(&self) -> Json {
+        let (key, items) = match self {
+            Self::Expr(source) => return Json::String(source.clone()),
+            Self::And(items) => ("and", items),
+            Self::Or(items) => ("or", items),
+            Self::Not(items) => ("not", items),
+        };
+        let items = items.iter().map(Self::to_json).collect();
+        Json::Object(Map::from_iter([(key.to_owned(), Json::Array(items))]))
+    }
 }
 
 /// A parsed base: the parts this evaluator uses.
@@ -1445,12 +1938,14 @@ pub struct Base {
     filters: Option<Filter>,
     formulas: BTreeMap<String, String>,
     display: BTreeMap<String, String>,
+    /// Custom summary formulas by name.
+    summaries: BTreeMap<String, String>,
     views: Vec<View>,
     /// Fields and view types read but not supported, by name.
     unsupported: Vec<String>,
 }
 
-fn yaml_text(yaml: &Yaml) -> Option<String> {
+pub(crate) fn yaml_text(yaml: &Yaml) -> Option<String> {
     match yaml {
         Yaml::String(text) | Yaml::Real(text) => Some(text.clone()),
         Yaml::Integer(number) => Some(number.to_string()),
@@ -1489,6 +1984,46 @@ fn parse_filter(yaml: &Yaml) -> Result<Filter, String> {
     }
 }
 
+/// A YAML scalar as JSON; lists and mappings have no scalar.
+fn yaml_scalar_json(yaml: &Yaml) -> Option<Json> {
+    Some(match yaml {
+        Yaml::Null => Json::Null,
+        Yaml::Boolean(value) => Json::Bool(*value),
+        Yaml::Integer(number) => Json::Number((*number).into()),
+        Yaml::Real(text) => text
+            .parse()
+            .ok()
+            .and_then(Number::from_f64)
+            .map_or_else(|| Json::String(text.clone()), Json::Number),
+        Yaml::String(text) => Json::String(text.clone()),
+        _ => return None,
+    })
+}
+
+/// How a view is drawn, from its on-disk type and the layout hint beside
+/// it. The hint counts only while the type is the one it is stored with: a
+/// type changed in Obsidian wins.
+fn layout(kind: &str, hint: Option<&str>) -> Option<&'static str> {
+    let hinted = match (kind, hint) {
+        ("cards", Some("gallery")) => Some("gallery"),
+        ("table", Some("board")) => Some("board"),
+        ("table", Some("calendar")) => Some("calendar"),
+        ("table", Some("timeline")) => Some("timeline"),
+        _ => None,
+    };
+    hinted.or(match kind {
+        "table" => Some("table"),
+        "list" => Some("list"),
+        "cards" => Some("cards"),
+        "gallery" => Some("gallery"),
+        // Obsidian 1.14 draws `kanban` itself.
+        "kanban" | "board" => Some("board"),
+        "calendar" => Some("calendar"),
+        "timeline" => Some("timeline"),
+        _ => None,
+    })
+}
+
 fn direction(yaml: &Yaml) -> bool {
     !yaml["direction"]
         .as_str()
@@ -1514,6 +2049,7 @@ impl Base {
             if root.is_null() {
                 base.views.push(View {
                     kind: "table".into(),
+                    layout: "table".into(),
                     name: "Table".into(),
                     ..View::default()
                 });
@@ -1529,6 +2065,16 @@ impl Base {
                         for (name, source) in formulas {
                             if let (Some(name), Some(source)) = (name.as_str(), yaml_text(source)) {
                                 base.formulas.insert(name.to_owned(), source);
+                            }
+                        }
+                    }
+                }
+                "summaries" => {
+                    if let Yaml::Hash(summaries) = value {
+                        for (name, source) in summaries {
+                            if let (Some(name), Some(source)) = (yaml_text(name), yaml_text(source))
+                            {
+                                base.summaries.insert(name, source);
                             }
                         }
                     }
@@ -1556,6 +2102,7 @@ impl Base {
         if base.views.is_empty() {
             base.views.push(View {
                 kind: "table".into(),
+                layout: "table".into(),
                 name: "Table".into(),
                 ..View::default()
             });
@@ -1569,18 +2116,18 @@ impl Base {
         let frostflake = &yaml["frostflake"];
         let render_hint =
             yaml_text(&frostflake["render"]).or_else(|| yaml_text(&plainva["render"]));
-        let known = matches!(
-            kind.as_str(),
-            "table" | "list" | "cards" | "board" | "calendar" | "timeline" | "pinboard" | "gallery"
-        ) || matches!(
-            render_hint.as_deref(),
-            Some("board" | "calendar" | "timeline" | "pinboard")
-        );
-        if !known {
-            self.unsupported.push(format!("the {kind} view type"));
+        let drawn = layout(&kind, render_hint.as_deref());
+        let mut unsupported = Vec::new();
+        if drawn.is_none() {
+            unsupported.push(format!("the {kind} view type"));
+        }
+        if render_hint.as_deref() == Some("pinboard") {
+            unsupported.push("the pinboard layout".into());
         }
         let mut view = View {
             name: yaml["name"].as_str().unwrap_or(&kind).to_owned(),
+            layout: drawn.unwrap_or("table").to_owned(),
+            unsupported,
             kind,
             ..View::default()
         };
@@ -1598,38 +2145,52 @@ impl Base {
         }
         if let Some(property) = yaml_text(&yaml["groupBy"]["property"]) {
             view.group_by = Some((property, direction(&yaml["groupBy"])));
-        } else if let Some(property) =
-            yaml_text(&frostflake["groupBy"]).or_else(|| yaml_text(&plainva["groupBy"]))
+        } else if let Some(property) = yaml_text(&yaml["groupBy"])
+            .or_else(|| yaml_text(&frostflake["groupBy"]))
+            .or_else(|| yaml_text(&plainva["groupBy"]))
         {
             view.group_by = Some((property, true));
         }
-        // Render hints and per-view options (Frostflake's own namespace,
-        // with Plainva's shared spelling read as well).
-        view.render = render_hint;
+        // Settings Obsidian has no key for live in Frostflake's own block;
+        // Plainva's shared spelling is read as well.
         let hint_field =
             |key: &str| yaml_text(&frostflake[key]).or_else(|| yaml_text(&plainva[key]));
         view.date_field = hint_field("dateField");
         view.end_field = hint_field("endField");
-        view.cover_image = hint_field("coverImage");
-        let hint_list = |key: &str| {
-            frostflake[key]
-                .as_vec()
-                .or_else(|| plainva[key].as_vec())
-                .map(|items| items.iter().filter_map(yaml_text).collect())
-                .unwrap_or_default()
+        view.cover_image = yaml_text(&yaml["image"]).or_else(|| hint_field("coverImage"));
+        view.image_fit = yaml_text(&yaml["imageFit"]);
+        let values = |yaml: &Yaml| -> Option<Vec<Json>> {
+            Some(yaml.as_vec()?.iter().filter_map(yaml_scalar_json).collect())
         };
-        view.board_column_order = hint_list("boardColumnOrder");
-        view.pinboard_order = hint_list("pinboardOrder");
-        view.pinboard_pinned = hint_list("pinboardPinned");
-        view.limit = yaml["limit"].as_i64().and_then(|n| usize::try_from(n).ok());
-        // Layout settings such as column widths change nothing in the result;
-        // anything else read and not applied is reported.
-        for key in ["groupOrder", "summaries"] {
-            if !yaml[key].is_badvalue() {
-                self.unsupported
-                    .push(format!("{key} in view {}", view.name));
-            }
+        view.group_order = values(&yaml["groupOrder"]);
+        view.board_order = values(&frostflake["boardColumnOrder"])
+            .or_else(|| values(&plainva["boardColumnOrder"]))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| {
+                if item == "__UNGROUPED__" {
+                    Json::Null
+                } else {
+                    item
+                }
+            })
+            .collect();
+        if let Yaml::Hash(summaries) = &yaml["summaries"] {
+            view.summaries = summaries
+                .iter()
+                .filter_map(|(column, name)| Some((yaml_text(column)?, yaml_text(name)?)))
+                .collect();
         }
+        if let Yaml::Hash(sizes) = &yaml["columnSize"] {
+            view.column_size = sizes
+                .iter()
+                .filter_map(|(column, size)| {
+                    let size = size.as_f64().or_else(|| size.as_i64().map(|n| n as f64))?;
+                    Some((yaml_text(column)?, size.clamp(0.0, 10_000.0) as u32))
+                })
+                .collect();
+        }
+        view.limit = yaml["limit"].as_i64().and_then(|n| usize::try_from(n).ok());
         Ok(view)
     }
 
@@ -1670,6 +2231,7 @@ impl Base {
         };
         let mut all_view = View {
             kind: "table".into(),
+            layout: "table".into(),
             name: "All notes".into(),
             order: columns(&all),
             sort: vec![("file.name".into(), true)],
@@ -1687,13 +2249,10 @@ impl Base {
             all_view.order.insert(1, "note.type".into());
         }
         base.views.push(all_view);
-
-        // Per-type views are appended below; remember where the automatic
-        // views end so one of them can be saved as its own `.base` file.
-        let automatic_views = base.views.len();
         for (kind, members) in types {
             base.views.push(View {
                 kind: "table".into(),
+                layout: "table".into(),
                 filters: Some(Filter::Expr(format!(
                     "type == {}",
                     Json::String(kind.clone())
@@ -1704,43 +2263,32 @@ impl Base {
                 ..View::default()
             });
         }
-        let _ = automatic_views;
         base
     }
 
-    /// The `.base` source that materialises one automatic view (index
-    /// `view`) as a saved file: the automatic base's own filter, one view
-    /// with the view's name, kind, columns and sort. Saving an automatic
-    /// view's definition starts from exactly this text, so the definition
-    /// editor's byte patches apply unchanged.
+    /// The `.base` source of one automatic view: the automatic base's own
+    /// filter and the view's, its name, columns and sort. Saving an
+    /// automatic view starts from exactly this text.
     pub fn automatic_view_source(&self, view: usize) -> Option<String> {
         let view = self.views.get(view)?;
         let mut out = String::new();
-        let mut base_filters: Vec<String> = Vec::new();
-        match &self.filters {
-            Some(Filter::Expr(expression)) => base_filters.push(expression.clone()),
-            Some(Filter::And(items)) => {
-                for item in items {
-                    if let Filter::Expr(expression) = item {
-                        base_filters.push(expression.clone());
-                    }
-                }
-            }
-            _ => {}
-        }
-        if let Some(Filter::Expr(expression)) = &view.filters {
-            base_filters.push(expression.clone());
-        }
-        if !base_filters.is_empty() {
-            out.push_str("filters:\n");
-            for expression in &base_filters {
-                out.push_str(&format!("  - '{}'\n", expression.replace('\'', "''")));
+        let filters: Vec<&str> = [&self.filters, &view.filters]
+            .into_iter()
+            .filter_map(|filter| match filter {
+                Some(Filter::Expr(expression)) => Some(expression.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !filters.is_empty() {
+            out.push_str("filters:\n  and:\n");
+            for expression in filters {
+                out.push_str(&format!("    - {}\n", yaml_scalar(expression)));
             }
         }
-        out.push_str("views:\n");
-        out.push_str(&format!("  - type: {}\n", yaml_scalar(&view.kind)));
-        out.push_str(&format!("    name: {}\n", yaml_scalar(&view.name)));
-        out.push_str("    order:\n");
+        out.push_str(&format!(
+            "views:\n  - type: table\n    name: {}\n    order:\n",
+            yaml_scalar(&view.name)
+        ));
         for column in &view.order {
             out.push_str(&format!("      - {}\n", yaml_scalar(column)));
         }
@@ -1752,47 +2300,6 @@ impl Base {
                     yaml_scalar(property),
                     if *ascending { "ASC" } else { "DESC" }
                 ));
-            }
-        }
-        if let Some((property, ascending)) = &view.group_by {
-            out.push_str("    groupBy:\n");
-            out.push_str(&format!(
-                "      property: {}\n        direction: {}\n",
-                yaml_scalar(property),
-                if *ascending { "ASC" } else { "DESC" }
-            ));
-        }
-        let mut hints: Vec<String> = Vec::new();
-        if let Some(render) = &view.render {
-            hints.push(format!("render: {}", yaml_scalar(render)));
-        }
-        if let Some(field) = &view.date_field {
-            hints.push(format!("dateField: {}", yaml_scalar(field)));
-        }
-        if let Some(field) = &view.end_field {
-            hints.push(format!("endField: {}", yaml_scalar(field)));
-        }
-        if let Some(field) = &view.cover_image {
-            hints.push(format!("coverImage: {}", yaml_scalar(field)));
-        }
-        for list in [
-            ("boardColumnOrder", &view.board_column_order),
-            ("pinboardOrder", &view.pinboard_order),
-            ("pinboardPinned", &view.pinboard_pinned),
-        ] {
-            if !list.1.is_empty() {
-                let block = list
-                    .1
-                    .iter()
-                    .map(|item| format!("\n        - {}", yaml_scalar(item)))
-                    .collect::<String>();
-                hints.push(format!("{}:{}", list.0, block));
-            }
-        }
-        if !hints.is_empty() {
-            out.push_str("    frostflake:\n");
-            for hint in hints {
-                out.push_str(&format!("      {hint}\n"));
             }
         }
         Some(out)
@@ -1818,6 +2325,7 @@ impl Base {
             now_ms,
             depth: 0,
             lambda: None,
+            values: None,
         }
     }
 }
@@ -1834,6 +2342,10 @@ pub struct Column {
 pub struct ResultRow {
     pub path: String,
     pub cells: Vec<Json>,
+    /// What the layout needs (its dates and image) and the columns do not
+    /// show, by column id.
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub fields: Map<String, Json>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -1846,8 +2358,60 @@ pub struct Group {
 #[derive(Debug, Serialize, PartialEq)]
 pub struct ViewInfo {
     pub name: String,
+    /// The type in the file.
     #[serde(rename = "type")]
     pub kind: String,
+    /// How the app draws it: table, list, cards, gallery, board, calendar
+    /// or timeline.
+    pub layout: String,
+}
+
+/// A column's summary over the rows shown.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Summary {
+    pub column: String,
+    pub name: String,
+    pub value: Json,
+}
+
+/// A property the base's notes have, for choosing and editing.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PropertyInfo {
+    /// The column id, such as `note.status`.
+    pub id: String,
+    pub name: String,
+    /// text, number, checkbox, date, datetime, list, tags, or link: what
+    /// most notes hold.
+    pub kind: &'static str,
+    /// How many notes have a value.
+    pub count: usize,
+    /// How many different values there are.
+    pub distinct: usize,
+    /// The values used, most used first; text, list and tag kinds only.
+    pub values: Vec<String>,
+}
+
+/// The settings of the evaluated view, as the file has them.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Definition {
+    /// The filters all views share.
+    pub base_filters: Json,
+    pub filters: Json,
+    /// `[column id, ascending]`.
+    pub sort: Vec<(String, bool)>,
+    pub limit: Option<usize>,
+    pub group_by: Option<String>,
+    pub group_ascending: bool,
+    pub group_order: Option<Vec<Json>>,
+    pub date_field: Option<String>,
+    pub end_field: Option<String>,
+    pub cover_image: Option<String>,
+    pub image_fit: Option<String>,
+    pub column_size: BTreeMap<String, u32>,
+    pub formulas: BTreeMap<String, String>,
+    /// Names of the base's own summary formulas.
+    pub custom_summaries: Vec<String>,
 }
 
 /// A view's result.
@@ -1858,34 +2422,113 @@ pub struct QueryResult {
     /// The current view's `groupBy` property (column id), or null.
     #[serde(rename = "groupBy")]
     pub group_by: Option<String>,
-    /// The current view's effective kind: the render hint (board, calendar,
-    /// timeline, pinboard) when set, else the on-disk `type` (gallery
-    /// views report `cards`; the UI labels them Gallery by name).
-    pub render: Option<String>,
-    /// Gallery cover property (column id), or null.
-    #[serde(rename = "coverImage")]
-    pub cover_image: Option<String>,
-    /// Calendar/timeline start date property (column id), or null.
-    #[serde(rename = "dateField")]
-    pub date_field: Option<String>,
-    /// Timeline end date property (column id), or null.
-    #[serde(rename = "endField")]
-    pub end_field: Option<String>,
-    /// Manual board column order; empty = the group order as evaluated.
-    #[serde(rename = "boardColumnOrder")]
-    pub board_column_order: Vec<String>,
-    /// Pinboard manual orders; empty = evaluated order.
-    #[serde(rename = "pinboardOrder")]
-    pub pinboard_order: Vec<String>,
-    #[serde(rename = "pinboardPinned")]
-    pub pinboard_pinned: Vec<String>,
     pub columns: Vec<Column>,
     pub groups: Vec<Group>,
+    pub summaries: Vec<Summary>,
     /// Matching notes before the view's limit.
     pub total: usize,
     /// What this base uses that is not supported, in words, without
     /// duplicates.
     pub unsupported: Vec<String>,
+    pub definition: Definition,
+    /// The properties of the notes the base covers, most used first.
+    pub properties: Vec<PropertyInfo>,
+}
+
+/// Values offered per property, and the longest one.
+const MAX_CHOICES: usize = 60;
+const MAX_CHOICE_CHARS: usize = 80;
+
+/// What kind of value a property holds, judged by one note.
+fn value_kind(name: &str, value: &Json) -> Option<&'static str> {
+    if matches!(name.to_ascii_lowercase().as_str(), "tags" | "tag") {
+        return Some("tags");
+    }
+    Some(match value {
+        Json::Null => return None,
+        Json::Bool(_) => "checkbox",
+        Json::Number(_) => "number",
+        Json::Array(_) => "list",
+        Json::Object(_) => return None,
+        Json::String(text) if text.is_empty() => return None,
+        Json::String(text) => match parse_date(text) {
+            Some(Value::Date { time: true, .. }) => "datetime",
+            Some(_) => "date",
+            None if is_wikilink(text) => "link",
+            None => "text",
+        },
+    })
+}
+
+/// The properties of `rows`, most used first.
+fn inventory(rows: &[&RowRef], display: &BTreeMap<String, String>) -> Vec<PropertyInfo> {
+    #[derive(Default)]
+    struct Seen<'a> {
+        kinds: BTreeMap<&'static str, usize>,
+        values: HashMap<&'a str, usize>,
+    }
+    let mut seen: HashMap<&str, Seen> = HashMap::new();
+    for row in rows {
+        for (name, value) in row.properties {
+            if name == "frostflake" {
+                continue;
+            }
+            let entry = seen.entry(name).or_default();
+            if let Some(kind) = value_kind(name, value) {
+                *entry.kinds.entry(kind).or_default() += 1;
+            }
+            let items = match value {
+                Json::Array(items) => items.as_slice(),
+                other => std::slice::from_ref(other),
+            };
+            for text in items.iter().filter_map(Json::as_str) {
+                if !text.is_empty() && text.chars().count() <= MAX_CHOICE_CHARS {
+                    *entry.values.entry(text).or_default() += 1;
+                }
+            }
+        }
+    }
+    let mut found: Vec<PropertyInfo> = seen
+        .into_iter()
+        .map(|(name, seen)| {
+            let kind = seen
+                .kinds
+                .iter()
+                .max_by_key(|(_, count)| **count)
+                .map_or("text", |(kind, _)| *kind);
+            let mut values: Vec<(&str, usize)> =
+                if matches!(kind, "text" | "list" | "tags" | "link") {
+                    seen.values.into_iter().collect()
+                } else {
+                    Vec::new()
+                };
+            values.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            let id = format!("note.{name}");
+            PropertyInfo {
+                name: column_name(&id, display),
+                id,
+                kind,
+                count: seen.kinds.values().sum(),
+                distinct: values.len(),
+                values: values
+                    .into_iter()
+                    .take(MAX_CHOICES)
+                    .map(|(text, _)| text.to_owned())
+                    .collect(),
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.id.cmp(&b.id)));
+    found
+}
+
+impl QueryResult {
+    /// How the evaluated view is drawn.
+    pub fn layout(&self) -> &str {
+        self.views
+            .get(self.view)
+            .map_or("table", |view| view.layout.as_str())
+    }
 }
 
 fn column_name(id: &str, display: &BTreeMap<String, String>) -> String {
@@ -1944,7 +2587,8 @@ impl Base {
         let index = view.min(self.views.len().saturating_sub(1));
         let fallback = View::default();
         let view = self.views.get(index).unwrap_or(&fallback);
-        let mut unsupported: Vec<String> = self.unsupported.clone();
+        let mut unsupported: Vec<String> =
+            [self.unsupported.clone(), view.unsupported.clone()].concat();
         let mut note = |message: String| {
             if !unsupported.contains(&message) {
                 unsupported.push(message);
@@ -1967,6 +2611,7 @@ impl Base {
                         properties: &empty_properties,
                         tags: &[],
                         links: &[],
+                        embeds: &[],
                     },
                 });
         let this = this_row.as_ref();
@@ -2010,11 +2655,15 @@ impl Base {
             )
         };
         let mut kept: Vec<&RowRef> = Vec::new();
+        let mut covered: Vec<&RowRef> = Vec::new();
         for row in rows {
             let base_ok = self
                 .filters
                 .as_ref()
                 .is_none_or(|filter| matches(filter, row, &mut note));
+            if base_ok {
+                covered.push(row);
+            }
             if base_ok
                 && view
                     .filters
@@ -2029,11 +2678,14 @@ impl Base {
         } else {
             view.order.clone()
         };
+        let mut problems: Vec<(String, String)> = Vec::new();
         let mut value_of = |id: &str, row: &RowRef| -> Value {
             match self.scope(row, rows, this, now_ms).eval(&column_expr(id)) {
                 Ok(value) => value,
                 Err(error) => {
-                    note(format!("{id}: {error}"));
+                    if !problems.contains(&(id.to_owned(), error.clone())) {
+                        problems.push((id.to_owned(), error));
+                    }
                     Value::Null
                 }
             }
@@ -2067,22 +2719,31 @@ impl Base {
         });
         let total = keyed.len();
         keyed.truncate(view.limit.unwrap_or(usize::MAX));
-        let mut groups: Vec<(Value, Vec<ResultRow>)> = Vec::new();
+        let hidden_fields: Vec<&String> = [&view.date_field, &view.end_field, &view.cover_image]
+            .into_iter()
+            .flatten()
+            .filter(|id| !order.contains(id))
+            .collect();
+        let mut shown: Vec<(Value, Vec<(ResultRow, &RowRef)>)> = Vec::new();
         for (_, group, row) in keyed {
             let cells = order.iter().map(|id| value_of(id, row).to_json()).collect();
             let result = ResultRow {
                 path: row.path.to_string(),
                 cells,
+                fields: hidden_fields
+                    .iter()
+                    .map(|id| ((*id).clone(), value_of(id, row).to_json()))
+                    .collect(),
             };
             let key = group.unwrap_or(Value::Null);
             let key = if key.is_empty() { Value::Null } else { key };
-            match groups.iter_mut().find(|(k, _)| equal(k, &key)) {
-                Some((_, rows)) => rows.push(result),
-                None => groups.push((key, vec![result])),
+            match shown.iter_mut().find(|(k, _)| equal(k, &key)) {
+                Some((_, rows)) => rows.push((result, row)),
+                None => shown.push((key, vec![(result, row)])),
             }
         }
         if let Some((_, ascending)) = &view.group_by {
-            groups.sort_by(|a, b| {
+            shown.sort_by(|a, b| {
                 let order = sort_order(&a.0, &b.0);
                 if *ascending || a.0.is_empty() || b.0.is_empty() {
                     order
@@ -2091,6 +2752,76 @@ impl Base {
                 }
             });
         }
+        if view.group_by.is_some() {
+            let same = |item: &Json, key: &Value| {
+                let item = Value::from_json(item);
+                (item.is_empty() && key.is_empty())
+                    || equal(&item, key)
+                    || (!key.is_empty() && item.text() == key.text())
+            };
+            if let Some(wanted) = &view.group_order {
+                // Only the groups listed are shown, in that order; one that
+                // has no notes is shown empty, as in Obsidian.
+                let mut rest = std::mem::take(&mut shown);
+                for item in wanted {
+                    match rest.iter().position(|(key, _)| same(item, key)) {
+                        Some(at) => shown.push(rest.remove(at)),
+                        None if !shown.iter().any(|(key, _)| same(item, key)) => {
+                            shown.push((Value::from_json(item), Vec::new()));
+                        }
+                        None => {}
+                    }
+                }
+            } else if !view.board_order.is_empty() {
+                let place = |key: &Value| {
+                    view.board_order
+                        .iter()
+                        .position(|item| same(item, key))
+                        .unwrap_or(usize::MAX)
+                };
+                shown.sort_by_key(|(key, _)| place(key));
+            }
+        }
+        let mut summaries = Vec::new();
+        for (column, name) in &view.summaries {
+            let values: Vec<Value> = shown
+                .iter()
+                .flat_map(|(_, rows)| rows)
+                .map(|(_, row)| value_of(column, row))
+                .collect();
+            let value = match (self.summaries.get(name), rows.first()) {
+                (Some(source), Some(row)) => {
+                    let scope = Scope {
+                        values: Some(&values),
+                        ..self.scope(row, rows, this, now_ms)
+                    };
+                    match Parser::parse(source).and_then(|expr| scope.eval(&expr)) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            note(format!("summary {name}: {error}"));
+                            continue;
+                        }
+                    }
+                }
+                (Some(_), None) => Value::Null,
+                (None, _) => match summary(name, &values) {
+                    Some(value) => value,
+                    None => {
+                        note(format!("the summary {name}"));
+                        continue;
+                    }
+                },
+            };
+            summaries.push(Summary {
+                column: column.clone(),
+                name: name.clone(),
+                value: value.to_json(),
+            });
+        }
+        for (id, error) in problems {
+            note(format!("{id}: {error}"));
+        }
+        let json = |filter: &Option<Filter>| filter.as_ref().map_or(Json::Null, Filter::to_json);
         QueryResult {
             views: self
                 .views
@@ -2098,20 +2829,11 @@ impl Base {
                 .map(|view| ViewInfo {
                     name: view.name.clone(),
                     kind: view.kind.clone(),
+                    layout: view.layout.clone(),
                 })
                 .collect(),
             view: index,
-            group_by: self.views[index]
-                .group_by
-                .as_ref()
-                .map(|(property, _)| property.clone()),
-            render: self.views[index].render.clone(),
-            cover_image: self.views[index].cover_image.clone(),
-            date_field: self.views[index].date_field.clone(),
-            end_field: self.views[index].end_field.clone(),
-            board_column_order: self.views[index].board_column_order.clone(),
-            pinboard_order: self.views[index].pinboard_order.clone(),
-            pinboard_pinned: self.views[index].pinboard_pinned.clone(),
+            group_by: view.group_by.as_ref().map(|(property, _)| property.clone()),
             columns: order
                 .iter()
                 .map(|id| Column {
@@ -2119,15 +2841,36 @@ impl Base {
                     name: column_name(id, &self.display),
                 })
                 .collect(),
-            groups: groups
+            groups: shown
                 .into_iter()
                 .map(|(key, rows)| Group {
                     key: key.to_json(),
-                    rows,
+                    rows: rows.into_iter().map(|(row, _)| row).collect(),
                 })
                 .collect(),
+            summaries,
             total,
             unsupported,
+            definition: Definition {
+                base_filters: json(&self.filters),
+                filters: json(&view.filters),
+                sort: view.sort.clone(),
+                limit: view.limit,
+                group_by: view.group_by.as_ref().map(|(property, _)| property.clone()),
+                group_ascending: view
+                    .group_by
+                    .as_ref()
+                    .is_none_or(|(_, ascending)| *ascending),
+                group_order: view.group_order.clone(),
+                date_field: view.date_field.clone(),
+                end_field: view.end_field.clone(),
+                cover_image: view.cover_image.clone(),
+                image_fit: view.image_fit.clone(),
+                column_size: view.column_size.clone(),
+                formulas: self.formulas.clone(),
+                custom_summaries: self.summaries.keys().cloned().collect(),
+            },
+            properties: inventory(&covered, &self.display),
         }
     }
 }
@@ -2138,8 +2881,8 @@ pub struct QueryRequest {
     /// The `.base` file's text; absent for the automatic base.
     #[serde(default)]
     pub base: Option<String>,
-    /// The `.base` file's vault path, which `this` refers to. Absent when
-    /// the caller does not know it: `this` is then null.
+    /// The path `this` refers to: the `.base` file, or the note it is
+    /// embedded in. Absent when the caller does not know it: `this` is null.
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
@@ -2167,410 +2910,11 @@ pub fn query_json(request: &str) -> Result<String, String> {
     serde_json::to_string(&result).map_err(|error| error.to_string())
 }
 
-// ---------------------------------------------------------------------------
-// View-definition editing
-
-/// One edit of a saved base's view definition. `None` leaves a field alone;
-/// `limit: Some(None)` removes the limit. Expressions in `filters` are
-/// written as an `and:` list, the same form the evaluator reads.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct ViewEdit {
-    pub view: usize,
-    pub kind: Option<String>,
-    pub name: Option<String>,
-    pub filters: Option<Vec<String>>,
-    pub order: Option<Vec<String>>,
-    /// YAML `groupOrder`; an empty list removes the key.
-    #[serde(rename = "groupOrder")]
-    pub group_order: Option<Vec<String>>,
-    /// The view's `groupBy` property (a column id such as `note.status`);
-    /// Absent leaves the key alone; `null` removes it; a string sets it.
-    #[serde(default, deserialize_with = "de_group_by", rename = "groupBy")]
-    pub group_by: Option<Option<String>>,
-    pub sort: Option<Vec<(String, bool)>>,
-    /// The view's `frostflake.render` hint: board/calendar/timeline/
-    /// pinboard, or `gallery` with on-disk `type: cards`. Absent leaves
-    /// the hint alone; `null` removes the `render` key (the on-disk
-    /// `type` then decides alone).
-    #[serde(default, deserialize_with = "de_group_by", rename = "render")]
-    pub render: Option<Option<String>>,
-    /// `frostflake.dateField` (calendar/timeline start). Same null rule.
-    #[serde(default, deserialize_with = "de_group_by", rename = "dateField")]
-    pub date_field: Option<Option<String>>,
-    /// `frostflake.endField` (timeline end). Same null rule.
-    #[serde(default, deserialize_with = "de_group_by", rename = "endField")]
-    pub end_field: Option<Option<String>>,
-    /// `frostflake.coverImage` (gallery cover). Same null rule.
-    #[serde(default, deserialize_with = "de_group_by", rename = "coverImage")]
-    pub cover_image: Option<Option<String>>,
-    /// `frostflake.boardColumnOrder`; an empty list removes the key.
-    #[serde(rename = "boardColumnOrder")]
-    pub board_column_order: Option<Vec<String>>,
-    /// `frostflake.pinboardOrder`; an empty list removes the key.
-    #[serde(rename = "pinboardOrder")]
-    pub pinboard_order: Option<Vec<String>>,
-    /// `frostflake.pinboardPinned`; an empty list removes the key.
-    #[serde(rename = "pinboardPinned")]
-    pub pinboard_pinned: Option<Vec<String>>,
-    /// Absent leaves the key alone; `null` removes it; a number sets it.
-    #[serde(default, deserialize_with = "de_limit")]
-    pub limit: Option<Option<usize>>,
-}
-
-fn de_group_by<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Some(Option::<String>::deserialize(deserializer)?))
-}
-
-fn de_limit<'de, D>(deserializer: D) -> Result<Option<Option<usize>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Some(Option::<usize>::deserialize(deserializer)?))
-}
-
-/// A byte patch: replace `start..end` with `replacement`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BasePatch {
-    pub start: usize,
-    pub end: usize,
-    pub replacement: String,
-}
-
-fn yaml_scalar(text: &str) -> String {
-    let needs = text.is_empty()
-        || text.trim() != text
-        || text.contains([':', '#', '\n', '\r', '"', '\''])
-        || text.starts_with(['-', '?', '!', '&', '*', '{', '[', '|', '>', '%', '@', '`']);
-    if needs {
-        format!("'{}'", text.replace('\'', "''"))
-    } else {
-        text.to_owned()
-    }
-}
-
-fn line_at(lines: &[&str], start: usize, end: usize, key: &str) -> Option<usize> {
-    (start..end).find(|&index| {
-        let line = lines[index].trim_end_matches(['\n', '\r']);
-        line.trim_start()
-            .strip_prefix(key)
-            .is_some_and(|rest| rest.starts_with(':'))
-            && line.len() - line.trim_start().len() == 4
-    })
-}
-
-/// The byte offset of a line in `source`.
-fn offset(lines: &[&str], index: usize) -> usize {
-    lines[..index].iter().map(|line| line.len()).sum()
-}
-
-/// The end of a key's YAML block: the next key at the same indentation, or
-/// the end of the view.
-fn block_end(lines: &[&str], start: usize, end: usize) -> usize {
-    (start + 1..end)
-        .find(|&index| {
-            let line = lines[index].trim_end_matches(['\n', '\r']);
-            let indent = line.len() - line.trim_start().len();
-            indent <= 4 && !line.trim_start().starts_with('-')
-        })
-        .unwrap_or(end)
-}
-
-fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
-    let indent = if first { "  - " } else { "    " };
-    let plain = |text: String| format!("{indent}{key}: {text}\n");
-    match key {
-        "type" => edit.kind.as_ref().map(|text| plain(yaml_scalar(text))),
-        "name" => edit.name.as_ref().map(|text| plain(yaml_scalar(text))),
-        "limit" => match edit.limit {
-            None => None,
-            Some(None) => Some(String::new()),
-            Some(Some(value)) => Some(plain(value.to_string())),
-        },
-        "filters" => edit.filters.as_ref().map(|items| {
-            let mut out = format!("{indent}filters:\n");
-            for item in items {
-                out.push_str(&format!("{indent}  - '{}'\n", item.replace('\'', "''")));
-            }
-            out
-        }),
-        "order" => edit.order.as_ref().map(|items| {
-            let mut out = format!("{indent}order:\n");
-            for item in items {
-                out.push_str(&format!("      - {}\n", yaml_scalar(item)));
-            }
-            out
-        }),
-        "groupBy" => match edit.group_by.as_ref() {
-            None => None,
-            Some(None) => Some(String::new()),
-            Some(Some(property)) => Some(format!(
-                "{indent}groupBy:\n{indent}  property: {}\n",
-                yaml_scalar(property)
-            )),
-        },
-        "groupOrder" => match edit.group_order.as_ref() {
-            None => None,
-            Some(items) if items.is_empty() => Some(String::new()),
-            Some(items) => {
-                let mut out = format!("{indent}groupOrder:\n");
-                for item in items {
-                    out.push_str(&format!("      - {}\n", yaml_scalar(item)));
-                }
-                Some(out)
-            }
-        },
-        "frostflake" => {
-            let mut lines: Vec<String> = Vec::new();
-            let mut scalar = |key: &str, value: &Option<Option<String>>| {
-                if let Some(Some(text)) = value {
-                    lines.push(format!("{indent}  {key}: {}", yaml_scalar(text)));
-                }
-            };
-            scalar("render", &edit.render);
-            scalar("dateField", &edit.date_field);
-            scalar("endField", &edit.end_field);
-            scalar("coverImage", &edit.cover_image);
-            let mut list = |key: &str, value: &Option<Vec<String>>| {
-                if let Some(items) = value {
-                    if items.is_empty() {
-                        lines.push(format!("__REMOVE__{key}"));
-                    } else {
-                        lines.push(format!("{indent}  {key}:"));
-                        for item in items {
-                            lines.push(format!("{indent}    - {}", yaml_scalar(item)));
-                        }
-                    }
-                }
-            };
-            list("boardColumnOrder", &edit.board_column_order);
-            list("pinboardOrder", &edit.pinboard_order);
-            list("pinboardPinned", &edit.pinboard_pinned);
-            if lines.is_empty() {
-                None
-            } else {
-                Some(format!("{indent}frostflake:\n{}\n", lines.join("\n")))
-            }
-        }
-        "sort" => edit.sort.as_ref().map(|items| {
-            let mut out = format!("{indent}sort:\n");
-            for (property, ascending) in items {
-                out.push_str(&format!(
-                    "      - property: {}\n        direction: {}\n",
-                    yaml_scalar(property),
-                    if *ascending { "asc" } else { "desc" }
-                ));
-            }
-            out
-        }),
-        _ => None,
-    }
-}
-
-/// Plans the smallest set of byte patches that applies `edit` to a saved
-/// base. Only the edited keys are replaced: unknown keys, comments, other
-/// views and line endings outside those spans stay byte-for-byte.
 /// The `.base` source materialising automatic view `view` over `notes`
 /// (the same notes the automatic query saw), or an error in words when the
-/// view does not exist. Saving an automatic view's definition starts from
-/// exactly this text.
+/// view does not exist.
 pub fn automatic_view_source_for(notes: &[NoteInput], view: usize) -> Result<String, String> {
     Base::automatic(notes)
         .automatic_view_source(view)
         .ok_or_else(|| "this automatic base has no such view".to_owned())
-}
-
-pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, String> {
-    let lines: Vec<&str> = source.split_inclusive('\n').collect();
-    let views_line = lines
-        .iter()
-        .position(|line| line.trim_end_matches(['\n', '\r']) == "views:")
-        .ok_or("this base has no views")?;
-    let is_view = |index: usize| {
-        let line = lines[index].trim_end_matches(['\n', '\r']);
-        line.starts_with("  - ") && line.len() > 4
-    };
-    let starts: Vec<usize> = (views_line + 1..lines.len())
-        .filter(|&index| is_view(index))
-        .collect();
-    let start = *starts.get(edit.view).ok_or("this base has no such view")?;
-    let end = starts.get(edit.view + 1).copied().unwrap_or_else(|| {
-        (start + 1..lines.len())
-            .find(|&index| {
-                let line = lines[index].trim_end_matches(['\n', '\r']);
-                !line.is_empty() && line.len() - line.trim_start().len() == 0
-            })
-            .unwrap_or(lines.len())
-    });
-
-    let mut patches = Vec::new();
-    // The `frostflake.render` family cannot be planned one key at a time
-    // across two different keys (`type` and the hint block) the way the
-    // other keys are. But the UI sends the view's desired kind together
-    // with the whole hint set, so plan the pair here as one edit: rewrite
-    // the on-disk `type` from the kind (board/calendar/timeline/pinboard
-    // store `table`; gallery stores `cards`; the rest store themselves)
-    // and replace the whole `frostflake:` block (removing it when no hint
-    // survives). A `plainva:` block is never touched: when one carries
-    // the render we keep the disk type `table` and leave the hint there.
-    {
-        let plainva_present = line_at(&lines, start, end, "plainva").is_some();
-        let frostflake_at = line_at(&lines, start, end, "frostflake");
-        let wants_render = edit.kind.is_some() || edit.render.is_some();
-        if wants_render {
-            let disk_type = edit.kind.as_deref().map(|kind| match kind {
-                "board" | "calendar" | "timeline" | "pinboard" | "graph" => "table",
-                "gallery" => "cards",
-                other => other,
-            });
-            let mut hints: Vec<String> = Vec::new();
-            let mut scalar = |key: &str, value: &Option<Option<String>>| {
-                if let Some(Some(text)) = value {
-                    hints.push(format!("      {key}: {}", yaml_scalar(text)));
-                }
-            };
-            scalar("render", &edit.render);
-            scalar("dateField", &edit.date_field);
-            scalar("endField", &edit.end_field);
-            scalar("coverImage", &edit.cover_image);
-            let mut list = |key: &str, value: &Option<Vec<String>>| {
-                if let Some(items) = value
-                    && !items.is_empty()
-                {
-                    hints.push(format!("      {key}:"));
-                    for item in items {
-                        hints.push(format!("        - {}", yaml_scalar(item)));
-                    }
-                }
-            };
-            list("boardColumnOrder", &edit.board_column_order);
-            list("pinboardOrder", &edit.pinboard_order);
-            list("pinboardPinned", &edit.pinboard_pinned);
-            let affinity =
-                disk_type.is_some() || !hints.is_empty() || matches!(edit.render, Some(None));
-            if affinity && !plainva_present {
-                if let Some(disk) = disk_type
-                    && is_view(start)
-                {
-                    let line = lines[start].trim_end_matches(['\n', '\r']);
-                    if line
-                        .strip_prefix("  - ")
-                        .and_then(|rest| rest.strip_prefix("type:"))
-                        .is_some()
-                    {
-                        let from = offset(&lines, start) + 4;
-                        let to = offset(&lines, start + 1);
-                        let replacement = format!("type: {}\n", yaml_scalar(disk));
-                        if source[from..to] != replacement {
-                            patches.push(BasePatch {
-                                start: from,
-                                end: to,
-                                replacement,
-                            });
-                        }
-                    }
-                }
-                let block = if hints.is_empty() {
-                    String::new()
-                } else {
-                    format!("    frostflake:\n{}\n", hints.join("\n"))
-                };
-                match frostflake_at {
-                    Some(index) => {
-                        let stop = block_end(&lines, index, end);
-                        let from = offset(&lines, index);
-                        let to = offset(&lines, stop);
-                        if source[from..to] != block {
-                            patches.push(BasePatch {
-                                start: from,
-                                end: to,
-                                replacement: block,
-                            });
-                        }
-                    }
-                    None if !hints.is_empty() => {
-                        let mut insert = end;
-                        while insert > start && lines[insert - 1].trim().is_empty() {
-                            insert -= 1;
-                        }
-                        patches.push(BasePatch {
-                            start: offset(&lines, insert),
-                            end: offset(&lines, insert),
-                            replacement: block,
-                        });
-                    }
-                    None => {}
-                }
-            }
-        }
-    }
-    for key in [
-        "type",
-        "name",
-        "filters",
-        "order",
-        "groupOrder",
-        "groupBy",
-        "sort",
-        "limit",
-    ] {
-        // `type` is planned with the frostflake block above whenever a
-        // render edit is present; planning it again here would rewrite
-        // the on-disk spelling from the UI kind (board -> table) twice.
-        if key == "type" && (edit.render.is_some() || edit.kind.is_some()) {
-            continue;
-        }
-        // The first key of a view shares its line with the list dash.
-        let first = key == "type" && is_view(start);
-        let Some(replacement) = render_value(key, edit, first) else {
-            continue;
-        };
-        let found = if first {
-            let line = lines[start].trim_end_matches(['\n', '\r']);
-            line.strip_prefix("  - ")
-                .and_then(|rest| rest.strip_prefix("type:"))
-                .map(|_| start)
-        } else {
-            line_at(&lines, start, end, key)
-        };
-        match found {
-            Some(index) => {
-                let stop = block_end(&lines, index, end);
-                let mut from = offset(&lines, index);
-                let mut replacement = replacement;
-                if key == "type" && index == start {
-                    // Keep the leading `  - ` of the first key of the view.
-                    from += 4;
-                    replacement = replacement.trim_start_matches("  - ").to_owned();
-                }
-                let to = offset(&lines, stop);
-                if source[from..to] != replacement {
-                    patches.push(BasePatch {
-                        start: from,
-                        end: to,
-                        replacement,
-                    });
-                }
-            }
-            None => {
-                // Add a key that was not there at the end of the view block,
-                // before any trailing blank line.
-                let mut insert = end;
-                while insert > start && lines[insert - 1].trim().is_empty() {
-                    insert -= 1;
-                }
-                if !replacement.is_empty() {
-                    patches.push(BasePatch {
-                        start: offset(&lines, insert),
-                        end: offset(&lines, insert),
-                        replacement,
-                    });
-                }
-            }
-        }
-    }
-    patches.sort_by_key(|patch| patch.start);
-    Ok(patches)
 }

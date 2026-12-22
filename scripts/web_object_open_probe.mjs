@@ -90,7 +90,7 @@ async function run(browser, kind) {
       // settled state rather than the boot shell.
       await page.waitForFunction((selector) => {
         const body = document.body?.innerText ?? "";
-        return Boolean(document.querySelector(`${selector}, .base-scroll, .notice[role="alert"]`))
+        return Boolean(document.querySelector(`${selector}, .bv-scroll, .bv-empty, .notice[role="alert"]`))
           || /Not valid UTF-8|not valid UTF-8|No notes match this view/.test(body);
       }, expected ?? ".doc-scroll", { timeout: 15_000 }).catch(() => undefined);
       const messages = [
@@ -101,7 +101,7 @@ async function run(browser, kind) {
       assert.doesNotMatch(messages, /temporarily unavailable|could not be read/i, `${kind} ${label}: status was "${messages}"`);
       if (expected) {
         const body = await page.locator("body").innerText();
-        const shown = await page.locator(expected).count() > 0 || /No notes match this view/.test(body);
+        const shown = await page.locator(expected).count() > 0 || /No notes match the filters|No notes here yet/.test(body);
         assert.ok(shown, `${kind} ${label}: expected ${expected} or the empty-state sentence; body "${body.slice(0, 400)}"`);
       }
       opened.push(`${label} -> ${expected ?? "opened"}`);
@@ -112,7 +112,7 @@ async function run(browser, kind) {
     const typeRows = await nav.locator("[data-object-row^='type:']").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
     for (const row of typeRows) {
       await nav.locator(`[data-object-row="${row}"]`).click();
-      await check(`type ${row}`, "table.base-grid");
+      await check(`type ${row}`, "table.bv-table");
       await page.waitForFunction(() => document.querySelectorAll("button.base-open").length > 0, null, { timeout: 5000 }).catch(() => undefined);
       const titles = page.locator("button.base-open");
       if (await titles.count()) {
@@ -132,12 +132,12 @@ async function run(browser, kind) {
       assert.ok(paths.length > 0, `${kind} ${kindRow}: files listed`);
       for (const path of paths) {
         await nav.locator(`button[data-open-path="${path}"]`).click();
-        await check(`${kindRow} ${path}`, kindRow === "views" ? "table.base-grid" : ".doc-scroll, .note-header");
+        await check(`${kindRow} ${path}`, kindRow === "views" ? "table.bv-table" : ".doc-scroll, .note-header");
       }
       await nav.getByRole("button", { name: "All objects" }).click();
     }
     await nav.locator('[data-object-row="files"]').click();
-    await check("files base", "table.base-grid");
+    await check("files base", "table.bv-table");
     await page.locator('tr[data-path="Files/pixel.png.md"] button.base-open').first().waitFor({ timeout: 8000 });
     const wrappers = await page.locator('tr[data-path^="Files/"] button.base-open').evaluateAll((items) => items.map((item) => item.getAttribute("title")));
     assert.ok(wrappers.length >= 2, `${kind}: expected both File wrappers in the Files base, got ${JSON.stringify(wrappers)}`);

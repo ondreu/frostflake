@@ -108,6 +108,19 @@ async function openBases(page) {
   await switcher.getByRole("option", { name: /^Open all notes view/ }).click();
   await page.locator("section.base-view").waitFor();
 }
+/** The New base dialog: a name, which notes, Create. */
+async function createIn(page, name) {
+  const dialog = page.getByRole("dialog", { name: "New base" });
+  await dialog.waitFor();
+  if (name) await dialog.getByLabel("Name").fill(name);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+}
+async function fromScreen(page) {
+  await openBases(page);
+  await page.getByRole("button", { name: "Base options" }).click();
+  await page.locator("[data-new-base] button").click();
+}
 async function seedPage(page) {
   await page.goto(url);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
@@ -132,10 +145,11 @@ try {
 
   await check("Bases screen and Explorer + New both offer New base", async () => {
     await openBases(page);
-    const button = page.locator("[data-new-base]");
+    await page.getByRole("button", { name: "Base options" }).click();
+    const button = page.locator("[data-new-base] button");
     await button.waitFor();
-    assert.equal(await button.getAttribute("aria-label"), "New base");
-    assert.equal(await button.isVisible(), true);
+    assert.equal((await button.innerText()).trim(), "New base");
+    await page.keyboard.press("Escape");
     await page.locator("[data-explorer-new]").click();
     const entry = page.locator('.explorer-new-menu [data-command="newBase"]');
     await entry.waitFor();
@@ -147,53 +161,41 @@ try {
 
   let firstBase;
   let folderBase;
-  await check("+ New creates a core-readable base in the vault root and opens it for rename", async () => {
+  await check("+ New asks for a name first and writes nothing until Create", async () => {
+    const before = await paths(page);
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newBase"]').click();
-    await waitForPath(page, "New base.base");
-    firstBase = await text(page, "New base.base");
-    assert.match(firstBase, /views:\r?\n\s*- type: table/m, "the host writes the core's base source");
-    assert.match(firstBase, /filters:\r?\n\s*- .*file\.ext/m, "the core's automatic view filter is preserved");
+    await page.getByRole("dialog", { name: "New base" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "New base" }).waitFor({ state: "detached" });
+    assert.deepEqual(await paths(page), before);
+    await page.locator("[data-explorer-new]").click();
+    await page.locator('[data-command="newBase"]').click();
+    await createIn(page, "My Base");
+    await waitForPath(page, "My Base.base");
+    firstBase = await text(page, "My Base.base");
+    assert.match(firstBase, /views:\r?\n\s*- type: table/m);
+    assert.match(firstBase, /file\.ext == "md"/, "only notes, not attachments");
     await waitFor(page, "the new base view", () => page.waitForFunction(() =>
-      document.querySelector(".base-title")?.textContent === "New base"));
-    const input = page.locator("[data-explorer-inline]");
-    await waitFor(page, "the rename row", () => input.waitFor());
-    assert.equal(await input.inputValue(), "New base");
-    const parsed = await page.evaluate(() => window.pkmSpike.host.queryBase("New base.base", 0));
-    assert.ok(parsed.views.length > 0, "the core parses the new file as a base");
-    assert.ok(parsed.total >= 3, `the empty base lists the vault's notes (got ${parsed.total})`);
+      document.querySelector(".base-title")?.textContent === "My Base"));
+    const parsed = await page.evaluate(() => window.pkmSpike.host.queryBase("My Base.base", 0));
+    assert.ok(parsed.total >= 3, `the new base lists the vault's notes (got ${parsed.total})`);
     assert.ok(parsed.columns.some((column) => column.id === "file.name"));
   });
 
-  await check("the placeholder name renames to a chosen name without changing bytes", async () => {
-    const input = page.locator("[data-explorer-inline]");
-    await input.fill("My Base");
-    await input.press("Enter");
-    await waitForPath(page, "My Base.base");
-    assert.equal(await page.evaluate(async () =>
-      (await window.pkmSpike.store.readBytes("New base.base")) === null), true, "the placeholder is gone");
-    assert.equal(await text(page, "My Base.base"), firstBase);
-  });
-
-  await check("the Bases screen button creates another base, and a selected folder gets its own", async () => {
-    await openBases(page);
-    await page.locator("[data-new-base]").click();
+  await check("the Bases screen creates another base, and a selected folder gets its own", async () => {
+    await fromScreen(page);
+    await createIn(page);
     await waitForPath(page, "New base.base");
-    const input = page.locator("[data-explorer-inline]");
-    await waitFor(page, "the second rename row", () => input.waitFor());
-    assert.equal(await input.inputValue(), "New base");
-    await input.press("Escape");
     const beforeFolder = await paths(page);
     await page.locator('[data-explorer-folder="Projects"]').click();
     await page.locator("[data-explorer-new]").click();
     await page.locator('[data-command="newBase"]').click();
+    await createIn(page);
     folderBase = await waitForNewBase(page, beforeFolder, "Projects");
-    assert.match(folderBase, /^Projects\/New base( \d+)?\.base$/, "the placeholder is numbered vault-wide");
-    assert.equal(await text(page, folderBase), firstBase);
-    const folderInput = page.locator("[data-explorer-inline]");
-    await waitFor(page, "the folder rename row", () => folderInput.waitFor());
-    assert.equal(await folderInput.inputValue(), folderBase.slice(folderBase.lastIndexOf("/") + 1).replace(/\.base$/i, ""));
-    await folderInput.press("Escape");
+    assert.match(await text(page, folderBase), /file\.inFolder\("Projects"\)/, "a folder's base covers the folder");
+    const parsed = await page.evaluate((path) => window.pkmSpike.host.queryBase(path, 0), folderBase);
+    assert.deepEqual(parsed.groups.flatMap((group) => group.rows.map((row) => row.path)), ["Projects/Plan.md"]);
   });
 
   await check("reload keeps every base, other notes stay byte-identical, and the name stays unique", async () => {
@@ -221,12 +223,12 @@ try {
       assert.ok(parsed.views.length > 0, `${path} still parses as a base`);
     }
     const beforeUnique = await paths(page);
-    await page.locator("[data-new-base]").click();
+    await fromScreen(page);
+    await createIn(page);
     const unique = await waitForNewBase(page, beforeUnique, "");
     assert.match(unique, /^New base( \d+)?\.base$/, "a new placeholder avoids every vault name and stays in the root");
     assert.ok(!unique.includes("/"), "the automatic base creates in the vault root");
     assert.equal(await text(page, unique), firstBase);
-    await page.locator("[data-explorer-inline]").press("Escape");
   });
 
   await check("dark desktop keeps both entries visible", async () => {
@@ -237,9 +239,11 @@ try {
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await openBases(page);
-    const button = page.locator("[data-new-base]");
+    await page.getByRole("button", { name: "Base options" }).click();
+    const button = page.locator("[data-new-base] button");
     await button.waitFor();
-    assert.equal(await button.isVisible(), true);
+    assert.equal((await button.innerText()).trim(), "New base");
+    await page.keyboard.press("Escape");
     await page.locator("[data-explorer-new]").click();
     assert.equal(await page.locator('[data-command="newBase"]').isVisible(), true);
     await page.screenshot({ path: join(evidence, "desktop-dark-new-base.png"), animations: "disabled" });

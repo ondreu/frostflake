@@ -388,43 +388,15 @@ async function captureMatrix() {
           continue;
         }
         if (values["sheets-gaps-screenshots"]) {
-          // Both gaps on one real production surface: the Base toolbar stays
-          // on one row and the definition form shows the preserved group order.
+          // The Base toolbar and the settings of its view on a real base file.
           await app.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
           await app.locator(".base-view").waitFor();
-          const head = app.locator(".base-head");
-          await head.waitFor();
-          const spread = await head.evaluate((element) => {
-            const centers = [...element.children]
-              .filter((child) => !["none", "contents"].includes(getComputedStyle(child).display))
-              .map((child) => { const box = child.getBoundingClientRect(); return box.top + box.height / 2; });
-            return Math.max(...centers) - Math.min(...centers);
-          });
-          assert.ok(spread <= 2, `the Base toolbar spans ${spread}px vertically; expected one row`);
           const toolbar = `${width}x${height}-${theme}-${density}-toolbar`;
           await noOverflow(app, toolbar);
           await app.screenshot({ path: join(evidence, `${toolbar}-app.png`), animations: "disabled" });
-          if (mobile) {
-            await app.getByRole("button", { name: "Base options" }).click();
-            await app.locator(".base-more-menu[data-open]").waitFor();
-            const menu = await app.locator(".base-more-menu").evaluate((element) => ({
-              top: element.getBoundingClientRect().top,
-              headTop: element.parentElement.parentElement.getBoundingClientRect().top,
-            }));
-            assert.ok(menu.top >= menu.headTop, "the overflow menu must open below the toolbar");
-            await app.screenshot({ path: join(evidence, `${toolbar}-menu-app.png`), animations: "disabled" });
-          }
-          // On a phone the definition button now lives in the open menu; on
-          // desktop it stays inline. Both paths use the same accessible name.
-          await app.getByRole("button", { name: "Edit view definition" }).click();
-          const editor = app.locator(".base-definition");
-          await editor.waitFor();
-          for (let attempt = 0; attempt < 50; attempt += 1) {
-            if ((await editor.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status")) break;
-            await new Promise((done) => setTimeout(done, 100));
-          }
-          assert.ok((await editor.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status"),
-            "the definition form shows the saved group order");
+          await app.locator('.bv-tabs [role="tab"][aria-selected="true"]').click();
+          await app.locator(".bv-pop").getByRole("button", { name: /^Layout and its settings/ }).click();
+          await app.locator('.bv-pop [data-panel="layout"]').waitFor();
           const gapDefinition = `${width}x${height}-${theme}-${density}-definition`;
           await noOverflow(app, gapDefinition);
           await app.screenshot({ path: join(evidence, `${gapDefinition}-app.png`), animations: "disabled" });
@@ -452,8 +424,9 @@ async function captureMatrix() {
           if (mobile) await app.getByRole("button", { name: "Back", exact: true }).click();
           await app.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
           await app.locator(".base-view").waitFor();
-          await app.getByRole("button", { name: "Edit view definition" }).click();
-          await app.locator(".base-definition").waitFor();
+          await app.locator('.bv-tabs [role="tab"][aria-selected="true"]').click();
+          await app.locator(".bv-pop").getByRole("button", { name: /^Layout and its settings/ }).click();
+          await app.locator('.bv-pop [data-panel="layout"]').waitFor();
           const definitionName = `${width}x${height}-${theme}-${density}-definition`;
           await noOverflow(app, definitionName);
           await app.screenshot({ path: join(evidence, `${definitionName}-app.png`), animations: "disabled" });

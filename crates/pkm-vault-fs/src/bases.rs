@@ -57,6 +57,15 @@ struct NoteFact {
     ctime_ms: Option<i64>,
 }
 
+/// What the caller knows better than the vault about a base.
+#[derive(Debug, Clone, Default)]
+pub struct BaseSource {
+    /// The base's text, instead of the file's.
+    pub source: Option<String>,
+    /// The note the base is embedded in, which `this` refers to.
+    pub this: Option<String>,
+}
+
 impl Vault {
     /// Evaluates view `view` of the base at `base_path` (a vault-relative
     /// `.base` file), or of the automatic base when `None`, over every file
@@ -70,9 +79,33 @@ impl Vault {
         now_ms: i64,
         utc_offset_minutes: i32,
     ) -> Result<QueryResult, VaultError> {
+        self.query_base_as(
+            base_path,
+            &BaseSource::default(),
+            view,
+            now_ms,
+            utc_offset_minutes,
+        )
+    }
+
+    /// [`Self::query_base`] with the base's text or its `this` given by the
+    /// caller. Nothing is written: a view changed in a read-only vault, or
+    /// one that is not saved yet, is evaluated from its text.
+    pub fn query_base_as(
+        &self,
+        base_path: Option<&str>,
+        given: &BaseSource,
+        view: usize,
+        now_ms: i64,
+        utc_offset_minutes: i32,
+    ) -> Result<QueryResult, VaultError> {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
         let templates_folder = Some(self.templates_folder());
-        let source = base_path.map(|path| self.read_base(path)).transpose()?;
+        let source = match &given.source {
+            Some(source) => Some(source.clone()),
+            None => base_path.map(|path| self.read_base(path)).transpose()?,
+        };
+        let this = given.this.as_deref().or(base_path);
         // Notes borrow their parsed data from the stamp-keyed parse cache;
         // other files contribute file facts only (empty derived data, as
         // their empty text parsed to before). The walk only collects
@@ -146,15 +179,18 @@ impl Vault {
                 properties: &empty_properties,
                 tags: &[],
                 links: &[],
+                embeds: &[],
             }));
         }
-        // `source` is read only for a path, so both are set together; the
-        // path is what `this` refers to.
-        let base = match (base_path, source) {
-            (Some(path), Some(source)) => Base::parse(&source)
-                .map_err(VaultError::InvalidBase)?
-                .with_path(path),
-            _ => Base::automatic_from_rows(&rows),
+        let base = match source {
+            Some(source) => {
+                let base = Base::parse(&source).map_err(VaultError::InvalidBase)?;
+                match this {
+                    Some(path) => base.with_path(path),
+                    None => base,
+                }
+            }
+            None => Base::automatic_from_rows(&rows),
         };
         Ok(base.query_with_rows(view, &rows, now_ms + offset_ms))
     }
@@ -169,17 +205,7 @@ impl Vault {
         path: &str,
         view: usize,
     ) -> Result<crate::NoteReceipt, VaultError> {
-        if !path.to_ascii_lowercase().ends_with(".base")
-            || path
-                .split('/')
-                .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
-        {
-            return Err(VaultError::InvalidBase(
-                "a base file is a vault path ending in .base".into(),
-            ));
-        }
-        let target = self.notebook_kind()?.file_path(path, None);
-        let path = target.as_str();
+        let path = &self.new_base_path(path)?;
         // Materialise over the same rows the automatic query evaluates:
         // cached notes plus file facts for the rest.
         let empty_properties: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
@@ -240,15 +266,45 @@ impl Vault {
                 properties: &empty_properties,
                 tags: &[],
                 links: &[],
+                embeds: &[],
             }));
         }
         let base = Base::automatic_from_rows(&rows);
         let source = base.automatic_view_source(view).ok_or_else(|| {
             VaultError::InvalidBase("this automatic base has no such view".into())
         })?;
+        self.write_new_base(path, &source)
+    }
+
+    /// Writes `source` as a new `.base` file at `path`, which must not
+    /// exist. Text that is not a base is refused in words.
+    pub fn create_base_from(
+        &self,
+        path: &str,
+        source: &str,
+    ) -> Result<crate::NoteReceipt, VaultError> {
+        Base::parse(source).map_err(VaultError::InvalidBase)?;
+        let path = self.new_base_path(path)?;
+        self.write_new_base(&path, source)
+    }
+
+    /// Where a new base goes, or why `path` cannot be one.
+    fn new_base_path(&self, path: &str) -> Result<String, VaultError> {
+        if !path.to_ascii_lowercase().ends_with(".base")
+            || path
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+        {
+            return Err(VaultError::InvalidBase(
+                "a base file is a vault path ending in .base".into(),
+            ));
+        }
+        Ok(self.notebook_kind()?.file_path(path, None).to_string())
+    }
+
+    fn write_new_base(&self, path: &str, source: &str) -> Result<crate::NoteReceipt, VaultError> {
         let bytes = source.as_bytes();
-        let outcome = self.create_base(path, bytes);
-        match outcome {
+        match self.create_base(path, bytes) {
             crate::BaseOutcome::Created { path, revision } => {
                 Ok(crate::NoteReceipt { path, revision })
             }

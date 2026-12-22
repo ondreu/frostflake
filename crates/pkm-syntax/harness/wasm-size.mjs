@@ -88,8 +88,12 @@ const TASKS_BROTLI_CAP = 190_000;
 // recalculation is used). Measured after the split from pkm_web
 // (December 13, 2026): 1,615,799 raw / 411,183 Brotli bytes on the Bazzite
 // desktop and 1,615,663 raw / 409,062 Brotli bytes in CI, zero imports.
-// The cap is that measurement plus about 10%.
-const WORKFLOWS_BROTLI_CAP = 450_000;
+// The cap was that measurement plus about 10%. Raised from 450,000 on
+// December 22, 2026: Bases now evaluates every function in Obsidian's
+// reference (dates, durations, lists, regular expressions, custom
+// summaries) and edits every view setting in place, measured at 1,970,856
+// raw / 470,578 Brotli bytes. The cap is that plus 2%.
+const WORKFLOWS_BROTLI_CAP = 480_000;
 // The lazy template module is fetched on first create or template use. It
 // now carries the typed-create planners, the note-template renderer (Knap),
 // the insert planner and the profile/menu surface. Measured on the Bazzite

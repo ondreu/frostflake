@@ -355,15 +355,22 @@ function Clamped({ whole, children }: { whole: boolean; children: ReactNode }) {
 }
 
 /** A `.base` file embedded in a note with the same view and permission checks as the workspace. */
-export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; ctx: PartsContext }) {
+export function BaseEmbed({ host, path, view, ctx }: { host: NoteHost; path: string; view?: string; ctx: PartsContext }) {
   const [found, setFound] = useState<boolean | null>(null);
   const [target, setTarget] = useState<BaseTarget>({ base: path, view: 0 });
   useEffect(() => {
     let live = true;
     setFound(null);
-    host.readText(path).then(() => { if (live) setFound(true); }, () => { if (live) setFound(false); });
+    host.readText(path).then(async () => {
+      // `![[Projects.base#Board]]` opens on the view of that name.
+      const views = view ? await host.queryBase(path, 0).then((result) => result.views, () => []) : [];
+      const named = views.findIndex((item) => item.name.toLowerCase() === view?.toLowerCase());
+      if (!live) return;
+      setTarget({ base: path, view: Math.max(0, named) });
+      setFound(true);
+    }, () => { if (live) setFound(false); });
     return () => { live = false; };
-  }, [host, path]);
+  }, [host, path, view]);
   return (
     <article className="base-embed" data-base-embed="" data-base-path={path}>
       <header className="embed-base-head">
@@ -374,7 +381,7 @@ export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; c
       {found === null ? <p className="att-pending" role="status">{t("bases.loadingNamed", "Loading {path}…", { path })}</p>
         : found === false ? <p className="att-missing" role="status">{t("bases.missingNamed", "No file named {path} yet.", { path })}</p>
           : <BaseView host={host} target={target.base === path ? target : { base: path, view: 0 }}
-            embedded canWrite={!!ctx.editBaseProperty} applyProperty={ctx.editBaseProperty} refresh={0}
+            embedded thisPath={ctx.notePath} canWrite={!!ctx.editBaseProperty} applyProperty={ctx.editBaseProperty} refresh={0}
             onOpen={ctx.openPath} onTarget={setTarget} />}
     </article>
   );
@@ -519,7 +526,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     };
     return found.kind === "note"
       ? <NoteEmbed host={host} path={found.path} anchor={{ heading: found.heading, block: found.block }} ctx={ctx} />
-      : <BaseEmbed host={host} path={found.path} ctx={{ ...ctx, editBaseProperty }} />;
+      : <BaseEmbed host={host} path={found.path} view={target.split("#")[1]?.split("|")[0].trim() || undefined} ctx={{ ...ctx, editBaseProperty }} />;
   }
   if (found !== null && typeof found === "object" && "mime" in found && found.mime === DRAWING) {
     return <DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} />;

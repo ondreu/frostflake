@@ -1,0 +1,284 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
+  toneOf, weekdayLabel, type PropertyChoice, type ValueKind,
+} from "./base-model.ts";
+import { cellParts } from "./display-copy.ts";
+import type { Json, NoteHost } from "./host";
+import { t } from "./i18n";
+import { Icon, type IconName } from "./icons";
+import { relativeDate } from "./units";
+
+// How one property value looks in every layout, and the control that edits it.
+
+export const KIND_ICONS: Record<ValueKind, IconName> = {
+  text: "type", number: "hash", checkbox: "tasks", date: "calendar", datetime: "calendar",
+  list: "list", tags: "list", link: "link", choice: "board", file: "file",
+};
+
+export function Pill({ value }: { value: string }) {
+  return <span className={`bv-pill bv-tone-${toneOf(value)}`}>{value}</span>;
+}
+
+/** A value as it reads: a pill, a date, chips, links or plain text. */
+export function Value({ value, kind, relative, onOpen, onUrl }: {
+  value: Json | undefined; kind: ValueKind; relative: boolean; onOpen: (path: string) => void; onUrl?: (url: string) => void;
+}): ReactNode {
+  if (isBlank(value)) return null;
+  if (Array.isArray(value)) {
+    return <span className="bv-chips">{value.map((item, index) => typeof item === "string" && item.includes("[[")
+      ? <Value key={index} value={item} kind="link" relative={relative} onOpen={onOpen} onUrl={onUrl} />
+      : <span key={index} className="bv-chip">{typeof item === "object" ? JSON.stringify(item) : String(item)}</span>)}</span>;
+  }
+  if (typeof value === "boolean") return <span>{value ? t("common.yes", "Yes") : t("common.no", "No")}</span>;
+  if (typeof value === "number") return <span className="bv-num">{numberLabel(value)}</span>;
+  if (typeof value === "object") return <span className="bv-faint">{t("bases.fields", "{count} fields", { count: Object.keys(value!).length })}</span>;
+  const text = String(value);
+  if (text.includes("[[")) {
+    return <span>{cellParts(text).map((part, index) => part.kind === "link"
+      ? <button key={index} type="button" className="bv-link base-wikilink" data-wikilink={part.path}
+          onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}>{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
+      : <span key={index}>{part.text}</span>)}</span>;
+  }
+  const day = dayOf(text);
+  if (day) return <time dateTime={text} title={text}>{relative && text.length === 10 ? relativeDate(day, new Date()) : dateLabel(text)}</time>;
+  if (onUrl && /^https?:\/\/\S+$/.test(text)) {
+    return <button type="button" className="bv-link" title={text} onClick={(event) => { event.stopPropagation(); onUrl(text); }}>
+      {text.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</button>;
+  }
+  return kind === "choice" ? <Pill value={text} /> : <span className="bv-text">{text}</span>;
+}
+
+/** The control for a cell: the property's kind, unless this value is of another. */
+export function editorKind(kind: ValueKind, value: Json | undefined): ValueKind {
+  const own = kindOfValue(value);
+  if (own === null || own === kind) return kind;
+  if (own === "list") return kind === "tags" ? "tags" : "list";
+  if (own === "checkbox") return "checkbox";
+  if (kind === "date" && own === "datetime") return "datetime";
+  if (kind === "datetime" && own === "date") return "date";
+  if (kind === "choice" && own === "text") return "choice";
+  if ((kind === "tags" || kind === "list") && own !== "number") return kind;
+  return own;
+}
+
+export const editable = (value: Json | undefined): boolean =>
+  value === null || value === undefined || typeof value !== "object"
+  || (Array.isArray(value) && value.every((item) => item === null || typeof item !== "object"));
+
+/**
+ * The right control for one value. Picking saves at once; what is typed
+ * saves with Enter or a click outside (`flush`), and Escape drops it.
+ */
+export function ValueEditor({ host, choice, kind, value, onSave, flush }: {
+  host: NoteHost; choice: PropertyChoice; kind: ValueKind; value: Json | undefined;
+  /** `more` keeps the editor open (a list takes several). */
+  onSave: (value: Json) => void;
+  /** Set to what a click outside should do. */
+  flush: { current: (() => void) | null };
+}) {
+  switch (kind) {
+    case "date": case "datetime": return <DateEditor value={value} time={kind === "datetime"} onSave={onSave} flush={flush} />;
+    case "choice": return <ChoiceEditor name={choice.name} options={choice.values} value={isBlank(value) ? null : String(value)} onSave={onSave} />;
+    case "tags": case "list": return <ListEditor name={choice.name} options={choice.values} value={value} onSave={onSave} flush={flush} />;
+    case "link": return <LinkEditor host={host} name={choice.name} value={value} onSave={onSave} />;
+    case "checkbox":
+      return <div className="bv-menu">
+        <PickRow label={t("common.yes", "Yes")} on={value === true} onClick={() => onSave(true)} />
+        <PickRow label={t("common.no", "No")} on={value === false} onClick={() => onSave(false)} />
+      </div>;
+    default: return <TextEditor name={choice.name} number={kind === "number"} value={value} onSave={onSave} flush={flush} />;
+  }
+}
+
+function PickRow({ label, on, onClick, active }: { label: ReactNode; on: boolean; onClick: () => void; active?: boolean }) {
+  return <button type="button" className="bv-item" aria-pressed={on} data-active={active || undefined} onClick={onClick}>
+    <span className="bv-item-label">{label}</span>{on && <Icon name="check" className="bv-item-check" />}</button>;
+}
+
+function TextEditor({ name, number, value, onSave, flush }: {
+  name: string; number: boolean; value: Json | undefined; onSave: (value: Json) => void; flush: { current: (() => void) | null };
+}) {
+  const initial = isBlank(value) ? "" : String(value);
+  const [text, setText] = useState(initial);
+  const done = useRef(false);
+  const save = () => {
+    if (done.current || text === initial) return;
+    const trimmed = text.trim();
+    // A number that does not read as one is not silently kept as text.
+    if (number && trimmed && !Number.isFinite(Number(trimmed.replace(",", ".")))) return;
+    done.current = true;
+    onSave(!trimmed ? null : number ? Number(trimmed.replace(",", ".")) : text);
+  };
+  flush.current = save;
+  return <div className="bv-form">
+    {number || !/\n/.test(initial)
+      ? <input aria-label={name} autoFocus data-autofocus value={text} inputMode={number ? "decimal" : undefined} placeholder={name}
+          onFocus={(event) => event.currentTarget.select()} onChange={(event) => setText(event.currentTarget.value)}
+          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); if (text === initial) onSave(value ?? null); } }} />
+      : <textarea aria-label={name} autoFocus data-autofocus rows={5} value={text} onChange={(event) => setText(event.currentTarget.value)} />}
+    {number && text.trim() && !Number.isFinite(Number(text.trim().replace(",", ".")))
+      && <p className="bv-problem" role="alert">{t("bases.notNumber", "That is not a number.")}</p>}
+  </div>;
+}
+
+export function ChoiceEditor({ name, options, value, onSave }: {
+  name: string; options: string[]; value: string | null; onSave: (value: Json) => void;
+}) {
+  const [text, setText] = useState("");
+  const query = text.trim().toLowerCase();
+  const all = value !== null && !options.includes(value) ? [value, ...options] : options;
+  const shown = all.filter((option) => option.toLowerCase().includes(query));
+  const fresh = query && !all.some((option) => option.toLowerCase() === query);
+  return <div className="bv-menu" onKeyDown={arrows}>
+    <input data-autofocus={matchMedia("(pointer: fine)").matches || undefined} aria-label={name} value={text}
+      placeholder={all.length ? t("bases.findOrAdd", "Find or add…") : t("bases.firstOption", "Type the first option…")}
+      onChange={(event) => setText(event.currentTarget.value)}
+      onKeyDown={(event) => { if (event.key === "Enter" && query) { event.preventDefault(); onSave(fresh ? text.trim() : all.find((option) => option.toLowerCase() === query) ?? shown[0]); } }} />
+    <div className="bv-list">
+      {shown.map((option) => <PickRow key={option} label={<Pill value={option} />} on={option === value}
+        onClick={() => onSave(option)} />)}
+      {fresh && <button type="button" className="bv-item" onClick={() => onSave(text.trim())}>
+        <Icon name="plus" /><span className="bv-item-label">{t("bases.addOption", "Add “{name}”", { name: text.trim() })}</span></button>}
+    </div>
+    {value !== null && <button type="button" className="bv-item bv-faint" onClick={() => onSave(null)}>
+      <Icon name="x" /><span className="bv-item-label">{t("common.clear", "Clear")}</span></button>}
+  </div>;
+}
+
+/** Up and down move between the rows of a list, from its search field too. */
+function arrows(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, button"));
+  const at = stops.indexOf(document.activeElement as HTMLElement);
+  const next = stops[at + (event.key === "ArrowDown" ? 1 : -1)];
+  if (next) { event.preventDefault(); next.focus(); }
+}
+
+function ListEditor({ name, options, value, onSave, flush }: {
+  name: string; options: string[]; value: Json | undefined; onSave: (value: Json) => void; flush: { current: (() => void) | null };
+}) {
+  const initial = useMemo(() => Array.isArray(value) ? value : isBlank(value) ? [] : [value as Json], []);
+  const [items, setItems] = useState<Json[]>(initial);
+  const [text, setText] = useState("");
+  const done = useRef(false);
+  const add = (entry: string) => {
+    const clean = entry.trim().replace(name.toLowerCase() === "tags" ? /^#/ : /^$/, "");
+    if (clean && !items.includes(clean)) setItems([...items, clean]);
+    setText("");
+  };
+  flush.current = () => {
+    const last = text.trim().replace(/^#/, "");
+    const next = last && !items.includes(last) ? [...items, last] : items;
+    if (done.current || JSON.stringify(next) === JSON.stringify(initial)) return;
+    done.current = true;
+    onSave(next.length ? next : null);
+  };
+  const query = text.trim().toLowerCase().replace(/^#/, "");
+  const shown = options.filter((option) => !items.includes(option) && plainLink(option).toLowerCase().includes(query)).slice(0, 30);
+  return <div className="bv-menu" onKeyDown={arrows}>
+    <div className="bv-tokens">
+      {items.map((item, index) => <span key={index} className="bv-chip">{typeof item === "string" ? plainLink(item) : String(item)}
+        <button type="button" aria-label={t("bases.removeNamed", "Remove {name}", { name: String(item) })}
+          onClick={() => setItems(items.filter((_, at) => at !== index))}><Icon name="x" /></button></span>)}
+      <input autoFocus data-autofocus aria-label={t("bases.addTo", "Add to {name}", { name })} value={text} placeholder={t("bases.add", "Add…")}
+        onChange={(event) => /,$/.test(event.currentTarget.value) ? add(event.currentTarget.value.slice(0, -1)) : setText(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") { event.preventDefault(); if (text.trim()) add(text); else flush.current?.(); }
+          if (event.key === "Backspace" && !text) setItems(items.slice(0, -1));
+        }} />
+    </div>
+    <div className="bv-list">
+      {shown.map((option) => <button key={option} type="button" className="bv-item" onClick={() => add(option)}>
+        <span className="bv-item-label"><span className="bv-chip">{plainLink(option)}</span></span></button>)}
+      {query && !options.some((option) => option.toLowerCase() === query) && <button type="button" className="bv-item" onClick={() => add(text)}>
+        <Icon name="plus" /><span className="bv-item-label">{t("bases.addOption", "Add “{name}”", { name: text.trim() })}</span></button>}
+    </div>
+  </div>;
+}
+
+function LinkEditor({ host, name, value, onSave }: { host: NoteHost; name: string; value: Json | undefined; onSave: (value: Json) => void }) {
+  const [text, setText] = useState("");
+  const [paths, setPaths] = useState<string[]>([]);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    let live = true;
+    host.listPaths().then((all) => { if (live) setPaths(all.filter((path) => /\.md$/i.test(path))); }, () => {});
+    return () => { live = false; };
+  }, [host]);
+  const query = text.trim().toLowerCase();
+  const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  const shown = paths.filter((path) => leaf(path).toLowerCase().includes(query))
+    .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
+    .slice(0, 30);
+  // A name two notes share is linked by its whole path.
+  const link = (path: string) => paths.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length > 1
+    ? `[[${path.replace(/\.md$/i, "")}|${leaf(path)}]]` : `[[${leaf(path)}]]`;
+  const create = async () => {
+    try {
+      const made = await host.createNote!({ title: text.trim(), folder: "" });
+      onSave(`[[${leaf(made.path)}]]`);
+    } catch (error) {
+      setProblem((error as { message?: string } | null)?.message ?? t("bases.noteFailed", "The note could not be created."));
+    }
+  };
+  return <div className="bv-menu" onKeyDown={arrows}>
+    <input autoFocus data-autofocus aria-label={name} value={text} placeholder={t("bases.findNote", "Find a note…")}
+      onChange={(event) => setText(event.currentTarget.value)}
+      onKeyDown={(event) => { if (event.key === "Enter" && shown[0]) { event.preventDefault(); onSave(link(shown[0])); } }} />
+    <div className="bv-list">
+      {!isBlank(value) && !query && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />}
+      {shown.map((path) => <button key={path} type="button" className="bv-item" title={path} onClick={() => onSave(link(path))}>
+        <Icon name="file" /><span className="bv-item-label">{leaf(path)}</span>
+        {path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
+      {query && host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query) && <button type="button" className="bv-item"
+        onClick={() => void create()}><Icon name="plus" />
+        <span className="bv-item-label">{t("bases.createNoteNamed", "Create note “{name}”", { name: text.trim() })}</span></button>}
+    </div>
+    {problem && <p className="bv-problem" role="alert">{problem}</p>}
+    {!isBlank(value) && <button type="button" className="bv-item bv-faint" onClick={() => onSave(null)}>
+      <Icon name="x" /><span className="bv-item-label">{t("common.clear", "Clear")}</span></button>}
+  </div>;
+}
+
+function DateEditor({ value, time, onSave, flush }: {
+  value: Json | undefined; time: boolean; onSave: (value: Json) => void; flush: { current: (() => void) | null };
+}) {
+  const today = todayIso();
+  const day = dayOf(value);
+  const clock = typeof value === "string" && value.length > 10 ? value.slice(10) : "";
+  const [month, setMonth] = useState(day ?? today);
+  const [typed, setTyped] = useState(typeof value === "string" ? value.slice(0, time ? 16 : 10) : "");
+  const initial = useRef(typed);
+  const done = useRef(false);
+  // Moving the day keeps the time the value had.
+  const pick = (next: string) => { done.current = true; onSave(next + (time ? clock || "T09:00:00" : "")); };
+  const save = () => {
+    if (done.current || typed === initial.current) return;
+    done.current = true;
+    onSave(!typed ? null : time && typed.length === 16 ? `${typed}:00` : typed);
+  };
+  flush.current = save;
+  return <div className="bv-date">
+    <input type={time ? "datetime-local" : "date"} data-autofocus={matchMedia("(pointer: fine)").matches || undefined} aria-label={t("bases.date", "Date")} value={typed}
+      onChange={(event) => { setTyped(event.currentTarget.value); if (dayOf(event.currentTarget.value)) setMonth(event.currentTarget.value.slice(0, 10)); }}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } }} />
+    <div className="bv-quick">
+      <button type="button" className="secondary" onClick={() => pick(today)}>{t("bases.pickToday", "Today")}</button>
+      <button type="button" className="secondary" onClick={() => pick(addDays(today, 1))}>{t("bases.pickTomorrow", "Tomorrow")}</button>
+      <button type="button" className="secondary" onClick={() => pick(addDays(today, 7))}>{t("bases.pickWeek", "In a week")}</button>
+      {day && <button type="button" className="ghost" onClick={() => { done.current = true; onSave(null); }}>{t("common.clear", "Clear")}</button>}
+    </div>
+    <div className="bv-month-head">
+      <button type="button" className="icobtn bv-prev" aria-label={t("bases.prevMonth", "Previous month")} onClick={() => setMonth(addMonths(month, -1))}><Icon name="chevron" /></button>
+      <strong>{monthLabel(month)}</strong>
+      <button type="button" className="icobtn" aria-label={t("bases.nextMonth", "Next month")} onClick={() => setMonth(addMonths(month, 1))}><Icon name="chevron" /></button>
+    </div>
+    <div className="bv-month">
+      {monthDays(month).slice(0, 7).map((item) => <span key={item} className="bv-dow">{weekdayLabel(item).slice(0, 2)}</span>)}
+      {monthDays(month).map((item) => <button key={item} type="button" aria-label={longDay(item)} aria-pressed={item === day}
+        data-out={item.slice(0, 7) !== month.slice(0, 7) || undefined} data-today={item === today || undefined}
+        onClick={() => pick(item)}>{Number(item.slice(8))}</button>)}
+    </div>
+  </div>;
+}

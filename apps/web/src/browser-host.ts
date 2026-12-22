@@ -3054,7 +3054,7 @@ export function browserHost(
       onWrite();
       return { copied, skipped };
     },
-    async queryBase(base, view) {
+    async queryBase(base, view, options) {
       // Every file the browser stores outside hidden folders: notes read as
       // text, other files with file facts only; local wall-clock time.
       const offset = -new Date().getTimezoneOffset() * 60_000;
@@ -3073,8 +3073,8 @@ export function browserHost(
         const row = baseViewRow(path, bytes);
         if (row) notes.push(row);
       }
-      let source: string | null = null;
-      if (base !== null) {
+      let source: string | null = options?.source ?? null;
+      if (source === null && base !== null) {
         try {
           const bytes = await store.readBytes(base);
           source = bytes === null ? null : new TextDecoder().decode(bytes);
@@ -3083,13 +3083,13 @@ export function browserHost(
         }
       }
       try {
-        // A saved base passes its path so `this` refers to it.
-        return await core.queryBase(source, view, Date.now() + offset, notes, base ?? undefined);
+        // `this` is the note the base is embedded in, else the base itself.
+        return await core.queryBase(source, view, Date.now() + offset, notes, options?.thisPath ?? base ?? undefined);
       } catch (error) {
         throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
       }
     },
-    async createBaseFile({ path, view }) {
+    async createBaseFile({ path, view, source }) {
       if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
       if (!/\.base$/i.test(path) || path.split("/").some((part) => part === "" || part === "." || part === ".." || part.startsWith("."))) {
         throw failed("invalid_base_path", "A base file is a vault path ending in .base.");
@@ -3102,32 +3102,37 @@ export function browserHost(
           ? failed("exists", `${path} is already in this vault.`)
           : failed("equivalent_exists", `${path} already exists in a form that differs only by capitals or accents (${clash}).`);
       }
-      // The same notes the automatic query evaluates, in the same order.
-      const paths = (await store.list()).filter((stored) =>
-        !stored.split("/").some((part) => part.startsWith(".")) && !/\.base$/i.test(stored));
-      const notes = [];
-      for (const stored of paths) {
-        const { bytes } = await store.read(stored);
-        if (!/\.md$/i.test(stored)) {
-          notes.push({ path: stored, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" });
-          continue;
+      let text = source;
+      if (text === undefined) {
+        // The same notes the automatic query evaluates, in the same order.
+        const paths = (await store.list()).filter((stored) =>
+          !stored.split("/").some((part) => part.startsWith(".")) && !/\.base$/i.test(stored));
+        const notes = [];
+        for (const stored of paths) {
+          // Exact bytes: reading an attachment as a note fails, and one
+          // picture in the vault then stopped every automatic view from
+          // being saved.
+          const bytes = await store.readBytes(stored);
+          const row = bytes === null ? null : baseViewRow(stored, bytes);
+          if (row) notes.push(row);
         }
-        let text: string;
+        const sheets = await loadSheets();
+        const request = new TextEncoder().encode(JSON.stringify({ view: view ?? 0, notes }));
+        const [status, bytes] = sheets.call("pkm_automatic_base_source", [request]);
+        const output = JSON.parse(new TextDecoder().decode(bytes));
+        if (status !== 0 || typeof output?.source !== "string") {
+          throw failed("invalid_base", output?.error ?? "This automatic view cannot be saved as a file.");
+        }
+        text = output.source as string;
+      } else {
+        // Text that is not a base is refused before anything is written.
         try {
-          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-        } catch {
-          continue;
+          await core.queryBase(text, 0, 0, [], path);
+        } catch (error) {
+          throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
         }
-        notes.push({ path: stored, size: bytes.length, mtime_ms: null, ctime_ms: null, text });
       }
-      const sheets = await loadSheets();
-      const request = new TextEncoder().encode(JSON.stringify({ view, notes }));
-      const [status, bytes] = sheets.call("pkm_automatic_base_source", [request]);
-      const output = JSON.parse(new TextDecoder().decode(bytes));
-      if (status !== 0 || typeof output?.source !== "string") {
-        throw failed("invalid_base", output?.error ?? "This automatic view cannot be saved as a file.");
-      }
-      const outcome = await writeBase(store, core, path, output.source);
+      const outcome = await writeBase(store, core, path, text);
       if (outcome.status === "failed") {
         throw failed("storage_failed", outcome.message ?? "The browser could not save the base file.");
       }
@@ -3135,8 +3140,8 @@ export function browserHost(
         throw failed("exists", `${path} differs from the automatic view; it was left unchanged.`);
       }
       onWrite();
-      const written = outcome.status === "created" ? outcome.revision : core.revision(new TextEncoder().encode(output.source));
-      return { path, revision: written ?? core.revision(new TextEncoder().encode(output.source)) };
+      const written = outcome.status === "created" ? outcome.revision : core.revision(new TextEncoder().encode(text));
+      return { path, revision: written ?? core.revision(new TextEncoder().encode(text)) };
     },
   };
   Object.assign(host, {

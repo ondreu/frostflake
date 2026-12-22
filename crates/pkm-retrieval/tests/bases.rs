@@ -259,7 +259,6 @@ views:
     assert_eq!(
         result.unsupported,
         [
-            "the summaries field",
             "the map view type",
             "filter mystery(status): mystery() is not supported"
         ]
@@ -400,17 +399,6 @@ fn formula(expr: &str) -> Value {
 
 #[test]
 fn review_mismatches_with_obsidian_are_fixed() {
-    // groupOrder and summaries are read but not applied: they are named.
-    let base = "views:\n  - type: table\n    name: G\n    groupBy:\n      property: status\n      direction: ASC\n    groupOrder: [done, active]\n    summaries:\n      priority: Sum\n";
-    let unsupported = query(base, 0).unsupported;
-    assert!(
-        unsupported.contains(&"groupOrder in view G".to_owned()),
-        "{unsupported:?}"
-    );
-    assert!(
-        unsupported.contains(&"summaries in view G".to_owned()),
-        "{unsupported:?}"
-    );
     // isEmpty does not trim: whitespace is a value.
     assert_eq!(formula(r#"" ".isEmpty()"#), json!(false));
     assert_eq!(formula(r#""".isEmpty()"#), json!(true));
@@ -421,7 +409,7 @@ fn review_mismatches_with_obsidian_are_fixed() {
     assert_eq!(formula("(10 / 3).round(2)"), json!(3.33));
     assert_eq!(formula("(2.5).toFixed(2)"), json!("2.50"));
     assert_eq!(formula(r#""a,b,c".split(",")"#), json!(["a", "b", "c"]));
-    assert_eq!(formula(r#""a-b-c".replace("-", "+")"#), json!("a+b-c"));
+    assert_eq!(formula(r#""a-b-c".replace("-", "+")"#), json!("a+b+c"));
     assert_eq!(formula(r#""a-b-c".replaceAll("-", "+")"#), json!("a+b+c"));
     assert_eq!(formula(r#""abcdef".slice(1, -1)"#), json!("bcde"));
     assert_eq!(formula("[3, 1, 3, 2].unique().sort()"), json!([1, 2, 3]));
@@ -822,4 +810,285 @@ fn in_folder_of_null_matches_nothing_and_the_empty_string_is_the_root() {
     // Only an explicit empty string is the vault root.
     assert_eq!(total("file.inFolder(\"\")"), views_vault().len());
     assert_eq!(total("file.inFolder(\"Views\")"), 3);
+}
+
+/// One formula over notes that link and embed each other.
+fn linked(expr: &str) -> Value {
+    let note = |path: &str, text: &str| NoteInput {
+        path: path.into(),
+        size: 1,
+        mtime_ms: Some(NOW - 3 * 86_400_000),
+        ctime_ms: None,
+        text: text.into(),
+    };
+    let notes = [
+        note(
+            "Books/Dune.md",
+            "---\nauthor: \"[[Frank Herbert]]\"\nrating: 5\n---\n![[cover.png]] [[People/Frank Herbert]]\n",
+        ),
+        note(
+            "People/Frank Herbert.md",
+            "---\nborn: 1920-10-08\nrating: 4\n---\nWrote [[Dune]].\n",
+        ),
+    ];
+    let source = format!(
+        "formulas:\n  x: '{}'\nviews:\n  - type: table\n    name: T\n    filters: 'file.name == \"Dune.md\"'\n    order: [formula.x]\n",
+        expr.replace('\'', "''")
+    );
+    // As when the base is embedded in the author's note.
+    let base = Base::parse(&source)
+        .unwrap()
+        .with_path("People/Frank Herbert.md");
+    let result = base.query(0, &notes, NOW);
+    assert!(
+        result.unsupported.is_empty(),
+        "{expr}: {:?}",
+        result.unsupported
+    );
+    result.groups[0].rows[0].cells[0].clone()
+}
+
+/// The functions of Obsidian's reference that were reported as unsupported,
+/// with the reference's own examples where it has them.
+#[test]
+fn the_rest_of_obsidians_functions() {
+    for (expr, expected) in [
+        (r#""hello".containsAll("h", "e")"#, json!(true)),
+        (r#""hello".containsAny("x", "y", "e")"#, json!(true)),
+        (r#""123".repeat(2)"#, json!("123123")),
+        (r#""hello".reverse()"#, json!("olleh")),
+        (r#""hello world".title()"#, json!("Hello World")),
+        (r#""a,b,c,d".split(",", 3)"#, json!(["a", "b", "c"])),
+        (r#""a,b,c,d".split(/,/, 3)"#, json!(["a", "b", "c"])),
+        (r#""a:b:c:d".replace(/:/, "-")"#, json!("a-b:c:d")),
+        (r#""a:b:c:d".replace(/:/g, "-")"#, json!("a-b-c-d")),
+        // Every occurrence of a text pattern, not only the first.
+        (r#""a:b:c:d".replace(":", "-")"#, json!("a-b-c-d")),
+        (
+            r#""John Smith".replace(/(\w+) (\w+)/, "$2, $1")"#,
+            json!("Smith, John"),
+        ),
+        (r#"/^a.c$/i.matches("ABC")"#, json!(true)),
+        (r#"/a\/[/]/.matches("a//")"#, json!(true)),
+        ("6 / 3 / 2", json!(1)),
+        (
+            r#""example".isType("string") && true.isType("boolean")"#,
+            json!(true),
+        ),
+        (r#"[1, "a"].filter(value.isType("number"))"#, json!([1])),
+        (r#"date("2025-01-02 03:04:05").time()"#, json!("03:04:05")),
+        (r#"date("2025-01-02 03:04:05").minute"#, json!(4)),
+        (r#"(now() - "3 days").relative()"#, json!("3 days ago")),
+        (r#"(now() + "1 hour").relative()"#, json!("in 1 hour")),
+        (r#"file.mtime.relative()"#, json!("3 days ago")),
+        (r#"number(date("1970-01-02"))"#, json!(86_400_000)),
+        (
+            r#"escapeHTML("<b>&</b>")"#,
+            json!("&lt;b&gt;&amp;&lt;/b&gt;"),
+        ),
+        // A snippet shows its text and never becomes markup.
+        (r#"html("<b onclick='x'>bold</b>")"#, json!("bold")),
+        ("file.properties.keys()", json!(["author", "rating"])),
+        ("file.properties.values().length", json!(2)),
+        ("file.embeds", json!(["cover.png"])),
+        ("file.file", json!("[[Books/Dune.md|Dune]]")),
+        ("file.asLink(\"Read\")", json!("[[Books/Dune.md|Read]]")),
+        (r#"link("Dune", "D")"#, json!("[[Dune|D]]")),
+        (
+            r#"link("https://a.example", "A")"#,
+            json!("[A](https://a.example)"),
+        ),
+        (r#"image("cover.png")"#, json!("![[cover.png]]")),
+        (r#"link("[[Frank Herbert]]").linksTo(file)"#, json!(true)),
+        (
+            r#"file("People/Frank Herbert.md").hasLink(file.file)"#,
+            json!(true),
+        ),
+        ("random() >= 0 && random() < 1", json!(true)),
+        // `this` is the note the base is embedded in, with its properties.
+        ("author == this", json!(true)),
+        ("list(author).contains(this.file)", json!(true)),
+        ("file.hasLink(this.file)", json!(true)),
+        ("this.rating", json!(4)),
+        ("this.file.folder", json!("People")),
+    ] {
+        assert_eq!(linked(expr), expected, "{expr}");
+    }
+    assert_eq!(linked("file(author).properties.born"), json!("1920-10-08"));
+}
+
+/// Obsidian's own documentation example, with every part it uses.
+#[test]
+fn obsidians_documentation_example_is_evaluated_in_full() {
+    let base = r#"
+filters:
+  or:
+    - file.hasTag("tag")
+    - and:
+        - file.hasTag("book")
+        - file.hasLink("Textbook")
+    - not:
+        - file.hasTag("book")
+        - file.inFolder("Required Reading")
+formulas:
+  formatted_price: 'if(price, price.toFixed(2) + " dollars")'
+  ppu: "(price / age).toFixed(2)"
+properties:
+  status:
+    displayName: Status
+summaries:
+  customAverage: 'values.mean().round(3)'
+views:
+  - type: table
+    name: "My table"
+    limit: 10
+    groupBy:
+      property: note.age
+      direction: DESC
+    filters:
+      and:
+        - 'status != "done"'
+        - or:
+            - "formula.ppu > 5"
+            - "price > 2.1"
+    order:
+      - file.name
+      - note.age
+      - formula.ppu
+      - formula.formatted_price
+    summaries:
+      note.age: customAverage
+      note.price: Average
+"#;
+    let note = |path: &str, text: &str| NoteInput {
+        path: path.into(),
+        size: 1,
+        mtime_ms: None,
+        ctime_ms: None,
+        text: text.into(),
+    };
+    let result = Base::parse(base).unwrap().query(
+        0,
+        &[
+            note("A.md", "---\nprice: 3\nage: 1\n---\n"),
+            note("B.md", "---\nprice: 5\nage: 2\n---\n"),
+            note("C.md", "---\nprice: 9\nage: 2\nstatus: done\n---\n"),
+        ],
+        NOW,
+    );
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    assert_eq!(paths(&result), [vec!["B.md"], vec!["A.md"]]);
+    let summaries: Vec<(&str, &Value)> = result
+        .summaries
+        .iter()
+        .map(|summary| (summary.column.as_str(), &summary.value))
+        .collect();
+    assert_eq!(
+        summaries,
+        [("note.age", &json!(1.5)), ("note.price", &json!(4))]
+    );
+}
+
+#[test]
+fn group_order_shows_the_listed_groups_in_that_order() {
+    let groups = |order: &str| -> Vec<(Value, usize)> {
+        query(
+            &format!("filters: 'type == \"project\" || type == \"person\"'\nviews:\n  - type: kanban\n    name: B\n    groupBy:\n      property: note.status\n      direction: ASC\n{order}"),
+            0,
+        )
+        .groups
+        .into_iter()
+        .map(|group| (group.key, group.rows.len()))
+        .collect()
+    };
+    let all = groups("");
+    assert_eq!(all.last().unwrap().0, Value::Null);
+    let count = |key: Value| all.iter().find(|group| group.0 == key).unwrap().1;
+    assert_eq!(
+        groups("    groupOrder: [done, null, planned]\n"),
+        [
+            (json!("done"), count(json!("done"))),
+            (Value::Null, count(Value::Null)),
+            (json!("planned"), 0),
+        ]
+    );
+    // An empty list hides every group.
+    assert_eq!(groups("    groupOrder: []\n"), []);
+    // The older hint orders the groups and hides none.
+    let hinted = groups("    frostflake:\n      boardColumnOrder: [__UNGROUPED__, done]\n");
+    assert_eq!(hinted.len(), all.len());
+    assert_eq!((&hinted[0].0, &hinted[1].0), (&Value::Null, &json!("done")));
+}
+
+#[test]
+fn every_default_summary() {
+    let note = |index: usize, text: &str| NoteInput {
+        path: format!("{index}.md"),
+        size: 1,
+        mtime_ms: None,
+        ctime_ms: None,
+        text: format!("---\n{text}\n---\n"),
+    };
+    let notes = [
+        note(1, "n: 1\nd: 2026-01-01\nc: true\nt: a"),
+        note(2, "n: 2\nd: 2026-01-11\nc: false\nt: a"),
+        note(3, "n: 6\nd: 2026-01-05\nt: b"),
+        note(4, "x: 1"),
+    ];
+    for (column, name, expected) in [
+        ("n", "Average", json!(3)),
+        ("n", "Min", json!(1)),
+        ("n", "Max", json!(6)),
+        ("n", "Sum", json!(9)),
+        ("n", "Range", json!(5)),
+        ("n", "Median", json!(2)),
+        ("d", "Earliest", json!("2026-01-01")),
+        ("d", "Latest", json!("2026-01-11")),
+        ("d", "Range", json!("10 days")),
+        ("c", "Checked", json!(1)),
+        ("c", "Unchecked", json!(1)),
+        ("t", "Empty", json!(1)),
+        ("t", "Filled", json!(3)),
+        ("t", "Unique", json!(2)),
+        ("x", "Average", json!(1)),
+        ("t", "Average", Value::Null),
+    ] {
+        let base = format!(
+            "views:\n  - type: table\n    name: T\n    summaries:\n      note.{column}: {name}\n"
+        );
+        let result = Base::parse(&base).unwrap().query(0, &notes, NOW);
+        assert_eq!(result.summaries[0].value, expected, "{name} of {column}");
+    }
+    let base = "views:\n  - type: table\n    name: T\n    summaries:\n      note.n: Mystery\n";
+    let result = Base::parse(base).unwrap().query(0, &notes, NOW);
+    assert_eq!(result.unsupported, ["the summary Mystery"]);
+}
+
+#[test]
+fn properties_are_listed_with_their_kind_and_values() {
+    let result = query("filters: 'type == \"project\"'\n", 0);
+    let status = result
+        .properties
+        .iter()
+        .find(|p| p.id == "note.status")
+        .unwrap();
+    assert_eq!((status.kind, status.count), ("text", 3));
+    assert_eq!(status.values, ["done", "active"]);
+    let kind = |id: &str| result.properties.iter().find(|p| p.id == id).unwrap().kind;
+    assert_eq!(kind("note.due"), "date");
+    assert_eq!(kind("note.priority"), "number");
+    assert_eq!(kind("note.tags"), "tags");
+}
+
+#[test]
+fn a_calendar_keeps_its_dates_when_no_column_shows_them() {
+    let base = Base::parse(
+        "views:\n  - type: table\n    name: Plan\n    order:\n      - file.name\n    frostflake:\n      render: calendar\n      dateField: note.due\n",
+    )
+    .unwrap();
+    let result = base.query(0, &[note("A.md", 0, "---\ndue: 2026-12-24\n---\n")], 0);
+    assert_eq!(result.columns.len(), 1);
+    let row = &result.groups[0].rows[0];
+    assert_eq!(row.cells.len(), 1);
+    assert_eq!(row.fields["note.due"], "2026-12-24");
 }

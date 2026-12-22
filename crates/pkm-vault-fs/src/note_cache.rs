@@ -101,6 +101,8 @@ pub(crate) struct ParsedNote {
     /// planner never reads targets, so its cold scan does not pay the
     /// per-link string clones.
     link_targets: OnceLock<Arc<[String]>>,
+    /// Targets of the note's embeds, derived from `links` on first use.
+    embed_targets: OnceLock<Vec<String>>,
     /// (start_byte, text) of every heading, in source order. Derived
     /// lazily from `source` on first use.
     headings: OnceLock<Arc<[(usize, String)]>>,
@@ -301,6 +303,7 @@ impl Vault {
             tasks: tasks_cell,
             properties,
             link_targets,
+            embed_targets: OnceLock::new(),
             headings,
             task_headings: Mutex::new(HashMap::new()),
             filtered_tasks: Mutex::new(HashMap::new()),
@@ -345,6 +348,16 @@ impl ParsedNote {
             .get_or_init(|| self.links.iter().map(|link| link.target.clone()).collect())
     }
 
+    fn embed_targets(&self) -> &[String] {
+        self.embed_targets.get_or_init(|| {
+            self.links
+                .iter()
+                .filter(|link| link.kind == metadata::LinkKind::Embed)
+                .map(|link| link.target.clone())
+                .collect()
+        })
+    }
+
     /// Unfiltered task lines, derived from `source` on first use and
     /// cached for the stamp.
     pub(crate) fn tasks(&self) -> &Arc<[Task]> {
@@ -381,6 +394,7 @@ impl ParsedNote {
             properties: self.properties(),
             tags: self.tags(),
             links: self.link_targets(),
+            embeds: self.embed_targets(),
         }
     }
 

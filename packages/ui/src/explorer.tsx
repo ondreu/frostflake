@@ -11,13 +11,13 @@ import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBro
   folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
   folderUndoCall, folderWriteAvailable, undoAfterWrite, type ListingState, type ExplorerUndo,
   type ExplorerRow, type ExplorerSelection, type FolderOp, type FolderPlanView } from "./explorer-model.ts";
-import { announceNewBase, createNewBase, NEW_BASE_CREATED } from "./new-base.ts";
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 import type { NotebookKind } from "./host";
 import { panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
 
 // Objects (object notebooks) and Databases (folder notebooks) load on demand.
+const NewBaseDialog = lazy(() => import("./base-new").then((module) => ({ default: module.NewBaseDialog })));
 const ObjectsPanel = lazy(() => import("./object-shell").then((module) => ({ default: module.ObjectsPanel })));
 const DatabasesList = lazy(() => import("./object-shell").then((module) => ({ default: module.DatabasesList })));
 
@@ -78,6 +78,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const [making, setMaking] = useState(false);
   const [folderConfirm, setFolderConfirm] = useState<{ plan: FolderPlan; op: FolderOp; held: Map<string, NoteDraft>; problem: string } | null>(null);
   const [templateFolder, setTemplateFolder] = useState<string | null>(null);
+  const [newBaseIn, setNewBaseIn] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
@@ -521,19 +522,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     setInlineProblem("");
   }
 
-  async function createBaseIn(folder: string) {
-    if (!host.createBaseFile || !editable) return;
-    try {
-      const made = await createNewBase(host, folder);
-      void load(folder);
-      onImported?.(t("bases.baseCreated", "Created {path}.", { path: made.path }));
-      open(made.path);
-      announceNewBase(folder, made.path);
-    } catch (error) {
-      onImported?.(errorMessage(error));
-    }
-  }
-
   function startRename(path: string) {
     if (!host.renameNote || !editable) return;
     const entry = [...listings.values()].flatMap((listing) => listing.entries).find((item) => item.path === path);
@@ -611,7 +599,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       case "newNoteFromTemplate": setTemplateFolder(target); break;
       case "newFolder": newFolderIn(target); break;
       case "newFolderHere": newFolderIn(path); break;
-      case "newBase": void createBaseIn(target); break;
+      case "newBase": if (host.createBaseFile && editable) setNewBaseIn(target); break;
       case "importFolder": folderInput.current?.click(); break;
       case "newDrawing": newDrawing?.(command.startsWith("new") && !path ? target : path); break;
     }
@@ -624,21 +612,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     window.addEventListener("pkm-explorer-command", listener);
     return () => window.removeEventListener("pkm-explorer-command", listener);
   }, []);
-  // A base created from the Bases screen (or the New menu) arrives here:
-  // expand its folder and put its name in rename mode, as for a new folder.
-  useEffect(() => {
-    const listener = (event: Event) => {
-      const detail = (event as CustomEvent<{ folder: string; path: string }>).detail;
-      if (!detail?.path) return;
-      setExpanded((all: Set<string>) => new Set(all).add(detail.folder));
-      void load(detail.folder);
-      const name = detail.path.slice(detail.path.lastIndexOf("/") + 1);
-      setInline({ kind: "rename", parent: detail.folder, path: detail.path, value: inlineTitle(name) });
-      setInlineProblem("");
-    };
-    window.addEventListener(NEW_BASE_CREATED, listener);
-    return () => window.removeEventListener(NEW_BASE_CREATED, listener);
-  }, [load]);
 
   function onTreeKey(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
@@ -807,6 +780,13 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing} hasBase={!!host.createBaseFile}
           onCommand={(command) => handleCommand.current(command, "")} />
       </div>
+      {newBaseIn !== null && <Suspense fallback={null}><NewBaseDialog host={host} folder={newBaseIn} mobile={window.matchMedia("(max-width: 820px)").matches}
+        onClose={() => setNewBaseIn(null)} onCreated={(path) => {
+          setNewBaseIn(null);
+          setExpanded((all) => new Set(all).add(newBaseIn));
+          void load(newBaseIn);
+          open(path);
+        }} /></Suspense>}
       {templateFolder !== null && <NewFromTemplateDialog host={host} folder={templateFolder}
         onClose={() => setTemplateFolder(null)}
         onCreated={(receipt, message) => { setTemplateFolder(null); void load(templateFolder); onImported?.(message); open(receipt.path); }} />}

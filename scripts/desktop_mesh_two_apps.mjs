@@ -55,8 +55,9 @@ class Window {
     await this.clear(element);
     await this.type(element, text);
   }
-  async until(script, ...args) {
-    for (let attempt = 0; attempt < 400; attempt++) {
+  until(script, ...args) { return this.untilWithin(400, script, ...args); }
+  async untilWithin(tries, script, ...args) {
+    for (let attempt = 0; attempt < tries; attempt++) {
       let value;
       try { value = await this.run(script, ...args); } catch (error) {
         if (!/no such frame|before the unload event|stale element/.test(String(error))) throw error;
@@ -309,8 +310,9 @@ try {
     .some((item) => item.textContent === 'Laptop')`);
   assert.equal(await first.run("return document.querySelectorAll('.device-list button').length"), 0, "a removed device has nothing to remove");
   assert.deepEqual(await readFile(target), note, "the removed device keeps the notes it already had");
-  // The removed device hears of it through the relay.
-  await second.until("return document.querySelector('.sync-glance h3')?.textContent === 'This device was removed'");
+  // The removed device hears of it through the relay, when it next dials: a
+  // round is 30 seconds, and after one failed dial the next is a minute away.
+  await second.untilWithin(1500, "return document.querySelector('.sync-glance h3')?.textContent === 'This device was removed'");
 
   console.log("Two desktop apps paired over loopback, synced a note byte for byte, synced another through an own relay, and one removed the other.");
 } finally {

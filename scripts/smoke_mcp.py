@@ -209,7 +209,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert note.name in [row["path"] for group in auto["groups"] for row in group["rows"]], auto
         base_file = root / "Smoke.base"
         base_file.write_text(
-            "filters: 'file.hasLink(\"Research\")'\nsummaries: {}\n"
+            "filters: 'file.hasLink(\"Research\")'\nsummaries: {}\nfutureField: 1\n"
             "views:\n  - type: table\n    name: Linked\n    order: [file.basename, file.links]\n")
         try:
             saved = (await client.tool("query_base", {"base": base_file.name, "limit": 1}))["structuredContent"]
@@ -225,7 +225,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             rest = (await client.tool("query_base", {"offset": 1, "limit": 500}))["structuredContent"]
             assert [row["path"] for group in page["groups"] + rest["groups"] for row in group["rows"]] == rows, rest
         assert saved["groups"][0]["rows"][0]["cells"] == ["Today", ["Research"]], saved
-        assert saved["unsupported"] == ["the summaries field"], saved
+        assert saved["unsupported"] == ["the futureField field"], saved
         bad = await client.tool("query_base", {"base": note.name})
         assert bad["isError"] is True and "invalid_base" in json.dumps(bad), bad
         untagged = (await client.tool("search", {"query": "resume", "tags": ["lab"]}))["structuredContent"]

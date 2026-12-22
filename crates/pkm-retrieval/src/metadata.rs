@@ -1604,6 +1604,29 @@ pub(crate) fn key_spans(source: &str, body: &Range<usize>) -> Vec<(String, Range
     spans
 }
 
+/// The `# comment` at the end of a key's first line, with the spaces before
+/// it. The YAML scanner decides what is one: without a comment the key and
+/// its value read the same.
+pub(crate) fn key_comment<'a>(source: &'a str, span: &Range<usize>) -> Option<&'a str> {
+    let line = front::content(source, &front::line_ranges(source, span.clone()).next()?);
+    let entry = &source[span.clone()];
+    let mut whole = None;
+    line.match_indices('#')
+        .filter(|(at, _)| line[..*at].ends_with([' ', '\t']))
+        .find(|(at, _)| {
+            let whole = whole.get_or_insert_with(|| yaml_tokens(entry));
+            whole.is_some()
+                && *whole == yaml_tokens(&format!("{}{}", &line[..*at], &entry[line.len()..]))
+        })
+        .map(|(at, _)| &line[line[..at].trim_end().len()..])
+}
+
+fn yaml_tokens(text: &str) -> Option<Vec<yaml_rust2::scanner::TokenType>> {
+    let mut scanner = yaml_rust2::scanner::Scanner::new(text.chars());
+    let tokens = scanner.by_ref().map(|token| token.1).collect();
+    scanner.get_error().is_none().then_some(tokens)
+}
+
 /// Sets and removes top-level frontmatter keys while keeping every other
 /// byte, including comments and the formatting of untouched keys. A note
 /// without frontmatter gets a new block at its start. Returns `Ok(None)` when
@@ -1665,7 +1688,12 @@ pub fn edit_frontmatter(
             let mut changes: Vec<(&Range<usize>, Option<String>)> = Vec::new();
             for (name, range) in &spans {
                 if let Some(value) = set.get(name) {
-                    let text = format!("{}: {}{newline}", yaml_key(name), yaml_inline(value));
+                    let comment = key_comment(source, range).unwrap_or_default();
+                    let text = format!(
+                        "{}: {}{comment}{newline}",
+                        yaml_key(name),
+                        yaml_inline(value)
+                    );
                     changes.push((range, Some(text)));
                 } else if remove.contains(name) {
                     changes.push((range, None));
@@ -2332,6 +2360,40 @@ mod tests {
             frontmatter_edit_json(source, "nope"),
             Err("invalid_request")
         );
+    }
+
+    #[test]
+    fn a_changed_value_keeps_the_comment_after_it() {
+        for (line, expected) in [
+            ("a: 1 # crowns", "a: 2 # crowns"),
+            ("a: 'x # y'   # why", "a: 2   # why"),
+            ("a: \"x \\\" # y\"", "a: 2"),
+            ("a: it's fine # it's", "a: 2 # it's"),
+            ("a: the 'old one # note", "a: 2 # note"),
+            ("a: [x, 'b # c'] # list", "a: 2 # list"),
+            ("a: x#y", "a: 2"),
+            ("a: Smith, \"Bob # note", "a: 2 # note"),
+            ("a: 'it''s # 1'", "a: 2"),
+            ("a: 'it''s # 1' # real", "a: 2 # real"),
+            ("a: {\"b\":\"c # d\", e: 'f # g'} # map", "a: 2 # map"),
+            ("a: [it's, \"b # c\"] # list", "a: 2 # list"),
+            ("a: !!str \"b # c\" # tag", "a: 2 # tag"),
+            ("a: {\"k\" :'v # c'} # real", "a: 2 # real"),
+            ("a: {[b]:'v # c'} # real", "a: 2 # real"),
+            ("a: &x['b # c'] # real", "a: 2 # real"),
+            ("a: b [\"x # y\"] # real", "a: 2 # y\"] # real"),
+            ("a: [x, # first\r\n  y]", "a: 2 # first"),
+            ("a: 'x # y\r\n  z'", "a: 2"),
+            ("a: | # text\r\n  x # y", "a: 2 # text"),
+            ("a: # empty", "a: 2 # empty"),
+            ("a: # items\r\n  - x", "a: 2 # items"),
+        ] {
+            let source = format!("---\r\n{line}\r\nb: 1\r\n---\r\n");
+            assert_eq!(
+                apply(&source, serde_json::json!({ "a": 2 }), &[]).unwrap(),
+                format!("---\r\n{expected}\r\nb: 1\r\n---\r\n")
+            );
+        }
     }
 
     #[test]
