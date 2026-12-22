@@ -233,60 +233,72 @@ default) with `inbox: <source>`, `created` (UTC), and `tags` when given.
 
 ### Tasks
 
-The Obsidian Tasks plugin's model, in its Dataview format: a task is a
-checkbox line that carries the global filter (default `#task`), so ordinary
-checkboxes stay checkboxes. The filter is a vault setting in
-`.frostflake/tasks.json` (`{"filter": "#task"}`); an empty filter makes every
-checkbox a task. Hosts read it through `taskFilter()` and write it through
-`writeConfig`; the Settings control belongs to the UI slice. Dates, priority,
-and recurrence are Dataview-style
-inline fields (`[due:: 2026-12-12]`, `[priority:: high]`, `[repeat:: every
-week]`, `[completion:: ...]`), as the Tasks plugin writes them in Dataview
-mode. The app never shows the raw fields: it renders a checkbox, the text, and
-chips for due date, priority, and tags; editing a chip rewrites the field.
+Decided with the user on December 22, 2026; the journey and its reasons are in
+`docs/design/flows/tasks.md`.
 
-- **List**: Overdue, Today, Next 7 days, No date; filters Open, Today, Next 7
-  days, Done.
-- **Board**: columns by status (Todo, In progress, Done); `[status:: ...]` is
-  our decision, as the Tasks plugin's custom statuses map to it.
-- **Matrix**: Eisenhower; important = priority high or highest, urgent = due
-  within 2 days or overdue. Our decision; adjustable in Settings → Tasks.
-- **Task query block** in a note: a `tasks` code block (the Tasks plugin's
-  query syntax) rendered as a live list.
+**What a task is.** A checkbox line that carries the vault's task mark, or a
+note of type Task. The mark (`filter` in `.frostflake/tasks.json`, `#task` by
+default) is internal: no text, tag list, search, suggestion or setting shows
+it. Only Source view shows the raw file. A checkbox without the mark is an
+ordinary checkbox and changes only its one character. Fields are stored in
+the Obsidian Tasks plugin's Dataview format (`[due:: 2026-12-12]`,
+`[priority:: high]`, `[repeat:: every week]`, `[completion:: ...]`, ...),
+which the app never shows either. Emoji fields are read, and rewritten to
+Dataview only when that task is edited.
+
+- **In a note** a task is a panel: status, title, one chip for each detail,
+  "Add detail" and the options menu. A chip edits its detail in place; dates
+  have a calendar and accept words ("friday", "in 3 days"). A plain checkbox
+  stays a small square.
+- **One edit window** serves the panel, the overview, a query block, quick
+  adding, the slash menu and the Daily note.
+- **Status.** Empty: to do. Half: in progress. Tick on colour: done, struck
+  out. Dash on grey: cancelled, struck out. A vault's own statuses appear only
+  there. A click completes or reopens; right-click or hold offers all of them.
+  Cancelling a repeating task ends the repeat.
+- **As an object.** "Turn into an object" moves the task's fields into the
+  frontmatter of a new note in `Tasks/` and leaves a wikilink. Nothing is
+  mirrored: the note is the only copy. A link alone on its line shows the
+  panel, a link in a sentence shows a small chip with the status; both tick
+  the object from anywhere. One Undo takes the whole step back. A repeating
+  object stays one note: completing it moves its dates and keeps the day of
+  the last completion.
+- **Overview** (Tasks): List (grouped by due date, priority, status, tag, note,
+  folder or not at all), Board (columns by status) and Matrix (important =
+  priority high or highest; urgent = due within the days set in Settings →
+  Tasks, or overdue). Cards are dragged on the Board and the Matrix. Chips
+  narrow it to Open, Today & overdue, Upcoming and Done; Filter shows
+  cancelled tasks.
+- **Quick adding** reads English words as they are typed ("Call Ada tomorrow
+  !high #phone every 2 weeks") and shows what it understood as chips. The task
+  goes to today's daily note.
+- **Phone** has its own layout: one column of cards, filter and sort in a
+  sheet, the edit window and every picker as bottom sheets.
+- **Query block** (`tasks`): title, "Edit overview" and a window that builds
+  the query by clicking (`docs/tasks-query.md`).
 
 #### Tasks contract (core and hosts)
 
-The core parses tasks and plans every edit as a byte patch; the UI never
-edits task text itself. Hosts (desktop, web, MCP) expose:
+The core reads tasks and plans every edit as a byte patch; the UI never edits
+task text itself. Bytes outside the task do not change. The types are in
+`packages/ui/src/host.ts`:
 
-```ts
-type TaskStatus = "open" | "in_progress" | "done" | "cancelled" | string;
-type TaskPriority = "highest" | "high" | "medium" | "low" | "lowest";
-type VaultTask = {
-  path: string; revision: string;          // the note and its revision when read
-  line: number; start_byte: number; end_byte: number;
-  status: TaskStatus;
-  text: string;                            // display text: fields, global filter, and the checkbox removed
-  tags: string[];                          // normalized, the global filter excluded
-  due?: string; scheduled?: string; start?: string;
-  created?: string; completion?: string;   // YYYY-MM-DD
-  priority?: TaskPriority;
-  repeat?: string;
-};
-type TaskFilter = { globalFilter: string | null };   // vault setting from taskFilter(), default "#task"; null = every checkbox
-listTasks(filter: TaskFilter): Promise<VaultTask[]>;
-taskFilter(): Promise<string>;                       // reads .frostflake/tasks.json
-addTask(text: string, target?: string): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
-planTaskEdit(source: string, task: { start_byte: number; end_byte: number },
-  edit: { kind: "status"; status: TaskStatus; today: string }      // done adds [completion:: today], reopening removes it
-      | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null },
-): Promise<Patch | null>;
-```
+- `listTasks`, `noteTasks`, `queryTasks` read; `taskSettings` gives the mark
+  and what a vault brought along (statuses, presets, global query).
+- `addTask(text, target?, dailySettings?, details?)` adds one line.
+- `planTaskEdit(source, task, edit)` plans a status, one field, a whole save of
+  the edit window (`update`), and the change to and from an ordinary checkbox.
+  The patch may carry `nextLine`, the next occurrence of a repeating task;
+  the caller writes both in one revision-checked save.
+- `convertTask(task, id)` writes the new object and the link, or neither, also
+  when the app dies in between. The new object is taken back only while the
+  task's own line is still in its note. A retry with the same `id` gets the
+  first attempt's answer.
+- `quickTask`, `taskDate`, `newTaskLine` turn words into fields.
 
-Fields are read in Dataview form (`[due:: 2026-12-12]`, also `(due:: ...)`)
-and, for vaults that use them, the Tasks plugin's emoji form (`📅 2026-12-12`,
-`⏫`); edits write the Dataview form. A UI host without `listTasks` hides the
-Tasks view.
+Every one of them is a request to `pkm_retrieval::task_api`, which the web app
+calls in its lazy tasks module, the desktop app and MCP natively. A UI host
+without `listTasks` hides the Tasks view.
 
 ### Daily
 

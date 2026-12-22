@@ -139,9 +139,9 @@ pub use snapshots::{
     merge_versions,
 };
 pub use tasks::{
-    AddTaskFields, AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup,
-    QueryTaskHit, TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult,
-    TaskStateFilter,
+    AddTaskFields, AddTaskReceipt, ConvertTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT,
+    QueryTaskGroup, QueryTaskHit, TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery,
+    TaskQueryResult, TaskStateFilter, convert_batch_id,
 };
 pub use templates::{
     TemplateCreateReceipt, TemplateEntry, TemplateInsert, TemplateInsertPlan,

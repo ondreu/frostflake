@@ -20,7 +20,7 @@ const blocks: { kind: BlockKindTarget; label: string; icon: IconName }[] = [
   ...[1, 2, 3, 4, 5, 6].map((heading) => ({ kind: { heading }, label: t("block.headingN", "Heading {level}", { level: heading }), icon: "type" as const })),
   { kind: "bulletList", label: t("block.bullets", "Bulleted list"), icon: "list" },
   { kind: "numberedList", label: t("block.numbers", "Numbered list"), icon: "list" },
-  { kind: "task", label: t("block.task", "Task"), icon: "check" },
+  { kind: "task", label: t("block.checkbox", "Checkbox"), icon: "tasks" },
   { kind: "quote", label: t("block.quote", "Quote"), icon: "panel" },
 ];
 

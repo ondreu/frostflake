@@ -223,8 +223,22 @@ c("slash h2", two,
   async (r) => { await r.click(1); await r.press("Enter"); await r.type("/heading 2".slice(0,8)); await r.wait(200); await r.press("ArrowDown","Enter"); await r.type("Head"); }, two.replace("two\n","two\n\n## Head\n"));
 c("slash table", two,
   async (r) => { await r.click(1); await r.press("Enter"); await r.type("/table"); await r.wait(200); await r.press("Enter"); await r.type("after"); }, two.replace("two\n", "two\n\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n\nafter\n"));
+/** Asks for a task from the slash menu and names it in the window. */
+const slashTask = async (r) => {
+  await r.type("/task");
+  await r.wait(200);
+  await r.press("Enter");
+  const dialog = r.page.locator("dialog.task-dialog[open]");
+  await dialog.getByLabel("Task name").fill("milk");
+  await dialog.locator('button[type="submit"]').click();
+  await dialog.waitFor({ state: "detached" });
+};
 c("slash task", two,
-  async (r) => { await r.click(1); await r.press("Enter"); await r.type("/task"); await r.wait(200); await r.press("Enter"); await r.wait(200); await r.type("milk"); }, two.replace("two\n","two\n\n- [ ] #task milk\n"));
+  async (r) => { await r.click(1); await r.press("Enter"); await slashTask(r); }, two.replace("two\n","two\n\n- [ ] milk #task\n"));
+c("slash task in a list", "- a\n- b\n",
+  async (r) => { await r.click(0); await r.press("Enter"); await slashTask(r); }, "- a\n- [ ] milk #task\n- b\n");
+c("slash task after words", two,
+  async (r) => { await r.click(1); await r.type(" "); await slashTask(r); }, two.replace("two\n","two \n\n- [ ] milk #task\n"));
 c("typed link", two,
   async (r) => { await r.click(1); await r.type(" [w](https://a.cz) x",15); }, two.replace("two","two [w](https://a.cz) x"), ["paragraph:one","paragraph:two w x","paragraph:three"]);
 c("heading enter", "## Head\n\nb\n",
@@ -355,3 +369,52 @@ c("the bar is one row at any width, the rest is in More", two,
       }
     } finally { await page.locator(".format-stack").evaluate((node) => { node.style.width = ""; }); }
   }, two);
+
+// ---- Tasks: their panels are lines of the note like any other ----
+const chores = "intro\n\n- [ ] Pay the rent [priority:: high] #task\n- [ ] Buy a gift #task\n\noutro\n";
+const panels = (r, count) => r.page.waitForFunction((n) => document.querySelectorAll(".preview .task-panel").length === n, count, { timeout: 5000 });
+c("a typed task is a line until the caret leaves it", "intro\n",
+  async (r) => {
+    await r.type("- [ ] Pay the rent #task");
+    await r.wait(1200);
+    if (await r.page.locator(".preview .task-panel").count()) throw new Error("the line became a panel under the caret");
+    await r.press("Enter");
+    await r.type("Buy a gift #task");
+    await r.press("Enter");
+    await r.press("Enter");
+    await r.type("done");
+    await panels(r, 2);
+  }, "intro\n\n- [ ] Pay the rent #task\n- [ ] Buy a gift #task\n\ndone\n");
+c("tasks selected with their neighbours turn into text", chores,
+  async (r) => {
+    await panels(r, 2);
+    await r.click(0);
+    await r.press("ControlOrMeta+a", "ControlOrMeta+a");
+    await r.page.locator(".format-trigger").click();
+    await r.page.getByRole("menuitemradio", { name: "Quote" }).click();
+    await panels(r, 0);
+  }, "> intro\n\n> Pay the rent [priority:: high] #task\n\n> Buy a gift #task\n\n> outro\n");
+c("selected tasks indent, stay selected and are panels again", chores,
+  async (r) => {
+    await panels(r, 2);
+    await r.click(3);
+    await r.press("Home", "Shift+ArrowUp", "Shift+ArrowUp", "Tab");
+    await r.wait(1200);
+    await panels(r, 2);
+  }, chores.replace("- [ ] Buy", "  - [ ] Buy"));
+c("tasks selected with their neighbours are deleted, and undo brings them back", chores,
+  async (r) => {
+    await panels(r, 2);
+    await r.click(3);
+    await r.press("Home", "Shift+ArrowUp", "Shift+ArrowUp", "Delete");
+    await r.wait(1000);
+    await panels(r, 0);
+    await r.press("ControlOrMeta+z");
+    await panels(r, 2);
+  }, chores);
+c("Backspace after a task selects it before it removes it", chores,
+  async (r) => { await panels(r, 2); await r.click(3); await r.press("Home", "Backspace"); await r.wait(900); await panels(r, 2); await r.press("Backspace"); await panels(r, 1); },
+  "intro\n\n- [ ] Pay the rent [priority:: high] #task\n\noutro\n");
+c("a pasted task is a panel", two,
+  async (r) => { await r.click(1); await r.press("Enter"); await r.paste("- [ ] Call Ada [due:: 2030-01-02] #task"); await r.press("ArrowDown"); await r.press("ArrowDown"); await panels(r, 1); },
+  "one\n\ntwo\n\n- [ ] Call Ada [due:: 2030-01-02] #task\n\nthree\n");

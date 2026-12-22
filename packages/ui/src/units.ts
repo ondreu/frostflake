@@ -3,7 +3,8 @@
 // Markdown. Nothing here re-serializes a note: every write is a patch
 // against the original bytes, and bytes outside it stay as they were.
 //
-// Self-contained (no imports) so `node --test` runs it directly.
+// Self-contained (only types are imported) so `node --test` runs it directly.
+import type { VaultTask } from "./host";
 
 export type UnitKind =
   | "bom" | "frontmatter" | "blank" | "heading" | "paragraph" | "list_item" | "list_paragraph"
@@ -26,6 +27,10 @@ export type Unit = {
   cells: Cell[][];
   /** Column alignment for a table; empty for other units. */
   aligns: ("left" | "center" | "right" | null)[];
+  /** The task a list item is, when it carries the vault's task tag. */
+  vaultTask?: VaultTask;
+  /** The task's name with its links and emphasis, when it has any. */
+  titleInline?: Inline[];
 };
 
 const encoder = new TextEncoder();

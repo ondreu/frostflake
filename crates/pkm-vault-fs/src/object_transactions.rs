@@ -19,12 +19,16 @@ use serde_json::Value;
 
 use crate::{
     SAVE_LOCK, Vault, VaultError,
-    batch::{BatchStore, batch_fingerprint},
+    batch::{
+        BatchItem, BatchOperation, BatchOutcome, BatchStore, batch_fingerprint, journal_name,
+        valid_id,
+    },
     crash_point,
     objects::{
         PROPERTY_TYPES_PATH, parse_property_types, property_kind_registry_word,
         set_property_type_text,
     },
+    tasks::ConvertTaskReceipt,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -80,6 +84,7 @@ enum Operation {
     Schema,
     Type,
     File,
+    Task,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -102,6 +107,37 @@ struct Transaction {
     changes: Vec<Change>,
     relocation: Option<Relocation>,
     binary: Option<BinaryCreate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<TaskMove>,
+}
+
+/// A task line that becomes a note: `changes` hold the note, then the line.
+#[derive(Deserialize, Serialize)]
+struct TaskMove {
+    /// What the caller asked for, so an id is not reused for another task.
+    inputs: String,
+    /// The line as it was, and how a link to the new note starts.
+    line: String,
+    link: String,
+    receipt: ConvertTaskReceipt,
+}
+
+impl TaskMove {
+    /// Whether `note` still holds the task itself, so the copy may go.
+    fn is_still_in(&self, note: &str) -> bool {
+        note.lines().any(|line| line == self.line) && !note.contains(&self.link)
+    }
+}
+
+/// A planned conversion, before anything is written.
+pub(crate) struct TaskConversion {
+    pub path: String,
+    pub source: String,
+    pub note_path: String,
+    pub note: pkm_core::Note,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub replacement: String,
 }
 
 fn error(code: &'static str, message: impl Into<String>) -> VaultError {
@@ -552,6 +588,7 @@ impl Vault {
             operation: Operation::Schema,
             relocation: None,
             binary: None,
+            task: None,
             receipt: ObjectOperationReceipt {
                 id: id.clone(),
                 files: changes
@@ -750,6 +787,7 @@ impl Vault {
                 changes,
                 relocation,
                 binary: None,
+                task: None,
             },
         ))
     }
@@ -815,9 +853,159 @@ impl Vault {
                     revision,
                     identity,
                 }),
+                task: None,
             },
             Some(staged),
         )
+    }
+
+    /// Writes a task's new note and the link in its line's place, or neither.
+    /// Both are checked before the first write; the journal undoes a half
+    /// that was written, also after a crash. The same `batch_id` with the
+    /// same `inputs` returns the first attempt's receipt.
+    pub(crate) fn run_task_conversion(
+        &self,
+        batch_id: &str,
+        inputs: String,
+        plan: impl FnOnce() -> Result<TaskConversion, VaultError>,
+    ) -> Result<ConvertTaskReceipt, VaultError> {
+        if !valid_id(batch_id) {
+            return Err(VaultError::InvalidBatch);
+        }
+        let store = self.object_store()?;
+        let _guard = save_lock()?;
+        let _file = store.lock()?;
+        self.recover_object_locked(store)?;
+        // The journal's name carries the client, so no client meets another's.
+        let id = batch_fingerprint(&("task", journal_name(store, batch_id)))?;
+        if let Some(saved) = self.object_receipt(store, &id, Operation::Task)? {
+            return match saved.task {
+                Some(task) if task.inputs == inputs => Ok(task.receipt),
+                _ => Err(VaultError::BatchIdReused),
+            };
+        }
+        let planned = plan()?;
+        self.check_write(Path::new(&planned.path))?;
+        self.check_write(Path::new(&planned.note_path))?;
+        let before = planned.note.source().to_owned();
+        let items = [
+            BatchItem {
+                item_id: "object".into(),
+                path: planned.path.clone(),
+                operation: BatchOperation::Create {
+                    source: planned.source.clone(),
+                    create_folders: true,
+                },
+            },
+            BatchItem {
+                item_id: "line".into(),
+                path: planned.note_path.clone(),
+                operation: BatchOperation::Edit {
+                    expected_revision: planned.note.revision().to_string(),
+                    start_byte: planned.start_byte,
+                    end_byte: planned.end_byte,
+                    replacement: planned.replacement.clone(),
+                },
+            },
+        ];
+        let mut prepared = Vec::new();
+        for item in &items {
+            prepared.push(self.prepare(item).map_err(|outcome| match &outcome {
+                BatchOutcome::Rejected { reason, .. } if reason == "conflict" => {
+                    match self.read_note(&item.path) {
+                        Ok(note) => VaultError::Edit(pkm_core::EditError::StaleRevision {
+                            actual: note.revision(),
+                        }),
+                        Err(error) => error,
+                    }
+                }
+                other => VaultError::InvalidTaskText(format!(
+                    "the task was not converted: {}",
+                    serde_json::to_string(other).unwrap_or_default()
+                )),
+            })?);
+        }
+        let line = before[planned.start_byte..planned.end_byte].to_owned();
+        let mut after = before.clone();
+        after.replace_range(planned.start_byte..planned.end_byte, &planned.replacement);
+        let target = planned.path.strip_suffix(".md").unwrap_or(&planned.path);
+        let transaction = Transaction {
+            operation: Operation::Task,
+            receipt: ObjectOperationReceipt {
+                id,
+                files: vec![planned.path.clone(), planned.note_path.clone()],
+            },
+            task: Some(TaskMove {
+                inputs,
+                line,
+                link: format!("[[{target}"),
+                receipt: ConvertTaskReceipt {
+                    path: planned.path.clone(),
+                    revision: Revision::of(planned.source.as_bytes()).to_string(),
+                    note: planned.note_path.clone(),
+                    note_revision: Revision::of(after.as_bytes()).to_string(),
+                    start_byte: planned.start_byte,
+                    end_byte: planned.start_byte + planned.replacement.len(),
+                },
+            }),
+            // The note first: a line must never link to a note that is not there.
+            changes: vec![
+                Change {
+                    path: planned.path,
+                    before: None,
+                    after: Some(planned.source),
+                },
+                Change {
+                    path: planned.note_path,
+                    before: Some(before),
+                    after: Some(after),
+                },
+            ],
+            relocation: None,
+            binary: None,
+        };
+        self.audited(
+            prepared[0].planned_write(&items[0], batch_id, None),
+            || {
+                self.audited(
+                    prepared[1].planned_write(&items[1], batch_id, None),
+                    || self.run_object_transaction(store, &transaction, None),
+                    |_| None,
+                )
+            },
+            |_| None,
+        )?;
+        Ok(transaction
+            .task
+            .expect("a conversion keeps its receipt")
+            .receipt)
+    }
+
+    /// Ends an interrupted conversion. With both halves in place it is done.
+    /// The new note is taken back only while the task's line is still in its
+    /// note; whatever else happened since, two copies are better than none.
+    fn recover_task(
+        &self,
+        store: &BatchStore,
+        transaction: &Transaction,
+        task: &TaskMove,
+    ) -> Result<(), VaultError> {
+        let pending = pending_name(store);
+        if let [object, line] = transaction.changes.as_slice()
+            && self.read_change(&object.path)? == object.after
+        {
+            // A note that cannot be read may hold the link.
+            let note = self.read_change(&line.path).ok().flatten();
+            if note == line.after {
+                store.publish_record(&pending, &receipt_name(store, &transaction.receipt.id))?;
+                return Ok(());
+            }
+            if note.is_some_and(|note| task.is_still_in(&note)) {
+                self.write_change(&object.path, &object.after, &object.before)?;
+            }
+        }
+        store.save_record(&pending, &Option::<Transaction>::None)?;
+        Ok(())
     }
 
     /// Finds the File note by its link, even when its filename was changed.
@@ -1002,6 +1190,12 @@ impl Vault {
         }
         self.write_journal_change(&change.path, &change.before, &change.after, sync_directory)?;
         crash_point("object_file_written");
+        #[cfg(test)]
+        tests::AFTER_CHANGE.with(|hook| {
+            if let Some(hook) = hook.take() {
+                hook();
+            }
+        });
         Ok(())
     }
 
@@ -1112,6 +1306,9 @@ impl Vault {
             .object_receipt(store, &transaction.receipt.id, transaction.operation)?
             .is_none()
         {
+            if let Some(task) = &transaction.task {
+                return self.recover_task(store, &transaction, task);
+            }
             if let Some(relocation) = &transaction.relocation
                 && self.read_change(&relocation.from)?.is_none()
             {
@@ -1182,6 +1379,140 @@ fn validate_path(path: &str) -> Result<(), VaultError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static AFTER_CHANGE: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    const TASK_NOTE: &str = "\u{feff}# Plan\r\n- [ ] Call Ada #task [due:: 2026-12-30]\r\ntail";
+    const TASK_LINKED: &str = "\u{feff}# Plan\r\n- [[Tasks/Call Ada|Call Ada]]\r\ntail";
+
+    fn task_vault(root: &Path) -> Vault {
+        for folder in ["vault", "state"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        Vault::open_with_batch_state(root.join("vault"), root.join("state")).unwrap()
+    }
+
+    fn convert(vault: &Vault, id: &str) -> Result<ConvertTaskReceipt, VaultError> {
+        let revision = Revision::of(TASK_NOTE.as_bytes()).to_string();
+        vault.convert_task(id, "Plan.md", Some(&revision), Some(2), None, None)
+    }
+
+    #[test]
+    fn a_refused_note_leaves_the_task_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut vault = task_vault(directory.path());
+        std::fs::create_dir(directory.path().join("vault/Own")).unwrap();
+        let note = directory.path().join("vault/Own/Plan.md");
+        std::fs::write(&note, TASK_NOTE).unwrap();
+        // This client may change the note, but not write into `Tasks/`.
+        let scope = crate::FolderScope::new(&["Own"]).unwrap();
+        vault.set_scopes(None, Some(scope)).unwrap();
+        let refused = vault
+            .convert_task("c1", "Own/Plan.md", None, Some(2), None, None)
+            .unwrap_err();
+        assert_eq!(refused.code(), "out_of_scope");
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), TASK_NOTE);
+        assert!(!directory.path().join("vault/Tasks").exists());
+        // The refusal is not remembered: the same id may try again.
+        vault.set_scopes(None, None).unwrap();
+        vault
+            .convert_task("c1", "Own/Plan.md", None, Some(2), None, None)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), TASK_LINKED);
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_written_takes_the_new_note_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let vault = task_vault(directory.path());
+        let note = directory.path().join("vault/Plan.md");
+        std::fs::write(&note, TASK_NOTE).unwrap();
+        // Another program saves the note between the two writes.
+        let theirs = format!("{TASK_NOTE}\r\nmore");
+        let (path, text) = (note.clone(), theirs.clone());
+        AFTER_CHANGE.set(Some(Box::new(move || std::fs::write(path, text).unwrap())));
+        assert_eq!(convert(&vault, "c1").unwrap_err().code(), "conflict");
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), theirs);
+        assert!(!directory.path().join("vault/Tasks/Call Ada.md").exists());
+    }
+
+    #[test]
+    fn a_retry_answers_for_the_first_attempt() {
+        let directory = tempfile::tempdir().unwrap();
+        let vault = task_vault(directory.path());
+        let note = directory.path().join("vault/Plan.md");
+        std::fs::write(&note, TASK_NOTE).unwrap();
+        let first = convert(&vault, "c1").unwrap();
+        assert_eq!(convert(&vault, "c1").unwrap(), first);
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), TASK_LINKED);
+        let other = vault.convert_task("c1", "Plan.md", None, Some(3), None, None);
+        assert!(matches!(other, Err(VaultError::BatchIdReused)));
+        assert!(!directory.path().join("vault/Tasks/Call Ada 2.md").exists());
+    }
+
+    #[test]
+    fn task_crash_driver() {
+        if let Some(root) = std::env::var_os("PKM_TASK_CRASH_ROOT") {
+            let _ = convert(&task_vault(Path::new(&root)), "c1");
+            panic!("task crash point did not fire");
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_conversion_cut_short_never_loses_the_task() {
+        let object = "vault/Tasks/Call Ada.md";
+        // What the note holds at the next start, and whether the copy stays.
+        for (point, found, stays) in [
+            ("object_journal_written", TASK_NOTE.to_owned(), false),
+            ("object_file_written", TASK_NOTE.to_owned(), false),
+            ("object_file_written", format!("{TASK_NOTE}\r\nmore"), false),
+            ("object_file_written", TASK_LINKED.to_owned(), true),
+            (
+                "object_file_written",
+                format!("{TASK_LINKED}\r\nmore"),
+                true,
+            ),
+            ("object_file_written", "rewritten".to_owned(), true),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            task_vault(root);
+            let note = root.join("vault/Plan.md");
+            std::fs::write(&note, TASK_NOTE).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "object_transactions::tests::task_crash_driver",
+                    "--nocapture",
+                ])
+                .env("PKM_TASK_CRASH_ROOT", root)
+                .env("PKM_TEST_CRASH_AT", point)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains(&format!("aborting at crash point {point}")),
+                "{stderr}"
+            );
+            assert_eq!(root.join(object).exists(), point == "object_file_written");
+            std::fs::write(&note, &found).unwrap();
+            let vault = task_vault(root);
+            vault.recover_object_operations().unwrap();
+            vault.recover_object_operations().unwrap();
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), found);
+            assert_eq!(root.join(object).exists(), stays, "{point} {found:?}");
+            // The retry with the first id ends in one note and one link.
+            if found == TASK_NOTE || found == TASK_LINKED {
+                assert_eq!(convert(&vault, "c1").unwrap().path, "Tasks/Call Ada.md");
+                assert_eq!(std::fs::read_to_string(&note).unwrap(), TASK_LINKED);
+                assert!(!root.join("vault/Tasks/Call Ada 2.md").exists());
+            }
+        }
+    }
 
     #[test]
     fn schema_journal_recovers_after_each_publication_step() {

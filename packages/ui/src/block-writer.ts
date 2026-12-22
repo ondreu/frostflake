@@ -828,7 +828,8 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
       if (kept && index > 0) {
         const start = endOf(bytes, shown[index - 1]);
         const gap = decoder.decode(bytes.subarray(start, unit.start));
-        const relisted = need === 1 && breaks(gap) > 1 && (unit.kind !== "list_item" || shown[index - 1].kind !== "list_item");
+        // Lines made into one list close up; the gap above a block nobody touched is its own.
+        const relisted = need === 1 && !block.clean && breaks(gap) > 1 && (unit.kind !== "list_item" || shown[index - 1].kind !== "list_item");
         if (start >= w.cursor && breaks(gap) >= need && gap.trim() === "" && !relisted) {
           w.keep(start, unit.start);
           done = true;

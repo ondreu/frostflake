@@ -30,7 +30,9 @@ import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
 import { DrawingEmbed } from "./drawing-embed";
 import { isDrawingPath } from "./drawing-model";
-import { TaskQueryBlock } from "./tasks-view";
+import { TaskQueryBlock } from "./task-query";
+import { TaskInline, TaskPanel, useHiddenTag, useTaskStore } from "./task-parts";
+import { attachTasks, linkedObject } from "./tasks-model";
 import type { Anchor } from "./preview";
 import { calloutByte, calloutSource } from "./callouts";
 
@@ -51,6 +53,8 @@ export type PartsContext = {
   openPath: (path: string, anchor?: Anchor) => void;
   editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
   taskRefresh?: number;
+  /** Rewrites one block's own text, as one undoable step; false when it was refused. */
+  editBlock?: (unit: Unit, value: string) => Promise<boolean>;
   /** Applies a core-planned patch as one undoable editor step (block conversions). */
   applyPatches?: (patches: { startByte: number; endByte: number; replacement: string }[]) => Promise<boolean>;
   /** Set when the note view can write; opens the visual editor from a block's menu. */
@@ -231,7 +235,10 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
   units: Unit[]; source: string; ctx: PartsContext; insideCallout?: boolean;
 }) {
   const place = useContext(EmbedPlaceContext);
+  const store = useTaskStore();
   return <>{units.map((unit, index) => {
+    if (unit.vaultTask && store) return <TaskPanel key={index} task={unit.vaultTask} actions={store.actions}
+      canWrite={insideCallout && store.canWrite && !!ctx.canWrite} title={unit.titleInline && <InlineView nodes={unit.titleInline} ctx={ctx} />} />;
     if (unit.kind === "bom" || unit.kind === "frontmatter" || unit.kind === "blank") return null;
     if (unit.kind === "heading") {
       const Tag = `h${Math.min(6, Math.max(1, unit.level))}` as "h1";
@@ -271,19 +278,20 @@ export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
   } : null;
   const [parsed, setParsed] = useState<{ body: string; units: Unit[] } | null>(null);
   const [failed, setFailed] = useState(false);
-  const host = ctx.host;
+  const { host, notePath } = ctx;
+  const filter = useTaskStore()?.filter ?? null;
   useEffect(() => {
     if (!body?.trim()) return;
     let active = true;
     setFailed(false);
-    void host.blocks(body).then((units) => { if (active) setParsed({ body, units }); }, () => { if (active) setFailed(true); });
+    void host.blocks(body).then((units) => attachTasks(host, units, body, notePath, "", filter)).then((units) => { if (active) setParsed({ body, units }); }, () => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [body, host]);
+  }, [body, host, notePath, filter]);
   if (!callout) return <pre className="u-raw">{raw}</pre>;
   const defaultTitle = callout.name === "note" ? t("callout.note", "Note") : callout.name;
   const header = <><Icon name="file" /><span>{callout.title || defaultTitle}</span></>;
   const content = parsed && parsed.body === callout.body ? <EmbedPlaceContext.Provider value={inBody}>
-    <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout ctx={{ ...ctx, editBaseProperty: undefined }} />
+    <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout ctx={{ ...ctx, editBaseProperty: undefined, editBlock: undefined }} />
   </EmbedPlaceContext.Provider> : failed ? <pre>{body}</pre>
     : body?.trim() ? <p role="status">{t("callout.loading", "Rendering callout…")}</p> : null;
   return callout.folding
@@ -299,15 +307,16 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
 }) {
   const depth = useContext(EmbedDepth);
   const [note, setNote] = useState<{ source: string; units: Unit[] } | "missing" | null>(null);
+  const filter = useTaskStore()?.filter ?? null;
   useEffect(() => {
     let live = true;
     setNote(null);
     host.readNote(path).then(async (snapshot) => {
-      const units = await host.blocks(snapshot.source);
+      const units = await attachTasks(host, await host.blocks(snapshot.source), snapshot.source, path, snapshot.revision, filter);
       if (live) setNote({ source: snapshot.source, units });
     }, () => { if (live) setNote("missing"); });
     return () => { live = false; };
-  }, [host, path]);
+  }, [host, path, filter]);
   const name = (path.split("/").pop() ?? path).replace(/\.md$/i, "") + (anchor.heading ? ` › ${anchor.heading}` : "");
   const depthReached = depth >= MAX_EMBED_DEPTH;
   const shown = note && note !== "missing" ? embeddedUnits(note.units, note.source, anchor) : [];
@@ -620,16 +629,8 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
         </span>
       );
     }
-    case "tag": return <span className="u-tag">#{node.tag}</span>;
-    case "wikilink": {
-      const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
-      return (
-        <button type="button" className={date ? "wikilink date" : "wikilink"} title={node.target}
-          onClick={() => void ctx.follow(node.target)}>
-          {date ? relativeDate(date, new Date()) : node.label}
-        </button>
-      );
-    }
+    case "tag": return <TagChip tag={node.tag} />;
+    case "wikilink": return <NoteLink node={node} ctx={ctx} />;
     case "embed": return (
       <EmbedSpan host={ctx.host} from={ctx.notePath} target={node.target} label={node.label}
         width={node.width} height={node.height} follow={ctx.follow}
@@ -643,6 +644,30 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
     case "math": return <MathSpan tex={node.tex} display={node.display} />;
     default: return null;
   }
+}
+
+/** A tag; the one that only marks tasks for the app is never shown. */
+function TagChip({ tag }: { tag: string }) {
+  return useHiddenTag()(tag) ? null : <span className="u-tag">#{tag}</span>;
+}
+
+/** Set around a link that is all its line says: a task's own note then shows as a panel. */
+export const SoleLinkContext = createContext(false);
+
+/** A link to a note. One to a task's own note is that task, and can be ticked where it stands. */
+function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx: PartsContext }) {
+  const store = useTaskStore();
+  const alone = useContext(SoleLinkContext);
+  const task = useMemo(() => store && linkedObject(node.target, store.tasks), [store, node.target]);
+  if (store && task && task.path !== ctx.notePath) {
+    const canWrite = store.canWrite && !!ctx.canWrite;
+    return alone ? <TaskPanel task={task} actions={store.actions} canWrite={canWrite} linked />
+      : <TaskInline task={task} label={node.label === node.target ? task.text : node.label} canWrite={canWrite} open={() => store.open(task)} />;
+  }
+  const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
+  return <button type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}>
+    {date ? relativeDate(date, new Date()) : node.label}
+  </button>;
 }
 
 /** An embed or image inside a larger block, with what may be done to its text there. */
@@ -1018,8 +1043,8 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
         return <CsvFenceView host={ctx.host} notePath={ctx.notePath} unitStart={unit.start} canWrite={ctx.canWrite} onStatus={() => {}}
           onConverted={ctx.onConverted} />;
       }
-      if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} refresh={ctx.taskRefresh}
-        open={(task) => ctx.openPath(task.path, { byte: task.start_byte })} />;
+      if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} path={ctx.notePath} refresh={ctx.taskRefresh}
+        onEdit={ctx.canWrite && ctx.editBlock ? (query) => ctx.editBlock!(unit, [lines[0], query, ...(closed ? [lines[lines.length - 1]] : [])].join("\n")) : undefined} />;
       if (kind === "base") {
         const path = code.trim().split("\n")[0]?.trim() ?? "";
         return path

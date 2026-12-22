@@ -174,7 +174,9 @@ fn the_seeded_bases_evaluate_over_the_seeded_notes() {
     let inbox = vault.query_base(Some("Inbox.base"), 0, 0, 0).unwrap();
     assert_eq!(inbox.total, 1, "one unprocessed capture");
     let tasks = vault.query_base(Some("Tasks.base"), 0, 0, 0).unwrap();
-    assert!(tasks.total >= 2, "open tasks listed: {}", tasks.total);
+    // A database lists notes: the one open Task object. The task in the daily
+    // note is a line, which the Tasks view and `list_tasks` show.
+    assert_eq!(tasks.total, 1, "the open Task object");
     let daily = fs::read_to_string(fixture.path().join(format!("Daily/{TODAY}.md"))).unwrap();
     assert!(
         daily.contains("#task"),

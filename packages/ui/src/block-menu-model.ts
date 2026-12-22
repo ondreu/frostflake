@@ -17,11 +17,15 @@ export type BlockFacts = {
   marked?: boolean;
   /** A target for "Copy link" (a heading link), or null when the block has none. */
   linkTarget: string | null;
+  /** A task's panel, which has a menu of its own for what the task is. */
+  task?: boolean;
+  /** An ordinary checkbox that can become a task. */
+  canBeTask?: boolean;
 };
 
 export type BlockMenuEntry =
   | { id: "turnInto" }
-  | { id: "duplicate" | "moveUp" | "moveDown" | "copyLink" | "editSource" | "clearFormatting" | "delete"; disabled?: boolean }
+  | { id: "duplicate" | "moveUp" | "moveDown" | "copyLink" | "editSource" | "clearFormatting" | "makeTask" | "delete"; disabled?: boolean }
   | { id: "height"; value: number };
 
 /** The embed heights offered in the menu of an artifact block. */
@@ -46,6 +50,7 @@ export function isArtifactInfo(info: string | undefined): boolean {
 /** Whether the block's own Markdown is worth editing as source (not plain prose, dividers or quotes). */
 export function needsSource(facts: BlockFacts): boolean {
   if (facts.callout) return true;
+  if (facts.task) return false;
   if (facts.entryKind === "code") return true;
   // Read-only views (tables, html, math, diagrams, embeds): edit their Markdown.
   if (facts.entryKind === "atom") return facts.unitKind !== "rule";
@@ -54,13 +59,14 @@ export function needsSource(facts: BlockFacts): boolean {
 
 /** Whether "Turn into" applies: text blocks, and plain code fences. */
 export function canTurnInto(facts: BlockFacts): boolean {
-  if (facts.callout) return false;
+  if (facts.callout || facts.task) return false;
   return TEXT_KINDS.has(facts.unitKind) || (facts.unitKind === "fence" && facts.entryKind === "code");
 }
 
 /** The entries for one block, top to bottom. Delete is always last. */
 export function blockMenu(facts: BlockFacts): BlockMenuEntry[] {
   const entries: BlockMenuEntry[] = [];
+  if (facts.canBeTask) entries.push({ id: "makeTask" });
   if (canTurnInto(facts)) entries.push({ id: "turnInto" });
   entries.push({ id: "duplicate" });
   entries.push({ id: "moveUp", disabled: !facts.hasUp });

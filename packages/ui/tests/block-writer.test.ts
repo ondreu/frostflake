@@ -80,3 +80,11 @@ test("marks never take in the spaces at their edges", () => {
   made.blocks.push(block);
   assert.equal(made.write(), "one\n\na **bold** b\n");
 });
+
+test("a line made an item leaves the blank line above a list nobody touched", () => {
+  const made = note("one\n\ntwo\n\n- a\n- b\n");
+  for (const block of made.blocks.slice(2)) block.clean = true;
+  Object.assign(made.blocks[0], { type: "list_item", lead: "- " });
+  Object.assign(made.blocks[1], { type: "list_item", lead: "- " });
+  assert.equal(made.write(), "- one\n- two\n\n- a\n- b\n");
+});

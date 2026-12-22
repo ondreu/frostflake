@@ -14,7 +14,7 @@ const STYLES: { kind: BlockKindTarget; label: string }[] = [
   ...[1, 2, 3, 4, 5, 6].map((heading) => ({ kind: { heading }, label: t("block.headingN", "Heading {level}", { level: heading }) })),
   { kind: "bulletList", label: t("block.bullets", "Bulleted list") },
   { kind: "numberedList", label: t("block.numbers", "Numbered list") },
-  { kind: "task", label: t("block.task", "Task") },
+  { kind: "task", label: t("block.checkbox", "Checkbox") },
   { kind: "quote", label: t("block.quote", "Quote") },
 ];
 const INSERTS = ["table", "code", "divider", "math", "mermaid"];
@@ -82,7 +82,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
       { id: "insert", name: t("format.insert", "Insert"), label: icon("plus"), menu: true, run: () => setSheet("insert") },
       { id: "style", name: t("format.styleBlock", "Style and block"), label: "Aa", menu: true, run: () => setSheet("style") },
       markTool("strong", t("format.bold", "Bold"), "bold"),
-      { id: "task", name: t("block.task", "Task"), label: icon("tasks"), pressed: current === "task", run: () => transform(current === "task" ? "paragraph" : "task") },
+      { id: "task", name: t("block.checkbox", "Checkbox"), label: icon("tasks"), pressed: current === "task", run: () => transform(current === "task" ? "paragraph" : "task") },
       { id: "list", name: t("block.bullets", "Bulleted list"), label: icon("list"), pressed: current === "bulletList", run: () => transform(current === "bulletList" ? "paragraph" : "bulletList") },
       { id: "link", name: t("format.link", "Link"), label: icon("link"), menu: true, run: () => setSheet("link") },
       { id: "undo", name: t("format.undo", "Undo"), label: icon("undo"), disabled: !canUndo, run: undo },

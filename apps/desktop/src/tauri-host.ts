@@ -3,8 +3,10 @@ import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPla
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
+import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
+import { GLOBAL_FILTER, withoutTaskTag } from "../../../packages/ui/src/tasks-model.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
@@ -36,6 +38,15 @@ async function applyFolder(plan: FolderPlan, kind: FolderAction["kind"]): Promis
   if (plan.action.kind !== kind) throw new Error("This folder plan is for a different action.");
   return invoke<FolderReceipt>("apply_folder", { plan });
 }
+
+/** The core's one task door; its refusals come back as JSON. */
+const taskCall: TaskCall = async (source, request) => {
+  try {
+    return JSON.parse(await invoke<string>("task_api", { source, request: JSON.stringify(request) }));
+  } catch (error) {
+    throw taskFailure(JSON.parse(String(error)));
+  }
+};
 
 export const tauriHost: NoteHost = {
   notebookKind: () => invoke("notebook_kind"),
@@ -228,7 +239,7 @@ export const tauriHost: NoteHost = {
     }
   },
   listPaths: () => invoke<string[]>("list_paths"),
-  tagTree: () => invoke("tag_tree", { prefix: null }),
+  tagTree: async () => withoutTaskTag(await invoke("tag_tree", { prefix: null }), await tauriHost.taskFilter!().catch(() => GLOBAL_FILTER)),
   async search(query, criteria, cursor) {
     const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null }>(
       "search", { query, criteria: criteria ?? null, cursor: cursor ?? null });
@@ -605,62 +616,15 @@ export const tauriHost: NoteHost = {
     const plan = JSON.parse(json);
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
-  async listTasks(filter) {
-    type RawTaskHit = Omit<VaultTask, "due" | "scheduled" | "start" | "created" | "completion" | "priority" | "repeat"> & {
-      due: string | null; scheduled: string | null; start: string | null; created: string | null;
-      completion: string | null; priority: string | null; repeat: string | null;
-    };
-    const hits = await invoke<RawTaskHit[]>("list_tasks", { globalFilter: filter.globalFilter });
-    return hits.map((hit) => {
-      const { due, scheduled, start, created, completion, priority, repeat, ...task } = hit;
-      return {
-        ...task,
-        ...(due ? { due } : {}),
-        ...(scheduled ? { scheduled } : {}),
-        ...(start ? { start } : {}),
-        ...(created ? { created } : {}),
-        ...(completion ? { completion } : {}),
-        ...(priority ? { priority: priority as VaultTask["priority"] } : {}),
-        ...(repeat ? { repeat } : {}),
-      };
-    });
-  },
+  ...taskMethods(taskCall),
+  listTasks: (filter) => invoke<VaultTask[]>("list_tasks", { globalFilter: filter.globalFilter }),
   taskFilter: () => invoke<string>("task_filter"),
-  async queryTasks(source, today) {
-    type RawQueryTask = Omit<VaultTask, "due" | "scheduled" | "start" | "created" | "completion" | "priority" | "repeat" | "heading"> & {
-      due: string | null; scheduled: string | null; start: string | null; created: string | null;
-      completion: string | null; priority: string | null; repeat: string | null; heading: string | null;
-    };
-    type RawQueryResult = {
-      tasks: RawQueryTask[];
-      groups?: { key: string; tasks: RawQueryTask[] }[];
-      hide?: string[];
-      show?: string[];
-    };
-    const fix = (task: RawQueryTask): VaultTask => {
-      const { due, scheduled, start, created, completion, priority, repeat, heading, ...rest } = task;
-      void heading;
-      return {
-        ...rest,
-        ...(due ? { due } : {}),
-        ...(scheduled ? { scheduled } : {}),
-        ...(start ? { start } : {}),
-        ...(created ? { created } : {}),
-        ...(completion ? { completion } : {}),
-        ...(priority ? { priority: priority as VaultTask["priority"] } : {}),
-        ...(repeat ? { repeat } : {}),
-      };
-    };
-    const raw = await invoke<RawQueryResult>("query_tasks", { source, today: today ?? null });
-    return {
-      tasks: raw.tasks.map(fix),
-      groups: (raw.groups ?? []).map((group) => ({ key: group.key, tasks: group.tasks.map(fix) })),
-      hide: raw.hide ?? [],
-      show: raw.show ?? [],
-    } satisfies TasksQueryResult;
-  },
-  addTask: (text, target, dailySettings) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
-    "add_task", { request: { text, target: target ?? null, dailySettings: dailySettings ?? null } }),
+  taskSettings: () => invoke<VaultTaskSettings>("task_settings"),
+  queryTasks: (source, today, path) =>
+    invoke<TasksQueryResult>("query_tasks", { source, today: today ?? null, path: path ?? null }),
+  addTask: (text, target, dailySettings, details) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
+    "add_task", { request: { text, target: target ?? null, dailySettings: dailySettings ?? null, ...details } }),
+  convertTask: (task, id) => invoke<ConvertedTask>("convert_task", { path: task.path, revision: task.revision, line: task.line, id }),
   async listComments(source) {
     return JSON.parse(await invoke<string>("note_comments", { source })) as Comment[];
   },
@@ -678,34 +642,5 @@ export const tauriHost: NoteHost = {
     const plan = JSON.parse(await invoke<string>("plan_comment_remove", { source, comment }));
     if (plan?.error) throw { error: plan.error, message: plan.message };
     return { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch;
-  },
-  async planTaskEdit(source, task, edit) {
-    let json: string;
-    try {
-      json = await invoke<string>("plan_task_edit", {
-        source,
-        request: JSON.stringify({ start_byte: task.start_byte, end_byte: task.end_byte, edit }),
-      });
-    } catch (code) {
-      throw { code };
-    }
-    const plan = JSON.parse(json);
-    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
-  },
-  async planTaskCompletion(source, task, done, today) {
-    let json: string;
-    try {
-      json = await invoke<string>("plan_task_completion", {
-        source,
-        request: JSON.stringify({ start_byte: task.start_byte, end_byte: task.end_byte, done, today }),
-      });
-    } catch (code) {
-      throw { code };
-    }
-    const plan = JSON.parse(json);
-    return plan ? {
-      startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement,
-      nextLine: plan.next_line ?? null,
-    } as Patch & { nextLine?: string | null } : null;
   },
 };

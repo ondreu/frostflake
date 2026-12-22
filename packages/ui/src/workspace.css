@@ -249,18 +249,6 @@
 .canvas-view > .base-head { padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .canvas-view > .base-head .seg { flex-wrap: wrap; }
 .canvas-view .canvas-frame { border-color: var(--color-border); background-color: var(--color-canvas); }
-.tasks-view .tasks-top { padding: var(--space-2) var(--space-3); border-color: var(--color-border); }
-.tasks-view .tasks-head { gap: var(--space-2); align-items: center; }
-.tasks-view .tfilter-row { gap: var(--space-2); margin-block-start: var(--space-3); }
-.tasks-view .tfilter { min-height: var(--control-height); }
-.task-create, .task-fields { display: grid; gap: var(--space-3); min-width: 0; }
-.task-create { padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
-.task-create label, .task-fields label { display: grid; gap: var(--space-2); min-width: 0; }
-.task-create input, .task-fields :is(input, select) { width: 100%; min-width: 0; }
-/* Add-task details open as a popover under the toggle, never pushing the
-form (or the board below it) down. */
-.task-field-editor summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
-.phone-shell .tasks-view .tfilter { min-height: 44px; }
 .comment-range { text-decoration: underline dotted var(--color-accent-ink) 2px; text-underline-offset: .22em; }
 .comment-panel { padding-block: var(--space-3); border-block-start: 1px solid var(--color-border); }
 .comment-panel h3 { margin: 0 0 var(--space-2); font-size: var(--type-ui); }
@@ -925,12 +913,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .u-props-card .prop-add .prop-check-label { display: flex; align-items: center; gap: var(--space-2); grid-column: 1 / -1; min-height: var(--control-height); }
 .u-props-card .prop-add .prop-check-label input { width: auto; min-height: 0; }
 .u-props-card .prop-add button { min-width: 0; height: auto; min-height: var(--control-height); white-space: normal; }
-.task-query { display: grid; gap: var(--space-2); min-width: 0; padding-block: var(--space-2); }
-.task-query header, .task-query-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.task-query header { justify-content: space-between; }
-.task-query h3, .task-query h4, .task-query p { margin: 0; }
-.task-query-row { min-height: var(--control-height); border-bottom: 1px solid var(--color-border); }
-.task-query-row .ttl { min-height: var(--control-height); text-align: start; white-space: normal; overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
   .block-tools { left: -22px; }
@@ -1310,15 +1292,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 /* The drawing's section is the height carrier; the editor fills it. */
 .glacier-shell .doc-inner > section:has(.drawing-editor) { display: flex; flex-direction: column; height: 100%; min-height: 60vh; }
 .glacier-shell .doc-inner > section:has(.drawing-editor) .drawing-editor { flex: 1; }
-
-.task-create-more { position: relative; display: grid; gap: var(--space-2); }
-.task-create-popover { position: absolute; inset: auto 0 calc(100% + var(--space-2)); z-index: 6;
-  padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border);
-  border-radius: var(--radius-card); box-shadow: var(--elevation-dialog); }
-.task-create-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-.task-create-wide { grid-column: 1 / -1; }
-@media (max-width: 560px) { .task-create-grid { grid-template-columns: 1fr; } }
-
 
 /* Phone notes read first: properties are one control below the document. */
 .phone-shell .preview .phone-properties {

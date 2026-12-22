@@ -353,7 +353,7 @@ impl Profile {
                 "Project" => {
                     metadata.push(("status".into(), text("active")));
                     metadata.push(("due".into(), text("")));
-                    template = "## Goal\n\n## Tasks\n\n- [ ] \n".into();
+                    template = "## Goal\n\n## Tasks\n\n".into();
                     required.push("status".into());
                 }
                 "Meeting" => {
