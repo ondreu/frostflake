@@ -119,7 +119,7 @@
 }
 .hearth-header {
   display: grid;
-  grid-template-columns: auto minmax(0, 320px) 1fr;
+  grid-template-columns: auto minmax(0, 480px) 1fr;
   align-items: center;
   column-gap: 22px;
   padding: 32px 24px 28px;
@@ -180,13 +180,13 @@
   align-items: center;
   padding: 0 11px;
   gap: 7px;
-  min-height: var(--hearth-search-height, 36px);
+  min-height: var(--hearth-search-height, 48px);
   border-radius: 999px;
   border: 1px solid var(--hearth-boundary);
   background: var(--hearth-surface);
   color: var(--hearth-muted);
 }
-[data-density="compact"] .hearth { --hearth-search-height: 32px; }
+[data-density="compact"] .hearth { --hearth-search-height: 42px; }
 .hearth .switcher-anchored :is(.switcher-field input,.switcher-list li) { color: var(--hearth-ink); }
 .hearth .switcher-anchored input {
   min-width: 0;
@@ -223,7 +223,7 @@
 .hearth[data-empty="true"] .hearth-header {
   position: absolute;
   inset: 0;
-  grid-template-columns: minmax(0, 320px);
+  grid-template-columns: minmax(0, 480px);
   align-content: center;
   justify-content: center;
   gap: 20px;
@@ -323,7 +323,7 @@
 .hearth[data-phone="true"] .hearth-options button { min-height: 44px; }
 .hearth[data-phone="true"] .hearth-icon, .hearth[data-phone="true"] .hearth-card-head button,
 .hearth[data-phone="true"] .hearth-phone-order button { min-width: 44px; min-height: 44px; }
-.hearth[data-phone="true"][data-empty="true"] .hearth-header { grid-template-columns: minmax(0, 320px); align-content: center; gap: 18px; }
+.hearth[data-phone="true"][data-empty="true"] .hearth-header { grid-template-columns: minmax(0, 480px); align-content: center; gap: 18px; }
 .hearth[data-phone="true"][data-empty="true"] .hearth-toolbar { top: 15px; right: 16px; }
 .hearth[data-phone="true"] .hearth-grid { grid-auto-rows: auto; }
 .hearth[data-phone="true"] .hearth-card { min-height: 154px; grid-template-rows: auto 1fr; }
