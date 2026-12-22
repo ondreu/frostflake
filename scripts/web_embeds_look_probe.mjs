@@ -664,6 +664,8 @@ async function looks() {
     await room.waitFor();
     assert.ok(await room.evaluate((node) => node.scrollWidth > node.clientWidth), "a wide table scrolls in its own place");
     assert.ok((await room.locator("th").first().boundingBox()).height < 60, "words are not broken into letters");
+    // Only a loaded picture is known to be tiny.
+    await wide.locator(".media-resize[data-small]").waitFor();
     assert.ok((await wide.locator(".media-resize .embed-more").boundingBox()).x > 14, "a tiny picture's dots stand beside it");
     assert.equal(await wide.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "the page does not");
     await wide.screenshot({ path: join(evidence, "phone-wide.png") });
