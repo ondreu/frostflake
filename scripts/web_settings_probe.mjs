@@ -114,7 +114,8 @@ try {
     await nav(root).getByRole("button", { name: "Appearance", exact: true }).click();
     await root.getByRole("switch", { name: "Reduce motion" }).click();
     await page.reload();
-    await page.waitForFunction(() => window.pkmSpike);
+    // The host is there before the app has drawn and applied the settings.
+    await page.waitForFunction(() => window.pkmSpike && document.documentElement.dataset.lineMode);
     const changed = await look();
     assert.match(changed.font, /Georgia/, `${shell}: note font`);
     assert.deepEqual([changed.leading, changed.motion, changed.spelling], ["1.95", "reduce", "false"], `${shell}: remembered`);

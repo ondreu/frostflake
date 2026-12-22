@@ -100,17 +100,38 @@ export function holdDrawing(path: string, hold: HoldDrawing): () => void {
   return () => { if (openDrawings.get(path) === hold) openDrawings.delete(path); };
 }
 
+/** A failure that came after the file had already moved: it says where the file is now. */
+export const afterMove = (error: unknown, to: string): object => Object.assign(error instanceof Object ? error : new Error(String(error)), { moved_to: to });
+function movedTo(error: unknown): string | null {
+  const to = (error as { moved_to?: unknown } | null)?.moved_to;
+  return typeof to === "string" ? to : null;
+}
+
 /**
  * Moves, renames or processes a file. An open drawing first saves what is
  * drawn, and gives the snapshot that holds it; it throws when that cannot be
- * saved. A copy kept on this device goes along.
+ * saved. A copy kept on this device goes along, also when the file moved and
+ * what comes after the move failed.
  */
 export async function withDrawingSaved<T extends { path: string }>(path: string, change: FileChange<T>): Promise<T> {
   const hold = openDrawings.get(path);
   let result!: T;
-  if (hold) await hold(async (saved) => (result = await change(saved)));
-  else result = await change();
-  moveKept(path, result.path);
+  let problem: { error: unknown } | null = null;
+  const run = async (saved?: Snapshot): Promise<{ path: string; source?: string }> => {
+    try {
+      return (result = await change(saved));
+    } catch (error) {
+      const to = movedTo(error);
+      if (to === null) throw error;
+      problem = { error };
+      return { path: to };
+    }
+  };
+  let moved!: { path: string };
+  if (hold) await hold(async (saved) => (moved = await run(saved)));
+  else moved = await run();
+  moveKept(path, moved.path);
+  if (problem) throw (problem as { error: unknown }).error;
   return result;
 }
 
@@ -118,9 +139,21 @@ export async function withDrawingSaved<T extends { path: string }>(path: string,
 export async function withDrawingDeleted<T>(path: string, change: (saved?: Snapshot) => Promise<T>): Promise<T> {
   const hold = openDrawings.get(path);
   let result!: T;
-  if (hold) await hold(async (saved) => { result = await change(saved); return null; }, true);
-  else result = await change();
+  let problem: { error: unknown } | null = null;
+  const run = async (saved?: Snapshot): Promise<null> => {
+    try {
+      result = await change(saved);
+    } catch (error) {
+      // In the Trash already: only what comes after it failed.
+      if (movedTo(error) === null) throw error;
+      problem = { error };
+    }
+    return null;
+  };
+  if (hold) await hold(run, true);
+  else await run();
   dropKeptDrawing(openVault, path);
+  if (problem) throw (problem as { error: unknown }).error;
   return result;
 }
 
