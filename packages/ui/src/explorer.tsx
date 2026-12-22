@@ -927,7 +927,7 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, onImported, onInlineProblem, onDeleted, onMoved }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, onNewObject, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
   /** The notebook's kind: an object notebook shows Objects only; null while the host answers. */
   notebook?: NotebookKind | null;
@@ -944,6 +944,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   /** Creates a drawing in a folder; absent when the host cannot create drawings. */
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
+  /** Object notebooks: makes an object of a type, or a new type. */
+  onNewObject?: (type: string) => void;
+  onNewType?: () => void;
   onImported?: (path: string) => void;
   /** An inline row owns its own error; the shell clears its status line. */
   onInlineProblem?: () => void;
@@ -1055,13 +1058,10 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   if (objectShell) {
     return (
       <section className="explorer object-shell" aria-label={t("objects.title", "Objects")}>
-        <div className="explorer-head">
-          <h2 className="cap">{t("objects.title", "Objects")}</h2>
-          {tools}
-        </div>
+        {tools && <div className="explorer-head">{tools}</div>}
         <Suspense fallback={<p className="tree-note" role="status">{t("objects.loading", "Loading objects…")}</p>}>
           <ObjectsPanel host={host} types={objects ?? []} current={current} open={open} refresh={refresh}
-            canWrite={canWrite && !disabled} onImported={onImported} />
+            canWrite={canWrite && !disabled} onImported={onImported} onNew={onNewObject} onNewType={onNewType} />
         </Suspense>
       </section>
     );

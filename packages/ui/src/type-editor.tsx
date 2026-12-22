@@ -1,0 +1,489 @@
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import "./type-editor.css";
+import { isBlank, toneOf, type ValueKind } from "./base-model.ts";
+import { boxOf, MenuItem, Popover } from "./base-popover";
+import { Value, ValueEditor } from "./base-values";
+import type { Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
+import { t } from "./i18n";
+import { Icon, iconFor, TYPE_ICONS } from "./icons";
+import type { Box } from "./menu-anchor.ts";
+import { useIsMobile } from "./mobile";
+import { Toast, type Said } from "./said";
+import { operationProblem, propertyKeyProblem } from "./object-shell-model.ts";
+import {
+  changedObjects, changeSentence, countOf, draftOf, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, pluralWord, propertyChanges, propertyChoice, propertyDetail,
+  propertyKey, propertyLabel, typePlural, typeWord, type LostValue, type PropertyDraft, type PropertyLook,
+} from "./object-props.ts";
+import { DEFAULT_FILE_NAME, pluralOf } from "./objects-model";
+import { applyChanges, typeUsage, updateType, type Usage } from "./type-changes.ts";
+
+// Editing a type of object: its name, icon, properties and templates. The
+// overview, an object's page and Settings all open the same panel. A change
+// goes through the host's checked preview and apply, says what it did, and
+// can be undone. Every object of a type, templates too, has the same
+// properties.
+
+/** The counts behind "2 books" and "used in 4 notes"; read again when something changed. */
+function useUsage(host: NoteHost, type: ObjectType | undefined, version: number): Usage | null {
+  const [usage, setUsage] = useState<Usage | null>(null);
+  useEffect(() => {
+    if (!type) return;
+    let live = true;
+    typeUsage(host, type).then((next) => { if (live) setUsage(next); }, () => { if (live) setUsage(null); });
+    return () => { live = false; };
+  }, [host, type, version]);
+  return usage;
+}
+
+function IconPicker({ value, disabled, onPick }: { value: string; disabled?: boolean; onPick: (icon: string) => void }) {
+  const [at, setAt] = useState<Box | null>(null);
+  const mobile = useIsMobile();
+  const label = t("objects.icon", "Icon");
+  return <>
+    <button type="button" className="type-icon" aria-label={label} title={label} aria-haspopup="dialog" disabled={disabled} onClick={(event) => setAt(boxOf(event.currentTarget))}>
+      <Icon name={iconFor(value)} /><Icon name="chevron" className="bv-caret" /></button>
+    {at && <Popover label={label} title={label} anchor={at} sheet={mobile} onClose={() => setAt(null)}>
+      <div className="type-icons">{TYPE_ICONS.map((icon) => <button key={icon} type="button" className="icobtn" aria-label={icon} aria-pressed={icon === value}
+        data-autofocus={icon === value || undefined} onClick={() => { setAt(null); onPick(icon); }}><Icon name={icon} /></button>)}</div>
+    </Popover>}
+  </>;
+}
+
+/** Rows a person can put in another order: by dragging, or with Alt and the arrow keys. */
+function useReorder(count: number, onMove: (from: number, to: number) => void) {
+  const [dragged, setDragged] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  return (index: number) => ({
+    draggable: true, "data-over": over === index && dragged !== index ? (dragged! < index ? "after" : "before") : undefined,
+    onDragStart: (event: DragEvent) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", ""); setDragged(index); },
+    onDragOver: (event: DragEvent) => { if (dragged === null) return; event.preventDefault(); setOver(index); },
+    onDragEnd: () => { setDragged(null); setOver(null); },
+    onDrop: (event: DragEvent) => { event.preventDefault(); if (dragged !== null && dragged !== index) onMove(dragged, index); setDragged(null); setOver(null); },
+    onKeyDown: (event: React.KeyboardEvent) => {
+      const to = event.altKey && event.key === "ArrowUp" ? index - 1 : event.altKey && event.key === "ArrowDown" ? index + 1 : -1;
+      if (to < 0 || to >= count) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onMove(index, to);
+    },
+  });
+}
+
+export function reordered<T>(items: readonly T[], from: number, to: number): T[] {
+  const next = [...items];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
+}
+
+const Grip = () => <span className="type-grip" aria-hidden="true" />;
+
+function LookSelect({ value, types, target, disabled, onChange }: {
+  value: PropertyLook; target: string; types: readonly ObjectType[]; disabled?: boolean; onChange: (look: PropertyLook, target: string) => void;
+}) {
+  return <span className="type-look"><Icon name={LOOK_ICONS[value]} />
+    <select aria-label={t("objects.kind", "Kind")} value={value === "link" ? `link:${target}` : value} disabled={disabled} onChange={(event) => {
+      const [look, to] = event.currentTarget.value.split(/:(.*)/s);
+      onChange(look as PropertyLook, to ?? target);
+    }}>
+      {LOOKS.filter(({ look }) => look !== "link").map(({ look }) => <option key={look} value={look}>{lookLabel(look)}</option>)}
+      <optgroup label={t("objects.linkGroup", "Link to")}>{types.map((type) => <option key={type.name} value={`link:${type.name}`}>{type.name}</option>)}</optgroup>
+    </select></span>;
+}
+
+/** One property of a type: its name, kind, options and the value a new object starts with. */
+export function PropertyForm({ host, types, type, property, usage, onSave, onRemove, onMove }: {
+  host: NoteHost; types: readonly ObjectType[]; type: ObjectType;
+  /** Null adds a new one. */
+  property: ObjectProperty | null;
+  usage: Usage | null;
+  /** Resolves to a sentence when refused. */
+  onSave: (changes: SchemaChange[]) => Promise<string>;
+  onRemove?: () => void;
+  onMove?: (before: string | null) => void;
+}) {
+  const [draft, setDraft] = useState<PropertyDraft>(() => draftOf(property, types));
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [presetAt, setPresetAt] = useState<Box | null>(null);
+  const flush = useRef<(() => void) | null>(null);
+  const mobile = useIsMobile();
+  const change = (next: Partial<PropertyDraft>) => { setProblem(""); setDraft({ ...draft, ...next }); };
+  const options = useReorder(draft.options.length, (from, to) => change({ options: reordered(draft.options, from, to) }));
+  const changes = propertyChanges(property, draft);
+  const total = usage?.total ?? 0;
+  const used = (name: string | null) => name === null || !property ? 0 : usage?.options.get(property.key)?.get(name) ?? 0;
+  const values = { count: countOf(total, type) };
+  const kept = property?.choices?.filter((name) => used(name) > 0 && !draft.options.some((option) => option.from === name)) ?? [];
+  const renamed = draft.options.filter((option) => option.from && option.name.trim() && option.name.trim() !== option.from && used(option.from));
+  const effects = [
+    !property ? t("objects.effectAdd", "Every {type} gets it, the {count} you have too.", { type: typeWord(type), ...values }) : "",
+    changes.some((item) => item.action === "rename") ? t("objects.effectRename", "It gets the new name in {count}.", values) : "",
+    ...renamed.map((option) => t("objects.effectOption", "“{from}” becomes “{to}” in {count}.", { from: option.from!, to: option.name.trim(), count: countOf(used(option.from), type) })),
+    kept.length ? t("objects.effectKept", "{count} keep “{options}” until you change them.", { count: countOf(kept.reduce((sum, name) => sum + used(name), 0), type), options: kept.join("”, “") }) : "",
+    property && lookOf(property) !== draft.look && (usage?.filled.get(property.key) ?? 0) > 0
+      ? t("objects.effectKind", "What is written in {count} stays as it is.", { count: countOf(usage!.filled.get(property.key)!, type) }) : "",
+  ].filter(Boolean);
+  const index = property ? type.properties.findIndex((item) => item.key === property.key) : -1;
+  const shape: ObjectProperty = {
+    key: property?.key ?? "new", kind: draft.look === "choice" ? "text" : draft.look === "stars" ? "number" : draft.look,
+    ...(draft.look === "choice" ? { choices: draft.options.map((option) => option.name.trim()).filter(Boolean) } : {}),
+    ...(draft.look === "stars" ? { stars: draft.stars } : {}), ...(draft.look === "link" ? { target: draft.target } : {}),
+  };
+  const choice = { ...propertyChoice(shape, types), name: draft.label || t("objects.startsWith", "Starts with") };
+
+  async function save() {
+    const key = propertyKey(draft.label);
+    const others = type.properties.filter((item) => item.key !== property?.key).map((item) => item.key);
+    const taken = others.some((other) => propertyLabel(other).toLowerCase() === propertyLabel(key).toLowerCase());
+    const early = taken ? t("objects.opPropertyExists", "This type already has that property. Nothing was changed.")
+      : !property || changes.some((item) => item.action === "rename") ? propertyKeyProblem(key, others, t) : "";
+    if (early) { setProblem(early); return; }
+    setBusy(true);
+    const refused = await onSave(changes);
+    if (refused) { setProblem(refused); setBusy(false); }
+  }
+
+  return <form className="bv-form type-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void save(); }}>
+    <label>{t("objects.propertyName", "Name")}
+      <input autoFocus={!property} data-autofocus value={draft.label} disabled={busy} data-property-name placeholder={t("objects.propertyExample", "For example Genre")}
+        onChange={(event) => change({ label: event.currentTarget.value })} /></label>
+    <div className="type-line"><span>{t("objects.kind", "Kind")}</span>
+      <LookSelect value={draft.look} target={draft.target} types={types} disabled={busy} onChange={(look, target) => change({ look, target, ...(look === draft.look ? {} : { preset: null }) })} /></div>
+    {draft.look === "stars" && <div className="type-line"><span>{t("objects.starCount", "Out of")}</span>
+      <select aria-label={t("objects.starCount", "Out of")} value={draft.stars} onChange={(event) => change({ stars: Number(event.currentTarget.value) })}>
+        {[3, 4, 5, 6, 7, 8, 9, 10].map((count) => <option key={count}>{count}</option>)}</select></div>}
+    {draft.look === "choice" && <fieldset className="type-options"><legend>{t("objects.options", "Options")}</legend>
+      <ul>{draft.options.map((option, at) => <li key={option.from ?? `new-${at}`} {...options(at)}>
+        <Grip /><i className={`bv-pill bv-tone-${toneOf(option.name || "?")}`} aria-hidden="true" />
+        <input value={option.name} disabled={busy} aria-label={t("objects.optionName", "Option {number}", { number: at + 1 })} autoFocus={option.from === null && !option.name}
+          onChange={(event) => { const name = event.currentTarget.value; change({ options: draft.options.map((item, other) => other === at ? { ...item, name } : item) }); }}
+          onKeyDown={(event) => { if (event.key === "Enter" && option.name.trim()) { event.preventDefault(); change({ options: [...draft.options, { from: null, name: "" }] }); } }} />
+        {used(option.from) > 0 && <span className="bv-faint">{used(option.from)}</span>}
+        <button type="button" className="icobtn" aria-label={t("objects.optionRemove", "Remove the option {name}", { name: option.name })} disabled={busy}
+          onClick={() => change({ options: draft.options.filter((_, other) => other !== at) })}><Icon name="x" /></button></li>)}</ul>
+      <button type="button" className="ghost type-add" disabled={busy} onClick={() => change({ options: [...draft.options, { from: null, name: "" }] })}><Icon name="plus" />{t("objects.optionAdd", "Add an option")}</button>
+    </fieldset>}
+    <div className="type-line"><span>{t("objects.presetFor", "A new {type} starts with", { type: typeWord(type) })}</span>
+      <button type="button" className="ghost type-preset" disabled={busy} onClick={(event) => setPresetAt(boxOf(event.currentTarget))}>
+        {isBlank(draft.preset) ? t("objects.presetNone", "Nothing") : <Value value={draft.preset} kind={choice.kind} stars={choice.stars} relative={false} onOpen={() => {}} />}</button></div>
+    {effects.length > 0 && <p className="bv-faint" data-effect>{effects.join(" ")}</p>}
+    {problem && <p className="bv-problem" role="alert">{problem}</p>}
+    <div className="type-foot">
+      {property && onMove && <>
+        <button type="button" className="icobtn type-up" disabled={busy || index <= 0} aria-label={t("objects.moveUp", "Move up")} title={t("objects.moveUp", "Move up")}
+          onClick={() => onMove(type.properties[index - 1].key)}><Icon name="chevron" /></button>
+        <button type="button" className="icobtn type-down" disabled={busy || index >= type.properties.length - 1} aria-label={t("objects.moveDown", "Move down")} title={t("objects.moveDown", "Move down")}
+          onClick={() => onMove(type.properties[index + 2]?.key ?? null)}><Icon name="chevron" /></button></>}
+      {property && onRemove && <button type="button" className="ghost type-remove" data-property-remove disabled={busy} onClick={onRemove}><Icon name="trash" />{t("objects.removeFrom", "Remove from {types}…", { types: pluralWord(type) })}</button>}
+      <span className="grow" />
+      <button type="submit" className="primary" data-property-save disabled={busy || !draft.label.trim() || changes.length === 0}>{property ? t("common.save", "Save") : t("common.add", "Add")}</button>
+    </div>
+    {presetAt && <Popover label={choice.name} title={choice.name} anchor={presetAt} sheet={mobile} onClose={() => { const keep = flush.current; flush.current = null; setPresetAt(null); keep?.(); }} onDismiss={() => setPresetAt(null)}>
+      <ValueEditor host={host} choice={choice} kind={choice.kind as ValueKind} value={draft.preset} flush={flush} onSave={(preset: Json) => { setPresetAt(null); change({ preset }); }} /></Popover>}
+  </form>;
+}
+
+const SHOWN = 6;
+
+/** What is lost when a property goes, before it goes: which objects have something there, and what. */
+function RemoveProperty({ host, type, property, onClose, onRemoved }: {
+  host: NoteHost; type: ObjectType; property: ObjectProperty; onClose: () => void; onRemoved: (said: Said) => void;
+}) {
+  const mobile = useIsMobile();
+  const [plan, setPlan] = useState<SchemaChangePlan | null>(null);
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const name = propertyLabel(property.key);
+  const change: SchemaChange = { action: "remove", key: property.key };
+  useEffect(() => {
+    let live = true;
+    host.previewSchemaChange!(type.name, change).then((next) => { if (live) setPlan(next); }, (failure) => { if (live) setProblem(operationProblem(failure, t)); });
+    return () => { live = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const lost: LostValue[] = plan ? lostValues(type, plan) : [];
+  const title = t("objects.removeTitle", "Remove {name} from all {types}?", { name, types: pluralWord(type) });
+  return <Popover label={title} title={title} sheet={mobile} onClose={onClose}>
+    <div className="bv-form type-lost">
+      {!plan && !problem && <p role="status" className="bv-faint">{t("objects.checking", "Checking what is written there…")}</p>}
+      {plan && (lost.length === 0
+        ? <p data-lost="0">{t("objects.lostNone", "Nothing is written there, so nothing is lost. It goes from every {type} and from the templates.", { type: typeWord(type) })}</p>
+        : <>
+          <p data-lost={lost.length}><strong>{t("objects.lostSome", "By removing {name} you lose this in {count}:", { name, count: countOf(lost.length, type) })}</strong></p>
+          <ul>{(all ? lost : lost.slice(0, SHOWN)).map((item) => <li key={item.path} data-lost-path={item.path}><span>{item.name}</span><span className="bv-faint">{item.value}</span></li>)}</ul>
+          {lost.length > SHOWN && !all && <button type="button" className="ghost type-add" onClick={() => setAll(true)}>{t("objects.lostMore", "Show {count} more", { count: lost.length - SHOWN })}</button>}
+          <p className="bv-faint">{t("objects.lostRest", "It goes from every {type} and from the templates. The text of your notes stays. You can undo it right after.", { type: typeWord(type) })}</p>
+        </>)}
+      {problem && <p className="bv-problem" role="alert">{problem}</p>}
+      <div className="type-foot"><span className="grow" />
+        <button type="button" className="ghost" data-autofocus onClick={onClose}>{t("common.cancel", "Cancel")}</button>
+        <button type="button" className="danger" data-remove-confirm disabled={!plan || busy} onClick={() => {
+          setBusy(true);
+          setProblem("");
+          applyChanges(host, type.name, [change], plan!).then(({ undo }) => onRemoved({ text: changeSentence(type, change, lost.length), undo }),
+            (failure) => { setProblem(operationProblem(failure, t)); setBusy(false); });
+        }}>{lost.length ? t("objects.removeLose", "Remove and lose {count}", { count: lost.length === 1 ? t("objects.oneValue", "1 value") : t("objects.values", "{count} values", { count: lost.length }) }) : t("objects.remove", "Remove")}</button></div>
+    </div>
+  </Popover>;
+}
+
+/** The property window over whatever opened it: the type panel or an object's page. */
+export function PropertyWindow({ host, types, type, propertyKey: key, at, onClose, onChanged }: {
+  host: NoteHost; types: readonly ObjectType[]; type: ObjectType;
+  /** Null adds a property. */
+  propertyKey: string | null;
+  at?: Box; onClose: () => void; onChanged: (said: Said) => void;
+}) {
+  const mobile = useIsMobile();
+  const usage = useUsage(host, type, 0);
+  const [removing, setRemoving] = useState(false);
+  const property = key === null ? null : type.properties.find((item) => item.key === key) ?? null;
+  const title = property ? propertyLabel(property.key) : t("objects.addProperty", "Add a property");
+  if (key !== null && !property) return null;
+  if (removing) return <RemoveProperty host={host} type={type} property={property!} onClose={onClose} onRemoved={onChanged} />;
+  const run = async (changes: SchemaChange[]): Promise<string> => {
+    try {
+      const { undo, plans } = await applyChanges(host, type.name, changes);
+      const main = changes.length === 1 ? changes[0] : changes.find((item) => item.action === "rename") ?? changes[0];
+      onChanged({ text: changeSentence(type, main, changedObjects(type, plans[changes.indexOf(main)])), undo });
+      return "";
+    } catch (failure) { return operationProblem(failure, t); }
+  };
+  return <Popover label={title} title={title} anchor={at} sheet={mobile} onClose={onClose}>
+    <PropertyForm host={host} types={types} type={type} property={property} usage={usage} onSave={run} onRemove={() => setRemoving(true)}
+      onMove={(before) => void run([{ action: "move", key: property!.key, ...(before ? { before } : {}) }])} />
+  </Popover>;
+}
+
+/** Everything about one type, in one place. */
+export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onRenamed, onRemoved, onOpen }: {
+  host: NoteHost; types: readonly ObjectType[]; type: ObjectType; canWrite: boolean; refresh: number;
+  /** Something about the type changed: read it again. */
+  onChanged: () => void;
+  /** Runs before the panel reads the type again: its overview has moved. */
+  onRenamed?: (from: string, to: string) => void | Promise<void>;
+  onRemoved?: (said: Said) => void;
+  /** Opens a template. */
+  onOpen: (path: string) => void;
+}) {
+  const [said, setSaid] = useState<Said | null>(null);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<{ key: string | null; at: Box } | null>(null);
+  const [asking, setAsking] = useState<"template" | "remove" | null>(null);
+  const [name, setName] = useState(type.name);
+  const [plural, setPlural] = useState(typePlural(type));
+  const [pattern, setPattern] = useState(type.file_name);
+  const [version, setVersion] = useState(0);
+  const mobile = useIsMobile();
+  const usage = useUsage(host, type, refresh + version);
+  const usable = canWrite && !!host.previewSchemaChange && !!host.applySchemaChange;
+  useEffect(() => { setName(type.name); setPlural(typePlural(type)); setPattern(type.file_name); }, [type.name, type.plural, type.file_name]);
+  useEffect(() => { setProblem(""); setEditing(null); }, [type.name]);
+  const changed = useCallback((next: Said) => { setEditing(null); setSaid(next); setVersion((count) => count + 1); onChanged(); }, [onChanged]);
+
+  async function run(work: () => Promise<Said>, then: (said: Said) => void = changed) {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try { then(await work()); } catch (failure) { setProblem(operationProblem(failure, t)); } finally { setBusy(false); }
+  }
+  const move = (from: number, to: number) => void run(async () => {
+    const { key } = type.properties[from];
+    const rest = reordered(type.properties, from, to);
+    const change: SchemaChange = { action: "move", key, ...(rest[to + 1] ? { before: rest[to + 1].key } : {}) };
+    return { text: changeSentence(type, change, 0), ...(await applyChanges(host, type.name, [change])) };
+  });
+  const rows = useReorder(type.properties.length, move);
+  const total = usage?.total ?? 0;
+  const renaming = name.trim() !== type.name || plural.trim() !== typePlural(type);
+  /** A person who only retypes the name gets a matching plural. */
+  const retype = (next: string) => {
+    if (plural === typePlural(type) || plural === pluralOf(name)) setPlural(next.trim() === type.name ? typePlural(type) : pluralOf(next));
+    setName(next);
+  };
+  const setField = (fields: { icon?: string; file_name?: string }, text: string) => run(async () => {
+    const before = { ...(fields.icon ? { icon: type.icon } : {}), ...(fields.file_name ? { file_name: type.file_name } : {}) };
+    await updateType(host, type, fields);
+    return { text, undo: async () => {
+      const now = (await host.objectTypes!()).types.find((item) => item.name === type.name);
+      if (now) await updateType(host, now, before);
+    } };
+  });
+
+  const templates = [type.template, ...(type.templates ?? [])];
+  return <section className="type-panel" aria-label={t("objects.editType", "Edit type")} data-type-panel={type.name}>
+    <form className="type-head" onSubmit={(event) => {
+      event.preventDefault();
+      if (!renaming || !name.trim() || !plural.trim()) return;
+      const change: SchemaChange = { action: "rename_type", to: name.trim(), plural: plural.trim() };
+      void run(async () => {
+        const { undo } = await applyChanges(host, type.name, [change]);
+        const text = change.to === type.name ? t("objects.didPlural", "Several are now called {name}.", { name: change.plural }) : changeSentence(type, change, total);
+        return { text, undo: async () => { await undo(); if (change.to !== type.name || change.plural !== typePlural(type)) await onRenamed?.(change.to, type.name); } };
+      }, (next) => { void Promise.resolve(onRenamed?.(type.name, change.to)).finally(() => changed(next)); });
+    }}>
+      <IconPicker value={type.icon} disabled={!usable || busy} onPick={(icon) => { if (icon !== type.icon) void setField({ icon }, t("objects.didIcon", "The icon is changed.")); }} />
+      <label>{t("objects.oneName", "Name")}<input value={name} disabled={!usable || busy} data-type-name onChange={(event) => retype(event.currentTarget.value)} /></label>
+      <label>{t("objects.manyName", "Several")}<input value={plural} disabled={!usable || busy} data-type-plural onChange={(event) => setPlural(event.currentTarget.value)} /></label>
+      {renaming && <div className="type-rename"><span className="bv-faint" data-effect>{t("objects.effectRenameType", "Changes {count}, their overview and the links between types.", { count: countOf(total, type) })}</span>
+        <button type="button" className="ghost" onClick={() => { setName(type.name); setPlural(typePlural(type)); }}>{t("common.cancel", "Cancel")}</button>
+        <button type="submit" className="primary" data-type-rename disabled={busy || !name.trim() || !plural.trim()}>{t("objects.renameType", "Rename")}</button></div>}
+    </form>
+
+    <h3>{t("objects.properties", "Properties")}</h3>
+    <ul className="type-rows" aria-label={t("objects.schemaList", "{type} properties", { type: type.name })}>
+      {type.properties.map((property, index) => {
+        const target = property.target ? types.find((item) => item.name === property.target) : undefined;
+        return <li key={property.key} data-property={property.key} {...(usable && !mobile ? rows(index) : {})}>
+          {usable && !mobile && <Grip />}
+          <button type="button" disabled={!usable || busy} title={mobile ? undefined : t("objects.reorderHint", "Drag, or press Alt and an arrow, to move it")}
+            onClick={(event) => setEditing({ key: property.key, at: boxOf(event.currentTarget) })}>
+            <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property)}</small><Icon name="chevron" /></button></li>;
+      })}
+    </ul>
+    {type.properties.length === 0 && <p className="bv-faint">{t("objects.noProperties", "No properties yet.")}</p>}
+    {usable && <button type="button" className="ghost type-add" data-add-property disabled={busy} onClick={(event) => setEditing({ key: null, at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("objects.addProperty", "Add a property")}</button>}
+
+    <h3>{t("objects.templates", "Templates")}</h3>
+    <ul className="type-rows">
+      {templates.map((path, index) => <li key={path}><button type="button" data-template={path} onClick={() => onOpen(path)}><Icon name="file" /><span>{objectName(path)}</span>
+        {index === 0 && <small>{t("objects.defaultTemplate", "Default")}</small>}<Icon name="chevron" /></button></li>)}
+    </ul>
+    {usable && host.createTypeTemplate && <button type="button" className="ghost type-add" data-add-template disabled={busy} onClick={() => setAsking("template")}><Icon name="plus" />{t("objects.addTemplate", "Add a template")}</button>}
+
+    {usable && <details className="type-more"><summary>{t("common.more", "More")}</summary>
+      {host.updateObjectType && <form onSubmit={(event) => { event.preventDefault(); if (pattern.trim() !== type.file_name) void setField({ file_name: pattern.trim() || DEFAULT_FILE_NAME }, t("objects.didPattern", "New {types} are named this way from now on.", { types: pluralWord(type) })); }}>
+        <label>{t("objects.pattern", "Name of a new {type}", { type: typeWord(type) })}
+          <input value={pattern} disabled={busy} onChange={(event) => setPattern(event.currentTarget.value)} /></label>
+        <p className="bv-faint">{t("objects.patternHint", "{title} is the name you type, {date} is today.", { title: "{{title}}", date: "{{date}}" })}</p>
+        {pattern.trim() !== type.file_name && <button type="submit" className="secondary" disabled={busy}>{t("common.save", "Save")}</button>}
+      </form>}
+      <button type="button" className="ghost type-remove" data-remove-type disabled={busy} onClick={() => setAsking("remove")}><Icon name="trash" />{t("objects.removeType", "Remove this type…")}</button>
+    </details>}
+    {!usable && <p className="bv-faint" role="status">{t("objects.readOnly", "This vault is open read-only.")}</p>}
+    {problem && <p className="bv-problem" role="alert">{problem}</p>}
+    {said && <Toast said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); setVersion((count) => count + 1); onChanged(); }} />}
+    {editing && <PropertyWindow key={editing.key ?? ""} host={host} types={types} type={type} propertyKey={editing.key} at={editing.at} onClose={() => setEditing(null)} onChanged={changed} />}
+    {asking === "template" && <NamePopover title={t("objects.addTemplate", "Add a template")} label={t("objects.templateName", "Name of the template")} action={t("common.add", "Add")}
+      hint={t("objects.templateHint", "It starts as a copy of the default one. Fill in what these {types} have in common.", { types: pluralWord(type) })} onClose={() => setAsking(null)}
+      onSubmit={async (title) => {
+        try { const path = await host.createTypeTemplate!(type.name, title); setAsking(null); onChanged(); onOpen(path); return ""; }
+        catch (failure) { return operationProblem(failure, t); }
+      }} />}
+    {asking === "remove" && <RemoveType host={host} type={type} total={total} onClose={() => setAsking(null)} onRemoved={(next) => { setAsking(null); onChanged(); onRemoved?.(next); }} />}
+  </section>;
+}
+
+function RemoveType({ host, type, total, onClose, onRemoved }: { host: NoteHost; type: ObjectType; total: number; onClose: () => void; onRemoved: (said: Said) => void }) {
+  const mobile = useIsMobile();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const title = t("objects.removeTypeTitle", "Remove the type {name}?", { name: type.name });
+  const change: SchemaChange = { action: "remove_type" };
+  const templates = 1 + (type.templates?.length ?? 0);
+  return <Popover label={title} title={title} sheet={mobile} onClose={onClose}><div className="bv-form">
+    <p>{total ? t("objects.removeTypeKeeps", "{count} stay, with everything written in them. You find them in the list {plural} under Tables and files.", { count: countOf(total, type), plural: typePlural(type) })
+      : t("objects.removeTypeEmpty", "You have no {types}, so nothing you wrote is touched.", { types: pluralWord(type) })}</p>
+    <p className="bv-faint">{templates > 1 ? t("objects.removeTypeTemplates", "Its {count} templates go with it. You can undo it right after.", { count: templates }) : t("objects.removeTypeTemplate", "Its template goes with it. You can undo it right after.")}</p>
+    {problem && <p className="bv-problem" role="alert">{problem}</p>}
+    <div className="type-foot"><span className="grow" /><button type="button" className="ghost" data-autofocus onClick={onClose}>{t("common.cancel", "Cancel")}</button>
+      <button type="button" className="danger" data-remove-type-confirm disabled={busy} onClick={() => {
+        setBusy(true);
+        applyChanges(host, type.name, [change]).then(({ undo }) => onRemoved({ text: changeSentence(type, change, total), undo }), (failure) => { setProblem(operationProblem(failure, t)); setBusy(false); });
+      }}>{t("objects.removeTypeAction", "Remove the type")}</button></div>
+  </div></Popover>;
+}
+
+function NamePopover({ title, label, hint, action, onSubmit, onClose }: { title: string; label: string; hint?: ReactNode; action: string; onSubmit: (name: string) => Promise<string>; onClose: () => void }) {
+  const mobile = useIsMobile();
+  const [name, setName] = useState("");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <Popover label={title} title={title} sheet={mobile} onClose={onClose}><form className="bv-form" onSubmit={(event) => {
+    event.preventDefault();
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    void onSubmit(name.trim()).then((refused) => { if (refused) { setProblem(refused); setBusy(false); } });
+  }}>
+    <input data-autofocus autoFocus aria-label={label} placeholder={label} value={name} onChange={(event) => { setProblem(""); setName(event.currentTarget.value); }} />
+    {hint && <p className="bv-faint">{hint}</p>}
+    {problem && <p className="bv-problem" role="alert">{problem}</p>}
+    <div className="type-foot"><span className="grow" /><button type="submit" className="primary" disabled={!name.trim() || busy}>{action}</button></div>
+  </form></Popover>;
+}
+
+/** A new type: a name is enough; properties can come now or any time later. */
+export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; types: readonly ObjectType[]; onClose: () => void; onCreated: (name: string) => void }) {
+  const mobile = useIsMobile();
+  const [name, setName] = useState("");
+  const [icon, setIcon] = useState<string>(() => TYPE_ICONS.find((item) => !types.some((type) => iconFor(type.icon) === item)) ?? "star");
+  const [drafts, setDrafts] = useState<(PropertyDraft & { id: number; text: string })[]>([]);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const next = useRef(0);
+  const title = t("objects.newTypeTitle", "New type");
+  const change = (id: number, fields: Partial<PropertyDraft & { text: string }>) => { setProblem(""); setDrafts(drafts.map((draft) => draft.id === id ? { ...draft, ...fields } : draft)); };
+
+  async function create() {
+    const wanted = name.trim();
+    const named = drafts.filter((draft) => draft.label.trim());
+    const keys: string[] = [];
+    for (const draft of named) {
+      const early = propertyKeyProblem(propertyKey(draft.label), keys, t);
+      if (early) { setProblem(early); return; }
+      keys.push(propertyKey(draft.label));
+    }
+    if (types.some((type) => type.name.toLowerCase() === wanted.toLowerCase())) { setProblem(t("objects.typeExists", "You already have the type {name}.", { name: wanted })); return; }
+    setBusy(true);
+    try {
+      const properties = named.map((draft): ObjectProperty => {
+        const options = draft.text.split(",").map((option) => option.trim()).filter(Boolean).map((option) => ({ from: null, name: option }));
+        const { action: _action, ...property } = propertyChanges(null, { ...draft, options })[0] as Extract<SchemaChange, { action: "add" }>;
+        return property;
+      });
+      await host.createObjectType!({ name: wanted, plural: pluralOf(wanted), icon, properties });
+      onCreated(wanted);
+    } catch (failure) { setProblem(operationProblem(failure, t)); setBusy(false); }
+  }
+
+  return <Popover label={title} title={title} sheet={mobile} wide={false} onClose={() => { if (!busy) onClose(); }}>
+    <form className="bv-form type-new" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !busy) void create(); }}>
+      <div className="type-head"><IconPicker value={icon} onPick={setIcon} />
+        <label>{t("objects.oneName", "Name")}<input data-autofocus autoFocus value={name} disabled={busy} data-new-type-name placeholder={t("objects.typeExample", "For example Recipe")} onChange={(event) => { setProblem(""); setName(event.currentTarget.value); }} /></label></div>
+      <h3>{t("objects.newTypeAsk", "What do you want to note about it?")}</h3>
+      <p className="bv-faint">{t("objects.newTypeOptional", "Nothing is fine too. You can add properties any time later.")}</p>
+      <ul className="type-new-rows">{drafts.map((draft) => <li key={draft.id}>
+        <input value={draft.label} autoFocus disabled={busy} aria-label={t("objects.propertyName", "Name")} placeholder={t("objects.propertyExample", "For example Genre")} onChange={(event) => change(draft.id, { label: event.currentTarget.value })} />
+        <LookSelect value={draft.look} target={draft.target} types={types} disabled={busy} onChange={(look, target) => change(draft.id, { look, target })} />
+        <button type="button" className="icobtn" aria-label={t("objects.remove", "Remove")} disabled={busy} onClick={() => setDrafts(drafts.filter((item) => item.id !== draft.id))}><Icon name="x" /></button>
+        {draft.look === "choice" && <input className="type-new-options" value={draft.text} disabled={busy} aria-label={t("objects.options", "Options")} placeholder={t("objects.optionsHint", "Options, with commas between them")} onChange={(event) => change(draft.id, { text: event.currentTarget.value })} />}
+      </li>)}</ul>
+      <button type="button" className="ghost type-add" disabled={busy} onClick={() => setDrafts([...drafts, { ...draftOf(null, types), id: next.current++, text: "" }])}><Icon name="plus" />{t("objects.addProperty", "Add a property")}</button>
+      {problem && <p className="bv-problem" role="alert">{problem}</p>}
+      <div className="type-foot"><span className="grow" /><button type="button" className="ghost" disabled={busy} onClick={onClose}>{t("common.cancel", "Cancel")}</button>
+        <button type="submit" className="primary" data-new-type-create disabled={busy || !name.trim()}>{t("objects.createType", "Create the type")}</button></div>
+    </form>
+  </Popover>;
+}
+
+/** Settings → Objects of an object notebook: every type, and the same panel for the one picked. */
+export function TypeSettings({ host, types, canWrite, refresh, onChanged, onOpen }: {
+  host: NoteHost; types: readonly ObjectType[]; canWrite: boolean; refresh: number; onChanged: () => void; onOpen: (path: string) => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [said, setSaid] = useState<Said | null>(null);
+  const type = types.find((item) => item.name === picked);
+  return <div className="type-settings">
+    <p className="instruction">{t("objects.typesIntro", "A type says what you keep: a person, a book, a recipe. All objects of a type have the same properties.")}</p>
+    {!type && <><div className="bv-menu">{types.map((item) => <MenuItem key={item.name} icon={iconFor(item.icon)} label={item.name}
+      detail={item.properties.length === 1 ? t("objects.oneProperty", "1 property") : t("objects.propertyCount", "{count} properties", { count: item.properties.length })} onClick={() => { setSaid(null); setPicked(item.name); }} />)}</div>
+      {canWrite && host.createObjectType && <button type="button" className="ghost type-add" data-add-type onClick={() => setAdding(true)}><Icon name="plus" />{t("objects.newTypeTitle", "New type")}</button>}</>}
+    {type && <><button type="button" className="ghost type-back" onClick={() => setPicked(null)}><Icon name="chevron" className="back-icon" />{t("objects.allTypes", "All types")}</button>
+      <TypePanel key="panel" host={host} types={types} type={type} canWrite={canWrite} refresh={refresh} onChanged={onChanged} onOpen={onOpen}
+        onRenamed={(_from, to) => { setPicked(to); }} onRemoved={(next) => { setPicked(null); setSaid(next); }} /></>}
+    {said && <Toast said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); onChanged(); }} />}
+    {adding && <NewType host={host} types={types} onClose={() => setAdding(false)} onCreated={(name) => { setAdding(false); setPicked(name); onChanged(); }} />}
+  </div>;
+}

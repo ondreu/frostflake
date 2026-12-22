@@ -24,6 +24,9 @@ fn add() -> SchemaChange {
         key: "weight".into(),
         kind: PropertyKind::Number,
         preset: Some(json!(3)),
+        target: None,
+        choices: None,
+        stars: None,
     }
 }
 
@@ -55,6 +58,7 @@ fn schema_change_preserves_bytes_and_checks_every_revision() {
     for (path, source) in examples {
         note(root, path, source);
     }
+    let kinds = vault.property_types().unwrap();
     let add = add();
     let preview = vault.preview_schema_change("Note", &add).unwrap();
     assert_eq!(preview.files.len(), 4);
@@ -122,7 +126,7 @@ fn schema_change_preserves_bytes_and_checks_every_revision() {
     for (path, source) in examples {
         assert_eq!(fs::read(root.join(path)).unwrap(), source);
     }
-    assert!(vault.property_types().unwrap().is_empty());
+    assert_eq!(vault.property_types().unwrap(), kinds);
 }
 
 #[test]
@@ -173,7 +177,8 @@ fn schema_change_plans_two_thousand_objects() {
         "2,000-object schema preview: {elapsed:?}; apply: {apply_elapsed:?}"
     )
     .unwrap();
-    assert_eq!(receipt.files.len(), 2002);
+    // The notes and the template, the registry, and the type's overview.
+    assert_eq!(receipt.files.len(), 2003);
     assert!(
         elapsed.as_secs_f64() < 2.0,
         "schema preview took {elapsed:?}"
@@ -341,4 +346,218 @@ fn schema_rename_and_remove_keep_template_link_targets_consistent() {
         fs::read(dir.path().join("Templates/Project.md")).unwrap(),
         source
     );
+}
+
+fn change(value: serde_json::Value) -> SchemaChange {
+    serde_json::from_value(value).unwrap()
+}
+
+fn tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, at: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let name = path.strip_prefix(root).unwrap().to_string_lossy();
+                out.insert(name.replace('\\', "/"), fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// Every step of an edited type, then every Undo back to the first byte.
+#[test]
+fn property_edits_reach_objects_templates_and_overview_and_undo_exactly() {
+    let (dir, _state, vault) = fixture();
+    let root = dir.path();
+    note(
+        root,
+        "Books/R.U.R..md",
+        b"\xef\xbb\xbf---\r\ntype: Book\r\nstatus: Reading # slow\r\nmine: 1\r\n---\r\ntext\r\n",
+    );
+    let extra = vault.create_type_template("Book", "Short review").unwrap();
+    assert_eq!(extra, "Templates/Short review.md");
+    let types = vault.object_types().unwrap();
+    assert_eq!(types.get("Book").unwrap().templates, std::slice::from_ref(&extra));
+    let start = tree(root);
+
+    let steps = [
+        json!({"action": "add", "key": "translator", "kind": "link", "target": "Person"}),
+        json!({"action": "rename_choice", "key": "status", "from": "Reading", "to": "On the go"}),
+        json!({"action": "rename", "key": "status", "to": "state"}),
+        json!({"action": "define", "key": "finished", "kind": "text", "choices": ["yes", "no"]}),
+        json!({"action": "remove", "key": "state"}),
+    ];
+    let mut done = Vec::new();
+    for step in steps {
+        let action = change(step);
+        let plan = vault.preview_schema_change("Book", &action).unwrap();
+        done.push(plan.id.clone());
+        vault
+            .apply_schema_change("Book", &action, &plan.id)
+            .unwrap();
+    }
+    for path in ["Books/R.U.R..md", extra.as_str(), "Templates/Book.md"] {
+        let text = fs::read_to_string(root.join(path)).unwrap();
+        assert!(!text.contains("state:"), "{path}: {text}");
+        assert!(text.contains("translator:"), "{path}: {text}");
+    }
+    let book = fs::read_to_string(root.join("Books/R.U.R..md")).unwrap();
+    assert_eq!(
+        book,
+        "\u{feff}---\r\ntype: Book\r\n# slow\r\nmine: 1\r\ntranslator:\r\n---\r\ntext\r\n"
+    );
+    let base = fs::read_to_string(root.join("Views/Books.base")).unwrap();
+    assert!(base.contains("- translator\n"), "{base}");
+    assert!(!base.contains("- state\n"), "{base}");
+    let kind = vault.object_types().unwrap();
+    let finished = kind
+        .get("Book")
+        .unwrap()
+        .properties
+        .iter()
+        .find(|property| property.key == "finished")
+        .unwrap();
+    assert_eq!(finished.choices.as_ref().unwrap().len(), 2);
+
+    for id in done.iter().rev() {
+        vault.undo_schema_change(id).unwrap();
+    }
+    assert_eq!(tree(root), start);
+}
+
+#[test]
+fn a_shared_property_keeps_its_kind_and_a_link_needs_a_known_type() {
+    let (_dir, _state, vault) = fixture();
+    let code = |value| {
+        vault
+            .preview_schema_change("Book", &change(value))
+            .unwrap_err()
+            .code()
+    };
+    assert_eq!(
+        code(json!({"action": "define", "key": "status", "kind": "date"})),
+        "property_kind_conflict"
+    );
+    assert_eq!(
+        code(json!({"action": "add", "key": "x", "kind": "link", "target": "Nobody"})),
+        "unknown_type"
+    );
+}
+
+#[test]
+fn removing_a_type_keeps_its_objects_and_undoes() {
+    let (dir, _state, vault) = fixture();
+    let root = dir.path();
+    let source = b"---\ntype: Idea\nstatus: new\n---\ntext\n";
+    note(root, "Ideas/One.md", source);
+    vault.create_type_template("Idea", "Quick").unwrap();
+    let start = tree(root);
+    let remove = change(json!({"action": "remove_type"}));
+    assert_eq!(
+        vault
+            .preview_schema_change("Person", &remove)
+            .unwrap_err()
+            .code(),
+        "type_in_use"
+    );
+    let plan = vault.preview_schema_change("Idea", &remove).unwrap();
+    vault
+        .apply_schema_change("Idea", &remove, &plan.id)
+        .unwrap();
+    assert!(vault.object_types().unwrap().get("Idea").is_none());
+    assert!(!root.join("Templates/Quick.md").exists());
+    assert_eq!(fs::read(root.join("Ideas/One.md")).unwrap(), source);
+    vault.undo_schema_change(&plan.id).unwrap();
+    assert_eq!(tree(root), start);
+}
+
+#[test]
+fn an_object_starts_from_a_further_template() {
+    let (dir, _state, vault) = fixture();
+    let root = dir.path();
+    let path = vault.create_type_template("Book", "Short review").unwrap();
+    let text = fs::read_to_string(root.join(&path)).unwrap();
+    fs::write(
+        root.join(&path),
+        text.replace("status: To read", "status: Read")
+            .replace("## Summary", "## In one line"),
+    )
+    .unwrap();
+    let create = |id: &str, title: &str, template: Option<&str>| {
+        vault.create_object_from(
+            id,
+            "Book",
+            title,
+            "2026-12-22T10:00:00Z",
+            &Default::default(),
+            template,
+        )
+    };
+    let made = create("one", "Dune", Some(&path)).unwrap();
+    let text = fs::read_to_string(root.join(&made.path)).unwrap();
+    assert!(text.contains("status: Read\n"), "{text}");
+    assert!(text.contains("## In one line"), "{text}");
+    assert!(!text.contains("frostflake"), "{text}");
+    let error = create("two", "Emma", Some("Templates/Person.md")).unwrap_err();
+    assert_eq!(error.code(), "missing_template");
+}
+
+#[test]
+fn renaming_a_type_keeps_links_and_saved_views_and_undoes() {
+    let (dir, _state, vault) = fixture();
+    let root = dir.path();
+    note(root, "People/Ada.md", b"---\ntype: Person # her\n---\nx\n");
+    note(
+        root,
+        "Notes/A.md",
+        b"---\ntype: Note\n---\n[Ada](../People/Ada.md)\n",
+    );
+    let base = root.join("Views/People.base");
+    let mut views = fs::read_to_string(&base).unwrap();
+    views.push_str("  - type: list\n    name: Mine\n");
+    fs::write(&base, &views).unwrap();
+    let start = tree(root);
+    let rename = change(json!({"action": "rename_type", "to": "Contact", "plural": "Contacts"}));
+    let plan = vault.preview_schema_change("Person", &rename).unwrap();
+    vault
+        .apply_schema_change("Person", &rename, &plan.id)
+        .unwrap();
+    let types = vault.object_types().unwrap();
+    assert!(types.get("Person").is_none());
+    assert_eq!(types.get("Contact").unwrap().base, "Views/Contacts.base");
+    let lead = &types.get("Project").unwrap().properties[3];
+    assert_eq!(lead.target.as_deref(), Some("Contact"));
+    assert_eq!(
+        fs::read_to_string(root.join("People/Ada.md")).unwrap(),
+        "---\ntype: Contact # her\n---\nx\n"
+    );
+    let moved = fs::read_to_string(root.join("Views/Contacts.base")).unwrap();
+    assert_eq!(moved, views.replace("\"Person\"", "\"Contact\""));
+    assert!(!base.exists());
+    vault.undo_schema_change(&plan.id).unwrap();
+    assert_eq!(tree(root), start);
+    let taken = change(json!({"action": "rename_type", "to": "Human", "plural": "books"}));
+    let error = vault.preview_schema_change("Person", &taken).unwrap_err();
+    assert_eq!(error.code(), "exists");
+}
+
+/// Without the fix the old template stayed and Book was still in the list.
+#[test]
+fn a_renamed_type_leaves_no_empty_one_behind() {
+    let (dir, _state, vault) = fixture();
+    note(dir.path(), "Books/A.md", b"---\ntype: Book\n---\nx\n");
+    let (_, revision) = vault.type_template_file("Templates/Book.md").unwrap();
+    vault
+        .rename_type("Book", "Novel", &revision, "rename", false)
+        .unwrap();
+    let types = vault.object_types().unwrap();
+    assert!(types.get("Book").is_none());
+    assert_eq!(types.get("Novel").unwrap().template, "Templates/Book.md");
+    let moved = fs::read_to_string(dir.path().join("Novels/A.md")).unwrap();
+    assert!(moved.contains("type: Novel"), "{moved}");
 }

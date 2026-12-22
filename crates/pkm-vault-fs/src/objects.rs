@@ -143,6 +143,13 @@ impl Vault {
 
     /// Every definition template in the templates folder: `(path, source)`.
     pub(crate) fn definition_templates(&self) -> Vec<(String, String)> {
+        let mut out = self.template_notes();
+        out.retain(|(_, text)| pkm_objects::has_definition(text));
+        out
+    }
+
+    /// Every note directly in the templates folder: `(path, source)`.
+    fn template_notes(&self) -> Vec<(String, String)> {
         let folder = self.templates_folder();
         let prefix = if folder.is_empty() {
             String::new()
@@ -151,15 +158,11 @@ impl Vault {
         };
         let mut out = Vec::new();
         for path in self.all_note_paths() {
-            if !path.starts_with(&prefix) {
-                continue;
-            }
-            if path[prefix.len()..].contains('/') {
+            if !path.starts_with(&prefix) || path[prefix.len()..].contains('/') {
                 continue;
             }
             if let Ok(Some(bytes)) = self.read_vault_file(&path, MAX_BYTES)
                 && let Ok(text) = String::from_utf8(bytes)
-                && pkm_objects::has_definition(&text)
             {
                 out.push((path, text));
             }
@@ -172,7 +175,7 @@ impl Vault {
     /// as one set. A vault without definitions declares no types.
     pub fn object_types(&self) -> Result<TypeSet, VaultError> {
         let notebook = self.notebook_kind()?;
-        let templates = self.definition_templates();
+        let templates = self.template_notes();
         let registry = self.property_types().unwrap_or_default();
         let mut types = Vec::new();
         for (path, source) in &templates {
@@ -203,7 +206,15 @@ impl Vault {
                 {
                     property.kind = property_kind_from_registry(word);
                 }
+                property.drop_unfit_hints();
             }
+            kind.templates = templates
+                .iter()
+                .filter(|(_, source)| {
+                    pkm_objects::template_of(source).as_deref() == Some(kind.name.as_str())
+                })
+                .map(|(path, _)| path.clone())
+                .collect();
             if kind.view.columns.is_empty() {
                 kind.view.columns = kind
                     .properties
@@ -470,7 +481,10 @@ impl Vault {
         if before.folder == before.plural {
             next.folder = next.plural.clone();
         }
-        next.template = if before.template == self.conventional_template_path(from) {
+        // An object notebook has no use for the old definition: left behind it
+        // would stay in the list as an empty type of the old name.
+        let in_place = self.notebook_kind()? == pkm_objects::notebook::NotebookKind::Objects;
+        next.template = if !in_place && before.template == self.conventional_template_path(from) {
             self.conventional_template_path(to)
         } else {
             before.template.clone()
@@ -844,10 +858,12 @@ impl Vault {
                     },
                     target: None,
                     default: None,
+                    ..Default::default()
                 })
                 .collect(),
             view: Default::default(),
             template_body: None,
+            ..Default::default()
         };
         if kind.folder.is_empty() {
             kind.folder = kind.plural.clone();
@@ -1254,6 +1270,28 @@ impl Vault {
         Ok(checked)
     }
 
+    /// Adds a further template to a type, starting as a copy of its own one.
+    pub fn create_type_template(&self, type_name: &str, name: &str) -> Result<String, VaultError> {
+        let set = self.object_types()?;
+        let kind = set.get(type_name).ok_or_else(|| {
+            object_error(
+                "unknown_type",
+                format!("no object type is called {type_name:?}"),
+            )
+        })?;
+        let file = pkm_objects::template_file_name(name)
+            .ok_or_else(|| object_error("empty_title", "the template needs a name"))?;
+        let path = self.conventional_template_path(file.trim_end_matches(".md"));
+        if let Some((_, code)) = self.case_collision(Path::new(&path), None)? {
+            return Err(object_error(code, "a template with this name exists"));
+        }
+        let (source, _) = self.type_template_file(&kind.template)?;
+        let text = pkm_objects::extra_template(&source)
+            .map_err(|code| object_error(code, "the type's template could not be copied"))?;
+        self.create_file_bytes(&path, text.as_bytes(), "template")?;
+        Ok(path)
+    }
+
     /// Creates one object of `type_name`: the type's folder and file name,
     /// its template rendered with `vars`, and its base.
     pub fn create_object(
@@ -1264,6 +1302,19 @@ impl Vault {
         now: &str,
         vars: &BTreeMap<String, String>,
     ) -> Result<ObjectCreate, VaultError> {
+        self.create_object_from(batch_id, type_name, title, now, vars, None)
+    }
+
+    /// As [`Self::create_object`], from one of the type's further templates.
+    pub fn create_object_from(
+        &self,
+        batch_id: &str,
+        type_name: &str,
+        title: &str,
+        now: &str,
+        vars: &BTreeMap<String, String>,
+        template: Option<&str>,
+    ) -> Result<ObjectCreate, VaultError> {
         let set = self.object_types()?;
         let kind = set.get(type_name).ok_or_else(|| {
             object_error(
@@ -1273,11 +1324,24 @@ impl Vault {
         })?;
         // The caller's inputs, not the time: a resend with a later defaulted
         // time must still find the first attempt's journal.
-        let fingerprint = crate::batch_fingerprint(&(type_name, title, vars))?;
+        let template = template.filter(|path| *path != kind.template);
+        if template.is_some_and(|path| !kind.templates.iter().any(|known| known == path)) {
+            return Err(object_error(
+                "missing_template",
+                "this template does not belong to the type",
+            ));
+        }
+        let fingerprint = match template {
+            None => crate::batch_fingerprint(&(type_name, title, vars))?,
+            Some(path) => crate::batch_fingerprint(&(type_name, title, vars, path))?,
+        };
         let now = self.batch_time(batch_id, &fingerprint, now)?;
         let now = crate::typed::resolve_now(Some(&now), None)
             .map_err(|error| object_error("invalid_now", error.to_string()))?;
-        let template = self.read_template(kind)?;
+        let template = match template {
+            None => self.read_template(kind)?,
+            Some(path) => self.type_template_file(path)?.0,
+        };
         let planned = plan_object(
             ObjectTemplate {
                 kind,

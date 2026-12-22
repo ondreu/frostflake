@@ -1,0 +1,298 @@
+// What an object's properties look like to a person: their names, their
+// kinds (a choice is text with options, stars are a number), the control
+// each one gets, and the words of a warning before one is removed. Pure.
+
+import type { BaseResult, Json, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
+import { columnId, columnProperty, isBlank, plainLink, type PropertyChoice, type ValueKind } from "./base-model.ts";
+import { t } from "./i18n.ts";
+import type { IconName } from "./icons";
+
+export type PropertyLook = "text" | "choice" | "number" | "stars" | "date" | "checkbox" | "list" | "link";
+
+export const LOOKS: { look: PropertyLook; label: string }[] = [
+  { look: "text", label: "Text" }, { look: "choice", label: "Choice" }, { look: "date", label: "Date" },
+  { look: "link", label: "Link" }, { look: "stars", label: "Stars" }, { look: "number", label: "Number" },
+  { look: "checkbox", label: "Yes or no" }, { look: "list", label: "List" },
+];
+
+export const LOOK_ICONS: Record<PropertyLook, IconName> = {
+  text: "type", choice: "choice", number: "hash", stars: "star", date: "calendar", checkbox: "tasks", list: "list", link: "link",
+};
+
+export const lookLabel = (look: PropertyLook): string => t(`objects.look.${look}`, LOOKS.find((item) => item.look === look)!.label);
+
+export function lookOf(property: Pick<ObjectProperty, "kind" | "choices" | "stars">): PropertyLook {
+  if (property.kind === "text" && property.choices) return "choice";
+  if (property.kind === "number" && property.stars) return "stars";
+  return property.kind;
+}
+
+/** The type a note says it is, read from its text; "" when it says none. */
+export function typeNameOf(source: string): string {
+  const block = source.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const line = block?.[1].match(/^type:[ \t]*(.*?)[ \t]*\r?$/m)?.[1] ?? "";
+  return line.replace(/^(["'])(.*)\1$/, "$2").replace(/[ \t]+#.*$/, "");
+}
+
+/** `due_date` reads as "Due date"; the stored name stays as it is. */
+export function propertyLabel(key: string): string {
+  const words = key.replace(/[_-]+/g, " ").trim() || key;
+  return words.charAt(0).toLocaleUpperCase() + words.slice(1);
+}
+
+/** The stored name for what a person typed: "Due date" is kept lower-case, like the names the app starts with. */
+export function propertyKey(label: string): string {
+  const text = label.trim().replace(/\s+/g, " ");
+  return text.charAt(0).toLocaleLowerCase() + text.slice(1);
+}
+
+/** What a property is, in a few words: "Choice · 3", "Link to Person". */
+export function propertyDetail(property: ObjectProperty): string {
+  const look = lookOf(property);
+  if (look === "choice") return t("objects.choiceCount", "Choice · {count}", { count: property.choices!.length });
+  if (look === "link" && property.target) return t("objects.linkTo", "Link to {type}", { type: property.target });
+  return lookLabel(look);
+}
+
+export const typePlural = (type: ObjectType): string => type.plural || type.name;
+const lower = (text: string) => /^\p{Lu}\p{Ll}/u.test(text) ? text.charAt(0).toLocaleLowerCase() + text.slice(1) : text;
+/** "6 books", "1 book". */
+export const countOf = (count: number, type: ObjectType): string => `${count} ${lower(count === 1 ? type.name : typePlural(type))}`;
+export const typeWord = (type: ObjectType): string => lower(type.name);
+export const pluralWord = (type: ObjectType): string => lower(typePlural(type));
+
+const HINTS: Record<string, string> = {
+  Note: "Free text", Person: "Who they are and how you know them", Project: "A goal, its deadline and who leads it",
+  Meeting: "When it is and who comes", Idea: "Write it down now, work it out later", Task: "Something to do",
+  Daily: "Today's page", "Inbox item": "Something to sort out later",
+};
+
+/** One line under a type in the New menu: what it holds. */
+export function typeHint(type: ObjectType): string {
+  const fixed = HINTS[type.name];
+  if (fixed) return t(`objects.hint.${type.name.replace(/\W/g, "")}`, fixed);
+  const names = type.properties.slice(0, 3).map((property) => propertyLabel(property.key));
+  return names.length ? [names[0], ...names.slice(1).map(lower)].join(", ") : t("objects.hint.Note", "Free text");
+}
+
+// ---------- Controls ----------
+
+const VALUE_KINDS: Record<PropertyLook, ValueKind> = {
+  text: "text", choice: "choice", number: "number", stars: "number", date: "date", checkbox: "checkbox", list: "list", link: "link",
+};
+
+/** The property as the shared value editors take it. */
+export function propertyChoice(property: ObjectProperty, types: readonly ObjectType[], values: readonly string[] = []): PropertyChoice {
+  const look = lookOf(property);
+  const options = [...(property.choices ?? []), ...values.filter((value) => !property.choices?.includes(value))];
+  const target = property.target ? types.find((type) => type.name === property.target) : undefined;
+  return {
+    id: columnId(property.key), name: propertyLabel(property.key), kind: VALUE_KINDS[look], values: options,
+    ...(look === "stars" ? { stars: property.stars } : {}), ...(target ? { target } : {}),
+    icon: target ? target.icon : LOOK_ICONS[look],
+  };
+}
+
+/** A type's overview: its properties by their own names, options and controls; everything else as Bases sees it. */
+export function typedChoices(choices: readonly PropertyChoice[], type: ObjectType, types: readonly ObjectType[]): PropertyChoice[] {
+  const declared = new Map(type.properties.map((property) => [columnId(property.key), property]));
+  const seen = new Set<string>();
+  const out = choices.map((choice) => {
+    const property = declared.get(columnId(choice.id));
+    if (!property) return columnProperty(choice.id) === null ? choice : { ...choice, name: propertyLabel(choice.name) };
+    seen.add(columnId(choice.id));
+    const next = propertyChoice(property, types, choice.values);
+    // A column named by hand keeps its name.
+    return { ...next, id: choice.id, name: choice.name === property.key ? next.name : choice.name };
+  });
+  for (const [id, property] of declared) if (!seen.has(id)) out.push(propertyChoice(property, types));
+  return out;
+}
+
+// ---------- Removing a property ----------
+
+export type LostValue = { path: string; name: string; value: string };
+
+export const objectName = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+
+export function shownValue(value: unknown): string {
+  if (Array.isArray(value)) return value.map(shownValue).filter(Boolean).join(", ");
+  if (value === true) return t("common.yes", "Yes");
+  if (value === false) return t("common.no", "No");
+  if (value && typeof value === "object") return JSON.stringify(value);
+  return value === null || value === undefined ? "" : plainLink(String(value));
+}
+
+/** The objects that lose a value when a property goes, by name; templates hold no content of the person's. */
+export function lostValues(type: ObjectType, plan: SchemaChangePlan): LostValue[] {
+  const templates = new Set([type.template, ...(type.templates ?? [])]);
+  return plan.files.filter((file) => !templates.has(file.path) && !isBlank(file.former_value as Json))
+    .map((file) => ({ path: file.path, name: objectName(file.path), value: shownValue(file.former_value) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The objects a plan writes to, without the type's templates. */
+export function changedObjects(type: ObjectType, plan: SchemaChangePlan): number {
+  const templates = new Set([type.template, ...(type.templates ?? [])]);
+  return plan.files.filter((file) => file.splice !== null && !templates.has(file.path)).length;
+}
+
+// ---------- Editing a property ----------
+
+export type OptionDraft = { from: string | null; name: string };
+export type PropertyDraft = {
+  label: string; look: PropertyLook; target: string; options: OptionDraft[]; stars: number;
+  /** The value a new object starts with. */
+  preset: Json;
+};
+
+export function draftOf(property: ObjectProperty | null, types: readonly ObjectType[]): PropertyDraft {
+  return {
+    label: property ? propertyLabel(property.key) : "", look: property ? lookOf(property) : "text",
+    target: property?.target ?? types.find((type) => type.name === "Person")?.name ?? types[0]?.name ?? "",
+    options: (property?.choices ?? []).map((name) => ({ from: name, name })), stars: property?.stars ?? 5,
+    preset: property?.default ?? null,
+  };
+}
+
+const presetValue = (draft: PropertyDraft): Json => {
+  if (draft.look === "choice" && !draft.options.some((option) => option.name.trim() === draft.preset)) return null;
+  return isBlank(draft.preset) ? null : draft.preset;
+};
+
+function definition(draft: PropertyDraft) {
+  const { look } = draft;
+  const choices = [...new Set(draft.options.map((option) => option.name.trim()).filter(Boolean))];
+  return {
+    kind: (look === "choice" ? "text" : look === "stars" ? "number" : look) as ObjectProperty["kind"],
+    ...(look === "choice" ? { choices } : {}), ...(look === "stars" ? { stars: draft.stars } : {}),
+    ...(look === "link" ? { target: draft.target } : {}),
+  };
+}
+
+/**
+ * The changes that make `property` read as `draft`, in the order to apply
+ * them: options renamed in every object first, then what the property is,
+ * then its name. Empty when nothing changed.
+ */
+export function propertyChanges(property: ObjectProperty | null, draft: PropertyDraft): SchemaChange[] {
+  const label = draft.label.trim();
+  const next = definition(draft);
+  const preset = presetValue(draft);
+  if (!property) return [{ action: "add", key: propertyKey(label), ...next, ...(preset === null ? {} : { preset }) }];
+  const changes: SchemaChange[] = [];
+  const { key } = property;
+  let options = property.choices ?? [];
+  if (draft.look === "choice" && property.choices) {
+    const rename = (from: string, to: string) => {
+      changes.push({ action: "rename_choice", key, from, to });
+      options = options.includes(to) ? options.filter((item) => item !== from) : options.map((item) => item === from ? to : item);
+    };
+    const waiting = draft.options.map((option) => ({ from: option.from ?? "", to: option.name.trim() })).filter(({ from, to }) => from && to && from !== to);
+    while (waiting.length) {
+      // A name another option is about to leave is free only after that one: else the two would become one.
+      const free = waiting.findIndex((item) => !waiting.some((other) => other !== item && other.from === item.to));
+      if (free >= 0) { const [{ from, to }] = waiting.splice(free, 1); rename(from, to); continue; }
+      const parked = `${waiting[0].from} (${options.length + 1})`;
+      rename(waiting[0].from, parked);
+      waiting[0].from = parked;
+    }
+  }
+  const before = property.default ?? null;
+  const renamedPreset = draft.options.find((option) => option.from !== null && option.from === before)?.name.trim() ?? before;
+  const presetChanged = JSON.stringify(preset) !== JSON.stringify(isBlank(before) ? null : changes.length ? renamedPreset : before);
+  const same = lookOf(property) === draft.look && (next.target ?? null) === (property.target ?? null)
+    && (next.stars ?? null) === (property.stars ?? null)
+    && (draft.look !== "choice" || JSON.stringify(next.choices) === JSON.stringify(options));
+  if (!same || presetChanged) changes.push({ action: "define", key, ...next, ...(presetChanged ? { preset: preset ?? "" } : {}) });
+  if (label !== propertyLabel(key) && label !== key) changes.push({ action: "rename", key, to: propertyKey(label) });
+  return changes;
+}
+
+/** The change that puts back what `define` or `move` had before is the host's Undo; this names a finished change. */
+export function changeSentence(type: ObjectType, change: SchemaChange, count: number): string {
+  const values = { type: pluralWord(type), count: countOf(count, type) };
+  switch (change.action) {
+    case "add": return t("objects.didAdd", "Added {name} to every {type}.", { name: propertyLabel(change.key), type: typeWord(type) });
+    case "remove": return t("objects.didRemove", "Removed {name} from {type}.", { name: propertyLabel(change.key), ...values });
+    case "rename": return t("objects.didRename", "{name} is now {to}.", { name: propertyLabel(change.key), to: propertyLabel(change.to) });
+    case "rename_choice": return t("objects.didRenameChoice", "“{from}” is now “{to}” in {count}.", { from: change.from, to: change.to, ...values });
+    case "rename_type": return t("objects.didRenameType", "The type is now called {name}.", { name: change.to });
+    case "remove_type": return t("objects.didRemoveType", "Removed the type {name}. Everything you wrote stays.", { name: type.name });
+    case "move": return t("objects.didMove", "Moved {name}.", { name: propertyLabel(change.key) });
+    default: return t("objects.didDefine", "Saved {name}.", { name: propertyLabel(change.key) });
+  }
+}
+
+// ---------- Relations ----------
+
+export type Mention = { path: string; name: string; type: string; note: Json };
+export type Relation = { type: ObjectType; property: ObjectProperty; items: Mention[] };
+
+/** The links in a value, as the paths or names they point at. */
+export function linkTargets(value: Json | undefined): string[] {
+  if (Array.isArray(value)) return value.flatMap(linkTargets);
+  if (typeof value !== "string") return [];
+  return [...value.matchAll(/\[\[([^\]|#]+)/g)].map((match) => match[1].trim().replace(/\.md$/i, ""));
+}
+
+const pointsAt = (value: Json | undefined, path: string): boolean => names(linkTargets(value), path);
+/** Whether one of the link targets is the note at `path`, by its place or its name. */
+function names(targets: readonly string[], path: string): boolean {
+  const full = path.replace(/\.md$/i, "").toLowerCase();
+  const leaf = full.slice(full.lastIndexOf("/") + 1);
+  return targets.some((target) => { const wanted = target.replace(/\.md$/i, "").toLowerCase(); return wanted === full || wanted === leaf; });
+}
+
+/** Every link property that can point at `type`, with the type that has it. */
+export function incoming(type: ObjectType, types: readonly ObjectType[]): { type: ObjectType; property: ObjectProperty }[] {
+  return types.flatMap((other) => other.properties
+    .filter((property) => property.kind === "link" && property.target === type.name).map((property) => ({ type: other, property })));
+}
+
+/** One read of everything that links here: each object's type, its link properties and its first choice. */
+export function mentionQuery(type: ObjectType, types: readonly ObjectType[]): string {
+  const keys = new Set(["type"]);
+  for (const { type: other, property } of incoming(type, types)) {
+    keys.add(property.key);
+    const choice = other.properties.find((item) => item.choices);
+    if (choice) keys.add(choice.key);
+  }
+  const order = [...keys].map((key) => `      - ${JSON.stringify(`note.${key}`)}\n`).join("");
+  // A link in a property is not among a note's links, so every object that may hold one is read and sorted here.
+  const holders = [...new Set(incoming(type, types).map((item) => item.type.name))].map((name) => ` || type == ${JSON.stringify(name)}`).join("");
+  const filter = `(file.hasLink(this.file)${holders}) && file.path != this.file.path`;
+  return `filters: '${filter.replaceAll("'", "''")}'\nviews:\n  - type: table\n    name: Links\n    order:\n      - file.name\n      - file.links\n${order}`;
+}
+
+/** Splits what links here into the relations it stands in and the plain mentions. */
+export function relationsOf(result: BaseResult, path: string, type: ObjectType, types: readonly ObjectType[]): { relations: Relation[]; mentions: Mention[] } {
+  const at = (key: string) => result.columns.findIndex((column) => columnId(column.id) === columnId(key));
+  const relations = incoming(type, types).map((relation): Relation => ({ ...relation, items: [] }));
+  const mentions: Mention[] = [];
+  const templates = new Set(types.flatMap((item) => [item.template, ...(item.templates ?? [])]));
+  for (const row of result.groups.flatMap((group) => group.rows)) {
+    if (templates.has(row.path) || !/\.md$/i.test(row.path)) continue;
+    const name = String(row.cells[at("type")] ?? "");
+    const mention = (note: Json): Mention => ({ path: row.path, name: objectName(row.path), type: name, note });
+    let related = false;
+    for (const relation of relations) {
+      if (relation.type.name !== name || !pointsAt(row.cells[at(relation.property.key)], path)) continue;
+      const choice = relation.type.properties.find((property) => property.choices);
+      relation.items.push(mention(choice ? row.cells[at(choice.key)] ?? null : null));
+      related = true;
+    }
+    const links = row.cells[at("file.links")];
+    if (!related && Array.isArray(links) && names(links.map(String), path)) mentions.push(mention(null));
+  }
+  const byName = (a: Mention, b: Mention) => a.name.localeCompare(b.name);
+  relations.forEach((relation) => relation.items.sort(byName));
+  return { relations, mentions: mentions.sort(byName) };
+}
+
+/** The link to an object; a name two notes share is linked by its whole path. */
+export function linkTo(path: string, paths: readonly string[]): string {
+  const name = objectName(path);
+  const shared = paths.filter((other) => /\.md$/i.test(other) && objectName(other).toLowerCase() === name.toLowerCase()).length > 1;
+  return shared ? `[[${path.replace(/\.md$/i, "")}|${name}]]` : `[[${name}]]`;
+}

@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./object-shell.css";
-import { errorMessage, type Json, type NoteHost, type NotebookPropertyKind, type ObjectOperationReceipt, type ObjectType,
-  type SchemaChange, type SchemaChangePlan, type Snapshot, type TypeChangePlan } from "./host";
+import { errorMessage, type Json, type NoteHost, type ObjectType, type Snapshot } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { captureBody, captureExcerpt, inboxTitle } from "./inbox-model";
 import { InboxCapture, InboxDays, InboxEmpty, InboxRow } from "./inbox-parts";
 import {
   convertBodyText, convertTitle, initialMapping, inboxOrder, mappedProperties, mappingCounts, mappingMode, objectFileTitle,
-  operationProblem, planInboxAction, propertyKeyProblem, remap, restorePatch, schemaChangeSummary,
+  operationProblem, planInboxAction, remap, restorePatch,
   type InboxItem, type MappingState,
 } from "./object-shell-model.ts";
 
-// The object notebook's dialogs, loaded on demand: the schema editor of
-// Settings → Objects, the shared type change mapping (Change type… and the
-// Inbox's Convert), and the Inbox of an object notebook with Convert,
+// The object notebook's Inbox, loaded on demand: the property mapping of
+// Convert, and the Inbox of an object notebook with Convert,
 // Append and Mark processed. Every write is a host method that checks
 // revisions; a refusal changes nothing and is said in a plain sentence.
 
@@ -37,159 +35,11 @@ function Modal({ label, className = "", onClose, children }: { label: string; cl
     onCancel={(event) => { event.preventDefault(); onClose(); }}>{children}</dialog>;
 }
 
-// ---------- Settings → Objects: properties of a type ----------
-
-const KINDS: { kind: NotebookPropertyKind; label: string }[] = [
-  { kind: "text", label: "Text" }, { kind: "number", label: "Number" }, { kind: "date", label: "Date" },
-  { kind: "checkbox", label: "Checkbox" }, { kind: "list", label: "List" }, { kind: "link", label: "Link" },
-];
-
-type Pending = { type: ObjectType; change: SchemaChange; plan: SchemaChangePlan };
-type Done = { id: string; sentence: string };
-
-/**
- * The only place an object notebook's schema changes. Add, rename and
- * remove go through a preview with the exact counts, then one apply, then a
- * named Undo.
- */
-export function SchemaEditor({ host, types, canWrite, onChanged }: {
-  host: NoteHost; types: ObjectType[]; canWrite: boolean; onChanged: () => void;
-}) {
-  const [typeName, setTypeName] = useState(types[0]?.name ?? "");
-  const type = types.find((candidate) => candidate.name === typeName) ?? types[0];
-  const [adding, setAdding] = useState({ key: "", kind: "text" as NotebookPropertyKind });
-  const [renaming, setRenaming] = useState<{ key: string; to: string } | null>(null);
-  const [pending, setPending] = useState<Pending | null>(null);
-  const [done, setDone] = useState<Done | null>(null);
-  const [problem, setProblem] = useState("");
-  const [busy, setBusy] = useState(false);
-  const usable = canWrite && !!host.previewSchemaChange && !!host.applySchemaChange;
-
-  async function preview(change: SchemaChange) {
-    if (!type || busy) return;
-    const keys = type.properties.map((property) => property.key);
-    const early = change.action === "add" ? propertyKeyProblem(change.key, keys, t)
-      : change.action === "rename" ? propertyKeyProblem(change.to, keys, t) : "";
-    if (early) { setProblem(early); return; }
-    setBusy(true);
-    setProblem("");
-    try {
-      const clean: SchemaChange = change.action === "add" ? { ...change, key: change.key.trim() }
-        : change.action === "rename" ? { ...change, to: change.to.trim() } : change;
-      setPending({ type, change: clean, plan: await host.previewSchemaChange!(type.name, clean) });
-    } catch (failure) {
-      setProblem(operationProblem(failure, t));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function apply() {
-    if (!pending || busy) return;
-    setBusy(true);
-    setProblem("");
-    try {
-      const receipt = await host.applySchemaChange!(pending.type.name, pending.change, pending.plan.id);
-      const summary = schemaChangeSummary(pending.type, pending.change, pending.plan, t);
-      setDone({ id: receipt.id, sentence: summary.sentence });
-      setPending(null);
-      setAdding({ key: "", kind: "text" });
-      setRenaming(null);
-      onChanged();
-    } catch (failure) {
-      setPending(null);
-      setProblem(operationProblem(failure, t));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function undo() {
-    if (!done || busy || !host.undoSchemaChange) return;
-    setBusy(true);
-    setProblem("");
-    try {
-      await host.undoSchemaChange(done.id);
-      setDone(null);
-      setProblem(t("objects.schemaUndone", "Undone. Every note is as it was before."));
-      onChanged();
-    } catch (failure) {
-      setProblem(operationProblem(failure, t));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!type) return null;
-  const summary = pending ? schemaChangeSummary(pending.type, pending.change, pending.plan, t) : null;
-  return (
-    <section className="schema-editor" aria-label={t("objects.schemaTitle", "Properties of a type")}>
-      <h3 className="obj-sub">{t("objects.schemaTitle", "Properties of a type")}</h3>
-      <p className="instruction">{t("objects.schemaIntro", "A property added here is added to every object of the type and to the ones you create later. Rename and remove change them all at once, and you can undo it.")}</p>
-      <label>{t("objects.schemaType", "Type")}
-        <select aria-label={t("objects.schemaType", "Type")} value={type.name} disabled={busy} onChange={(event) => { setTypeName(event.currentTarget.value); setRenaming(null); setProblem(""); }}>
-          {types.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
-        </select>
-      </label>
-      <ul className="obj-props schema-props" aria-label={t("objects.schemaList", "{type} properties", { type: type.name })}>
-        {type.properties.length === 0 && <li className="instruction">{t("objects.schemaNone", "No properties yet.")}</li>}
-        {type.properties.map((property) => <li key={property.key} data-property={property.key}>
-          {renaming?.key === property.key ? (
-            <form className="schema-rename" onSubmit={(event) => { event.preventDefault(); void preview({ action: "rename", key: property.key, to: renaming.to }); }}>
-              <input aria-label={t("objects.schemaNewName", "New name for {key}", { key: property.key })} value={renaming.to} autoFocus
-                onChange={(event) => setRenaming({ key: property.key, to: event.currentTarget.value })} />
-              <button type="submit" disabled={busy}>{t("objects.schemaRename", "Rename")}</button>
-              <button type="button" className="secondary" onClick={() => setRenaming(null)}>{t("common.cancel", "Cancel")}</button>
-            </form>
-          ) : <>
-            <b>{property.key}</b>
-            <span className="instruction">{KINDS.find((each) => each.kind === property.kind)?.label ?? property.kind}</span>
-            {usable && <>
-              <button type="button" className="secondary" disabled={busy}
-                aria-label={t("objects.schemaRenameOne", "Rename {key}", { key: property.key })}
-                onClick={() => { setProblem(""); setRenaming({ key: property.key, to: property.key }); }}>{t("objects.schemaRename", "Rename")}</button>
-              <button type="button" className="secondary" disabled={busy}
-                aria-label={t("objects.schemaRemoveOne", "Remove {key}", { key: property.key })}
-                onClick={() => void preview({ action: "remove", key: property.key })}>{t("objects.schemaRemove", "Remove")}</button>
-            </>}
-          </>}
-        </li>)}
-      </ul>
-      {usable && <form className="schema-add" onSubmit={(event) => { event.preventDefault(); void preview({ action: "add", key: adding.key, kind: adding.kind }); }}>
-        <input aria-label={t("objects.schemaAddName", "New property name")} placeholder={t("objects.schemaAddPlaceholder", "Property name")}
-          value={adding.key} disabled={busy} onChange={(event) => setAdding({ ...adding, key: event.currentTarget.value })} />
-        <select aria-label={t("objects.schemaAddKind", "New property kind")} value={adding.kind} disabled={busy}
-          onChange={(event) => setAdding({ ...adding, kind: event.currentTarget.value as NotebookPropertyKind })}>
-          {KINDS.map((each) => <option key={each.kind} value={each.kind}>{each.label}</option>)}
-        </select>
-        <button type="submit" disabled={busy || !adding.key.trim()}>{t("objects.schemaAdd", "Add property")}</button>
-      </form>}
-      {!usable && <p className="instruction" role="status">{canWrite
-        ? t("objects.schemaUnavailable", "This app cannot change the properties of a type.")
-        : t("objects.readOnly", "This vault is open read-only.")}</p>}
-      {done && <p className="instruction schema-done" role="status">{done.sentence}{" "}
-        <button type="button" className="secondary" data-schema-undo disabled={busy} onClick={() => void undo()}>
-          {t("objects.schemaUndo", "Undo property change")}</button></p>}
-      {problem && <p className="obj-problem" role="alert">{problem}</p>}
-      {pending && summary && <Modal label={summary.title} onClose={() => setPending(null)}>
-        <header><h2>{summary.title}</h2></header>
-        <p className="schema-sentence" data-schema-sentence>{summary.sentence}</p>
-        {summary.valueNote && <p className="instruction" data-schema-values>{summary.valueNote}</p>}
-        <p className="instruction">{t("objects.schemaOutside", "Only the properties of these notes change; their text stays as it is.")}</p>
-        <div className="actions">
-          <button type="button" disabled={busy} data-schema-apply onClick={() => void apply()}>{t("objects.schemaApply", "Change {count} notes", { count: pending.plan.files.filter((file) => file.splice !== null).length })}</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => setPending(null)}>{t("common.cancel", "Cancel")}</button>
-        </div>
-      </Modal>}
-    </section>
-  );
-}
-
 // ---------- The shared type change mapping ----------
 
 /**
  * Old property → a property of the new type, or dropped; or start from the
- * new type's template. Used by Change type… and by the Inbox's Convert.
+ * new type's template. The Inbox item keeps what is not carried over.
  */
 export function TypeMappingDialog({ title, types, from, properties, initialType, confirmLabel, preview, onConfirm, onClose }: {
   title: string;
@@ -284,46 +134,6 @@ export function TypeMappingDialog({ title, types, from, properties, initialType,
       </div>
     </Modal>
   );
-}
-
-/** Change type… for one typed note: the core's preview, then its apply, with one Undo. */
-export function ChangeTypeDialog({ host, types, note, onClose, onChanged }: {
-  host: NoteHost; types: ObjectType[]; note: Snapshot; onClose: () => void;
-  /** The note moved to `to`; `undo` reverses it (refused with a sentence when a file changed since). */
-  onChanged: (result: { from: string; to: string; type: string; undo: () => Promise<string> }) => void;
-}) {
-  const [properties, setProperties] = useState<[string, Json][] | null>(null);
-  const plan = useRef<TypeChangePlan | null>(null);
-  useEffect(() => {
-    let live = true;
-    host.properties(note.source).then((found) => { if (live) setProperties(found.properties ?? []); }, () => { if (live) setProperties([]); });
-    return () => { live = false; };
-  }, [host, note.source]);
-  if (!properties) return null;
-  const from = String(properties.find(([key]) => key === "type")?.[1] ?? "");
-  return <TypeMappingDialog title={t("objects.changeTypeTitle", "Change type")} types={types} from={from} properties={properties}
-    confirmLabel={(type) => t("objects.changeTypeTo", "Change to {type}", { type: type.name })}
-    preview={async (type, state) => {
-      const next = await host.previewTypeChange!(note.path, type.name, mappingMode(state));
-      plan.current = next;
-      const counts = mappingCounts(state);
-      return [
-        t("objects.changeTypeBecomes", "It becomes a {type}.", { type: type.name }),
-        next.links.length ? t("objects.changeTypeLinks", "{count} links to it are updated.", { count: next.links.length }) : "",
-        state.mode === "template" ? t("objects.changeTypeFresh", "Its properties start from the {type} template.", { type: type.name })
-          : t("objects.mappingCounts", "{kept} kept, {dropped} left out.", counts),
-      ].filter(Boolean).join(" ");
-    }}
-    onConfirm={async (type, state) => {
-      const current = plan.current;
-      if (!current) return;
-      const receipt: ObjectOperationReceipt = await host.applyTypeChange!(note.path, type.name, mappingMode(state), current.id);
-      onChanged({ from: note.path, to: current.to, type: type.name, undo: async () => {
-        await host.undoTypeChange!(receipt.id);
-        return t("objects.changeTypeUndone", "Changed back to {type}.", { type: from });
-      } });
-    }}
-    onClose={onClose} />;
 }
 
 // ---------- The Inbox of an object notebook ----------

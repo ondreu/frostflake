@@ -33,6 +33,16 @@ const paths = {
   type: "M4 7V5h16v2 M9 19h6 M12 5v14",
   sync: "M20 7h-9a5 5 0 0 0 0 10h1 M17 4l3 3-3 3 M4 17h9a5 5 0 0 0 0-10h-1 M7 20l-3-3 3-3",
   chevron: "M9 6l6 6-6 6",
+  book: "M6 4h13v16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M4 17.5h15 M8.5 8h6",
+  lightbulb: "M9 17.5h6 M10 20.5h4 M12 3.5a6 6 0 0 0-3.6 10.8c.5.4.6 1 .6 1.7h6c0-.7.1-1.3.6-1.7A6 6 0 0 0 12 3.5z",
+  star: "M12 4l2.5 5.1 5.5.8-4 3.9.9 5.5L12 16.7l-4.9 2.6.9-5.5-4-3.9 5.5-.8z",
+  choice: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z M8.5 10.8l3.5 3.4 3.5-3.4",
+  heart: "M12 20S4 15.2 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15.2 12 20 12 20z",
+  food: "M7 3v7a2.5 2.5 0 0 0 5 0V3 M9.5 3v18 M17 21v-7h-2V7c0-2.5 1-4 2-4z",
+  film: "M4 5h16v14H4z M8 5v14 M16 5v14 M4 9.5h4 M4 14.5h4 M16 9.5h4 M16 14.5h4",
+  place: "M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z M12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
+  briefcase: "M4 8h16v11H4z M9 8V5h6v3 M4 13h16",
+  music: "M9 18V6l10-2v12 M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M16.5 18.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   table: "M4 5h16v14H4z M4 10h16 M4 15h16 M10 5v14",
   canvas: "M3 4h7v6H3z M14 14h7v6h-7z M10 7h4a3 3 0 0 1 3 3v4",
   drawing: "M4 20l1-4L15 5l3 3L8 19z M13 7l3 3 M4 20h4",
@@ -83,6 +93,10 @@ export type IconName = keyof typeof paths;
 
 /** Every icon name, for pickers. */
 export const ICON_NAMES = Object.keys(paths) as IconName[];
+
+/** The icons offered for a type of object; any other name still works. */
+export const TYPE_ICONS: IconName[] = ["file", "user", "book", "folder", "calendar", "lightbulb", "star", "heart", "food", "film", "music", "place",
+  "briefcase", "home", "spark", "tasks", "chat", "image", "key", "device", "palette", "shield", "pin", "link"];
 
 /** The icon a type names by token, or a plain file icon for an unknown token. */
 export function iconFor(token: string): IconName {

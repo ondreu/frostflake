@@ -356,12 +356,12 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_trash", "restore_from_trash",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import",
                     "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template",
-                    "create_object_type", "update_object_type", "remove_object_type", "adopt_object_candidate",
+                    "create_object_type", "create_type_template", "update_object_type", "remove_object_type", "adopt_object_candidate",
                     "set_property_type",
                     "list_versions", "read_version", "recently_deleted", "restore_version",
                     "preview_schema_change", "preview_type_change"}
         if batches:
-            expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
+            expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "create_type_template", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",
                              "undo_batch", "extract_section", "delete_forever", "apply_folder", "undo_folder",
                              "apply_schema_change", "undo_schema_change", "apply_type_change", "undo_type_change"})

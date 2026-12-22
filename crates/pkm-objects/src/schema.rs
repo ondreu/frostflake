@@ -17,6 +17,13 @@ pub enum SchemaChange {
         kind: PropertyKind,
         #[serde(default)]
         preset: Option<Value>,
+        /// The type a link points at.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choices: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stars: Option<u8>,
     },
     Remove {
         key: String,
@@ -25,29 +32,108 @@ pub enum SchemaChange {
         key: String,
         to: String,
     },
+    /// Restates what a property is: its kind, options, stars and link target.
+    /// Only the definition changes; the objects keep their values.
+    Define {
+        key: String,
+        kind: PropertyKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choices: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stars: Option<u8>,
+        /// The value new objects start with; an empty text clears it and an
+        /// absent field leaves it as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset: Option<Value>,
+    },
+    /// Renames one option in the definition and in every object that has it.
+    RenameChoice {
+        key: String,
+        from: String,
+        to: String,
+    },
+    /// Puts a property before another one, or last, in the definition.
+    Move {
+        key: String,
+        #[serde(default)]
+        before: Option<String>,
+    },
+    /// Renames the type: its objects, templates, overview and the links of
+    /// other types follow. Objects stay where they are, so no link breaks.
+    RenameType {
+        to: String,
+        plural: String,
+    },
+    /// Removes the type itself (its templates). Its objects are not changed.
+    RemoveType {},
 }
 
 impl SchemaChange {
     pub fn key(&self) -> &str {
         match self {
-            Self::Add { key, .. } | Self::Remove { key } | Self::Rename { key, .. } => key,
+            Self::Add { key, .. }
+            | Self::Remove { key }
+            | Self::Rename { key, .. }
+            | Self::Define { key, .. }
+            | Self::RenameChoice { key, .. }
+            | Self::Move { key, .. } => key,
+            Self::RemoveType {} | Self::RenameType { .. } => "",
         }
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
         let valid =
             |key| valid_property_key(key) && !VARIABLES.contains(&key) && key != "frostflake";
+        match self {
+            Self::RemoveType {} => return Ok(()),
+            Self::RenameType { to, plural } => {
+                let usable = crate::valid_type_name(to)
+                    && crate::valid_path(plural)
+                    && !plural.contains('/')
+                    && !plural.contains(['[', ']', '|', '#', '?', '*', '<', '>', '"']);
+                return if usable { Ok(()) } else { Err("invalid_type") };
+            }
+            _ => {}
+        }
         if !valid(self.key()) {
             return Err("invalid_property_key");
         }
         match self {
             Self::Rename { key, to } if key == to || !valid(to) => Err("invalid_property_key"),
-            // A typed link requires a target, which the schema-add contract
-            // does not supply. A vault-wide text property can hold wiki links.
             Self::Add {
-                kind: PropertyKind::Link,
+                kind,
+                target,
+                choices,
+                stars,
                 ..
-            } => Err("missing_link_target"),
+            }
+            | Self::Define {
+                kind,
+                target,
+                choices,
+                stars,
+                ..
+            } => {
+                if (*kind == PropertyKind::Link) != target.is_some() {
+                    Err("missing_link_target")
+                } else if !crate::valid_hints(*kind, choices.as_deref(), *stars) {
+                    Err("invalid_choices")
+                } else {
+                    Ok(())
+                }
+            }
+            Self::RenameChoice { from, to, .. }
+                if from == to
+                    || !crate::valid_hints(
+                        PropertyKind::Text,
+                        Some(std::slice::from_ref(to)),
+                        None,
+                    ) =>
+            {
+                Err("invalid_choices")
+            }
             _ => Ok(()),
         }
     }
@@ -78,7 +164,10 @@ fn read_mapping(inner: &str) -> Result<Hash, &'static str> {
 }
 
 fn add_line(change: &SchemaChange, eol: &str) -> Result<String, &'static str> {
-    let SchemaChange::Add { key, kind, preset } = change else {
+    let SchemaChange::Add {
+        key, kind, preset, ..
+    } = change
+    else {
         return Err("invalid_schema_change");
     };
     let Some(value) = preset else {
@@ -88,7 +177,7 @@ fn add_line(change: &SchemaChange, eol: &str) -> Result<String, &'static str> {
     Ok(yaml_line(&yaml_key(key), &value, eol))
 }
 
-fn entry_key(line: &str) -> Option<(&str, usize)> {
+pub(crate) fn entry_key(line: &str) -> Option<(&str, usize)> {
     if line.starts_with([' ', '\t', '#', '-']) {
         return None;
     }
@@ -105,8 +194,13 @@ fn entry_key(line: &str) -> Option<(&str, usize)> {
     valid_property_key(bare).then_some((bare, key.len()))
 }
 
+/// Whether an unindented line starts a new entry, whatever its key looks like.
+fn starts_entry(line: &str) -> bool {
+    !line.trim().is_empty() && !line.starts_with([' ', '\t', '#', '-'])
+}
+
 // A YAML comment starts after whitespace, outside a quoted scalar.
-fn inline_comment(line: &str) -> Option<&str> {
+pub(crate) fn inline_comment(line: &str) -> Option<&str> {
     let mut previous = ' ';
     let mut quote = None;
     let mut chars = line.char_indices();
@@ -134,6 +228,21 @@ fn inline_comment(line: &str) -> Option<&str> {
 /// cannot be edited byte-locally, refuses before any write.
 pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdit, &'static str> {
     change.validate()?;
+    if matches!(
+        change,
+        SchemaChange::Define { .. } | SchemaChange::RemoveType {} | SchemaChange::Move { .. }
+    ) {
+        return Ok(SchemaEdit {
+            splice: None,
+            former_value: None,
+        });
+    }
+    if let SchemaChange::RenameType { to, .. } = change {
+        return Ok(SchemaEdit {
+            splice: Some(plan_value(source, "type", &Value::String(to.clone()))?),
+            former_value: None,
+        });
+    }
     let mut result = SchemaEdit {
         splice: None,
         former_value: None,
@@ -174,6 +283,22 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
             expected.extend(read_mapping(&line)?);
             (inner.len(), inner.len(), line)
         }
+        SchemaChange::Define { .. }
+        | SchemaChange::RemoveType {}
+        | SchemaChange::Move { .. }
+        | SchemaChange::RenameType { .. } => unreachable!(),
+        SchemaChange::RenameChoice { key, from, to } => {
+            if !current.as_ref().is_some_and(|value| {
+                !value.is_null() && crate::json_text(&yaml_to_json(value)) == *from
+            }) {
+                return Ok(result);
+            }
+            result.former_value = Some(Value::String(from.clone()));
+            return Ok(SchemaEdit {
+                splice: Some(plan_value(source, key, &Value::String(to.clone()))?),
+                ..result
+            });
+        }
         SchemaChange::Remove { .. } | SchemaChange::Rename { .. } => {
             let Some(current) = current else {
                 return Ok(result);
@@ -205,7 +330,7 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
                     let mut remove_end = end;
                     for &(start, end) in &ranges[index + 1..] {
                         let line = &inner[start..end];
-                        if entry_key(line).is_some() {
+                        if starts_entry(line) {
                             break;
                         }
                         if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
@@ -225,7 +350,7 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
                     }
                     (start, remove_end, replacement)
                 }
-                SchemaChange::Add { .. } => unreachable!(),
+                _ => unreachable!(),
             }
         }
     };
@@ -248,23 +373,314 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
     Ok(result)
 }
 
+/// Replaces one existing top-level value, keeping its inline comment.
+fn plan_value(source: &str, key: &str, value: &Value) -> Result<ByteSplice, &'static str> {
+    let (bom, _, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
+    let eol = if source[bom..].starts_with("---\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let entries = entries(inner);
+    let mut found = entries.iter().filter(|entry| entry.key == Some(key));
+    let entry = found.next().ok_or("unsupported_frontmatter_layout")?;
+    if found.next().is_some() {
+        return Err("duplicate_key");
+    }
+    let replacement = entry.with_value(inner, &yaml_key(key), value, eol);
+    let mut next = inner.to_owned();
+    next.replace_range(entry.start..entry.end, &replacement);
+    let mut expected = read_mapping(inner)?;
+    let written = read_mapping(&replacement)?;
+    expected.extend(written);
+    let parsed = read_mapping(&next)?;
+    if parsed.len() != expected.len()
+        || parsed
+            .iter()
+            .any(|(key, value)| expected.get(key) != Some(value))
+    {
+        return Err("unsupported_frontmatter_layout");
+    }
+    let offset = bom + 3 + eol.len();
+    Ok(ByteSplice {
+        start_byte: offset + entry.start,
+        end_byte: offset + entry.end,
+        replacement,
+    })
+}
+
+/// One top-level entry, or a run of comment and blank lines between entries.
+struct Entry<'a> {
+    /// `None` for lines that are no plain property.
+    key: Option<&'a str>,
+    /// Where the key ends on its line.
+    width: usize,
+    start: usize,
+    first_end: usize,
+    end: usize,
+}
+
+impl Entry<'_> {
+    fn comment<'t>(&self, inner: &'t str) -> Option<&'t str> {
+        let head = inner[self.start + self.width..self.first_end].trim_end();
+        inline_comment(head)
+    }
+
+    fn with_value(&self, inner: &str, key: &str, value: &Value, eol: &str) -> String {
+        let line = yaml_line(key, value, eol);
+        match self.comment(inner) {
+            Some(comment) if line.trim_end().lines().count() == 1 => {
+                format!("{} {comment}{eol}", line.trim_end())
+            }
+            Some(comment) => format!("{line}{comment}{eol}"),
+            None => line,
+        }
+    }
+}
+
+fn entries(inner: &str) -> Vec<Entry<'_>> {
+    let mut entries: Vec<Entry<'_>> = Vec::new();
+    // Quiet lines join the entry before them only once more of it follows.
+    let mut quiet = 0;
+    for (start, end) in line_spans(inner) {
+        let line = &inner[start..end];
+        let is_quiet = line.trim().is_empty() || line.starts_with('#');
+        if !is_quiet && !starts_entry(line) && entries.len() > quiet {
+            let keep = entries.len() - quiet;
+            entries.truncate(keep);
+            entries[keep - 1].end = end;
+            quiet = 0;
+            continue;
+        }
+        let (key, width) = entry_key(line).map_or((None, 0), |(key, width)| (Some(key), width));
+        entries.push(Entry {
+            key: if is_quiet { None } else { key },
+            width,
+            start,
+            first_end: end,
+            end,
+        });
+        quiet = if is_quiet { quiet + 1 } else { 0 };
+    }
+    entries
+}
+
+/// A planned frontmatter change of one object that gets another type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TypeEdit {
+    #[serde(flatten)]
+    pub splice: ByteSplice,
+    /// The object's own properties the new type does not have (or whose
+    /// value does not fit it). They stay in the object exactly as written.
+    pub kept: Vec<String>,
+}
+
+fn is_empty_value(value: &Yaml) -> bool {
+    match value {
+        Yaml::Null => true,
+        Yaml::String(text) => text.is_empty(),
+        Yaml::Array(items) => items.is_empty(),
+        _ => false,
+    }
+}
+
+/// Maps an object's properties onto another type, entry by entry: comments,
+/// order, unmapped and unknown properties keep their bytes.
+fn map_type(
+    source: &str,
+    destination: &crate::ObjectType,
+    mapping: &std::collections::BTreeMap<String, Option<String>>,
+) -> Result<TypeEdit, &'static str> {
+    let (bom, end, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
+    let eol = if source[bom..].starts_with("---\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let old = read_mapping(inner)?;
+    let value_of = |key: &str| old.get(&Yaml::String(key.to_owned()));
+    let mut moves = std::collections::BTreeMap::<&str, (&str, Option<Value>)>::new();
+    let mut dropped = std::collections::BTreeSet::<&str>::new();
+    let mut targets = std::collections::BTreeSet::<&str>::new();
+    for (from, to) in mapping {
+        if from == "type" || from == "frostflake" {
+            return Err("invalid_property_mapping");
+        }
+        let value = value_of(from).ok_or("unknown_source_property")?;
+        let Some(to) = to else {
+            dropped.insert(from);
+            continue;
+        };
+        let property = destination
+            .properties
+            .iter()
+            .find(|property| property.key == *to)
+            .ok_or("unknown_destination_property")?;
+        if !targets.insert(to) {
+            return Err("duplicate_destination_property");
+        }
+        if value.is_null() {
+            moves.insert(from, (to, None));
+            continue;
+        }
+        let given = yaml_to_json(value);
+        // A value that does not fit stays under its old name.
+        if let Ok(fitted) = property_value(to, property.kind, &given) {
+            moves.insert(from, (to, (fitted != given).then_some(fitted)));
+        }
+    }
+    // A destination name the object already uses is free only once its own
+    // value moves away, is dropped, or is empty.
+    loop {
+        let blocked: Vec<&str> = moves
+            .iter()
+            .filter(|(from, (to, _))| {
+                *from != to
+                    && !dropped.contains(to)
+                    && moves.get(to).is_none_or(|(next, _)| next == to)
+                    && value_of(to)
+                        .is_some_and(|value| moves.contains_key(to) || !is_empty_value(value))
+            })
+            .map(|(from, _)| *from)
+            .collect();
+        if blocked.is_empty() {
+            break;
+        }
+        for from in blocked {
+            moves.remove(from);
+        }
+    }
+    let taken: std::collections::BTreeSet<&str> = moves
+        .iter()
+        .filter(|(from, (to, _))| *from != to)
+        .map(|(_, (to, _))| *to)
+        .collect();
+
+    let mut expected = Hash::new();
+    for (key, value) in &old {
+        let Some(name) = key.as_str() else {
+            expected.insert(key.clone(), value.clone());
+            continue;
+        };
+        if name == "type" {
+            expected.insert(key.clone(), Yaml::String(destination.name.clone()));
+        } else if let Some((to, fitted)) = moves.get(name) {
+            let value = match fitted {
+                Some(value) => read_mapping(&yaml_line("v", value, "\n"))?
+                    .get(&Yaml::String("v".into()))
+                    .cloned()
+                    .unwrap_or(Yaml::Null),
+                None => value.clone(),
+            };
+            expected.insert(Yaml::String((*to).to_owned()), value);
+        } else if !dropped.contains(name) && !taken.contains(name) {
+            expected.insert(key.clone(), value.clone());
+        }
+    }
+
+    let mut next = String::new();
+    for entry in entries(inner) {
+        let raw = &inner[entry.start..entry.end];
+        match entry.key {
+            Some("type") => next.push_str(&entry.with_value(
+                inner,
+                "type",
+                &Value::String(destination.name.clone()),
+                eol,
+            )),
+            Some(key) if moves.contains_key(key) => {
+                let (to, fitted) = &moves[key];
+                match fitted {
+                    Some(value) => {
+                        next.push_str(&entry.with_value(inner, &yaml_key(to), value, eol));
+                    }
+                    None if *to == key => next.push_str(raw),
+                    None => {
+                        next.push_str(&yaml_key(to));
+                        next.push_str(&raw[entry.width..]);
+                    }
+                }
+            }
+            Some(key) if dropped.contains(key) || taken.contains(key) => {
+                if let Some(comment) = entry.comment(inner) {
+                    next.push_str(comment);
+                    next.push_str(eol);
+                }
+            }
+            _ => next.push_str(raw),
+        }
+    }
+    for property in &destination.properties {
+        if expected.contains_key(&Yaml::String(property.key.clone())) {
+            continue;
+        }
+        let key = yaml_key(&property.key);
+        let line = match property.default.as_ref() {
+            Some(value) => yaml_line(&key, value, eol),
+            None => empty_line(&key, property.kind, eol),
+        };
+        expected.extend(read_mapping(&line)?);
+        next.push_str(&line);
+    }
+    let parsed = read_mapping(&next)?;
+    if parsed.len() != expected.len()
+        || parsed
+            .iter()
+            .any(|(key, value)| expected.get(key) != Some(value))
+    {
+        return Err("unsupported_frontmatter_layout");
+    }
+    let kept = expected
+        .iter()
+        .filter_map(|(key, value)| {
+            let key = key.as_str()?;
+            if key == "type" || key == "frostflake" {
+                return None;
+            }
+            let fits = destination
+                .properties
+                .iter()
+                .find(|property| property.key == key)
+                .is_some_and(|property| {
+                    is_empty_value(value)
+                        || property_value(key, property.kind, &yaml_to_json(value)).is_ok()
+                });
+            (!fits).then(|| key.to_owned())
+        })
+        .collect();
+    let mut replacement = format!("---{eol}{next}---");
+    if source[..end].ends_with('\n') {
+        replacement.push_str(eol);
+    }
+    Ok(TypeEdit {
+        splice: ByteSplice {
+            start_byte: bom,
+            end_byte: end,
+            replacement,
+        },
+        kept,
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TypeChangeMode {
     Map {
-        /// Every named old key is mapped to a destination key or dropped.
+        /// Every named old key is mapped to a destination key or dropped
+        /// (`null`). Keys that are not named stay in the object as they are.
         mapping: std::collections::BTreeMap<String, Option<String>>,
     },
     Template,
 }
 
-/// Replaces the frontmatter while preserving the original BOM and body.
-/// The new type's schema supplies defaults for unmapped destination keys.
+/// Gives an object another type while preserving the original BOM and body.
+/// The new type's schema supplies defaults for unmapped destination keys;
+/// only the `template` mode drops the object's old properties.
 pub fn plan_type_frontmatter(
     source: &str,
     destination: &crate::ObjectType,
     mode: &TypeChangeMode,
-) -> Result<ByteSplice, &'static str> {
+) -> Result<TypeEdit, &'static str> {
     let (bom, end, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
     let old = read_mapping(inner)?;
     if !old
@@ -273,32 +689,8 @@ pub fn plan_type_frontmatter(
     {
         return Err("untyped_note");
     }
-    let mut mapped = std::collections::BTreeMap::new();
     if let TypeChangeMode::Map { mapping } = mode {
-        for (from, to) in mapping {
-            if from == "type" || from == "frostflake" {
-                return Err("invalid_property_mapping");
-            }
-            let value = old
-                .get(&Yaml::String(from.clone()))
-                .ok_or("unknown_source_property")?;
-            if let Some(to) = to {
-                let property = destination
-                    .properties
-                    .iter()
-                    .find(|property| property.key == *to)
-                    .ok_or("unknown_destination_property")?;
-                let value = if value.is_null() {
-                    Value::Null
-                } else {
-                    property_value(to, property.kind, &yaml_to_json(value))
-                        .map_err(|_| "property_kind_mismatch")?
-                };
-                if mapped.insert(to.as_str(), value).is_some() {
-                    return Err("duplicate_destination_property");
-                }
-            }
-        }
+        return map_type(source, destination, mapping);
     }
     let eol = if source[bom..].starts_with("---\r\n") {
         "\r\n"
@@ -313,10 +705,7 @@ pub fn plan_type_frontmatter(
     ));
     for property in &destination.properties {
         let key = yaml_key(&property.key);
-        match mapped
-            .get(property.key.as_str())
-            .or(property.default.as_ref())
-        {
+        match property.default.as_ref() {
             Some(value) => replacement.push_str(&yaml_line(&key, value, eol)),
             None => replacement.push_str(&empty_line(&key, property.kind, eol)),
         }
@@ -325,10 +714,13 @@ pub fn plan_type_frontmatter(
     if source[..end].ends_with('\n') {
         replacement.push_str(eol);
     }
-    Ok(ByteSplice {
-        start_byte: bom,
-        end_byte: end,
-        replacement,
+    Ok(TypeEdit {
+        splice: ByteSplice {
+            start_byte: bom,
+            end_byte: end,
+            replacement,
+        },
+        kept: Vec::new(),
     })
 }
 
@@ -547,89 +939,201 @@ fn insert_json_entry(text: &str, property: &str, kind: &str) -> String {
     format!("{}{entry}{}", &text[..open + 1], &text[open + 1..])
 }
 
-/// Plans a schema edit to a definition, including a link property's target
-/// in the template's namespaced metadata.
+/// Plans a schema edit to a definition: its plain line and what the
+/// `frostflake:` block says about the property.
 pub fn plan_template_schema_edit(
     source: &str,
     action: &SchemaChange,
 ) -> Result<SchemaEdit, &'static str> {
     let mut edit = plan_schema_edit(source, action)?;
-    if matches!(action, SchemaChange::Add { .. })
-        || !crate::definition_of(source).is_some_and(|definition| {
-            definition
-                .properties
-                .iter()
-                .any(|property| property.key == action.key() && property.target.is_some())
-        })
-    {
+    if matches!(action, SchemaChange::RemoveType {}) {
         return Ok(edit);
     }
-
+    if let SchemaChange::Move { key, before } = action {
+        let moved = move_entry(source, key, before.as_deref())?;
+        edit.splice = (moved != source).then(|| difference(source, &moved));
+        return Ok(edit);
+    }
     let mut updated = source.to_owned();
     if let Some(splice) = &edit.splice {
         updated.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
     }
-    let (_, _, inner) = frontmatter_block(&updated).ok_or("invalid_frontmatter")?;
-    let offset = inner.as_ptr() as usize - updated.as_ptr() as usize;
-    let mut inside_definition = false;
-    let mut links_indent = None;
-    let mut span = None;
-    for (start, end) in line_spans(inner) {
-        let line = &inner[start..end];
-        let field = line.trim_start_matches(' ');
-        let indent = line.len() - field.len();
-        let Some((key, width)) = entry_key(field) else {
-            continue;
-        };
-        if indent == 0 {
-            inside_definition = key == "frostflake";
-            links_indent = None;
-        } else if inside_definition {
-            if let Some(parent) = links_indent {
-                if indent <= parent {
-                    links_indent = None;
-                } else if key == action.key() {
-                    span = Some((start + indent, start + indent + width, start, end));
-                    break;
-                }
-            }
-            if key == "links" {
-                links_indent = Some(indent);
-            }
-        }
+    if let SchemaChange::RenameType { plural, .. } = action {
+        let plural = pkm_template::yaml_scalar(plural);
+        updated = crate::block::set(&updated, None, "plural", Some(&plural))?;
+        edit.splice = Some(difference(source, &updated));
+        return Ok(edit);
     }
-    let (key_start, key_end, line_start, line_end) =
-        span.ok_or("unsupported_frontmatter_layout")?;
-    match action {
-        SchemaChange::Rename { to, .. } => {
-            updated.replace_range(offset + key_start..offset + key_end, &yaml_key(to))
-        }
-        SchemaChange::Remove { .. } => {
-            let suffix = &inner[key_end..line_end];
-            let comment = inline_comment(suffix);
-            let indentation = &inner[line_start..key_start];
-            let replacement =
-                comment.map_or_else(String::new, |comment| format!("{indentation}{comment}"));
-            updated.replace_range(offset + line_start..offset + line_end, &replacement);
-        }
-        SchemaChange::Add { .. } => unreachable!(),
-    }
-    let definition = crate::definition_of(&updated).ok_or("invalid_frontmatter")?;
-    if definition
-        .properties
-        .iter()
-        .any(|property| property.key == action.key())
-    {
-        return Err("unsupported_frontmatter_layout");
-    }
-    if let SchemaChange::Rename { to, .. } = action
-        && !definition
+    let before = crate::definition_of(source);
+    let known = before.as_ref().and_then(|definition| {
+        definition
             .properties
             .iter()
-            .any(|property| property.key == *to && property.target.is_some())
+            .find(|property| property.key == action.key())
+    });
+    let mut property = crate::Property {
+        key: action.key().to_owned(),
+        ..Default::default()
+    };
+    if let Some(known) = known {
+        property.kind = known.kind;
+        property.target.clone_from(&known.target);
+        property.choices.clone_from(&known.choices);
+        property.stars = known.stars;
+    }
+    match action {
+        SchemaChange::Add {
+            kind,
+            target,
+            choices,
+            stars,
+            ..
+        }
+        | SchemaChange::Define {
+            kind,
+            target,
+            choices,
+            stars,
+            ..
+        } => {
+            property.kind = *kind;
+            property.target.clone_from(target);
+            property.choices.clone_from(choices);
+            property.stars = *stars;
+        }
+        SchemaChange::Rename { to, .. } => property.key.clone_from(to),
+        SchemaChange::RenameChoice { from, to, .. } => {
+            let choices = property.choices.as_mut().ok_or("unknown_choice")?;
+            if !choices.contains(from) {
+                return Err("unknown_choice");
+            }
+            // Renaming onto another option joins the two.
+            let merged = choices.contains(to);
+            choices.retain(|choice| !merged || choice != from);
+            for choice in choices.iter_mut().filter(|choice| *choice == from) {
+                choice.clone_from(to);
+            }
+        }
+        SchemaChange::Remove { .. }
+        | SchemaChange::RemoveType {}
+        | SchemaChange::Move { .. }
+        | SchemaChange::RenameType { .. } => {}
+    }
+    if let SchemaChange::Define {
+        key,
+        kind,
+        preset: Some(preset),
+        ..
+    } = action
     {
+        let empty = preset.is_null() || preset.as_str().is_some_and(str::is_empty);
+        let value = if empty {
+            Value::Null
+        } else {
+            property_value(key, *kind, preset).map_err(|_| "property_kind_mismatch")?
+        };
+        let current = known
+            .and_then(|known| known.preset.as_ref())
+            .map_or(Value::Null, yaml_to_json);
+        if value != current {
+            let splice = plan_value(&updated, key, &value)?;
+            updated.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
+        }
+    }
+    for section in crate::SECTIONS {
+        if !matches!(
+            action,
+            SchemaChange::Add { .. } | SchemaChange::Define { .. }
+        ) && known.is_none()
+        {
+            break;
+        }
+        if property.key != action.key() || matches!(action, SchemaChange::Remove { .. }) {
+            updated = crate::block::set(&updated, Some(section), action.key(), None)?;
+        }
+        if !matches!(action, SchemaChange::Remove { .. }) {
+            let value = crate::section_value(section, &property, "");
+            updated = crate::block::set(&updated, Some(section), &property.key, value.as_deref())?;
+        }
+    }
+    if updated == source {
+        edit.splice = None;
+        return Ok(edit);
+    }
+    let after = crate::definition_of(&updated).ok_or("invalid_frontmatter")?;
+    let landed = after
+        .properties
+        .iter()
+        .find(|candidate| candidate.key == property.key);
+    let consistent = match action {
+        SchemaChange::Remove { .. } => landed.is_none(),
+        _ => {
+            landed.is_some_and(|landed| {
+                landed.target == property.target
+                    && landed.choices == property.choices
+                    && landed.stars == property.stars
+            }) && (property.key == action.key()
+                || after.properties.iter().all(|p| p.key != action.key()))
+        }
+    };
+    if !consistent {
         return Err("unsupported_frontmatter_layout");
     }
+    edit.splice = Some(difference(source, &updated));
+    Ok(edit)
+}
+
+/// The frontmatter with one property's lines moved, everything else as it was.
+fn move_entry(source: &str, key: &str, before: Option<&str>) -> Result<String, &'static str> {
+    let (_, _, inner) = frontmatter_block(source).ok_or("unknown_property")?;
+    read_mapping(inner)?;
+    let entries = entries(inner);
+    let find = |name: &str| entries.iter().find(|entry| entry.key == Some(name));
+    let moving = find(key).ok_or("unknown_property")?;
+    let lines = &inner[moving.start..moving.end];
+    let to = match before {
+        Some(before) if before == key => return Ok(source.to_owned()),
+        Some(before) => find(before).ok_or("unknown_property")?.start,
+        // Last among the properties: before the definition block when it closes the list.
+        None => entries
+            .iter()
+            .rev()
+            .find(|entry| entry.key.is_some_and(|name| name != "frostflake"))
+            .map_or(inner.len(), |entry| entry.end),
+    };
+    let base = inner.as_ptr() as usize - source.as_ptr() as usize;
+    let (start, end, to) = (base + moving.start, base + moving.end, base + to);
+    if !lines.ends_with('\n') {
+        return Err("unsupported_frontmatter_layout");
+    }
+    Ok(if to <= start {
+        [&source[..to], lines, &source[to..start], &source[end..]].concat()
+    } else {
+        [&source[..start], &source[end..to], lines, &source[to..]].concat()
+    })
+}
+
+/// Another type's template after a rename: links to `from` point at `to`.
+pub fn plan_link_retarget(
+    source: &str,
+    from: &str,
+    to: &str,
+) -> Result<Option<ByteSplice>, &'static str> {
+    let Some(definition) = crate::definition_of(source) else {
+        return Ok(None);
+    };
+    let mut updated = source.to_owned();
+    for property in &definition.properties {
+        if property.target.as_deref() == Some(from) {
+            let target = pkm_template::yaml_scalar(to);
+            updated = crate::block::set(&updated, Some("links"), &property.key, Some(&target))?;
+        }
+    }
+    Ok((updated != source).then(|| difference(source, &updated)))
+}
+
+/// The one splice that turns `source` into `updated`.
+fn difference(source: &str, updated: &str) -> ByteSplice {
     let prefix = source
         .chars()
         .zip(updated.chars())
@@ -643,12 +1147,175 @@ pub fn plan_template_schema_edit(
         .take_while(|(before, after)| before == after)
         .map(|(character, _)| character.len_utf8())
         .sum::<usize>();
-    edit.splice = Some(ByteSplice {
+    ByteSplice {
         start_byte: prefix,
         end_byte: source.len() - suffix,
         replacement: updated[prefix..updated.len() - suffix].into(),
-    });
-    Ok(edit)
+    }
+}
+
+/// The type's overview (`.base`) after a schema change: a new property gets a
+/// column, a removed one loses its column, a renamed one keeps its columns,
+/// sorting, grouping, label and filters. Every other line stays as it is; a
+/// file that cannot be edited this way is returned unchanged.
+pub fn plan_base_schema_edit(source: &str, type_name: &str, change: &SchemaChange) -> String {
+    let next = match change {
+        SchemaChange::Define { .. } | SchemaChange::RemoveType {} => return source.to_owned(),
+        SchemaChange::RenameType { to, .. } => source.replace(
+            &format!("type == \"{type_name}\""),
+            &format!("type == \"{to}\""),
+        ),
+        _ => edit_base_lines(source, change),
+    };
+    let reads = |text: &str| YamlLoader::load_from_str(text).is_ok_and(|docs| docs.len() == 1);
+    if reads(source) && reads(&next) {
+        next
+    } else {
+        source.to_owned()
+    }
+}
+
+fn edit_base_lines(source: &str, change: &SchemaChange) -> String {
+    let key = change.key();
+    let eol = eol_of(source);
+    let bare = |text: &str| {
+        let text = text.trim().trim_matches(['"', '\'']);
+        text.strip_prefix("note.").unwrap_or(text) == key
+    };
+    let mut out: Vec<String> = Vec::new();
+    // The `order:` list being read: its indentation, and whether it is the
+    // first view's.
+    let mut order: Option<usize> = None;
+    let mut orders = 0;
+    let mut last_column: Option<(usize, usize)> = None;
+    let mut root = String::new();
+    let mut expressions: Option<usize> = None;
+    for line in source.split_inclusive('\n') {
+        let text = line.trim_end();
+        let indent = text.len() - text.trim_start_matches(' ').len();
+        let content = text.trim_start();
+        if indent == 0 && !content.is_empty() && !content.starts_with(['-', '#']) {
+            content
+                .split(':')
+                .next()
+                .unwrap_or_default()
+                .clone_into(&mut root);
+        }
+        let entry = content.trim_start_matches("- ");
+        if order.is_some_and(|at| !content.is_empty() && (indent < at || !content.starts_with('-')))
+        {
+            order = None;
+        }
+        if expressions.is_some_and(|at| {
+            !content.is_empty() && (indent < at || (indent == at && !content.starts_with('-')))
+        }) {
+            expressions = None;
+        }
+        if entry.starts_with("order:") {
+            orders += 1;
+            order = Some(indent);
+            out.push(line.to_owned());
+            continue;
+        }
+        if entry.starts_with("filters:") || (indent == 0 && entry.starts_with("formulas:")) {
+            expressions = Some(indent);
+        }
+        if order.is_some() && content.starts_with('-') {
+            if orders == 1 {
+                last_column = Some((out.len(), indent));
+            }
+            if bare(&content[1..]) {
+                match change {
+                    SchemaChange::Remove { .. } => {
+                        if orders == 1 {
+                            last_column = out.len().checked_sub(1).map(|at| (at, indent));
+                        }
+                        continue;
+                    }
+                    SchemaChange::Rename { to, .. } => {
+                        out.push(line.replacen(key, to, 1));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let SchemaChange::Rename { to, .. } = change {
+            if expressions.is_some() {
+                out.push(rename_identifier(line, key, to));
+                continue;
+            }
+            let named = entry.strip_prefix("property:").is_some_and(bare)
+                || (matches!(root.as_str(), "properties" | "summaries")
+                    && indent > 0
+                    && entry.split_once(':').is_some_and(|(name, _)| bare(name)));
+            if named {
+                let at = line.len() - line.trim_start().len();
+                let from = if entry.starts_with("property:") {
+                    line.find("property:").map_or(at, |at| at + 9)
+                } else {
+                    at
+                };
+                out.push(format!(
+                    "{}{}",
+                    &line[..from],
+                    line[from..].replacen(key, to, 1)
+                ));
+                continue;
+            }
+        }
+        if let SchemaChange::RenameChoice { from, to, .. } = change
+            && expressions.is_some()
+            && rename_identifier(line, key, "\u{0}") != line
+        {
+            let quoted = |text: &str| serde_json::to_string(text).expect("a string serializes");
+            out.push(line.replace(&quoted(from), &quoted(to)));
+            continue;
+        }
+        out.push(line.to_owned());
+    }
+    if matches!(change, SchemaChange::Add { .. })
+        && let Some((at, indent)) = last_column
+    {
+        if !out[at].ends_with('\n') {
+            out[at].push_str(eol);
+        }
+        out.insert(
+            at + 1,
+            format!("{}- {}{eol}", " ".repeat(indent), yaml_key(key)),
+        );
+    }
+    out.concat()
+}
+
+/// `key` as a name in a filter or formula, outside quoted text and never as a
+/// member of something else (`file.name`), except for `note.<key>`.
+fn rename_identifier(line: &str, key: &str, to: &str) -> String {
+    let word = |character: char| character.is_alphanumeric() || character == '_';
+    let mut out = String::with_capacity(line.len());
+    let mut quoted = false;
+    let mut at = 0;
+    while let Some(character) = line[at..].chars().next() {
+        if character == '"' {
+            quoted = !quoted;
+        }
+        let before = line[..at].chars().next_back();
+        let after = line[at..].strip_prefix(key).map(|rest| rest.chars().next());
+        if !quoted
+            && let Some(after) = after
+            && !before.is_some_and(word)
+            && !after.is_some_and(word)
+            && (before != Some('.') || line[..at].ends_with("note."))
+            && after != Some(':')
+        {
+            out.push_str(to);
+            at += key.len();
+            continue;
+        }
+        out.push(character);
+        at += character.len_utf8();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -676,6 +1343,9 @@ mod tests {
             key: "weight".into(),
             kind: PropertyKind::Number,
             preset: Some(json!(3)),
+            target: None,
+            choices: None,
+            stars: None,
         };
         let edit = plan_schema_edit(source, &add).unwrap().splice.unwrap();
         assert_eq!((edit.start_byte, edit.end_byte), (3, 3));

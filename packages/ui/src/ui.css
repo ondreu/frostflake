@@ -1239,3 +1239,10 @@ dialog.task-dialog::backdrop { background: rgba(26, 25, 22, .22); }
   font-size: var(--type-label); line-height: 1.2; letter-spacing: .07em; text-transform: uppercase;
   color: var(--color-text-muted); font-weight: 600;
 }
+.side .new-object-menu { right: auto; width: 264px; max-height: min(560px, 72dvh); }
+.new-object-menu button:has(small) { height: auto; padding-block: 5px; }
+.new-object-menu button > span { min-width: 0; text-align: start; }
+.new-object-menu small { display: block; color: var(--muted); font-weight: 400; }
+.new-object-menu [data-apart] { position: relative; margin-top: 5px; }
+.new-object-menu [data-apart]::before { content: ""; position: absolute; inset: -4px 10px auto; border-top: 1px solid var(--line); }
+.new-obj .down-icon { transform: rotate(90deg); width: 13px; height: 13px; }

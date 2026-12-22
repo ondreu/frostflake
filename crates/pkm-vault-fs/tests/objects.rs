@@ -376,22 +376,26 @@ fn book_kind() -> pkm_objects::ObjectType {
                 kind: PropertyKind::Text,
                 target: None,
                 default: None,
+                ..Default::default()
             },
             Property {
                 key: "status".into(),
                 kind: PropertyKind::Text,
                 target: None,
                 default: Some(serde_json::json!("to-read")),
+                ..Default::default()
             },
             Property {
                 key: "rating".into(),
                 kind: PropertyKind::Number,
                 target: None,
                 default: None,
+                ..Default::default()
             },
         ],
         view: Default::default(),
         template_body: Some("# {{title}}\n\n## Summary\n".into()),
+        ..Default::default()
     }
 }
 
@@ -471,6 +475,7 @@ fn updating_a_type_keeps_a_hand_edited_template_in_step() {
         kind: pkm_objects::PropertyKind::Number,
         target: None,
         default: None,
+        ..Default::default()
     });
     next.properties[0].key = "writer".into();
     let receipt = vault.update_type("Book", next, &revision, false).unwrap();
@@ -894,6 +899,7 @@ fn property_types_are_inferred_from_notes_and_recorded_on_first_define() {
         kind: pkm_objects::PropertyKind::Number,
         target: None,
         default: None,
+        ..Default::default()
     });
     vault.create_type(kind, false).unwrap();
     let registry = vault.property_types().unwrap();

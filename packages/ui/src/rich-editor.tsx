@@ -27,6 +27,7 @@ import { infoWithHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
+import { ObjectLinks, ObjectProperties } from "./object-page";
 import { PhoneNoteChips } from "./phone-note";
 import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
@@ -4394,8 +4395,14 @@ export default function RichEditor(props: PreviewProps) {
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
   const showCard = base !== null && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
-  const propertiesInSide = settings.propertyPlacement === "side" && props.propertiesTarget !== undefined;
-  const propertyCard = showCard && settings.propertyPlacement !== "hidden" && (
+  // An object's page: its type's properties, in place, and what links to it.
+  const objectType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
+  const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties}
+    propertyTypes={propertyTypes} canWrite={canWrite} relativeDates={settings.relativeDates} onEdit={(edit) => controller.editProperties(edit)}
+    onOpen={(path) => openPath(path)} onTypeChanged={props.objects!.onTypeChanged && ((said) => void controller.flush().then(() => props.objects!.onTypeChanged!(said)))} /> : null;
+  const placement = props.objects ? settings.objectProperties : settings.propertyPlacement;
+  const propertiesInSide = placement === "side" && props.propertiesTarget !== undefined;
+  const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter">{objectPage}</div> :
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
       {properties && <PropertiesCard properties={properties} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
@@ -4431,7 +4438,7 @@ export default function RichEditor(props: PreviewProps) {
   const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phoneType = phone ? declaredObjectType : null;
-  const phoneChips = phone && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
+  const phoneChips = phone && !objectPage && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
     type={phoneType} onType={props.onChangeType} /> : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
   // Finding 9: comments float beside the text, level with their anchors (a
@@ -4641,16 +4648,17 @@ export default function RichEditor(props: PreviewProps) {
         {properties?.properties?.length === 0 && <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>}
         {propertyCard}
       </>, props.propertiesTarget) : null)
-        : phone || !propertyCard || titleBlock ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
+        : (phone && !objectPage) || !propertyCard || titleBlock ? null : objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       {!titleBlock && phoneChips}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
+        {objectType && !host.cardOnly && <ObjectLinks host={host} path={note.path} type={objectType} types={props.objects!.types} refresh={taskRefresh} canWrite={canWrite} onOpen={(path) => openPath(path)} onStatus={onStatus} />}
       </ViewContext.Provider>
       {/* The note's title (its first # heading) stays above the properties. */}
-      {titleBlock && propertyCard && !propertiesInSide && !phone && createPortal(
+      {titleBlock && propertyCard && !propertiesInSide && (!phone || objectPage) && createPortal(
         <div className="block-controls props-after-title" contentEditable={false}>
-          <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>
+          {objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
         </div>, titleBlock)}
       {titleBlock && phoneChips && createPortal(phoneChips, titleBlock)}
       {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {

@@ -23,19 +23,23 @@ function usePaths(host: NoteHost, refresh: number): { paths: string[] | null; er
   return state;
 }
 
+const isOpen = (id: string) => { try { return localStorage.getItem(`pkm-objects-${id}`) === "open"; } catch { return false; } };
+
 /** Objects of an object notebook. A type row opens its view; a file kind lists its files here. */
-export function ObjectsPanel({ host, types, current, open, refresh, canWrite, onImported }: {
+export function ObjectsPanel({ host, types, current, open, refresh, canWrite, onImported, onNew, onNewType }: {
   host: NoteHost;
   types: ObjectType[];
   current?: string;
   open: (path: string) => void;
   refresh: number;
   canWrite: boolean;
+  /** Makes an object of the type; makes a type. */
+  onNew?: (type: string) => void;
+  onNewType?: () => void;
   /** A file was imported by a drop: the shell refreshes and says so. */
   onImported?: (message: string) => void;
 }) {
   const { paths, error } = usePaths(host, refresh);
-  const phone = useIsMobile();
   const [drilled, setDrilled] = useState<string | null>(null);
   const [missing, setMissing] = useState<ObjectType | null>(null);
   const [problem, setProblem] = useState("");
@@ -43,10 +47,30 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
   const [dropping, setDropping] = useState(false);
   const rows = objectRows(types, paths ?? [], t);
   const opened = rows.find((row) => row.id === drilled);
-  // The phone keeps kinds without a file folded away; the types always show, so each can be filled.
-  const unused = (row: ObjectRow) => phone && !!paths && row.kind !== "type" && row.count === 0;
-  const shownRows = rows.filter((row) => !unused(row));
-  const emptyRows = rows.filter(unused);
+  const here = (row: ObjectRow) => row.kind === "type" && row.type.base === current;
+  const typeRows = rows.filter((row) => row.kind === "type");
+  // A type without an object waits in a fold, unless it is open or nothing else would show.
+  const waiting = (row: ObjectRow) => !!paths && row.count === 0 && !here(row);
+  const filled = typeRows.every(waiting) ? typeRows : typeRows.filter((row) => !waiting(row));
+  const empty = typeRows.filter((row) => !filled.includes(row));
+  const files = rows.filter((row) => row.kind === "files" && (row.count > 0 || !!row.type || !paths));
+
+  const list = (items: ObjectRow[]) => <ul className="tree">{items.map((row) => {
+    const target = row.type?.base;
+    const on = target !== undefined && target === current;
+    return <li key={row.id} className="object-item" data-kind={row.kind}>
+      <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind}
+        data-base={target} data-open-path={target} aria-current={on} style={{ paddingLeft: 10 }} onClick={() => choose(row)}>
+        <Icon name={iconFor(row.icon)} /><span>{row.label}</span>
+        {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
+      </button>
+      {on && row.kind === "type" && onNew && canWrite && <button type="button" className="icobtn object-add" data-object-add={row.type.name}
+        aria-label={t("objects.newType", "New {type}", { type: row.type.name })} title={t("objects.newType", "New {type}", { type: row.type.name })} onClick={() => onNew(row.type.name)}><Icon name="plus" /></button>}
+    </li>;
+  })}</ul>;
+  const fold = (id: string, label: string, count: number, items: ObjectRow[]) => items.length > 0 && <details className="objects-fold" data-fold={id} open={isOpen(id)}
+    onToggle={(event) => { try { localStorage.setItem(`pkm-objects-${id}`, event.currentTarget.open ? "open" : ""); } catch { /* not kept */ } }}>
+    <summary><Icon name="chevron" /><span>{label}</span><em className="count">{count}</em></summary>{list(items)}</details>;
 
   useEffect(() => { setMissing(null); setProblem(""); }, [refresh]);
 
@@ -121,21 +145,13 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
       }}
       onDragLeave={() => setDropping(false)}
       onDrop={(event) => void drop(event)}>
-      {!opened && [shownRows, emptyRows].map((group, at) => {
-        const list = <ul className="tree" key={at}>{group.map((row) => {
-          const target = row.kind === "type" ? row.type.base : row.type?.base;
-          return <li key={row.id}>
-            <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind}
-              data-base={target} aria-current={target !== undefined && target === current}
-              style={{ paddingLeft: 10 }} onClick={() => choose(row)}>
-              <Icon name={iconFor(row.icon)} /><span>{row.label}</span>
-              {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
-            </button>
-          </li>;
-        })}</ul>;
-        if (!at || !group.length) return group.length ? list : null;
-        return <details className="objects-empty" key={at}><summary>{t("objects.empty", "Empty · {count}", { count: group.length })}</summary>{list}</details>;
-      })}
+      {!opened && <>
+        <h2 className="cap object-kind-head">{t("objects.title", "Objects")}</h2>
+        {list(filled)}
+        {onNewType && canWrite && <button type="button" className="row object-new-type" data-new-type onClick={onNewType}><Icon name="plus" /><span>{t("objects.newTypeTitle", "New type")}</span></button>}
+        {fold("empty", t("objects.emptySoFar", "Empty so far"), empty.length, empty)}
+        {fold("files", t("objects.tablesAndFiles", "Tables and files"), files.reduce((sum, row) => sum + row.count, 0), files)}
+      </>}
       {opened && opened.kind === "files" && <section aria-label={opened.label}>
         <button type="button" className="row tree-row object-back" onClick={() => setDrilled(null)}>
           <Icon name="chevron" className="back-icon" /><span>{t("objects.allObjects", "All objects")}</span>
