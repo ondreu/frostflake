@@ -3,7 +3,7 @@ import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPla
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
@@ -79,6 +79,19 @@ export const tauriHost: NoteHost = {
   hearthArtifactRead: (id) => invoke<ArtifactSnapshot>("hearth_artifact_read", { id }),
   hearthArtifactWrite: (id, fileRevision, edit) =>
     invoke<ArtifactSnapshot>("hearth_artifact_write", { id, fileRevision, edit }),
+  aiFiles: {
+    list: (folder) => invoke<string[]>("ai_files_list", { folder }),
+    read: (paths) => invoke<({ text: string; revision: string } | null)[]>("ai_files_read", { paths }),
+    write: (path, text, expected) => invoke<string>("ai_file_write", { path, text, expected }),
+    trash: (path, expected) => invoke<string>("ai_file_trash", { path, expected }),
+  },
+  ...(/Android|iPhone|iPad/i.test(navigator.userAgent) ? {} : { localAgents: {
+    read: () => invoke<{ place: string; agents: LocalAgent[] }>("local_agents"),
+    add: (agent: LocalAgent, place: string) => invoke<boolean>("add_local_agent", { agent, place }),
+    remove: (name: string) => invoke<void>("remove_local_agent", { name }),
+    pickFolder: (title: string) => invoke<string | null>("pick_folder", { title }),
+  } }),
+  fetchPage: (url) => invoke<{ url: string; html: string }>("fetch_page", { url }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
   async moveNote(path, revision, newPath) {

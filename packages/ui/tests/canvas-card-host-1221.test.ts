@@ -57,7 +57,7 @@ const WRITERS = [
   "ensureObjectBase", "pin", "unpin", "movePinned", "applyTagRename",
   "applySchemaChange", "undoSchemaChange", "applyTypeChange", "undoTypeChange",
   "moveFolder", "renameFolder", "deleteFolder", "undoFolder", "createBaseFile",
-  "addTask", "planCommentAdd", "planCommentEdit", "planCommentRemove", "listComments",
+  "addTask", "aiFiles", "localAgents", "fetchPage", "planCommentAdd", "planCommentEdit", "planCommentRemove", "listComments",
 ];
 
 function writeHost() {

@@ -1246,7 +1246,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .ai-history-foot { margin-block-start: auto; display: grid; gap: 2px; padding-block-start: var(--space-2); border-block-start: 1px solid var(--color-border); }
 .ai-history-label { padding-inline: var(--space-2); color: var(--color-text-muted); font-size: var(--type-meta); }
 .ai-history-foot button span { flex: 1; text-align: start; }
-.ai-planned-tag { color: var(--color-text-muted); font-size: var(--type-meta); }
 .ai-back { transform: rotate(180deg); }
 /* Phone: the workspace fills the screen above the dock, and the history replaces the chat. */
 .phone-tab:has(> .phone-agent) { display: flex; flex-direction: column; }
@@ -1275,7 +1274,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .ai-composer-foot small { color: var(--color-text-muted); font-size: var(--type-meta); }
 @media (max-width: 900px) { .ai-history { width: 168px; flex-basis: 168px; } }
 .glacier-shell .doc-scroll:has(.ai-workspace) { padding: 0; overflow: hidden; }
-.glacier-shell .doc-inner:has(.ai-workspace) { max-width: 100%; height: calc(100dvh - 96px); }
+.glacier-shell .doc-inner:has(.ai-workspace) { max-width: 100%; height: 100%; }
 
 
 .u-table table { width: 100%; }
@@ -1494,8 +1493,8 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-msg.assistant .canvas-md { font-size: var(--type-ui); line-height: 1.6; }
 .ai-msg.assistant .canvas-md > :first-child { margin-block-start: 0; }
 .ai-msg.assistant .canvas-md > :last-child { margin-block-end: 0; }
-.ai-streaming::after { content: "▍"; margin-inline-start: 1px; color: var(--color-text-muted); animation: ai-caret 1s steps(2) infinite; }
-@keyframes ai-caret { 50% { opacity: 0; } }
+.ai-streaming::after { content: "▍"; margin-inline-start: 1px; color: var(--color-text-muted); animation: ai-streaming 1s steps(2) infinite; }
+@keyframes ai-streaming { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ai-streaming::after { animation: none; } }
 .ai-attached, .ai-attach-chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding: 0 var(--space-2); min-height: 24px; border-radius: var(--radius-pill); border: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: var(--type-meta); background: var(--color-surface); }
 .ai-attach-chip .icobtn { width: 20px; height: 20px; min-height: 20px; padding: 0; }
@@ -1520,7 +1519,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-share header b { flex: 1; min-width: 0; font-size: var(--type-ui); overflow-wrap: anywhere; }
 .ai-share header small, .ai-share-size { color: var(--color-text-muted); font-size: var(--type-meta); }
 .ai-share ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--type-meta); color: var(--color-text-secondary); }
-.ai-share:not(.pending) ul { display: none; }
 .ai-share li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
 .ai-share li .ai-share-size { margin-left: auto; }
 .ai-share footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -1536,10 +1534,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-history-list li:hover .icobtn, .ai-history-list li:focus-within .icobtn, .ai-workspace.phone .ai-history-list li .icobtn { opacity: 1; }
 .ai-history-item { flex: 1; min-width: 0; justify-content: flex-start; min-height: var(--control-height); padding-inline: var(--space-2); border: 0; background: transparent; box-shadow: none; color: var(--color-text-secondary); font-weight: 450; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .ai-history-list li.current .ai-history-item { color: var(--color-text); font-weight: 600; }
-.ai-tools-list { display: grid; gap: var(--space-2); padding: var(--space-2); font-size: var(--type-meta); color: var(--color-text-secondary); }
-.ai-tools-list p { margin: 0; }
-.ai-tools-list ul { margin: 0; padding-inline-start: var(--space-4); }
-.ai-tools-list .seg { flex-wrap: wrap; }
 .ai-composer.compact { width: auto; margin: var(--space-2); }
 .ai-composer.compact textarea { min-height: 32px; }
 .ai-stop { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; padding: 0 var(--space-3); }

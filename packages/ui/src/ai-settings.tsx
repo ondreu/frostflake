@@ -1,11 +1,13 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  aiKeyRemembered, aiKeyStorage, aiReady, hasAiKey, loadAiKey, PROVIDER_URLS, readAiConfig, readAiKey, subscribeAiConfig, writeAiConfig, writeAiKey,
-  type AiConfig, type AiProviderKind, type AiWriteMode,
+  addressOf, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
+  shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
 } from "./ai-config";
+import { openAi } from "./ai-open";
+import { SEARCHERS } from "./ai-research";
 import { listModels } from "./ai-providers";
 import { t } from "./i18n";
-import { SetCard } from "./settings";
+import { SetCard, useSettings } from "./settings";
 
 /** The saved AI setup and whether a chat can start; re-renders on any change. */
 export function useAiSetup(): { config: AiConfig; hasKey: boolean; ready: boolean } {
@@ -35,22 +37,86 @@ function Segments<T extends string>({ label, value, options, onChange }: {
   );
 }
 
-const MODES: { value: AiWriteMode; label: string; hint: string }[] = [
-  { value: "read", label: t("ai.mode.read", "Read only"), hint: t("ai.mode.readHint", "The AI reads and searches; it cannot change anything.") },
-  { value: "confirm", label: t("ai.mode.confirm", "Ask first"), hint: t("ai.mode.confirmHint", "Each change is shown and written only when you apply it.") },
+const PRESETS: { value: AiPreset; label: string; hint: string }[] = [
+  { value: "ask", label: t("ai.mode.confirm", "Ask first"), hint: t("ai.preset.askHint", "Asks before it sends, searches or writes.") },
+  { value: "once", label: t("ai.preset.once", "Ask once"), hint: t("ai.preset.onceHint", "Asks once in each chat, then goes on by itself. Every change has Undo.") },
+  { value: "free", label: t("ai.preset.free", "Don't ask"), hint: t("ai.preset.freeHint", "Never asks. It sends, searches and writes by itself. Every step is listed in the chat and every change has Undo.") },
 ];
+
+function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return <button type="button" role="switch" className="toggle" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}><i aria-hidden="true" /></button>;
+}
+
+/** Saves one key: typed once, then only removed. The value never comes back into the page. */
+function KeyField({ name, label, saved, onSaved }: { name: AiKeyName; label: string; saved: boolean; onSaved?: () => void }) {
+  const [key, setKey] = useState("");
+  const [remember, setRemember] = useState(true);
+  const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage(name) === "encrypted", () => false);
+  if (saved) return <button type="button" className="secondary" onClick={() => { void writeAiKey("", true, name); onSaved?.(); }}>{t("ai.key.remove", "Remove key")}</button>;
+  return <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { void writeAiKey(key.trim(), canRemember && remember, name); setKey(""); } }}>
+    <input type="password" autoComplete="off" spellCheck={false} aria-label={label} value={key}
+      onChange={(event) => setKey(event.currentTarget.value)} />
+    {canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
+      onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
+    <button type="submit" className="secondary" disabled={!key.trim()}>{t("ai.key.save", "Save key")}</button>
+  </form>;
+}
+
+const SEARCHER_LABELS: { value: AiSearcher; label: string }[] = [
+  { value: "basic", label: t("ai.searcher.basic", "DuckDuckGo and Wikipedia (no key, short facts)") },
+  { value: "tavily", label: "Tavily" }, { value: "exa", label: "Exa" },
+  { value: "searxng", label: t("ai.searcher.searxng", "SearXNG (your own server)") },
+  { value: "anthropic", label: t("ai.searcher.anthropic", "Anthropic (with the same key)") },
+];
+
+/** How much the AI asks, step by step or all at once. */
+function WhenItAsks({ config, host }: { config: AiConfig; host: string }) {
+  const preset = presetOf(config);
+  const share = shareModeNow(config);
+  const hasSearchKey = useSyncExternalStore(subscribeAiConfig, () => hasAiKey("search"), () => false);
+  useEffect(() => { void loadAiKey("search"); }, []);
+  const needsKey = config.searcher === "tavily" || config.searcher === "exa";
+  return <SetCard title={t("ai.card.asks", "When it asks")}>
+    <SetRow title={t("ai.preset", "How much it asks")} hint={PRESETS.find((item) => item.value === preset)?.hint ?? t("ai.preset.own", "Your own choice below.")}>
+      <Segments label={t("ai.preset", "How much it asks")} value={preset ?? "" as AiPreset} options={PRESETS} onChange={(value) => writeAiConfig(presetPatch(value, config))} />
+    </SetRow>
+    <SetRow title={t("ai.sends", "Sending notes to the model")} hint={t("ai.sends.hint", "{host}. A new address starts again with Ask first.", { host: host || t("ai.sends.none", "No address yet") })}>
+      <Segments label={t("ai.sends", "Sending notes to the model")} value={share} onChange={(shareMode) => writeAiConfig({ shareMode, shareAddress: addressOf(config.baseUrl) })} options={[
+        { value: "each", label: t("ai.sends.each", "Every time") }, { value: "chat", label: t("ai.sends.chat", "Once a chat") }, { value: "never", label: t("ai.never", "Never ask") }]} />
+    </SetRow>
+    <SetRow title={t("ai.writes", "Changing notes")} hint={t("ai.writes.hint", "Undo works in every mode.")}>
+      <Segments label={t("ai.writes", "Changing notes")} value={config.writeMode} onChange={(writeMode) => writeAiConfig({ writeMode })} options={[
+        { value: "read", label: t("ai.mode.read", "Read only") }, { value: "confirm", label: t("ai.mode.confirm", "Ask first") }, { value: "auto", label: t("ai.mode.auto", "Write at once") }]} />
+    </SetRow>
+    <SetRow title={t("ai.searches", "Searching the web")} hint={t("ai.searches.hint", "The search service sees the question it searches for.")}>
+      <Segments label={t("ai.searches", "Searching the web")} value={config.searchMode} onChange={(searchMode) => writeAiConfig({ searchMode })} options={[
+        { value: "off", label: t("common.off", "Off") }, { value: "ask", label: t("ai.mode.confirm", "Ask first") }, { value: "never", label: t("ai.never", "Never ask") }]} />
+    </SetRow>
+    {config.searchMode !== "off" && <SetRow title={t("ai.searcher", "Search service")} hint={config.searcher === "anthropic"
+      ? config.provider === "anthropic" ? t("ai.searcher.anthropicHint", "Anthropic bills searches separately.") : t("ai.searcher.anthropicNo", "Works only when the provider above is Anthropic.")
+      : needsKey ? hasSearchKey ? t("ai.searcher.saved", "The key is saved. It is never shown again.") : t("ai.searcher.keyHint", "Needs your key from {name}.", { name: SEARCHERS[config.searcher].name })
+      : config.searcher === "searxng" ? t("ai.searcher.searxngHint", "Its address. It must allow JSON answers.") : t("ai.searcher.basicHint", "Good for short facts. For real research choose a service with a key.")}>
+      <div className="ai-searcher"><select aria-label={t("ai.searcher", "Search service")} value={config.searcher} onChange={(event) => writeAiConfig({ searcher: event.currentTarget.value as AiSearcher })}>
+        {SEARCHER_LABELS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+        {config.searcher === "searxng" && <input className="ai-settings-input" aria-label={t("ai.searcher.address", "SearXNG address")} value={config.searchUrl} spellCheck={false}
+          placeholder="https://search.example.org" onChange={(event) => writeAiConfig({ searchUrl: event.currentTarget.value })} />}
+        {needsKey && <KeyField name="search" label={t("ai.searcher.key", "Search service key")} saved={hasSearchKey} />}</div>
+    </SetRow>}
+    <SetRow title={t("ai.typing", "Show it writing in the note")} hint={t("ai.typing.hint", "A cursor marked AI moves and types. Off shows the finished text at once.")}>
+      <Switch label={t("ai.typing", "Show it writing in the note")} on={config.showTyping} onChange={(showTyping) => writeAiConfig({ showTyping })} />
+    </SetRow>
+  </SetCard>;
+}
 
 /** Settings → AI: which model this device talks to, and what it may change. */
 export function AiSettings() {
   const { config, hasKey, ready } = useAiSetup();
-  const [key, setKey] = useState("");
-  const [remember, setRemember] = useState(true);
+  const { close } = useSettings();
   const remembered = useSyncExternalStore(subscribeAiConfig, () => aiKeyRemembered(), () => false);
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage() === "encrypted", () => false);
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const mode = MODES.find((item) => item.value === config.writeMode) ?? MODES[1];
 
   function setProvider(provider: AiProviderKind) {
     const keepUrl = config.baseUrl && config.baseUrl !== PROVIDER_URLS[config.provider];
@@ -76,7 +142,7 @@ export function AiSettings() {
   return (
     <div className="ai-settings">
       <p className="ai-settings-note">{t("ai.settings.privacy",
-        "The AI runs on the provider you choose. Before any note content goes to it, the chat shows which notes and how much, and sends nothing until you press Send. Changes are written only when you apply them. Everything here is kept on this device only and is never synced.")}</p>
+        "The AI runs on the provider you choose. The chat always lists which notes went to it and how much. Whether it asks first is up to you below. Everything on this page is kept on this device only and is never synced.")}</p>
       <SetCard title={t("ai.card.connection", "Connection")}>
       <SetRow title={t("ai.provider", "Provider")} hint={config.provider === "anthropic"
         ? t("ai.provider.anthropicHint", "The Anthropic API with your key.")
@@ -97,15 +163,7 @@ export function AiSettings() {
           : t("ai.key.session", "Kept until this tab closes. It is never shown again.")
         : <>{config.provider === "openai" ? t("ai.key.optional", "Optional; local servers need none.") : t("ai.key.required", "Required.")}
           {" "}{canRemember ? "" : t("ai.key.memoryOnly", "This browser keeps it only until the tab closes.")}</>}>
-        {hasKey
-          ? <button type="button" className="secondary" onClick={() => { void writeAiKey(""); setCheck(null); }}>{t("ai.key.remove", "Remove key")}</button>
-          : <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { void writeAiKey(key.trim(), canRemember && remember); setKey(""); } }}>
-            <input type="password" autoComplete="off" spellCheck={false} aria-label={t("ai.key", "API key")} value={key}
-              onChange={(event) => setKey(event.currentTarget.value)} />
-            {canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
-              onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
-            <button type="submit" className="secondary" disabled={!key.trim()}>{t("ai.key.save", "Save key")}</button>
-          </form>}
+        <KeyField name="provider" label={t("ai.key", "API key")} saved={hasKey} onSaved={() => setCheck(null)} />
       </SetRow>
       <SetRow title={t("ai.model", "Model")} hint={t("ai.model.hint", "As the provider names it. Check the connection to pick from its list.")}>
         <div className="ai-model">
@@ -120,15 +178,17 @@ export function AiSettings() {
         </button>
       </SetRow>
       </SetCard>
-      <SetCard title={t("ai.card.notes", "Your notes")}>
-      <SetRow title={t("ai.writes", "AI changes")} hint={mode.hint}>
-        <Segments label={t("ai.writes", "AI changes")} value={config.writeMode} onChange={(writeMode) => writeAiConfig({ writeMode })}
-          options={MODES.map(({ value, label }) => ({ value, label }))} />
-      </SetRow>
+      <WhenItAsks config={config} host={destinationOf(config.baseUrl)} />
+      <SetCard title={t("ai.card.more", "More")}>
       <SetRow title={t("ai.attach", "Send the open note")} hint={t("ai.attach.hint", "Attach the note you are reading to each message. You can remove it per message.")}>
-        <button type="button" role="switch" className="toggle" aria-checked={config.attachOpenNote}
-          aria-label={t("ai.attach", "Send the open note")}
-          onClick={() => writeAiConfig({ attachOpenNote: !config.attachOpenNote })}><i aria-hidden="true" /></button>
+        <Switch label={t("ai.attach", "Send the open note")} on={config.attachOpenNote} onChange={(attachOpenNote) => writeAiConfig({ attachOpenNote })} />
+      </SetRow>
+      <SetRow title={t("ai.workspaceTools", "Workspace")} hint={t("ai.workspace.hint", "What the chat can reach, your saved instructions, and agents such as Claude Code.")}>
+        <div className="ai-page-actions">
+          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "connections" }); }}>{t("ai.connections", "Connections")}</button>
+          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "skills" }); }}>{t("ai.skills", "Skills")}</button>
+          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "chat", addAgent: true }); }}>{t("agents.add", "Add an agent")}</button>
+        </div>
       </SetRow>
       </SetCard>
       <p className="ai-settings-state" role="status">{ready

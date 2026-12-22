@@ -11,6 +11,7 @@ macro_rules! log_line {
     }};
 }
 
+mod ai;
 mod attachments;
 mod backup_settings;
 mod drafts;
@@ -68,6 +69,8 @@ struct Open {
     sync_files: Option<sync_setup::SyncFiles>,
     /// Sync setup in progress.
     setup: std::sync::Mutex<sync_setup::Setup>,
+    /// The user's agents on this computer, while the vault is open.
+    agents: std::sync::Mutex<Option<pkm_agents::AgentService>>,
 }
 
 /// What the app shows about the open vault.
@@ -192,7 +195,39 @@ impl Open {
             mesh: std::sync::RwLock::new(None),
             sync_files: None,
             setup: std::sync::Mutex::new(sync_setup::Setup::default()),
+            agents: std::sync::Mutex::new(None),
         }
+    }
+
+    fn set_agents(&self, service: pkm_agents::AgentService) {
+        *self
+            .agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(service);
+    }
+
+    /// Runs `with` on the agent service, when this vault has one.
+    fn agents<T>(&self, with: impl FnOnce(&pkm_agents::AgentService) -> T) -> Option<T> {
+        self.agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(with)
+    }
+
+    /// Looks for a new message to an agent without waiting for the next poll.
+    fn wake_agents(&self) {
+        let _ = self.agents(pkm_agents::AgentService::wake);
+    }
+
+    /// Stops the agents' programs; each conversation says it was stopped.
+    fn stop_agents(&self) {
+        drop(
+            self.agents
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
     }
 
     /// The running server sync, if any.
@@ -263,6 +298,8 @@ impl Open {
     /// Stops server sync and the device group, if running, and waits until
     /// both have released their state.
     fn stop_sync(&self) {
+        // First, so their last words still sync.
+        self.stop_agents();
         if let Some(sync) = self.sync() {
             sync.stop();
         }
@@ -2258,6 +2295,8 @@ async fn switch_to(
     // The vault's own sync, when it has one, starts with it.
     let open = tauri::async_runtime::spawn_blocking(move || {
         sync_setup::autostart(&open);
+        let open = Arc::new(open);
+        ai::start(&open);
         open
     })
     .await
@@ -2265,7 +2304,7 @@ async fn switch_to(
     *session
         .open
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(open));
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(open);
     Ok(info)
 }
 
@@ -4962,6 +5001,14 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         hearth_write,
         hearth_card_read,
         hearth_card_write,
+        ai::ai_files_list,
+        ai::ai_files_read,
+        ai::ai_file_write,
+        ai::ai_file_trash,
+        ai::local_agents,
+        ai::add_local_agent,
+        ai::remove_local_agent,
+        ai::fetch_page,
         hearth_artifact_read,
         hearth_artifact_write,
         hearth_export_to_vault,
@@ -5295,7 +5342,14 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())?;
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            // The process ends without dropping the session: an agent's
+            // program must not go on working with nobody to answer to.
+            if matches!(event, tauri::RunEvent::Exit) {
+                ai::stop(app);
+            }
+        });
     Ok(())
 }
 

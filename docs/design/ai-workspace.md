@@ -1,6 +1,23 @@
 # AI workspace: chat with the vault, and build it with the AI
 
-Status: first slice built (December 21, 2026). Branch `claude/ai-chat`.
+Status: complete workspace built (December 22, 2026), waiting for the
+Reviewer pass on its data-safety paths. The first slice is #159.
+
+User decisions (December 22), from mockups the user approved as a whole:
+
+- **How much the AI asks is the user's choice.** *Ask first* stays the
+  default. *Ask once* asks once in each chat. *Don't ask* sends, searches and
+  writes by itself. This replaces the December 21 rule "no write without
+  Apply in every mode" for people who choose it. In every mode the chat lists
+  each step, every change has Undo, and nothing is deleted for good.
+- **AI that is not set up is invisible**: no dock, tile, menu entry or empty
+  page. It stays findable in Settings and the command switcher. Someone who
+  already has conversations keeps the tile. This replaces "the disabled
+  starters stay until a model is set up".
+- **Skills live in the vault**, in `.frostflake/skills/`, so they sync.
+- **Agents work through the vault**, not only a model API: a message from any
+  device reaches an agent by sync and its answer comes back the same way.
+- **The AI is seen writing in the note**, with the app's own smooth caret.
 
 User decisions (December 21): the workspace should be "the ultimate way to
 chat with your PKM, or build and edit it with the help of AI"; the first
@@ -24,8 +41,7 @@ is not possible** (the no-trace server mode), never in plain text.
   **Remember on this device (encrypted)**, on by default where the browser
   can encrypt it, otherwise kept until the tab closes), model (typed, or
   picked from the provider's own list after **Check connection**; the app
-  names no model), **AI changes** (Read only / Ask first), and **Send the
-  open note**. A plain sentence says what leaves the device and that nothing
+  names no model), when it asks, and **Send the open note**. A plain sentence says what leaves the device and that nothing
   does before **Send**.
 - **Consent cards**: before the open note or anything the AI read or
   searched goes to the provider, a card says "Send to *host*?", lists each
@@ -79,17 +95,93 @@ could still decrypt it, as it could use it. The web app's CSP already allows `ht
 desktop app). Local servers must allow the app's origin (CORS; for Ollama
 `OLLAMA_ORIGINS`).
 
+## The complete workspace (December 22)
+
+**Attachments.** The + in the message box adds notes, a folder, an image from
+the device or an image from the vault. The consent card lists every item with
+its size. A folder that does not fit names the notes left out. A device image
+goes only to the model: it is not saved in the vault, nor in the kept
+conversation. A model that refuses images is named in the chat.
+
+**Skills** are Markdown files with a one-line `description` and the
+instruction as the body. They run on the open note (Skills page, note menu),
+on selected text (context menu) or by `/` in the message box. Saving is
+revision-checked, other frontmatter is kept, and removal goes to the Trash.
+
+**How much it asks** (Settings → AI): one preset sets three rows (sending,
+changing notes, searching). *Never ask* for sending holds for one address:
+another address starts with Ask first again. The consent card offers "Always
+send to this server" only for `localhost`, `127.x` and `::1`; it is the same
+setting. These are device settings and never sync.
+
+**Writing in the note.** With Ask first the suggestion shows in the note, with
+Apply and Discard below it. A change is saved once, by the same
+revision-checked write as before, and only then does a caret marked AI play
+the change back. Typing or clicking ends the playback at once; reduced motion
+and the switch in Settings skip it. The bar under the note offers Show change
+and Undo.
+
+**Web research.** `web_search` asks the chosen service (Tavily, Exa, SearXNG,
+Anthropic's own search, or keyless DuckDuckGo short answers and Wikipedia).
+`read_page` opens only addresses that a search returned or the user typed, in
+every mode, so a note's text cannot be carried out in an address the model
+invents. The desktop app fetches pages itself, refuses addresses on the
+user's own network, and cleans them with Defuddle (MIT); the web app reads
+through the search service.
+
+**Charts and pages.** `show_chart` draws bars or lines from the data the model
+gives, with views, a tooltip and a table. `show_page` runs HTML in the
+existing artifact sandbox without network. Both can be saved as a note or
+added to Hearth.
+
+**Create with AI** in Hearth's Add a card sends only the description. The card
+is previewed with made-up data, next to the list of what it will ask for.
+After it is added it is a foreign card like any other: Run and every prompt.
+
+**Agents.** An agent is a program such as Claude Code, or one that connects
+over MCP.
+
+- Messages are immutable files, one per event, in `.frostflake/chats/`
+  ([format](../format/README.md)), so two devices never write the same file.
+  They sync end-to-end encrypted like everything else.
+- `/claude do this` on a line of a note shows a Send button under the line.
+  **The text alone never starts anything**, so an imported or synced note
+  cannot give an agent work. The message holds the line and the note as it
+  was; the note is not changed. Its state shows under the line and on the
+  Agent work page: Waiting, Working, Needs you, Done. These are not tasks.
+- Who starts the agent: the desktop app while it is open, or
+  `pkm-mcp /vault --allow-write --agents agents.json` on a server. Program,
+  arguments and folder live only in that device's own settings, never in the
+  vault, so nothing synced can choose what runs. The program is started
+  directly, without a shell, and gets the message on standard input.
+- An agent already connected over MCP uses `list_chats`, `read_chat` and
+  `append_chat_reply`. A read-only client cannot answer. A client limited to
+  some folders sees none of the three, because a message can hold any note.
+- Whoever can write to the vault can give its agents work. The form that adds
+  an agent says so.
+
+| Module | Role |
+| --- | --- |
+| `ai-composer.tsx`, `ai-attach.tsx`, `ai-attachments.ts` | Message box, pickers, what is sent |
+| `ai-thread.tsx`, `ai-chart*.ts(x)`, `ai-artifact.tsx` | The conversation and its cards |
+| `ai-pages.tsx`, `ai-add-agent.tsx` | Skills, Connections, Agent work, the agent form |
+| `ai-in-note.tsx`, `ai-writing.ts` | Suggestion, caret and bar in the note |
+| `ai-research.ts`, `ai-clean-page.ts` | Search and pages |
+| `ai-files.ts`, `ai-agents.ts`, `ai-skills.ts`, `agent-lines.tsx` | The three vault folders and the line in a note |
+| `ai-card.ts`, `hearth-create.tsx` | Create with AI |
+| `crates/pkm-core/src/ai_files.rs`, `crates/pkm-vault-fs/src/ai_files.rs` | The same rules and guarded file access in Rust |
+| `crates/pkm-agents` | Starts agents, one job at a time per agent, with a time limit and Stop |
+
+Checks: `packages/ui/tests/ai-workspace.test.ts`, `crates/pkm-agents/tests`,
+and `scripts/web_ai_workspace_probe.mjs`, all with fake providers.
+
 ## Not yet
 
 - Desktop keychain storage for the key (desktop uses the same encrypted
-  browser storage for now); an agent over MCP (Iris on the NAS) as a
-  provider.
-- A standing "always send to this local server" choice, so a model on the
-  user's own machine does not ask at every step.
-- Skills and Connections (still labelled Planned); attaching several notes
-  or a folder; images.
-- Running the chat probe in the `web-firefox` CI job (it runs in Chromium
-  through `scripts/web_checks.sh`).
+  browser storage for now).
+- An agent is started by the desktop app or `pkm-mcp`; the zero-knowledge
+  sync server cannot start one, because it cannot read the messages.
+- The AI probes run in Chromium only, not in the `web-firefox` CI job.
 
 ### Second review (December 21)
 

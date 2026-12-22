@@ -22,6 +22,8 @@ import { habitCardSource, NoteChooser } from "./hearth-setup";
 import { habitCsvHeader } from "./hearth-habit-template";
 import type { ArtifactAction } from "./artifact-permissions";
 import type { HearthCard, HearthGridRect, HearthLayout, HearthSnapshot } from "./hearth-types";
+import { artifactMarkdown } from "./artifact-markdown";
+import { onHearthCard, takeHearthCard } from "./hearth-pending";
 import "./hearth.css";
 
 const mark = new URL("../../../assets/brand/flamefold.svg", import.meta.url).href;
@@ -121,14 +123,6 @@ function restoreCardState(source: string, records?: ArtifactRecord[]): string {
   const emptyMarker = /(<script\b[^>]*\bdata-frostflake-state\s*=\s*["']ndjson["'][^>]*>)\s*(<\/script\s*>)/i;
   return emptyMarker.test(source) ? source.replace(emptyMarker, (_marker, open, close) => `${open}\n${lines}\n${close}`)
     : `${source}\n<script type="application/json" data-frostflake-state="ndjson">\n${lines}\n</script>\n`;
-}
-
-function artifactFence(title: string, source: string, profile?: string): string {
-  let width = 3;
-  for (const run of source.matchAll(/`{3,}/g)) width = Math.max(width, run[0].length + 1);
-  const marker = "`".repeat(width);
-  const safeTitle = title.replace(/["\\\r\n]/g, " ");
-  return `\n\n${marker}artifact html title="${safeTitle}"${profile === "preact-htm" ? " profile=preact-htm" : ""}\n${source}${source.endsWith("\n") ? "" : "\n"}${marker}\n`;
 }
 
 export function Hearth(props: Props) {
@@ -369,6 +363,17 @@ export function Hearth(props: Props) {
     setLibrary(false);
   }
 
+  // A card sent from the chat is added as soon as the layout is there.
+  const addPending = useRef(() => {});
+  addPending.current = () => {
+    if (!snapshot || pending.current || !persistent) return;
+    const card = takeHearthCard();
+    if (card) void add({ id: `import:${newId()}`, title: card.title, description: "", source: card.source }, { source: "import" })
+      .catch((failure) => setError(errorMessage(failure) || uiError()));
+  };
+  useEffect(() => { addPending.current(); }, [snapshot, persistent]);
+  useEffect(() => onHearthCard(() => addPending.current()), []);
+
   async function removeCard(card: HearthCard, source?: string) {
     try {
       await save(removeCardFromLayout(layout, card.id));
@@ -593,7 +598,7 @@ export function Hearth(props: Props) {
     try {
       const note = await host.readNote(path);
       const end = new TextEncoder().encode(note.source).length;
-      await host.editNote({ path, revision: note.revision, patches: [{ startByte: end, endByte: end, replacement: artifactFence(copy.title, copy.source, copy.profile) }] });
+      await host.editNote({ path, revision: note.revision, patches: [{ startByte: end, endByte: end, replacement: artifactMarkdown(copy.title, copy.source, copy.profile) }] });
       copyDialog.current?.close();
       setCopy(null);
       setStatus(t("hearth.copied", "Copied to the end of {note}.", { note: noteTitle(path) }));

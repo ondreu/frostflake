@@ -678,6 +678,29 @@ export type ObjectOperationReceipt = { id: string; files: string[] };
 
 export type FolderReceipt = { id: string; from: string; to: string };
 
+/** The AI workspace's files (docs/design/ai-workspace.md). Every other path is refused by the host. */
+export type AiFiles = {
+  /** Paths in one of the folders, sorted; an absent folder is empty. */
+  list(folder: string): Promise<string[]>;
+  /** Several files at once; null for one that is gone. */
+  read(paths: string[]): Promise<({ text: string; revision: string } | null)[]>;
+  /** Creates (`expected` null) or replaces one file and returns its revision. */
+  write(path: string, text: string, expected: string | null): Promise<string>;
+  /** Moves one file to the vault's trash and returns where it went. */
+  trash(path: string, expected: string): Promise<string>;
+};
+
+/** A program this computer starts when a message comes for the agent's name. Kept on this computer only. */
+export type LocalAgent = { name: string; label: string; program: string; args: string[]; folder: string };
+
+export type LocalAgents = {
+  read(): Promise<{ place: string; agents: LocalAgent[] }>;
+  /** False when the user said no in the system's own question. */
+  add(agent: LocalAgent, place: string): Promise<boolean>;
+  remove(name: string): Promise<void>;
+  pickFolder(title: string): Promise<string | null>;
+};
+
 export interface NoteHost {
   /** True for the in-memory note behind a canvas text card: no vault file may be written through it. */
   cardOnly?: boolean;
@@ -694,6 +717,14 @@ export interface NoteHost {
   hearthCardWrite?(id: string, source: string, expectedRevision: string | null): Promise<Snapshot>;
   hearthArtifactRead?(id: string): Promise<ArtifactSnapshot>;
   hearthArtifactWrite?(id: string, fileRevision: string, edit: ArtifactStateEdit): Promise<ArtifactSnapshot>;
+  /** Skills, agent cards and agent conversations: only the three AI folders under `.frostflake/`. */
+  aiFiles?: AiFiles;
+  /** The agents this computer runs; absent where the app cannot start programs. */
+  localAgents?: LocalAgents;
+  /** Reads one public web page as HTML, without cookies or scripts; absent where the browser forbids it. */
+  fetchPage?(url: string): Promise<{ url: string; html: string }>;
+  /** When each note last changed, in ms; absent where files carry no time. */
+  noteTimes?(): Promise<{ path: string; modified: number }[]>;
   /**
    * The conventions the open vault already uses, detected by the shared core.
    * Read-only: this never creates, changes, or deletes a vault file, and it

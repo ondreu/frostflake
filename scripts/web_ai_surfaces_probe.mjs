@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Browser probe for the AI dock and AI workspace while no agent is connected
-// (docs/ui-spec.md "Agent", design kit V9 "AI"): honest copy, the planned
-// workspace tools labelled Planned, the composer in the interface font, and
-// on a phone a full-screen workspace whose history replaces the chat.
+// Browser probe for the AI views without and with a model set up
+// (docs/design/ai-workspace.md): without one the app shows no AI at all
+// except in Settings and the command switcher; with one the workspace bar
+// lists only what exists, the composer uses the interface font, and on a
+// phone the workspace is full screen and its history replaces the chat.
 //
 //   node scripts/web_ai_surfaces_probe.mjs [--browser chromium|firefox]
 //     [--screenshots] [--dark] [--store opfs|indexeddb]
@@ -62,6 +63,14 @@ async function attempt(label, fn) {
 
 const FILES = { "Hub.md": "# Hub\n\nA note for the AI views.\n" };
 
+/** A local model that is set up; nothing is sent to it here. */
+const MODEL = { provider: "openai", baseUrl: "http://localhost:11434/v1", model: "probe-model", writeMode: "confirm", attachOpenNote: true };
+const setUp = async (page) => {
+  await page.evaluate((config) => localStorage.setItem("pkm-ai", JSON.stringify(config)), MODEL);
+  await page.reload();
+  await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+};
+
 async function seed(page, phone = false) {
   if (values.dark) await page.addInitScript(() => {
     try { localStorage.setItem("pkm-settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("pkm-settings") ?? "{}"), mode: "dark" })); }
@@ -83,7 +92,7 @@ const workspace = (page) => page.evaluate(() => {
   const box = (el) => { const r = el?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom } : null; };
   const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const textarea = root?.querySelector(".ai-composer textarea");
-  const foot = root?.querySelector(".ai-composer-foot small");
+  const foot = root?.querySelector(".ai-composer-foot .icon");
   return {
     text: root?.textContent ?? "",
     root: box(root),
@@ -110,37 +119,52 @@ try {
     try {
       await seed(page, phone);
       if (!phone) {
-        await attempt(`${label} workspace copy and planned tools`, async () => {
-          await page.locator('[data-open-path="Hub.md"]').first().click();
-          // With nothing to connect to there is no dock (user, December 21);
-          // the workspace still opens from the command switcher.
-          assert.equal(await page.locator(".agent-dock").count(), 0, `${label}: no AI dock while nothing can connect`);
+        const open = async () => {
           await page.keyboard.press("Control+k");
           await page.getByPlaceholder("Type a file name").fill("/AI");
           await page.getByRole("option", { name: /^AI/ }).first().click();
           await page.locator(".ai-workspace").waitFor({ timeout: 20000 });
           await settle(page);
+        };
+        await attempt(`${label} nothing of AI shows until it is set up`, async () => {
+          await page.locator('[data-open-path="Hub.md"]').first().click();
+          assert.equal(await page.locator(".agent-dock").count(), 0, `${label}: no AI dock`);
+          await page.locator(".cm-content, .ProseMirror").first().click({ button: "right" });
+          await page.getByRole("menu").first().waitFor();
+          assert.equal(await page.getByRole("menuitem", { name: /AI|Skills/ }).count(), 0, `${label}: no AI entry in the note's menu`);
+          await page.keyboard.press("Escape");
+          await open();
           const state = await workspace(page);
-          assert.match(state.text, /Not connected/);
+          assert.equal(state.history, null, `${label}: no empty conversation list`);
+          assert.equal(await page.locator(".ai-composer").count(), 0, `${label}: no message box that cannot send`);
           await page.locator(".ai-home").getByRole("button", { name: "Set up AI" }).waitFor();
-          assert.doesNotMatch(state.text, /Local only/, `${label}: no chip repeating Not connected`);
-          assert.deepEqual(state.planned.map((entry) => entry.text), ["Tools", "SkillsPlanned", "ConnectionsPlanned", "AI settings"],
-            `${label}: the workspace bar of the design kit; what does not exist yet is labelled Planned`);
-          assert.deepEqual(state.planned.map((entry) => entry.disabled), [true, true, true, false],
-            `${label}: Tools waits for a model, planned entries are not actionable, AI settings opens Settings`);
+          await shot(page, "desktop-setup");
+          return "no dock, no menu entry; the command offers Set up AI";
+        });
+        await attempt(`${label} workspace bar`, async () => {
+          await setUp(page);
+          await page.locator('[data-open-path="Hub.md"]').first().waitFor({ timeout: 20000 });
+          await open();
+          const state = await workspace(page);
+          assert.doesNotMatch(state.text, /Planned/, `${label}: nothing is labelled Planned`);
+          assert.deepEqual(state.planned, ["Skills", "Connections", "Agent work", "AI settings"].map((text) => ({ text, disabled: false })),
+            `${label}: every entry of the bar opens something`);
           await shot(page, "desktop-workspace");
-          return "Not connected, Set up AI; Skills and Connections planned";
+          return "Skills, Connections, Agent work, AI settings";
         });
         await attempt(`${label} composer`, async () => {
           const state = await workspace(page);
           assert.equal(state.textareaFont, state.bodyFont, `${label}: the message box uses the interface font`);
-          near(state.footX, state.textareaText, 2, `${label}: the hint under the message lines up with its text`);
-          return "interface font, aligned hint";
+          near(state.footX, state.textareaText, 2, `${label}: the + under the message lines up with its text`);
+          return "interface font, aligned foot";
         });
       } else {
         await attempt(`${label} full-screen workspace`, async () => {
           const dock = page.locator('nav[aria-label="Main"]');
           // AI is a tile on Home; its icon is read there, before it opens.
+          await openScreen(page, "Home");
+          assert.equal(await page.locator('[data-tile="agent"]').count(), 0, `${label}: no AI tile before it is set up`);
+          await setUp(page);
           await openScreen(page, "Home");
           const aiIcon = await page.locator('[data-tile="agent"] svg path').first().getAttribute("d");
           await openScreen(page, "AI");

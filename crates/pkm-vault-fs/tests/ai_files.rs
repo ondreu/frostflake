@@ -1,0 +1,119 @@
+//! Skills, agent conversations and agent cards: only their three folders,
+//! byte exact, revision checked, and removed through the trash.
+
+use std::fs;
+
+use pkm_core::{Revision, ai_files::CHATS_FOLDER};
+use pkm_vault_fs::Vault;
+
+const SKILL: &str = ".frostflake/skills/Make it shorter.md";
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[test]
+fn nothing_outside_the_three_folders_is_reachable() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    fs::write(fixture.path().join("Note.md"), "mine")?;
+    let vault = Vault::open(fixture.path())?;
+    for path in [
+        "Note.md",
+        ".frostflake/sync.json",
+        ".frostflake/skills/../sync.md",
+    ] {
+        assert_eq!(
+            vault.read_ai_file(path).unwrap_err().code(),
+            "invalid_config_path"
+        );
+        assert_eq!(
+            vault.write_ai_file(path, "x", None).unwrap_err().code(),
+            "invalid_config_path"
+        );
+        assert_eq!(
+            vault
+                .trash_ai_file(path, Revision::of(b"mine"))
+                .unwrap_err()
+                .code(),
+            "invalid_config_path"
+        );
+    }
+    assert!(vault.list_ai_files(".frostflake").is_err());
+    assert_eq!(fs::read_to_string(fixture.path().join("Note.md"))?, "mine");
+    assert!(!fixture.path().join(".frostflake").exists());
+    Ok(())
+}
+
+#[test]
+fn a_skill_changed_elsewhere_is_not_overwritten() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let vault = Vault::open(fixture.path())?;
+    assert!(vault.list_ai_files(".frostflake/skills")?.is_empty());
+    let first = "---\r\ndescription: Žluť\r\n---\r\nShorter.";
+    let revision = vault.write_ai_file(SKILL, first, None)?;
+    assert_eq!(fs::read(fixture.path().join(SKILL))?, first.as_bytes());
+    assert_eq!(vault.list_ai_files(".frostflake/skills")?, [SKILL]);
+    // Another device (or an editor) changes the file.
+    fs::write(fixture.path().join(SKILL), "theirs")?;
+    assert_eq!(
+        vault
+            .write_ai_file(SKILL, "ours", Some(revision))
+            .unwrap_err()
+            .code(),
+        "conflict"
+    );
+    assert_eq!(
+        vault.write_ai_file(SKILL, "ours", None).unwrap_err().code(),
+        "conflict"
+    );
+    assert_eq!(
+        vault.trash_ai_file(SKILL, revision).unwrap_err().code(),
+        "conflict"
+    );
+    assert_eq!(fs::read_to_string(fixture.path().join(SKILL))?, "theirs");
+    Ok(())
+}
+
+#[test]
+fn a_removed_skill_can_be_restored() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let vault = Vault::open(fixture.path())?;
+    let revision = vault.write_ai_file(SKILL, "text", None)?;
+    let trashed = vault.trash_ai_file(SKILL, revision)?;
+    assert!(vault.read_ai_file(SKILL)?.is_none());
+    assert_eq!(fs::read_to_string(fixture.path().join(&trashed))?, "text");
+    let receipt = vault.restore_from_trash(&trashed)?;
+    assert_eq!(receipt.path, SKILL);
+    assert_eq!(vault.read_ai_file(SKILL)?.unwrap().0, "text");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_vault_is_not_followed() -> Result<()> {
+    let outside = tempfile::tempdir()?;
+    fs::write(outside.path().join("Secret.md"), "secret")?;
+    let fixture = tempfile::tempdir()?;
+    fs::create_dir_all(fixture.path().join(".frostflake"))?;
+    std::os::unix::fs::symlink(outside.path(), fixture.path().join(".frostflake/skills"))?;
+    let vault = Vault::open(fixture.path())?;
+    assert!(vault.list_ai_files(".frostflake/skills").is_err());
+    assert!(vault.write_ai_file(SKILL, "x", None).is_err());
+    assert_eq!(fs::read_dir(outside.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn damaged_events_are_skipped() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let vault = Vault::open(fixture.path())?;
+    let good = r#"{"v":1,"at":1,"from":"user","agent":"claude","text":"hi"}"#;
+    vault.write_ai_file(&format!("{CHATS_FOLDER}/one/1-a.json"), good, None)?;
+    fs::write(fixture.path().join(CHATS_FOLDER).join("one/2-b.json"), "{")?;
+    fs::write(
+        fixture.path().join(CHATS_FOLDER).join("one/3-c.json"),
+        [0xff, 0xfe],
+    )?;
+    let chats = vault.agent_chats()?;
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].1.len(), 1);
+    assert_eq!(chats[0].1[0].event.text, "hi");
+    Ok(())
+}

@@ -384,6 +384,36 @@ confirmation-gated.
 `list_trash`/`restore_from_trash`; tests `packages/ui/tests/trash.test.ts`
 and `docs/verification.md` (December 14 entry).
 
+## Skills, agents and their conversations
+
+Three folders under `.frostflake/` hold what the AI workspace shares between
+devices. They sync like notes. Names are checked: no subfolders beyond those
+below, no leading dot, no Windows device names.
+
+- `.frostflake/skills/<name>.md`: one saved instruction. Optional frontmatter
+  `description` (one line); the body is the instruction. Other frontmatter is
+  kept.
+- `.frostflake/agents/<agent>.json`: `{"v":1,"label","place","seen"}`, how an
+  agent is shown and when it was last there. `<agent>` is lower-case letters,
+  digits and `-`. It never says what program runs.
+- `.frostflake/chats/<chat>/<event>.json`: one immutable event,
+  `{"v":1,"at","from":"user"|"agent","agent","text"}` with optional `re` (the
+  message it answers), `state` (`working`, `needs_you`, `done`, `failed`,
+  `stopped`), `stop` and `note` (`path` and `source` of the note the message
+  was written in). Event names start with 13 digits of milliseconds, so they
+  sort by time. A file is never changed after it is written; a reply counts by
+  the message it answers, not by the clock. Readers skip an event they do not
+  understand.
+
+*Example*: a user message in `0001766400000-ab12.json` and the answer with
+`"re":"0001766400000-ab12","state":"done"` beside it.
+
+*Enforced by*: `crates/pkm-core/src/ai_files.rs`,
+`crates/pkm-vault-fs/src/ai_files.rs`, `packages/ui/src/ai-files.ts`, MCP
+`list_chats`/`read_chat`/`append_chat_reply`; tests
+`crates/pkm-vault-fs/tests/ai_files.rs` and
+`packages/ui/tests/ai-workspace.test.ts`.
+
 ## What Frostflake never writes
 
 - It never rewrites a vault it opened read-only, and it never creates

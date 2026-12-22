@@ -47,7 +47,11 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
   if (!host.recordConflictWorking) return;
   void host.recordConflictWorking(vaultKey ?? "", note.path, note.source, note.revision).catch(() => undefined);
 }
-import { AgentWorkspace } from "./agent-dock";
+import { AgentWorkspace, type AgentProps } from "./agent-dock";
+import { onOpenAi, openAi, openAiBeside } from "./ai-open";
+import { loadSkills } from "./ai-skills";
+import { runSkill, useAiVisible } from "./ai-view";
+import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
@@ -349,6 +353,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const quickOn = activeTab.id.split(":")[0] === QUICK.id && homeView === "quick";
   const searchOn = activeTab.id === SEARCH.id;
   const aiOn = activeTab.id === AI.id;
+  const aiVisible = useAiVisible(host);
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
   /** The phone's "Links & info" sheet for the open note; another note starts with it closed. */
   const [noteSheet, setNoteSheet] = useState(false);
@@ -596,7 +601,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "all-notes-view", label: t("bases.openAllNotes", "Open all notes view"), icon: "table",
       run: () => setBase({ base: null, view: 0 }) },
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
-    { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
+    { id: "ai", label: AI.label, icon: "chat", run: () => openAi({ page: "chat" }) },
+    ...(aiVisible && host.aiFiles ? [{ id: "ai-skills", label: t("skills.open", "AI skills"), icon: "spark" as const, run: () => openAi({ page: "skills" }) },
+      { id: "ai-work", label: t("agents.work", "Agent work"), icon: "board" as const, run: () => openAi({ page: "work" }) }] : []),
+    ...(aiVisible ? [{ id: "ai-connections", label: t("connections.open", "AI connections"), icon: "link" as const, run: () => openAi({ page: "connections" }) }] : []),
   );
   if (canWrite && host.createDrawing) switcherCommands.push(
     { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(settingsState.excalidrawFolder || "Excalidraw") },
@@ -1179,14 +1187,26 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     : base ? t("panel.base", "Base") : shownAttachment ? t("panel.attachment", "Attachment")
     : noteShown && note ? kindOf(note.path) : t("panel.details", "Details");
   /** What the AI chat sees of the app: the note last open, opening notes, and reloading after its changes. */
-  const agentProps = {
-    host, notePath: note?.path ?? null,
+  const agentProps: AgentProps = {
+    host, notePath: note?.path ?? null, canWrite,
+    ...(homeView === "hearth" && canWrite && host.hearthCardWrite ? { onHearth: (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } } : {}),
     onOpen: (next: string) => void openPath(next),
     onChanged: (changed: string) => {
       refreshFiles();
       if (note?.path === changed) void loadNote(changed);
     },
   };
+  const openAiPage = useRef<Parameters<typeof onOpenAi>[0]>(() => {});
+  openAiPage.current = (target) => {
+    if (!target.skill) { if (!mobile) selectView(AI); return; }
+    void loadSkills(host).then((skills) => {
+      const skill = skills.find((item) => item.name === target.skill);
+      if (!skill) return;
+      openAiBeside();
+      return runSkill(host, skill, { notePath: note?.path, selection: target.selection, changed: agentProps.onChanged });
+    }).catch((error) => setStatus((error as Error)?.message ?? String(error)));
+  };
+  useEffect(() => onOpenAi((target) => openAiPage.current(target)), []);
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
