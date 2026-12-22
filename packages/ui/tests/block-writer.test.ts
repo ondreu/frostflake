@@ -134,13 +134,15 @@ test("a bar typed in a table cell keeps the backslash before it", () => {
 /** A note that is one quote, with its markers left in the text as the core leaves them. */
 const quoted = (source: string, added: string, at = Infinity): string => {
   const bytes = encoder.encode(source);
-  const end = source.replace(/\r?\n$/, "").length;
-  const text = source.slice(0, end).replace(/^> /, "").replace(/\r?\n(?:> ?)?/g, "");
-  const unit = { kind: "quote", level: 0, start: 0, end: bytes.length, content_start: 0, content_end: end, hash: "q", ordered: false, task: null,
-    inline: [{ t: "text", text, start: 0, end }], cells: [], aligns: [] } as unknown as Parameters<typeof planDocument>[1][number];
+  const start = source.startsWith("\uFEFF") ? 3 : 0;
+  const shown = source.replace(/^\uFEFF/, "").replace(/\r?\n$/, "");
+  const end = start + shown.length;
+  const text = shown.replace(/^> /, "").replace(/\r?\n(?:> ?)?/g, "");
+  const unit = { kind: "quote", level: 0, start, end: bytes.length, content_start: start, content_end: end, hash: "q", ordered: false, task: null,
+    inline: [{ t: "text", text, start, end }], cells: [], aligns: [] } as unknown as Parameters<typeof planDocument>[1][number];
   const { map } = buildUnit(bytes, unit);
   const place = Math.min(at, map.text.length);
-  const raws = Array.from({ length: map.text.length }, (_unused, i) => source.slice(map.right[i], map.left[i + 1]));
+  const raws = Array.from({ length: map.text.length }, (_unused, i) => new TextDecoder().decode(bytes.subarray(map.right[i], map.left[i + 1])));
   const block: LiveBlock = { type: "quote", unit, lead: null, map, text: map.text.slice(0, place) + added + map.text.slice(place), marks: [...map.marks], raws };
   block.marks.splice(place, 0, ...Array(added.length).fill(""));
   raws.splice(place, 0, ...Array(added.length).fill(""));
@@ -159,6 +161,13 @@ test("typing in a quote's empty code goes between its fences", () => {
     ["> `````\n> `````\n", "> `````\n> Q\n> `````\n"], ["> ```\n> \n> ```\n", "> ```\n> Q\n> ```\n"],
     ["> ```\n", "> ```\n> Q\n"], ["> ```\n>\n> ```\n", "> ```\n> Q\n> ```\n"], ["> > ```\n> > ```\n", "> > ```\n> > Q\n> > ```\n"],
   ]) assert.equal(quoted(source, "Q"), want);
+});
+
+test("a file's byte order mark before a quote stays one", () => {
+  for (const source of ["\uFEFF> a\n> b\n", "\uFEFF> a\r\n> b\r\n", "\uFEFF> ```\n> b\n> ```\n", "\uFEFF> > - b\n", "\uFEFF> b\n"]) {
+    assert.equal(quoted(source, "Z"), source.replace(/b(?=\r?\n)/, "bZ"));
+  }
+  assert.equal(quoted("\uFEFF> ```\n> ```\n", "Q"), "\uFEFF> ```\n> Q\n> ```\n");
 });
 
 test("the markers of a quote's quote are not text", () => {

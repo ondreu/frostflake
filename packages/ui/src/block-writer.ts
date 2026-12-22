@@ -5,7 +5,7 @@
 // parses Markdown: the core reads the result back.
 //
 // Imports only edit-map.ts, so `node --experimental-strip-types` runs it.
-import { ATOM, ATOM_KEY, BLOCK_ID, changes, closesFence, fenceAfter, HTML, isAtomKey, markKey, marksOf, quoteLine, type CharMap, type Container, type MarkSpec, type Patch, type UnitLike } from "./edit-map.ts";
+import { ATOM, ATOM_KEY, BLOCK_ID, changes, closesFence, fenceAfter, HTML, isAtomKey, lineStart, markKey, marksOf, quoteLine, type CharMap, type Container, type MarkSpec, type Patch, type UnitLike } from "./edit-map.ts";
 
 export type BlockType = "paragraph" | "heading" | "list_item" | "list_paragraph" | "quote" | "code" | "atom";
 
@@ -187,8 +187,6 @@ function fenceOver(fence: string | null, raw: string): string | null {
   const lines = raw.split("\n");
   return lines.length < 2 ? fence : within(lines.slice(1, -1).reduce(fenceAfter, fence), lines[lines.length - 1]);
 }
-
-const lineStart = (bytes: Uint8Array, at: number): number => at > 0 ? bytes.lastIndexOf(10, at - 1) + 1 : 0;
 
 /** The fence in force at `at` in a quote. */
 function fenceAt(bytes: Uint8Array, at: number): string | null {

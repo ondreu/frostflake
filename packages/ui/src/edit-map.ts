@@ -564,6 +564,12 @@ export function fenceAfter(fence: string | null, line: string): string | null {
   return FENCE.test(quoteLine(line).words) ? line.replace(/\r$/, "") : null;
 }
 
+/** Where the line `at` is in starts, after the mark some editors put at the start of a file. */
+export function lineStart(bytes: Uint8Array, at: number): number {
+  const start = at > 0 ? bytes.lastIndexOf(LF, at - 1) + 1 : 0;
+  return start === 0 && at >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : start;
+}
+
 /** One line of a quote in the note's bytes. */
 type QuotedLine = { start: number; end: number; next: number; depth: number; words: string;
   /** Where its `>` markers end, and where its text starts: after a list's or a heading's marker. */
@@ -572,7 +578,7 @@ type QuotedLine = { start: number; end: number; next: number; depth: number; wor
 function quotedLines(bytes: Uint8Array, unit: UnitLike): QuotedLine[] {
   const lines: QuotedLine[] = [];
   let fence: string | null = null;
-  let start = unit.content_start > 0 ? bytes.lastIndexOf(LF, unit.content_start - 1) + 1 : 0;
+  let start = lineStart(bytes, unit.content_start);
   while (start < unit.content_end || !lines.length) {
     const lf = bytes.indexOf(LF, start);
     const next = lf < 0 || lf >= unit.content_end ? unit.content_end : lf;
