@@ -117,3 +117,22 @@ fn damaged_events_are_skipped() -> Result<()> {
     assert_eq!(chats[0].1[0].event.text, "hi");
     Ok(())
 }
+
+#[test]
+fn one_broken_or_oversized_file_does_not_hide_the_others() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let vault = Vault::open(fixture.path())?;
+    let good = r#"{"v":1,"at":1,"from":"user","agent":"claude","text":"hi"}"#;
+    let paths = ["1-a", "2-b", "3-c", "4-d"].map(|id| format!("{CHATS_FOLDER}/one/{id}.json"));
+    vault.write_ai_file(&paths[0], good, None)?;
+    fs::write(fixture.path().join(&paths[1]), [0xff, 0xfe])?;
+    fs::write(fixture.path().join(&paths[2]), vec![b' '; (1 << 20) + 1])?;
+    let read = vault.read_ai_files(&paths)?;
+    assert_eq!(read.len(), 4);
+    assert_eq!(read[0].as_ref().unwrap().0, good);
+    assert!(read[1..].iter().all(Option::is_none));
+    assert_eq!(vault.agent_chats()?.len(), 1);
+    // A path outside the folders is still refused, not skipped.
+    assert!(vault.read_ai_files(&["Note.md".into()]).is_err());
+    Ok(())
+}

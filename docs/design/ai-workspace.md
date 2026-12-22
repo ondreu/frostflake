@@ -154,6 +154,12 @@ over MCP.
   arguments and folder live only in that device's own settings, never in the
   vault, so nothing synced can choose what runs. The program is started
   directly, without a shell, and gets the message on standard input.
+- **A read-only vault is not written, not even by the service.** Every write
+  asks first whether editing is on. While it is off, no agent is set up and no
+  work starts. If editing is turned off during a run, the answer is kept in
+  that device's own state file and written when editing is back on.
+- One AI file that is damaged or over 1 MiB is skipped; the rest still show.
+  The limit is the same on the web and in the desktop app.
 - An agent already connected over MCP uses `list_chats`, `read_chat` and
   `append_chat_reply`. A read-only client cannot answer. A client limited to
   some folders sees none of the three, because a message can hold any note.

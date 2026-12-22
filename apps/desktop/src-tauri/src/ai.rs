@@ -32,7 +32,7 @@ pub async fn ai_files_list(
     vault_task(move || vault.list_ai_files(&folder)).await
 }
 
-/// Several AI files at once; `null` for one that is gone.
+/// Several AI files at once; `null` for one that is gone or cannot be read.
 #[tauri::command]
 pub async fn ai_files_read(
     session: tauri::State<'_, Session>,
@@ -40,15 +40,16 @@ pub async fn ai_files_read(
 ) -> Result<Vec<Option<AiFile>>, CommandError> {
     let vault = Arc::clone(&session.current()?.vault);
     vault_task(move || {
-        paths
-            .iter()
-            .map(|path| {
-                Ok(vault.read_ai_file(path)?.map(|(text, revision)| AiFile {
+        Ok(vault
+            .read_ai_files(&paths)?
+            .into_iter()
+            .map(|file| {
+                file.map(|(text, revision)| AiFile {
                     text,
                     revision: revision.to_string(),
-                }))
+                })
             })
-            .collect()
+            .collect())
     })
     .await
 }

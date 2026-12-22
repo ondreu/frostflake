@@ -74,6 +74,21 @@ impl Vault {
         Ok(Some((text, revision)))
     }
 
+    /// Several AI files at once. One that is gone, damaged, too large or
+    /// unreadable is `None`, so it cannot hide the others.
+    pub fn read_ai_files(
+        &self,
+        paths: &[String],
+    ) -> Result<Vec<Option<(String, Revision)>>, VaultError> {
+        paths
+            .iter()
+            .map(|path| match self.read_ai_file(path) {
+                Err(VaultError::InvalidConfigPath) => Err(VaultError::InvalidConfigPath),
+                other => Ok(other.unwrap_or_default()),
+            })
+            .collect()
+    }
+
     /// Creates (`expected: None`) or replaces an AI file. A stale revision,
     /// or a file that already exists, writes nothing and fails with `conflict`.
     pub fn write_ai_file(
@@ -177,12 +192,13 @@ impl Vault {
             let Some((chat, id)) = split_event_path(&path) else {
                 continue;
             };
-            let event = match self.read_ai_file(&path) {
-                Ok(Some((text, _))) => parse_event(&text),
-                Ok(None) | Err(VaultError::NotText | VaultError::TooLarge { .. }) => None,
-                Err(error) => return Err(error),
+            // One file that cannot be read must not hide the others.
+            let Ok(Some((text, _))) = self.read_ai_file(&path) else {
+                continue;
             };
-            let Some(event) = event else { continue };
+            let Some(event) = parse_event(&text) else {
+                continue;
+            };
             let stored = Stored {
                 id: id.to_owned(),
                 event,

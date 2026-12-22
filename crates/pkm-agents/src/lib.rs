@@ -79,6 +79,18 @@ struct Memory {
     runner: String,
     /// Agents set up here before, with the messages never to run (again).
     handled: BTreeMap<String, BTreeSet<String>>,
+    /// Answers that came while the vault could not be written, oldest first.
+    /// They are written once editing is allowed again.
+    owed: Vec<Owed>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Owed {
+    agent: String,
+    chat: String,
+    message: String,
+    state: State,
+    text: String,
 }
 
 #[derive(Debug)]
@@ -89,6 +101,8 @@ pub enum Error {
     Taken(String),
     Program,
     Folder,
+    /// Editing this vault is off.
+    ReadOnly,
     Vault(pkm_vault_fs::VaultError),
     Io(io::Error),
 }
@@ -100,6 +114,7 @@ impl Error {
             Self::Taken(_) => "agent_name_taken",
             Self::Program => "agent_program_missing",
             Self::Folder => "agent_folder_missing",
+            Self::ReadOnly => "read_only",
             Self::Vault(error) => error.code(),
             Self::Io(_) => "agent_settings_failed",
         }
@@ -119,6 +134,7 @@ impl std::fmt::Display for Error {
             Self::Taken(place) => write!(f, "{place} already runs an agent with this name."),
             Self::Program => write!(f, "The program was not found on this computer."),
             Self::Folder => write!(f, "That folder does not exist on this computer."),
+            Self::ReadOnly => write!(f, "This vault is read-only. Nothing was changed."),
             Self::Vault(error) => write!(f, "{error}"),
             Self::Io(error) => write!(f, "The agent settings could not be saved: {error}"),
         }
@@ -141,11 +157,14 @@ impl std::convert::From<io::Error> for Error {
 
 /// How the service reaches its surroundings.
 pub struct Hooks {
-    /// Whether the vault may be written right now; nothing runs otherwise.
+    /// Whether the vault may be written right now. Asked before every write;
+    /// nothing is started while it says no.
     pub writable: Box<dyn Fn() -> bool + Send + Sync>,
     /// Called after each write, so sync takes it along at once.
     pub wrote: Box<dyn Fn() + Send + Sync>,
     pub poll: Duration,
+    /// How often an idle agent's card says that it is still here.
+    pub seen_every: Duration,
     /// Longest one piece of work may take.
     pub limit: Duration,
 }
@@ -156,6 +175,7 @@ impl Default for Hooks {
             writable: Box::new(|| true),
             wrote: Box::new(|| {}),
             poll: Duration::from_secs(2),
+            seen_every: SEEN_EVERY,
             limit: Duration::from_secs(4 * 60 * 60),
         }
     }
@@ -173,6 +193,11 @@ struct Inner {
     hooks: Hooks,
     settings: Mutex<Settings>,
     memory: Mutex<Memory>,
+    /// Agents still to be set up here: their vault was read-only so far.
+    pending: Mutex<BTreeSet<String>>,
+    /// Held while an agent is added, removed or its card is written, so a
+    /// removed agent's card cannot come back.
+    cards: Mutex<()>,
     /// Work in progress, by agent: one at a time each, because an agent works
     /// in one folder.
     running: Mutex<HashMap<String, Running>>,
@@ -248,21 +273,15 @@ impl AgentService {
             vault,
             settings_path: settings,
             hooks,
-            settings: Mutex::new(Settings {
-                place: loaded.place,
-                agents: Vec::new(),
-            }),
+            pending: Mutex::new(loaded.agents.iter().map(|a| a.name.clone()).collect()),
+            settings: Mutex::new(loaded),
             memory: Mutex::new(memory),
+            cards: Mutex::default(),
             running: Mutex::default(),
             seen: Mutex::default(),
             closing: AtomicBool::new(false),
         });
-        for agent in loaded.agents {
-            if let Err(error) = inner.set_up(&agent, false) {
-                eprintln!("agents: {} does not run here: {error}", agent.name);
-            }
-            lock(&inner.settings).agents.push(agent);
-        }
+        inner.prepare();
         let (wake, woken) = mpsc::channel();
         let worker = Arc::clone(&inner);
         let thread = std::thread::Builder::new()
@@ -288,11 +307,14 @@ impl AgentService {
             return Err(Error::Folder);
         }
         run::find_program(&agent.program).ok_or(Error::Program)?;
+        let _cards = lock(&self.inner.cards);
+        self.inner.may_write()?;
         let mut next = self.settings();
         next.place = place.trim().to_owned();
         lock(&self.inner.settings).place.clone_from(&next.place);
         self.inner.set_up(&agent, true)?;
         next.agents.retain(|other| other.name != agent.name);
+        lock(&self.inner.pending).remove(&agent.name);
         next.agents.push(agent);
         write_json(&self.inner.settings_path, &next)?;
         *lock(&self.inner.settings) = next;
@@ -303,6 +325,8 @@ impl AgentService {
     /// Stops answering to `name`. Its conversations stay; its card goes to
     /// the vault's trash.
     pub fn remove(&self, name: &str) -> Result<(), Error> {
+        let _cards = lock(&self.inner.cards);
+        self.inner.may_write()?;
         let mut next = self.settings();
         next.agents.retain(|agent| agent.name != name);
         write_json(&self.inner.settings_path, &next)?;
@@ -342,6 +366,34 @@ impl Drop for AgentService {
 }
 
 impl Inner {
+    fn may_write(&self) -> Result<(), Error> {
+        if (self.hooks.writable)() {
+            Ok(())
+        } else {
+            Err(Error::ReadOnly)
+        }
+    }
+
+    /// Sets up the agents from the settings file, as soon as the vault may be
+    /// written; until then they wait.
+    fn prepare(&self) {
+        let names = lock(&self.pending).clone();
+        for name in names {
+            let _cards = lock(&self.cards);
+            let agent = lock(&self.settings)
+                .agents
+                .iter()
+                .find(|agent| agent.name == name)
+                .cloned();
+            match agent.map(|agent| self.set_up(&agent, false)) {
+                Some(Err(Error::ReadOnly)) => return,
+                Some(Err(error)) => eprintln!("agents: {name} does not run here: {error}"),
+                Some(Ok(())) | None => {}
+            }
+            lock(&self.pending).remove(&name);
+        }
+    }
+
     fn card(&self, name: &str) -> Result<Option<(AgentCard, pkm_core::Revision)>, Error> {
         let path = ai_files::agent_path(name).ok_or(Error::Name)?;
         Ok(self
@@ -353,6 +405,7 @@ impl Inner {
     /// Takes the name for this computer. The first time here, every message
     /// already in the vault is marked as never to be run.
     fn set_up(&self, agent: &Agent, asked: bool) -> Result<(), Error> {
+        self.may_write()?;
         let card = self.card(&agent.name)?;
         let mut memory = lock(&self.memory);
         if let Some((card, _)) = &card
@@ -388,19 +441,46 @@ impl Inner {
                 .extend(before);
             write_json(&memory_path(&self.settings_path), &*memory)?;
             drop(memory);
-            for (chat, message) in unanswered {
-                self.answer(
-                    agent,
-                    &chat,
-                    &message,
-                    State::Failed,
-                    "This was sent before the agent was set up. Send it again to start it.",
-                );
+            let done = unanswered
+                .iter()
+                .try_for_each(|(chat, message)| {
+                    self.reply(
+                        &agent.name,
+                        chat,
+                        message,
+                        State::Failed,
+                        "This was sent before the agent was set up. Send it again to start it.",
+                    )
+                })
+                .and_then(|()| self.say_seen(agent));
+            if done.is_err() && !known {
+                // Not set up after all: the next try starts from the beginning.
+                let mut memory = lock(&self.memory);
+                memory.handled.remove(&agent.name);
+                write_json(&memory_path(&self.settings_path), &*memory)?;
             }
-        } else {
-            drop(memory);
+            return done;
         }
+        drop(memory);
         self.say_seen(agent)
+    }
+
+    /// Says again that the agent is here, unless it was removed meanwhile.
+    fn refresh(&self, name: &str) {
+        let _cards = lock(&self.cards);
+        let agent = lock(&self.settings)
+            .agents
+            .iter()
+            .find(|agent| agent.name == name)
+            .cloned();
+        if let Some(agent) = agent
+            && self.ours(name)
+        {
+            match self.say_seen(&agent) {
+                Ok(()) | Err(Error::ReadOnly) => {}
+                Err(error) => eprintln!("agents: {name}: {error}"),
+            }
+        }
     }
 
     /// Writes the agent's public card: who it is, where, and that it is here.
@@ -419,6 +499,7 @@ impl Inner {
             seen: now_ms(),
         };
         let text = serde_json::to_string_pretty(&card).map_err(io::Error::from)?;
+        self.may_write()?;
         self.vault
             .write_ai_file(&path, &text, old.map(|(_, revision)| revision))?;
         lock(&self.seen).insert(agent.name.clone(), Instant::now());
@@ -436,7 +517,14 @@ impl Inner {
         let mut read: HashMap<String, Event> = HashMap::new();
         let mut first = true;
         while !self.closing.load(Ordering::SeqCst) {
-            if (self.hooks.writable)() && !lock(&self.settings).agents.is_empty() {
+            if (self.hooks.writable)() {
+                self.prepare();
+                self.pay_owed();
+            }
+            if (self.hooks.writable)()
+                && lock(&self.pending).is_empty()
+                && !lock(&self.settings).agents.is_empty()
+            {
                 match self.chats(&mut read) {
                     Ok(chats) => {
                         if std::mem::take(&mut first) {
@@ -493,7 +581,9 @@ impl Inner {
 
     /// Work that was running when the app last closed did not finish.
     fn close_interrupted(&self, chats: &Chats) {
-        for agent in lock(&self.settings).agents.clone() {
+        // Bound first: in the loop's head the lock would be held throughout.
+        let agents = lock(&self.settings).agents.clone();
+        for agent in agents {
             if !self.ours(&agent.name) {
                 continue;
             }
@@ -502,7 +592,7 @@ impl Inner {
                     && message.event.agent == agent.name
                 {
                     self.answer(
-                        &agent,
+                        &agent.name,
                         chat,
                         &message.id,
                         State::Failed,
@@ -514,7 +604,9 @@ impl Inner {
     }
 
     fn look(self: &Arc<Self>, chats: &Chats) {
-        for agent in lock(&self.settings).agents.clone() {
+        // Bound first: in the loop's head the lock would be held throughout.
+        let agents = lock(&self.settings).agents.clone();
+        for agent in agents {
             let running = lock(&self.running)
                 .get(&agent.name)
                 .map(|running| (running.key.clone(), Arc::clone(&running.stop)));
@@ -540,12 +632,12 @@ impl Inner {
             });
             let stale = lock(&self.seen)
                 .get(&agent.name)
-                .is_some_and(|at| at.elapsed() >= SEEN_EVERY);
+                .is_some_and(|at| at.elapsed() >= self.hooks.seen_every);
             if (next.is_some() || stale) && !self.ours(&agent.name) {
                 continue;
             }
-            if stale && let Err(error) = self.say_seen(&agent) {
-                eprintln!("agents: {}: {error}", agent.name);
+            if stale {
+                self.refresh(&agent.name);
             }
             if let Some((chat, message, events, key)) = next {
                 self.begin(agent, chat, message, events, key);
@@ -561,6 +653,9 @@ impl Inner {
         events: Vec<Stored>,
         key: String,
     ) {
+        if self.may_write().is_err() {
+            return;
+        }
         {
             // Recorded first: if this cannot be kept, nothing starts.
             let mut memory = lock(&self.memory);
@@ -583,9 +678,18 @@ impl Inner {
                 stop: Arc::clone(&stop),
             },
         );
+        // Removed since this round began: `remove` found nothing to stop.
+        if !lock(&self.settings)
+            .agents
+            .iter()
+            .any(|other| other.name == agent.name)
+        {
+            lock(&self.running).remove(&agent.name);
+            return;
+        }
         let service = Arc::clone(self);
         std::thread::spawn(move || {
-            service.answer(&agent, &chat, &message.id, State::Working, "");
+            service.answer(&agent.name, &chat, &message.id, State::Working, "");
             let outcome = run::run(
                 &agent,
                 &job_prompt(&agent.name, &message, &events),
@@ -607,27 +711,81 @@ impl Inner {
                 run::Outcome::Stopped => (State::Stopped, "Stopped.".to_owned()),
                 run::Outcome::Failed(text) => (State::Failed, text),
             };
-            service.answer(&agent, &chat, &message.id, state, &text);
-            if let Err(error) = service.say_seen(&agent) {
-                eprintln!("agents: {}: {error}", agent.name);
-            }
+            service.answer(&agent.name, &chat, &message.id, state, &text);
+            service.refresh(&agent.name);
             lock(&service.running).remove(&agent.name);
         });
     }
 
-    /// Adds one agent event to the conversation, trying again when the disk
-    /// refuses: a lost answer is work the user cannot see.
-    fn answer(&self, agent: &Agent, chat: &str, message: &str, state: State, text: &str) {
+    /// Adds one agent event to the conversation. While the vault is read-only
+    /// it is kept on this computer instead, and written later: a lost answer
+    /// is work the user cannot see.
+    fn answer(&self, agent: &str, chat: &str, message: &str, state: State, text: &str) {
+        if !matches!(
+            self.reply(agent, chat, message, state, text),
+            Err(Error::ReadOnly)
+        ) {
+            return;
+        }
+        let mut memory = lock(&self.memory);
+        memory.owed.push(Owed {
+            agent: agent.to_owned(),
+            chat: chat.to_owned(),
+            message: message.to_owned(),
+            state,
+            text: text.to_owned(),
+        });
+        if let Err(error) = write_json(&memory_path(&self.settings_path), &*memory) {
+            eprintln!("agents: an answer is kept only until Frostflake closes: {error}");
+        }
+    }
+
+    /// Writes the answers that waited for editing to be allowed.
+    fn pay_owed(&self) {
+        loop {
+            // Only this thread takes from the front; others add at the end.
+            let Some(owed) = lock(&self.memory).owed.first().cloned() else {
+                return;
+            };
+            if let Err(Error::ReadOnly) = self.reply(
+                &owed.agent,
+                &owed.chat,
+                &owed.message,
+                owed.state,
+                &owed.text,
+            ) {
+                return;
+            }
+            let mut memory = lock(&self.memory);
+            memory.owed.remove(0);
+            if let Err(error) = write_json(&memory_path(&self.settings_path), &*memory) {
+                eprintln!("agents: the record cannot be kept: {error}");
+            }
+        }
+    }
+
+    /// Writes one agent event, trying again when the disk refuses. Fails only
+    /// with `ReadOnly`; another failure is logged.
+    fn reply(
+        &self,
+        agent: &str,
+        chat: &str,
+        message: &str,
+        state: State,
+        text: &str,
+    ) -> Result<(), Error> {
         for attempt in 0..5u64 {
-            match write_reply(&self.vault, &agent.name, chat, message, state, text) {
+            self.may_write()?;
+            match write_reply(&self.vault, agent, chat, message, state, text) {
                 Ok(_) => {
                     (self.hooks.wrote)();
-                    return;
+                    return Ok(());
                 }
                 Err(error) => eprintln!("agents: an answer was not saved: {error}"),
             }
             std::thread::sleep(Duration::from_millis(200 * (attempt + 1)));
         }
+        Ok(())
     }
 }
 

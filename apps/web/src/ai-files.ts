@@ -5,6 +5,9 @@ import type { AiFiles, CommandError } from "../../../packages/ui/src/host.ts";
 import { trashMetaPath, trashMetaText, trashPathFor } from "../../../packages/ui/src/trash.ts";
 import type { NoteStore } from "./storage.ts";
 
+/** Largest AI file read or written, in bytes: `MAX_SETTINGS_BYTES` in `crates/pkm-sync`. */
+const MAX_BYTES = 1024 * 1024;
+
 const refused = (code: string, message: string): CommandError => ({ kind: "failed", code, message });
 
 export function aiFiles({ store, revision, writable, onWrite }: {
@@ -24,16 +27,18 @@ export function aiFiles({ store, revision, writable, onWrite }: {
       if (!isAiFolder(folder)) throw refused("invalid_path", "That is not one of the AI workspace's folders.");
       return (await store.list()).filter((path) => path.startsWith(`${folder}/`) && isAiPath(path)).sort();
     },
-    read: (paths) => Promise.all(paths.map(async (path) => {
-      check(path);
-      const bytes = await store.readBytes(path);
-      if (bytes === null) return null;
-      try { return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), revision: revision(bytes) }; }
-      catch { return null; }
-    })),
+    // One file that is damaged, too large or unreadable must not hide the others.
+    read: async (paths) => { paths.forEach(check); return Promise.all(paths.map(async (path) => {
+      try {
+        const bytes = await store.readBytes(path);
+        if (bytes === null || bytes.length > MAX_BYTES) return null;
+        return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), revision: revision(bytes) };
+      } catch { return null; }
+    })); },
     async write(path, text, expected) {
       change(path);
       const bytes = new TextEncoder().encode(text);
+      if (bytes.length > MAX_BYTES) throw refused("too_large", "That is too large to save here. Nothing was changed.");
       try { await store.writeIf(path, bytes, expected); } catch (error) {
         const current = await now(path);
         if (current === expected) throw refused("storage_failed", `The browser could not save it. ${(error as Error)?.message ?? ""}`.trim());
