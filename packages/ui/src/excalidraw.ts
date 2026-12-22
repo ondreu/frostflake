@@ -29,7 +29,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 /** A color as CSS: Excalidraw stores CSS colors; "transparent" means none. */
-const color = (value: unknown, fallback: string) => {
+export const color = (value: unknown, fallback: string) => {
   const text = str(value);
   if (!text) return fallback;
   return /^(#[0-9a-f]{3,8}|transparent|[a-z]+|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i.test(text) ? text : fallback;

@@ -1097,7 +1097,7 @@ async function renderBugs(page) {
     assert.equal(box.radius, "0px", "the diagram has no card radius");
     assert.ok(box.width <= box.column + 1, `the diagram respects the line width (${box.width} > ${box.column})`);
     await figure.getByLabel("Diagram options", { exact: true }).press("Enter");
-    await figure.getByRole("button", { name: "Visual editor", exact: true }).waitFor();
+    await figure.locator("[data-mermaid-visual]").waitFor();
     await unchanged(29);
     report.render.push({ item: 29, store: page.store.kind, ...box });
   }
@@ -1887,15 +1887,14 @@ async function scenario(kind, url, workspace) {
   const storedText = (path) => page.evaluate(async (path) => new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes), path);
   const coreScene = async (path, text) => JSON.parse((await page.evaluate(([path, text]) => window.pkmSpike.core.drawingRead(path, text), [path, text])).scene);
   const live = (scene, type) => scene.elements.filter((element) => !element.isDeleted && (type === undefined || element.type === type));
-  // Clicks the canvas (to take focus), then drags a rectangle between two
+  // Gives the drawing the focus (a click would leave a dot of ink while the pen is in hand), then drags a rectangle between two
   // corners given as fractions of the canvas.
   const drawRectangle = async (fromX, fromY, toX, toY) => {
     const box = await canvas.boundingBox();
     const at = (x, y) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
     const start = at(fromX, fromY);
     const end = at(toX, toY);
-    const focus = at(0.5, 0.5);
-    await page.mouse.click(focus.x, focus.y);
+    await canvas.focus();
     await page.keyboard.press("r");
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
@@ -4235,8 +4234,8 @@ async function sourceReadOnlyHint(kind, url) {
 }
 
 // Visual Mermaid editor: every operation goes through pkm-mermaid and the
-// revision-checked note write; undo, outside edits and unsupported diagram
-// types are covered here (the desktop counterpart is desktop_mermaid.mjs).
+// revision-checked note write; undo, outside edits and another kind of
+// diagram are covered here (the desktop counterpart is desktop_mermaid.mjs).
 async function mermaidEditor(kind, url) {
   const { mkdirSync } = await import("node:fs");
   const { resolve } = await import("node:path");
@@ -4264,24 +4263,27 @@ async function mermaidEditor(kind, url) {
     await openNote(page, path, "preview");
     const figures = page.locator(".preview figure.mermaid");
     await figures.first().locator(".diagram-options summary").click();
-    await figures.first().getByRole("button", { name: "Visual editor" }).click();
+    await figures.first().getByRole("button", { name: "Edit diagram" }).click();
     const editor = page.locator(".mermaid-editor");
-    await editor.waitFor();
+    await editor.locator("[data-mermaid-panel]").click();
+    await editor.locator("[data-mermaid-node]").first().waitFor();
     assert.deepEqual(await editor.locator("[data-mermaid-node]").evaluateAll(
       (nodes) => nodes.map((node) => node.dataset.mermaidNode)), ["A", "B", "C"]);
 
     // Add node: one inserted line, every other byte identical.
-    await editor.locator("[data-mermaid-add]").click();
-    await untilStored((value) => value.includes("New node"));
+    await editor.locator("[data-mermaid-add]").first().click();
+    await untilStored((value) => value.includes("New box"));
     let text = await stored();
-    const added = text.match(/^[ \t]*n\d+\[New node\][^\n]*\n/m);
+    const added = text.match(/^[ \t]*n\d+\[New box\][^\n]*\n/m);
     assert.ok(added, "a new node line was inserted");
     assert.equal(text.replace(added[0], ""), source, "adding a node writes only its own line");
     const newNode = added[0].match(/n\d+/)[0];
 
     // Rename node: only the id in its declaration changes.
-    await editor.locator(`[data-mermaid-node="A"]`).click();
-    await editor.locator("[data-mermaid-name]").fill("D");
+    await editor.locator('[data-mermaid-node="A"] > .mermaid-row').click();
+    await editor.locator('[data-mermaid-node="A"] summary').click();
+    await editor.locator('[data-mermaid-field="id"]').fill("D");
+    await editor.locator('[data-mermaid-field="id"]').press("Enter");
     await untilStored((value) => value.includes("D[Order]"));
     text = await stored();
     assert.equal(text.replace("D[Order]", "A[Order]").replace(added[0], ""), source,
@@ -4289,24 +4291,25 @@ async function mermaidEditor(kind, url) {
     const renamed = text;
 
     // Delete node: the line disappears, nothing else changes.
-    await editor.locator(`[data-mermaid-node="${newNode}"]`).click();
-    await editor.locator("[data-mermaid-remove-node]").click();
+    await editor.locator(`[data-mermaid-node="${newNode}"] > .mermaid-row`).click();
+    await editor.locator('[data-mermaid-remove="box"]').click();
     await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
 
     // Connect two nodes, then remove that connection.
+    await editor.locator('[data-mermaid-node="D"] > .mermaid-row').click();
     await editor.locator("[data-mermaid-connect]").click();
-    await editor.locator('[data-mermaid-node="D"]').click();
-    await editor.locator('[data-mermaid-node="C"]').click();
+    await editor.locator('[data-mermaid-node="C"] > .mermaid-row').click();
     await untilStored((value) => /D --> C/.test(value));
     const connected = await stored();
     assert.equal(connected.replace(/^[ \t]*D --> C[^\n]*\n/m, ""), renamed.replace(added[0], ""),
       "adding an edge writes only its own line");
-    await editor.locator('[data-mermaid-edge="D-C"]').dispatchEvent("click");
-    await editor.locator("[data-mermaid-remove-edge]").click();
+    // The new connection is open as a form.
+    await editor.locator('[data-mermaid-edge="D-C"] [data-mermaid-remove="arrow"]').click();
     await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
 
     // Direction: header only. Undo restores it from the editor's Undo button.
-    await editor.locator('[data-mermaid-direction="TD"]').click();
+    await editor.locator("[data-mermaid-whole]").click();
+    await editor.locator('[data-mermaid-field="direction"]').selectOption("TD");
     await waitForBytes(page, path, encode(renamed.replace(added[0], "").replace("flowchart LR", "flowchart TD")));
     await editor.locator("[data-mermaid-undo]").click();
     await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
@@ -4315,7 +4318,7 @@ async function mermaidEditor(kind, url) {
     const outside = renamed.replace(added[0], "").replace("D[Order]", "D[Captured]");
     await putExternal(page, path, encode(outside));
     await editor.locator("[data-mermaid-reload]").click();
-    await editor.locator('[data-mermaid-node="D"] title').filter({ hasText: "Captured" }).waitFor({ state: "attached" });
+    await editor.locator('[data-mermaid-node="D"]').filter({ hasText: "Captured" }).waitFor();
     assert.equal(await stored(), outside, "reload did not write the note");
 
     // Both themes and densities, plus the phone width, from the approved draft.
@@ -4331,7 +4334,7 @@ async function mermaidEditor(kind, url) {
         await editor.screenshot({ path: resolve(shots, `flowchart-${theme}-${density}.png`), animations: "disabled" });
       }
     }
-    await page.getByRole("button", { name: "Close editor" }).click();
+    await page.locator(".fullscreen-bar").getByRole("button", { name: "Close" }).click();
     await editor.waitFor({ state: "detached" });
     // The phone layout remounts the note view, so capture it in its own page.
     const phone = await context.newPage();
@@ -4348,21 +4351,21 @@ async function mermaidEditor(kind, url) {
     const phoneFigure = phone.locator(".phone-doc figure.mermaid").first();
     await phoneFigure.waitFor();
     await phoneFigure.locator(".diagram-options summary").click();
-    await phoneFigure.getByRole("button", { name: "Visual editor" }).click();
+    await phoneFigure.getByRole("button", { name: "Edit diagram" }).click();
     await phone.locator(".mermaid-editor").waitFor();
     await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await phone.locator(".mermaid-editor").screenshot({ path: resolve(shots, "flowchart-phone.png"), animations: "disabled" });
     await phone.screenshot({ path: resolve(shots, "flowchart-phone-full.png"), animations: "disabled" });
     await phone.close();
 
-    // Unsupported kind: the source editor opens with the original bytes shown.
+    // Every other kind of diagram opens in the same editor.
     await figures.nth(1).locator(".diagram-options summary").click();
-    await figures.nth(1).getByRole("button", { name: "Visual editor" }).click();
-    const draft = page.getByRole("textbox", { name: "Block Markdown" });
-    await draft.waitFor();
-    assert.match(await draft.inputValue(), /sequenceDiagram/);
-    assert.match(await status(page).textContent(), /flowcharts/);
-    assert.equal(await stored(), outside, "an unsupported diagram was not changed");
+    await figures.nth(1).getByRole("button", { name: "Edit diagram" }).click();
+    await editor.locator("[data-mermaid-panel]").click();
+    await editor.locator('[data-mermaid-part="message"] > .mermaid-row').click();
+    await editor.locator('[data-mermaid-field="label"]').fill("hello");
+    await editor.locator('[data-mermaid-field="label"]').press("Enter");
+    await waitForBytes(page, path, encode(outside.replace("A->>B: hi", "A->>B: hello")));
     assert.deepEqual(page.errors, []);
     await context.close();
   } finally {
@@ -5091,6 +5094,7 @@ try {
       }
       continue;
     }
+    if (only === "scenario") { await scenario(kind, url, workspace); continue; }
     if (only === "objects") { await objects(kind, url); continue; }
     if (only === "tag-explorer") { await tagExplorer(kind, url); continue; }
     if (only === "seeded") { await seeded(kind, url); continue; }

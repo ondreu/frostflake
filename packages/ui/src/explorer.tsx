@@ -4,7 +4,7 @@ import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, typ
   type NoteDraft, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { drawingName } from "./drawing-model";
+import { drawingName, withDrawingDeleted, withDrawingSaved, withFolderSaved } from "./drawing-model";
 import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
 import { explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
   parentFolder, renameTitle, targetFolder, folderAction, folderApplyDecision, folderBlockMessage, folderCollisionMessage,
@@ -329,8 +329,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     if (!host.deleteNote || !editable || deleting) return;
     setDeleting(path);
     try {
-      const snap = await host.readNote(path);
-      const result = await host.deleteNote({ path, expectedRevision: snap.revision });
+      const result = await withDrawingDeleted(path, async () => {
+        const snap = await host.readNote(path);
+        return host.deleteNote!({ path, expectedRevision: snap.revision });
+      });
       onDeleted?.(path, result.trashPath);
       void load(parentFolder(path));
     } catch {
@@ -349,8 +351,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     const plan = movePath(path, folder, taken);
     if ("error" in plan) { onImported?.(plan.error); return; }
     try {
-      const snap = await host.readNote(path);
-      const moved = await host.moveNote(path, snap.revision, plan.path);
+      const moved = await withDrawingSaved(path, async (saved) =>
+        host.moveNote!(path, (saved ?? await host.readNote(path)).revision, plan.path));
       onUndoChange?.({ kind: "move", from: path, to: moved.path, revision: moved.revision, path });
       onMoved?.(moved, path);
       setSelection({ kind: "note", path: moved.path });
@@ -414,7 +416,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     if (!apply) return;
     setMaking(true);
     try {
-      const receipt: FolderReceipt = await apply(plan);
+      const receipt: FolderReceipt = await withFolderSaved(plan.from, op === "delete" ? null : plan.to, () => apply(plan));
       const moves = noteMoves(plan);
       if (op === "delete") {
         for (const { from } of moves) onDeleted?.(from);
@@ -452,6 +454,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     const report = onProblem ?? ((message: string) => onImported?.(message));
     let plan: FolderPlan;
     try {
+      // The plan holds the files as they are: an open drawing is saved before it.
+      // One that cannot be saved stops a move, not a delete.
+      await withFolderSaved(path, path, async () => {}).catch((error) => { if (op !== "delete") throw error; });
       plan = await host.planFolder(folderAction(op, path, newPath) as FolderAction);
     } catch (error) {
       report(errorMessage(error));
@@ -564,7 +569,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     setMaking(true);
     setInlineProblem("");
     try {
-      const moved = await host.renameNote({ path: inline.path, newTitle: plan.title });
+      const moved = await withDrawingSaved(inline.path, () => host.renameNote!({ path: inline.path, newTitle: plan.title }));
       setInline(null);
       onUndoChange?.({ kind: "rename", from: inline.path, to: moved.path, revision: moved.revision, path: moved.path });
       onMoved?.(moved, inline.path);
@@ -977,7 +982,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
       // action visible: the tree changed, so nothing was retried silently.
       const call = folderUndoCall(action.kind, action.receiptId);
       if (call && host.undoFolder) {
-        const receipt = await host.undoFolder(call.id);
+        const undoFolder = () => host.undoFolder!(call.id);
+        const receipt = action.kind !== "folder-delete" && action.from && action.to
+          ? await withFolderSaved(action.to, action.from, undoFolder) : await undoFolder();
         setUndo((current) => undoAfterWrite(current, action));
         if (action.kind !== "folder-delete" && receipt.from === action.to) {
           for (const entry of action.entries ?? []) {
@@ -998,7 +1005,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         return;
       }
       if (action.kind === "create" && host.deleteNote && action.revision) {
-        const deleted = await host.deleteNote({ path: action.path, expectedRevision: action.revision });
+        const deleted = await withDrawingDeleted(action.path, () =>
+          host.deleteNote!({ path: action.path, expectedRevision: action.revision! }));
         setUndo((current) => undoAfterWrite(current, action));
         onDeleted?.(action.path, deleted.trashPath);
         onImported?.(t("explorer.createUndone", "Removed the new note {path} to Trash.", { path: action.path }));
@@ -1006,7 +1014,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
       }
       if ((action.kind === "move" || action.kind === "rename") && host.moveNote
         && action.from && action.to && action.revision) {
-        const moved = await host.moveNote(action.to, action.revision, action.from);
+        const moved = await withDrawingSaved(action.to, (saved) =>
+          host.moveNote!(action.to!, saved?.revision ?? action.revision!, action.from!));
         setUndo((current) => undoAfterWrite(current, action));
         onMoved?.(moved, action.to);
         onImported?.(t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path }));

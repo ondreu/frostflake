@@ -34,6 +34,8 @@ test("device-to-device sync names the state of the other devices", () => {
   const me = device({ name: "Desk", status: "this", last_session_at: null, via: null, active: false });
   assert.equal(meshGlance(map([me])).title, "Only this device so far");
   assert.deepEqual([meshGlance(map([me, device({})])).tone, meshGlance(map([me, device({})])).lines[0]], ["ok", "Last synced 1 min ago · directly between your devices"]);
+  assert.equal(meshGlance(map([me, device({}), device({ active: false })])).title, "Synced with 1 of 2 devices");
+  assert.equal(meshGlance(map([me, device({ via: "relay" })])).lines[0], "Last synced 1 min ago · through your relay");
   assert.equal(meshGlance(map([me, device({ active: false })])).title, "Waiting for your other devices");
   assert.equal(meshGlance(map([me, device({})], "error")).tone, "trouble");
   assert.equal(meshGlance({ ...map([me, device({})]), this_removed: true }).title, "This device was removed");

@@ -414,7 +414,9 @@ fn parse_entries(
     while i < to {
         let current = line_text(i);
         if current.trim_end() == "## Text Elements" {
+            // The heading belongs to no entry: an entry's kept bytes start after it.
             i += 1;
+            first_line = i;
             continue;
         }
         if let Some((raw_last, id)) = split_block_id(current) {

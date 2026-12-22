@@ -24,7 +24,7 @@ import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./ar
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
-import { createDrawing, isDrawingPath } from "./drawing-model";
+import { createDrawing, isDrawingPath, setDrawingVault, withDrawingSaved } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
@@ -740,6 +740,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setWorkspace((previous) => applyHomeChoice(previous, homeTab));
   }, [homeTab]);
 
+  useEffect(() => setDrawingVault(vaultKey), [vaultKey]);
+
   const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
   renameTitleRef.current = renameTitle;
   /**
@@ -792,11 +794,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (target === path) return;
     setBusy(true);
     try {
-      const revision = note?.path === path ? note.revision : (await host.readNote(path)).revision;
       if ((await host.listPaths()).includes(target)) {
         throw new Error(t("note.titleTaken", "A file with that name already exists."));
       }
-      const moved = await host.moveNote(path, revision, target);
+      const moved = await withDrawingSaved(path, async (saved) =>
+        host.moveNote!(path, (saved ?? (note?.path === path ? note : await host.readNote(path))).revision, target));
       setWorkspace((current) => retargetWorkspace(current, path, moved.path));
       if (note?.path === path) setNote(moved);
       setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
@@ -970,6 +972,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
+  /** From a note, a drawing opens in a tab of its own beside the note's; a phone has one page and its Back. */
+  function openFromNote(next: string, at?: Anchor) {
+    if (mobile || !isDrawingPath(next)) { void openPath(next, at); return; }
+    const target = fileTab(next, "drawing");
+    const from = activeTab.path ? { ...activeTab, history: undefined } : undefined;
+    void openPath(next, undefined, undefined, workspace.tabs.find((tab) => tab.path === next)
+      ?? { ...target, history: from && { entries: [from, target], index: 1 } });
+  }
+
   async function restoreTab(tab: Tab) {
     if (tab.path && tab.baseView === undefined) await openPath(tab.path, undefined, undefined, tab);
     else selectTab(tab);
@@ -1063,6 +1074,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const source = note ? visibleSource(note.source) : "";
   // An Excalidraw drawing (an `.excalidraw.md` note) is read-only here.
   const drawing = !!note && (isDrawingPath(note.path) || (/\.md$/i.test(note.path) && isDrawing(note.source)));
+  /** The way back from a drawing to the note it was opened from; the note's own tab when it is still there. */
+  const drawingFrom = drawing ? historyTarget(activeTab, -1) : undefined;
+  function leaveDrawing() {
+    if (busy || !drawingFrom?.path) return;
+    const open = workspace.tabs.find((tab) => tab.id !== activeTab.id && tab.path === drawingFrom.path);
+    if (!open) { goHistory(-1); return; }
+    setWorkspace((current) => ({ ...current, tabs: current.tabs.filter((tab) => tab.id !== activeTab.id) }));
+    void restoreTab(open);
+  }
+
   // In Preview, a first H1 that repeats the file name is the title itself:
   // the separate page heading would show the same words twice.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
@@ -1781,8 +1802,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
-          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
-            onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
+            onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
@@ -1805,7 +1826,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {view === "preview" && drawing && (
             <Suspense fallback={<p className="instruction">Opening the drawing…</p>}>
-              <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite}
+              <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
+                title={<h1><DocumentTitle key={note.path} name={noteName(note.path)}
+                  onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} /></h1>}
+                back={drawingFrom?.path ? { label: noteName(drawingFrom.path), run: leaveDrawing } : undefined}
                 onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} />
             </Suspense>
           )}
@@ -1814,7 +1838,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               propertiesTarget={mobile ? undefined : propertiesTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
-              onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
+              onFilesImported={refreshFiles} openPath={openFromNote} />
           )}
           {view === "source" && <div className="editor source-editor">
             {draftConflict && (

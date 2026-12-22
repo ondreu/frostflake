@@ -4924,6 +4924,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::mesh_find_devices,
         sync_setup::mesh_join,
         sync_setup::mesh_remove_devices,
+        sync_setup::mesh_relay,
+        sync_setup::mesh_set_relay,
         sync_setup::server_setup,
         sync_setup::server_new_kit,
         sync_setup::server_needs_kit,
