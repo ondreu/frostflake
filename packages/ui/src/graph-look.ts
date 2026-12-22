@@ -98,7 +98,7 @@ export function colorSlots(groups: (string | null)[], known: Map<string, number>
 
 export type Camera = { x: number; y: number; size: number };
 export const MIN_VIEW = 120;
-export const MAX_VIEW = 12000;
+export const MAX_VIEW = 60000;
 
 /**
  * The square the shorter side of the stage shows, so that every point has room

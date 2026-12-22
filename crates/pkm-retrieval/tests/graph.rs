@@ -148,8 +148,33 @@ fn a_local_graph_keeps_the_neighbourhood_and_the_limit_keeps_hubs() {
 }
 
 #[test]
+fn a_large_vault_is_shown_whole_and_without_sentences() {
+    let mut notes = vec![note("Hub.md", "")];
+    notes.extend((0..1_000).map(|i| note(&format!("Note {i}.md"), "To [[Hub]].")));
+    let whole = build(&notes, &GraphOptions::default());
+    assert_eq!((whole.nodes.len(), whole.total), (1_001, 1_001));
+    assert_eq!(whole.edges.len(), 1_000);
+    assert!(whole.edges.iter().all(|e| e.context.context.is_empty()));
+    let near = build(
+        &notes,
+        &GraphOptions {
+            center: Some("Hub.md".into()),
+            ..GraphOptions::default()
+        },
+    );
+    assert_eq!((near.nodes.len(), near.total), (400, 1_001));
+    assert_eq!(near.edges[0].context.context, "To [[Hub]].");
+}
+
+#[test]
 fn edges_carry_the_link_context() {
-    let graph = build(&vault(), &GraphOptions::default());
+    let graph = build(
+        &vault(),
+        &GraphOptions {
+            center: Some("Projects/Pump.md".into()),
+            ..GraphOptions::default()
+        },
+    );
     let from_pump = graph
         .edges
         .iter()

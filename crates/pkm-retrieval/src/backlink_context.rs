@@ -17,7 +17,7 @@ use serde::Serialize;
 
 /// One link's span inside [`BacklinkContext::context`], in UTF-16 code units
 /// (what JavaScript string indexes count) and in UTF-8 bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Highlight {
     /// Start/end in UTF-16 code units of `context`.
     pub utf16_start: usize,
@@ -28,7 +28,7 @@ pub struct Highlight {
 }
 
 /// The block around one backlink, trimmed for display.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct BacklinkContext {
     /// The block's plain text around the link (see the module docs), trimmed
     /// to at most about 280 characters around the link with an ellipsis

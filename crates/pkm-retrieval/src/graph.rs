@@ -36,7 +36,8 @@ pub struct Edge {
     /// Indexes into `nodes`.
     pub source: usize,
     pub target: usize,
-    /// The block the link sits in, for showing its sentence.
+    /// The block the link sits in, for showing its sentence; empty in the
+    /// graph of the whole vault.
     pub context: BacklinkContext,
 }
 
@@ -71,6 +72,7 @@ pub struct GraphOptions {
     #[serde(default = "yes")]
     pub ghosts: bool,
     /// The most nodes returned, best connected first (the center always).
+    /// The neighbourhood of a note never has more than [`NEAR_LIMIT`].
     #[serde(default = "default_limit")]
     pub limit: usize,
 }
@@ -81,9 +83,12 @@ fn default_depth() -> usize {
 fn yes() -> bool {
     true
 }
+/// The whole vault is shown up to this many notes.
 fn default_limit() -> usize {
-    400
+    20_000
 }
+/// The most notes around one note: more would not be a neighbourhood.
+const NEAR_LIMIT: usize = 400;
 
 impl Default for GraphOptions {
     fn default() -> Self {
@@ -200,15 +205,18 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
                 }
             };
             if to != from {
+                // The sentences of every link would be most of a large
+                // vault's text again, and its graph shows none of them.
+                let context = if options.center.is_some() {
+                    backlink_context::for_link_range(&note.text, link.start_byte, link.end_byte)
+                } else {
+                    BacklinkContext::default()
+                };
                 hits.push(GraphEdge {
                     source: from,
                     target: to,
                     link_start_byte,
-                    context: backlink_context::for_link_range(
-                        &note.text,
-                        link.start_byte,
-                        link.end_byte,
-                    ),
+                    context,
                 });
             }
         }
@@ -254,7 +262,11 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
         }
     };
     let total = keep.len();
-    keep.truncate(options.limit.max(1));
+    let limit = match options.center {
+        Some(_) => options.limit.min(NEAR_LIMIT),
+        None => options.limit,
+    };
+    keep.truncate(limit.max(1));
     keep.sort_unstable();
     let position: HashMap<usize, usize> = keep
         .iter()
