@@ -31,8 +31,41 @@ key. Its signature will differ from any later release build, so uninstall the
 nightly APK before installing a different signing identity. No build here is
 for real notes yet; use synthetic vaults only.
 
+## Size
+
+`scripts/size_limits.json` holds a limit for every package and
+`scripts/size_limits.mjs` compares the built files with it, so a build that
+grows past its limit fails with a table of sizes. The nightly checks every
+package; `check.yml` checks the web build and the Linux release binary on every
+pull request (`web-build`, `desktop-size`). The limits sit about 8% above the
+sizes measured in `docs/perf/2026-12-22-download-size.md`. Raise one only for a
+known reason, and write that reason in the commit.
+
+What keeps the packages small, and must stay:
+
+- `[profile.release]` in both workspaces: whole-program optimization, one
+  codegen unit, no symbols.
+- `scripts/android_packaging.sh`: the APK's library is compressed and stripped.
+- `scripts/appimage_repack.sh`: no typelibs, the strongest compression.
+- `packages/ui/build/trim-assets.ts`: no Excalidraw translations, unused code
+  grammars or old font formats.
+
+## Symbols
+
+The packages hold no symbols. Each run keeps them as its workflow artifacts
+`symbols-linux`, `symbols-windows` and `symbols-android`, for as long as GitHub
+keeps the run's artifacts. They match only the packages of the same run.
+
+- Linux: put `pkm-desktop.debug` next to the `pkm-desktop` binary and start it
+  with `RUST_BACKTRACE=1`; `gdb` finds the file there too.
+- Android: `ndk-stack -sym <folder> -dump <logcat file>`, with the folder that
+  holds `libpkm_desktop_lib.so.debug` renamed to `libpkm_desktop_lib.so`.
+- Windows: put the `.pdb` next to the program.
+
 ## Manual run
 
 Maintainers can dispatch the workflow with `gh workflow run nightly.yml --ref
 main`. For a test, dispatch on a branch with `force=true`, `release_tag=
 nightly-test` and `draft=true`; delete the test release and tag afterwards.
+With `publish=false` the run builds and measures every package, keeps them as
+workflow artifacts and publishes nothing.
