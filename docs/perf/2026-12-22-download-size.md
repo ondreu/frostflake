@@ -73,7 +73,7 @@ change, not a size change. The largest crate is tract, 9.9 MB of code, which
 runs the local search model.
 
 **Web.** `packages/ui/build/trim-assets.ts` leaves out Excalidraw's
-translations (the app passes English), the code grammars the app never offers
+translations (the app sets no language, so it always shows English), the code grammars the app never offers
 and the old font formats next to `woff2`. The offline copy starts after the
 first screen instead of competing with it: 11.8 → 10.6 MB in total. Creating
 the first notebook over 10 Mbit/s took 2.65 s before and 2.32 s after. An
