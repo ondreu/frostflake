@@ -20,6 +20,9 @@
 .media-resize[data-resizing] > .embed-bar { opacity: 0; }
 .media-resize[data-small] > .embed-bar { inset: 0 auto auto calc(100% + 18px); }
 .media-resize[data-small] > .embed-bar::after { content: ""; position: absolute; inset: 0 100% 0 auto; width: 18px; }
+/* In a cell its dots and grip have their own room, or a wide table would cut them off. */
+:is(td, th) .media-resize[data-small] { margin-inline-end: 54px; }
+:is(td, th) .media-resize[data-small] > .embed-bar .icobtn:not(.embed-more) { display: none; }
 
 /* The menu. */
 .pop-shade { display: none; }
@@ -158,6 +161,8 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 .csv-table > .embed-head + .embed-bar { inset: 0 0 auto auto; }
 .embed-more-rows { min-height: 0; margin: 6px 0 0; padding: 2px 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--color-accent-ink); font: 500 var(--type-ui)/1.5 var(--font-ui); }
 .embed-more-rows:hover { background: none; filter: none; text-decoration: underline; }
+.csv-unsaved { display: flex; align-items: center; gap: var(--space-3); margin-block-start: 6px; color: var(--color-danger); }
+.csv-unsaved > span > span { display: block; }
 .csv-table .embed-more-rows { position: relative; z-index: 4; }
 .table-dock { display: none; }
 

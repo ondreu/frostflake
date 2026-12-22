@@ -37,12 +37,25 @@ deleted only from the menu. The + strips add at the end. Words are not broken
 to fit: a wide table scrolls sideways under a fading edge. On touch, Row,
 Column, Grid and Formula stand above the keyboard while a cell is edited.
 
-**CSV.** One edit writes one cell, with the Grid's own write. Ctrl/Cmd+Z on a
-cell takes back the last cell written there. Over 200 rows, the rest is in the
-Grid.
+**CSV.** One edit writes one cell, checked against the file (`cell-write.ts`,
+which the Grid uses too). Ctrl/Cmd+Z on a cell takes back the last cell written
+there. Over 200 rows, the rest is in the Grid.
+
+- When the file changed meanwhile, the block is looked up by its content and the
+  cell by its value and its row. If either is not certain, nothing is written
+  and the table says so. The same holds for taking a cell back.
+- After a failed write the cell shows what the file holds. The table names the
+  cell and what was typed until that cell is saved or the message is dismissed;
+  saving another cell does not hide it.
+
+**Callouts and cells.** Images and files in a callout (also one inside another)
+and in a Markdown table's cell have the same grip, bar and menu. In a cell the
+embed's own `|` is written `\|`, so the cell stays one cell.
 
 **Width.** The grip on the right edge writes the width once, when it is let go;
-a double-click removes it. Only that embed's own text changes.
+a double-click removes it. Only that embed's own text changes. Typed text is
+saved first and the embed is looked up after that; if it is not surely there,
+nothing is written. An escaped `\|` outside a table belongs to the words.
 
 **PDF.** Drawn by the app's own reader (pdf.js, loaded with the first PDF that
 comes near), so it looks the same in every browser. `#page=3` starts there.
@@ -56,6 +69,11 @@ comes near), so it looks the same in every browser. `#page=3` starts there.
   has room for both.
 - "Show as a link" is taken back with Undo or in the source.
 - No alignment or text wrapping around images: Markdown has no form for it.
+
+- The link index still reads `![[file.png\|300]]` in a cell as a link to
+  `file.png\`, so the side panel lists it as missing. The picture itself shows.
+- `![words\|300](file.png)` outside a table is drawn 300 px wide, because the
+  parser hands over the words without the backslash; a change keeps it as words.
 
 ## Evidence
 

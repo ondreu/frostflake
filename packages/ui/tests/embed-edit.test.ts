@@ -16,6 +16,28 @@ test("a wiki embed with its own words keeps them: it has no room for a size", ()
   assert.equal(changedEmbed("![[a.png|Words]]", "link"), "[[a.png|Words]]");
 });
 
+test("an escaped \\| belongs to the words, not to the size", () => {
+  assert.equal(changedEmbed("![Pump\\|300](a.png)", { width: 480 }), "![Pump\\|300|480](a.png)");
+  assert.equal(changedEmbed("![Pump\\|300](a.png)", { width: null }), "![Pump\\|300](a.png)");
+  assert.equal(changedEmbed("![Pump\\|300](a.png)", "link"), "[Pump\\|300](a.png)");
+  assert.equal(changedEmbed("![Pump\\|300|90](a.png)", { width: 480 }), "![Pump\\|300|480](a.png)");
+  assert.equal(changedEmbed("![[a\\|300]]", { width: 480 }), "![[a\\|300|480]]");
+  assert.equal(changedEmbed("![[a\\|300]]", "link"), "[[a\\|300]]");
+  // Two backslashes are one written backslash; the | after them is a separator again.
+  assert.equal(changedEmbed("![Pump\\\\|300](a.png)", { width: null }), "![Pump\\\\](a.png)");
+});
+
+test("in a table's cell the embed's own | is written \\|", () => {
+  assert.equal(changedEmbed("![[a.png]]", { width: 240 }, true), "![[a.png\\|240]]");
+  assert.equal(changedEmbed("![[a.png\\|300]]", { width: 240 }, true), "![[a.png\\|240]]");
+  assert.equal(changedEmbed("![[a.png\\|300]]", { width: null }, true), "![[a.png]]");
+  assert.equal(changedEmbed("![[a.png\\|Words]]", { width: 240 }, true), null);
+  assert.equal(changedEmbed("![[a.png\\|Words]]", "link", true), "[[a.png\\|Words]]");
+  assert.equal(changedEmbed("![Pump\\|300](a.png)", { width: 240 }, true), "![Pump\\|240](a.png)");
+  // An escaped | in a cell takes two backslashes, and keeps them.
+  assert.equal(changedEmbed("![A\\\\|300](a.png)", { width: 240 }, true), "![A\\\\|300\\|240](a.png)");
+});
+
 test("an embed becomes a link to the same file", () => {
   assert.equal(changedEmbed("![[dir/a.pdf#page=3|300]]", "link"), "[[dir/a.pdf#page=3]]");
   assert.equal(changedEmbed("![Words|300](a.png)", "link"), "[Words](a.png)");

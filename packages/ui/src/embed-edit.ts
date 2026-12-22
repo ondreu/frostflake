@@ -7,24 +7,38 @@ export type EmbedChange = { width: number | null } | "link";
 
 const SIZE = /^\s*\d+(?:x\d+)?\s*$/;
 
-/** The embed `token` (`![[…]]` or `![…](…)`) with `change` made, or null when it is not an embed. */
-export function changedEmbed(token: string, change: EmbedChange): string | null {
+/**
+ * The embed `token` (`![[…]]` or `![…](…)`) with `change` made, or null when it is not an embed.
+ * In a Markdown table's cell the table takes every `|` for itself, so there `\|` is the embed's own `|`.
+ */
+export function changedEmbed(token: string, change: EmbedChange, inCell = false): string | null {
+  if (!inCell) return changed(token, change);
+  return changed(token.replace(/\\\|/g, "|"), change)?.replace(/\|/g, "\\|") ?? null;
+}
+
+/** `text` cut at its last `|` that is not escaped, or null when it has none. */
+function lastPart(text: string): [before: string, last: string] | null {
+  for (let at = text.lastIndexOf("|"); at >= 0; at = at > 0 ? text.lastIndexOf("|", at - 1) : -1) {
+    const escapes = /\\*$/.exec(text.slice(0, at))![0].length;
+    if (escapes % 2 === 0) return [text.slice(0, at), text.slice(at + 1)];
+  }
+  return null;
+}
+
+function changed(token: string, change: EmbedChange): string | null {
   const wiki = /^!\[\[([\s\S]*)\]\]$/.exec(token);
   if (wiki) {
-    const parts = wiki[1].split("|");
-    if (parts.length > 1 && SIZE.test(parts[parts.length - 1])) parts.pop();
-    if (change === "link") return `[[${parts.join("|")}]]`;
-    if (change.width !== null) {
-      // The parser reads one `|`: words and a size together would no longer be an embed.
-      if (parts.length > 1) return null;
-      parts.push(String(change.width));
-    }
-    return `![[${parts.join("|")}]]`;
+    const cut = lastPart(wiki[1]);
+    const rest = cut && SIZE.test(cut[1]) ? cut[0] : wiki[1];
+    if (change === "link") return `[[${rest}]]`;
+    if (change.width === null) return `![[${rest}]]`;
+    // The parser reads one `|`: words and a size together would no longer be an embed.
+    return lastPart(rest) ? null : `![[${rest}|${change.width}]]`;
   }
   const image = /^!\[((?:\\[\s\S]|[^\]\\])*)\](\([\s\S]*\))$/.exec(token);
   if (!image) return null;
-  const cut = image[1].lastIndexOf("|");
-  const alt = cut >= 0 && SIZE.test(image[1].slice(cut + 1)) ? image[1].slice(0, cut) : image[1];
+  const cut = lastPart(image[1]);
+  const alt = cut && SIZE.test(cut[1]) ? cut[0] : image[1];
   if (change === "link") return `[${alt || nameOf(image[2])}]${image[2]}`;
   return change.width === null ? `![${alt}]${image[2]}` : `![${alt}|${change.width}]${image[2]}`;
 }

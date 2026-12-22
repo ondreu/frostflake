@@ -89,7 +89,11 @@ const CSV = "Měsíc,Materiál,Celkem\r\n" + Array.from({ length: 24 }, (_, i) =
 const SHEETS = "# Výdaje\n\n![[Attachments/costs.csv]]\n\n```csv\nDíl,Kusů\nTěsnění,2\nŠroub,4\n```\n\nZa 🚰.\n";
 const FILES = "# Soubory\n\n![[Attachments/manual.pdf#page=2]]\n\n![[Attachments/meeting.wav]]\n\n![[Attachments/contract.docx]]\n\n![[Attachments/broken.pdf]]\n\n![[Long note]]\n\nKonec 🚰.\n";
 const LONG = "# Long note\n\n" + Array.from({ length: 40 }, (_, i) => `Step ${i + 1}: close the inlet.`).join("\n\n") + "\n";
+const PLACES = "# Místa 🚰\r\n\r\n> [!note] Čerpadlo\r\n> Žluť ![[pump.png|300]] tady.\r\n>\r\n> > [!tip]\r\n> > **![Ventil](valve.png)**\r\n>\r\n> ![[Attachments/contract.docx]]\r\n>\r\n> ![[není.png]]\r\n\r\n| Díl | Obrázek |\r\n| --- | --- |\r\n| Těsnění | ![[pump.png\\|200]] |\r\n| Ventil | ![V\\|180](valve.png) a ![[pump.png\\|90]] |\r\n| Smlouva | ![[Attachments/contract.docx]] |\r\n\r\nKonec.\r\n";
+const BLOCKS = "# Bloky\n\n```csv\nDíl,Kusů\nTěsnění,2\nŠroub,4\n```\n\nZa 🚰.\n";
+const TYPED = "# Psaní\n\nPrvní řádek ![[pump.png|300]] konec.\n\n![Tlak\\|300](valve.png)\n";
 const vault = {
+  "Places.md": PLACES, "Blocks.md": BLOCKS, "Typed.md": TYPED, "Parts.md": "![[parts.csv]]\n", "parts.csv": "part,count\nseal,2\nbolt,4\n",
   "Pictures.md": PICTURES, "Table.md": TABLE, "Sheets.md": SHEETS, "Files.md": FILES, "Long note.md": LONG,
   "pump.png": png(640, 360, [50, 110, 131]), "valve.png": png(500, 300, [153, 61, 77]),
   "Attachments/costs.csv": CSV, "Attachments/manual.pdf": pdf(3), "Attachments/broken.pdf": "%PDF-1.7 broken\n",
@@ -413,6 +417,189 @@ async function run(phone, dark) {
   await page.context().close();
 }
 
+/** Nothing here may write over a change that came from elsewhere, hide a failed write, or miss an embed in a callout or a cell. */
+async function safety(phone, dark) {
+  const name = `safety-${phone ? "phone" : "desktop"}${dark ? "-dark" : ""}`;
+  if (options.only && options.only !== name) return;
+  const page = await start(name, phone, dark);
+  const check = async (what, fn) => {
+    try { await fn(); console.log(`PASS ${name}: ${what}`); }
+    catch (error) {
+      failures.push(`${name}: ${what}: ${error.message ?? error}`);
+      console.error(`FAIL ${name}: ${what}: ${error.message ?? error}`);
+      await page.screenshot({ path: join(evidence, `${name}-failed-${failures.length}.png`) });
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press("Escape");
+    }
+  };
+  /** Another program writes the file; the app has not looked yet. */
+  const elsewhere = (path, text) => page.evaluate(([at, bytes]) => window.pkmSpike.store.put(at, new TextEncoder().encode(bytes)), [path, text]);
+  const settle = () => page.waitForTimeout(700);
+  const type = async (cell, text) => { await cell.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type(text); };
+  const item = (label) => page.locator(".pop-menu").getByRole("menuitem", { name: label, exact: true });
+  const more = async (box) => { await box.scrollIntoViewIfNeeded(); if (!phone) await box.hover(); await box.locator(".embed-more").click(); };
+  const csv = page.locator(".csv-table");
+  const cell = (at) => csv.locator(`[data-csv-cell="${at}"]`);
+
+  if (!phone && !dark) {
+    await check("Undo in a CSV does not write over a change from elsewhere", async () => {
+      await openNote(page, "Parts.md", phone);
+      await type(cell("1:1"), "6");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Escape");
+      await same(page, "parts.csv", "part,count\nseal,6\nbolt,4\n");
+      await elsewhere("parts.csv", "part,count\nseal,9\nbolt,4\n");
+      await cell("2:0").focus();
+      await page.keyboard.press("ControlOrMeta+z");
+      await settle();
+      assert.equal(await read(page, "parts.csv"), "part,count\nseal,9\nbolt,4\n");
+      assert.equal(await cell("1:1").innerText(), "9", "the change from elsewhere shows");
+      assert.match(await csv.getByRole("alert").innerText(), /changed elsewhere/);
+      await page.screenshot({ path: join(evidence, "undo-refused.png") });
+      await csv.getByRole("button", { name: "Dismiss" }).click();
+    });
+    await check("a failed write goes back to the stored value and stays said", async () => {
+      await page.evaluate(() => {
+        const { host } = window.pkmSpike;
+        const real = host.editNote.bind(host);
+        host.editNote = async () => { host.editNote = real; throw { kind: "failed", code: "storage_full", message: "full" }; };
+      });
+      await type(cell("1:0"), "ring");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("7");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Escape");
+      await same(page, "parts.csv", "part,count\nseal,7\nbolt,4\n");
+      await settle();
+      assert.equal(await cell("1:0").innerText(), "seal");
+      assert.match(await csv.getByRole("alert").innerText(), /ring[\s\S]*disk is full/);
+      await type(cell("1:0"), "ring");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Escape");
+      await same(page, "parts.csv", "part,count\nring,7\nbolt,4\n");
+      await csv.getByRole("alert").waitFor({ state: "detached" });
+    });
+    await check("a CSV block is found by its content when another came above it", async () => {
+      await openNote(page, "Blocks.md", phone);
+      await type(cell("1:1"), "6");
+      const above = BLOCKS.replace("```csv", "```csv\nJméno,Kusů\nVěra,2\n```\n\n```csv");
+      await elsewhere("Blocks.md", above);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Escape");
+      await same(page, "Blocks.md", above.replace("Těsnění,2", "Těsnění,6"));
+    });
+    await check("a cell changed elsewhere while it is typed in is not written over", async () => {
+      await elsewhere("Blocks.md", BLOCKS);
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike);
+      await openNote(page, "Blocks.md", phone);
+      await type(cell("1:1"), "6");
+      const theirs = BLOCKS.replace("Těsnění,2", "Těsnění,3");
+      await elsewhere("Blocks.md", theirs);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Escape");
+      await settle();
+      assert.equal(await read(page, "Blocks.md"), theirs);
+      assert.match(await csv.getByRole("alert").innerText(), /“6” was not saved/);
+    });
+    await check("a size is set in a line that is still being typed", async () => {
+      await openNote(page, "Typed.md", phone);
+      await page.waitForFunction(() => document.querySelectorAll(".media-resize img").length === 2);
+      // A slow disk, so that the typed text is still on its way.
+      await page.evaluate(() => {
+        const { host } = window.pkmSpike;
+        const real = host.editNote.bind(host);
+        host.editNote = async (request) => { await new Promise((done) => setTimeout(done, 300)); return real(request); };
+      });
+      await page.locator(".preview .ProseMirror p").first().click({ position: { x: 4, y: 10 } });
+      await page.keyboard.press("Home");
+      await page.keyboard.type("Nový ");
+      await more(page.locator(".media-resize").first());
+      await item("Medium").click();
+      await same(page, "Typed.md", TYPED.replace("První řádek ![[pump.png|300]]", "Nový První řádek ![[pump.png|480]]"));
+    });
+    await check("an escaped | stays in the words of a picture", async () => {
+      await more(page.locator(".media-resize").last());
+      await item("Medium").click();
+      await same(page, "Typed.md", TYPED.replace("První řádek ![[pump.png|300]]", "Nový První řádek ![[pump.png|480]]").replace("Tlak\\|300", "Tlak\\|300|480"));
+    });
+  }
+
+  let places = PLACES;
+  const step = async (from, to) => { assert.ok(places.includes(from), from); places = places.replace(from, () => to); await same(page, "Places.md", places); };
+  const callout = page.locator(".preview .glacier-callout").first();
+  const table = page.locator(".preview .note-table");
+  await check("pictures and files in a callout have the grip and the menu", async () => {
+    await openNote(page, "Places.md", phone);
+    await page.waitForFunction(() => [...document.querySelectorAll(".media-resize img")].filter((image) => image.naturalWidth > 0).length === 5);
+    const frame = callout.locator(".media-resize").first();
+    if (!phone) await frame.hover();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(evidence, `${name}-callout.png`) });
+    assert.equal(await callout.locator(".media-handle").count(), 2);
+    if (phone) { await more(frame); await item("Small").click(); await step("![[pump.png|300]]", "![[pump.png|240]]"); }
+    else {
+      const box = await frame.locator(".media-handle").boundingBox();
+      await page.mouse.move(box.x + 6, box.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 66, box.y + 20, { steps: 4 });
+      await page.mouse.up();
+      await step("![[pump.png|300]]", "![[pump.png|360]]");
+    }
+    await more(callout.locator(".glacier-callout .media-resize"));
+    await item("Small").click();
+    await step("![Ventil](valve.png)", "![Ventil|240](valve.png)");
+    await more(callout.locator('[data-file-row="Attachments/contract.docx"]'));
+    await item("Show as a link").click();
+    await step("> ![[Attachments/contract.docx]]", "> [[Attachments/contract.docx]]");
+    await callout.getByRole("button", { name: "Edit link" }).click();
+    await page.locator(".block-source").waitFor();
+    await page.keyboard.press("Escape");
+  });
+  await check("pictures and files in a table's cells have them too, and the cell stays one cell", async () => {
+    await table.scrollIntoViewIfNeeded();
+    if (!phone) await table.locator("[data-cell='1:1'] .media-resize").hover();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(evidence, `${name}-cells.png`) });
+    await more(table.locator("[data-cell='1:1'] .media-resize"));
+    await item("Medium").waitFor();
+    await page.screenshot({ path: join(evidence, `${name}-cell-menu.png`) });
+    await item("Small").click();
+    await step("| ![[pump.png\\|200]] |", "| ![[pump.png\\|240]] |");
+    await more(table.locator("[data-cell='2:1'] .media-resize").first());
+    await item("Original size").click();
+    await step("![V\\|180](valve.png)", "![V](valve.png)");
+    await more(table.locator("[data-cell='2:1'] .media-resize").last());
+    await item("Show as a link").click();
+    await step("a ![[pump.png\\|90]]", "a [[pump.png]]");
+    await more(table.locator('[data-cell="3:1"] [data-file-row]'));
+    await item("Show as a link").click();
+    await step("| ![[Attachments/contract.docx]]", "| [[Attachments/contract.docx]]");
+    assert.equal(await table.locator("tbody tr").count(), 3);
+    assert.equal(await table.locator("thead th").count(), 2);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "nothing widens the page");
+  });
+  if (!phone && !dark) await check("the grip in a cell works by keyboard and right after another cell was typed in", async () => {
+    await table.locator("[data-cell='1:0']").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" nové");
+    // Leaving the cell saves it; the size follows at once.
+    await table.locator("[data-cell='1:1'] .embed-more").focus();
+    await page.keyboard.press("Enter");
+    await item("Medium").click();
+    places = places.replace("| Těsnění |", "| Těsnění nové |");
+    await step("![[pump.png\\|240]]", "![[pump.png\\|480]]");
+    await table.locator("[data-cell='1:1'] .embed-more").focus();
+    await page.keyboard.press("Enter");
+    await item("Small").waitFor();
+    assert.equal(await table.locator("[contenteditable=true]").count(), 0, "Enter opened the menu, not the cell");
+    await page.keyboard.press("Escape");
+    await table.locator("[data-cell='1:1'] .media-handle").press("ArrowLeft");
+    await step("![[pump.png\\|480]]", "![[pump.png\\|464]]");
+  });
+  await page.context().close();
+}
+
 /** Read-only: everything can be looked at and nothing offers a change. And a wide table, and a tiny picture. */
 async function looks() {
   if (options.only && options.only !== "looks") return;
@@ -469,7 +656,8 @@ async function looks() {
 
 try {
   await Promise.all([run(false, false), run(false, true), looks()]);
-  await Promise.all([run(true, false), run(true, true)]);
+  await Promise.all([run(true, false), run(true, true), safety(false, false)]);
+  await Promise.all([safety(true, false), safety(false, true), safety(true, true)]);
 } finally {
   await browser.close();
   server.close();

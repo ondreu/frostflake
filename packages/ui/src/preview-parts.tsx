@@ -15,7 +15,7 @@ import { Icon } from "./icons";
 import { GRID_TOOLS, filteredRowIndices, inPlaceCellEditable, selectsCell, inferColumnType, sortedRowIndices } from "./grid-tools";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
-import { EmbedActionsContext, EmbedBar, FileRow, MediaFrame, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
+import { EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, MediaFrame, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
 import { MediaEmbed } from "./sound-embed";
 import { PictureViewer, picturesAround } from "./media-viewer";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
@@ -35,7 +35,7 @@ import { DrawingEmbed } from "./drawing-embed";
 import { isDrawingPath } from "./drawing-model";
 import { TaskQueryBlock } from "./tasks-view";
 import type { Anchor } from "./preview";
-import { calloutSource } from "./callouts";
+import { calloutByte, calloutSource } from "./callouts";
 
 const PdfNoteEmbed = lazy(() => import("./pdf-embed"));
 const MarkdownGrid = lazy(() => import("./markdown-grid").then((module) => ({ default: module.MarkdownGrid })));
@@ -233,6 +233,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
 function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
   units: Unit[]; source: string; ctx: PartsContext; insideCallout?: boolean;
 }) {
+  const place = useContext(EmbedPlaceContext);
   return <>{units.map((unit, index) => {
     if (unit.kind === "bom" || unit.kind === "frontmatter" || unit.kind === "blank") return null;
     if (unit.kind === "heading") {
@@ -240,7 +241,10 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
       return <Tag key={index} className="embed-heading"><InlineView nodes={unit.inline} ctx={ctx} /></Tag>;
     }
     if (unit.kind === "quote" && calloutSource(sliceBytes(source, unit.start, unit.end))) {
-      return <CalloutBlock key={index} raw={sliceBytes(source, unit.start, unit.end)} ctx={ctx} />;
+      return <EmbedPlaceContext.Provider key={index}
+        value={place && ((embed) => place({ ...embed, start: embed.start + unit.start, end: embed.end + unit.start }))}>
+        <CalloutBlock raw={sliceBytes(source, unit.start, unit.end)} ctx={ctx} />
+      </EmbedPlaceContext.Provider>;
     }
     if (insideCallout && unit.kind === "quote") {
       return <blockquote key={index}><InlineView nodes={unit.inline} ctx={ctx} /></blockquote>;
@@ -262,6 +266,12 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
 export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
   const callout = calloutSource(raw);
   const body = callout?.body;
+  const place = useContext(EmbedPlaceContext);
+  /** The body has no `>` marks: an embed in it stands further on in the callout itself. */
+  const inBody: EmbedPlace | null = place && body !== undefined ? (embed) => {
+    const start = calloutByte(raw, embed.start, sliceBytes(body, embed.start, embed.end));
+    return start === null ? null : place({ ...embed, start, end: start + embed.end - embed.start });
+  } : null;
   const [parsed, setParsed] = useState<{ body: string; units: Unit[] } | null>(null);
   const [failed, setFailed] = useState(false);
   const host = ctx.host;
@@ -275,8 +285,9 @@ export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
   if (!callout) return <pre className="u-raw">{raw}</pre>;
   const defaultTitle = callout.name === "note" ? t("callout.note", "Note") : callout.name;
   const header = <><Icon name="file" /><span>{callout.title || defaultTitle}</span></>;
-  const content = parsed && parsed.body === callout.body ? <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout
-    ctx={{ ...ctx, editBaseProperty: undefined }} /> : failed ? <pre>{body}</pre>
+  const content = parsed && parsed.body === callout.body ? <EmbedPlaceContext.Provider value={inBody}>
+    <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout ctx={{ ...ctx, editBaseProperty: undefined }} />
+  </EmbedPlaceContext.Provider> : failed ? <pre>{body}</pre>
     : body?.trim() ? <p role="status">{t("callout.loading", "Rendering callout…")}</p> : null;
   return callout.folding
     ? <details className="glacier-callout" data-kind={callout.name} open={callout.folding === "open"}>
@@ -316,9 +327,11 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
             : shown.length === 0 ? <p className="att-missing">Nothing found in {path}.</p>
               : <Clamped whole={depth > 0}>
                 <EmbedDepth.Provider value={depth + 1}>
-                  <EmbedActionsContext.Provider value={null}>
-                    <EmbeddedBlocks units={shown} source={note.source} ctx={nested} />
-                  </EmbedActionsContext.Provider>
+                  <EmbedPlaceContext.Provider value={null}>
+                    <EmbedActionsContext.Provider value={null}>
+                      <EmbeddedBlocks units={shown} source={note.source} ctx={nested} />
+                    </EmbedActionsContext.Provider>
+                  </EmbedPlaceContext.Provider>
                 </EmbedDepth.Provider>
               </Clamped>}
     </article>
@@ -627,6 +640,20 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
   }
 }
 
+/** An embed or image inside a larger block, with what may be done to its text there. */
+function PlacedEmbed({ node, ctx }: { node: Inline; ctx: PartsContext }): ReactNode {
+  const place = useContext(EmbedPlaceContext);
+  const view = <InlineAtomView node={node} ctx={ctx} />;
+  return place ? <EmbedActionsContext.Provider value={place(node)}>{view}</EmbedActionsContext.Provider> : view;
+}
+
+/** In a table's cell a wiki link's own `|` is written `\|`; the parser leaves that `\` on the word before it. */
+function cellInline(nodes: Inline[]): Inline[] {
+  const clean = (text: string) => text.replace(/\\(?=\||$)/g, "");
+  return nodes.map((node) => "children" in node ? { ...node, children: cellInline(node.children) }
+    : node.t === "embed" ? { ...node, target: clean(node.target), label: clean(node.label) } : node);
+}
+
 /** Inline nodes as React elements (today's renderInline). */
 export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext }): ReactNode {
   return nodes.map((node, index) => {
@@ -651,11 +678,12 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
       case "field":
       case "tag":
       case "wikilink":
-      case "embed":
-      case "image":
       case "footnote":
       case "math":
         return <InlineAtomView key={index} node={node} ctx={ctx} />;
+      case "embed":
+      case "image":
+        return <PlacedEmbed key={index} node={node} ctx={ctx} />;
     }
   });
 }
@@ -666,7 +694,7 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, onCellsEdit, waitForTableWrites, onPlanEdit, onUndo, onRedo }: {
+export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, onCellsEdit, waitForTableWrites, onPlanEdit, onUndo, onRedo, embedPlace = null }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   tableUnits?: Unit[];
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
@@ -677,6 +705,8 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
   onUndo?: () => void;
   onRedo?: () => void;
+  /** What may be done with an embed in a cell, by its bytes in the note. */
+  embedPlace?: EmbedPlace | null;
 }): ReactNode {
   /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
@@ -767,6 +797,8 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
             return;
           }
           if (event.key !== "Enter" && event.key !== "F2") return;
+          // Enter on something in the cell (a picture's menu, a link) is for that.
+          if (event.target !== event.currentTarget && (event.target as HTMLElement).closest("a, button, summary, details")) return;
           event.preventDefault();
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
@@ -774,7 +806,7 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
         onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}
         {...(editableCell && onPlanEdit ? dropOn(unit, row, column) : {})}>
         {handle}
-        <InlineView nodes={cellData.inline} ctx={ctx} />
+        <EmbedPlaceContext.Provider value={embedPlace}><InlineView nodes={cellInline(cellData.inline)} ctx={ctx} /></EmbedPlaceContext.Provider>
       </Tag>
     );
   }

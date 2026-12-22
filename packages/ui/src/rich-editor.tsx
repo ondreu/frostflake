@@ -36,7 +36,8 @@ import { renderMathHtml } from "./math";
 import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import { CsvFenceView } from "./sheet";
 import { changedEmbed, type EmbedChange } from "./embed-edit";
-import { EmbedActionsContext, type EmbedActions } from "./embed-frame";
+import { EmbedActionsContext, EmbedPlaceContext, type EmbedActions, type EmbedPlace } from "./embed-frame";
+import { cellEmbed, embedAddress, embedAt, exactEmbed, type EmbedSpot } from "./embed-spot";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pasteParts, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -487,7 +488,8 @@ type ViewState = {
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
-  changeEmbed: (unit: Unit, inline: Inline, occurrence: number, change: EmbedChange) => Promise<boolean>;
+  /** Changes one embed's own text; `spot` finds it in the block as it is once typed text is saved. */
+  changeEmbed: (getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit) => Promise<boolean>;
   /** Opens a block's Markdown in the source editor. */
   openSource: (unit: Unit) => void;
 };
@@ -510,6 +512,12 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
     : view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && u.kind === kind) ?? null;
   const text = (start: number, end: number) => visibleOf(view.bytes, start, end);
   let body: ReactNode = null;
+  /** An embed drawn in this block, by its bytes from `from` on. */
+  const embeds = (from: number, find: (unit: Unit, bytes: Uint8Array, start: number, end: number) => EmbedSpot | null): EmbedPlace | null =>
+    view.canWrite && unit ? (embed) => {
+      const spot = find(unit, view.bytes, from + embed.start, from + embed.end);
+      return spot && embedActions(embed, (change) => view.changeEmbed(getPos, spot, change, unit), () => view.openSource(unit));
+    } : null;
   if (unit) {
     if (kind === "table") {
       body = (
@@ -519,12 +527,14 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
           waitForTableWrites={view.waitForTableWrites}
           onStructure={view.canWrite ? view.structure : undefined}
           onPlanEdit={view.canWrite ? view.planTable : undefined}
-          onUndo={view.undo} onRedo={view.redo} />
+          onUndo={view.undo} onRedo={view.redo} embedPlace={embeds(0, cellEmbed)} />
       );
     } else if (kind === "callout") {
-      body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
+      body = <EmbedPlaceContext.Provider value={embeds(unit.start, exactEmbed)}>
+        <CalloutBlock raw={visibleRaw(view.bytes, unit.start, unit.end)} ctx={view.parts} />
+      </EmbedPlaceContext.Provider>;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
-      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
+      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start} unitHash={unit.hash}
         canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
@@ -540,7 +550,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
 }
 
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
-function InlineAtomNode({ node, editor, getPos }: ReactNodeViewProps) {
+function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const inline = node.attrs.node as Inline;
   const latest = useRef(view);
@@ -550,40 +560,22 @@ function InlineAtomNode({ node, editor, getPos }: ReactNodeViewProps) {
   /** What the embed's bar may do to its text; the same object while the note may be written. */
   const actions = useMemo<EmbedActions | null>(() => {
     if (!embed || !canWrite) return null;
-    const change = (next: EmbedChange) => {
-      const pos = getPos();
-      const unit = latest.current?.unitAt(pos);
-      if (!unit || pos === undefined) return Promise.resolve(false);
-      return latest.current!.changeEmbed(unit, inline, sameBefore(editor.state.doc, pos, inline), next);
-    };
-    return {
-      // `![[file|words]]` has no room for a size as well (see changedEmbed).
-      resize: inline.t === "embed" && inline.label !== inline.target ? null : (width) => change({ width }),
-      asLink: () => void change("link"),
-      editSource: () => { const unit = latest.current?.unitAt(getPos()); if (unit) latest.current!.openSource(unit); },
-    };
-  }, [embed, canWrite, editor, getPos, inline]);
+    return embedActions(inline, (change) => latest.current!.changeEmbed(getPos, inline, change),
+      () => { const unit = latest.current?.unitAt(getPos()); if (unit) latest.current!.openSource(unit); });
+  }, [embed, canWrite, getPos, inline]);
   const content: ReactNode = inline.t === "text" ? inline.text : inline.t === "code" ? <code>{inline.text}</code>
     : view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
   return <NodeViewWrapper as="span"><EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></NodeViewWrapper>;
 }
 
-const embedAddress = (inline: Inline) => inline.t === "embed" ? `![[${inline.target}` : inline.t === "image" ? `![](${inline.src}` : null;
-
-/** How many embeds of the same file stand before `pos` in its block. */
-function sameBefore(doc: PMNode, pos: number, inline: Inline): number {
-  const at = doc.resolve(pos);
-  let before = 0;
-  at.parent.forEach((child, offset) => {
-    const other = child.attrs.node as Inline | undefined;
-    if (at.start() + offset < pos && other && embedAddress(other) === embedAddress(inline)) before += 1;
-  });
-  return before;
-}
-
-/** The embeds of a block in reading order, those inside bold and the like included. */
-function embedsIn(nodes: Inline[]): Inline[] {
-  return nodes.flatMap((node) => "children" in node ? embedsIn(node.children) : embedAddress(node) !== null ? [node] : []);
+/** What an embed's bar may do, given how its text is changed. */
+function embedActions(embed: Inline, change: (change: EmbedChange) => Promise<boolean>, editSource: () => void): EmbedActions {
+  return {
+    // `![[file|words]]` has no room for a size as well (see changedEmbed).
+    resize: embed.t === "embed" && embed.label !== embed.target ? null : (width) => change({ width }),
+    asLink: () => void change("link"),
+    editSource,
+  };
 }
 
 const schemaMarks = [
@@ -1557,19 +1549,42 @@ class NoteController {
     this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
   }
 
-  /** Changes one embed's own text (its width, or into a link); every other byte of the block stays. */
-  changeEmbed(unit: Unit, inline: Inline, occurrence: number, change: EmbedChange): Promise<boolean> {
-    const base = this.base;
-    if (!base) return Promise.resolve(false);
-    const raw = visibleRaw(base.bytes, unit.start, unit.end);
-    const found = embedsIn(unit.inline).filter((other) => embedAddress(other) === embedAddress(inline))[occurrence];
-    if (!found) return Promise.resolve(false);
-    const before = visibleRaw(base.bytes, unit.start, found.start);
-    const token = visibleRaw(base.bytes, found.start, found.end);
-    const next = changedEmbed(token, change);
-    if (next === null || !raw.startsWith(before + token)) return Promise.resolve(false);
-    // The source editor's own path: it takes plain line ends and gives back the note's.
-    return this.editBlockSource(unit, raw, visible(before + next + raw.slice(before.length + token.length)));
+  /**
+   * Changes one embed's own text (its width, or into a link); every other byte of the note stays.
+   * The embed is looked up only once the text being typed is saved, for that may move it.
+   */
+  changeEmbed(getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return false;
+      const pos = getPos();
+      // A block redrawn by that save has no place on the page any more; it is found by its text.
+      const unit = this.unitAt(pos) ?? (drawn && this.tableAt(base.units, drawn));
+      const found = !unit ? null : typeof spot === "function" ? spot(unit, base.bytes)
+        : pos === undefined ? null : this.inlineEmbed(pos, spot);
+      const token = found && visibleRaw(base.bytes, found.start, found.end);
+      const next = token && changedEmbed(token, change, unit?.kind === "table");
+      if (!found || !next) {
+        this.env.onStatus(t("embed.conflict", "This file's place in the note changed, so nothing was written. Try again."));
+        return false;
+      }
+      if (next === token) return false;
+      const saved = await this.commitPatches([{ startByte: found.start, endByte: found.end, replacement: next }],
+        t("embed.conflict", "This file's place in the note changed, so nothing was written. Try again."));
+      if (saved) this.env.onStatus(t("editor.saved", "Saved."));
+      return saved;
+    }).then((result) => result ?? false);
+  }
+
+  /** The bytes of the embed drawn at `pos` in a line of text, or null when `embed` is not there. */
+  private inlineEmbed(pos: number, embed: Inline): { start: number; end: number } | null {
+    const at = this.editor.state.doc.resolve(pos);
+    const drawn = at.nodeAfter?.attrs.node as Inline | undefined;
+    const entry = this.entries[at.index(0)];
+    if (at.depth !== 1 || !drawn || embedAddress(drawn) !== embedAddress(embed) || !entry?.unit || !entry.map) return null;
+    return embedAt(entry.unit.inline, embed, entry.map.right[at.parentOffset]);
   }
 
   attach(files: File[]) {
@@ -4344,7 +4359,7 @@ export default function RichEditor(props: PreviewProps) {
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,
-    changeEmbed: (unit, inline, occurrence, change) => controller.changeEmbed(unit, inline, occurrence, change),
+    changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
     openSource: openBlockSource,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);

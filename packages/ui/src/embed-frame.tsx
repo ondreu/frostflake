@@ -4,6 +4,7 @@ import { errorMessage, type NoteHost } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { PopMenu, type MenuPoint, type PopItem } from "./pop-menu";
+import type { Inline } from "./units";
 
 // What every embed in a note shares: nothing around the content at rest, one
 // small bar at the top right while it is pointed at (on touch only its three
@@ -17,6 +18,13 @@ export type EmbedActions = {
   editSource: () => void;
 };
 export const EmbedActionsContext = createContext<EmbedActions | null>(null);
+
+/**
+ * Finds what may be done with an embed that is drawn as part of a larger block (a callout,
+ * a table's cell): the embed's bytes count from the start of the text it was read from.
+ */
+export type EmbedPlace = (embed: Inline) => EmbedActions | null;
+export const EmbedPlaceContext = createContext<EmbedPlace | null>(null);
 
 export type BarButton = { label: string; icon: IconName; text?: string; run: () => void };
 
@@ -124,7 +132,12 @@ export function MediaFrame({ name, width, buttons, items, children }: {
     setBusy(true);
     setLive(clampWidth((live ?? box.current.getBoundingClientRect().width) + step));
   };
-  const full = () => clampWidth((box.current?.closest<HTMLElement>(".unit") ?? box.current?.parentElement)?.clientWidth ?? 720);
+  const full = () => {
+    const room = box.current?.closest<HTMLElement>("td, th, .embed-line, .unit") ?? box.current?.parentElement;
+    if (!room) return 720;
+    const { paddingLeft, paddingRight } = getComputedStyle(room);
+    return clampWidth(room.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+  };
   const sizes: PopItem[] = resize ? [
     { id: "small", label: t("embed.small", "Small"), run: () => save(SMALL) },
     { id: "medium", label: t("embed.medium", "Medium"), run: () => save(MEDIUM) },

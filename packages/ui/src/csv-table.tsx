@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { CellConflict, CellWriter, type Position, type Unsaved } from "./cell-write";
 import { EmbedBar } from "./embed-frame";
 import { FullScreen } from "./fullscreen";
 import { inPlaceCellEditable, inferColumnType, selectsCell } from "./grid-tools";
@@ -8,25 +9,22 @@ import type { PopItem } from "./pop-menu";
 
 // A CSV file or fence in a note: a table like any other, its cells edited in
 // place. Formulas show their value; everything else (sorting, filtering,
-// formulas, export) is in the Grid, one click away. Each edit is the Grid's
-// own one-cell write, given as `save`.
-
-type Position = { row: number; column: number };
-type Save = (host: NoteHost, note: Snapshot, at: Position, value: string, blockIndex?: number) => Promise<Snapshot>;
+// formulas, export) is in the Grid, one click away. Each edit is a one-cell
+// write checked against the file (cell-write.ts).
 
 const FIRST_ROWS = 10;
 /** Beyond this the note would crawl; the Grid shows the rest. */
 const MOST_ROWS = 200;
 
-export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save, menu = [], grid }: {
+export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu = [], grid }: {
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
-  onNote: (note: Snapshot) => void;
+  /** A newer version of the file, and where this table's block is in it. */
+  onNote: (note: Snapshot, blockIndex?: number) => void;
   blockIndex?: number;
   /** The file's name; none for a fence. */
   name?: string;
-  save: Save;
   menu?: PopItem[];
   /** The Grid itself, shown over the note. */
   grid: (onStatus: (status: string) => void) => ReactNode;
@@ -34,16 +32,21 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save,
   const [rows, setRows] = useState<string[][] | null>(null);
   const [values, setValues] = useState<(string | null)[][]>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const [cell, setCellState] = useState<Position | null>(null);
+  const [cell, setCellState] = useState<Position & { before: string } | null>(null);
+  const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [all, setAll] = useState(false);
   const [large, setLarge] = useState(false);
   const [status, setStatus] = useState("");
   const token = useRef(0);
   const table = useRef<HTMLTableElement>(null);
-  const latest = useRef(note);
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  const done = useRef<{ at: Position; before: string; after: string }[]>([]);
-  latest.current = note;
+  const adopted = useRef(onNote);
+  adopted.current = onNote;
+  const [writer] = useState(() => new CellWriter(host, { note, blockIndex }, {
+    show: (change) => setRows((now) => now && change(now)),
+    saved: (place) => adopted.current(place.note, place.blockIndex),
+    unsaved: setUnsaved,
+  }));
+  useEffect(() => { writer.adopt({ note, blockIndex }); }, [writer, note, blockIndex]);
 
   useEffect(() => {
     let live = true;
@@ -52,20 +55,20 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save,
       host.csvBlock(note.source, blockIndex).then((next) => {
         if (!live) return;
         if ("error" in next.grid) { setProblem(next.grid.error); return; }
-        setRows(next.grid.rows);
+        setProblem(null);
+        setRows(writer.over(next.grid.rows));
         setValues(next.values);
       }, failed);
     } else {
       host.sheet(note.source).then((next) => {
         if (!live) return;
-        if ("error" in next) setProblem(next.error); else setRows(next.rows);
+        if ("error" in next) setProblem(next.error); else { setProblem(null); setRows(writer.over(next.rows)); }
       }, failed);
       host.sheetFormulas(note.source).then((next) => { if (live && !("error" in next)) setValues(next.values); }, () => undefined);
     }
     return () => { live = false; };
-  }, [host, note.source, blockIndex]);
+  }, [host, writer, note.source, blockIndex]);
 
-  const setCell = (next: Position | null) => { token.current += 1; setCellState(next); };
   if (!rows) return problem
     ? <p className="notice" role="alert">{t("csv.unreadable", "This table cannot be shown: {reason}", { reason: problem })}</p>
     : <p className="att-pending" role="status" style={{ minHeight: 120 }}>{t("csv.loading", "Loading table…")}</p>;
@@ -75,32 +78,19 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save,
   const shown = all ? rows.length : Math.min(rows.length, FIRST_ROWS + 1);
   const complete = shown === rows.length;
   const raw = (at: Position) => rows[at.row]?.[at.column] ?? "";
+  /** Opens a cell, keeping what it held then: a change from elsewhere meanwhile is noticed. */
+  const setCell = (next: Position | null) => { token.current += 1; setCellState(next && { ...next, before: raw(next) }); };
   const formula = (at: Position) => raw(at).startsWith("=");
   const visible = rows.map((row, r) => row.map((text, c) => text.startsWith("=") ? values[r]?.[c] ?? "" : text));
   const numeric = Array.from({ length: width }, (_, column) => inferColumnType(visible, column) === "number" && visible.slice(1).some((row) => row[column]?.trim()));
 
-  function write(at: Position, before: string, after: string, record: boolean) {
-    setRows((now) => now && put(now, at, after));
-    queue.current = queue.current.then(async () => {
-      try {
-        const saved = await save(host, latest.current, at, after, blockIndex);
-        latest.current = saved;
-        if (record) done.current.push({ at, before, after });
-        setProblem(null);
-        onNote(saved);
-      } catch (error) {
-        setRows((now) => now && put(now, at, before));
-        setProblem(errorMessage(error));
-      }
-    });
-  }
-  function commit(at: Position, next: string) {
-    if (next !== raw(at)) write(at, raw(at), next, true);
-  }
-  /** Takes back the last cell written here, unless the cell has changed since. */
-  function undo() {
-    const last = done.current.pop();
-    if (last && raw(last.at) === last.after) write(last.at, last.after, last.before, false);
+  /** What was not saved, where, and why. */
+  function unsavedText({ at, value, error, undo }: Unsaved): string {
+    const cell = t("csv.cell", "Row {row}, column {column}", { row: at.row || t("csv.header", "header"), column: at.column + 1 });
+    if (error instanceof CellConflict) return undo
+      ? t("csv.undoConflict", "{cell}: it changed elsewhere, so it was not taken back.", { cell })
+      : t("csv.conflict", "{cell}: it changed elsewhere, so “{value}” was not saved.", { cell, value });
+    return t("csv.unsaved", "{cell}: “{value}” was not saved. {reason}", { cell, value, reason: errorMessage(error) });
   }
   function move(at: Position, key: string, back: boolean) {
     let index = at.row * width + at.column + (key === "Tab" ? 1 : width) * (back ? -1 : 1);
@@ -120,7 +110,12 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save,
     const align = numeric[at.column] ? "num" : undefined;
     if (cell?.row === at.row && cell.column === at.column) {
       const opened = token.current;
-      const close = (element: HTMLElement) => { setCell(null); commit(at, element.textContent ?? ""); };
+      const { before } = cell;
+      const close = (element: HTMLElement) => {
+        const next = element.textContent ?? "";
+        setCell(null);
+        if (next !== before) void writer.write(at, before, next);
+      };
       return <Tag key={at.column} className={align} aria-label={label} {...inPlaceCellEditable(true, canWrite)}
         ref={(node: HTMLTableCellElement | null) => {
           if (!node || document.activeElement === node) return;
@@ -138,7 +133,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save,
             close(event.currentTarget);
             move(at, event.key, event.shiftKey);
           }
-        }}>{raw(at)}</Tag>;
+        }}>{before}</Tag>;
     }
     const computed = formula(at) ? values[at.row]?.[at.column] ?? raw(at) : null;
     const start = () => { if (computed !== null) setLarge(true); else setCell(at); };
@@ -148,8 +143,8 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save,
       onClick={canWrite ? start : undefined}
       onKeyDown={canWrite ? (event: KeyboardEvent) => {
         if (event.key === "Enter" || event.key === "F2") { event.preventDefault(); event.stopPropagation(); start(); }
-        else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && done.current.length) {
-          event.preventDefault(); event.stopPropagation(); undo();
+        else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && writer.canUndo()) {
+          event.preventDefault(); event.stopPropagation(); void writer.undo();
         }
       } : undefined}>{computed ?? raw(at)}</Tag>;
   }
@@ -172,21 +167,13 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, save,
     {!complete && <button type="button" className="embed-more-rows" onClick={() => (rows.length > MOST_ROWS ? setLarge(true) : setAll(true))}>
       {rows.length > MOST_ROWS ? t("csv.allInGrid", "Open all {count} rows in the Grid", { count: body }) : t("csv.all", "Show all {count} rows", { count: body })}</button>}
     {problem && <p className="notice" role="alert">{problem}</p>}
+    {unsaved.length > 0 && <div className="notice csv-unsaved" role="alert">
+      <span>{unsaved.map((one) => <span key={`${one.at.row}:${one.at.column}`}>{unsavedText(one)}</span>)}</span>
+      <button type="button" className="ghost" onClick={() => writer.dismiss()}>{t("csv.dismiss", "Dismiss")}</button>
+    </div>}
     {large && <FullScreen title={label} onClose={() => { setLarge(false); setStatus(""); }} edgeToEdge>
       {grid(setStatus)}
       <p className="sr-only" role="status">{status}</p>
     </FullScreen>}
   </div>;
-}
-
-/** `rows` with one cell changed, grown as far as the cell needs. */
-function put(rows: string[][], at: Position, value: string): string[][] {
-  if (at.row >= rows.length && !value) return rows;
-  const next = rows.map((row) => row);
-  while (next.length <= at.row) next.push([]);
-  const row = [...next[at.row]];
-  while (row.length <= at.column) row.push("");
-  row[at.column] = value;
-  next[at.row] = row;
-  return next;
 }
