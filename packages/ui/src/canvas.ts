@@ -326,6 +326,55 @@ export function pendingEdgePath(from: Rect, fromSide: Side, to: Point, toSide?: 
   return drawCurve(pendingEdgeCurve(from, fromSide, to, toSide)).path;
 }
 
+export type EdgeEnd = "from" | "to";
+/** An edge as far as its ends go. */
+export type EdgeEnds = { id: string; fromNode: string; toNode: string; fromSide?: Side; toSide?: Side };
+
+/**
+ * The change that moves one end of an edge to a side of a card. Null when
+ * nothing would change, and for an edge from a card to itself.
+ */
+export function reconnectChange(edge: EdgeEnds, end: EdgeEnd, node: string, side: Side): CanvasChange | null {
+  const [held, heldSide, other] = end === "from" ? [edge.fromNode, edge.fromSide, edge.toNode] : [edge.toNode, edge.toSide, edge.fromNode];
+  if (node === other || (node === held && side === heldSide)) return null;
+  return { op: "reconnect", id: edge.id, end, node, side };
+}
+
+/** The edge as it is drawn once `end` is on another card's side. */
+export function reconnected<E extends EdgeEnds>(edge: E, end: EdgeEnd, node: string, side: Side): E {
+  return end === "from" ? { ...edge, fromNode: node, fromSide: side } : { ...edge, toNode: node, toSide: side };
+}
+
+/** The curve of an edge whose `end` is held at a free point; the other end stays on its card. */
+export function looseEdgeCurve(kept: Rect, keptSide: Side, end: EdgeEnd, point: Point): Curve {
+  const curve = pendingEdgeCurve(kept, keptSide, point);
+  if (end === "to") return curve;
+  const [ax, ay, bx, by, cx, cy, dx, dy] = curve;
+  return [dx, dy, cx, cy, bx, by, ax, ay];
+}
+
+/** A point on a curve, `out` canvas units along it from one end (never past its middle). */
+export function curvePoint(curve: Curve, end: EdgeEnd, out: number): Point {
+  const at = (part: number): Point => {
+    const t = end === "from" ? part : 1 - part;
+    const s = 1 - t;
+    const mix = (a: number, b: number, c: number, d: number) => s ** 3 * a + 3 * s * s * t * b + 3 * s * t * t * c + t ** 3 * d;
+    return { x: mix(curve[0], curve[2], curve[4], curve[6]), y: mix(curve[1], curve[3], curve[5], curve[7]) };
+  };
+  let [last, gone] = [at(0), 0];
+  for (let step = 1; step <= 32; step += 1) {
+    const next = at(step / 64);
+    const length = Math.hypot(next.x - last.x, next.y - last.y);
+    if (gone + length >= out) {
+      const part = length ? (out - gone) / length : 0;
+      return { x: last.x + (next.x - last.x) * part, y: last.y + (next.y - last.y) * part };
+    }
+    gone += length;
+    last = next;
+  }
+  return last;
+}
+
 /** An alignment line shown while dragging: vertical (`x`) or horizontal (`y`) at `at`, from `from` to `to`. */
 export type Guide = { axis: "x" | "y"; at: number; from: number; to: number };
 

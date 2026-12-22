@@ -1950,7 +1950,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {view === "preview" && isCanvas(note.path) && (
             <Suspense fallback={null}>
               <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
-                onNote={acceptNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
+                onNote={acceptNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} refresh={filesVersion}
+                onVaultChanged={refreshFiles} onOpenTasks={() => selectView(TASKS)} onDraft={keepBlockDraft} />
             </Suspense>
           )}
           {view === "preview" && drawing && (

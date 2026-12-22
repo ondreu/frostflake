@@ -29,6 +29,8 @@ export type PreviewProps = {
   /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */
   propertiesTarget?: HTMLElement | null;
   commentsTarget?: HTMLElement | null;
+  /** Where the formatting toolbar goes instead of over the text; null while that place is not there yet. */
+  toolbarTarget?: HTMLElement | null;
   openComments?: () => void;
   onAbandonedBlockDraft?: (path: string, text: string) => void;
   onOpenWorkbook?: (note: Snapshot, location: WorkbookLocation) => void;

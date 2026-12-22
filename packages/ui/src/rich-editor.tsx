@@ -4864,6 +4864,7 @@ export default function RichEditor(props: PreviewProps) {
     } : undefined,
   };
   const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
+  const atToolbar = (bar: ReactNode) => props.toolbarTarget === undefined ? bar : props.toolbarTarget && createPortal(bar, props.toolbarTarget);
   // The block the caret is in, for the phone's block actions.
   const caretUnit = phone ? controller.entries[controller.editor.state.selection.$from.index(0)]?.unit : null;
   const caretBlock = caretUnit ? blocks.findIndex(({ unit }) => unit.start === caretUnit.start && unit.hash === caretUnit.hash) : -1;
@@ -4935,7 +4936,7 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
-      {!phone && formatting}
+      {!phone && atToolbar(formatting)}
       {propertiesInSide ? (props.propertiesTarget && base !== null ? createPortal(<>
         {properties?.properties?.length === 0 && <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>}
         {propertyCard}
@@ -5015,7 +5016,7 @@ export default function RichEditor(props: PreviewProps) {
           onClick={() => { setCommentSheet(null); setCommentSelection(null); }}><Icon name="x" /></button>
         {commentPanel}
       </div>}
-      {phone && (host.cardOnly ? formatting : canWrite && base && <PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
+      {phone && canWrite && base && atToolbar(<PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
         insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => controller.insertNoteLink(path.replace(/\.md$/i, ""))}
         indent={(direction) => { controller.tab(direction); }} canMove={{ up: caretBlock > 0, down: caretBlock >= 0 && caretBlock + 1 < blocks.length }}
         blockAction={(action) => {

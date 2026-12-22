@@ -405,8 +405,10 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
 }
 
 /** A `![[name.csv]]` embed: its table, with the grid one click away. */
-export function CsvFileEmbed({ host, path, canWrite, open }: {
+export function CsvFileEmbed({ host, path, canWrite, open, refresh = 0 }: {
   host: NoteHost; path: string; canWrite: boolean; open: (path: string) => void;
+  /** Changes when files changed elsewhere, to read the table again. */
+  refresh?: number;
 }) {
   const { items } = useFileItems(host, path, open);
   const [note, setNote] = useState<Snapshot | null>(null);
@@ -421,7 +423,7 @@ export function CsvFileEmbed({ host, path, canWrite, open }: {
       (cause) => { if (live) setError(errorMessage(cause)); },
     );
     return () => { live = false; };
-  }, [host, path]);
+  }, [host, path, refresh]);
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!note) return <p className="instruction">Loading…</p>;
   return <CsvTable host={host} note={note} canWrite={canWrite} onNote={follow} name={path.split("/").pop() ?? path} menu={items}

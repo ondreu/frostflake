@@ -1,17 +1,47 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import type { NoteHost, Unit } from "./host";
-import { InlineView, type PartsContext } from "./preview-parts";
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import type { NoteHost, Snapshot, Unit } from "./host";
+import { BaseEmbed, BlockBody, InlineView, PdfEmbed, type PartsContext } from "./preview-parts";
 import { sanitizeHtmlBlock } from "./sanitized-html";
-import { sliceBytes } from "./units";
-import { StatusMark, TaskChips, useTaskStore } from "./task-parts";
+import { sliceBytes, type Inline } from "./units";
+import { StatusButton, StatusMark, TaskChips, useTaskStore } from "./task-parts";
 import { attachTasks, isCancelled, isDone, plainTitle, statusInfo } from "./tasks-model";
-import { AttachmentImage, useAttachmentUrl } from "./attachments";
+import { AttachmentImage, TextView, useAttachmentUrl } from "./attachments";
+import { artifactFence, fenceKind } from "./fence-info";
+import { queryTitle } from "./task-query-model";
+import { ArtifactView } from "./artifact-view";
+import { CsvFileEmbed } from "./sheet";
+import { DrawingEmbed } from "./drawing-embed";
+import { isDrawingPath } from "./drawing-model";
+import { MediaEmbed } from "./sound-embed";
+import { HearthCardContent } from "./hearth-card";
+import type { HearthCard } from "./hearth-types";
 import { kindFromName } from "./tree";
-import type { BackgroundStyle } from "./canvas";
+import { t } from "./i18n";
+import { cardHost } from "./canvas-card-host";
+import { hearthFence, soleFence } from "./canvas-embed";
+import { bounds, canvasColor, edgeGeometry, parseCanvas, type BackgroundStyle, type Canvas } from "./canvas";
 
 // What a canvas card shows: Markdown rendered by the shared core's block
-// parser and the note view's inline renderer (text cards and note cards),
-// an image for an image file, or the file's name for anything else.
+// parser and the note view's inline renderer (text cards and note cards), and
+// for a file the same live view of it a note embeds: a base, a CSV table, a
+// drawing, a PDF, sound and video, a page. What can be used in a card takes
+// the pointer only while its card is the one selected, so a board full of
+// them still drags, pans and zooms.
+
+/** What a card's content needs from the canvas around it. */
+export type CardContext = PartsContext & {
+  openTasks?: () => void;
+  onVaultChanged?: () => void;
+};
+
+/** Whether the card is the one selected, and whether it is in sight. */
+const CardState = createContext({ active: false, visible: true });
+
+/** Something in a card that can be used once the card is selected. */
+function Live({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const { active } = useContext(CardState);
+  return <div className={`canvas-live ${className}`} inert={!active || undefined}>{children}</div>;
+}
 
 /** Parsed blocks per text, per host, so a redraw does not parse again. */
 const parsed = new WeakMap<NoteHost, Map<string, Unit[]>>();
@@ -28,9 +58,9 @@ function remember(host: NoteHost, text: string, units: Unit[]) {
 }
 
 /** The core's blocks for `text`, or null while they are being parsed. */
-function useBlocks(host: NoteHost, text: string): Unit[] | null {
+function useBlocks(host: NoteHost, text: string, path = "", revision = ""): Unit[] | null {
   const filter = useTaskStore()?.filter ?? null;
-  const key = `${filter ?? ""}\n${text}`;
+  const key = `${filter ?? ""}\n${path}\n${revision}\n${text}`;
   const [state, setState] = useState<{ text: string; units: Unit[] } | null>(() => {
     const units = cached(host, key);
     return units ? { text, units } : null;
@@ -39,12 +69,12 @@ function useBlocks(host: NoteHost, text: string): Unit[] | null {
     const known = cached(host, key);
     if (known) { setState({ text, units: known }); return; }
     let live = true;
-    host.blocks(text).then((units) => attachTasks(host, units, text, "", "", filter)).then((units) => {
+    host.blocks(text).then((units) => attachTasks(host, units, text, path, revision, filter)).then((units) => {
       remember(host, key, units);
       if (live) setState({ text, units });
     }, () => { if (live) setState({ text, units: [] }); });
     return () => { live = false; };
-  }, [host, text, key, filter]);
+  }, [host, text, key, filter, path, revision]);
   return state && state.text === text ? state.units : null;
 }
 
@@ -55,8 +85,43 @@ function fenceCode(content: string): string {
   return lines.slice(1, closed ? -1 : undefined).join("\n");
 }
 
-/** Blocks as reading-mode HTML: headings, lists (with tasks), quotes, code, rules, tables, paragraphs. */
-function Blocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: PartsContext }) {
+/** Whether a line holds an embed or a picture. */
+const hasEmbed = (nodes: Inline[]): boolean =>
+  nodes.some((node) => node.t === "embed" || node.t === "image" || ("children" in node && hasEmbed(node.children)));
+
+/** A card's own text as a note, for the parts that read the note around them. */
+type OwnText = Pick<PartsContext, "host" | "notePath">;
+
+/** A fence as a card shows it: live, as a picture, or null for plain code. */
+function fenceView(unit: Unit, content: string, ctx: CardContext, own: OwnText | undefined): ReactNode {
+  const info = content.split("\n")[0].replace(/^\s*(`{3,}|~{3,})/, "").trim();
+  const code = fenceCode(content);
+  const hearth = hearthFence(info, code);
+  if (hearth) return <Live><HearthEmbed id={hearth.id} title={hearth.title} ctx={ctx} /></Live>;
+  const body = <BlockBody unit={unit} content={content} ctx={ctx} />;
+  switch (fenceKind(info)) {
+    case "mermaid": return <div className="canvas-picture" inert>{body}</div>;
+    case "tasks": return <Live>{body}</Live>;
+    case "base": {
+      const path = code.trim().split("\n")[0]?.trim() ?? "";
+      return <Live>{path ? <BaseEmbed host={ctx.host} path={path} ctx={ctx} own /> : body}</Live>;
+    }
+    // A page kept in the canvas file itself has no place its saved state could go.
+    case "artifact": return own && artifactFence(info)?.type === "html" ? null : <Live>{body}</Live>;
+    default: return !/^(csv|tsv)$/i.test(info) ? null
+      : <Live>{own ? <BlockBody unit={unit} content={content} ctx={{ ...ctx, ...own, canWrite: false }} /> : body}</Live>;
+  }
+}
+
+/** Blocks as reading-mode HTML: headings, lists (with tasks), quotes, code, rules, tables, paragraphs, embeds. */
+function Blocks({ units, source, ctx, own, plain = false }: {
+  units: Unit[]; source: string; ctx: CardContext;
+  /** Set when the text is the card's own, not a note's. */
+  own?: OwnText;
+  /** Only words: nothing live, fences as code. */
+  plain?: boolean;
+}) {
+  const store = useTaskStore();
   const out: ReactNode[] = [];
   for (let index = 0; index < units.length; index += 1) {
     const unit = units[index];
@@ -73,7 +138,9 @@ function Blocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: Pa
         items.push(
           <li key={index} style={style} className={item.task ? "task" : undefined}>
             {task ? <>
-              <span role="img" aria-label={statusInfo(task.status).label}><StatusMark status={task.status} /></span>
+              {store && !own ? <StatusButton task={task} canWrite={store.canWrite && !!ctx.canWrite}
+                onStatus={(status) => void store.actions.setStatus(task, status)} />
+                : <span role="img" aria-label={statusInfo(task.status).label}><StatusMark status={task.status} /></span>}
               <span className={isDone(task) || isCancelled(task) ? "task-title done" : "task-title"}>
                 {item.titleInline ? <InlineView nodes={item.titleInline} ctx={ctx} /> : plainTitle(task)}</span>
               <span className="tchips"><TaskChips task={task} /></span>
@@ -97,14 +164,17 @@ function Blocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: Pa
       case "quote":
         out.push(<blockquote key={index}><InlineView nodes={unit.inline} ctx={ctx} /></blockquote>);
         break;
-      case "fence":
-        out.push(<pre key={index}><code>{fenceCode(sliceBytes(source, unit.content_start, unit.content_end))}</code></pre>);
+      case "fence": {
+        const content = sliceBytes(source, unit.content_start, unit.content_end);
+        const shown = plain ? null : fenceView(unit, content, ctx, own);
+        out.push(shown ? <Fragment key={index}>{shown}</Fragment> : <pre key={index}><code>{fenceCode(content)}</code></pre>);
         break;
+      }
       case "indented_code":
         out.push(<pre key={index}><code>{sliceBytes(source, unit.content_start, unit.content_end).replace(/^( {4}|\t)/gm, "")}</code></pre>);
         break;
       case "math_block":
-        out.push(<pre key={index}><code>{sliceBytes(source, unit.content_start, unit.content_end)}</code></pre>);
+        out.push(<BlockBody key={index} unit={unit} content={sliceBytes(source, unit.content_start, unit.content_end)} ctx={ctx} />);
         break;
       case "rule":
         out.push(<hr key={index} />);
@@ -126,17 +196,91 @@ function Blocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: Pa
         );
         break;
       default:
-        out.push(<p key={index}><InlineView nodes={unit.inline} ctx={ctx} /></p>);
+        out.push(!plain && hasEmbed(unit.inline) ? <Live key={index} className="canvas-embed"><InlineView nodes={unit.inline} ctx={ctx} /></Live>
+          : <p key={index}><InlineView nodes={unit.inline} ctx={ctx} /></p>);
     }
   }
   return <>{out}</>;
 }
 
-/** Markdown text rendered as in the note view's reading mode. */
+/** Markdown text rendered as in the note view's reading mode, for words shown outside a card. */
 export function CardMarkdown({ text, ctx }: { text: string; ctx: PartsContext }) {
   const units = useBlocks(ctx.host, text);
   if (units === null) return <div className="canvas-md pending">{text}</div>;
-  return <div className="canvas-md"><Blocks units={units} source={text} ctx={ctx} /></div>;
+  return <div className="canvas-md"><Blocks units={units} source={text} ctx={ctx} plain /></div>;
+}
+
+/** A text card: its Markdown as in the note view's reading mode. */
+export const TextCard = memo(function TextCard({ id, text, ctx, ready, active, visible, onText }: {
+  id: string; text: string; ctx: CardContext;
+  /** What is live in it has been in sight. */
+  ready: boolean; active: boolean; visible: boolean;
+  /** Writes the card's text, when it still is what is shown; false when it was not written. */
+  onText?: (text: string, was: string) => Promise<boolean>;
+}) {
+  const units = useBlocks(ctx.host, text);
+  const state = useMemo(() => ({ active, visible }), [active, visible]);
+  const own = useMemo(() => {
+    const notePath = `${ctx.notePath}#card-${id}.md`;
+    return { host: cardHost(ctx.host, notePath, ctx.notePath, text, () => {}).host, notePath };
+  }, [ctx, id, text]);
+  const parts = useMemo((): CardContext => ({ ...ctx, canWrite: !!onText,
+    editBlock: onText && ((unit, value) => {
+      const bytes = new TextEncoder().encode(text);
+      const decoder = new TextDecoder();
+      // A block ends after the empty lines under it, and those stay.
+      const end = /(?:\r?\n[ \t]*)*$/.exec(sliceBytes(text, unit.start, unit.end))![0];
+      return onText(decoder.decode(bytes.slice(0, unit.start)) + value + end + decoder.decode(bytes.slice(unit.end)), text);
+    }) }), [ctx, text, onText]);
+  const sole = soleFence(text);
+  if (units === null) return <div className="canvas-md pending">{sole ? "" : text}</div>;
+  const live = units.some((unit) => unit.kind === "fence" || hasEmbed(unit.inline));
+  const body = live && !ready ? null : <Blocks units={units} source={text} ctx={parts} own={own} />;
+  return <CardState.Provider value={state}>
+    {sole ? <>
+      <div className="canvas-file-head"><SoleTitle fence={sole} ctx={ctx} /></div>
+      <div className="canvas-file-body canvas-sole">{body}</div>
+    </> : <div className="canvas-md">{body}</div>}
+  </CardState.Provider>;
+});
+
+/** What a card that holds nothing but one live block is called; the card is dragged by it. */
+function SoleTitle({ fence, ctx }: { fence: NonNullable<ReturnType<typeof soleFence>>; ctx: CardContext }) {
+  const card = useHearthCard(ctx.host, fence.kind === "hearth" ? fence.body.split("\n")[0].trim() : null, ctx.refresh);
+  if (fence.kind === "tasks") {
+    return <button type="button" className="canvas-file" onClick={() => ctx.openTasks?.()}>{queryTitle(fence.body) || t("tasks.title", "Tasks")}</button>;
+  }
+  if (fence.kind === "base") {
+    const path = fence.body.trim().split("\n")[0]?.trim() ?? "";
+    return <button type="button" className="canvas-file" title={path} onClick={() => ctx.openPath(path)}>{fileName(path).replace(/\.base$/i, "")}</button>;
+  }
+  return <span className="canvas-file">{(typeof card === "object" && card?.title) || fence.body.split("\n")[1]?.trim() || t("hearth.title", "Hearth")}</span>;
+}
+
+/** A card of the user's Hearth by its id: undefined while it is looked up, null when there is none. */
+function useHearthCard(host: NoteHost, id: string | null, refresh: number | undefined): HearthCard | null | undefined {
+  const [card, setCard] = useState<HearthCard | null | undefined>(undefined);
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    const read = host.hearthRead?.() ?? Promise.resolve(null);
+    read.then((found) => { if (live) setCard(found?.layout.cards.find((item) => item.id === id) ?? null); }, () => { if (live) setCard(null); });
+    return () => { live = false; };
+  }, [host, id, refresh]);
+  return card;
+}
+
+/** A card of the user's Hearth, on the canvas: the same card, with what it is allowed there. */
+function HearthEmbed({ id, title, ctx }: { id: string; title: string; ctx: CardContext }) {
+  const { visible } = useContext(CardState);
+  const card = useHearthCard(ctx.host, id, ctx.refresh);
+  if (card === undefined) return null;
+  if (card === null) return <p className="canvas-missing">{t("canvas.noHearthCard", "{name} is not in your Hearth.", { name: title || id })}</p>;
+  return <div className="hearth-card-body canvas-hearth">
+    <HearthCardContent host={ctx.host} card={card} visible={visible} refreshKey={ctx.refresh}
+      selectedNotePath={typeof card.notePath === "string" ? card.notePath : undefined}
+      onOpenNote={(path) => ctx.openPath(path)} onOpenTasks={ctx.openTasks} onVaultChanged={ctx.onVaultChanged} />
+  </div>;
 }
 
 /** The units of one heading's section (`#Heading`), or every unit for no or another subpath. */
@@ -151,51 +295,113 @@ function section(units: Unit[], source: string, subpath: string | undefined): Un
   return units.slice(start, end < 0 ? undefined : end);
 }
 
-/** A note on a canvas: its content, read-only, as in Obsidian's note cards. */
-function NoteCard({ path, subpath, ctx }: { path: string; subpath?: string; ctx: PartsContext }) {
-  const [note, setNote] = useState<string | null | "missing">(null);
+/** A note on a canvas: its content as in reading mode; its tasks can be ticked. */
+function NoteCard({ path, subpath, ctx, saved }: { path: string; subpath?: string; ctx: CardContext; saved?: Snapshot }) {
+  const [note, setNote] = useState<Snapshot | null | "missing">(saved ?? null);
   useEffect(() => {
     let live = true;
-    ctx.host.readNote(path).then((snapshot) => { if (live) setNote(snapshot.source); },
+    ctx.host.readNote(path).then((snapshot) => { if (live) setNote(snapshot); },
       () => { if (live) setNote("missing"); });
     return () => { live = false; };
-  }, [ctx.host, path]);
-  const units = useBlocks(ctx.host, typeof note === "string" ? note : "");
+  }, [ctx.host, path, ctx.refresh]);
+  // What was just written here is newer than what was read.
+  useEffect(() => { if (saved) setNote(saved); }, [saved]);
+  const read = note !== "missing" ? note : null;
+  const units = useBlocks(ctx.host, read?.source ?? "", path, read?.revision);
+  const parts = useMemo(() => ({ ...ctx, notePath: path, canWrite: !!ctx.canWrite }), [ctx, path]);
+  // The last blocks stay while newer ones are parsed.
+  const [shown, setShown] = useState<{ source: string; units: Unit[] } | null>(null);
+  useEffect(() => { if (read && units) setShown({ source: read.source, units }); }, [read, units]);
   if (note === "missing") return <p className="canvas-missing">{path}</p>;
-  if (note === null || units === null) return null;
-  return <div className="canvas-md"><Blocks units={section(units, note, subpath)} source={note} ctx={{ ...ctx, notePath: path }} /></div>;
+  const drawn = read && units ? { source: read.source, units } : shown;
+  if (!drawn) return null;
+  return <div className="canvas-md"><Blocks units={section(drawn.units, drawn.source, subpath)} source={drawn.source} ctx={parts} /></div>;
 }
 
 /** The name shown for a file: its last segment, without `.md`. */
 export function fileName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+  return (path.split("/").pop() ?? path).replace(/(\.excalidraw)?\.md$/i, "");
 }
 
-/** File types this app opens in a tab. */
-const OPENS = /\.(md|csv|tsv|base|canvas)$/i;
-
-/** A file card's content: a note, an image, or the file's name. */
-export function FileCard({ path, subpath, ctx }: { path: string; subpath?: string; ctx: PartsContext }) {
+/** What a file card shows of its file, or null for a file the app cannot show. */
+function fileBody(path: string, subpath: string | undefined, ctx: CardContext, saved?: Snapshot): ReactNode {
   const kind = kindFromName(path);
-  const opens = OPENS.test(path);
-  const title = (
-    opens ? (
-      <button type="button" className="canvas-file" title={path}
-        onClick={() => ctx.openPath(path + (subpath ?? ""))}>{fileName(path)}{subpath ?? ""}</button>
-    ) : <span className="canvas-file" title={path}>{fileName(path)}</span>
-  );
-  if (/\.md$/i.test(path)) {
-    return (
-      <>
-        <div className="canvas-file-head">{title}</div>
-        <div className="canvas-file-body"><NoteCard path={path} subpath={subpath} ctx={ctx} /></div>
-      </>
-    );
+  if (isDrawingPath(path)) {
+    return <div className="canvas-picture" inert><DrawingEmbed host={ctx.host} path={path} label={fileName(path)} onOpen={() => {}} /></div>;
   }
+  if (/\.md$/i.test(path)) return <NoteCard path={path} subpath={subpath} ctx={ctx} saved={saved} />;
+  if (/\.base$/i.test(path)) {
+    return <Live><BaseEmbed host={ctx.host} path={path} view={subpath?.replace(/^#/, "") || undefined} ctx={ctx} own /></Live>;
+  }
+  if (/\.(csv|tsv)$/i.test(path)) {
+    return <Live><CsvFileEmbed host={ctx.host} path={path} canWrite={!!ctx.canWrite} open={ctx.openPath} refresh={ctx.refresh} /></Live>;
+  }
+  if (/\.canvas$/i.test(path)) return <CanvasPicture host={ctx.host} path={path} refresh={ctx.refresh} />;
+  if (/\.html$/i.test(path) && ctx.host.readArtifact) return <Live><ArtifactView host={ctx.host} path={path} selection={FILE} /></Live>;
+  if (kind.kind === "pdf") {
+    return <Live><PdfEmbed host={ctx.host} path={path} page={Number(/page=(\d+)/.exec(subpath ?? "")?.[1] ?? 1)} open={ctx.openPath} /></Live>;
+  }
+  if (kind.kind === "media") return <Live className="canvas-media"><MediaEmbed host={ctx.host} path={path} mime={kind.mime} open={ctx.openPath} /></Live>;
+  if (kind.kind === "text") return <Live className="canvas-text"><TextView host={ctx.host} path={path} language={kind.language} /></Live>;
+  return null;
+}
+const FILE = { kind: "file" } as const;
+
+/** A file card: its name, which opens it, over what the app shows of it. */
+export const FileCard = memo(function FileCard({ path, subpath, ctx, ready, active, visible, saved, editor }: {
+  path: string; subpath?: string; ctx: CardContext;
+  /** It has been in sight; until then only its name is there. */
+  ready: boolean; active: boolean; visible: boolean;
+  /** The note as an editor in this card last wrote it. */
+  saved?: Snapshot;
+  /** The note's editor, over its content. */
+  editor?: ReactNode;
+}) {
+  const kind = kindFromName(path);
+  const state = useMemo(() => ({ active, visible }), [active, visible]);
   if (kind.kind === "image") {
-    return <AttachmentImage host={ctx.host} path={path} mime={kind.mime} alt={fileName(path)} className="canvas-image" />;
+    return ready ? <AttachmentImage host={ctx.host} path={path} mime={kind.mime} alt={fileName(path)} className="canvas-image" /> : null;
   }
-  return <div className="canvas-file-only">{title}</div>;
+  const title = <button type="button" className="canvas-file" title={path}
+    onClick={() => { if (kind.kind === "other" && !APP.test(path)) void ctx.host.openExternal(path); else ctx.openPath(path + (subpath ?? "")); }}>
+    {fileName(path)}{subpath ?? ""}</button>;
+  const body = fileBody(path, subpath, ctx, saved);
+  if (body === null) return <div className="canvas-file-only">{title}</div>;
+  return <CardState.Provider value={state}>
+    <div className="canvas-file-head">{title}</div>
+    <div className="canvas-file-body">{ready && body}{editor}</div>
+  </CardState.Provider>;
+});
+const APP = /\.(md|csv|tsv|base|canvas|excalidraw|html)$/i;
+
+/** Another canvas, small: its cards and connections. */
+function CanvasPicture({ host, path, refresh }: { host: NoteHost; path: string; refresh?: number }) {
+  const [canvas, setCanvas] = useState<Canvas | "missing" | null>(null);
+  useEffect(() => {
+    let live = true;
+    host.readNote(path).then((note) => { if (live) setCanvas(parseCanvas(note.source)); }).catch(() => { if (live) setCanvas("missing"); });
+    return () => { live = false; };
+  }, [host, path, refresh]);
+  if (canvas === "missing") return <p className="canvas-missing">{path}</p>;
+  const box = canvas && bounds(canvas.nodes);
+  if (!canvas || !box) return null;
+  const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
+  return <svg className="canvas-mini" viewBox={`${box.x - 20} ${box.y - 20} ${box.width + 40} ${box.height + 40}`} aria-hidden="true">
+    {[...canvas.nodes].sort((a, b) => Number(b.type === "group") - Number(a.type === "group")).map((node) => {
+      const words = node.type === "text" ? node.text.split("\n")[0].replace(/^#+\s*|[*_`]/g, "")
+        : node.type === "file" ? fileName(node.file) : node.type === "link" ? node.url.replace(/^https?:\/\//, "") : node.label ?? "";
+      const color = canvasColor(node.color);
+      return <g key={node.id} className={node.type} style={color ? { "--card": color } as CSSProperties : undefined}>
+        <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
+        <text x={node.x + 16} y={node.type === "group" ? node.y + 34 : node.y + Math.min(40, node.height / 2 + 8)}>
+          {words.slice(0, Math.max(0, Math.floor((node.width - 32) / 13)))}</text>
+      </g>;
+    })}
+    {canvas.edges.map((edge) => {
+      const [from, to] = [byId.get(edge.fromNode), byId.get(edge.toNode)];
+      return from && to && <path key={edge.id} d={edgeGeometry(from, to, edge.fromSide, edge.toSide).path} />;
+    })}
+  </svg>;
 }
 
 /** A group's background image, filling it as `backgroundStyle` says. */

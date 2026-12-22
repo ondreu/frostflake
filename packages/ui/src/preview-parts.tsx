@@ -53,6 +53,8 @@ export type PartsContext = {
   openPath: (path: string, anchor?: Anchor) => void;
   editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
   taskRefresh?: number;
+  /** Changes when files changed elsewhere, so an embedded base reads them again; left out where it is shown once. */
+  refresh?: number;
   /** Rewrites one block's own text, as one undoable step; false when it was refused. */
   editBlock?: (unit: Unit, value: string) => Promise<boolean>;
   /** Applies a core-planned patch as one undoable editor step (block conversions). */
@@ -364,7 +366,11 @@ function Clamped({ whole, children }: { whole: boolean; children: ReactNode }) {
 }
 
 /** A `.base` file embedded in a note with the same view and permission checks as the workspace. */
-export function BaseEmbed({ host, path, view, ctx }: { host: NoteHost; path: string; view?: string; ctx: PartsContext }) {
+export function BaseEmbed({ host, path, view, ctx, own = false }: {
+  host: NoteHost; path: string; view?: string; ctx: PartsContext;
+  /** There is no note around it to keep its undo: it writes and undoes by itself. */
+  own?: boolean;
+}) {
   const [found, setFound] = useState<boolean | null>(null);
   const [target, setTarget] = useState<BaseTarget>({ base: path, view: 0 });
   useEffect(() => {
@@ -390,7 +396,7 @@ export function BaseEmbed({ host, path, view, ctx }: { host: NoteHost; path: str
       {found === null ? <p className="att-pending" role="status">{t("bases.loadingNamed", "Loading {path}…", { path })}</p>
         : found === false ? <p className="att-missing" role="status">{t("bases.missingNamed", "No file named {path} yet.", { path })}</p>
           : <BaseView host={host} target={target.base === path ? target : { base: path, view: 0 }}
-            embedded thisPath={ctx.notePath} canWrite={!!ctx.editBaseProperty} applyProperty={ctx.editBaseProperty} refresh={0}
+            embedded thisPath={ctx.notePath} canWrite={own ? !!ctx.canWrite : !!ctx.editBaseProperty} applyProperty={own ? undefined : ctx.editBaseProperty} refresh={ctx.refresh ?? 0}
             onOpen={ctx.openPath} onTarget={setTarget} />}
     </article>
   );
