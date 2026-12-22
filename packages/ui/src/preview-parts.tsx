@@ -657,18 +657,19 @@ function TagChip({ tag }: { tag: string }) {
   return useHiddenTag()(tag) ? null : <span className="u-tag">#{tag}</span>;
 }
 
-/** Set around a link that is all its line says: a task's own note then shows as a panel. */
-export const SoleLinkContext = createContext(false);
+/** Draws a link given whether it is all its line says: a task's own note then shows as a panel. Null: it never is. */
+export const SoleLinkContext = createContext<((draw: (alone: boolean) => ReactNode) => ReactNode) | null>(null);
 
 /** A link to a note. One to a task's own note is that task, and can be ticked where it stands. */
 function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx: PartsContext }) {
   const store = useTaskStore();
-  const alone = useContext(SoleLinkContext);
+  const sole = useContext(SoleLinkContext);
   const task = useMemo(() => store && linkedObject(node.target, store.tasks), [store, node.target]);
   if (store && task && task.path !== ctx.notePath) {
     const canWrite = store.canWrite && !!ctx.canWrite;
-    return alone ? <TaskPanel task={task} actions={store.actions} canWrite={canWrite} linked />
+    const draw = (alone: boolean) => alone ? <TaskPanel task={task} actions={store.actions} canWrite={canWrite} linked />
       : <TaskInline task={task} label={node.label === node.target ? task.text : node.label} canWrite={canWrite} open={() => store.open(task)} />;
+    return sole ? sole(draw) : draw(false);
   }
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
   return <button type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}>
