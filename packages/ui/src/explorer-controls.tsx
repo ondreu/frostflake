@@ -9,14 +9,15 @@ import { TOUCH_HOLD_MS, touchDragDown, touchDragEnd, touchDragEscape, touchDragH
 // The Explorer's one New control, its inline name row and the template
 // picker. Each owns only its own DOM; all writes go through the host.
 
-export type NewCommand = "newNote" | "newNoteFromTemplate" | "newFolder" | "newDrawing" | "newBase";
+export type NewCommand = "newNote" | "newNoteFromTemplate" | "newFolder" | "newDrawing" | "newBase" | "importFolder";
 
 /** One New menu in the header. Its target is decided by the Explorer. */
-export function NewMenu({ disabled, canWrite, hasDrawing, hasBase, onCommand }: {
+export function NewMenu({ disabled, canWrite, hasDrawing, hasBase, hasImport, onCommand }: {
   disabled?: boolean;
   canWrite: boolean;
   hasDrawing: boolean;
   hasBase: boolean;
+  hasImport?: boolean;
   onCommand: (command: NewCommand) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -35,7 +36,7 @@ export function NewMenu({ disabled, canWrite, hasDrawing, hasBase, onCommand }: 
     };
   }, [open]);
   const run = (command: NewCommand) => { setOpen(false); onCommand(command); };
-  const item = (command: NewCommand, label: string, icon: "file" | "folder" | "drawing" | "table", off = false) => (
+  const item = (command: NewCommand, label: string, icon: "file" | "folder" | "drawing" | "table" | "upload", off = false) => (
     <button type="button" role="menuitem" data-command={command} disabled={off || disabled || !canWrite}
       onPointerDown={(event) => event.preventDefault()} onClick={() => run(command)}>
       <Icon name={icon} /><span>{label}</span>
@@ -53,6 +54,7 @@ export function NewMenu({ disabled, canWrite, hasDrawing, hasBase, onCommand }: 
       {item("newBase", t("bases.newBase", "New base"), "table", !hasBase)}
       {item("newFolder", t("files.newFolder", "New folder"), "folder")}
       {item("newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !hasDrawing)}
+      {hasImport && item("importFolder", t("files.importFolderMenu", "Import a folder…"), "upload")}
     </div>}
   </div>;
 }

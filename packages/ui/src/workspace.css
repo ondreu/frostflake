@@ -127,14 +127,13 @@
   font-size: .86em;
 }
 .sidebar-shortcuts .row .count { position: absolute; inset: 3px 4px auto auto; line-height: 1.3; }
-.sidebar-shortcuts .daily-open .count { position: static; margin: 0; }
 .side-pinned { flex: none; max-height: 42dvh; overflow: auto; padding: 2px; }
 .side-pinned:empty { display: none; }
 .side-scroll { min-height: 0; flex: 1; overflow: auto; padding: 2px; }
 .side-scroll .row, .side-bottom .row { min-height: var(--row-height); font-size: inherit; }
 .side-scroll .explorer-head { position: sticky; z-index: 2; top: -2px; padding-block: var(--space-1) var(--space-2); background: var(--color-surface); }
 .side-scroll .explorer-head .seg { display: flex; width: 100%; }
-.side-scroll .explorer-head .seg button { flex: 1 1 0; min-width: 0; height: var(--control-height); padding-inline: var(--space-2); }
+.side-scroll .explorer-head .seg button { flex: 1 1 auto; min-width: 0; height: var(--control-height); padding-inline: var(--space-2); }
 .side-scroll .tree-row { padding-inline-end: var(--space-3); }
 .side-scroll nav[aria-label="Files"] { min-width: 0; }
 .side-scroll .row[aria-current="true"], .side-bottom .row[aria-current="true"], .sidebar-shortcuts .row[aria-current="true"] {
@@ -429,6 +428,7 @@ form (or the board below it) down. */
   .phone-shell .phone-actions .phone-icon { width: var(--target-touch); height: var(--target-touch); }
   .phone-shell .phone-sync { padding-inline: var(--space-3); }
   .phone-shell .explorer-head { gap: var(--space-2); padding: var(--space-2); }
+  .phone-shell .explorer-title { display: none; }
   .phone-shell .explorer-head .cap { display: none; }
   .phone-shell .explorer-head .seg { margin: 0; max-width: none; justify-content: stretch; background: var(--color-surface-2); }
   .phone-shell .explorer-head .seg button { flex: 1; font-size: inherit; padding-inline: var(--space-2); }
@@ -459,6 +459,8 @@ form (or the board below it) down. */
 .glacier-shell .quick-access .switcher-field input:focus-visible { outline: none; }
 
 .glacier-shell .explorer-head { display: block; }
+.explorer-title { display: flex; align-items: center; justify-content: space-between; min-height: var(--control-height); }
+.glacier-shell .explorer-title .cap { margin: 0; padding-block: 0; line-height: 1; }
 .glacier-shell .explorer-head .seg { margin-top: var(--space-2); max-width: none; }
 .tag-tree { list-style: none; margin: 0; padding: 0; min-width: 0; }
 .tag-tree .tag-tree { padding-inline-start: var(--space-3); }
@@ -469,7 +471,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .tag-row > small { color: var(--color-text-secondary); }
 .tag-tree details[open] > summary > .icon { transform: rotate(90deg); }
 .tag-link, .tag-rename { min-height: var(--control-height); border-radius: var(--radius-control); padding-inline: var(--space-2); background: none; color: var(--color-text); font-weight: 500; }
-.tag-row > .tag-link { flex: 1; text-align: start; }
+.tag-row > .tag-link { flex: 1; min-width: 0; justify-content: flex-start; text-align: start; overflow-wrap: anywhere; }
+.tag-row > .tag-gap { flex: none; width: 15px; }
 .tag-link[aria-current="true"], .tag-link:hover { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .tag-rename { color: var(--color-text-muted); font-size: var(--type-meta); }
 .tag-notes, .tag-rename { margin: var(--space-2) var(--space-3); padding-block: var(--space-2); border-top: 1px solid var(--color-border); min-width: 0; }
