@@ -19,7 +19,7 @@ public static class Probe {
   public static int Colours(IntPtr h, string save) {
     R r; GetWindowRect(h, out r); int w = r.r - r.l, x = r.b - r.t; if (w < 100 || x < 100) return 0; SetForegroundWindow(h);
     using (var b = new Bitmap(w, x)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(r.l, r.t, 0, 0, b.Size);
-      if (save != null) b.Save(save); var s = new HashSet<int>(); for (int j = 60; j < x - 10; j += 5) for (int i = 10; i < w - 10; i += 5) s.Add(b.GetPixel(i, j).ToArgb()); return s.Count; }
+      if (!string.IsNullOrEmpty(save)) b.Save(save); var s = new HashSet<int>(); for (int j = 60; j < x - 10; j += 5) for (int i = 10; i < w - 10; i += 5) s.Add(b.GetPixel(i, j).ToArgb()); return s.Count; }
   }
 }
 '@
