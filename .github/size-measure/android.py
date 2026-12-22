@@ -4,17 +4,18 @@ rounds, starts = int(sys.argv[1]), int(sys.argv[2]); apks = [a.split("=", 1) for
 PKG = "cz.frostflake.desktop"
 def adb(*a, **k): return subprocess.run(["adb", *a], capture_output=True, text=k.pop("text", True), timeout=180, **k)
 def sh(c): return adb("shell", c).stdout.strip()
-def colours():
-    raw = adb("exec-out", "screencap", text=False).stdout
-    px = memoryview(raw)[16:16 + (len(raw) - 16) // 4 * 4].cast("I"); n = len(px)
-    return len(set(px[n // 10: n * 9 // 10: 37]))  # without the status and navigation bars
+def button():
+    """Sampled pixels in the colour of the welcome screen's first button."""
+    raw = adb("exec-out", "screencap", text=False).stdout[16:]
+    px = [raw[i:i + 3] for i in range(0, len(raw) - 3, 4 * 37)]
+    return sum(abs(p[0] - 214) < 6 and abs(p[1] - 238) < 6 and abs(p[2] - 244) < 6 for p in px)
 rows = {l: {"install": [], "drawn": [], "content": [], "size": None} for l, _ in apks}
 def launch(shot=None):
     sh(f"am force-stop {PKG}"); time.sleep(1); sh("sync; echo 3 > /proc/sys/vm/drop_caches"); time.sleep(1)
     t = time.monotonic(); p = subprocess.Popen(["adb", "shell", f"am start -W -n {PKG}/.MainActivity"], stdout=subprocess.PIPE, text=True)
     content = None
     while time.monotonic() - t < 60:
-        if colours() >= 40 and p.poll() is not None and PKG in sh("dumpsys window | grep mCurrentFocus"): content = time.monotonic() - t; break
+        if button() >= 200 and p.poll() is not None and PKG in sh("dumpsys window | grep mCurrentFocus"): content = time.monotonic() - t; break
     text = p.communicate()[0]
     if shot:
         time.sleep(2); open(shot, "wb").write(adb("exec-out", "screencap", "-p", text=False).stdout)
