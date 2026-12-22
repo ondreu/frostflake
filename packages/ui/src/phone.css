@@ -47,6 +47,12 @@
 
   /* Hearth keeps its cards; its search is the field above the dock and its options open as a sheet. */
   .phone-shell .phone-tab[data-tab="home"]:has(> .hearth) { padding: 0; }
+  /* One surface: Hearth's canvas, light and embers run to the bottom edge, under the search field and the dock. */
+  .phone-shell:has(.phone-tab > .hearth) { --phone-foot: calc(3 * var(--space-3) + 52px + 64px + env(safe-area-inset-bottom)); }
+  .phone-shell:has(.phone-tab > .hearth) .phone-foot { margin-top: calc(-1 * var(--phone-foot)); height: var(--phone-foot); position: relative; z-index: 1; background: none; pointer-events: none; }
+  .phone-shell:has(.phone-tab > .hearth) .phone-foot > * { pointer-events: auto; }
+  .phone-shell .phone-tab > .hearth { padding-bottom: var(--phone-foot); }
+  .phone-tab > .hearth:not([data-empty="true"]) .hearth-scroll { -webkit-mask-image: linear-gradient(to top, transparent, #000 16px); mask-image: linear-gradient(to top, transparent, #000 16px); }
   .hearth[data-phone="true"] .hearth-toolbar { gap: 0; }
   .hearth[data-phone="true"] .hearth-toolbar .phone-icon { color: var(--hearth-ink); }
   .hearth[data-phone="true"][data-empty="true"] .hearth-toolbar { grid-area: auto; }

@@ -41,6 +41,8 @@ export async function choosePhoneHome(page, name) {
   await homeMenu(page, "Home page");
   await page.getByRole("menuitemradio", { name, exact: true }).click();
   await page.locator(name === "Hearth" ? ".phone-tab .hearth" : ".phone-quick").waitFor();
+  // The closed sheets still take their history entry back; a reload in between would be aborted.
+  await page.waitForTimeout(300);
 }
 
 /** Opens the dock's add button on the list of everything it can create (capture shows two of them; "All" the rest). */

@@ -301,6 +301,14 @@ try {
         return { cardBottom: last.bottom, dockTop: dock.top };
       });
       assert.ok(geometry.cardBottom <= geometry.dockTop + 2, `last card bottom ${geometry.cardBottom} is under dock top ${geometry.dockTop}`);
+      // One surface: Hearth's canvas reaches the bottom edge, under a clear foot.
+      const surface = await page.evaluate(() => ({ bottom: document.querySelector(".hearth").getBoundingClientRect().bottom,
+        light: document.querySelector(".hearth-light").getBoundingClientRect().bottom, screen: window.innerHeight,
+        find: document.querySelector(".phone-find").getBoundingClientRect().top, cards: document.querySelector(".hearth-scroll").getBoundingClientRect().bottom,
+        foot: getComputedStyle(document.querySelector(".phone-foot")).backgroundColor }));
+      assert.ok(Math.abs(surface.bottom - surface.screen) <= 1 && Math.abs(surface.light - surface.screen) <= 1, `Hearth ends above the bottom edge: ${JSON.stringify(surface)}`);
+      assert.equal(surface.foot, "rgba(0, 0, 0, 0)", "the search field and dock have no band of their own");
+      assert.ok(surface.cards <= surface.find, `cards run under the search field: ${JSON.stringify(surface)}`);
       await capture(page, "phone-home-clear-of-dock");
     } finally { await context.close(); }
   });
