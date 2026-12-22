@@ -542,7 +542,9 @@ fn the_hearth_tasks_card_queries_run() {
 fn a_function_sees_the_whole_vaults_tasks() {
     // Every task whose note holds another task; the filtered list is not the whole one.
     assert_eq!(
-        run("done\nfilter by function query.allTasks.filter((other) => other.file.path === task.file.path).length > 1"),
+        run(
+            "done\nfilter by function query.allTasks.filter((other) => other.file.path === task.file.path).length > 1"
+        ),
         ["Buy stamps"]
     );
 }
