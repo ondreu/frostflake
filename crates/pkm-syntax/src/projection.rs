@@ -277,6 +277,22 @@ impl Projection<'_> {
             {
                 span.start -= 1;
             }
+            // In a table cell the parser takes the backslash of `\|` away first,
+            // so in `\\\|` it lands in the escaped backslash before it.
+            let bytes = self.source.as_bytes();
+            if matches!(value, NodeValue::Escaped)
+                && self.source.get(span.clone()) == Some("\\\\\\")
+                && bytes.get(span.end) == Some(&b'|')
+            {
+                span.end -= 1;
+            }
+            if matches!(value, NodeValue::Text(_))
+                && span.start > cursor
+                && bytes.get(span.start) == Some(&b'|')
+                && bytes[span.start - 1] == b'\\'
+            {
+                span.start -= 1;
+            }
             if span.start < cursor
                 || span.end > range.end
                 || self.source.get(span.clone()).is_none()

@@ -10,7 +10,7 @@ Use the supplied [Flamefold master](../../assets/brand/flamefold.svg) and [symbo
 
 | Scoped Glacier role | Dark | Light |
 | --- | --- | --- |
-| Canvas | `#192229` | `#E8E4DE` |
+| Canvas | `--color-canvas` | `#E8E4DE` |
 | Artifact surface | `#292E2E` | `#FFFAF2` |
 | Decorative border | `#50443A` | `#BCAE9E` |
 | Strong input boundary | `#96806B` | `#887464` |
