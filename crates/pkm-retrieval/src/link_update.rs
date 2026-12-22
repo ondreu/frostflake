@@ -80,7 +80,8 @@ fn target_span(source: &str, link: &Link) -> Option<(usize, usize, bool)> {
         LinkKind::Wikilink | LinkKind::Embed => {
             let open = if link.kind == LinkKind::Embed { 3 } else { 2 };
             let inner = &text[open..text.len() - 2];
-            let end = inner.find(['#', '|']).unwrap_or(inner.len());
+            let target = pkm_syntax::query::split_alias(inner).0;
+            let end = target.find('#').unwrap_or(target.len());
             (open, open + end, false)
         }
         LinkKind::Markdown => {

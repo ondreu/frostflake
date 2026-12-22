@@ -151,3 +151,27 @@ fn a_moved_note_keeps_its_relative_wiki_embeds() {
     assert_eq!(edits.len(), 1, "{edits:?}");
     assert_eq!(edits[0].inserted, "../Research/pic.png");
 }
+
+/// In a table the `|` before an alias or a size is written `\|`. The
+/// backslash belongs to the table, not to the name of the file.
+#[test]
+fn links_with_an_escaped_pipe_in_a_table_follow_a_rename() {
+    let vault = notes(&[
+        ("Pump.md", "# Pump\n"),
+        (
+            "Parts.md",
+            "| Part | Photo |\n| --- | --- |\n| [[Pump\\|the pump]] | ![[Pump\\|200]] |\n| [[Pump#Use\\|use]] | [[Pump]] |\n",
+        ),
+    ]);
+    let targets: Vec<String> = pkm_retrieval::metadata::links(&vault[1].1)
+        .into_iter()
+        .map(|link| link.target)
+        .collect();
+    assert_eq!(targets, ["Pump"; 4]);
+    let plan = plan_link_updates(&vault, &[], "Pump.md", "Motor.md");
+    assert!(plan.problems.is_empty(), "{plan:?}");
+    assert_eq!(
+        rewritten(&vault, &plan, "Parts.md", "Parts.md"),
+        "| Part | Photo |\n| --- | --- |\n| [[Motor\\|the pump]] | ![[Motor\\|200]] |\n| [[Motor#Use\\|use]] | [[Motor]] |\n"
+    );
+}
