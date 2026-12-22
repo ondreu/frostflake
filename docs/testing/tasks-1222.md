@@ -16,7 +16,7 @@ change, both on the same three notes, desktop (1440 x 900) and phone
 
 ## Probe
 
-`scripts/web_tasks_probe.mjs` (in `web_checks.sh`, part `rest2`) runs 15 steps
+`scripts/web_tasks_probe.mjs` (in `web_checks.sh`, part `rest2`) runs 15 steps (16 on a desktop)
 in each of the four settings. After every change it compares every file in the
 vault byte for byte with what should be there; the first note has a byte order
 mark, Windows line ends and an emoji. After every screen it looks for the task
@@ -32,6 +32,8 @@ a chip in a sentence, an ordinary checkbox, and building a query.
 - A tick on an object or an ordinary checkbox was refused: the patch carried an
   empty extra field.
 - Saving the query block swallowed the empty line under it.
+- A task asked for with "/task" in the middle of a note landed after the next
+  paragraph: an autosave dropped the empty line while its window was open.
 - On a phone, the tap on "Task" in the slash menu also hit the window that
   opened under it and set a priority.
 - The Tasks card on Hearth reworded its query into a form the parser refuses.

@@ -29,6 +29,8 @@ export type TaskDialogRequest = {
   draft?: Partial<TaskDraft>;
   /** Puts the finished line somewhere else than at the end of a note (the slash menu: at the caret). */
   insert?: (line: string) => void;
+  /** The window is gone, with or without a task. */
+  closed?: () => void;
 };
 
 export function openTaskDialog(detail: TaskDialogRequest = {}): void {
@@ -67,6 +69,7 @@ export function TaskDialog({ quick }: {
     window.addEventListener(NEW_TASK_EVENT, open);
     return () => window.removeEventListener(NEW_TASK_EVENT, open);
   }, []);
+  useEffect(() => () => request?.closed?.(), [request]);
   const choosesNote = request !== null && !request.task && !request.insert;
   const { host } = store ?? {};
   useEffect(() => {

@@ -327,6 +327,23 @@ async function run({ name, width, height, dark = false }) {
       await unmarked("the object's page");
       await shot("object");
     });
+    if (!phone) await step("a task asked for in the middle of a note stays there while its window is open", async () => {
+      // The empty line it goes to must live through the autosave (the phone's slash menu is in web_mobile.mjs).
+      await openNote(HOME);
+      const line = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Before the holidays." }).first();
+      await line.click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Shift+Home");
+      await page.keyboard.type("/task");
+      await page.keyboard.press("Enter");
+      const dialog = page.locator("dialog.task-dialog[open]");
+      await dialog.waitFor();
+      await page.waitForTimeout(1500);
+      await dialog.getByLabel("Task name").fill("Hang the lights");
+      await dialog.locator('button[type="submit"]').click();
+      change(HOME, "Before the holidays.", "- [ ] Hang the lights #task");
+      await files("a task from the slash menu");
+    });
     assert.deepEqual(errors, [], `${name}: page errors`);
     console.log(`${name}: ${steps.length} steps passed`);
   } finally { await context.close(); }

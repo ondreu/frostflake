@@ -638,6 +638,8 @@ class NoteController {
   private rejectedNotice = false;
   /** True while Escape's own blur (after its flush) is in flight. */
   private blurredByEscape = false;
+  /** The task window is open for a line at the caret. A save now would drop the empty line it goes to. */
+  private awaitingTask = false;
   /** Undo/redo of saved edits (slice 5); see history.ts. Forgetten on a note switch. */
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
@@ -713,7 +715,7 @@ class NoteController {
         // Escape blurs only after its flush settles; a blur flush here would
         // queue a second save that re-captures the still-unsaved pending
         // node and reports it lost (WEB-02). The queued save covers this blur.
-        if (!this.blurredByEscape) void this.flush({ group: true });
+        if (!this.blurredByEscape && !this.awaitingTask) void this.flush({ group: true });
         this.settleTasks();
       },
     });
@@ -2202,12 +2204,21 @@ class NoteController {
 
   /** Puts a finished task line where the caret is. */
   insertTask(line: string): void {
-    const { selection } = this.editor.state;
-    const { attrs } = selection.$from.parent;
+    this.awaitingTask = false;
+    if (this.editor.isDestroyed) return;
+    const { state, view } = this.editor;
+    const { selection } = state;
+    const { attrs, content } = selection.$from.parent;
     // Inside a list the line's own marker, and in a checkbox its box, is already there.
     if (selection.$from.depth === 1 && attrs.kind === "list_item") {
       this.insertFormatted(line.replace(attrs.checked === null ? /^- / : /^- \[.\] /, ""));
-    } else this.insertFormatted(line, true);
+    } else if (this.env.canWrite && this.inOneBlock(selection)) {
+      // A line of its own: an empty line apart from the text it was asked for in.
+      const before = selection.$from.parentOffset > 0 ? "\n\n" : "";
+      const after = selection.$to.parentOffset < content.size ? "\n\n" : "";
+      view.dispatch(state.tr.insertText(`${before}${line}${after}`, selection.from, selection.to));
+      void this.flush();
+    }
     this.editor.commands.blur();
   }
 
@@ -2315,7 +2326,7 @@ class NoteController {
   private scheduleSave(): void {
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
-      if (this.composing || this.editor.view.composing) {
+      if (this.composing || this.editor.view.composing || this.awaitingTask) {
         this.scheduleSave();
         return;
       }
@@ -3977,9 +3988,15 @@ class NoteController {
       return true;
     }
     if (item.id === "task") {
-      // The "/task" goes at once: an autosave while the window is open must not write it.
-      this.insertMarkdown("");
-      openTaskDialog({ insert: (line) => this.insertTask(line) });
+      this.menu = null;
+      this.awaitingTask = true;
+      this.editor.view.dispatch(state.tr.delete(menu.from, menu.to));
+      this.env.changed();
+      openTaskDialog({ insert: (line) => this.insertTask(line), closed: () => {
+        if (!this.awaitingTask) return;
+        this.awaitingTask = false;
+        if (!this.editor.isDestroyed) void this.flush();
+      } });
       return true;
     }
     if (item.id === "code") {
