@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
-import { glideList } from "./motion";
+import { useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
 
 import type { Tab, Workspace } from "./workspace-navigation";
@@ -59,10 +59,10 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
     list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
   }
 
-  useEffect(() => list.current ? glideList(list.current, ".workspace-tab") : undefined, []);
+  const glide = useGlideList(".workspace-tab, .workspace-new-tab");
 
   return (
-    <div className="workspace-tabs">
+    <div className="workspace-tabs" ref={glide}>
       <div className="workspace-tablist" role="tablist" aria-label={t("workspace.tabs", "Document tabs")} ref={list}>
         {workspace.tabs.map((tab, index) => {
           const selected = workspace.active === tab.id;

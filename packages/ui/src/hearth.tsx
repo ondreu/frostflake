@@ -614,7 +614,7 @@ export function Hearth(props: Props) {
   }, []);
   const cards = phone ? phoneCards(layout.cards) : layout.cards;
   return <section className="hearth" data-dark={dark} data-glacier={settings.theme === "default"}
-    data-phone={phone} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
+    data-phone={phone} data-loading={!loaded || undefined} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
     aria-label={hearthLabel}>
     <div className="hearth-light" aria-hidden="true">{EMBERS.map((style, index) => <i key={index} style={style} />)}</div>
     <header className="hearth-header">

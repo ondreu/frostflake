@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
-import { useGlideList } from "./use-glide-list";
 import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, type FolderReceipt, type NoteHost,
   type NoteDraft, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
 import { createPortal } from "react-dom";
@@ -1056,11 +1055,10 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
     : each === "tags" ? t("explorer.tags", "Tags") : t("explorer.databases", "Databases");
   // The host has not said which kind of notebook this is yet: show nothing
   // rather than a file tree that an object notebook would then take away.
-  const glide = useGlideList(".tree-row, .tree-note, .tag-row");
   if (notebook === null) return <section className="explorer" aria-label="Explorer" aria-busy="true" />;
   if (objectShell) {
     return (
-      <section className="explorer object-shell" aria-label={t("objects.title", "Objects")} ref={glide}>
+      <section className="explorer object-shell" aria-label={t("objects.title", "Objects")}>
         <div className="explorer-head">
           <h2 className="cap">{t("objects.title", "Objects")}</h2>
           {tools}
@@ -1073,7 +1071,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
     );
   }
   return (
-    <section className="explorer" aria-label="Explorer" ref={glide}>
+    <section className="explorer" aria-label="Explorer">
       <div className="explorer-head">
         <div className="explorer-title"><h2 className="cap">Explorer</h2>
           {!tools && mode === "files" && <div className="explorer-tools" ref={setSlot} />}</div>

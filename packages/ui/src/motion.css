@@ -14,6 +14,8 @@
 :where(.canvas-popover, .canvas-selbar) { animation: fade-in var(--motion-fast) var(--ease-ui); }
 :where(dialog[open]) { animation: come-up var(--motion-normal) var(--ease-ui); }
 :where(dialog[open])::backdrop { animation: fade-in var(--motion-normal) var(--ease-ui); }
+/* Another screen on the phone. */
+:where(.phone-tab, .phone-list, .phone-doc) { animation: fade-in var(--motion-normal) var(--ease-ui); }
 :where(.graph-panel) { animation: come-beside var(--motion-slow) var(--ease-ui); }
 
 /* A fold opens and closes to its content's height where the engine can. */
