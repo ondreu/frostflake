@@ -27,7 +27,7 @@ const today = () => {
 
 /** The phone's formatting toolbar for the note itself: shown on the keyboard while the note has focus. */
 export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkNote, attach, photo, comment, clearMarks, undo, redo,
-  canUndo, canRedo, openBlockMenu, current, active = [], suggest, indent, blockAction, canMove }: {
+  canUndo, canRedo, openBlockMenu, current, active = [], suggest, indent, blockAction, canMove, selected, select }: {
   root: RefObject<HTMLElement | null>;
   mark: (name: FormatMark) => void;
   transform: (target: BlockKindTarget) => void;
@@ -51,6 +51,10 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   indent: (direction: 1 | -1) => void;
   blockAction: (action: PhoneBlockAction) => void;
   canMove: { up: boolean; down: boolean };
+  /** How many whole blocks are selected; 0 while the caret is in text. */
+  selected: number;
+  /** Selects the caret's block, takes in the next one or leaves the last out, or ends the selection. */
+  select: (change: "start" | "more" | "less" | "end") => void;
 }) {
   const visible = useFieldFocus((element) => element.classList.contains("ProseMirror") && !!root.current?.contains(element));
   const [sheet, setSheet] = useState<"insert" | "style" | "link" | "embed" | null>(null);
@@ -58,7 +62,24 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   const icon = (name: IconName) => <Icon name={name} />;
   const markTool = (name: FormatMark, label: string, glyph: IconName): PhoneTool =>
     ({ id: name, name: label, label: icon(glyph), pressed: active.includes(name), run: () => mark(name) });
-  const rows: PhoneTool[][] = [
+  const chosen: PhoneTool[][] = [[
+    { id: "done", name: t("block.selectEnd", "End selection"), label: icon("x"), run: () => select("end") },
+    { id: "less", name: t("block.selectLess", "Leave out the last block"), label: icon("minus"), disabled: selected < 2, run: () => select("less") },
+    { id: "more", name: t("block.selectMore", "Take in the next block"), label: icon("plus"), run: () => select("more") },
+    { id: "style", name: t("format.styleBlock", "Style and block"), label: "Aa", menu: true, run: () => setSheet("style") },
+    { id: "up", name: t("block.moveUp", "Move up"), label: icon("arrowUp"), disabled: !canMove.up, run: () => blockAction("moveUp") },
+    { id: "down", name: t("block.moveDown", "Move down"), label: icon("arrowDown"), disabled: !canMove.down, run: () => blockAction("moveDown") },
+    { id: "delete", name: t("block.delete", "Delete block"), label: icon("trash"), run: () => blockAction("delete") },
+    { id: "keyboard", name: t("tools.hideKeyboard", "Hide keyboard"), label: icon("keyboard"), run: hideKeyboard },
+  ], [
+    markTool("strong", t("format.bold", "Bold"), "bold"),
+    markTool("em", t("format.italic", "Italic"), "italic"),
+    { id: "outdent", name: t("format.outdent", "Outdent"), label: <Icon name="chevron" className="back-icon" />, run: () => indent(-1) },
+    { id: "indent", name: t("format.indent", "Indent"), label: icon("chevron"), run: () => indent(1) },
+    { id: "undo", name: t("format.undo", "Undo"), label: icon("undo"), disabled: !canUndo, run: undo },
+    { id: "redo", name: t("format.redo", "Redo"), label: icon("redo"), disabled: !canRedo, run: redo },
+  ]];
+  const rows: PhoneTool[][] = selected ? chosen : [
     [
       { id: "insert", name: t("format.insert", "Insert"), label: icon("plus"), menu: true, run: () => setSheet("insert") },
       { id: "style", name: t("format.styleBlock", "Style and block"), label: "Aa", menu: true, run: () => setSheet("style") },
@@ -72,6 +93,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
     [
       markTool("em", t("format.italic", "Italic"), "italic"),
       markTool("del", t("format.strike", "Strikethrough"), "strike"),
+      markTool("mark", t("format.highlight", "Highlight"), "highlighter"),
       markTool("code", t("format.inlineCode", "Inline code"), "code"),
       { id: "outdent", name: t("format.outdent", "Outdent"), label: <Icon name="chevron" className="back-icon" />, run: () => indent(-1) },
       { id: "indent", name: t("format.indent", "Indent"), label: icon("chevron"), run: () => indent(1) },
@@ -106,6 +128,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
           onClick={() => { transform(kind); close(); }}>{label}</button>)}
       </div>
       <div className="sheet-menu" role="group" aria-label={t("block.options", "Block options")}>
+        {!selected && <button type="button" onClick={() => { select("start"); close(); }}>{icon("square")}<span>{t("block.select", "Select block")}</span></button>}
         <button type="button" onClick={() => { clearMarks(); close(); }}>{icon("x")}<span>{t("format.clear", "Clear formatting")}</span></button>
         <button type="button" disabled={!canMove.up} onClick={() => { blockAction("moveUp"); close(); }}>{icon("arrowUp")}<span>{t("block.moveUp", "Move up")}</span></button>
         <button type="button" disabled={!canMove.down} onClick={() => { blockAction("moveDown"); close(); }}><Icon name="arrowUp" className="flip-icon" /><span>{t("block.moveDown", "Move down")}</span></button>
