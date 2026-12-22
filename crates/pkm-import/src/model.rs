@@ -63,6 +63,9 @@ pub struct PlannedFile {
     pub kind: String,
     pub changed: bool,
     pub changes: Vec<String>,
+    /// The type a note gets when notes become objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_type: Option<String>,
 }
 
 /// A complete import plan. Nothing is written until `run_import` is called
@@ -80,6 +83,12 @@ pub struct ImportPlan {
     /// report. They stay as written; an import never invents a note.
     pub broken_links: Vec<String>,
     pub report_path: String,
+    /// What the person chose, when notes become objects. The run plans again
+    /// from the same choices, so it writes what was shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<crate::objects::Choices>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<crate::objects::ObjectsPlan>,
 }
 
 /// What actually landed, including any file that failed during the run.
@@ -91,6 +100,10 @@ pub struct RunResult {
     pub skipped: Vec<Skip>,
     pub report_path: String,
     pub report_text: String,
+    /// The table of every file and change, beside the report of an object
+    /// notebook; its path is in the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_text: Option<String>,
 }
 
 /// A refusal or a planning failure. The message is a sentence for a user,

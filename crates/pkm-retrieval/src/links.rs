@@ -77,7 +77,7 @@ impl LinkResolver {
         };
         if link.kind == metadata::LinkKind::Markdown {
             let joined = join(folder(source), &link.target)?;
-            return self.by_path.get(&joined.to_lowercase()).cloned();
+            return self.at(&joined);
         }
         let target = with_extension(&link.target);
         if link.target.contains('/') {
@@ -125,13 +125,22 @@ impl LinkResolver {
         pick(&|_| true)
     }
 
+    /// The file at a path: as written before one that differs in case.
+    fn at(&self, path: &str) -> Option<String> {
+        self.by_stem
+            .get(&stem(path))
+            .and_then(|named| named.iter().find(|known| *known == path))
+            .or_else(|| self.by_path.get(&path.to_lowercase()))
+            .cloned()
+    }
+
     /// An exact path or a path suffix such as `folder/doc.docx`, choosing the
     /// shortest match as Obsidian does.
     fn path_match(&self, target: &str) -> Option<String> {
-        let lower = target.to_lowercase();
-        if let Some(path) = self.by_path.get(&lower) {
-            return Some(path.clone());
+        if let Some(path) = self.at(target) {
+            return Some(path);
         }
+        let lower = target.to_lowercase();
         // A path that ends in the target has its file name, and the notes of
         // one name are already in the order wanted.
         let suffix = format!("/{lower}");
@@ -197,6 +206,16 @@ pub fn resolve_wikilink(
 #[cfg(test)]
 mod wikilink_tests {
     use super::*;
+
+    #[test]
+    fn a_path_as_written_wins_over_one_in_another_case() {
+        for paths in [["B/Dune.md", "B/dune.md"], ["B/dune.md", "B/Dune.md"]] {
+            for (raw, path) in [("B/Dune", "B/Dune.md"), ("B/dune", "B/dune.md")] {
+                let found = resolve_wikilink(paths.map(str::to_owned), "A.md", raw);
+                assert_eq!(found.unwrap().path, path);
+            }
+        }
+    }
 
     fn paths() -> Vec<String> {
         [

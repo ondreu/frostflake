@@ -449,7 +449,10 @@ fn other_targets(source: &str) -> Vec<(usize, usize)> {
             .min()
         {
             at = next;
-            if let Some(quote) = line[at..].chars().next().filter(|c| matches!(c, '"' | '\''))
+            if let Some(quote) = line[at..]
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '"' | '\''))
                 && let Some(end) = line[at + 1..].find(quote)
             {
                 found.push((start + at + 1, start + at + 1 + end));
@@ -495,10 +498,18 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             .map(|path| moved(path))
             .chain(tree.added.iter().cloned()),
     );
-    let known: std::collections::HashMap<String, &str> = before_paths
+    // The file as written wins over one that differs only in case.
+    let exact: std::collections::HashSet<&str> = before_paths.iter().copied().collect();
+    let folded: std::collections::HashMap<String, &str> = before_paths
         .iter()
         .map(|path| (path.to_lowercase(), *path))
         .collect();
+    let known = |path: &str| {
+        exact
+            .get(path)
+            .or_else(|| folded.get(&path.to_lowercase()))
+            .copied()
+    };
     let extensions: std::collections::BTreeSet<String> = before_paths
         .iter()
         .filter_map(|path| Path::new(path).extension()?.to_str())
@@ -511,8 +522,8 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             let beside = join(folder(path), &link.target)?;
             [beside.clone(), format!("{beside}.md")]
                 .iter()
-                .find_map(|path| known.get(&path.to_lowercase()))
-                .map(|path| (*path).to_owned())
+                .find_map(|path| known(path))
+                .map(str::to_owned)
                 .or_else(|| {
                     let mut wiki = link.clone();
                     wiki.kind = LinkKind::Wikilink;
@@ -528,10 +539,7 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             raw_wikilinks(source, 0)
         } else {
             let mut links = metadata::frontmatter(source).map_or_else(Vec::new, |block| {
-                raw_wikilinks(
-                    &source[block.start_byte..block.end_byte],
-                    block.start_byte,
-                )
+                raw_wikilinks(&source[block.start_byte..block.end_byte], block.start_byte)
             });
             links.extend(metadata::links_to(source, &extensions));
             links
@@ -546,7 +554,9 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             if link.target.is_empty() || find(path, link).is_some() {
                 result.resolved += 1;
             } else {
-                result.broken.push(((*path).to_owned(), link.target.clone()));
+                result
+                    .broken
+                    .push(((*path).to_owned(), link.target.clone()));
             }
         }
     }
@@ -574,8 +584,8 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             if raw.is_empty() || raw.contains("://") || raw.starts_with("mailto:") {
                 continue;
             }
-            let Some(old) = join(folder(path), &metadata::percent_decode(raw))
-                .and_then(|file| known.get(&file.to_lowercase()).copied())
+            let Some(old) =
+                join(folder(path), &metadata::percent_decode(raw)).and_then(|file| known(&file))
             else {
                 continue;
             };
@@ -591,7 +601,7 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
     }
     for &(path, source) in tree.canvases {
         for card in pkm_core::canvas::file_references(source).unwrap_or_default() {
-            if let Some(old) = known.get(&card.file.to_lowercase()) {
+            if let Some(old) = known(&card.file) {
                 let to = moved(old);
                 if to != card.file {
                     push(

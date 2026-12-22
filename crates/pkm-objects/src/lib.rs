@@ -416,7 +416,7 @@ fn invalid(type_name: &str, field: &'static str, message: impl Into<String>) -> 
 
 /// A type name is shown everywhere and ends up in a base filter: plain text,
 /// no quotes, slashes, backslashes, controls, or leading/trailing space.
-fn valid_type_name(name: &str) -> bool {
+pub fn valid_type_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= 80
         && !name.starts_with('.')
@@ -432,7 +432,7 @@ fn valid_type_name(name: &str) -> bool {
 }
 
 /// A property key is a plain YAML and base column name.
-fn valid_property_key(key: &str) -> bool {
+pub fn valid_property_key(key: &str) -> bool {
     let mut characters = key.chars();
     characters
         .next()
