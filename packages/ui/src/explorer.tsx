@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNod
 import "./explorer-conventional.css";
 import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, type FolderReceipt, type NoteHost,
   type NoteDraft, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
+import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName, withDrawingDeleted, withDrawingSaved, withFolderSaved } from "./drawing-model";
@@ -43,8 +44,15 @@ function ancestors(path: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing,
+/** Where a tree row starts, and the room a folder's arrow takes: a file has
+ *  none, so its icon stands under the icons of the folders beside it. */
+const rowInset = (depth: number) => depth * 14 + 6;
+const TWIST = 21;
+
+export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, slot,
   onImported, onInlineProblem, onDeleted, onMoved, onUndoChange, undoLabel }: {
+  /** Where the New control goes; null until that place exists, undefined for its own row. */
+  slot?: HTMLElement | null;
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -662,7 +670,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   function render(folder: string, depth: number): ReactNode {
     const listing = listings.get(folder);
-    if (!listing) return <p className="tree-note" style={{ paddingLeft: depth * 14 + 8 }}>Loading…</p>;
+    if (!listing) return <p className="tree-note" style={{ paddingLeft: rowInset(depth) + TWIST }}>Loading…</p>;
     const refreshNotice = listing.error
       ? <p className="tree-note explorer-refresh-error" role="status">{listing.error}
           <button type="button" className="ghost explorer-refresh-retry"
@@ -678,7 +686,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       entries.unshift({ kind: "folder", path: "", name: "" });
     }
     if (!entries.length && folder) {
-      return <>{refreshNotice}<p className="tree-note" style={{ paddingLeft: depth * 14 + 26 }}>{t("explorer.emptyFolder", "Empty folder")}</p></>;
+      return <>{refreshNotice}<p className="tree-note" style={{ paddingLeft: rowInset(depth) + TWIST }}>{t("explorer.emptyFolder", "Empty folder")}</p></>;
     }
     if (!entries.length) return refreshNotice;
     return (
@@ -703,7 +711,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 aria-expanded={expanded.has(entry.path)} title={entry.path} data-explorer-folder={entry.path}
                 data-note-count={knownNoteCount(listings, entry.path) ?? undefined} data-drop-folder={entry.path}
                 draggable={hasFolderWrite}
-                style={{ paddingLeft: depth * 14 + 6 }}
+                style={{ paddingLeft: rowInset(depth) }}
                 onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
                 onDragStart={(event) => {
                   if (!hasFolderWrite) { event.preventDefault(); return; }
@@ -731,6 +739,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               aria-current={entry.path === current} title={entry.path}
               data-open-path={entry.path} data-explorer-note={entry.path}
               data-drop-folder={parentFolder(entry.path)} disabled={disabled}
+              style={{ paddingLeft: rowInset(depth) + TWIST }}
               aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
               draggable={editable && !!host.moveNote}
               onDragStart={(event) => {
@@ -754,14 +763,15 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 else open(entry.path);
               }}>
               <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table"
-                : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
+                : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing"
+                  : /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(entry.name) ? "image" : "file"} />
               <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
           </li>;
         })}
         {listing.next && (
           <li>
-            <button type="button" className="ghost tree-more" style={{ marginLeft: depth * 14 + 22 }}
+            <button type="button" className="ghost tree-more" style={{ marginLeft: rowInset(depth) + TWIST - 8 }}
               onClick={() => void load(folder, listing.next)}>{t("explorer.showMore", "Show more")}</button>
           </li>
         )}
@@ -774,12 +784,20 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     canWrite: editable, hasDrawing: !!newDrawing, hasBeside: !!openBeside,
     noteCount: 0, hasFolderWrite, hasDuplicate: false,
   };
+  const canImport = !!host.importFolder && editable;
+  const newMenu = <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing} hasBase={!!host.createBaseFile}
+    hasImport={canImport} onCommand={(command) => handleCommand.current(command, "")} />;
   return (
     <>
-      <div className="explorer-actions">
-        <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing} hasBase={!!host.createBaseFile}
-          onCommand={(command) => handleCommand.current(command, "")} />
-      </div>
+      {slot ? createPortal(newMenu, slot) : slot === undefined && <div className="explorer-actions">{newMenu}</div>}
+      {canImport && <input ref={folderInput} type="file" multiple hidden
+        {...({ webkitdirectory: "" } as Record<string, string>)}
+        aria-label={t("files.importFolder", "Import a folder")}
+        onChange={(event) => {
+          const files = event.currentTarget.files;
+          event.currentTarget.value = "";
+          void importChosen(files);
+        }} />}
       {newBaseIn !== null && <Suspense fallback={null}><NewBaseDialog host={host} folder={newBaseIn} mobile={window.matchMedia("(max-width: 820px)").matches}
         onClose={() => setNewBaseIn(null)} onCreated={(path) => {
           setNewBaseIn(null);
@@ -790,22 +808,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       {templateFolder !== null && <NewFromTemplateDialog host={host} folder={templateFolder}
         onClose={() => setTemplateFolder(null)}
         onCreated={(receipt, message) => { setTemplateFolder(null); void load(templateFolder); onImported?.(message); open(receipt.path); }} />}
-      {host.importFolder && editable && (
-        <div className="explorer-actions">
-          <input ref={folderInput} type="file" multiple hidden
-            {...({ webkitdirectory: "" } as Record<string, string>)}
-            aria-label={t("files.importFolder", "Import a folder")}
-            onChange={(event) => {
-              const files = event.currentTarget.files;
-              event.currentTarget.value = "";
-              void importChosen(files);
-            }} />
-          <button type="button" className="ghost" disabled={disabled}
-            onClick={() => folderInput.current?.click()}>
-            <Icon name="folder" /><span>{t("files.importFolder", "Import a folder")}</span>
-          </button>
-        </div>
-      )}
       <nav aria-label="Files" className={dragging || touchGhost ? "is-dragging" : ""}
         data-explorer-caps={JSON.stringify(caps)} data-explorer-folder-write={hasFolderWrite ? "true" : "false"}
         data-explorer-undo-label={undoLabel ?? ""}
@@ -817,7 +819,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         <div className="explorer-empty-note">{(() => {
           const listing = listings.get("");
           return (!listing || !listing.entries.length) && inline?.kind !== "folder"
-            ? <p className="tree-note" style={{ paddingLeft: 26 }}>{t("explorer.noNotesYet", "No notes yet")}</p> : null;
+            ? <p className="tree-note" style={{ paddingLeft: rowInset(0) + TWIST }}>{t("explorer.noNotesYet", "No notes yet")}</p> : null;
         })()}</div>
         {render("", 0)}
         <div className={`explorer-empty${dropFolder === "" ? " is-drop-target" : ""}`}
@@ -862,7 +864,7 @@ function TagRows({ tags, selected, onSelect }: {
     return <li key={tag.name} data-tag={tag.name}>
       {tag.children.length ? <details><summary className="row tag-row"><Icon name="chevron" />{label}</summary>
         <TagRows tags={tag.children} selected={selected} onSelect={onSelect} /></details>
-        : <div className="row tag-row">{label}</div>}
+        : <div className="row tag-row"><span className="tag-gap" aria-hidden="true" />{label}</div>}
     </li>;
   })}</ul>;
 }
@@ -953,6 +955,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   onMoved?: (moved: Snapshot, from: string) => void;
 }) {
   const [stored, setMode] = useState<string | null>(loadMode);
+  // On the desktop the New control sits on the heading's line.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   // One last action for the whole Explorer: the menu and Ctrl+Z both reverse
   // it, and the label says which action it is. Deletes restore from Trash.
   const [undo, setUndo] = useState<ExplorerUndo | null>(null);
@@ -1069,7 +1073,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   return (
     <section className="explorer" aria-label="Explorer">
       <div className="explorer-head">
-        <h2 className="cap">Explorer</h2>
+        <div className="explorer-title"><h2 className="cap">Explorer</h2>
+          {!tools && mode === "files" && <div className="explorer-tools" ref={setSlot} />}</div>
         <div className="seg" role="group" aria-label="Explorer mode">
           {modes.map((each) => <button key={each} type="button" aria-pressed={mode === each}
             data-explorer-mode={each} onClick={() => choose(each)}>{modeLabel(each)}</button>)}
@@ -1082,7 +1087,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
           disabled={disabled} onClick={() => void performUndo()}>{undo.kind === "delete" ? explorerDeleteNotice(t) : undoLabel}</button>
       </p>}
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem}
+        ? <Explorer slot={tools ? undefined : slot} host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem}
           onUndoChange={setUndo} undoLabel={undoLabel} onDeleted={(path, trashPath) => {
             onDeleted?.(path, trashPath);
             if (trashPath && host.restoreFromTrash) setUndo({ kind: "delete", path, trashPath });
