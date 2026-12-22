@@ -80,6 +80,8 @@ export type PhoneApp = {
   ownTitle?: boolean;
   /** What the explorer's menu can add, besides Settings. */
   explorerMenu?: SheetItem[];
+  /** Opens the camera for the Source view and hands its photo to `insert`; absent without a native camera. */
+  sourcePhoto?: (insert: (text: string) => Promise<boolean>) => void;
   /** On a type's list: creates one more of that type. */
   create?: { label: string; run: () => void };
 };
@@ -331,7 +333,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
               {topRight}
             </div>
             <div className="doc-scroll" onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 56)}><div className="doc-inner">{children}</div></div>
-            <MarkdownToolbar />
+            <MarkdownToolbar onPhoto={phone.sourcePhoto} />
             {phone.create && <div className="phone-above"><button type="button" className="phone-find phone-create" onClick={phone.create.run}>
               <Icon name="plus" />{phone.create.label}</button></div>}
             <div className="phone-pill phone-bar" role="group" aria-label={t("phone.noteBar", "Note")}>
@@ -411,6 +413,21 @@ function writeSource(plan: (value: string, start: number, end: number) => TextEd
 const wrap = (before: string, after = before) => () => writeSource((value, start, end) => wrapEdit(value, start, end, before, after));
 const list = (kind: Parameters<typeof listEdit>[3]) => () => writeSource((value, start, end) => listEdit(value, start, end, kind));
 const history = (command: "undo" | "redo") => () => { sourceField()?.focus(); document.execCommand(command); };
+/** Remembers the field and the caret now, for text that comes later. Answers whether the text is in the saved note. */
+function insertIntoSource(): (text: string) => Promise<boolean> {
+  const field = sourceField();
+  const [from, to] = [field?.selectionStart ?? 0, field?.selectionEnd ?? 0];
+  return async (text) => {
+    if (!field?.isConnected || field.readOnly || sourceField() !== field) return false;
+    writeSource(() => ({ from, to, text, start: from + text.length, end: from + text.length }));
+    // The field says "clean" once the note with this text is written.
+    for (let waited = 0; waited < 10_000 && field.isConnected; waited += 100) {
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      if (field.dataset.state === "clean") return field.value.includes(text);
+    }
+    return false;
+  };
+}
 const glyph = (name: IconName, className?: string) => <Icon name={name} className={className} />;
 
 const SOURCE_TOOLS: readonly (readonly PhoneTool[])[] = [
@@ -435,7 +452,8 @@ const SOURCE_TOOLS: readonly (readonly PhoneTool[])[] = [
 ];
 
 /** The same toolbar for the Source view: Markdown actions for the source field, on the keyboard. */
-export function MarkdownToolbar() {
+export function MarkdownToolbar({ onPhoto }: { onPhoto?: (insert: (text: string) => Promise<boolean>) => void }) {
   const visible = useFieldFocus((element) => element.matches("textarea[data-markdown-source]:not([readonly])"));
-  return visible ? <PhoneTools source label={t("tools.markdown", "Markdown actions")} rows={SOURCE_TOOLS} /> : null;
+  return visible ? <PhoneTools source label={t("tools.markdown", "Markdown actions")} rows={!onPhoto ? SOURCE_TOOLS : [SOURCE_TOOLS[0], [...SOURCE_TOOLS[1],
+    { id: "photo", name: t("format.photo", "Take a photo"), label: glyph("camera"), run: () => onPhoto(insertIntoSource()) }]]} /> : null;
 }

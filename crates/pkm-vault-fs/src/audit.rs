@@ -324,19 +324,19 @@ impl AuditSink for FileAuditLog {
         let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
         line.push(b'\n');
         let mut file = self.open_file()?;
-        file.lock()?;
+        crate::file_lock::lock(&file)?;
         // Every writer holds the lock, so the end found here is the end the
         // line lands at.
         #[cfg(windows)]
         {
             use std::io::Seek;
             if let Err(error) = file.seek(io::SeekFrom::End(0)) {
-                let _ = file.unlock();
+                let _ = crate::file_lock::unlock(&file);
                 return Err(error);
             }
         }
         let written = file.write_all(&line).and_then(|()| file.sync_data());
-        let _ = file.unlock();
+        let _ = crate::file_lock::unlock(&file);
         written
     }
 }

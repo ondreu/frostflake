@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="96dp"
+    android:layout_height="96dp"
+    android:layout_marginEnd="8dp"
+    android:background="@drawable/frostflake_tile"
+    android:clipToOutline="true">
+    <ImageView
+        android:id="@+id/file_picture"
+        android:layout_width="96dp"
+        android:layout_height="96dp"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+    <TextView
+        android:id="@+id/file_name"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:ellipsize="end"
+        android:gravity="bottom"
+        android:maxLines="4"
+        android:padding="8dp"
+        android:textColor="@color/frostflake_text"
+        android:textSize="12sp" />
+    <ImageButton
+        android:id="@+id/file_remove"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="top|end"
+        android:background="@null"
+        android:scaleType="center"
+        android:src="@drawable/frostflake_ic_remove" />
+</FrameLayout>

@@ -69,7 +69,7 @@ fn own(dir: &Path) -> Result<File, StateError> {
         .truncate(false)
         .write(true)
         .open(dir.join(OWNER))?;
-    match lock.try_lock() {
+    match pkm_vault_fs::file_lock::try_lock(&lock) {
         Ok(()) => Ok(lock),
         Err(fs::TryLockError::WouldBlock) => Err(StateError::Busy),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),

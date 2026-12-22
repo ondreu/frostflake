@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="frostflake_capture_name">Quick capture</string>
+    <string name="frostflake_capture_photo">Photo</string>
+    <string name="frostflake_capture_photo_name">Photo to the Inbox</string>
+    <string name="frostflake_capture_prompt">What’s on your mind?</string>
+    <string name="frostflake_capture_where">To the Inbox of %1$s</string>
+    <string name="frostflake_capture_no_notebook">Kept on this phone until you open a notebook</string>
+    <string name="frostflake_capture_save">Save to Inbox</string>
+    <string name="frostflake_capture_saved">Saved to your Inbox</string>
+    <string name="frostflake_capture_waiting">Kept on this phone. Open a notebook to move it to its Inbox.</string>
+    <string name="frostflake_capture_retry">Kept on this phone. Frostflake will try again to move it to the Inbox.</string>
+    <string name="frostflake_capture_away">Kept on this phone until its notebook can be written again.</string>
+    <string name="frostflake_capture_saved_without">Saved to your Inbox without %1$s. Open Quick capture to decide about it.</string>
+    <string name="frostflake_capture_not_saved">Not saved: this phone could not store it. Free some space, or copy the text.</string>
+    <string name="frostflake_capture_refused">%1$s is only on this phone, not in your notebook. Decide</string>
+    <string name="frostflake_capture_refused_why">%1$s is not in your notebook: %2$s</string>
+    <string name="frostflake_capture_refused_again">Try again</string>
+    <string name="frostflake_capture_refused_share">Share</string>
+    <string name="frostflake_capture_refused_discard">Discard %1$s? The copy in Quick capture is deleted.</string>
+    <string name="frostflake_capture_discard">Discard</string>
+    <string name="frostflake_capture_keep">Keep writing</string>
+    <string name="frostflake_capture_discard_question">Discard this capture?</string>
+    <string name="frostflake_capture_remove_file">Remove %1$s</string>
+    <string name="frostflake_capture_receiving">Receiving files…</string>
+    <string name="frostflake_capture_file_large">%1$s was not added: it is over 64 MB.</string>
+    <string name="frostflake_capture_file_failed">%1$s was not added: it could not be read.</string>
+    <string name="frostflake_capture_no_camera">This phone has no camera app.</string>
+    <string name="frostflake_capture_photo_failed">The camera did not hand over a photo.</string>
+    <string name="frostflake_capture_widget_hint">Write or photograph something straight into your Inbox.</string>
+
+    <!-- Glacier Light (packages/ui/src/themes/glacier-light.css) -->
+    <color name="frostflake_surface">#F7FBFD</color>
+    <color name="frostflake_surface_2">#EDF4F7</color>
+    <color name="frostflake_text">#101820</color>
+    <color name="frostflake_text_muted">#496071</color>
+    <color name="frostflake_border">#CCDDE6</color>
+    <color name="frostflake_accent_ink">#2B6276</color>
+    <color name="frostflake_on_accent">#FFFFFF</color>
+
+    <style name="Theme.Frostflake.Capture" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.4</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/frostflake_accent_ink</item>
+    </style>
+    <style name="Theme.Frostflake.Photo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

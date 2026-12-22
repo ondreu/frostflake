@@ -396,6 +396,54 @@ existing template surfaces.
    Daily notes) still wins in the UI; `appliedDailySettings` value
    equality keeps the conventions panel's preview honest.
 
+### Quick capture on Android
+
+Added December 22, 2026. The rule: a capture is on disk before anything else
+happens to it, and leaves its queue only once its note is in the vault.
+
+1. `CaptureActivity` (`apps/desktop/src-tauri/android`) is a native screen of
+   its own, so it does not wait for the page. Every change goes to
+   `files/captures/<id>/`: the text as it is typed, a photo written there by
+   the camera app itself, a shared file copied there.
+2. Closing the screen writes the text durably, and only then hands the entry
+   over. If that write fails (no room on the phone) the sheet stays, says it
+   is not saved, and keeps the words. `captures.rs`, called through JNI
+   without the page, writes the entry to the Inbox of its notebook through the
+   same `capture_note` as every other surface, then removes it.
+3. A save that is cut short runs again. The capture's own time makes the batch
+   id the same, so the note is replayed and not written twice; `state.json`
+   names the vault and the files already imported.
+4. An entry that nobody has on screen (the app was killed) is saved as it is:
+   at the next capture, when the app opens, or by a job after 15 minutes.
+   The job also saves and closes a sheet left behind another app that long.
+   An entry whose camera is still open is left alone.
+5. An entry that cannot be read is reported and kept, never treated as empty.
+6. A capture belongs to the notebook the sheet names: the writable one opened
+   last when it began. While that one is away or read-only it waits; only when
+   it was taken off the list does it go to another.
+7. A file the notebook refuses (over 64 MiB, say) does not hold up the rest.
+   The note names it and why; the file stays in the queue, and the sheet offers
+   to try again, share it to another app, or discard it. A name no vault can
+   hold (`CON.txt`) is made portable instead.
+8. Each shared file has its place in `incoming/` before the first is copied.
+   What is still there when the entry is saved was cut short, and the note
+   says so, also when nothing of it had arrived.
+9. A screen Android brings back never handles its first intent again. If its
+   capture was saved meanwhile it closes, or starts an empty one when a new
+   share or tap brought it back.
+
+A photo for an open note takes the same road: `PhotoActivity` puts it in the
+queue, the page inserts the embed, and the entry is removed when the note with
+it is saved. Otherwise it becomes an Inbox capture.
+
+The camera is the phone's own app, so Frostflake asks for no camera
+permission. The page reaches the native side through a message listener bound
+to the app's own origin and main frame; pages embedded in notes cannot call it.
+
+Limits: the attachment folder setting is copied for these saves whenever the
+app is opened; the notes sync when the app next runs; captures go to the
+`Inbox` folder also when "Show the inbox" is off.
+
 ### Parity table
 
 | Journey step | Desktop (Tauri) | Web (browser) | Phone (web/PWA + Android shell) | MCP |

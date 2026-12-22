@@ -31,6 +31,7 @@ import { infoWithHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
+import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { ObjectLinks, ObjectProperties } from "./object-page";
 import { PhoneNoteChips } from "./phone-note";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
@@ -1661,6 +1662,28 @@ class NoteController {
     const { state, view } = this.editor;
     const { selection } = state;
     if (this.inOneBlock(selection)) void this.importFiles(view, files, selection.from, selection.to);
+  }
+
+  /** Opens the phone's camera; the photo goes to the caret, or to the Inbox when the note cannot take it. */
+  async takePhoto(): Promise<void> {
+    const phone = phoneNative();
+    const path = this.base?.path;
+    if (!phone || !path || !this.env.canWrite) return;
+    try {
+      const where = await photoIntoNote(phone, path, async (embed) => {
+        const { state, view } = this.editor;
+        const { selection } = state;
+        if (this.editor.isDestroyed || this.base?.path !== path || !this.env.canWrite || !this.inOneBlock(selection)) return false;
+        view.dispatch(state.tr.insertText(embed, selection.from, selection.to));
+        view.focus();
+        await this.flush();
+        return !!this.base?.source.includes(embed);
+      });
+      if (where) this.env.onFilesImported?.();
+      if (where === "inbox") this.env.onStatus(t("capture.photoInbox", "The photo is in your Inbox."));
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+    }
   }
 
   /** Writes only the edited source within the original unit. A stale unit keeps the open draft. */
@@ -4955,6 +4978,7 @@ export default function RichEditor(props: PreviewProps) {
     undo: () => { controller.undo(); }, redo: () => { controller.redo(); },
     openBlockMenu: () => controller.openBlockMenu(),
     attach: host.importAttachment ? (files: File[]) => controller.attach(files) : undefined,
+    photo: phoneNative() && host.importAttachment ? () => void controller.takePhoto() : undefined,
     comment: canComment ? () => {
       const selection = controller.commentSelection();
       if (!selection) {

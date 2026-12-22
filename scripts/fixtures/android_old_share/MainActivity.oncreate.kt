@@ -1,52 +1,18 @@
-#!/usr/bin/env bash
-# Adds the Android share target to a generated Tauri project. Run after
-# `tauri android init` (and before `tauri android build`); it is idempotent.
-#
-# The app receives ACTION_SEND text and dispatches a `pkm-share` event to the
-# webview. apps/desktop/src/share.ts saves it through `save_shared_text` and
-# opens the new note. ACTION_SEND / SEND_MULTIPLE with a stream arrive as
-# `pkm-share-files`: the bridge reads each stream's bytes (at most 64 MiB,
-# the import cap) and display name directly, and share.ts calls
-# `save_shared_files`, which imports them like a paste and opens a note
-# linking them.
-set -euo pipefail
-root="${1:-apps/desktop/src-tauri/gen/android}"
-manifest="$root/app/src/main/AndroidManifest.xml"
-activity="$(find "$root/app/src/main" -name MainActivity.kt -print -quit)"
-[[ -f "$manifest" && -n "$activity" ]] || { echo "Run tauri android init first (missing $manifest or MainActivity.kt)." >&2; exit 1; }
+package cz.frostflake.desktop
 
-python3 - "$manifest" "$activity" <<'PY'
-import re
-import sys
-from pathlib import Path
+import android.content.Intent
+import android.os.Bundle
+import android.webkit.WebView
+import org.json.JSONObject
+import androidx.activity.enableEdgeToEdge
 
-manifest, activity = map(Path, sys.argv[1:])
-text = manifest.read_text()
-if "android.intent.action.SEND" not in text:
-    match = re.search(r'(<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>)', text)
-    if not match:
-        raise SystemExit("MainActivity activity entry not found in AndroidManifest.xml")
-    intent = '''
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/*" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="audio/*" />
-                <data android:mimeType="video/*" />
-            </intent-filter>'''
-    text = text[:match.end()] + intent + text[match.end():]
-    manifest.write_text(text)
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+        readShare(intent)
+  }
 
-source = activity.read_text()
-if "pkm-share" not in source:
-    source = source.replace(
-        "import android.os.Bundle",
-        "import android.content.Intent\nimport android.os.Bundle\nimport android.webkit.WebView\nimport org.json.JSONObject",
-    )
-    methods = '''
     private var shareWebView: WebView? = null
     private var pendingShare: String? = null
     private var pendingFiles: String? = null
@@ -54,6 +20,7 @@ if "pkm-share" not in source:
     override fun onWebViewCreate(webView: WebView) {
         shareWebView = webView
         super.onWebViewCreate(webView)
+        webView.addJavascriptInterface(FrostflakeOpener(this), "FrostflakeOpener")
         pendingShare?.let { deliverShare(it) }
         pendingFiles?.let { deliverFiles(it) }
     }
@@ -158,26 +125,4 @@ if "pkm-share" not in source:
             )
         }
     }
-'''
-    source = source.rstrip()
-    if not source.endswith("}"):
-        raise SystemExit("MainActivity.kt does not end with a class brace")
-    # Tauri's template already has onCreate; call readShare from it rather
-    # than declaring a second overload.
-    if re.search(r"override fun onCreate\s*\(", source):
-        source = re.sub(
-            r"(override fun onCreate\([^)]*\)\s*\{[\s\S]*?super\.onCreate\([^)]*\))",
-            r"\1\n        readShare(intent)",
-            source,
-            count=1,
-        )
-    else:
-        methods += """\n    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        readShare(intent)
-    }
-"""
-    source = source[:-1] + methods + "}\n"
-    activity.write_text(source)
-print(f"share target ready: {manifest} and {activity}")
-PY
+}
