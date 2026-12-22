@@ -393,6 +393,22 @@ if (options.only !== "phone") {
     await page.waitForFunction((was) => document.querySelectorAll('.canvas-node[data-id="tasks"] .trow').length === was - 1, count);
   });
 
+  await check("a tasks card that changed elsewhere keeps that text when its overview is edited", async () => {
+    const outside = "```tasks\ndone\n```\n\nWritten elsewhere.";
+    await at(page, "tasks").getByRole("button", { name: "Edit overview" }).click();
+    const builder = page.getByRole("dialog", { name: "Which tasks to show" });
+    await builder.getByLabel("At most").fill("2");
+    const board = JSON.parse(await read(page, LIVE));
+    board.nodes.find((node) => node.id === "tasks").text = outside;
+    await page.evaluate(async ([path, text]) => { await window.pkmSpike.store.put(path, new TextEncoder().encode(text)); }, [LIVE, JSON.stringify(board, null, "\t")]);
+    await builder.getByRole("button", { name: "Save" }).click();
+    // The card shows what the file holds now, and nothing was written over it.
+    await at(page, "tasks").getByText("Written elsewhere.").waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(nodeIn(await read(page, LIVE), "tasks").text, outside);
+    await builder.waitFor({ state: "detached" });
+  });
+
   // ---- Adding ----
   await check("tasks and Hearth cards are added from the toolbar", async () => {
     const tools = page.getByRole("toolbar", { name: "Canvas tools" });

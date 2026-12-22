@@ -169,7 +169,7 @@ export function LivePicker({ host, onPick, onClose }: { host: NoteHost; onPick: 
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by) return;
     event.preventDefault();
-    const buttons = [...list.current!.querySelectorAll("button")];
+    const buttons = Array.from(list.current!.querySelectorAll("button"));
     buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + by + buttons.length) % buttons.length].focus();
   };
   const label = t("canvas.addLive", "Add tasks or a Hearth card");

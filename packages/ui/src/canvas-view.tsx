@@ -617,9 +617,35 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   async function writeCard(id: string, text: string, was: string): Promise<boolean> {
     const node = saved.get(id);
     if (editingRef.current?.id === id || cardWrites.current.has(id) || node?.type !== "text" || node.text !== was) return false;
-    save([{ op: "edit", id, text }]);
+    // Like the card editor, this compares with the file itself: a card that
+    // changed there since keeps the text it has.
+    let done = false;
+    onStatus(t("canvas.saving", "Saving…"));
+    queue.current = queue.current.then(async () => {
+      try {
+        const outcome = await writeCardText(host, note.path, id, text, { text: was }, false);
+        if (outcome.kind === "blocked") {
+          const now = await host.readNote(note.path);
+          latest.current = now;
+          onNote(now);
+          onStatus(t("canvas.cardChangedElsewhere", "This card changed elsewhere, so nothing was saved. Try again."));
+          return;
+        }
+        const { before, written } = outcome;
+        if (written.source !== before.source) {
+          history.current.record(before.source, written.source, Date.now(), false);
+          setHistoryTick((tick) => tick + 1);
+        }
+        latest.current = written;
+        onNote(written);
+        onStatus(t("canvas.saved", "Saved."));
+        done = true;
+      } catch (error) {
+        onStatus(errorMessage(error));
+      }
+    });
     await queue.current;
-    return parseCanvas(latest.current.source).nodes.some((item) => item.id === id && item.type === "text" && item.text === text);
+    return done;
   }
   const writeCardRef = useRef(writeCard);
   writeCardRef.current = writeCard;
@@ -1030,7 +1056,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     if (!body) return;
     const look = () => body.toggleAttribute("data-scrolls", body.scrollHeight > body.clientHeight + 1);
     const watch = new ResizeObserver(look);
-    for (const part of [body, ...body.children]) watch.observe(part);
+    for (const part of [body, ...Array.from(body.children)]) watch.observe(part);
     return () => { watch.disconnect(); body.removeAttribute("data-scrolls"); };
   }, [selection, seen, editedId]);
   // The keyboard on a phone covers half the board: the card being written stays above it.
