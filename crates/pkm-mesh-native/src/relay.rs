@@ -96,11 +96,14 @@ impl RelayLink {
         sync_folder(state)
     }
 
-    /// Forgets the link (the setting is off).
+    /// Forgets the link (the setting is off), and the copy a save that was
+    /// cut short may have left: it holds a token too.
     pub fn forget(state: &Path) -> io::Result<()> {
-        match fs::remove_file(state.join(FILE)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
+        for name in [format!("{FILE}.new"), FILE.to_owned()] {
+            match fs::remove_file(state.join(name)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
         sync_folder(state)
     }
@@ -165,6 +168,8 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        // A save that was cut short.
+        fs::write(dir.path().join("relay.new"), "half a link").unwrap();
         RelayLink::forget(dir.path()).unwrap();
         RelayLink::forget(dir.path()).unwrap();
         assert_eq!(RelayLink::load(dir.path()).unwrap(), None);

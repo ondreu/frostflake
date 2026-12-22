@@ -488,7 +488,7 @@ is still only detectable, not prevented.
   - Active relay: the Noise handshake is unauthenticated, but the proof binds the handshake hash and each device key, so a man in the middle fails `BadProof` (`session.rs:296-312`).
   - Pairing needs the code. One guess per pairing window (1 in 10^6).
   - A LAN attacker can send discovery lookalikes, but a session still requires membership.
-  - Before authentication a peer can announce a session message up to 4 GiB (`noise.rs:25,133`). **Fixed December 12 (`iris/crypto-preauth-cap`): the pre-proof cap is 64 KiB, 128 MiB after the proof verifies (§7.4).**
+  - Before authentication a peer can announce a session message up to 4 GiB (`noise.rs:25,133`). **Fixed December 12 (`iris/crypto-preauth-cap`): the pre-proof cap is 64 KiB, 4 MiB after the proof verifies and 128 MiB once the peer is known to be a member (§7.4).**
 - **Removed device.**
   - Server path: its token is revoked at once and the vault can rotate to a new epoch. Future data under the new epoch is unreadable to it (`docs/sync.md:266-300`, `store.rs:1988`). Data under epochs it holds stays readable to it, and anything it copied stays copied.
   - Mesh: there is no key to rotate. Safety comes from membership: peers refuse it, and its later entries are hidden by cutoffs (`docs/p2p.md:398-420`). Notes written by others who had not yet heard of the removal can still reach it (`docs/p2p.md:455-458`).
@@ -540,7 +540,7 @@ is still only detectable, not prevented.
     - Server: JSON limit 1 MiB, blob limit 4 MiB, pairing body 8 KiB, 16 pairing messages, wraps 8 KiB each (`api.rs:40`, `envelope.rs:20`, `store.rs:769,1020-1035`).
     - Mesh: `Reader::count` caps a count by remaining bytes (`store.rs:178-182`).
     - Mesh: `Reader::hashes` and `have` sets are built from counts up to the buffer length. Observation, unverified: allocation is bounded by the message length.
-    - Mesh: the pre-authentication session message cap is 64 KiB until the peer's proof verifies, then 128 MiB (`PRE_AUTH_CAP`/`AUTH_CAP` in `pkm-pairing/src/conn.rs`; both transports enforce it in `recv`, the session raises it via `Conn::authenticate` only after `verify_strict`). Fixed December 12 (§7.4); before that the bound was 4 GiB on both transports, iroh pre-allocating the announced length. The read timeout is 60 s per read.
+    - Mesh: the pre-authentication session message cap is 64 KiB until the peer's proof verifies, then 4 MiB until both sides said that the other is a member, then 128 MiB (`PRE_AUTH_CAP`/`ROSTER_CAP`/`AUTH_CAP` in `pkm-pairing/src/conn.rs`; both transports enforce it in `recv`, the session raises it via `Conn::proved` after `verify_strict` and `Conn::authenticate` after the verdicts). Fixed December 12 (§7.4); before that the bound was 4 GiB on both transports, iroh pre-allocating the announced length. The read and write timeouts are 60 s per step.
     - Wrap length 104 to 136 bytes (`wrapping.rs:108`). Device names at most 64 bytes without control characters (`pake.rs:30-37`).
 11. **Error messages leaking secrets.**
     Error enums are plain (`WrongCode`, `Invalid`). `PairingSecrets`, `WrappingKey`, `Pake` and `KitDraft` have no `Debug` or `Display` (`pairing/envelope.rs:20-27`, `wrapping.rs:15-17`, `setup.rs:60-63`). `VaultKey` prints `VaultKey(..)` (`envelope.rs:66-70`). `HttpRequest`'s `Debug` redacts the `authorization` and `x-pairing-secret` headers (`pkm-sync-setup/src/lib.rs:73-86`). Tests assert the wrong code is absent from `Debug` output (`pake.rs:307-319`, `lib.rs:1199-1215`).

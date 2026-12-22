@@ -113,13 +113,24 @@ function sameFiles(a, b) {
   return keys.join("\n") === Object.keys(b).sort().join("\n") && keys.every((key) => a[key] === b[key]);
 }
 
-/** Every byte of every file under `directory`, as text, for secret checks. */
+/**
+ * Every byte of every file under `directory`, as text, for secret checks.
+ * The app may rename a temporary file into place while this reads; the scan
+ * then starts again, so the renamed file is never left out.
+ */
 async function allText(directory) {
-  let text = "";
-  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile()) text += (await readFile(join(entry.parentPath, entry.name))).toString("latin1");
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      let text = "";
+      for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+        if (entry.isFile()) text += (await readFile(join(entry.parentPath, entry.name))).toString("latin1");
+      }
+      return text;
+    } catch (error) {
+      if (error.code !== "ENOENT" || attempt === 20) throw error;
+      await new Promise((done) => setTimeout(done, 100));
+    }
   }
-  return text;
 }
 
 async function waitFor(check, what, tries = 100) {

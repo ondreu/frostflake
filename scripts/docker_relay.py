@@ -153,6 +153,18 @@ def main(bin_dir, root):
         stopped = time.monotonic() - started
         assert stopped < 8, f"stopping the relay took {stopped:.1f} s"
         compose("start", "relay")
+        # `start` returns before the relay is up, and a relay that ended at
+        # once must say why; one that Docker had to restart counts as failed.
+        up = lambda: compose("exec", "-T", "relay", "true", check=False).returncode == 0
+        try:
+            eventually(up, "the relay after its restart", 20)
+            container = compose("ps", "-a", "-q", "relay").stdout.strip()
+            restarts = run("docker", "inspect", "-f", "{{.RestartCount}}", container).stdout.strip()
+            assert restarts == "0", f"the relay ended and was restarted {restarts} times"
+        except AssertionError as error:
+            said = compose("ps", "-a", check=False).stdout + \
+                compose("logs", "--tail", "40", "relay", check=False).stdout
+            raise AssertionError(f"{error}\n{re.sub('[0-9a-f]{64}', '(hidden)', said)}") from error
         fresh = relay("link").strip()
         assert fresh != link
         start(link)
