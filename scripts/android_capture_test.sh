@@ -65,4 +65,29 @@ for kind, name in set(re.findall(r"(?:@|R\.)(string|color|drawable|layout|xml)[/
 night = set(re.findall(r'<color name="(\w+)"', (res / "values-night/frostflake_capture.xml").read_text()))
 assert night == set(re.findall(r'<color name="(\w+)"', values)), "a colour lacks its dark or light value"
 PY
+
+# A project generated before quick capture: the main window took shares then.
+for old in plain oncreate; do
+  cp scripts/fixtures/android_old_share/AndroidManifest.xml "$manifest"
+  cp "scripts/fixtures/android_old_share/MainActivity.$old.kt" "$code/MainActivity.kt"
+  scripts/android_capture.sh "$root" >/dev/null
+  scripts/android_capture.sh "$root" >/dev/null
+  python3 - "$manifest" "$code/MainActivity.kt" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+name = "{http://schemas.android.com/apk/res/android}name"
+takes = {part.get(name): {action.get(name) for action in part.iter("action")} for part in ET.parse(sys.argv[1]).getroot().iter("activity")}
+assert takes[".MainActivity"] == {"android.intent.action.MAIN"}, takes
+assert "android.intent.action.SEND" in takes[".CaptureActivity"], takes
+main = Path(sys.argv[2]).read_text()
+for gone in ("hare", "pendingFiles", "deliverFiles", "onNewIntent", "JSONObject", "import android.content.Intent"):
+    assert gone not in main, (gone, main)
+for kept in ("super.onWebViewCreate(webView)", "CaptureBridge.attach(this, webView)", "FrostflakeOpener(this)", "import android.webkit.WebView"):
+    assert main.count(kept) == 1, (kept, main)
+assert main.count("{") == main.count("}"), main
+assert ("super.onCreate(savedInstanceState)" in main) == ("enableEdgeToEdge()" in main), main
+PY
+done
 echo "Android capture project check passed"

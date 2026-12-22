@@ -19,6 +19,7 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -38,31 +39,49 @@ import java.util.concurrent.atomic.AtomicBoolean
  * it; only the cross throws it away, and it asks first.
  */
 class CaptureActivity : Activity() {
-    private lateinit var entry: CaptureEntry
+    @Volatile private lateinit var entry: CaptureEntry
     private lateinit var field: EditText
     private lateinit var strip: LinearLayout
     private lateinit var save: TextView
     /** The name of the file the camera app is filling, while it is open. */
     private var photo: String? = null
+    /** The camera is about to open: a second tap must not open another. */
+    private var opening = false
     private var receiving = 0
     /** Saved or thrown away: nothing may write this entry again. */
-    private var closed = false
+    @Volatile private var closed = false
     /** Saved and out of sight, only waiting to say how it went. */
     private var leaving = false
     /** When this screen went out of sight, by the clock that never jumps; 0 while it is in sight. */
     private var hiddenAt = 0L
+    /** Closed, but not yet known to be safely on disk. */
+    private var handing = false
+    /** The last write failed: these words are on this screen only. */
+    @Volatile private var failed = false
+    /** False while a screen Android brought back does not know whether its capture is still waiting. */
+    private var claimed = true
+    /** The camera's answer to a screen that is not [claimed] yet. */
+    private var answer: Int? = null
+    /** Shares that arrived while the capture before them is being written. */
+    private val next = ArrayDeque<Intent>()
+    private var refused: List<FrostflakeCore.Refused> = emptyList()
     private val main = Handler(Looper.getMainLooper())
     private val leave = Runnable { super.finish() }
     private val writing = AtomicBoolean(false)
     @Volatile private var latest = ""
+    /** The words of the capture handed over last. */
+    private var handed = ""
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (state != null && state.getString(KEY_ID) == null) {
-            closed = true
-            super.finish()
-            return
-        }
+        // Brought back by Android. The intent was dealt with the first time:
+        // when its capture has gone to the Inbox meanwhile, nothing is left to
+        // do here, and doing it again would make a second note.
+        val before = state?.getString(KEY_ID)?.let { CaptureEntry.open(this, it) }
+        val unsaved = if (state?.getBoolean(KEY_FAILED) == true) state.getString(KEY_TEXT) else null
+        // Closed in onResume: a share or a tap may have brought it back, and
+        // Android would drop that for a screen that is already finishing.
+        closed = state != null && before == null && unsaved.isNullOrBlank()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.frostflake_capture)
         // The layout sits above the keyboard and the system bars by itself.
@@ -81,10 +100,12 @@ class CaptureActivity : Activity() {
         findViewById<ImageButton>(R.id.capture_photo).setOnClickListener { takePhoto() }
         findViewById<ImageButton>(R.id.capture_discard).setOnClickListener { askToDiscard() }
 
-        val before = state?.getString(KEY_ID)?.let { CaptureEntry.open(this, it) }
         entry = before ?: CaptureEntry.create(this)
-        photo = if (before == null) null else state.getString(KEY_PHOTO)
-        latest = entry.text()
+        photo = if (before == null) null else state?.getString(KEY_PHOTO)
+        // What was on screen can be newer than what is on disk.
+        latest = if (closed) "" else state?.getString(KEY_TEXT) ?: entry.text()
+        // The text is ours to bring back, not Android's: it may be in the Inbox.
+        field.isSaveEnabled = false
         field.setText(latest)
         field.setSelection(latest.length)
         field.addTextChangedListener(object : TextWatcher {
@@ -92,50 +113,116 @@ class CaptureActivity : Activity() {
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(text: Editable?) = keep()
         })
-        val id = entry.id
-        CaptureEntry.work.execute {
-            FrostflakeCore.setLive(id, true)
-            // A capture an earlier, killed screen left behind goes to the Inbox now.
-            FrostflakeCore.collect(applicationContext)
-        }
+        findViewById<View>(R.id.capture_refused).setOnClickListener { askAboutRefused() }
         showNotebook()
         showFiles()
         field.requestFocus()
-        if (before == null) handle(intent)
+        if (before != null) claim(before) else if (state != null && !closed) keep()
+        CaptureEntry.work.execute {
+            // A capture an earlier, killed screen left behind goes to the Inbox now.
+            val result = attempt { FrostflakeCore.collect(applicationContext) }
+            main.post { showRefused(result) }
+        }
+        if (state == null) handle(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Its capture is in the Inbox, and nothing new came with it.
+        if (closed && !handing && !leaving) super.finish()
+    }
+
+    /** Asks for the entry back; the job may be saving it at this very moment. */
+    private fun claim(entry: CaptureEntry) {
+        claimed = false
+        field.isEnabled = false
+        CaptureEntry.work.execute {
+            val ours = attempt { FrostflakeCore.claim(applicationContext, entry.id) } == true
+            main.post {
+                if (isFinishing && ours) CaptureEntry.work.execute { entry.release() }
+                if (isDestroyed || isFinishing) return@post
+                claimed = true
+                field.isEnabled = true
+                if (ours) {
+                    keep()
+                    answer?.let { photographed(it) }
+                    showFiles()
+                } else {
+                    closed = true
+                    photo = null
+                    handed = latest
+                    if (next.isEmpty()) {
+                        super.finish()
+                        return@post
+                    }
+                    begin()
+                }
+                answer = null
+                showKeyboard()
+                handleNext()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        // A share is a capture of its own; the one in progress is saved first.
-        if (leaving || isShare(intent) && !isEmpty()) {
-            commit()
+        if (handing || !claimed) {
+            next.add(intent)
             show()
-            closed = false
-            entry = CaptureEntry.create(this)
-            latest = ""
-            field.setText("")
-            val id = entry.id
-            CaptureEntry.work.execute { FrostflakeCore.setLive(id, true) }
-            showFiles()
+        } else if (closed) {
+            show()
+            begin()
+            handle(intent)
+        } else if (isShare(intent) && !isEmpty()) {
+            // A share is a capture of its own, once the one in progress is safe.
+            next.add(intent)
+            commit()
+        } else {
+            handle(intent)
         }
-        handle(intent)
+    }
+
+    /** A new, empty capture on this screen. */
+    private fun begin() {
+        // Typed while the one before was being written.
+        val typed = field.text.toString()
+        entry = CaptureEntry.create(this)
+        closed = false
+        failed = false
+        field.setText(if (typed.startsWith(handed)) typed.drop(handed.length) else typed)
+        field.setSelection(field.text.length)
+        showNotebook()
+        showFiles()
+    }
+
+    private fun handleNext() {
+        val waiting = next.toList()
+        next.clear()
+        waiting.firstOrNull()?.let { handle(it) }
+        waiting.drop(1).forEach { onNewIntent(it) }
     }
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
-        state.putString(KEY_ID, if (closed) null else entry.id)
+        state.putString(KEY_ID, if (closed && !handing) null else entry.id)
         state.putString(KEY_PHOTO, photo)
+        state.putBoolean(KEY_FAILED, failed)
+        // Android refuses a state much over half a megabyte; the text is on disk as well.
+        if (!closed || handing) latest.takeIf { it.length < 100_000 }?.let { state.putString(KEY_TEXT, it) }
     }
 
     override fun onPause() {
         super.onPause()
-        if (closed) return
+        if (closed || !claimed) return
         if (isFinishing) {
             commit()
         } else if (!isEmpty()) {
             val (entry, text) = entry to latest
-            CaptureEntry.work.execute { attempt { entry.write(text, ready = false, durable = true) } }
+            CaptureEntry.words.execute {
+                val written = attempt { entry.write(text, ready = false, durable = true) } != null
+                main.post { written(entry, written, aloud = true) }
+            }
             // Left open and forgotten, or killed: the job finds it.
             CaptureJob.schedule(this, CaptureJob.LATER)
         }
@@ -143,13 +230,13 @@ class CaptureActivity : Activity() {
 
     /**
      * Every way out of this screen. It disappears at once, but its window stays
-     * until the save is done: Android drops the message of an app that is no
-     * longer in front.
+     * until the save is done: a write that fails brings it back, and Android
+     * drops the message of an app that is no longer in front.
      */
     override fun finish() {
-        if (leaving) return
-        if (closed || isEmpty()) {
-            commit()
+        if (leaving || handing) return
+        if (!claimed || closed || isEmpty()) {
+            if (claimed) commit()
             super.finish()
             return
         }
@@ -159,10 +246,9 @@ class CaptureActivity : Activity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         findViewById<View>(R.id.capture_scrim).visibility = View.GONE
         WindowCompat.getInsetsController(window, field).hide(WindowInsetsCompat.Type.ime())
-        main.postDelayed(leave, LONGEST_LEAVE)
     }
 
-    /** Back in sight for a new capture. */
+    /** Back in sight, for a new capture or for one that was not written. */
     private fun show() {
         if (!leaving) return
         leaving = false
@@ -170,8 +256,7 @@ class CaptureActivity : Activity() {
         window.clearFlags(UNSEEN)
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         findViewById<View>(R.id.capture_scrim).visibility = View.VISIBLE
-        field.requestFocus()
-        WindowCompat.getInsetsController(window, field).show(WindowInsetsCompat.Type.ime())
+        showKeyboard()
     }
 
     override fun onStart() {
@@ -185,6 +270,13 @@ class CaptureActivity : Activity() {
         hiddenAt = SystemClock.elapsedRealtime()
     }
 
+    /** One tap to typing, also when the keyboard was put away over an open sheet. */
+    private fun showKeyboard() {
+        field.requestFocus()
+        // Asked directly: after Back the insets still count the keyboard as shown, and do nothing.
+        field.post { getSystemService(InputMethodManager::class.java).showSoftInput(field, 0) }
+    }
+
     private fun isShare(intent: Intent) = intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE
 
     private fun handle(intent: Intent) {
@@ -193,7 +285,7 @@ class CaptureActivity : Activity() {
             return
         }
         intent.getStringExtra(EXTRA_TEXT)?.takeIf { it.isNotEmpty() }?.let { add(it) }
-        if (intent.action == ACTION_PHOTO) takePhoto()
+        if (intent.action == ACTION_PHOTO) takePhoto() else showKeyboard()
     }
 
     /** Puts text at the end of what is there. */
@@ -214,43 +306,70 @@ class CaptureActivity : Activity() {
         if (uris.isEmpty()) return
         val entry = entry
         receiving += 1
+        keep()
         showState()
         CaptureEntry.work.execute {
+            val places = attempt { entry.expect(uris.size) }
             // Android takes the permission back when this screen closes, so
             // every stream is opened before the first is copied.
-            attempt { entry.write(latest, ready = false, durable = false) }
             val shared = uris.map { CaptureEntry.openShared(applicationContext, it) }
-            val problems = shared.mapNotNull { file -> attempt { entry.receive(file) } }
-            // Closed meanwhile: the words must still say what is missing.
-            runOnUiThread {
-                receiving -= 1
-                if (problems.isNotEmpty()) {
-                    if (!closed && this.entry === entry) add(problems.joinToString("\n"))
-                    else Toast.makeText(applicationContext, problems.joinToString("\n"), Toast.LENGTH_LONG).show()
+            val problems = shared.mapIndexedNotNull { at, file ->
+                if (places != null) {
+                    entry.receive(places[at], file)
+                } else {
+                    attempt { file.source?.close() }
+                    getString(R.string.frostflake_capture_file_failed, file.name)
                 }
-                showFiles()
+            }
+            main.post {
+                receiving -= 1
+                // Android may have replaced this screen during the copy.
+                val screen = if (isDestroyed) current.get() else this
+                if (screen == null || screen.closed || screen.entry.id != entry.id) {
+                    // Closed meanwhile: the note names these files.
+                    if (problems.isNotEmpty()) Toast.makeText(applicationContext, problems.joinToString("\n"), Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                if (problems.isNotEmpty()) {
+                    screen.add(problems.joinToString("\n"))
+                    CaptureEntry.words.execute { if (!screen.failed && places != null) CaptureEntry.work.execute { entry.forget(places) } }
+                }
+                screen.showFiles()
             }
         }
     }
 
     private fun takePhoto() {
-        try {
-            val file = entry.newPhoto()
-            photo = file.name
+        if (closed || !claimed || opening) return
+        opening = true
+        val (entry, text) = entry to latest
+        CaptureEntry.words.execute {
             // Durable before the camera: Android may kill this app while the
             // camera is in front, and the entry must be there to come back to.
-            entry.write(latest, ready = false, durable = true)
-            // Killed before it could save its state, this screen never comes back.
-            CaptureJob.schedule(this, CaptureJob.LATER)
+            val file = attempt {
+                entry.write(text, ready = false, durable = true)
+                entry.newPhoto()
+            }
+            main.post {
+                opening = false
+                if (this.entry !== entry || closed || isDestroyed) file?.delete()
+                else if (file == null) written(entry, false, aloud = true)
+                else openCamera(file)
+            }
+        }
+    }
+
+    private fun openCamera(file: File) {
+        photo = file.name
+        // Killed before it could save its state, this screen never comes back.
+        CaptureJob.schedule(this, CaptureJob.LATER)
+        try {
             @Suppress("DEPRECATION")
             startActivityForResult(cameraIntent(this, file), REQUEST_PHOTO)
-        } catch (error: ActivityNotFoundException) {
-            photo?.let { entry.photo(it).delete() }
-            photo = null
-            say(R.string.frostflake_capture_no_camera)
         } catch (error: Exception) {
+            file.delete()
             photo = null
-            say(R.string.frostflake_capture_photo_failed)
+            say(if (error is ActivityNotFoundException) R.string.frostflake_capture_no_camera else R.string.frostflake_capture_photo_failed)
         }
     }
 
@@ -259,6 +378,10 @@ class CaptureActivity : Activity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(request, result, data)
         if (request != REQUEST_PHOTO) return
+        if (claimed) photographed(result) else answer = result
+    }
+
+    private fun photographed(result: Int) {
         val file = photo?.let { entry.photo(it) } ?: return
         photo = null
         if (result == RESULT_OK) {
@@ -269,50 +392,100 @@ class CaptureActivity : Activity() {
         showFiles()
     }
 
-    /** Writes the newest text on the capture thread; typing faster than the disk skips states in between. */
+    /** Writes the newest text; typing faster than the disk skips states in between. */
     private fun keep() {
         latest = field.text.toString()
         showState()
-        if (closed || !writing.compareAndSet(false, true)) return
-        val entry = entry
-        CaptureEntry.work.execute {
+        if (closed || !claimed || !writing.compareAndSet(false, true)) return
+        CaptureEntry.words.execute {
             writing.set(false)
-            if (this.entry === entry && !closed) attempt { entry.write(latest, ready = false, durable = false) }
+            val entry = entry
+            if (closed) return@execute
+            val written = attempt { entry.write(latest, ready = false, durable = false) } != null
+            main.post { written(entry, written, aloud = false) }
         }
     }
 
-    private fun isEmpty() = latest.isBlank() && receiving == 0 && entry.files().isEmpty()
+    /** What the disk said about the text of [entry]. While it says no, the screen does too. */
+    private fun written(entry: CaptureEntry, ok: Boolean, aloud: Boolean) {
+        if (this.entry !== entry || closed) return
+        failed = !ok
+        showState()
+        if (failed && aloud) say(R.string.frostflake_capture_not_saved)
+    }
 
-    /** Hands the capture over. From here on it is on disk as finished, and gets to the Inbox whatever happens to this screen. */
+    private fun isEmpty() = latest.isBlank() && receiving == 0 && !entry.holdsFiles
+
+    /**
+     * Hands the capture over, once its words are durably on disk. If they
+     * cannot be, nothing is handed over: the screen keeps them and says so.
+     */
     private fun commit() {
         if (closed) return
         val (entry, text, app) = Triple(entry, latest, applicationContext)
+        val copying = receiving > 0
         closed = true
         if (isEmpty()) {
-            CaptureEntry.work.execute {
-                entry.discard()
-                FrostflakeCore.setLive(entry.id, false)
+            discard()
+            return
+        }
+        handing = true
+        handed = text
+        CaptureJob.schedule(app, CaptureJob.SOON)
+        CaptureEntry.words.execute {
+            // While files are being copied the entry is not ready for anyone else.
+            val safe = attempt { entry.write(text, ready = !copying && !entry.incomplete, durable = true) } != null
+            // Behind any file still being copied, because this thread takes them in order.
+            if (safe) CaptureEntry.work.execute {
+                entry.release()
+                val result = attempt { FrostflakeCore.collect(app) }
+                if (result != null && result.waiting == 0) CaptureJob.cancel(app)
+                val message = entry.outcome(result)
+                main.post {
+                    Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                    showRefused(result)
+                    if (leaving && this.entry === entry) {
+                        main.removeCallbacks(leave)
+                        leave.run()
+                    }
+                }
+            }
+            main.post { handedOver(entry, safe) }
+        }
+    }
+
+    private fun handedOver(entry: CaptureEntry, safe: Boolean) {
+        handing = false
+        if (safe) {
+            failed = false
+            if (next.isNotEmpty()) {
+                show()
+                begin()
+                handleNext()
+            } else if (leaving) {
+                main.postDelayed(leave, LONGEST_LEAVE)
             }
             return
         }
-        CaptureJob.schedule(app, CaptureJob.SOON)
-        // Behind any file still being copied, because this thread takes them in order.
-        CaptureEntry.work.execute {
-            attempt { entry.write(text, ready = true, durable = true) }
-            FrostflakeCore.setLive(entry.id, false)
-            val result = attempt { FrostflakeCore.collect(app) }
-            val message = when {
-                result != null && result.waiting == 0 -> R.string.frostflake_capture_saved
-                result?.problem?.startsWith("no_vault") == true -> R.string.frostflake_capture_waiting
-                else -> R.string.frostflake_capture_retry
-            }
-            if (result != null && result.waiting == 0) CaptureJob.cancel(app)
-            main.post {
-                Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
-                if (leaving && this.entry === entry) {
-                    main.removeCallbacks(leave)
-                    leave.run()
-                }
+        closed = false
+        written(entry, false, aloud = true)
+        if (isDestroyed || isFinishing && !leaving) {
+            // No screen to come back to: at least what was written before is saved.
+            CaptureEntry.work.execute { entry.release() }
+            return
+        }
+        show()
+        // Not a capture of its own then: it joins the one that could not leave.
+        handleNext()
+    }
+
+    /** Behind the writes and copies still under way, or they would bring the entry back. */
+    private fun discard() {
+        val entry = entry
+        CaptureEntry.words.execute {
+            CaptureEntry.work.execute {
+                entry.discard()
+                entry.release()
             }
         }
     }
@@ -327,18 +500,14 @@ class CaptureActivity : Activity() {
             .setNegativeButton(R.string.frostflake_capture_keep, null)
             .setPositiveButton(R.string.frostflake_capture_discard) { _, _ ->
                 closed = true
-                val entry = entry
-                CaptureEntry.work.execute {
-                    entry.discard()
-                    FrostflakeCore.setLive(entry.id, false)
-                }
+                discard()
                 finish()
             }
             .show()
     }
 
     private fun showNotebook() {
-        val name = CaptureEntry.notebook(this)
+        val name = entry.notebookName()
         findViewById<TextView>(R.id.capture_where).text =
             if (name == null) getString(R.string.frostflake_capture_no_notebook) else getString(R.string.frostflake_capture_where, name)
     }
@@ -346,7 +515,9 @@ class CaptureActivity : Activity() {
     private fun showState() {
         save.isEnabled = !isEmpty()
         save.alpha = if (save.isEnabled) 1f else 0.5f
-        findViewById<View>(R.id.capture_receiving).visibility = if (receiving > 0) View.VISIBLE else View.GONE
+        val state = findViewById<TextView>(R.id.capture_state)
+        state.visibility = if (failed || receiving > 0) View.VISIBLE else View.GONE
+        state.setText(if (failed) R.string.frostflake_capture_not_saved else R.string.frostflake_capture_receiving)
     }
 
     private fun showFiles() {
@@ -379,6 +550,59 @@ class CaptureActivity : Activity() {
         return view
     }
 
+    private fun showRefused(result: FrostflakeCore.Collected?) {
+        if (isDestroyed || result == null) return
+        refused = result.refused
+        val row = findViewById<TextView>(R.id.capture_refused)
+        row.visibility = if (refused.isEmpty()) View.GONE else View.VISIBLE
+        refused.firstOrNull()?.let { row.text = getString(R.string.frostflake_capture_refused, it.name) }
+    }
+
+    /** One file at a time; the next takes its place in the row. */
+    private fun askAboutRefused() {
+        val file = refused.firstOrNull() ?: return
+        AlertDialog.Builder(this)
+            .setMessage(getString(R.string.frostflake_capture_refused_why, file.name, file.problem))
+            .setPositiveButton(R.string.frostflake_capture_refused_again) { _, _ ->
+                CaptureEntry.work.execute {
+                    val result = attempt { FrostflakeCore.retry(applicationContext, file) }
+                    main.post {
+                        showRefused(result)
+                        val still = result == null || result.refused.any { it.id == file.id && it.file == file.file }
+                        if (still) Toast.makeText(this, getString(R.string.frostflake_capture_refused_why, file.name, file.problem), Toast.LENGTH_LONG).show()
+                        else say(if (result!!.waiting == 0) R.string.frostflake_capture_saved else R.string.frostflake_capture_retry)
+                    }
+                }
+            }
+            // The way out for a file no notebook will ever take.
+            .setNeutralButton(R.string.frostflake_capture_refused_share) { _, _ -> share(file) }
+            .setNegativeButton(R.string.frostflake_capture_discard) { _, _ ->
+                AlertDialog.Builder(this)
+                    .setMessage(getString(R.string.frostflake_capture_refused_discard, file.name))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.frostflake_capture_discard) { _, _ ->
+                        CaptureEntry.work.execute {
+                            attempt { FrostflakeCore.discard(applicationContext, file) }
+                            val result = attempt { FrostflakeCore.collect(applicationContext) }
+                            main.post { showRefused(result) }
+                        }
+                    }
+                    .show()
+            }
+            .show()
+    }
+
+    private fun share(refused: FrostflakeCore.Refused) {
+        val file = CaptureEntry.refusedFile(this, refused) ?: return
+        val uri = CaptureEntry.uri(this, file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(contentResolver.getType(uri) ?: "application/octet-stream")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri(null, uri) }
+        attempt { startActivity(Intent.createChooser(send, refused.name)) }
+    }
+
     private fun say(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     /** Runs [work]; a failure is logged without what the user wrote. */
@@ -407,6 +631,8 @@ class CaptureActivity : Activity() {
         const val EXTRA_TEXT = "text"
         private const val KEY_ID = "id"
         private const val KEY_PHOTO = "photo"
+        private const val KEY_TEXT = "text"
+        private const val KEY_FAILED = "failed"
         private const val REQUEST_PHOTO = 1
 
         fun intent(context: Context, action: String): Intent = Intent(context, CaptureActivity::class.java)

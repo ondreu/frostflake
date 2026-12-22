@@ -3,7 +3,8 @@
 # widget to a generated Tauri Android project: copies
 # apps/desktop/src-tauri/android into it and declares its parts in the
 # manifest. Run after `tauri android init`, before the Gradle build, in any
-# order with the other android_*.sh helpers. It is idempotent.
+# order with the other android_*.sh helpers. It is idempotent, and takes out
+# the share code an older version put into the project.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 sources="$here/apps/desktop/src-tauri/android"
@@ -33,6 +34,15 @@ shortcuts = f'''
             {start}
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/frostflake_shortcuts" />
             {end}'''
+# What scripts/android_share_intent.sh, now gone, put into projects generated
+# before quick capture: left there, the main window would still take shares,
+# with nothing behind it to save them.
+text = re.sub(
+    r'\s*<intent-filter\b(?:(?!</intent-filter>).)*?android\.intent\.action\.SEND"(?:(?!</intent-filter>).)*?</intent-filter>',
+    "",
+    text,
+    flags=re.S,
+)
 main = re.search(r'<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>', text)
 if not main:
     raise SystemExit("MainActivity activity entry not found in AndroidManifest.xml")
@@ -89,6 +99,25 @@ text = text.replace("</application>", parts.lstrip("\n") + "\n    </application>
 manifest.write_text(text)
 
 source = activity.read_text()
+if "pkm-share" in source:
+    # onWebViewCreate stays: the attachment opener lives in it too.
+    source = re.sub(r"\n    private var (?:shareWebView|pendingShare|pendingFiles): .*", "", source)
+    source = re.sub(r"\n        (?:shareWebView = webView|pending(?:Share|Files)\?\.let .*)", "", source)
+    source = re.sub(
+        r"\n    override fun onNewIntent\(intent: Intent\) \{\n        super\.onNewIntent\(intent\)\n        readShare\(intent\)\n    }\n"
+        r".*?\n    private fun deliverFiles\(.*?\n    }\n",
+        "", source, flags=re.S)
+    source = re.sub(
+        r"\n    override fun onCreate\(savedInstanceState: Bundle\?\) \{\n        super\.onCreate\(savedInstanceState\)\n        readShare\(intent\)\n    }\n",
+        "", source)
+    source = re.sub(r"\n *readShare\(intent\)", "", source)
+    body = re.sub(r"^import .*$", "", source, flags=re.M)
+    for name, line in (("Intent", "android.content.Intent"), ("JSONObject", "org.json.JSONObject")):
+        if not re.search(rf"\b{name}\b", body):
+            source = source.replace(f"import {line}\n", "")
+    if re.search(r"[sS]hare|pendingFiles|deliverFiles", source) or source.count("{") != source.count("}"):
+        raise SystemExit(f"{activity} holds share code this script does not recognize. Run tauri android init again.")
+    activity.write_text(source)
 if "CaptureBridge.attach" not in source:
     line = "        CaptureBridge.attach(this, webView)"
     if "super.onWebViewCreate(webView)" in source:

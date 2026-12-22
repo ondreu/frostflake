@@ -17,10 +17,12 @@
 //! ```
 //!
 //! An entry leaves the queue only after its note is durably in the vault. A
-//! save that is cut short runs again and finds what the first one wrote.
+//! save that is cut short runs again and finds what the first one wrote. A
+//! file the vault refuses does not hold up the rest: the note says it is
+//! missing, and the file stays here until the user tries again or discards it.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
@@ -63,6 +65,8 @@ struct Entry {
     created: String,
     /// The user is done with it.
     ready: bool,
+    /// The vault whose name the screen showed; empty when there was none.
+    vault: String,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -74,6 +78,26 @@ struct State {
     embeds: BTreeMap<String, String>,
     /// The file being imported when the state was written.
     importing: Option<String>,
+    /// Files this vault does not take, to the words saying why.
+    refused: BTreeMap<String, String>,
+    /// The note, once it is written and only refused files are left here.
+    note: Option<String>,
+    /// Files that note shows: only their removal can still be pending.
+    placed: BTreeSet<String>,
+    /// The user asked to try a refused file again.
+    retry: bool,
+}
+
+/// A file still on the phone although the note of its capture is saved.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Refused {
+    /// The entry and the file in it, for [`retry_refused`] and [`discard_refused`].
+    pub id: String,
+    pub file: String,
+    /// What the user called it.
+    pub name: String,
+    pub problem: String,
+    pub note: String,
 }
 
 /// Device settings the page keeps, copied here for saves without the page.
@@ -95,6 +119,8 @@ pub struct Collected {
     pub on_screen: usize,
     /// Why the first of them waits.
     pub problem: Option<String>,
+    /// Files no vault took so far; the user decides about them.
+    pub refused: Vec<Refused>,
 }
 
 pub fn root(data: &Path) -> PathBuf {
@@ -115,6 +141,22 @@ pub fn set_live(id: &str, live: bool) {
     } else {
         ids.remove(id);
     }
+}
+
+/// Takes an entry back on screen, after any save in progress. False when that
+/// or an earlier one has already moved it into the vault: writing to it now
+/// would make a second note.
+#[cfg(any(target_os = "android", test))]
+pub fn claim(data: &Path, id: &str) -> bool {
+    let _one = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+    let waits = entry_path(data, id).is_ok_and(|entry| {
+        let state: State = read_json(&entry.join(STATE)).unwrap_or_default();
+        entry.join(ENTRY).is_file() && state.note.is_none()
+    });
+    if waits {
+        set_live(id, true);
+    }
+    waits
 }
 
 fn is_live(id: &str) -> bool {
@@ -148,11 +190,18 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 /// came back to the screen (it is on the phone, so it is kept).
 fn files(entry: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = files_in(&entry.join(FILES))?;
-    files.extend(files_in(&entry.join(CAMERA))?);
+    for photo in files_in(&entry.join(CAMERA))? {
+        // Still empty: the camera never wrote a photo.
+        if fs::metadata(&photo)?.len() > 0 {
+            files.push(photo);
+        }
+    }
     Ok(files)
 }
 
-/// The non-empty files of one folder, in name order (the screen numbers them).
+/// The files of one folder, in name order (the screen numbers them). Empty
+/// ones count: a finished file may be empty, and an unfinished one that is
+/// was cut short before its first byte.
 fn files_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let folder = match fs::read_dir(folder) {
         Ok(folder) => folder,
@@ -162,7 +211,7 @@ fn files_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for item in folder {
         let item = item?;
-        if item.file_type()?.is_file() && item.metadata()?.len() > 0 {
+        if item.file_type()?.is_file() {
             files.push(item.path());
         }
     }
@@ -187,6 +236,35 @@ fn plain_name(file: &Path) -> String {
         }
         _ => name,
     }
+}
+
+/// The name a file is imported under. Another app may name it as no vault can
+/// (`CON.txt`, `a:b.pdf`): then it gets the nearest portable name, so its
+/// name is never what keeps it out.
+fn portable_name(name: &str) -> String {
+    let fits = |name: &str| pkm_core::attachments::check_attachment_name(name).is_ok();
+    if fits(name) {
+        return name.to_owned();
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, pkm_inbox::capture_file_name(extension)),
+        None => (name, String::new()),
+    };
+    let stem = pkm_inbox::capture_file_name(stem);
+    let stem = if stem.is_empty() {
+        "Shared file"
+    } else {
+        &stem
+    };
+    [
+        format!("{stem}.{extension}"),
+        format!("_{stem}.{extension}"),
+        stem.to_owned(),
+        format!("_{stem}"),
+    ]
+    .into_iter()
+    .find(|name| fits(name))
+    .unwrap_or_else(|| "Shared file".into())
 }
 
 /// The note's title: the first line with words, cut at a word when it is
@@ -249,6 +327,18 @@ pub fn collect(config: &Path, data: &Path) -> Collected {
         if !valid_id(&name) {
             continue;
         }
+        let state: State = read_json(&path.join(STATE)).unwrap_or_default();
+        if state.note.is_some() && !state.retry {
+            // Saved, except for what was refused: nothing to do until the user says so.
+            match tidy(&path, &state) {
+                Ok(refused) => result.refused.extend(refused),
+                Err(error) => {
+                    result.waiting += 1;
+                    result.problem.get_or_insert(error.to_string());
+                }
+            }
+            continue;
+        }
         let entry = match read_entry(&path) {
             Ok(entry) => entry,
             Err(error) => {
@@ -273,14 +363,16 @@ pub fn collect(config: &Path, data: &Path) -> Collected {
     let mut open: Option<(String, Vault)> = None;
     for (path, entry) in entries {
         match save(&path, &entry, config, data, &settings, &mut open) {
-            Ok(Some(note)) => {
-                UNSEEN
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(note.clone());
-                result.saved.push(note);
+            Ok((note, refused)) => {
+                if let Some(note) = note {
+                    UNSEEN
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(note.clone());
+                    result.saved.push(note);
+                }
+                result.refused.extend(refused);
             }
-            Ok(None) => {}
             Err(problem) => {
                 result.waiting += 1;
                 result.problem.get_or_insert(problem);
@@ -353,7 +445,12 @@ pub fn import_photo(
     let settings = read_settings(data);
     let mut embeds = Vec::new();
     for file in &files {
-        embeds.push(import(vault, &entry, file, &mut state, &settings, note)?);
+        embeds.push(
+            import(vault, &entry, file, &mut state, &settings, note).map_err(|error| {
+                let (Problem::Refused(words) | Problem::Later(words)) = error;
+                format!("The photo is not in this note: {words} It is kept for the Inbox.")
+            })?,
+        );
     }
     if embeds.is_empty() {
         return Err("There is no photo.".into());
@@ -375,22 +472,35 @@ fn entry_path(data: &Path, id: &str) -> io::Result<PathBuf> {
     Ok(root(data).join(id))
 }
 
-/// The vault for an entry: the one its first attempt used while it is still
-/// known, else the writable vault opened last.
-fn target(registry: &Registry, wanted: &str) -> Option<KnownVault> {
-    let mut writable = registry
-        .list()
+/// The vault for an entry: its own while the app knows it, also when that is
+/// away or read-only for now, because a capture does not change notebooks
+/// behind the user's back. Only one without a vault, or whose vault was taken
+/// off the list, goes to the writable vault opened last.
+fn target(registry: &Registry, wanted: &str) -> Result<KnownVault, String> {
+    let vaults = registry.list();
+    if let Some(own) = vaults.iter().find(|vault| vault.id == wanted) {
+        if !own.location.is_dir() {
+            return Err(format!(
+                "vault_away: “{}” cannot be reached right now.",
+                own.name
+            ));
+        }
+        if !own.writable {
+            return Err(format!(
+                "vault_read_only: “{}” is read-only right now.",
+                own.name
+            ));
+        }
+        return Ok(own.clone());
+    }
+    vaults
         .into_iter()
-        .filter(|vault| vault.writable && vault.location.is_dir())
-        .collect::<Vec<_>>();
-    let at = writable
-        .iter()
-        .position(|vault| vault.id == wanted)
-        .unwrap_or(0);
-    (at < writable.len()).then(|| writable.swap_remove(at))
+        .find(|vault| vault.writable && vault.location.is_dir())
+        .ok_or_else(|| "no_vault: Open a notebook to save this to its Inbox.".into())
 }
 
-/// Saves one entry and removes it; `None` when it held nothing.
+/// Saves one entry: the note written, if any, and the files left behind
+/// because the vault refused them. Without such files the entry is gone.
 fn save(
     path: &Path,
     entry: &Entry,
@@ -398,32 +508,52 @@ fn save(
     data: &Path,
     settings: &CaptureSettings,
     open: &mut Option<(String, Vault)>,
-) -> Result<Option<String>, String> {
-    let files = files(path).map_err(|error| error.to_string())?;
-    let cut_short: Vec<String> = files_in(&path.join(INCOMING))
-        .map_err(|error| error.to_string())?
-        .iter()
-        .map(|file| {
-            format!(
-                "{} was not received completely. Share it again.",
-                plain_name(file)
-            )
-        })
-        .collect();
-    if entry.text.trim().is_empty() && files.is_empty() && cut_short.is_empty() {
-        remove(path).map_err(|error| error.to_string())?;
-        return Ok(None);
-    }
+) -> Result<(Option<String>, Vec<Refused>), String> {
     let mut state: State = read_json(&path.join(STATE)).unwrap_or_default();
-    let known = target(&Registry::new(config.to_path_buf()), &state.vault)
-        .ok_or("no_vault: Open a notebook to save this to its Inbox.")?;
+    // Trying refused files again: the text and the rest are in this note.
+    let earlier = state.note.clone();
+    let files: Vec<PathBuf> = files(path)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|file| !state.placed.contains(&key(file)))
+        .collect();
+    let (text, cut_short) = match &earlier {
+        Some(note) => (format!("Belongs to [[{}]]", note_name(note)), Vec::new()),
+        None => (
+            entry.text.trim_end().to_owned(),
+            files_in(&path.join(INCOMING))
+                .map_err(|error| error.to_string())?
+                .iter()
+                .map(|file| {
+                    format!(
+                        "{} was not received completely. Share it again.",
+                        plain_name(file)
+                    )
+                })
+                .collect(),
+        ),
+    };
+    if text.trim().is_empty() && files.is_empty() && cut_short.is_empty() {
+        remove(path).map_err(|error| error.to_string())?;
+        return Ok((None, Vec::new()));
+    }
+    let wanted = if state.vault.is_empty() {
+        &entry.vault
+    } else {
+        &state.vault
+    };
+    let known = target(&Registry::new(config.to_path_buf()), wanted)?;
     if state.vault != known.id {
-        // The files imported so far are in a vault that is gone.
+        // What was imported so far is in a vault that is gone, and this one
+        // may take what that one refused.
         state = State {
             vault: known.id.clone(),
+            note: state.note,
+            placed: state.placed,
+            retry: state.retry,
             ..State::default()
         };
-        write_json(&path.join(STATE), &state).map_err(|error| error.to_string())?;
+        write_state(path, &state)?;
     }
     if open.as_ref().is_none_or(|(id, _)| *id != known.id) {
         let (vault, _) = crate::open_vault_at(&known.location, true, None, Some(data), &known.id)
@@ -431,21 +561,56 @@ fn save(
         *open = Some((known.id.clone(), vault));
     }
     let vault = &open.as_ref().expect("the vault was just opened").1;
+    let mut embeds = Vec::new();
+    let mut missing = Vec::new();
     for file in &files {
-        import(vault, path, file, &mut state, settings, None)?;
+        if !state.refused.contains_key(&key(file)) {
+            match import(vault, path, file, &mut state, settings, None) {
+                Ok(embed) => {
+                    embeds.push(embed);
+                    continue;
+                }
+                Err(Problem::Later(words)) => return Err(words),
+                Err(Problem::Refused(words)) => {
+                    // Before the note: a repeated save must write the same one.
+                    state.importing = None;
+                    state.refused.insert(key(file), words);
+                    write_state(path, &state)?;
+                }
+            }
+        }
+        missing.push(format!(
+            "{} is not in this notebook: {} It is still on the phone. Open Quick capture to try again or discard it.",
+            plain_name(file),
+            state.refused[&key(file)]
+        ));
     }
-    let embeds = files
+    if earlier.is_some() {
+        missing.clear();
+        if embeds.is_empty() {
+            state.retry = false;
+            write_state(path, &state)?;
+            let refused = tidy(path, &state).map_err(|error| error.to_string())?;
+            return Ok((None, refused));
+        }
+    }
+    let named: Vec<PathBuf> = files
         .iter()
-        .filter_map(|file| state.embeds.get(&key(file)))
-        .cloned();
-    let text = entry.text.trim_end();
-    let body = std::iter::once(text.to_owned())
+        .filter(|file| earlier.is_none() || state.embeds.contains_key(&key(file)))
+        .cloned()
+        .collect();
+    let title = title(
+        if earlier.is_some() { "" } else { &entry.text },
+        &named,
+        &entry.created,
+    );
+    let body = std::iter::once(text)
         .filter(|text| !text.trim().is_empty())
         .chain(embeds)
+        .chain(missing)
         .chain(cut_short)
         .collect::<Vec<_>>()
         .join("\n\n");
-    let title = title(&entry.text, &files, &entry.created);
     let write = |now: Option<&str>| vault.capture_note("Inbox", &title, &body, "mobile", now, &[]);
     let receipt = match write(Some(&entry.created)) {
         // A clock Rust cannot read must not keep the capture out.
@@ -453,8 +618,95 @@ fn save(
         other => other,
     }
     .map_err(|error| error.to_string())?;
-    remove(path).map_err(|error| error.to_string())?;
-    Ok(Some(receipt.path))
+    if state.refused.is_empty() {
+        remove(path).map_err(|error| error.to_string())?;
+        return Ok((Some(receipt.path), Vec::new()));
+    }
+    state
+        .placed
+        .extend(std::mem::take(&mut state.embeds).into_keys());
+    state.note = Some(earlier.unwrap_or_else(|| receipt.path.clone()));
+    state.retry = false;
+    write_state(path, &state)?;
+    let refused = tidy(path, &state).map_err(|error| error.to_string())?;
+    Ok((Some(receipt.path), refused))
+}
+
+fn write_state(entry: &Path, state: &State) -> Result<(), String> {
+    write_json(&entry.join(STATE), state).map_err(|error| error.to_string())
+}
+
+/// How a note is linked: by its name, which still finds it after it is filed.
+fn note_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+/// Removes what the note shows from a saved entry and lists what is left: the
+/// refused files. Without any the entry goes too.
+fn tidy(path: &Path, state: &State) -> io::Result<Vec<Refused>> {
+    let mut left = Vec::new();
+    for file in files(path)? {
+        let key = key(&file);
+        if state.placed.contains(&key) {
+            fs::remove_file(&file)?;
+            continue;
+        }
+        left.push(Refused {
+            id: self::key(path),
+            name: plain_name(&file),
+            problem: state.refused.get(&key).cloned().unwrap_or_default(),
+            note: state.note.clone().unwrap_or_default(),
+            file: key,
+        });
+    }
+    if left.is_empty() {
+        remove(path)?;
+    }
+    Ok(left)
+}
+
+/// Tries one refused file again, in the vault its note is in.
+#[cfg(any(target_os = "android", test))]
+pub fn retry_refused(config: &Path, data: &Path, id: &str, file: &str) -> Collected {
+    {
+        let _one = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+        let again = entry_path(data, id).and_then(|entry| {
+            let Some(mut state) = read_json::<State>(&entry.join(STATE)) else {
+                return Ok(());
+            };
+            if state.note.is_some() && state.refused.remove(file).is_some() {
+                state.retry = true;
+                write_json(&entry.join(STATE), &state)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = again {
+            log_line!("pkm-desktop: a refused file was not tried again: {error}");
+        }
+    }
+    collect(config, data)
+}
+
+/// Throws one refused file away, because the user said so.
+#[cfg(any(target_os = "android", test))]
+pub fn discard_refused(data: &Path, id: &str, file: &str) -> io::Result<()> {
+    let _one = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = entry_path(data, id)?;
+    let Some(mut state) = read_json::<State>(&entry.join(STATE)) else {
+        return Ok(());
+    };
+    if state.note.is_none() || state.refused.remove(file).is_none() {
+        return Err(io::Error::other("That file was not refused."));
+    }
+    if let Some(found) = files(&entry)?.into_iter().find(|found| key(found) == file) {
+        fs::remove_file(found)?;
+    }
+    write_json(&entry.join(STATE), &state)?;
+    if !state.retry {
+        tidy(&entry, &state)?;
+    }
+    Ok(())
 }
 
 fn key(file: &Path) -> String {
@@ -462,6 +714,27 @@ fn key(file: &Path) -> String {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
+
+/// Why a file was not imported.
+enum Problem {
+    /// This file: trying it again by itself would end the same way.
+    Refused(String),
+    /// The vault or the phone at this moment: the whole entry waits.
+    Later(String),
+}
+
+impl From<pkm_vault_fs::VaultError> for Problem {
+    fn from(error: pkm_vault_fs::VaultError) -> Self {
+        match error.code() {
+            "storage_full" | "sync_failed" | "vault_busy" | "exists" | "read_only"
+            | "damaged_state" | "recovery_required" => Self::Later(error.to_string()),
+            "too_large" => Self::Refused(TOO_LARGE.into()),
+            code => Self::Refused(format!("the notebook did not take it ({code}).")),
+        }
+    }
+}
+
+const TOO_LARGE: &str = "it is over 64 MB.";
 
 /// Imports one file once: the state names it before the import and keeps the
 /// embed after it, so a repeated save neither imports it twice nor drops it.
@@ -472,17 +745,18 @@ fn import(
     state: &mut State,
     settings: &CaptureSettings,
     note: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, Problem> {
+    let unreadable = |_| Problem::Refused("the phone could not read it.".into());
     let key = key(file);
     if let Some(embed) = state.embeds.get(&key) {
         return Ok(embed.clone());
     }
-    let size = fs::metadata(file).map_err(|error| error.to_string())?.len();
-    if size > MAX_FILE {
-        return Err(format!("too_large: {} is over 64 MB.", plain_name(file)));
+    // Before reading it: a phone may not have the memory for what is refused anyway.
+    if fs::metadata(file).map_err(unreadable)?.len() > MAX_FILE {
+        return Err(Problem::Refused(TOO_LARGE.into()));
     }
-    let bytes = fs::read(file).map_err(|error| error.to_string())?;
-    let name = plain_name(file);
+    let bytes = fs::read(file).map_err(unreadable)?;
+    let name = portable_name(&plain_name(file));
     let earlier = (state.importing.as_deref() == Some(&key))
         .then(|| imported_before(vault, &name, &bytes))
         .flatten();
@@ -490,7 +764,7 @@ fn import(
         Some(path) => format!("![[{path}]]"),
         None => {
             state.importing = Some(key.clone());
-            write_json(&entry.join(STATE), state).map_err(|error| error.to_string())?;
+            write_state(entry, state).map_err(Problem::Later)?;
             vault
                 .import_attachment_with_setting(
                     &bytes,
@@ -499,14 +773,13 @@ fn import(
                     note,
                     MAX_FILE,
                     settings.attachment_folder.as_deref(),
-                )
-                .map_err(|error| error.to_string())?
+                )?
                 .embed
         }
     };
     state.importing = None;
     state.embeds.insert(key, embed.clone());
-    write_json(&entry.join(STATE), state).map_err(|error| error.to_string())?;
+    write_state(entry, state).map_err(Problem::Later)?;
     Ok(embed)
 }
 
@@ -567,8 +840,56 @@ mod android {
         data: JString<'_>,
     ) -> jstring {
         let data = PathBuf::from(text(&mut env, &data));
+        answer(&mut env, || super::collect(&data, &data))
+    }
+
+    /// [`super::claim`].
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_claim(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        data: JString<'_>,
+        id: JString<'_>,
+    ) -> jboolean {
+        let data = PathBuf::from(text(&mut env, &data));
+        super::claim(&data, &text(&mut env, &id)).into()
+    }
+
+    /// [`super::retry_refused`], answered like `collect`.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_retry(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        data: JString<'_>,
+        id: JString<'_>,
+        file: JString<'_>,
+    ) -> jstring {
+        let data = PathBuf::from(text(&mut env, &data));
+        let (id, file) = (text(&mut env, &id), text(&mut env, &file));
+        answer(&mut env, || super::retry_refused(&data, &data, &id, &file))
+    }
+
+    /// [`super::discard_refused`]; false when the file is still there.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_drop(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        data: JString<'_>,
+        id: JString<'_>,
+        file: JString<'_>,
+    ) -> jboolean {
+        let data = PathBuf::from(text(&mut env, &data));
+        let (id, file) = (text(&mut env, &id), text(&mut env, &file));
+        catch_unwind(AssertUnwindSafe(|| {
+            super::discard_refused(&data, &id, &file)
+        }))
+        .is_ok_and(|result| result.is_ok())
+        .into()
+    }
+
+    fn answer(env: &mut JNIEnv<'_>, work: impl FnOnce() -> super::Collected) -> jstring {
         // A panic must not cross into Java; the entry is still in the queue.
-        catch_unwind(AssertUnwindSafe(|| super::collect(&data, &data)))
+        catch_unwind(AssertUnwindSafe(work))
             .ok()
             .and_then(|result| serde_json::to_string(&result).ok())
             .and_then(|json| env.new_string(json).ok())

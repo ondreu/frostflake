@@ -246,8 +246,8 @@ fn a_repeated_save_does_not_write_the_note_or_its_photo_twice() {
     let known = Registry::new(phone.data().to_path_buf()).list().remove(0);
     let state = State {
         vault: known.id,
-        embeds: BTreeMap::new(),
         importing: Some("01 Photo.jpg".into()),
+        ..State::default()
     };
     write_json(&entry.join(STATE), &state).unwrap();
     restore(&entry, &copy);
@@ -387,4 +387,222 @@ fn a_photo_for_a_note_ends_in_the_note_or_else_in_the_inbox() {
         )
         .is_err()
     );
+}
+
+fn note(vault: &Path, path: &str) -> String {
+    fs::read_to_string(vault.join(path)).unwrap()
+}
+
+/// A file no notebook takes, without filling the disk.
+fn oversized(path: &Path) {
+    fs::File::create(path)
+        .unwrap()
+        .set_len(MAX_FILE + 1)
+        .unwrap();
+}
+
+#[test]
+fn a_name_no_vault_can_hold_is_made_portable() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let entry = phone.entry(1, "Odd names", true);
+    let names = [
+        "CON.txt",
+        "COM¹.txt",
+        "a:b?.pdf",
+        ".hidden",
+        "ends. ",
+        "nul",
+    ];
+    for (n, name) in names.iter().enumerate() {
+        fs::write(entry.join(FILES).join(format!("0{n} {name}")), [n as u8]).unwrap();
+    }
+    let result = phone.collect();
+    assert_eq!(
+        (result.waiting, &result.refused),
+        (0, &vec![]),
+        "{result:?}"
+    );
+    let tree = tree(&vault);
+    let note = note(&vault, &result.saved[0]);
+    for (n, asked) in names.iter().enumerate() {
+        let (path, _) = tree
+            .iter()
+            .find(|(_, bytes)| **bytes == [n as u8])
+            .unwrap_or_else(|| panic!("{asked} is missing: {:?}", tree.keys()));
+        let name = path.rsplit('/').next().unwrap();
+        pkm_core::attachments::check_attachment_name(name).unwrap();
+        assert!(note.contains(name), "{note}");
+    }
+    assert!(phone.queue_is_empty());
+}
+
+#[test]
+fn a_refused_file_does_not_hold_up_the_capture_and_waits_for_the_user() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let entry = phone.entry(1, "Trip", true);
+    fs::write(entry.join(FILES).join("01 Photo.jpg"), PHOTO).unwrap();
+    fs::create_dir(entry.join(CAMERA)).unwrap();
+    let big = entry.join(CAMERA).join("02 Big.jpg");
+    oversized(&big);
+    phone.entry(2, "After it", true);
+    let result = phone.collect();
+    assert_eq!(result.saved, ["Inbox/Trip.md", "Inbox/After it.md"]);
+    assert_eq!((result.waiting, &result.problem), (0, &None));
+    let refused = result.refused[0].clone();
+    assert_eq!(
+        (refused.name.as_str(), refused.note.as_str()),
+        ("Big.jpg", "Inbox/Trip.md")
+    );
+    let text = note(&vault, "Inbox/Trip.md");
+    assert!(text.contains("![[") && text.contains("Photo.jpg"), "{text}");
+    assert!(
+        text.contains("Big.jpg is not in this notebook: it is over 64 MB."),
+        "{text}"
+    );
+    assert!(big.is_file());
+
+    // Nothing more happens by itself, and trying in vain writes no second note.
+    let before = tree(&vault);
+    let again = phone.collect();
+    assert_eq!((again.saved.len(), &again.refused), (0, &result.refused));
+    let vain = retry_refused(phone.data(), phone.data(), &refused.id, &refused.file);
+    assert_eq!((vain.saved.len(), &vain.refused), (0, &result.refused));
+    assert_eq!(tree(&vault), before);
+
+    // Once it fits, it gets a note that leads back to the first one.
+    fs::write(&big, b"smaller").unwrap();
+    let taken = retry_refused(phone.data(), phone.data(), &refused.id, &refused.file);
+    assert_eq!(
+        (&taken.saved, taken.refused.len()),
+        (&vec!["Inbox/Big.md".to_owned()], 0)
+    );
+    let text = note(&vault, "Inbox/Big.md");
+    assert!(
+        text.contains("[[Trip]]") && text.contains("Big.jpg]]"),
+        "{text}"
+    );
+    assert!(phone.queue_is_empty());
+}
+
+#[test]
+fn a_refused_file_goes_only_when_the_user_discards_it() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let entry = phone.entry(1, "Two films", false);
+    oversized(&entry.join(FILES).join("01 One.mp4"));
+    oversized(&entry.join(FILES).join("02 Two.mp4"));
+    let refused = phone.collect().refused;
+    assert_eq!(refused.len(), 2);
+    let before = tree(&vault);
+    assert!(discard_refused(phone.data(), &refused[0].id, "03 None.mp4").is_err());
+    discard_refused(phone.data(), &refused[0].id, &refused[0].file).unwrap();
+    assert_eq!(phone.collect().refused, refused[1..]);
+    discard_refused(phone.data(), &refused[1].id, &refused[1].file).unwrap();
+    assert!(phone.queue_is_empty());
+    assert_eq!(tree(&vault), before);
+}
+
+/// Cut short after the note was written and before the entry said so.
+#[test]
+fn a_repeated_save_with_a_refused_file_writes_one_note() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let entry = phone.entry(1, "Once", true);
+    oversized(&entry.join(FILES).join("01 Film.mp4"));
+    phone.collect();
+    let before = tree(&vault);
+    let mut state: State = read_json(&entry.join(STATE)).unwrap();
+    state.note = None;
+    write_json(&entry.join(STATE), &state).unwrap();
+    assert_eq!(phone.collect().refused.len(), 1);
+    assert_eq!(tree(&vault), before);
+}
+
+#[test]
+fn a_share_cut_short_before_its_first_byte_is_named() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let entry = phone.entry(1, "", false);
+    fs::create_dir(entry.join(INCOMING)).unwrap();
+    fs::write(entry.join(INCOMING).join("01 film.mp4"), b"").unwrap();
+    let result = phone.collect();
+    assert_eq!(result.saved.len(), 1, "{result:?}");
+    let text = note(&vault, &result.saved[0]);
+    assert!(
+        text.contains("film.mp4 was not received completely"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_file_that_really_is_empty_is_kept() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let entry = phone.entry(1, "", true);
+    fs::write(entry.join(FILES).join("01 keep.txt"), b"").unwrap();
+    let result = phone.collect();
+    assert_eq!(result.saved.len(), 1, "{result:?}");
+    assert!(note(&vault, &result.saved[0]).contains("keep.txt]]"));
+    let empty = |(name, bytes): (&String, &Vec<u8>)| name.ends_with("keep.txt") && bytes.is_empty();
+    assert!(tree(&vault).iter().any(empty));
+}
+
+/// The vault the screen named, not only the one a first attempt reached.
+#[test]
+fn a_capture_waits_for_its_own_notebook() {
+    let phone = Phone::new();
+    let own = phone.vault("Own");
+    let registry = Registry::new(phone.data().to_path_buf());
+    let id = registry.list().remove(0).id;
+    let entry = phone.entry(1, "For my own", true);
+    let json = serde_json::json!({ "text": "For my own", "created": "2026-12-22T14:05:01+01:00", "ready": true, "vault": id });
+    fs::write(entry.join(ENTRY), json.to_string()).unwrap();
+    let other = phone.vault("Other");
+    let away = phone.data().join("away");
+    let waits = |code: &str| {
+        let result = phone.collect();
+        assert_eq!((result.saved.len(), result.waiting), (0, 1), "{result:?}");
+        assert!(
+            result.problem.as_ref().unwrap().starts_with(code),
+            "{result:?}"
+        );
+        assert!(tree(&other).is_empty());
+    };
+
+    fs::rename(&own, &away).unwrap();
+    waits("vault_away:");
+    fs::rename(&away, &own).unwrap();
+    registry.set_writable(&own, false).unwrap();
+    waits("vault_read_only:");
+    registry.set_writable(&own, true).unwrap();
+    assert_eq!(phone.collect().saved, ["Inbox/For my own.md"]);
+    assert!(own.join("Inbox/For my own.md").is_file());
+
+    // Taken off the list, it is no longer a notebook to wait for.
+    fs::create_dir_all(entry.join(FILES)).unwrap();
+    fs::write(entry.join(ENTRY), json.to_string()).unwrap();
+    registry.forget(&own).unwrap();
+    phone.collect();
+    assert!(other.join("Inbox/For my own.md").is_file());
+}
+
+/// Android brings a screen back whose capture the job saved meanwhile.
+#[test]
+fn a_screen_brought_back_does_not_reopen_a_saved_capture() {
+    let phone = Phone::new();
+    phone.vault("Notes");
+    let entry = phone.entry(93, "Not yet", false);
+    assert!(claim(phone.data(), &key(&entry)));
+    assert_eq!(phone.collect(), on_screen());
+    set_live(&key(&entry), false);
+    assert_eq!(phone.collect().saved.len(), 1);
+    assert!(!claim(phone.data(), &key(&entry)));
+    // Saved but for a refused file: the folder is there, the capture is not.
+    let entry = phone.entry(94, "Mostly", false);
+    oversized(&entry.join(FILES).join("01 Film.mp4"));
+    assert_eq!(phone.collect().refused.len(), 1);
+    assert!(!claim(phone.data(), &key(&entry)));
+    assert!(!claim(phone.data(), "../x"));
 }

@@ -40,6 +40,18 @@
                 android:contentDescription="@string/frostflake_capture_discard"
                 android:src="@drawable/frostflake_ic_close" />
         </LinearLayout>
+        <TextView
+            android:id="@+id/capture_refused"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:textColor="@color/frostflake_accent_ink"
+            android:textSize="15sp"
+            android:visibility="gone" />
         <EditText
             android:id="@+id/capture_text"
             android:layout_width="match_parent"
@@ -59,7 +71,7 @@
             android:textColorHint="@color/frostflake_text_muted"
             android:textSize="17sp" />
         <TextView
-            android:id="@+id/capture_receiving"
+            android:id="@+id/capture_state"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:padding="8dp"

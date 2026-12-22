@@ -405,9 +405,11 @@ happens to it, and leaves its queue only once its note is in the vault.
    its own, so it does not wait for the page. Every change goes to
    `files/captures/<id>/`: the text as it is typed, a photo written there by
    the camera app itself, a shared file copied there.
-2. Closing the screen marks the entry ready. `captures.rs`, called through JNI
-   without the page, writes it to the Inbox of the writable vault opened last,
-   through the same `capture_note` as every other surface, then removes it.
+2. Closing the screen writes the text durably, and only then hands the entry
+   over. If that write fails (no room on the phone) the sheet stays, says it
+   is not saved, and keeps the words. `captures.rs`, called through JNI
+   without the page, writes the entry to the Inbox of its notebook through the
+   same `capture_note` as every other surface, then removes it.
 3. A save that is cut short runs again. The capture's own time makes the batch
    id the same, so the note is replayed and not written twice; `state.json`
    names the vault and the files already imported.
@@ -416,6 +418,19 @@ happens to it, and leaves its queue only once its note is in the vault.
    The job also saves and closes a sheet left behind another app that long.
    An entry whose camera is still open is left alone.
 5. An entry that cannot be read is reported and kept, never treated as empty.
+6. A capture belongs to the notebook the sheet names: the writable one opened
+   last when it began. While that one is away or read-only it waits; only when
+   it was taken off the list does it go to another.
+7. A file the notebook refuses (over 64 MiB, say) does not hold up the rest.
+   The note names it and why; the file stays in the queue, and the sheet offers
+   to try again, share it to another app, or discard it. A name no vault can
+   hold (`CON.txt`) is made portable instead.
+8. Each shared file has its place in `incoming/` before the first is copied.
+   What is still there when the entry is saved was cut short, and the note
+   says so, also when nothing of it had arrived.
+9. A screen Android brings back never handles its first intent again. If its
+   capture was saved meanwhile it closes, or starts an empty one when a new
+   share or tap brought it back.
 
 A photo for an open note takes the same road: `PhotoActivity` puts it in the
 queue, the page inserts the embed, and the entry is removed when the note with

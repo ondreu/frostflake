@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { t } from "../../../packages/ui/src/i18n";
-import { setPhoneNative, type TakenPhoto } from "../../../packages/ui/src/phone-native";
+import { setPhoneNative, stillOnPhone, type Collected, type TakenPhoto } from "../../../packages/ui/src/phone-native";
 
 // The Android app's half of quick capture that runs in the page. The capture
 // screen itself is native (src-tauri/android) and needs none of this: it
@@ -8,7 +7,6 @@ import { setPhoneNative, type TakenPhoto } from "../../../packages/ui/src/phone-
 // the core to do so when it starts and when it comes back to the front, and
 // refreshes when something landed.
 
-type Collected = { saved: string[]; waiting: number; onScreen: number; problem: string | null };
 type Bridge = { postMessage: (message: string) => void; onmessage: ((event: { data: string }) => void) | null };
 type Answer = { type: "photo"; id: string | null } | { type: "capture" } | { type: "widget"; asked: boolean };
 
@@ -46,7 +44,10 @@ export function startPhoneNative() {
     async takePhoto(notePath): Promise<TakenPhoto | null> {
       const { id } = await ask("photo", {});
       if (!id) return null;
-      const toInbox = async () => { await invoke("photo_to_inbox", { id }); };
+      const toInbox = async () => {
+        const problem = stillOnPhone(await invoke<Collected>("photo_to_inbox", { id }));
+        if (problem) throw new Error(problem);
+      };
       try {
         const embed = await invoke<string>("import_photo", { id, notePath });
         return { embed, kept: () => invoke("release_photo", { id }), toInbox };
@@ -69,7 +70,7 @@ export function watchCaptures(changed: (problem: string | null) => void): () => 
     try {
       const result = await collectCaptures();
       if (!live) return;
-      const problem = result.waiting ? t("capture.waiting", "{count} captures are still on this phone and will be moved to the Inbox later.", { count: result.waiting }) : "";
+      const problem = stillOnPhone(result);
       if (result.saved.length || problem !== said) changed(problem || null);
       said = problem;
       // The capture screen has just closed and is still handing over.

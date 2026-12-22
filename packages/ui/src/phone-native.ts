@@ -3,13 +3,15 @@
 // start (apps/desktop/src/capture.ts); everywhere else there is none, and the
 // controls that need it are not shown.
 
+import { t } from "./i18n.ts";
+
 /** A photo already in the notebook, waiting for the note to take it. */
 export type TakenPhoto = {
   /** The text that shows it in a note. */
   embed: string;
   /** The note with the embed is saved. Until then the phone keeps the photo for the Inbox. */
   kept: () => Promise<void>;
-  /** The note cannot take it: it becomes a capture in the Inbox now. */
+  /** The note cannot take it: it becomes a capture in the Inbox now. Rejects, saying why, when it still waits on the phone. */
   toInbox: () => Promise<void>;
 };
 
@@ -21,6 +23,17 @@ export type PhoneNative = {
   /** Asks Android to put quick capture on the home screen; false when this launcher cannot be asked. */
   addWidget: () => Promise<boolean>;
 };
+
+/** One pass of the app over the captures on this phone. */
+export type Collected = { saved: string[]; waiting: number; onScreen: number; problem: string | null; refused: { name: string }[] };
+
+/** What is still only on this phone, in words; empty when everything is in the notebook. */
+export function stillOnPhone({ waiting, problem, refused }: Collected): string {
+  if (problem?.startsWith("vault_")) return t("capture.away", "{count} captures wait on this phone until their notebook can be written again.", { count: waiting });
+  if (waiting) return t("capture.waiting", "{count} captures are still on this phone and will be moved to the Inbox later.", { count: waiting });
+  const file = refused[0];
+  return file ? t("capture.refused", "{name} is only on this phone, not in your notebook. Open Quick capture to try again or discard it.", { name: file.name }) : "";
+}
 
 let native: PhoneNative | null = null;
 export const setPhoneNative = (next: PhoneNative | null) => { native = next; };

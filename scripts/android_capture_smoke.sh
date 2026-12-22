@@ -7,6 +7,7 @@
 #   ANDROID_SERIAL=emulator-5554 scripts/android_capture_smoke.sh [case ...]
 #
 # Cases: typed killed left share offline nobook photo camerakill cameradied discard
+#        full fullkeep recreated refused away files cutshort
 set -euo pipefail
 ADB=${ADB:-${ANDROID_HOME:-$HOME/pkm-android-build/sdk}/platform-tools/adb}
 PACKAGE=cz.frostflake.desktop
@@ -167,7 +168,108 @@ case_discard() { # the cross asks, and only then throws away
   tap "android:id/button1"; wait_for "an empty queue" 20 queue_empty; [ -z "$(inbox)" ] || die "a discarded capture was saved"
 }
 
-[ $# -gt 0 ] || set -- typed killed left share offline nobook photo camerakill cameradied discard
+# The entry's folder refuses every write, as a phone without room does.
+locked() { app "sh -c 'chmod $1 files/captures/*'"; }
+on_screen() {
+  "$ADB" shell "rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml" >/dev/null 2>&1
+  "$ADB" shell cat /data/local/tmp/ui.xml | grep -F "$1" >/dev/null
+}
+case_full() { # the last write fails: the words stay on screen, nothing says saved, and they can still be saved
+  fresh; start; type_text "Keep me"
+  locked 500; "$ADB" shell input text "%stoo"; sleep 3
+  "$ADB" logcat -c; tap "$PACKAGE:id/capture_save"; sleep 8; shot full
+  wait_for "the words on screen after a failed save" 5 on_screen "Keep me too"
+  wait_for "“Not saved”" 5 on_screen "Not saved"
+  [ -z "$(inbox)" ] || die "half of the capture was saved: $(inbox)"
+  locked 700; wait_for "the Save button" 10 tap "$PACKAGE:id/capture_save"
+  wait_for "the whole note" 40 in_inbox "Keep me too.md"
+  [ "$(inbox | grep -c .)" = 1 ] || die "more than one note: $(inbox)"
+}
+case_fullkeep() { # a failed write while typing shows at once, and again after a look at another app
+  fresh; start; type_text "First"
+  locked 500; "$ADB" shell input text "%sthen"
+  wait_for "“Not saved”" 10 on_screen "Not saved"
+  "$ADB" shell input keyevent KEYCODE_HOME; sleep 5
+  "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" >/dev/null
+  wait_for "the words again" 20 on_screen "First then"; on_screen "Not saved" || die "the screen no longer says so"
+  locked 700; tap "$PACKAGE:id/capture_save"; wait_for "the whole note" 40 in_inbox "First then.md"
+}
+case_recreated() { # shared, left, killed and saved by the job; then Android brings the screen back
+  fresh; start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "Only\ once"
+  wait_for "the shared words" 30 drafted "Only once"
+  "$ADB" shell input keyevent KEYCODE_HOME; sleep 6
+  wait_for "the saved state" 30 state_saved; kill_app
+  "$ADB" shell cmd jobscheduler run -f "$PACKAGE" 7201 >/dev/null
+  wait_for "the note" 60 in_inbox "Only once.md"; wait_for "an empty queue" 10 queue_empty
+  kill_app
+  # The same screen, with its saved state and its first intent, for a new capture.
+  start; if on_screen "Only once"; then die "the saved capture is back on screen"; fi
+  type_text "Another"; tap "$PACKAGE:id/capture_save"; wait_for "the new note" 40 in_inbox "Another.md"
+  [ "$(inbox | grep -c .)" = 2 ] || die "the share was saved twice: $(inbox)"
+}
+# One finished capture with a text, a good file and one over the 64 MiB cap.
+waiting_entry() {
+  local id=00000000000000000000000000000001
+  app "mkdir -p files/captures/$id/files"
+  printf '{"text":"%s","created":"2026-12-22T14:05:01+01:00","ready":true,"vault":"%s"}' "$1" "${2:-}" > "$TMP/capture.json"
+  "$ADB" push "$TMP/capture.json" /data/local/tmp/capture.json >/dev/null
+  app "cp /data/local/tmp/capture.json files/captures/$id/capture.json"
+  [ -z "${3:-}" ] || app "sh -c 'echo small > files/captures/$id/files/01\ small.txt; truncate -s 67108865 files/captures/$id/files/02\ film.mp4'"
+}
+case_refused() { # one file too large: the rest is saved, and the file waits for the user
+  fresh; waiting_entry "Holiday" "" yes; start
+  wait_for "the note" 60 in_inbox "Holiday.md"
+  app "cat vaults/Test/Inbox/Holiday.md" | grep "film.mp4 is not in this notebook: it is over 64 MB" >/dev/null || die "the note does not name the file"
+  wait_for "the row about the file" 20 on_screen "film.mp4 is only on this phone"; shot refused
+  tap "$PACKAGE:id/capture_refused"; sleep 3; shot refused_dialog; tap "android:id/button1"; sleep 5
+  [ -n "$(entries)" ] || die "a file still refused is gone"
+  [ "$(inbox | grep -c .)" = 1 ] || die "trying again wrote another note"
+  wait_for "the row again" 20 tap "$PACKAGE:id/capture_refused"; sleep 3; tap "android:id/button2"; sleep 3; shot refused_discard
+  [ -n "$(entries)" ] || die "discarded without asking"
+  tap "android:id/button1"; wait_for "an empty queue" 20 queue_empty
+  "$ADB" shell input keyevent KEYCODE_BACK
+}
+case_away() { # its own notebook is away: it waits, although another could take it
+  fresh; app "mkdir -p vaults/Other"
+  sed 's|]$|,{"id":"ffeeddccbbaa99887766554433221100","name":"Other","kind":"app","writable":true,"last_opened":9,"location":"/data/user/0/'"$PACKAGE"'/vaults/Other"}]|' "$TMP/vaults.json" > "$TMP/two.json"
+  "$ADB" push "$TMP/two.json" /data/local/tmp/vaults.json >/dev/null; app "cp /data/local/tmp/vaults.json vaults.json"
+  app "mv vaults/Test vaults/Away"; waiting_entry "Mine" 00112233445566778899aabbccddeeff; start; sleep 5
+  [ -n "$(entries)" ] || die "the capture went to another notebook: $(app "find vaults/Other -name '*.md'")"
+  "$ADB" shell input keyevent KEYCODE_BACK; sleep 2; start # the keyboard is back at once
+  "$ADB" shell input keyevent KEYCODE_BACK; "$ADB" shell input keyevent KEYCODE_BACK; sleep 2
+  app "mv vaults/Away vaults/Test"; start; wait_for "the note" 40 in_inbox "Mine.md"; "$ADB" shell input keyevent KEYCODE_BACK
+}
+
+# share_file NAME BYTES: another app hands over a file from the phone's media store.
+share_file() {
+  local id
+  "$ADB" shell "head -c $2 /dev/zero > '/sdcard/Download/$1'"
+  "$ADB" shell content call --method scan_volume --uri content://media --arg external_primary >/dev/null; sleep 3
+  id=$("$ADB" shell content query --uri content://media/external/file --projection _id:_display_name | tr -d '\r' | sed -n "s/.*_id=\([0-9]*\), _display_name=$1\$/\1/p" | tail -1)
+  [ -n "$id" ] || die "the media store does not know $1"
+  "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" -a android.intent.action.SEND -t application/octet-stream \
+    --eu android.intent.extra.STREAM "content://media/external/file/$id" -d "content://media/external/file/$id" --grant-read-uri-permission >/dev/null
+}
+received() { [ -n "$(app "find files/captures -path '*/files/*' -name '*$1'" 2>/dev/null)" ]; }
+case_files() { # a reserved name and a file that really is empty
+  fresh; share_file CON.txt 5; wait_for "the file" 60 received CON.txt; shot files
+  share_file nothing.txt 0; wait_for "the first note" 60 in_inbox "_CON.md"
+  wait_for "the empty file" 60 received nothing.txt
+  wait_for "the Save button" 10 tap "$PACKAGE:id/capture_save"; wait_for "the second note" 60 in_inbox "nothing.md"
+  [ "$(app "find vaults/Test -name '_CON.txt' -size 5c -o -name 'nothing.txt' -size 0" | grep -c .)" = 2 ] || die "a file is missing"
+  wait_for "an empty queue" 10 queue_empty
+}
+receiving_now() { [ -n "$(app "find files/captures -path '*/incoming/*' -type f" 2>/dev/null)" ]; }
+case_cutshort() { # killed while a file comes in: the note says which
+  fresh; share_file film.mp4 60000000; wait_for "the copy" 60 receiving_now; kill_app
+  receiving_now || die "the copy was over too soon for this test"
+  "$ADB" shell input keyevent KEYCODE_HOME; "$ADB" shell cmd jobscheduler run -f "$PACKAGE" 7201 >/dev/null 2>&1 || true
+  start; wait_for "a note" 60 one_note
+  app "sh -c 'cat vaults/Test/Inbox/*.md'" | grep "was not received completely" >/dev/null || die "the note does not name the file"
+}
+one_note() { [ "$(inbox | grep -c .)" = 1 ]; }
+
+[ $# -gt 0 ] || set -- typed killed left share offline nobook photo camerakill cameradied discard full fullkeep recreated refused away files cutshort
 for name in "$@"; do
   "case_$name"
   echo "ok $name"

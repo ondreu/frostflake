@@ -1,8 +1,11 @@
 package cz.frostflake.desktop
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 
 /**
@@ -16,8 +19,15 @@ class PhotoActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val before = state?.getString("id")?.let { CaptureEntry.open(this, it) }
-        if (before != null) {
+        if (state != null) {
+            // Brought back by Android. Its photo may be in the Inbox by now; it
+            // is never taken twice.
+            val before = state.getString("id")?.let { CaptureEntry.open(this, it) }
+            if (before == null || !FrostflakeCore.claim(this, before.id)) {
+                CaptureBridge.photoTaken(null)
+                finish()
+                return
+            }
             entry = before
             photo = state.getString("photo").orEmpty()
             return
@@ -26,7 +36,6 @@ class PhotoActivity : Activity() {
         photo = ""
         try {
             entry.write("", ready = false, durable = true)
-            FrostflakeCore.setLive(entry.id, true)
             val file = entry.newPhoto()
             photo = file.name
             CaptureJob.schedule(this, CaptureJob.LATER)
@@ -34,7 +43,9 @@ class PhotoActivity : Activity() {
             startActivityForResult(CaptureActivity.cameraIntent(this, file), 1)
         } catch (error: Exception) {
             entry.discard()
-            Toast.makeText(this, R.string.frostflake_capture_no_camera, Toast.LENGTH_LONG).show()
+            entry.release()
+            val words = if (error is ActivityNotFoundException) R.string.frostflake_capture_no_camera else R.string.frostflake_capture_photo_failed
+            Toast.makeText(this, words, Toast.LENGTH_LONG).show()
             CaptureBridge.photoTaken(null)
             finish()
         }
@@ -42,6 +53,7 @@ class PhotoActivity : Activity() {
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
+        if (!::entry.isInitialized) return
         state.putString("id", entry.id)
         state.putString("photo", photo)
     }
@@ -55,18 +67,17 @@ class PhotoActivity : Activity() {
         val somewhere = taken || (result == RESULT_OK && entry.photo(photo).length() > 0)
         if (!somewhere) {
             entry.discard()
-            FrostflakeCore.setLive(entry.id, false)
+            entry.release()
             if (result == RESULT_OK) Toast.makeText(this, R.string.frostflake_capture_photo_failed, Toast.LENGTH_LONG).show()
             CaptureBridge.photoTaken(null)
         } else if (!CaptureBridge.photoTaken(entry.id)) {
             val app = applicationContext
             CaptureEntry.work.execute {
-                entry.write("", ready = true, durable = true)
-                FrostflakeCore.setLive(entry.id, false)
-                FrostflakeCore.collect(app)
+                entry.release()
+                val message = entry.outcome(try { FrostflakeCore.collect(app) } catch (error: Exception) { null })
+                Handler(Looper.getMainLooper()).post { Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
             }
             CaptureJob.schedule(app, CaptureJob.SOON)
-            Toast.makeText(this, R.string.frostflake_capture_photo_inbox, Toast.LENGTH_LONG).show()
         }
         finish()
     }
