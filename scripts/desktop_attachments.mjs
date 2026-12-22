@@ -13,6 +13,7 @@
 //   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
 //   tauri-driver &   # listens on 127.0.0.1:4444
 //   node scripts/desktop_attachments.mjs apps/desktop/src-tauri/target/debug/pkm-desktop
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import { createServer } from "node:http";
@@ -153,7 +154,7 @@ class Window {
     // WebKitWebDriver does not scroll nested scroll areas (the context panel)
     // before its interactability check, so bring the element into view first.
     await this.call("POST", "/execute/sync", {
-      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
       args: [{ [ELEMENT]: element }],
     });
     await this.call("POST", `/element/${element}/click`, {});

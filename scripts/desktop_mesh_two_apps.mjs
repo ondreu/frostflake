@@ -10,6 +10,7 @@
 //   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
 //   tauri-driver &   # listens on 127.0.0.1:4444
 //   node scripts/desktop_mesh_two_apps.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/examples/local_relay
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -47,7 +48,10 @@ class Window {
   css(selector) { return this.find("css selector", selector); }
   button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
-  click(element) { return this.call("POST", `/element/${element}/click`, {}); }
+  async click(element) {
+    await this.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
+    return this.call("POST", `/element/${element}/click`, {});
+  }
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
   async fill(selector, text) {

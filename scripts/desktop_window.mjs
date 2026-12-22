@@ -8,6 +8,7 @@
 //   cargo build --locked -p pkm-mcp
 //   tauri-driver &   # listens on 127.0.0.1:4444
 //   node scripts/desktop_window.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/pkm-mcp
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -110,7 +111,7 @@ class Window {
     // WebKitWebDriver does not scroll nested scroll areas (the context panel)
     // before its interactability check, so bring the element into view first.
     await this.call("POST", "/execute/sync", {
-      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
       args: [{ [ELEMENT]: element }],
     });
     await this.call("POST", `/element/${element}/click`, {});

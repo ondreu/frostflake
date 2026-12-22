@@ -7,6 +7,7 @@
 //   node scripts/desktop_sourceview_loop.mjs PKM_DESKTOP [--runs 50] [--gap 0]
 //     [--mode old|fixed]
 // Needs tauri-driver on TAURI_DRIVER_URL (default 127.0.0.1:4444) and DISPLAY.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
@@ -53,7 +54,7 @@ class Window {
   // Mirrors Window.click in desktop_window.mjs (scroll into view, then click).
   async click(element) {
     await this.call("POST", "/execute/sync", {
-      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
       args: [{ [ELEMENT]: element }],
     });
     await this.call("POST", `/element/${element}/click`, {});

@@ -6,6 +6,7 @@
 // symlinked path, a non-ASCII folder and an already synced open vault.
 //
 //   node scripts/desktop_create_vault.mjs PKM_DESKTOP [EXTRA=1]
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -57,7 +58,7 @@ class Window {
   }
   click(element) {
     return this.call("POST", "/execute/sync", {
-      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
       args: [{ [ELEMENT]: element }],
     }).then(() => this.call("POST", `/element/${element}/click`, {}));
   }

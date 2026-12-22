@@ -10,6 +10,7 @@
 // 50070119946). Mark the outgoing document before reloading and wait for a
 // fresh one; retry transient lookups around the click as a second guard.
 // The helpers are exported for the deterministic unit test.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,6 +54,7 @@ export async function clickReady(window, selector, { attempts = 20, delay = 100,
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const found = await window.css(selector);
+      await window.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
       await window.call("POST", `/element/${found[ELEMENT]}/click`, {});
       return attempt;
     } catch (error) {
