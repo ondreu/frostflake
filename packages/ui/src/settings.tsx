@@ -4,6 +4,7 @@ import { Icon, type IconName } from "./icons";
 import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
+import { readPhoneHome, writePhoneHome } from "./home-choice";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { CustomiseSections } from "./panel-sections";
@@ -536,12 +537,16 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
 
 function WorkspacePage({ children }: { children?: ReactNode }) {
   const { settings, update } = useSettings();
+  // The phone keeps its own home page (home-choice.ts).
+  const workspace = !document.querySelector(".phone-shell");
+  const [phoneHome, setPhoneHome] = useState(readPhoneHome);
   const ambient = t("settings.hearthAmbient", "Hearth ambient effects");
   const snowfall = t("welcome.snowfall", "Snowfall");
   return <>
     <SetCard title={t("settings.card.home", "Home")}>
       <Row title={homeTitle}>
-        <Choice label={homeTitle} value={settings.home} onChange={(home) => update({ home })} options={HOME_CHOICES} />
+        {workspace ? <Choice label={homeTitle} value={settings.home} onChange={(home) => update({ home })} options={HOME_CHOICES} />
+          : <Choice label={homeTitle} value={phoneHome} onChange={(home) => { writePhoneHome(home === "hearth" ? "hearth" : "quick"); setPhoneHome(readPhoneHome()); }} options={HOME_CHOICES} />}
       </Row>
       <Row title={ambient} hint={t("settings.hearthAmbientHint", "Soft light and embers behind the cards.")}>
         <Toggle label={ambient} on={settings.hearthAmbient} onChange={(hearthAmbient) => update({ hearthAmbient })} />

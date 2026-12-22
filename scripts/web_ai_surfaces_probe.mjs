@@ -8,6 +8,7 @@
 //     [--screenshots] [--dark] [--store opfs|indexeddb]
 //
 // Set FROSTFLAKE_TEST_DIST to probe a bundle outside apps/web/dist.
+import { openScreen } from "./web_phone.mjs";
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
@@ -139,7 +140,10 @@ try {
       } else {
         await attempt(`${label} full-screen workspace`, async () => {
           const dock = page.locator('nav[aria-label="Main"]');
-          await dock.getByRole("button", { name: "AI", exact: true }).click();
+          // AI is a tile on Home; its icon is read there, before it opens.
+          await openScreen(page, "Home");
+          const aiIcon = await page.locator('[data-tile="agent"] svg path').first().getAttribute("d");
+          await openScreen(page, "AI");
           await page.locator(".ai-workspace").waitFor({ timeout: 20000 });
           await settle(page);
           const dockTop = (await dock.boundingBox()).y;
@@ -147,8 +151,7 @@ try {
           assert.ok(state.root.bottom >= dockTop - 24, `${label}: the workspace reaches the dock (${state.root.bottom.toFixed(0)} vs ${dockTop.toFixed(0)})`);
           assert.equal(state.history, null, `${label}: the history starts hidden`);
           assert.ok(state.thread.w >= viewport.width * 0.85, `${label}: the chat takes the width`);
-          const aiIcon = await dock.getByRole("button", { name: "AI", exact: true }).locator("svg path").getAttribute("d");
-          assert.equal(aiIcon, state.starterIcon, `${label}: the AI tab uses the chat icon, as on desktop, not Quick access's spark`);
+          assert.equal(aiIcon, state.starterIcon, `${label}: the AI tile uses the chat icon, as on desktop, not Quick access's spark`);
           await shot(page, "phone-workspace");
           return "reaches the dock, chat icon";
         });

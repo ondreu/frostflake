@@ -8,6 +8,7 @@
 //
 // Set FROSTFLAKE_TEST_DIST to probe a bundle outside apps/web/dist. Locally a
 // browser executable can be supplied with FF_CHROMIUM_PATH / FF_FIREFOX_PATH.
+import { openScreen } from "./web_phone.mjs";
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
@@ -102,8 +103,8 @@ async function openNote(page, path, phone = false) {
   await settle(page);
 }
 async function openGraph(page, phone = false) {
-  if (phone) await phoneExplorer(page);
-  await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+  if (phone) await openScreen(page, "Graph");
+  else await page.getByRole("button", { name: "Graph", exact: true }).first().click();
   await page.locator(".graph-tools").waitFor({ timeout: 20000 });
   await page.locator(".graph-node").first().waitFor({ timeout: 20000 });
   await settle(page);

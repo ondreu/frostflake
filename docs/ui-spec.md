@@ -336,23 +336,42 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
 
 ## Mobile
 
-One app with a bottom dock: Home (Hearth only when Hearth is chosen), Inbox,
-Tasks, Daily, Agent. The single home button beside Search opens Hearth by
-default or Quick access when selected in Settings; the dock carries no second
-Hearth entry, and neither home screen is removed.
+Made for one hand (user, December 22, 2026): everything used often sits at the
+bottom, every menu is a bottom sheet, and Android's back steps out of one
+thing at a time. Android and the mobile web share it. Styles: `phone.css`.
 
-- **Home**: explorer (Files / Tags / Objects), Graph pill, sync pill,
-  settings, search, and a floating new-object button.
-- **Editor**: a floating top pill (back, title, sync, more) and a bottom
-  toolbar. The toolbar has three states: compact (default, the important
-  tools), half open (swipe up), full open (swipe up again). The left edge
-  tab of the prototype is dropped; back is the top pill's button. Vertical
-  tabs may come later.
-- **Graph, Canvas**: full screen from Home.
-- **Agent**: full-screen chat.
-- **Settings**: full screen, search and the same groups as a list, where each category opens as a
-  nested full-screen page with a back button, not a dialog window (user
-  review of the first APK, December 10).
+- **Dock**: Home, Explorer (Objects in an object notebook), the add button,
+  Tasks, Daily. When Tasks or Daily is off, Inbox takes its place. Inbox, AI
+  and Graph are tiles on Home. Nothing is without a way to it.
+- **Home**: Quick access (tiles, pinned notes, notes opened last) or Hearth.
+  In Hearth a card's ⋯ menu, Add a card and its setup are bottom sheets.
+  The phone keeps its own choice, Quick access unless Hearth was chosen: Home
+  → More → Home page, or Settings → Workspace on the phone. Hearth's cards stay
+  saved either way. "Find a note" sits above the dock. More also has Settings,
+  Trash and Sync.
+- **Explorer**: the tree with Files / Tags / Databases at the bottom. New
+  folder, base, drawing and import are in More. A long press opens a row's
+  actions in a sheet. An object notebook shows its types as tiles with counts;
+  kinds without a file are folded. A type's list has "New <type>" at the bottom.
+- **Note**: the title appears in the top line once it has scrolled away,
+  beside the save and sync state. The bottom bar has Back, AI (Search while no
+  model is set up), add, Links with the backlink count, and More. Under the title
+  one chip opens the properties in a sheet; an object also has a type chip.
+  Opening a note with text does not bring up the keyboard; a tap starts writing.
+- **Toolbar**: on the keyboard, edge to edge, in place of the bottom bar while
+  writing; the same for Preview and Source. Three states: one row, two rows,
+  every tool with its name. Insert, Style and block, and Link open sheets.
+- **AI on a note**: a sheet with the note attached; Full screen goes to the AI
+  screen and back returns to the note. Changes still ask first.
+- **Search**: the field is on the keyboard and the best result right above it;
+  one row per note, matches marked, then commands (`/` lists them all).
+- **Add**: with an Inbox, quick capture in one field; unsent text stays on the
+  device until it is saved. Below it, the other things to create. Without an
+  Inbox the button opens that list.
+- **Back**: keyboard, then sheet, then the previous note, then the screen the
+  note was opened from, then Home, then out of the app.
+- **Graph, Canvas**: full screen. **Settings**: full screen, search and the
+  same groups as a list; each category opens as a nested page with a back button.
 
 ## Delivery order
 

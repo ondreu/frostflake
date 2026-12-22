@@ -16,6 +16,7 @@ import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
+import "../../../packages/ui/src/phone.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
@@ -459,7 +460,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   defer(() => { performance.mark("ff:vault:sync-start"); void syncStart.start(); });
   defer(() => { performance.mark("ff:vault:conflicts-start"); void conflicts.refresh(); });
   root.render(
-    <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
+    <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? directory?.id ?? `spike-${store.kind}`}
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
       vaultSwitcher={vault ? webVaultHost(vaults, undefined, core, vault) : undefined}
       sidebar={legacy !== null ? (context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} /> : undefined}

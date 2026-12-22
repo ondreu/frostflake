@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Phone layout in Chromium: bottom dock, one-view navigation, the note's top
-// pill and its more menu, the three-state Markdown toolbar, byte-safe edit,
+// Phone layout in Chromium: bottom dock and Home's tiles, one-view navigation,
+// the note's bottom bar and sheets, system back, the three-state toolbar, byte-safe edit,
 // search panel and history back. Screenshots go to test-results, not
 // the repository.
 //
@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
+import { homeMenu, openCreate, openPhoneSettings, openScreen } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -98,11 +99,10 @@ async function openNote(page) {
   await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor({ state: "attached" });
 }
 
-/** Chooses an entry of the note screen's more menu (the pill's three dots). */
+/** Chooses an entry of the note screen's more menu (the bottom bar's three dots). */
 async function chooseMenu(page, role, name) {
   const more = page.locator('button.phone-icon[aria-label="More"]');
   await more.click();
-  assert.equal(await more.getAttribute("aria-expanded"), "true");
   await page.getByRole("menu", { name: "More" }).getByRole(role, { name, exact: true }).click();
 }
 
@@ -136,24 +136,28 @@ try {
   assert.equal(await page.locator(".phone-list").count(), 1, "the explorer dock opens the note list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
-  // The dock: Hearth, Inbox, Capture, Tasks, Daily, and AI, in that order (the web
-  // host lists tasks and daily notes, and the inbox is on by default).
+  // The dock: Home, Explorer, the add button, Tasks and Daily; the other screens are tiles on Home.
   const dock = page.getByRole("navigation", { name: "Main" });
   // Inbox and Tasks gain their counts once the notes load, so the labels are
   // compared without them.
   const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
-  assert.deepEqual(await dockLabels(), ["Hearth", "Inbox", "Capture", "Tasks", "Daily", "Graph", "AI", "Explorer"]);
+  assert.deepEqual(await dockLabels(), ["Home", "Explorer", "", "Tasks", "Daily"]);
+  const addBox = await dock.getByRole("button", { name: "Add", exact: true }).boundingBox();
+  assert.ok(Math.abs(addBox.x + addBox.width / 2 - 206) <= 2 && addBox.width >= 48, `the add button is in the middle: ${JSON.stringify(addBox)}`);
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
-  const inboxCount = await badge("Inbox");
+  await openScreen(page, "Home");
+  const tiles = page.locator(".phone-tiles");
+  assert.deepEqual((await tiles.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, "")), ["Inbox", "AI", "Graph"]);
+  const inboxCount = Number(await tiles.getByRole("button", { name: /^Inbox/ }).locator("em.badge").textContent({ timeout: 10_000 }));
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
   assert.ok(await badge("Tasks") > 0, "the Tasks badge counts open tasks");
   assert.equal(await dock.getByRole("button", { name: /^Daily/ }).locator("em.badge").count(), 0, "Daily has no badge");
   assert.equal(await page.locator(".phone-list .inbox-open, .phone-list .daily-open, .phone-list .tasks-open").evaluateAll(
-    (rows) => rows.filter((row) => getComputedStyle(row).display !== "none").length), 0, "Hearth leaves Inbox, Tasks and Daily to the dock");
+    (rows) => rows.filter((row) => getComputedStyle(row).display !== "none").length), 0, "the explorer leaves Inbox, Tasks and Daily to the dock and Home");
 
   // Inbox: the captures the badge counts, as the desktop view lists them.
-  await dock.getByRole("button", { name: /^Inbox/ }).click();
-  assert.equal(await dock.getByRole("button", { name: /^Inbox/ }).getAttribute("aria-current"), "page");
+  await openScreen(page, "Inbox");
+  assert.equal(await dock.getByRole("button", { name: "Home", exact: true }).getAttribute("aria-current"), "page", "a tile's screen belongs to Home");
   await page.locator(".phone-tab .inbox-view").waitFor();
   await page.locator(".phone-tab .inbox-row").first().waitFor();
   assert.equal(await page.locator(".phone-tab .inbox-row").count(), inboxCount);
@@ -174,18 +178,28 @@ try {
   assert.equal(await page.getByRole("group", { name: "Dates" }).count(), 1, "the header has a scrollable date strip");
   await page.screenshot({ path: join(outDir, "phone-daily.png") });
   // Typing saves, and the phone shows the status in the view.
+  // The tab does not bring up the keyboard over the dock; a tap starts writing.
+  assert.equal(await page.evaluate(() => document.activeElement?.closest(".ProseMirror") ?? null), null);
+  await day.locator(".ProseMirror").click();
   await page.waitForFunction(() =>
     document.activeElement?.closest(".ProseMirror") !== null);
+  await page.locator(".phone-tools").waitFor();
+  assert.equal(await dock.isVisible(), false, "the toolbar takes the dock's place while writing");
   await page.keyboard.type("Phone note");
   await page.keyboard.press("Escape");
   await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
   await page.locator(".daily-status").getByText("Saved.").waitFor();
-  await dock.getByRole("button", { name: "AI", exact: true }).click();
+  await openScreen(page, "AI");
   await page.getByRole("status").getByText("Not connected").waitFor();
-  assert.equal(await dock.getByRole("button", { name: "AI", exact: true }).getAttribute("aria-current"), "page");
   assert.equal(await page.locator(".phone-list").count(), 0);
-  await dock.getByRole("button", { name: "Hearth" }).click();
+  // Hearth is a choice of the phone's home page, one step back closes each sheet.
+  await homeMenu(page, "Home page");
+  await page.getByRole("menuitemradio", { name: "Hearth", exact: true }).click();
   await page.locator(".phone-tab .hearth").waitFor();
+  assert.equal(await page.locator(".phone-tiles").count(), 1, "Hearth carries the tiles too");
+  await homeMenu(page, "Home page");
+  await page.getByRole("menuitemradio", { name: "Quick access", exact: true }).click();
+  await page.locator(".phone-quick").waitFor();
   await dockExplorer(page).click();
   await page.locator(".phone-list").waitFor();
 
@@ -202,8 +216,37 @@ try {
   await page.goBack();
   await page.locator(".phone-list").waitFor();
 
-  // Settings is reachable from the list and fits the phone.
-  await page.getByRole("button", { name: "Settings" }).click();
+  // Back closes a sheet and stays on the screen; the same from a tab leads Home.
+  await openNote(page);
+  await page.locator('button.phone-icon[aria-label="More"]').click();
+  await page.getByRole("menu", { name: "More" }).waitFor();
+  await page.goBack();
+  await page.getByRole("menu", { name: "More" }).waitFor({ state: "detached" });
+  assert.equal(await page.locator(".phone-doc").count(), 1, "back closed only the sheet");
+  await page.goBack();
+  await page.locator(".phone-list").waitFor();
+  await dock.getByRole("button", { name: /^Tasks/ }).click();
+  await page.goBack();
+  await page.locator(".phone-quick").waitFor();
+
+  // Quick capture keeps unsent text over a close and a reload, then saves it to the Inbox.
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const thought = page.getByRole("textbox", { name: "Capture", exact: true });
+  await thought.fill("Buy milk\nand bread");
+  await page.goBack();
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  assert.equal(await thought.inputValue(), "Buy milk\nand bread", "the unsent capture is still there");
+  await page.getByRole("button", { name: "Save to Inbox" }).click();
+  await thought.waitFor({ state: "detached" });
+  const captured = (await page.evaluate(() => window.pkmSpike.store.list())).filter((path) => /^Inbox\/.*Buy milk/i.test(path));
+  assert.equal(captured.length, 1, `one capture was saved: ${captured}`);
+  assert.match((await bytes(page, captured[0])).toString("utf8"), /and bread/);
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("pkm-capture-draft")).length), 0, "the draft is gone once saved");
+
+  // Settings is in Home's menu and fits the phone.
+  await openPhoneSettings(page);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
   const appearance = settings.getByRole("button", { name: "Appearance" });
@@ -216,18 +259,26 @@ try {
   await page.waitForFunction(() => document.activeElement?.textContent.trim() === "Appearance");
   await settings.getByRole("button", { name: "Close settings" }).click();
   await settings.waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Settings");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "More");
 
   // List -> note -> search panel -> back to the note.
   await openNote(page);
-  // The pill has no Search button; Search is an entry of its more menu.
-  assert.equal(await page.getByRole("button", { name: "Search", exact: true }).count(), 0, "the note screen has no Search button");
+  assert.equal(await page.locator(".ProseMirror:focus").count(), 0, "opening a note to read does not bring up the keyboard");
+  // Without an AI model the bar's second place is Search; it is in More either way.
+  assert.equal(await page.locator(".phone-bar").getByRole("button", { name: "Search", exact: true }).count(), 1);
   await chooseMenu(page, "menuitem", "Search");
   await page.locator(".mobile-search").waitFor();
   await page.getByLabel("Search notes").fill("cafe");
   const accentHit = page.locator(".mobile-search-hit").first();
   await accentHit.waitFor();
-  assert.match(await accentHit.textContent(), /café/);
+  assert.match(await accentHit.textContent(), /café/i);
+  const fieldBox = await page.locator(".phone-find-field").boundingBox();
+  await page.waitForFunction(() => {
+    const hits = [...document.querySelectorAll(".mobile-search-hit")].map((hit) => hit.getBoundingClientRect().top);
+    return hits.length > 1 && hits[0] === Math.max(...hits);
+  });
+  const best = await accentHit.boundingBox();
+  assert.ok(best.y + best.height <= fieldBox.y + 1 && best.y + best.height > fieldBox.y - 40, "the best result sits right above the field");
   await page.getByLabel("Search notes").fill("Zoë");
   const bodyHit = page.locator(".mobile-search-hit").first();
   await bodyHit.waitFor();
@@ -266,7 +317,7 @@ try {
   await handle.click();
   assert.equal(await toolbar.getAttribute("data-state"), "full");
   assert.equal(await rowCount(), 1, "full is one grid");
-  assert.equal(await toolCount(), 8, "full shows every tool");
+  assert.equal(await toolCount(), 14, "full shows every tool");
   await handle.click();
   assert.equal(await toolbar.getAttribute("data-state"), "compact");
   const swipe = async (dy) => {
@@ -312,7 +363,7 @@ try {
   await page.screenshot({ path: join(outDir, "phone-dark.png") });
   await context.close();
 
-  // New objects on the phone: the floating button on Home (the sidebar's own
+  // New objects on the phone: the dock's add button (the sidebar's own
   // button stays hidden), the explorer's Files / Tags / Databases switch, and a
   // sheet that creates a Person from the fixture's synthetic type.
   const objects = await openPhone(browser, url);
@@ -320,9 +371,8 @@ try {
   const home = objects.page;
   await dockExplorer(home).click();
   await home.locator('nav[aria-label="Files"]').waitFor();
-  await home.getByRole("button", { name: "New object", exact: true }).waitFor();
   assert.equal(await home.locator(".phone-list .new-object-row:visible").count(), 0,
-    "Home shows the floating button, not the sidebar's");
+    "the add button is in the dock, not in the list");
   const switcher = home.getByRole("group", { name: "Explorer mode" });
   assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Databases"]);
   await switcher.getByRole("button", { name: "Tags", exact: true }).tap();
@@ -335,8 +385,7 @@ try {
   await switcher.getByRole("button", { name: "Files" }).click();
   await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });
-  await home.getByRole("button", { name: "New object", exact: true }).click();
-  await home.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
+  await (await openCreate(home)).getByRole("menuitem", { name: "Person", exact: true }).click();
   const graceNote = "People/New Person.md";
   await home.locator(`.phone-doc .note-header[data-path="${graceNote}"]`).waitFor({ state: "attached" });
   assert.equal(await home.getByRole("dialog", { name: "New object" }).count(), 0,
@@ -400,13 +449,11 @@ try {
   assert.deepEqual(drawingPage.errors, []);
   await drawingPhone.context.close();
 
-  // Graph on the phone is one dock tap away: the canvas and the toolbar open
+  // Graph on the phone is one tap from Home: the canvas and the toolbar open
   // at 412 px, and no toolbar control covers the note counter.
   const graphPhone = await openPhone(browser, url);
   await importFixture(graphPhone.page);
-  const graphDock = graphPhone.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Graph", exact: true });
-  assert.equal(await graphDock.count(), 1, "the phone dock has a Graph item");
-  await graphDock.click();
+  await openScreen(graphPhone.page, "Graph");
   const graph = graphPhone.page.locator(".glacier-graph");
   await graph.waitFor();
   await graph.locator(".graph-stage").waitFor();
@@ -452,8 +499,7 @@ try {
   await importFixture(slash.page);
   await slash.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Daily/ }).click();
   const slashDay = slash.page.locator(".daily-editor");
-  // The empty note places its caret, but only after its first sync; wait
-  // for the editor to hold focus before typing the slash query.
+  await slashDay.locator(".ProseMirror").click();
   await slash.page.waitForFunction(() =>
     document.activeElement?.closest(".ProseMirror") !== null);
   await slash.page.keyboard.type("/task");

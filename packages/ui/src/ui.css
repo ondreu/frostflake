@@ -84,12 +84,6 @@ svg.icon {
     padding: max(6px, env(safe-area-inset-top)) 0 0 6px;
   }
   .phone-home h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.03em; }
-  .phone-pills { display: flex; align-items: center; gap: 8px; padding: 4px 0 12px; }
-  .phone-search-pill {
-    flex: 1; min-width: 0; justify-content: flex-start; gap: 8px; padding: 0 14px;
-    border-radius: var(--pill); background: var(--panel-2); color: var(--muted); font-weight: 500;
-  }
-  .phone-search-pill:hover { background: var(--panel-3); filter: none; }
   /* A task's checkbox keeps its drawn size; the touch target grows around it. */
   .phone-shell button.tcheck { min-height: 0; }
   .phone-shell button.tcheck::before { content: ""; position: absolute; inset: -14px; }
@@ -113,48 +107,15 @@ svg.icon {
     border-radius: var(--pill); background: var(--color-accent); color: var(--color-on-accent);
     font: 700 9px/15px var(--font); text-align: center;
   }
-  .phone-doc { position: relative; display: flex; flex-direction: column; overflow: hidden; padding-top: calc(64px + env(safe-area-inset-top)); }
-  .phone-pill {
-    position: absolute; z-index: 20; top: calc(8px + env(safe-area-inset-top)); left: 10px; right: 10px;
-    display: flex; align-items: center; gap: 2px; min-height: 48px; padding: 2px 4px;
-    background: var(--panel); border-radius: var(--pill); border: 1px solid var(--line); box-shadow: var(--shadow);
-  }
-  .phone-pill .phone-title { font-size: 14px; }
+  .phone-doc { position: relative; display: flex; flex-direction: column; overflow: hidden; }
   .phone-icon .dots-icon { stroke-width: 3.4; }
-  .phone-pill .pill-status { flex: none; padding: 0 8px; font-size: 11px; }
-  .phone-menu { position: relative; flex: none; }
-  .phone-menu-list {
-    position: absolute; right: 0; top: calc(100% + 10px); z-index: 30; min-width: 230px; display: grid; gap: 2px;
-    padding: 6px; background: var(--panel); border-radius: var(--r-card); box-shadow: var(--shadow-lg);
-  }
-  .phone-shell .phone-menu-list button {
-    justify-content: flex-start; gap: 10px; padding: 0 12px; border-radius: var(--r-ctrl);
-    background: none; color: var(--ink); font-weight: 500;
-  }
-  .phone-menu-list button:hover:not(:disabled) { background: var(--panel-2); filter: none; }
-  .phone-menu-list button:disabled { color: var(--faint); }
-  .phone-menu-list button > span:not(.menu-gap) { flex: 1; text-align: left; }
-  .phone-menu-list .menu-gap { width: 16px; flex: none; }
-  .phone-menu-list .menu-check { color: var(--accent-ink); }
   .phone-status { flex: none; max-width: none; margin: 2px 16px 6px; white-space: normal; }
   .phone-doc .doc-scroll { flex: 1; overflow: auto; padding: 0 14px calc(var(--toolbar-h, 0px) + 40px + var(--keyboard-inset, 0px)); }
   .phone-doc .doc-inner { max-width: none; }
   .phone-doc .editor > label textarea { max-height: calc(100dvh - 166px - var(--toolbar-h, 64px) - var(--keyboard-inset, 0px)); }
   .phone-panel { padding: 12px 14px 16px; }
-  .phone-panel h2, .mobile-search h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: -.02em; }
+  .phone-panel h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: -.02em; }
   .mobile-sync { display: grid; gap: 10px; align-content: start; }
-  .mobile-search { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
-  .mobile-search > * { min-width: 0; }
-  .mobile-search label { gap: 8px; }
-  .mobile-search-hits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .mobile-search-hits > li { min-width: 0; }
-  .mobile-search-hits .row { height: auto; min-height: 44px; padding-block: 8px; }
-  /* Narrow the path track so the label paints an ellipsis instead of pushing
-     the row past the screen; the full path stays in the title attribute. */
-  .mobile-search-hits small { margin-left: auto; min-width: 0; white-space: nowrap; color: var(--faint); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
-  .mobile-search-hit { flex-wrap: wrap; align-items: baseline; }
-  .mobile-search-title { font-weight: 600; }
-  .mobile-search-excerpt { flex-basis: calc(100% - 26px); margin: 3px 0 0 26px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   /* The Markdown toolbar sheet: compact (one row), half (two rows), full (every tool in a grid). */
   .markdown-toolbar {
     position: fixed; left: 8px; right: 8px; z-index: 60; touch-action: none; user-select: none;

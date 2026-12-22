@@ -3,6 +3,7 @@ import "./object-shell.css";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
+import { useIsMobile } from "./mobile";
 import { announceNewBase, createNewBase } from "./new-base.ts";
 import { databaseRows, objectFileTitle, objectRows, type DatabaseRow, type ObjectRow } from "./object-shell-model.ts";
 
@@ -34,6 +35,7 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
   onImported?: (message: string) => void;
 }) {
   const { paths, error } = usePaths(host, refresh);
+  const phone = useIsMobile();
   const [drilled, setDrilled] = useState<string | null>(null);
   const [missing, setMissing] = useState<ObjectType | null>(null);
   const [problem, setProblem] = useState("");
@@ -41,6 +43,10 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
   const [dropping, setDropping] = useState(false);
   const rows = objectRows(types, paths ?? [], t);
   const opened = rows.find((row) => row.id === drilled);
+  // The phone keeps kinds without a file folded away; the types always show, so each can be filled.
+  const unused = (row: ObjectRow) => phone && !!paths && row.kind !== "type" && row.count === 0;
+  const shownRows = rows.filter((row) => !unused(row));
+  const emptyRows = rows.filter(unused);
 
   useEffect(() => { setMissing(null); setProblem(""); }, [refresh]);
 
@@ -115,19 +121,21 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
       }}
       onDragLeave={() => setDropping(false)}
       onDrop={(event) => void drop(event)}>
-      {!opened && <ul className="tree">
-        {rows.map((row) => {
+      {!opened && [shownRows, emptyRows].map((group, at) => {
+        const list = <ul className="tree" key={at}>{group.map((row) => {
           const target = row.kind === "type" ? row.type.base : row.type?.base;
           return <li key={row.id}>
-            <button type="button" className="row tree-row object-row" data-object-row={row.id}
+            <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind}
               data-base={target} aria-current={target !== undefined && target === current}
               style={{ paddingLeft: 10 }} onClick={() => choose(row)}>
               <Icon name={iconFor(row.icon)} /><span>{row.label}</span>
               {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
             </button>
           </li>;
-        })}
-      </ul>}
+        })}</ul>;
+        if (!at || !group.length) return group.length ? list : null;
+        return <details className="objects-empty" key={at}><summary>{t("objects.empty", "Empty · {count}", { count: group.length })}</summary>{list}</details>;
+      })}
       {opened && opened.kind === "files" && <section aria-label={opened.label}>
         <button type="button" className="row tree-row object-back" onClick={() => setDrilled(null)}>
           <Icon name="chevron" className="back-icon" /><span>{t("objects.allObjects", "All objects")}</span>

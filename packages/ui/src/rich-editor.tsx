@@ -26,6 +26,8 @@ import { BlockControls } from "./block-controls";
 import { infoWithHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
+import { PhoneFormatBar } from "./phone-format-bar";
+import { PhoneNoteChips } from "./phone-note";
 import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
@@ -1545,6 +1547,13 @@ class NoteController {
     const { doc, selection } = this.editor.state;
     const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]\\]/g, "\\$&");
     this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
+  }
+
+  /** Links the selection, or the caret, to a note; selected text stays as the link's text. */
+  insertNoteLink(target: string) {
+    const { doc, selection } = this.editor.state;
+    const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]|]/g, " ").trim();
+    this.insertFormatted(text && text !== target ? `[[${target}|${text}]]` : `[[${target}]]`);
   }
 
   /**
@@ -3274,6 +3283,17 @@ class NoteController {
   }
 
   /**
+   * On a phone focus brings up the keyboard over half the note, so opening a
+   * note that has text leaves it alone; a tap starts writing. A note that is
+   * empty, or only has its title, is there to be written, except in a tab
+   * (Daily), where the keyboard would cover the way to the other tabs.
+   */
+  private readsFirst(): boolean {
+    return window.matchMedia("(max-width: 820px)").matches
+      && (this.entries.length > 2 || !!this.editor.view.dom.closest(".phone-tab"));
+  }
+
+  /**
    * A click's own default action (mousedown focusing the scroll container)
    * runs after the pointerdown handler and the microtask, and would take the
    * focus back from a synchronous focus. So the caret is placed in a
@@ -3353,17 +3373,17 @@ class NoteController {
           const view = this.editor.view;
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
             .setMeta("frostflake", "local"));
-          if (this.focusStillWanted()) view.focus();
+          if (this.focusStillWanted() && !this.readsFirst()) view.focus();
           const generation = this.syncGeneration;
           requestAnimationFrame(() => {
-            if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted()) return;
+            if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted() || this.readsFirst()) return;
             if (!view.hasFocus()) {
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
                 .setMeta("frostflake", "local"));
               view.focus();
             }
           });
-        } else if (!this.editor.view.hasFocus() && this.focusStillWanted()) {
+        } else if (!this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) {
           this.focusPendingCaret();
         }
       }
@@ -4401,8 +4421,8 @@ export default function RichEditor(props: PreviewProps) {
         onEdit={(edit) => controller.editProperties(edit)} />}
     </div>
   );
-  // On a phone the note must read first: the properties stay reachable, but
-  // behind a single control below the document instead of a wall of selects.
+  // On a phone the note must read first: the properties stay reachable behind
+  // one chip under the title, which opens them in a bottom sheet.
   const propertyCount = properties?.properties?.length ?? 0;
   // A note whose first shown block is a level-1 heading reads that heading as
   // its title: the in-note properties go right under it.
@@ -4410,9 +4430,9 @@ export default function RichEditor(props: PreviewProps) {
   const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
   const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
-  const phonePropertyCard = phone && propertyCard ? (
-    <PropertiesFold count={propertyCount} className="phone-properties">{propertyCard}</PropertiesFold>
-  ) : null;
+  const phoneType = phone ? declaredObjectType : null;
+  const phoneChips = phone && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
+    type={phoneType} onType={props.onChangeType} /> : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
   // Finding 9: comments float beside the text, level with their anchors (a
   // rail in the doc's right margin); on a phone a marker in the margin opens
@@ -4524,21 +4544,30 @@ export default function RichEditor(props: PreviewProps) {
     </div>
   </form>;
   const visibleLost = lost?.path === note.path ? lost.text : null;
-  const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
-    insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
-    suggest={host.listPaths ? () => host.listPaths() : undefined}
-    current={controller.currentBlockKind()} active={controller.marksAtSelection()} canUndo={controller.canUndo()} canRedo={controller.canRedo()}
-    undo={() => controller.undo()} redo={() => controller.redo()} clearMarks={() => controller.clearMarks()}
-    openBlockMenu={() => controller.openBlockMenu()}
-    attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
-    comment={canComment ? () => {
+  const formatActions = {
+    mark: (name: FormatMark) => controller.formatMark(name),
+    transform: (kind: BlockKindTarget) => controller.formatBlock(kind),
+    insertBlock: (source: string) => controller.insertFormatted(source, true),
+    applyLink: (url: string, embed: boolean) => controller.insertLink(url, embed),
+    suggest: host.listPaths ? () => host.listPaths() : undefined,
+    current: controller.currentBlockKind(), active: controller.marksAtSelection(),
+    canUndo: controller.canUndo(), canRedo: controller.canRedo(),
+    undo: () => { controller.undo(); }, redo: () => { controller.redo(); },
+    openBlockMenu: () => controller.openBlockMenu(),
+    attach: host.importAttachment ? (files: File[]) => controller.attach(files) : undefined,
+    comment: canComment ? () => {
       const selection = controller.commentSelection();
       if (!selection) {
         onStatus(t("comments.selectText", "Select text within a block to add a comment."));
         return;
       }
       setCommentSelection(selection);
-    } : undefined} />;
+    } : undefined,
+  };
+  const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
+  // The block the caret is in, for the phone's block actions.
+  const caretUnit = phone ? controller.entries[controller.editor.state.selection.$from.index(0)]?.unit : null;
+  const caretBlock = caretUnit ? blocks.findIndex(({ unit }) => unit.start === caretUnit.start && unit.hash === caretUnit.hash) : -1;
 
   return (
     <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
@@ -4613,6 +4642,7 @@ export default function RichEditor(props: PreviewProps) {
         {propertyCard}
       </>, props.propertiesTarget) : null)
         : phone || !propertyCard || titleBlock ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
+      {!titleBlock && phoneChips}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
@@ -4622,7 +4652,7 @@ export default function RichEditor(props: PreviewProps) {
         <div className="block-controls props-after-title" contentEditable={false}>
           <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>
         </div>, titleBlock)}
-      {phonePropertyCard}
+      {titleBlock && phoneChips && createPortal(phoneChips, titleBlock)}
       {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>
@@ -4674,7 +4704,16 @@ export default function RichEditor(props: PreviewProps) {
           onClick={() => { setCommentSheet(null); setCommentSelection(null); }}><Icon name="x" /></button>
         {commentPanel}
       </div>}
-      {phone && formatting}
+      {phone && (host.cardOnly ? formatting : canWrite && base && <PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
+        insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => controller.insertNoteLink(path.replace(/\.md$/i, ""))}
+        indent={(direction) => { controller.tab(direction); }} canMove={{ up: caretBlock > 0, down: caretBlock >= 0 && caretBlock + 1 < blocks.length }}
+        blockAction={(action) => {
+          const unit = blocks[caretBlock]?.unit;
+          if (!unit) return;
+          if (action === "duplicate" || action === "delete") controller.editBlockStructure({ op: action, units: [unit] });
+          else if (action === "moveUp" && caretBlock > 0) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock - 1].unit });
+          else if (action === "moveDown" && caretBlock + 1 < blocks.length) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock + 2]?.unit ?? null });
+        }} />)}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />

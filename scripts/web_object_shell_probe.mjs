@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { openCreate, openPhoneSettings, openScreen, toDock } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -92,9 +93,7 @@ async function shot(page, name) {
 
 /** On the phone, leave a note or panel for the lists, where the dock is. */
 async function toList(page) {
-  for (let step = 0; step < 3 && !(await page.locator("nav.phone-dock").isVisible()); step += 1) {
-    await page.locator(".phone-shell").getByRole("button", { name: "Back" }).first().click();
-  }
+  await toDock(page);
 }
 
 async function showObjects(page, phone) {
@@ -109,8 +108,7 @@ async function showObjects(page, phone) {
 
 async function openSettingsObjects(page, phone) {
   if (phone) {
-    await showObjects(page, phone);
-    await page.locator(".phone-home").getByRole("button", { name: "Settings" }).click();
+    await openPhoneSettings(page);
   } else {
     await page.getByRole("button", { name: "Settings" }).first().click();
   }
@@ -129,7 +127,7 @@ async function closeSettings(page) {
 async function openInbox(page, phone) {
   if (phone) {
     await toList(page);
-    await page.locator("nav.phone-dock").getByRole("button", { name: /^Inbox/ }).click();
+    await openScreen(page, "Inbox");
   }
   else await page.locator(".sidebar-shortcuts .inbox-open").click();
   const inbox = page.locator("section.object-inbox");
@@ -191,15 +189,14 @@ async function objectNotebook(browser, kind, viewport, theme) {
 
     // 2. New is always "New <type>": create a Task.
     const before = new Set(await taskPaths());
-    const newButton = phone ? page.locator(".phone-shell button.fab") : page.locator(".side button.new-obj-arrow").first();
-    await newButton.click();
-    const menu = page.getByRole("menu", { name: "Object types" });
+    if (!phone) await page.locator(".side button.new-obj-arrow").first().click();
+    const menu = phone ? await openCreate(page) : page.getByRole("menu", { name: "Object types" });
     const entries = await menu.getByRole("menuitem").allTextContents();
     assert.ok(entries.length > 3 && entries.every((entry) => /^New /.test(entry)), `${label}: typed entries only (${entries.join(", ")})`);
     assert.ok(!entries.includes("New note") && !entries.some((entry) => /folder/i.test(entry)), `${label}: no untyped note or folder`);
     assert.ok(entries.includes("New table") && entries.includes("New drawing") && entries.includes("New canvas"));
     await shot(page, `${label}-3-new-menu`);
-    await menu.locator('[data-new-entry="Task"]').click();
+    await menu.locator(phone ? '[data-sheet-item="type:Task"]' : '[data-new-entry="Task"]').click();
     const created = await until("a new Task", async () => (await taskPaths()).find((path) => !before.has(path)));
     assert.match(await text(page, created), /^---\ntype: Task\n/);
     await page.locator(`.note-header[data-path="${created}"]`).waitFor();

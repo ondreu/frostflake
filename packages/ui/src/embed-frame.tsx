@@ -212,6 +212,14 @@ export function waitingStyle(target: string): CSSProperties | undefined {
   return undefined;
 }
 
+/** What `node` scrolls in; null is the page itself. A margin around the page does not reach into it. */
+function scrollerOf(node: HTMLElement): HTMLElement | null {
+  for (let at = node.parentElement; at && at !== document.body; at = at.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  }
+  return null;
+}
+
 /** True once the element has come near the visible part of the page. */
 export function useNear<T extends HTMLElement>(): [React.RefObject<T | null>, boolean] {
   const box = useRef<T>(null);
@@ -220,7 +228,7 @@ export function useNear<T extends HTMLElement>(): [React.RefObject<T | null>, bo
     if (near || !box.current) return;
     const watch = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-    }, { rootMargin: "600px" });
+    }, { root: scrollerOf(box.current), rootMargin: "600px" });
     watch.observe(box.current);
     return () => watch.disconnect();
   }, [near]);

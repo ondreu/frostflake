@@ -1,12 +1,14 @@
 import { newId } from "./id.ts";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import type { ArtifactRecord } from "./artifact-types";
 import type { HearthLibraryTemplate } from "./hearth-templates";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { plainArtifactDescription } from "./artifact-grants.ts";
 import { artifactStateSnapshot as parseArtifactStateSnapshot } from "./hearth-state";
-import { placeCardMenu } from "./hearth-menu";
+import { HabitForm, NoteChooser, type CardSetup } from "./hearth-setup";
+import { usePhoneLayer } from "./phone-sheet";
+import type { NoteHost } from "./host";
 import "./hearth-library.css";
 
 export type { HearthLibraryTemplate } from "./hearth-templates";
@@ -22,6 +24,7 @@ export type HearthLibraryDefinition = HearthArtifactDefinition & {
 export type HearthAddMeta = {
   source: "template" | "library" | "import";
   restoreState?: ArtifactRecord[];
+  setup?: CardSetup;
 };
 
 export type HearthAddItem = HearthLibraryTemplate | HearthArtifactDefinition | HearthLibraryDefinition;
@@ -29,6 +32,10 @@ export type HearthAddItem = HearthLibraryTemplate | HearthArtifactDefinition | H
 export type HearthLibraryProps = {
   open: boolean;
   onClose: () => void;
+  host: NoteHost;
+  canWrite: boolean;
+  phone?: boolean;
+  recent?: readonly string[];
   vaultKey: string;
   templates: readonly HearthLibraryTemplate[];
   onAdd: (item: HearthAddItem, meta: HearthAddMeta) => Promise<void>;
@@ -149,7 +156,7 @@ function downloadHtml(title: string, source: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCreateWithAI }: HearthLibraryProps) {
+export function HearthLibrary({ open, onClose, host, canWrite, phone = false, recent, vaultKey, templates, onAdd, onCreateWithAI }: HearthLibraryProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<"templates" | "mine">("templates");
@@ -163,6 +170,9 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  /** A built-in card that asks something first: which habits, or which note. */
+  const [setup, setSetup] = useState<HearthLibraryTemplate | null>(null);
+  usePhoneLayer(phone && open, () => { if (setup) { setSetup(null); return false; } onClose(); });
 
   useEffect(() => {
     if (!open) return;
@@ -176,17 +186,17 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
     window.addEventListener("storage", reload);
     return () => { window.removeEventListener("frostflake-hearth-library", reload); window.removeEventListener("storage", reload); };
   }, [vaultKey]);
-  useEffect(() => { if (open) { setSearch(""); setError(null); setSuccess(null); setImported(null); } }, [open]);
+  useEffect(() => { if (open) { setSearch(""); setError(null); setSuccess(null); setImported(null); setSetup(null); } }, [open]);
 
   const query = search.trim().toLocaleLowerCase();
   const visible = useMemo(() => (tab === "templates" ? templates : items).filter((item) =>
     !query || `${item.title} ${item.description}`.toLocaleLowerCase().includes(query)), [tab, templates, items, query]);
 
-  async function addItem(item: HearthAddItem, source: HearthAddMeta["source"], state?: ArtifactRecord[]) {
+  async function addItem(item: HearthAddItem, source: HearthAddMeta["source"], state?: ArtifactRecord[], cardSetup?: CardSetup) {
     if (pending) return;
     setPending(true); setError(null); setSuccess(null);
     try {
-      await onAdd(item, { source, ...(state ? { restoreState: state } : {}) });
+      await onAdd(item, { source, ...(state ? { restoreState: state } : {}), ...(cardSetup ? { setup: cardSetup } : {}) });
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t("hearth.library.addFailed", "The artifact could not be added. Try again."));
@@ -212,8 +222,8 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
   function saveImported() {
     if (!imported || imported.error) return;
     const definition = { ...imported.item, savedAt: Date.now(), ...(imported.stateSnapshot?.length ? { stateSnapshot: imported.stateSnapshot } : {}) };
-    if (!saveArtifactToLibrary(vaultKey, definition)) { setError(t("hearth.library.saveFailed", "Could not save this artifact to My artifacts on this device.")); return; }
-    setSuccess(t("hearth.library.saved", "Saved to My artifacts.")); setImported(null); setTab("mine"); setSearch("");
+    if (!saveArtifactToLibrary(vaultKey, definition)) { setError(t("hearth.library.saveFailed", "Could not save this artifact to My cards on this device.")); return; }
+    setSuccess(t("hearth.library.saved", "Saved to My cards.")); setImported(null); setTab("mine"); setSearch("");
   }
 
   function saveRename(definition: HearthLibraryDefinition) {
@@ -227,15 +237,35 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
     setRenaming(null); setRenameValue(""); setRenameError(null);
   }
 
+  function choose(item: HearthLibraryDefinition | HearthLibraryTemplate, definition: HearthLibraryDefinition | null) {
+    setError(null);
+    if (!definition && (item.id === "habit" || item.id === "selected-note")) setSetup(item as HearthLibraryTemplate);
+    else void addItem(item, definition ? "library" : "template", definition && restore[definition.id] ? definition.stateSnapshot : undefined);
+  }
+
   if (!open) return null;
-  return <dialog ref={dialog} className="hearth-library" aria-modal="true" aria-label={t("hearth.library.title", "Add artifact")}
+  const close = <button type="button" className="hearth-library__close" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>;
+  const back = (event: { preventDefault(): void }) => { event.preventDefault(); if (setup) setSetup(null); else onClose(); };
+  if (setup) return <dialog ref={dialog} className="hearth-library hearth-library--setup" aria-modal="true" aria-label={setup.title} onCancel={back}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <header className="hearth-library__header">
+      <button type="button" className="hearth-library__close hearth-library__back" aria-label={t("common.back", "Back")} onClick={() => setSetup(null)}><Icon name="chevron" /></button>
+      <div><h2>{setup.title}</h2><p>{setup.id === "habit" ? t("hearth.habit.intro", "One row per habit, one tick per day.") : t("hearth.note.intro", "Which note should the card show?")}</p></div>{close}
+    </header>
+    {error && <p className="hearth-library__alert" role="alert">{error}</p>}
+    {setup.id === "habit"
+      ? <HabitForm host={host} canWrite={canWrite} busy={pending} onBack={() => setSetup(null)} onDone={(value) => void addItem(setup, "template", undefined, value)} />
+      : <NoteChooser host={host} recent={recent} onPick={(path) => void addItem(setup, "template", undefined,
+        { notePath: path, title: (path.split("/").pop() ?? path).replace(/\.md$/i, "") })} />}
+  </dialog>;
+  return <dialog ref={dialog} className="hearth-library" aria-modal="true" aria-label={t("hearth.library.title", "Add a card")}
     onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <header className="hearth-library__header">
-      <div><p className="hearth-library__eyebrow">{t("hearth.library.eyebrow", "HEARTH LIBRARY")}</p><h2>{t("hearth.library.title", "Add artifact")}</h2></div>
-      <button type="button" className="hearth-library__close" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>
+      <div><h2>{t("hearth.library.title", "Add a card")}</h2><p>{t("hearth.library.intro", "Cards read your notes and stay on this page. They change a note only when you press something in them.")}</p></div>
+      {close}
     </header>
     <label className="hearth-library__search"><Icon name="search" /><span className="visually-hidden">{t("hearth.library.search", "Search artifacts")}</span>
-      <input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} placeholder={t("hearth.library.searchPlaceholder", "Search templates and My artifacts")} autoFocus />
+      <input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} placeholder={t("hearth.library.searchPlaceholder", "Search cards")} autoFocus={!phone} />
     </label>
     <div className="hearth-library__toolbar">
       <div className="hearth-library__tabs" role="tablist" aria-label={t("hearth.library.tabs", "Artifact library")}
@@ -248,18 +278,18 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
           next?.focus(); next?.click();
         }}>
         <button type="button" role="tab" aria-selected={tab === "templates"} aria-controls="hearth-library-panel" onClick={() => { setTab("templates"); setImported(null); }}>
-          {t("hearth.library.templates", "Templates")}
+          {t("hearth.library.templates", "Built in")}
         </button>
         <button type="button" role="tab" aria-selected={tab === "mine"} aria-controls="hearth-library-panel" onClick={() => { setTab("mine"); setImported(null); }}>
-          {t("hearth.library.mine", "My artifacts")}<span className="hearth-library__count">{items.length}</span>
+          {t("hearth.library.mine", "My cards")}<span className="hearth-library__count">{items.length}</span>
         </button>
       </div>
       <div className="hearth-library__tools">
         <input ref={fileInput} className="visually-hidden" type="file" accept=".html,.htm,.xhtml,text/html,application/xhtml+xml" onChange={(event) => void readImport(event)} />
         <button type="button" className="hearth-library__secondary" onClick={() => fileInput.current?.click()}>{t("hearth.library.import", "Import HTML")}</button>
-        <button type="button" className="hearth-library__secondary" disabled aria-disabled="true" title={t("hearth.library.aiPlannedHint", "Artifact creation with AI is not available yet.")} onClick={onCreateWithAI}>
+        {tab === "mine" && <button type="button" className="hearth-library__secondary" disabled aria-disabled="true" title={t("hearth.library.aiPlannedHint", "Artifact creation with AI is not available yet.")} onClick={onCreateWithAI}>
           {t("hearth.library.aiPlanned", "Create with AI · Planned")}
-        </button>
+        </button>}
       </div>
     </div>
     {error && <p className="hearth-library__alert" role="alert">{error}</p>}
@@ -277,24 +307,24 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
         <details className="hearth-library__source"><summary>{t("hearth.library.previewSource", "Show the card's code (not run)")}</summary><pre><code>{imported.item.source.slice(0, 40_000)}</code></pre></details>
         <div className="hearth-library__actions">
           {imported.stateSnapshot?.length ? <label className="hearth-library__restore"><input type="checkbox" checked={!!restore[imported.item.id]} onChange={(event) => setRestore((v) => ({ ...v, [imported!.item.id]: event.currentTarget.checked }))} />{t("hearth.library.restoreState", "Restore saved state snapshot")}</label> : null}
-          <button type="button" className="hearth-library__secondary" disabled={pending} onClick={saveImported}>{t("hearth.library.saveToMine", "Save to My artifacts")}</button>
+          <button type="button" className="hearth-library__secondary" disabled={pending} onClick={saveImported}>{t("hearth.library.saveToMine", "Save to My cards")}</button>
           <button type="button" className="hearth-library__primary" disabled={pending} onClick={() => void addItem(imported.item, "import", restore[imported.item.id] ? imported.stateSnapshot : undefined)}>
             {pending ? t("common.adding", "Adding…") : t("hearth.library.addToHearth", "Add to Hearth")}
           </button>
         </div>
       </>}
     </section>}
-    <div id="hearth-library-panel" className="hearth-library__list" role="tabpanel" aria-label={tab === "templates" ? t("hearth.library.templates", "Templates") : t("hearth.library.mine", "My artifacts")}>
+    <div id="hearth-library-panel" className="hearth-library__list" data-tab={tab} role="tabpanel" aria-label={tab === "templates" ? t("hearth.library.templates", "Built in") : t("hearth.library.mine", "My cards")}>
       {visible.length === 0 ? <div className="hearth-library__empty">
         <Icon name={tab === "templates" ? "spark" : "file"} />
-        <p>{query ? t("hearth.library.noMatches", "No artifacts match your search.") : tab === "templates" ? t("hearth.library.noTemplates", "No templates are available.") : t("hearth.library.emptyMine", "Save an artifact from a card or import an HTML file to build your personal library.")}</p>
+        <p>{query ? t("hearth.library.noMatches", "No card matches your search.") : tab === "templates" ? t("hearth.library.noTemplates", "No templates are available.") : t("hearth.library.emptyMine", "Save an artifact from a card or import an HTML file to build your personal library.")}</p>
       </div> : visible.map((item) => {
         const definition = tab === "mine" ? item as HearthLibraryDefinition : null;
         return <article className="hearth-library__item" key={`${tab}:${item.id}`}
           data-hearth-library-entry={definition ? "true" : undefined} data-hearth-library-id={definition?.id}>
-          <div className="hearth-library__item-icon"><Icon name={tab === "templates" ? "spark" : "file"} /></div>
+          <div className="hearth-library__item-icon"><Icon name={definition ? "file" : (item as HearthLibraryTemplate).icon ?? "spark"} /></div>
           <div className="hearth-library__item-content"><h3>{item.title}</h3><p>{plainArtifactDescription(item.description)}</p>
-            <details className="hearth-library__source"><summary>{t("hearth.library.previewSource", "Show the card's code (not run)")}</summary><pre><code>{item.source.slice(0, 40_000)}</code></pre></details>
+            {definition && <details className="hearth-library__source"><summary>{t("hearth.library.previewSource", "Show the card's code (not run)")}</summary><pre><code>{item.source.slice(0, 40_000)}</code></pre></details>}
             {definition?.stateSnapshot?.length ? <label className="hearth-library__restore"><input type="checkbox" checked={!!restore[definition.id]} onChange={(event) => setRestore((v) => ({ ...v, [definition.id]: event.currentTarget.checked }))} />{t("hearth.library.restoreState", "Restore saved state snapshot")}</label> : null}
             {definition && renaming === definition.id && <form className="hearth-library__rename" onSubmit={(event) => { event.preventDefault(); saveRename(definition); }}>
               <label>{t("hearth.library.renameLabel", "Artifact name")}
@@ -313,21 +343,20 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
             <button type="button" className="hearth-library__text-button" data-testid="hearth-library-export"
               aria-label={t("hearth.library.exportItem", "Export {title}", { title: item.title })}
               onClick={() => downloadHtml(item.title, item.source)}>{t("hearth.card.export", "Export")}</button>
-            <button type="button" className="hearth-library__remove" aria-label={t("hearth.library.removeLabel", "Remove {title} from My artifacts", { title: item.title })}
+            <button type="button" className="hearth-library__remove" aria-label={t("hearth.library.removeLabel", "Remove {title} from My cards", { title: item.title })}
               onClick={() => {
-                if (!window.confirm(t("hearth.library.removeConfirm", "Remove {title} from My artifacts? This does not remove any card that already uses it.", { title: item.title }))) return;
+                if (!window.confirm(t("hearth.library.removeConfirm", "Remove {title} from My cards? This does not remove any card that already uses it.", { title: item.title }))) return;
                 if (removeArtifactFromLibrary(vaultKey, item.id)) setItems(listHearthArtifacts(vaultKey));
               }}>{t("common.remove", "Remove")}</button>
           </div>}
           <button type="button" className="hearth-library__primary" disabled={pending}
-            onClick={() => void addItem(item, definition ? "library" : "template", definition && restore[definition.id] ? definition.stateSnapshot : undefined)}>
+            aria-label={t("hearth.library.addItem", "Add {title}", { title: item.title })} onClick={() => choose(item, definition)}>
             {pending ? t("common.adding", "Adding…") : t("hearth.library.add", "Add")}
           </button>
         </article>;
       })}
     </div>
-    <footer className="hearth-library__footer"><span>{t("hearth.library.cleanState", "New cards start with clean state. Saved state can be restored explicitly. Grants never travel with a card.")}</span>
-      <button type="button" className="hearth-library__text-button" onClick={onClose}>{t("common.cancel", "Cancel")}</button></footer>
+    {tab === "mine" && items.length > 0 && <footer className="hearth-library__footer"><span>{t("hearth.library.cleanState", "New cards start with clean state. Saved state can be restored explicitly. Grants never travel with a card.")}</span></footer>}
   </dialog>;
 }
 
@@ -348,10 +377,12 @@ export type HearthCardActionsProps = {
   onPermissions?: () => void;
   onRemove?: () => void | Promise<void>;
   onSaved?: () => void;
+  phone?: boolean;
+  configureLabel?: string;
 };
 
 export function HearthCardActions({ vaultKey, artifactId, title, description = "", source, revision, profile, onExport, onEditSave, getSource,
-  onConfigure, onCopyToNote, onCopyToVault, onPermissions, onRemove, onSaved }: HearthCardActionsProps) {
+  onConfigure, onCopyToNote, onCopyToVault, onPermissions, onRemove, onSaved, phone = false, configureLabel }: HearthCardActionsProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(source);
   const [error, setError] = useState<string | null>(null);
@@ -360,32 +391,15 @@ export function HearthCardActions({ vaultKey, artifactId, title, description = "
   const editDialog = useRef<HTMLDialogElement>(null);
   const editRevision = useRef<string | undefined>(undefined);
   const actions = useRef<HTMLDetailsElement>(null);
-  const menu = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
-  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
+  const closeMenu = () => { if (actions.current) actions.current.open = false; };
+  // On the phone the menu is a bottom sheet, so back closes it before anything else.
+  usePhoneLayer(phone && open, closeMenu);
   useEffect(() => {
-    if (!open) { setMenuStyle(null); return; }
-    const reposition = () => {
-      const details = actions.current;
-      const element = menu.current;
-      const summary = details?.querySelector("summary");
-      if (!details?.open || !element || !summary || !window.matchMedia("(max-width: 680px)").matches) {
-        setMenuStyle(null);
-        return;
-      }
-      const dock = document.querySelector(".phone-dock");
-      const placement = placeCardMenu(summary.getBoundingClientRect(),
-        { width: window.innerWidth, height: window.innerHeight },
-        dock?.getBoundingClientRect().top ?? window.innerHeight,
-        { width: element.offsetWidth, height: element.scrollHeight });
-      setMenuStyle({ position: "fixed", top: placement.top, left: placement.left, width: placement.width,
-        maxHeight: placement.maxHeight, overflowY: placement.scrollable ? "auto" : undefined,
-        overscrollBehavior: "contain", zIndex: 1100 });
-    };
-    reposition();
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
-    return () => { window.removeEventListener("resize", reposition); window.removeEventListener("scroll", reposition, true); };
+    if (!open) return;
+    const outside = (event: PointerEvent) => { if (!actions.current?.contains(event.target as Node)) closeMenu(); };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
   useEffect(() => {
     if (!editing) return;
@@ -410,27 +424,42 @@ export function HearthCardActions({ vaultKey, artifactId, title, description = "
     setNotice(null);
     let latest = source;
     try { if (getSource) latest = await getSource(); }
-    catch (reason) { setNotice(reason instanceof Error ? reason.message : t("hearth.library.saveFailed", "Could not save this artifact to My artifacts on this device.")); return; }
+    catch (reason) { setNotice(reason instanceof Error ? reason.message : t("hearth.library.saveFailed", "Could not save this artifact to My cards on this device.")); return; }
     const saved = saveArtifactToLibrary(vaultKey, { id: artifactId, title, description, source: latest, ...(profile ? { profile } : {}), stateSnapshot: artifactStateSnapshot(latest) });
-    setNotice(saved ? t("hearth.library.saved", "Saved to My artifacts.") : t("hearth.library.saveFailed", "Could not save this artifact to My artifacts on this device."));
+    setNotice(saved ? t("hearth.library.saved", "Saved to My cards.") : t("hearth.library.saveFailed", "Could not save this artifact to My cards on this device."));
     if (saved) onSaved?.();
   }
 
   return <>
-      <details ref={actions} className="hearth-card-actions" onToggle={(event) => setOpen(event.currentTarget.open)} onClick={(event) => {
-        if (event.target instanceof HTMLButtonElement) event.currentTarget.open = false;
-      }}>
-      <summary aria-label={t("hearth.card.actions", "Artifact actions")}>⋯</summary>
-      <nav ref={menu} style={menuStyle ?? undefined} className="hearth-card-actions__menu" aria-label={t("hearth.card.actions", "Artifact actions")}>
-        {onEditSave && <button type="button" onClick={() => { editRevision.current = revision; setDraft(source); setError(null); setEditing(true); }}>{t("hearth.card.editSource", "Edit source")}</button>}
-        {onConfigure && <button type="button" onClick={onConfigure}>{t("hearth.card.configure", "Configure")}</button>}
-        <button type="button" onClick={() => onExport ? void onExport(source) : downloadHtml(title, source)}>{t("hearth.card.export", "Export artifact")}</button>
+    <details ref={actions} className="hearth-card-actions" onToggle={(event) => {
+      const details = event.currentTarget;
+      setOpen(details.open);
+      if (!details.open || phone) return;
+      // Open towards the side with more room, so no command is cut off.
+      const menu = details.querySelector<HTMLElement>(".hearth-card-actions__menu"), scroll = details.closest(".hearth-scroll");
+      if (!menu) return;
+      const at = details.getBoundingClientRect(), area = scroll?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+      const below = area.bottom - at.bottom - 12, above = at.top - area.top - 12;
+      const up = menu.scrollHeight > below && above > below;
+      details.toggleAttribute("data-up", up);
+      menu.style.maxHeight = `${Math.max(160, up ? above : below)}px`;
+    }} onClick={(event) => {
+      if (event.target instanceof Element && event.target.closest("nav button")) closeMenu();
+    }} onKeyDown={(event) => {
+      if (event.key === "Escape" && open) { event.stopPropagation(); closeMenu(); actions.current?.querySelector("summary")?.focus(); }
+    }}>
+      <summary aria-label={t("hearth.card.actions", "Card menu")} title={t("hearth.card.actions", "Card menu")}><Icon name="dots" /></summary>
+      <nav className="hearth-card-actions__menu" aria-label={t("hearth.card.actions", "Card menu")}>
+        <strong className="hearth-card-actions__title">{title}</strong>
+        {onConfigure && <button type="button" onClick={onConfigure}>{configureLabel ?? t("hearth.card.configure", "Configure")}</button>}
         {onCopyToNote && <button type="button" onClick={() => void onCopyToNote()}>{t("hearth.card.copyToNote", "Copy to note")}</button>}
         {onCopyToVault && <button type="button" onClick={() => {
           if (window.confirm(t("hearth.card.copyVaultConfirm", "Copy {title} into another vault? Its permissions will not be copied.", { title }))) void onCopyToVault();
         }}>{t("hearth.card.copyToVault", "Copy to another vault")}</button>}
+        <button type="button" onClick={() => void saveToMine()}>{t("hearth.card.saveToLibrary", "Save to My cards")}</button>
+        <button type="button" onClick={() => onExport ? void onExport(source) : downloadHtml(title, source)}>{t("hearth.card.export", "Export artifact")}</button>
+        {onEditSave && <button type="button" onClick={() => { editRevision.current = revision; setDraft(source); setError(null); setEditing(true); }}>{t("hearth.card.editSource", "Edit source")}</button>}
         {onPermissions && <button type="button" onClick={onPermissions}>{t("hearth.card.permissions", "Permissions")}</button>}
-        <button type="button" onClick={() => void saveToMine()}>{t("hearth.card.saveToLibrary", "Save to My artifacts")}</button>
         <span className="hearth-card-actions__planned" aria-disabled="true">{t("hearth.card.sharePlanned", "Public sharing · Planned")}</span>
         {onRemove && <button type="button" className="hearth-card-actions__danger" onClick={() => void onRemove()}>{t("hearth.card.remove", "Remove card")}</button>}
       </nav>

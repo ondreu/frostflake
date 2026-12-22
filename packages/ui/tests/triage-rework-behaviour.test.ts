@@ -4,6 +4,7 @@ import { register } from "node:module";
 import { test } from "node:test";
 import type { NoteHost } from "../src/host.ts";
 import { createArtifactBridge } from "../src/artifact-bridge.ts";
+import { runCard } from "./fixtures/guest-dom.ts";
 import * as copy from "../src/display-copy.ts";
 
 // Import the real shared UI modules; the Vite-only `?raw` imports are resolved
@@ -19,49 +20,6 @@ const between = (text: string, start: string, end: string) => {
   assert.ok(to > from, `missing end marker ${end}`);
   return text.slice(from, to);
 };
-
-/** A tiny DOM sufficient to run a Hearth card's own shipped script. */
-class CardNode {
-  tag: string;
-  attrs: Record<string, string> = {};
-  children: CardNode[] = [];
-  handlers = new Map<string, (() => unknown)[]>();
-  value = "";
-  private text = "";
-  constructor(tag: string) { this.tag = tag; }
-  setAttribute(name: string, value: string) { this.attrs[name] = String(value); }
-  appendChild(child: CardNode) { this.children.push(child); return child; }
-  addEventListener(type: string, handler: () => unknown) {
-    const list = this.handlers.get(type) ?? [];
-    list.push(handler);
-    this.handlers.set(type, list);
-  }
-  get textContent() { return this.text || this.children.map((child) => child.textContent).join(""); }
-  set textContent(value: string) { this.text = String(value); this.children = []; }
-  get innerText() { return this.textContent; }
-  async fire(type: string) { for (const handler of this.handlers.get(type) ?? []) await handler(); }
-}
-
-function mountCard(source: string) {
-  const byId = new Map<string, CardNode>();
-  for (const match of source.matchAll(/<([a-z]+)\b([^>]*)>/gi)) {
-    const id = /\bid="([^"]+)"/.exec(match[2])?.[1];
-    if (id) byId.set(id, new CardNode(match[1]));
-  }
-  const document = {
-    getElementById: (id: string) => byId.get(id) ?? null,
-    createElement: (tag: string) => new CardNode(tag),
-  };
-  return { byId, document };
-}
-
-function runCard(source: string, frostflake: unknown) {
-  const script = /<script>([\s\S]*?)<\/script>/.exec(source)?.[1];
-  assert.ok(script, "the shipped card must contain an executable script");
-  const mounted = mountCard(source);
-  new Function("document", "frostflake", script)(mounted.document, frostflake);
-  return mounted;
-}
 
 /** Compute the cascade for one element from the production stylesheet. */
 type CascadeElement = { tag: string; classes: string[]; ancestors: { tag: string; classes: string[] }[] };
@@ -114,31 +72,31 @@ function bridgeOptions(host: Partial<NoteHost>, extra: Record<string, unknown> =
 test("R6-3 (behavioural): a non-permission capture error stays visible in the card status", async () => {
   const template = getHearthTemplate("quick-capture");
   assert.ok(template, "quick-capture must be a shipped template");
-  const mounted = runCard(template!.source, {
+  const mounted = await runCard(template!.source, {
     action: {
       captureInbox: async () => { throw new Error("The vault is read-only."); },
       openNote: async () => {},
     },
   });
-  const input = mounted.byId.get("capture-text")!;
+  const input = mounted.get("capture-text");
   assert.ok(input, "the card must have a capture field");
   input.value = "Remember the bins";
-  await mounted.byId.get("capture")!.fire("click");
-  assert.equal(mounted.byId.get("status")!.textContent, "The vault is read-only.",
+  await mounted.get("capture").fire("click");
+  assert.equal(mounted.get("status").textContent, "The vault is read-only.",
     "the status must show the host's message after a non-permission failure");
 });
 
 test("R6-3 (behavioural): a permission denial still says nothing was saved", async () => {
   const template = getHearthTemplate("quick-capture");
-  const mounted = runCard(template!.source, {
+  const mounted = await runCard(template!.source, {
     action: {
       captureInbox: async () => { throw new Error("Permission denied."); },
       openNote: async () => {},
     },
   });
-  mounted.byId.get("capture-text")!.value = "Remember the bins";
-  await mounted.byId.get("capture")!.fire("click");
-  assert.equal(mounted.byId.get("status")!.textContent, "Not allowed — nothing was saved.");
+  mounted.get("capture-text").value = "Remember the bins";
+  await mounted.get("capture").fire("click");
+  assert.equal(mounted.get("status").textContent, "Not allowed — nothing was saved.");
 });
 
 test("R6-2 (behavioural): two identical captures on the same day both create a note", async () => {

@@ -4,6 +4,9 @@ import {
   editingMenuGroups, explorerMenuItems, linkMenuItems, menuPlacement, scrollClosesMenu, tabMenuItems,
   type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
 } from "./context-menu-model.ts";
+import type { IconName } from "./icons";
+import { SheetMenu, type SheetItem } from "./phone-sheet";
+import { noteLabel } from "./phone-search";
 import { t } from "./i18n";
 
 type At = { x: number; y: number };
@@ -11,7 +14,7 @@ type ExplorerRow = { kind: ExplorerMenuKind; path: string };
 type TabTarget = { id: string; path: string; kind: "document" | "view"; total: number; index: number };
 type LinkTarget = { target: string; element: HTMLElement };
 
-function capsFrom(root: HTMLElement | null, noteCount: number): ExplorerMenuCaps {
+function capsFrom(root: HTMLElement | null, noteCount: number | null): ExplorerMenuCaps {
   const fallback: ExplorerMenuCaps = {
     canWrite: false, hasDrawing: false, hasBeside: false,
     noteCount, hasFolderWrite: root?.dataset.explorerFolderWrite === "true", hasDuplicate: false,
@@ -46,6 +49,11 @@ function revealInExplorer(path: string) {
     detail: { command: "open", path },
   }));
 }
+
+const SHEET_ICONS: Record<string, IconName | undefined> = {
+  open: "file", openLink: "link", rename: "type", duplicate: "file", copyPath: "link", copyLink: "link", delete: "trash", newNoteHere: "file", newNote: "file",
+  newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+};
 
 /** The app's own right-click menu, so the webview never shows a browser menu.
  *  Explorer rows, tabs and links add their entries; other targets keep the
@@ -118,6 +126,8 @@ export function AppContextMenu() {
     const close = (event: Event) => {
       if (event instanceof PointerEvent && menu.current?.contains(event.target as Node)) return;
       if (event.type === "scroll" && menu.current?.contains(event.target as Node)) return;
+      // The phone's sheet closes itself: outside tap, swipe, back.
+      if ((event.target as HTMLElement | null)?.closest?.(".phone-sheet-layer")) return;
       // Focusing a right-clicked row near the panel's edge scrolls it into
       // view just after the menu opens; that scroll must not close the menu.
       if (event.type === "scroll" && !scrollClosesMenu(openedAt.current, performance.now())) return;
@@ -171,16 +181,17 @@ export function AppContextMenu() {
   const path = row.current?.dataset.openPath;
   const target = explorer.current;
   const root = target ? document.querySelector<HTMLElement>("[data-explorer-caps]") : null;
-  const count = Number(target?.kind === "folder"
+  const known = target?.kind === "folder"
     ? Array.from(document.querySelectorAll<HTMLElement>("[data-explorer-folder]"))
-      .find((element) => element.dataset.explorerFolder === target.path)?.dataset.noteCount ?? 0
-    : 0);
+      .find((element) => element.dataset.explorerFolder === target.path)?.dataset.noteCount
+    : undefined;
+  const count = known === undefined ? null : Number(known);
   const clickedTab = tab.current;
   const clickedLink = link.current;
   const entries = clickedTab ? tabMenuItems(clickedTab.kind, tabCapsFrom(
     document.querySelector<HTMLElement>("[data-explorer-caps]"), clickedTab))
     : clickedLink ? linkMenuItems()
-      : target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : 0)) : [];
+      : target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : null)) : [];
   const runEntry = (command: string) => {
     if (clickedTab) {
       if (command === "copyPath") void navigator.clipboard?.writeText(clickedTab.path);
@@ -208,6 +219,21 @@ export function AppContextMenu() {
     }
     setAt(null);
   };
+  // On the phone a row's actions are a bottom sheet named after the row; text keeps the small menu.
+  if (document.querySelector(".phone-shell") && (entries.length > 0 || path)) {
+    const of = target?.path || clickedTab?.path || clickedLink?.target || path || "";
+    const undo = target ? document.querySelector<HTMLElement>("[data-explorer-caps]")?.dataset.explorerUndoLabel : "";
+    const items: SheetItem[] = [
+      ...entries.map((entry): SheetItem => ({ id: entry.id, label: entry.label, icon: SHEET_ICONS[entry.id], hint: entry.hint, disabled: entry.disabled,
+        danger: entry.id === "delete", onSelect: () => runEntry(entry.id) })),
+      ...(!entries.length && path ? [
+        { id: "open", label: t("common.open", "Open"), icon: "file" as const, onSelect: () => { row.current?.click(); setAt(null); } },
+        { id: "copyPath", label: t("common.copyPath", "Copy path"), icon: "link" as const, onSelect: () => { void navigator.clipboard?.writeText(path); setAt(null); } },
+      ] : []),
+      ...(undo ? [{ id: "explorerUndo", label: undo, icon: "undo" as const, onSelect: () => { window.dispatchEvent(new CustomEvent("pkm-explorer-undo")); setAt(null); } }] : []),
+    ].filter((item) => !(item.id === "openBeside" || item.id === "openLinkBeside"));
+    return <SheetMenu title={of ? noteLabel(of) : undefined} label={t("common.contextMenu", "Context menu")} items={items} onClose={() => setAt(null)} />;
+  }
   return createPortal(
     <div ref={menu} className="app-context-menu" role="menu" aria-label={t("common.contextMenu", "Context menu")}
       style={{ left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: "auto" }}

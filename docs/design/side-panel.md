@@ -127,7 +127,7 @@ Desktop, note open                         Desktop, Graph + peek (panel widens)
 │        │                  │ AI dock  │
 └────────┴──────────────────┴──────────┘
 
-Phone: ⋯ → Links & info, or the chip at the end of the note
+Phone: Links in the bottom bar, or the chip at the end of the note
 ┌──────────────────────┐
 │ ‹  Reading list   ⋯  │
 │ text …   [3 backlinks]│

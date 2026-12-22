@@ -1888,10 +1888,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     assert.equal(targetAfter.slice(inserted.ok.cursor_byte, inserted.ok.cursor_byte + 4), "Body");
   }
 
-  // Vault API habit journey through the Tauri host: both storage targets,
-  // grants, exact daily-note/CSV bytes and streaks. Prompts are pre-granted
-  // here because a native WebKit dialog blocks the card watchdog; the web
-  // journeys exercise the real grouped prompt.
+  // Habits through the Tauri host: both places for ticks, exact daily-note
+  // and CSV bytes, streaks, and no permission question for a built-in card.
+  // The web journeys cover the prompt an imported copy gets.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
   const days = { today: iso(new Date()), yesterday: iso(new Date(Date.now() - 86_400_000)) };
@@ -1903,7 +1902,6 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   for (const day of [days.today, days.yesterday]) {
     await writeFile(join(habitVault, "Daily", `${day}.md`), encode(`Habit day ${day}\n`));
   }
-  await writeFile(join(habitVault, "Attachments/habits.csv"), encode("date,run:read\n"));
   const habitWrapper = join(workspace, "pkm-desktop-habit");
   await writeFile(habitWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${state}'\nexec '${desktopBinary}' '${habitVault}' --allow-write\n`);
   await chmod(habitWrapper, 0o755);
@@ -1919,43 +1917,20 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // The sole home button is icon-only; open Hearth through its stable class.
   await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
-  async function addHabitTemplate(title) {
+  async function addHabits(file) {
     await habits.click(await habits.css("summary[aria-label='Hearth settings']"));
-    await habits.click(await habits.button("Add artifact"));
-    await habits.until(`return !!document.querySelector("dialog[aria-label='Add artifact'] input[type=search]")`);
-    await habits.type(await habits.css("dialog[aria-label='Add artifact'] input[type=search]"), title);
-    await habits.click(await habits.find("xpath",
-      `//dialog[@aria-label='Add artifact']//article[.//h3[normalize-space()='${title}']]//button[normalize-space()='Add']`));
-    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}']")`);
+    await habits.click(await habits.find("xpath", "//div[contains(@class,'hearth-options')]//button[normalize-space()='Add a card']"));
+    await habits.until(`return !!document.querySelector("dialog[aria-label='Add a card'] button[aria-label='Add Habits']")`);
+    await habits.click(await habits.css("dialog[aria-label='Add a card'] button[aria-label='Add Habits']"));
+    await habits.until(`return !!document.querySelector("dialog[aria-label='Habits'] input[aria-label='Habit 1']")`);
+    await habits.type(await habits.css("dialog[aria-label='Habits'] input[aria-label='Habit 1']"), "Read");
+    if (file) await habits.click(await habits.find("xpath", "//dialog[@aria-label='Habits']//label[contains(., 'In one table file')]"));
+    await habits.click(await habits.find("xpath", "//dialog[@aria-label='Habits']//button[normalize-space()='Add habits']"));
+    await habits.until(`return !!document.querySelector("article.hearth-card[data-card='${file ? "habit-csv" : "habit"}']")`);
   }
-  await addHabitTemplate("Habit tracker · Daily notes");
-  await addHabitTemplate("Habit tracker · CSV file");
-  // Store the same grants the grouped prompt would store: code hash plus a
-  // canonical digest of the declared scopes, checked before every call.
-  const permissionsKey = await habits.run(
-    "return Object.keys(localStorage).find((key) => key.startsWith('frostflake-artifact-permissions:v1:'))");
-  const permissionStore = permissionsKey || `frostflake-artifact-permissions:v1:${encodeURIComponent(habitVault)}`;
-  const layout = (await habits.invoke("hearth_read")).ok.layout;
-  for (const card of layout.cards.filter((entry) => entry.title.startsWith("Habit tracker"))) {
-    const source = (await habits.invoke("hearth_card_read", { id: card.id })).ok.source;
-    const match = /<script type="application\/frostflake-manifest\+json">([\s\S]*?)<\/script>/.exec(source);
-    assert.ok(match, `the habit card ${card.title} declares a manifest`);
-    const capabilities = JSON.parse(match[1]).capabilities;
-    const canonical = JSON.stringify(capabilities.map(({ name, scope }) => ({ name, scope }))
-      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
-    const grants = capabilities.map((capability) => ({
-      artifactId: `hearth:${card.id}`, capability: capability.name,
-      contentHash: createHash("sha256").update(encode(source)).digest("hex"),
-      scopeDigest: createHash("sha256").update(encode(canonical)).digest("hex"), grantedAt: Date.now(),
-    }));
-    await habits.run(`const data = JSON.parse(localStorage.getItem(arguments[0]) || '{}');
-      data.grants = data.grants.filter((grant) => !arguments[1].some((added) =>
-        added.artifactId === grant.artifactId && added.capability === grant.capability));
-      data.grants.push(...arguments[1]);
-      localStorage.setItem(arguments[0], JSON.stringify(data));`, permissionStore, grants);
-  }
-  // Remount the cards in this same session so the new grants take effect
-  // without losing the just-saved layout or restarting the app.
+  await addHabits(false);
+  await addHabits(true);
+  // Leave Hearth and come back: the cards must start again by themselves.
   // Closing the Hearth tab reopens the exclusive home; switch to another
   // view to unmount the cards, then reopen from the home button.
   await habits.click(await habits.css("button[aria-label='Deep search']"));
@@ -1963,41 +1938,38 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await habits.click(await habits.css("button.quick-open[aria-label='Hearth']"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");
   async function inHabitCard(title, action) {
-    await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
+    await habits.run(`document.querySelector("article.hearth-card[data-card='${title}']")
       ?.scrollIntoView({ block: 'center' });`);
     try {
-      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] .hearth-card-body button")`);
+      await habits.until(`return !!document.querySelector("article.hearth-card[data-card='${title}'] .hearth-card-body button")`);
     } catch (error) {
-      const state = await habits.run(`return document.querySelector("article.hearth-card[aria-label='${title}']")?.textContent || 'card missing'`);
+      const state = await habits.run(`return document.querySelector("article.hearth-card[data-card='${title}']")?.textContent || 'card missing'`);
       throw new Error(`Habit card ${title} did not start: ${state}`, { cause: error });
     }
     return action();
   }
-  for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
+  for (const title of ["habit", "habit-csv"]) {
     for (const day of [days.today, days.yesterday]) {
       await inHabitCard(title, async () => {
         await habits.click(await habits.find("xpath",
-          `//article[@aria-label='${title}']//button[@aria-label='Tick ${day}']`));
-        await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] button[aria-label='Untick ${day}']")`);
+          `//article[@data-card='${title}']//button[@aria-label='Tick Read, ${day}']`));
+        await habits.until(`return !!document.querySelector("article.hearth-card[data-card='${title}'] button[aria-label='Untick Read, ${day}']")`);
       });
     }
   }
-  for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
-    await habits.until(`return [...document.querySelectorAll("article.hearth-card[aria-label='${title}'] p")]
+  for (const title of ["habit", "habit-csv"]) {
+    await habits.until(`return [...document.querySelectorAll("article.hearth-card[data-card='${title}'] [data-ui=streak]")]
       .some((node) => node.textContent.includes('Streak: 2 days'))`);
   }
   assert.equal(await readFile(join(habitVault, "Daily", `${days.today}.md`), "utf8"),
-    `---\n"run:read": true\n---\nHabit day ${days.today}\n`);
+    `---\nread: true\n---\nHabit day ${days.today}\n`);
   assert.equal(await readFile(join(habitVault, "Daily", `${days.yesterday}.md`), "utf8"),
-    `---\n"run:read": true\n---\nHabit day ${days.yesterday}\n`);
+    `---\nread: true\n---\nHabit day ${days.yesterday}\n`);
   assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
-    `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
-  const desktopPrompts = await habits.run("return window.__vaultPrompts || []");
-  for (const text of desktopPrompts) {
-    assert.doesNotMatch(String(text), /run:read|run:write/);
-    assert.match(String(text), /daily notes|columns/i);
-  }
-  console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
+    `date,read\n${days.today},true\n${days.yesterday},true\n`);
+  const desktopPrompts = await habits.run("return [...(window.__vaultPrompts || []), ...[...document.querySelectorAll('.artifact-permission-dialog')].map((node) => node.textContent)]");
+  assert.deepEqual(desktopPrompts, [], "a built-in card never asks for permission");
+  console.log("vault API habits: daily notes and CSV bytes and streaks verified");
 
   // Conflict resolver ships in the same shared UI bundle on desktop: its
   // responsive compare-view rules must be present in the running window.

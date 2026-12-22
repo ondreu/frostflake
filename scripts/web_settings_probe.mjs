@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { openPhoneSettings } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/web");
@@ -47,8 +48,8 @@ try {
       await page.evaluate((value) => localStorage.setItem("pkm-settings", JSON.stringify(value)), settings);
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike);
-      if (phone) await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      if (phone) await openPhoneSettings(page);
+      else await page.getByRole("button", { name: "Settings", exact: true }).click();
       const root = page.getByRole(phone ? "dialog" : "region", { name: "Settings", exact: true });
       await root.waitFor();
       return root;

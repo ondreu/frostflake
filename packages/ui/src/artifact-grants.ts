@@ -61,6 +61,12 @@ export function vaultPermissionCopy(info: { kind: "daily" | "csv"; read: string[
     };
 }
 
+/** Card names, so a permission is listed under the card and not under an id. */
+export async function hearthCardTitles(host?: NoteHost): Promise<Map<string, string>> {
+  const cards = (await host?.hearthRead?.())?.layout.cards ?? [];
+  return new Map(cards.map((card) => [`hearth:${card.id}`, card.title]));
+}
+
 /** Read the user's Hearth cards and describe the access each one asks for. */
 export async function findGrantOptions(host?: NoteHost): Promise<GrantOption[]> {
   if (!host?.hearthRead || !host.hearthArtifactRead) return [];
@@ -69,6 +75,9 @@ export async function findGrantOptions(host?: NoteHost): Promise<GrantOption[]> 
   for (const card of snapshot?.layout.cards ?? []) {
     const artifact = await host.hearthArtifactRead(card.id).catch(() => null);
     if (!artifact) continue;
+    // The app's own unchanged cards need no permission, so offer none.
+    const { isLegacyHearthSeed, isTrustedHearthTemplate } = await import("./hearth-templates.ts");
+    if (isTrustedHearthTemplate(card.template, artifact.source) || isLegacyHearthSeed(card.template, artifact.source)) continue;
     const instance = `hearth:${card.id}`;
     if (artifact.source.includes("application/frostflake-manifest+json")) {
       const api = await import("./artifact-vault-api.ts");

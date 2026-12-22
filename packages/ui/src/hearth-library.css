@@ -1,8 +1,7 @@
 dialog.hearth-library {
   width: min(920px, calc(100vw - 32px));
-  height: min(760px, calc(100dvh - 48px));
+  max-height: min(760px, calc(100dvh - 48px));
   max-width: none;
-  max-height: none;
   margin: auto;
   padding: 0;
   border: 1px solid var(--border, var(--line));
@@ -84,7 +83,48 @@ dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); backdrop-fi
 .hearth-card-actions__planned { color: var(--text-secondary, var(--ink-2)); }
 .hearth-card-actions__notice { display: block; max-width: 240px; padding: 4px 8px; color: var(--text-muted, var(--muted)); font-size: 10px; line-height: 1.4; }
 .hearth-card-actions__danger { color: var(--danger, #b64936) !important; border-top: 1px solid var(--color-border-strong, var(--line-2, #526D82)) !important; margin-top: 4px; padding-top: 8px !important; }
-@media (max-width: 680px) {
+.hearth-library__header p { margin: 4px 0 0; max-width: 60ch; color: var(--text-muted, var(--muted)); font-size: 13px; line-height: 1.5; }
+.hearth-library__header > div { flex: 1; min-width: 0; }
+.hearth-library__back .icon { rotate: 180deg; }
+/* Built-in cards are tiles: the whole tile adds the card. */
+.hearth-library__list[data-tab="templates"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-content: start; gap: 8px; }
+.hearth-library__list[data-tab="templates"] > .hearth-library__empty { grid-column: 1 / -1; }
+.hearth-library__list[data-tab="templates"] .hearth-library__item { position: relative; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 4px 12px; padding: 14px; border: 1px solid var(--border, var(--line)); border-radius: 14px; }
+@media (hover: hover) { .hearth-library__list[data-tab="templates"] .hearth-library__item:hover { background: var(--panel-2); } }
+.hearth-library__list[data-tab="templates"] .hearth-library__item > .hearth-library__primary { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border-radius: inherit; background: none; color: transparent; font-size: 0; }
+.hearth-library__list[data-tab="templates"] .hearth-library__item > .hearth-library__primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hearth-notes { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.hearth-notes .hearth-library__search { flex: none; margin: 0 0 8px; }
+.hearth-library--setup > :is(.hearth-notes, .hearth-habits) { padding: 8px 28px 24px; }
+.hearth-notes ul { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.hearth-notes li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 10px; border-radius: 10px; font-size: 13px; cursor: pointer; }
+.hearth-notes li .icon { flex: none; width: 16px; height: 16px; color: var(--muted); }
+.hearth-notes li > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hearth-notes li > small { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.hearth-notes li[aria-selected="true"] { background: var(--panel-3); }
+.hearth-notes li[data-chosen] > span { font-weight: 650; }
+.hearth-notes li.hearth-notes__none { color: var(--muted); cursor: default; }
+.hearth-habits { display: flex; flex-direction: column; gap: 24px; min-height: 0; overflow: auto; }
+.hearth-habits fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.hearth-habits legend { padding: 0 0 8px; font-size: 14px; font-weight: 650; }
+.hearth-habits__row { display: flex; gap: 8px; }
+.hearth-habits__row input { height: 40px; border: 1px solid var(--line-2); font-size: 14px; }
+.hearth-habits__ideas { display: flex; flex-wrap: wrap; gap: 8px; }
+.hearth-habits__idea { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
+.hearth-habits label { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; cursor: pointer; }
+.hearth-habits label:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.hearth-habits label input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 1px 0 0; accent-color: var(--accent); }
+.hearth-habits label strong, .hearth-habits label small { display: block; }
+.hearth-habits label strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+.hearth-habits label small { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
+.hearth-card-actions__title { display: none; }
+.hearth-card-actions__menu { overflow: auto; }
+.hearth-card-actions[data-up] .hearth-card-actions__menu { top: auto; bottom: calc(100% + 5px); }
+.hearth-card-actions__menu button, .hearth-card-actions__planned { flex: none; font-size: var(--type-ui); }
+.hearth dialog .hearth-library__search input:focus-visible { outline: 0; }
+.hearth-card-actions > summary { width: 28px; height: 28px; border-radius: 8px; }
+.hearth-card-actions > summary .icon { width: 16px; height: 16px; }
+@media (max-width: 820px) {
   /* The open menu is fixed above the dock; the details stacking context must
      not keep it below the dock's z-index 40. */
   .hearth-card-actions[open] { z-index: 1100; }
@@ -105,5 +145,22 @@ dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); backdrop-fi
   .hearth-library__import-preview { margin: 10px 16px 0; }
   .hearth-library__editor { padding-right: 16px; padding-left: 16px; }
   .hearth-library--edit { height: min(92dvh, 850px); }
+  .hearth-library--setup { height: 85dvh !important; }
+  .hearth-library--setup > :is(.hearth-notes, .hearth-habits) { padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .hearth-library__header p { font-size: 14px; }
+  .hearth-library__close { width: 44px; height: 44px; }
+  .hearth-library__tabs button, .hearth-library__secondary, .hearth-library__text-button, .hearth-library__primary { min-height: 44px; font-size: 14px; }
+  .hearth-library__search { min-height: 48px; }
+  .hearth-library__search input { min-height: 46px; font-size: 16px; }
+  .hearth-library__list[data-tab="templates"] { grid-template-columns: minmax(0, 1fr); }
+  .hearth-library__item h3 { font-size: 15px; }
+  .hearth-library__item p { font-size: 13px; }
+  .hearth-notes li { min-height: 48px; font-size: 15px; }
+  .hearth-habits__row input { height: 48px; font-size: 16px; }
+  .hearth-habits__idea { min-height: 40px; font-size: 14px; }
+  .hearth-habits label small { font-size: 13px; }
+  .hearth-habits .hearth-library__primary { flex: 1; }
+  .hearth-card-actions > summary { width: 44px; height: 44px; margin: -8px -10px -8px 0; border-radius: 50%; }
+  .hearth-card-actions > summary .icon { width: 20px; height: 20px; }
 }
 @media (prefers-reduced-motion: reduce) { .hearth-library *, .hearth-card-actions * { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
