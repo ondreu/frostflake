@@ -96,17 +96,32 @@ parts = f'''
         </provider>
         {end}'''
 text = text.replace("</application>", parts.lstrip("\n") + "\n    </application>", 1)
-manifest.write_text(text)
 
 source = activity.read_text()
+unknown = f"{activity} holds share code this script does not recognize; nothing was changed in it. Run tauri android init again."
 if "pkm-share" in source:
     # onWebViewCreate stays: the attachment opener lives in it too.
     source = re.sub(r"\n    private var (?:shareWebView|pendingShare|pendingFiles): .*", "", source)
     source = re.sub(r"\n        (?:shareWebView = webView|pending(?:Share|Files)\?\.let .*)", "", source)
-    source = re.sub(
+    shared = re.search(
         r"\n    override fun onNewIntent\(intent: Intent\) \{\n        super\.onNewIntent\(intent\)\n        readShare\(intent\)\n    }\n"
         r".*?\n    private fun deliverFiles\(.*?\n    }\n",
-        "", source, flags=re.S)
+        source, flags=re.S)
+    if shared:
+        # Only what that script wrote goes: anything else between its parts is someone's own.
+        known = {
+            "override fun onNewIntent(intent: Intent) {",
+            "private fun readShare(intent: Intent?) {",
+            "private fun sharedUris(intent: Intent): List<android.net.Uri> {",
+            "private fun readSharedFiles(uris: List<android.net.Uri>): String? {",
+            "private fun displayName(uri: android.net.Uri): String? {",
+            "private fun deliverShare(text: String) {",
+            "private fun deliverFiles(payload: String) {",
+            "}",
+        }
+        if not {part.strip() for part in re.findall(r"^(?! {8}).*\S.*$", shared[0], flags=re.M)} <= known:
+            raise SystemExit(unknown)
+        source = source[:shared.start()] + source[shared.end():]
     source = re.sub(
         r"\n    override fun onCreate\(savedInstanceState: Bundle\?\) \{\n        super\.onCreate\(savedInstanceState\)\n        readShare\(intent\)\n    }\n",
         "", source)
@@ -116,8 +131,7 @@ if "pkm-share" in source:
         if not re.search(rf"\b{name}\b", body):
             source = source.replace(f"import {line}\n", "")
     if re.search(r"[sS]hare|pendingFiles|deliverFiles", source) or source.count("{") != source.count("}"):
-        raise SystemExit(f"{activity} holds share code this script does not recognize. Run tauri android init again.")
-    activity.write_text(source)
+        raise SystemExit(unknown)
 if "CaptureBridge.attach" not in source:
     line = "        CaptureBridge.attach(this, webView)"
     if "super.onWebViewCreate(webView)" in source:
@@ -133,6 +147,8 @@ if "CaptureBridge.attach" not in source:
     }}
 }}
 '''
-    activity.write_text(source)
+# Both files are written only once all of it worked out.
+manifest.write_text(text)
+activity.write_text(source)
 print(f"quick capture ready: {manifest} and {activity}")
 PY

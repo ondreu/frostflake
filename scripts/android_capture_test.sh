@@ -90,4 +90,14 @@ assert main.count("{") == main.count("}"), main
 assert ("super.onCreate(savedInstanceState)" in main) == ("enableEdgeToEdge()" in main), main
 PY
 done
+
+# Someone's own code between the old parts: neither file is touched.
+for own in '    private fun keepMine() {\n        println("mine")\n    }' '    private val mine = 1' '    // My own note.' '\tprivate val tabbed = 1'; do
+  cp scripts/fixtures/android_old_share/AndroidManifest.xml "$manifest"
+  awk -v own="$own" '/private fun deliverShare/ { print own "\n" } { print }' scripts/fixtures/android_old_share/MainActivity.plain.kt > "$code/MainActivity.kt"
+  cp "$code/MainActivity.kt" "$root/before.kt"
+  if scripts/android_capture.sh "$root" >/dev/null 2>&1; then echo "unknown code in MainActivity.kt was accepted" >&2; exit 1; fi
+  cmp "$root/before.kt" "$code/MainActivity.kt"
+  cmp scripts/fixtures/android_old_share/AndroidManifest.xml "$manifest"
+done
 echo "Android capture project check passed"
