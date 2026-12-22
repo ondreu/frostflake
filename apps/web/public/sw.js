@@ -40,7 +40,9 @@ async function readManifest() {
 
 async function commit(data) {
   const name = PREFIX + data.version;
-  if (await caches.has(name)) return;
+  // The marker, not the cache, says a copy is complete: an install cut off
+  // half-way leaves the cache opened but empty.
+  if ((await activeName()) === name) return;
   const cache = await caches.open(name);
   const urls = data.urls.filter((path) => typeof path === "string" && !NEVER_PRECACHE.test(new URL(path, self.registration.scope).pathname));
   await cache.addAll(urls.map((path) => new URL(path, self.registration.scope).href));

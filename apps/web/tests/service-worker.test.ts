@@ -149,3 +149,39 @@ test("an optional workbook script is fetched on first use and available from the
   await getScript(optional);
   assert.equal(requested.filter((url) => url.endsWith(optional)).length, 2, "unlisted scripts stay out of the cache");
 });
+
+test("an install that was cut off is finished by the next one", async () => {
+  // Closing the tab during the first download leaves an opened, empty cache
+  // and no marker. It must not count as this build's finished offline copy.
+  const stores = new Map([["frostflake-app-v1", new Map()]]);
+  const fetched: string[] = [];
+  const caches = {
+    async keys() { return [...stores.keys()]; },
+    async has(name: string) { return stores.has(name); },
+    async delete(name: string) { return stores.delete(name); },
+    async open(name: string) {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const entries = stores.get(name)!;
+      return {
+        async addAll(urls: string[]) { for (const url of urls) { fetched.push(url); entries.set(url, new Response("x")); } },
+        async match(key: string) { return entries.get(key)?.clone(); },
+        async put(key: string, response: Response) { entries.set(key, response); },
+      };
+    },
+  };
+  const handlers: Record<string, (event: { waitUntil(done: Promise<unknown>): void }) => void> = {};
+  const self = {
+    registration: { scope: "http://localhost/" }, location: { origin: "http://localhost" },
+    clients: { async matchAll() { return []; } },
+    addEventListener(type: string, handler: (typeof handlers)[string]) { handlers[type] = handler; },
+  };
+  const fetch = async () => ({ ok: true, async json() { return { version: "v1", urls: ["index.html", "app.js"] }; } });
+  vm.runInNewContext(await readFile(swPath, "utf8"), { self, caches, fetch, URL, Response, console });
+  const install = () => new Promise((resolve, reject) => handlers.install({ waitUntil: (done) => done.then(resolve, reject) }));
+  await install();
+  assert.deepEqual(fetched, ["http://localhost/index.html", "http://localhost/app.js"]);
+  assert.equal(await (await (await caches.open("frostflake-app-active")).match("version"))?.text(), "v1");
+  // A finished copy is not downloaded again.
+  await install();
+  assert.equal(fetched.length, 2);
+});

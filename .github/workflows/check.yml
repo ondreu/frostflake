@@ -249,7 +249,7 @@ jobs:
         run: python3 scripts/docker_relay.py target/debug
 
   desktop:
-    needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3]
+    needs: [desktop-build, desktop-size, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -387,6 +387,35 @@ jobs:
           path: desktop-build.tar
           retention-days: 1
           compression-level: 0
+
+  # The release binary with the app's frontend in it, against its size limit.
+  # The Android library and the Windows program are the same code, so growth
+  # shows here first; nightly.yml checks each finished package as well.
+  desktop-size:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - name: Install WebKitGTK
+        run: |
+          sudo bash scripts/ci_apt_prepare.sh
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - name: Build the release binary
+        run: |
+          npm --prefix apps/desktop ci --no-audit --no-fund
+          npm --prefix apps/desktop run build
+          cd apps/desktop/src-tauri
+          cargo build --locked --release --features custom-protocol
+      - name: Check its size
+        run: node scripts/size_limits.mjs linux-binary=apps/desktop/src-tauri/target/release/pkm-desktop
 
   desktop-window:
     needs: desktop-build
