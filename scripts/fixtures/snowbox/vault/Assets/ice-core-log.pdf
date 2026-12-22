@@ -1,60 +1,87 @@
-%PDF-1.4
-%âãÏÓ
+%PDF-1.3
+%“Œ‹ž ReportLab Generated PDF document (opensource)
 1 0 obj
-<< /Type /Catalog /Pages 2 0 R >>
+<<
+/F1 2 0 R
+>>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+<<
+/BaseFont /Helvetica /Encoding /WinAnsiEncoding /Name /F1 /Subtype /Type1 /Type /Font
+>>
 endobj
 3 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>
+<<
+/Contents 8 0 R /MediaBox [ 0 0 595 842 ] /Parent 7 0 R /Resources <<
+/Font 1 0 R /ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
+>> /Rotate 0 /Trans <<
+
+>> 
+  /Type /Page
+>>
 endobj
 4 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>
+<<
+/Contents 9 0 R /MediaBox [ 0 0 595 842 ] /Parent 7 0 R /Resources <<
+/Font 1 0 R /ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
+>> /Rotate 0 /Trans <<
+
+>> 
+  /Type /Page
+>>
 endobj
 5 0 obj
-<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+<<
+/PageMode /UseNone /Pages 7 0 R /Type /Catalog
+>>
 endobj
 6 0 obj
-<< /Length 614 >>
-stream
-0.94 0.97 0.98 rg 40 40 515 760 re f
-0.1 0.15 0.2 RG 2 w 40 40 515 760 re S
-BT /F1 20 Tf 0.08 0.12 0.16 rg 70 730 Td (Snowbox Station - ice core log) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 692 Td (Synthetic sample sheet for the Frostflake guide) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 663 Td (Recorded 2026-12-09 at the North Shelf) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 634 Td (Core A1: 14 cm, clear. Core A2: 11 cm, cloudy.) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 605 Td (Core B1: 9 cm, clear. See Lab/Sample log.) Tj ET
-0.25 0.55 0.62 RG 3 w 150 140 m 420 140 l S
-0.25 0.55 0.62 RG 3 w 285 70 m 285 210 l S
-endstream
+<<
+/Author (Snowbox Station) /CreationDate (D:20000101000000+00'00') /Creator (anonymous) /Keywords () /ModDate (D:20000101000000+00'00') /Producer (ReportLab PDF Library - \(opensource\)) 
+  /Subject (Synthetic sample sheet for the Frostflake guide) /Title (Snowbox Station - ice core log) /Trapped /False
+>>
 endobj
 7 0 obj
-<< /Length 578 >>
+<<
+/Count 2 /Kids [ 3 0 R 4 0 R ] /Type /Pages
+>>
+endobj
+8 0 obj
+<<
+/Filter [ /ASCII85Decode /FlateDecode ] /Length 410
+>>
 stream
-0.94 0.97 0.98 rg 40 40 515 760 re f
-0.1 0.15 0.2 RG 2 w 40 40 515 760 re S
-BT /F1 20 Tf 0.08 0.12 0.16 rg 70 730 Td (Page 2 - method notes) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 692 Td (1. Label the core.) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 663 Td (2. Photograph it beside the scale.) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 634 Td (3. Record length and clarity in the CSV block.) Tj ET
-BT /F1 11 Tf 0.08 0.12 0.16 rg 70 605 Td (This page shows the page picker in a PDF embed.) Tj ET
-0.25 0.55 0.62 RG 3 w 150 140 m 420 140 l S
-0.25 0.55 0.62 RG 3 w 285 70 m 285 210 l S
-endstream
+Gat%^c#SCi'SZ9D`EBWENCi2$gso0e`p#g7!JHBX!pO)4leD.Hk_om.%U:?%8C!S!UEKA0m[L]$-H0GpTJY(0aqm7i*Ss^j`'-R/ENIM/]aharhEV7#6A_:1c9.dC=:cDJ%o;5+Dd23-\`.Ip,93d3U6YmYs79>me(#Y!BZYa.4=-Q/*6^&KS(ZM;R%qq5\RFC8*1r@B+e;?J>oLk^Z/ck[ZOPs:p=e2WCn9UN[6G,Z<"W8tV?cG>p?#o/-Mo,0cZMO7F2F'G-ba=]"Xg@g\^GO:,I<F#BmNu,WMh6f\"B\l2Up\cXgrB*b894KA\Gl-lh+XAb2ur6`T%e\K@qq*^83)CfO]h,100LkED$k3a!0FIh/"XuCoDlTGrf.(H<`<i*Zal&(jN/eBJms%rW';HUiH~>endstream
+endobj
+9 0 obj
+<<
+/Filter [ /ASCII85Decode /FlateDecode ] /Length 389
+>>
+stream
+Gat=e4)]a*'SUa[`>RE$F`$_BeiqM.6^1^/%GY>0^_'\+qX82.Pr`GiA1k/@ju^UI!o+:uhIQr)-p2DOKS2BP,V4N#iE\lgPCRLj?Y^'me0Er$PDU'"`\A$"X,%'9hd@(PO%A8VCYLRQI-nC7?eL*9'IB@cjfb9EMT&cEOiRH:LPNRG#ng%ta;J3U[uSHuW%Y+"nlKc`K)=1>\OF\"1JKRiF?qLK+d@-mp4$%"UEmb6=D-qc?ORj.K#X[^5TWSShLf.[*&ASU];s:V?TSAG="%992!u;W+!b0RT.!lIT'qd"Z]$ZaLs'nTUTrE*@)MQ`P\1m]-&qlX(=X'urRG?)8"TS"6LJj7?)4(\POFUSH.MiUHcU=jWHM\o`S<rT"$(FkWW~>endstream
 endobj
 xref
-0 8
+0 10
 0000000000 65535 f 
-0000000015 00000 n 
-0000000064 00000 n 
-0000000127 00000 n 
-0000000253 00000 n 
-0000000379 00000 n 
-0000000449 00000 n 
-0000001114 00000 n 
+0000000061 00000 n 
+0000000092 00000 n 
+0000000199 00000 n 
+0000000392 00000 n 
+0000000585 00000 n 
+0000000653 00000 n 
+0000000978 00000 n 
+0000001043 00000 n 
+0000001543 00000 n 
 trailer
-<< /Size 8 /Root 1 0 R >>
+<<
+/ID 
+[<40e66eb1f5df3a9a50b69bd163d03703><40e66eb1f5df3a9a50b69bd163d03703>]
+% ReportLab generated PDF document -- digest (opensource)
+
+/Info 6 0 R
+/Root 5 0 R
+/Size 10
+>>
 startxref
-1743
+2022
 %%EOF

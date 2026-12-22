@@ -8,9 +8,9 @@ A Mermaid diagram is drawn from short text inside a `mermaid` code block. Frostf
 ## How to do it
 
 1. Type `/` and choose **Mermaid block**. A starter diagram appears.
-2. Click **Edit diagram** to open the visual editor. **Edit as** switches between **Parts** (click a box to edit its text, **Add ...**, **Connect**, drag boxes to move) and **Source** (type Mermaid text).
-3. Click **Edit source** on the diagram, or **Edit source** in the block menu, to change the Mermaid text in the note.
-4. **Save as a picture** offers **Save as PNG** and **Save as SVG**. **Details** shows the diagram options.
+2. Click **Edit diagram** to open the visual editor. **Edit as** switches between **Parts** (click a box to edit its text, use its **Add** buttons, **Connect**, drag boxes to move) and **Source** (type Mermaid text). **Details** opens the diagram's settings panel.
+3. Open **Diagram options** (the three dots on the diagram) and choose **Edit source**, or use **Edit source** in the block menu, to change the Mermaid text in the note.
+4. In **Diagram options**, choose **Save as PNG** or **Save as SVG**. In the visual editor, **Save as a picture** offers the same two choices.
 5. If the text has a mistake, the note shows the message and the text instead of a broken picture.
 
 ## Try it now

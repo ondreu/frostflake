@@ -15,4 +15,4 @@ Hearth is the home page: a calm dashboard of cards that show or change a little 
 
 ## Try it now
 
-Open **Hearth** and click **Start with four cards**. Tick a task in the Tasks card, write a line in Quick capture, then click **Edit layout** and move a card. On the phone, **More > Home page** chooses **Quick access** or **Hearth** separately from the desktop.
+Open **Hearth** and click **Start with four cards**. Tick a task in the Tasks card, write a line in Quick capture, then click **Edit layout** and move a card. On the phone, **More > Home page** chooses **Quick access** or **Hearth** separately from the desktop (the sheet is titled **Home page on the phone**).

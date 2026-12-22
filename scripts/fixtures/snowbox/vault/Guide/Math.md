@@ -17,7 +17,7 @@ Math is written in TeX. Inline math sits between single dollar signs; a display 
 Inline: $a^2 + b^2 = c^2$.
 
 $$
-\sum_{i=1}^{n} i = rac{n(n+1)}{2}
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
 $$
 
 Change `c^2` to `c^3` in **Source** and return to **Preview**. [[Mathematics]] has more examples.

@@ -7,9 +7,9 @@ The **New note** button sits at the top of the sidebar. It makes one thing at a 
 
 ## How to do it
 
-1. Click **New note** to open the new-note dialog. Type a **Title**, optionally pick a **Template**, open **Folder** to choose where it goes (**Main notebook** is the vault root), and click **Create note**.
+1. Click **New note** to open the new-note dialog. Type a **Title**, open **Folder** to choose where it goes (**Main notebook** is the vault root; pick a folder when you use a **Template**), and click **Create note**.
 2. Click the arrow (**Choose what to create**) to pick a type instead: this vault has **Project**, plus **New note**. A Project is created from `Templates/Project.md` with its properties ready.
-3. The **New** menu in the Files panel creates **New note**, **New note from template**, **New base**, **New folder** and **New drawing**. The separate **Import a folder** button beside it imports a folder of notes.
+3. The **New** menu in the Files panel creates **New note**, **New note from template**, **New base**, **New folder**, **New drawing** and **Import a folder…**.
 4. On the phone, the **+** button opens a sheet with quick capture and the same create choices.
 
 ## Try it now
