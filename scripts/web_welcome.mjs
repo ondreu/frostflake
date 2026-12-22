@@ -326,6 +326,31 @@ try {
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: "New notebook" }).waitFor();
 
+  // Every step stands under the same mark, in the same column, and can be left:
+  // nothing jumps from one to the next, also with recent vaults below.
+  for (const [width, height] of [[1440, 900], [1180, 560], [412, 915], [360, 560]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(url);
+    await recent.getByRole("listitem").first().waitFor();
+    const place = (selector) => page.locator(selector).first().evaluate((node) => {
+      const { x, y, width } = node.getBoundingClientRect();
+      return [x, y + document.querySelector(".quiet-welcome").getBoundingClientRect().y * -1, width].map(Math.round);
+    });
+    const mark = await place(".welcome-mark");
+    const column = await place(".welcome-choice");
+    for (const step of ["New notebook", "Join a synced notebook", "Import notes…"]) {
+      await page.getByRole("button", { name: step, exact: true }).click();
+      await page.locator("form.welcome-card").waitFor();
+      assert.deepEqual(await place(".welcome-mark"), mark, `${width}: the mark stays for ${step}`);
+      assert.deepEqual(await place("form.welcome-card"), column, `${width}: ${step} takes the place of the choices`);
+      assert.equal(await page.getByRole("button", { name: "Snowfall" }).isVisible(), true, "the snow stays under the same switch");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}: nothing scrolls sideways`);
+      await page.getByRole("button", { name: "Back" }).click();
+      await page.getByRole("button", { name: "New notebook" }).waitFor();
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   // 12. Slice 2: both ways in, on both stores, at both viewports, in both
   // themes. Each cell uses a fresh browser context, so storage and the
   // no-WASM-before-click proof are independent. The fixture folder is made

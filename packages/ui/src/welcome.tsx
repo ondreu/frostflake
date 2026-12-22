@@ -119,7 +119,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       <button type="button" className="ghost welcome-back" onClick={onCancel} disabled={working}>
         <Icon name="chevron" />{t("common.back", "Back")}
       </button>
-      <h1 id="create-heading">{joining ? joinLabel : createLabel}</h1>
+      <h2 id="create-heading">{joining ? joinLabel : createLabel}</h2>
       <label>
         {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
@@ -140,7 +140,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       </label>}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
-        <button type="submit" disabled={!folder || working}>
+        <button type="submit" className="primary" disabled={!folder || working}>
           {joining ? t("welcome.createLocalCopy", "Create local copy") : t("welcome.createSubmit", "Create notebook")}
         </button>
       </div>
@@ -226,22 +226,20 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   }
 
   return (
-    <main className={`welcome quiet-welcome${intent ? " onboarding-welcome" : ""}`} data-snow={settings.welcomeSnow}>
+    <main className="welcome quiet-welcome" data-snow={settings.welcomeSnow}>
       <div className="welcome-snow" aria-hidden="true">{snow.map((style, index) => <i key={index} style={style} />)}</div>
       <div className="quiet-welcome-content" ref={content}>
-        {!intent && <header className="welcome-head">
+        <header className="welcome-head">
           <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
           <h1>{t("app.name", "Frostflake")}</h1>
-        </header>}
+        </header>
         {importing ? <ImportWizard host={getImportHost()} onClose={() => {
           setImporting(false);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened()} /> : intent ? <div className="welcome-onboarding">
-          <CreateVault host={host} intent={intent} onCancel={() => {
+        }} onDone={() => onOpened()} /> : intent ? <CreateVault host={host} intent={intent} onCancel={() => {
           setIntent(null);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened(intent)} />
-        </div> : <>
+        }} onDone={() => onOpened(intent)} /> : <div className="welcome-home">
           <div className="welcome-choices">
             <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription}
               primary disabled={working} onClick={() => setIntent("create")} />
@@ -255,7 +253,6 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             <button type="button" className="ghost" disabled={working} onClick={() => setImporting(true)}>{t("welcome.import", "Import notes…")}</button>
           </div>
           <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
-            {!vaults && !message && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}
             {vaults && vaults.length > 0 && <>
               <h2>{t("welcome.recentVaults", "Recent vaults")}</h2>
               <ul className="welcome-vaults">
@@ -283,10 +280,10 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             </>}
             {message && <p role="alert" className="notice">{message}</p>}
           </section>
-        </>}
+        </div>}
       </div>
-      {!intent && <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
-        onClick={() => update({ welcomeSnow: !settings.welcomeSnow })}>{t("welcome.snowfall", "Snowfall")}</button>}
+      <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
+        onClick={() => update({ welcomeSnow: !settings.welcomeSnow })}>{t("welcome.snowfall", "Snowfall")}</button>
     </main>
   );
 }
