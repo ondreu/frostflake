@@ -886,7 +886,11 @@ try {
     });
     assert.equal(stored, wantedDraft,
       "the draft survived the app restart and was saved");
-    await restarted.until(`return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')`);
+    await restarted.until(`return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')`).catch(async (error) => {
+      // Seen once in CI: the file had the draft and the window did not. Say what it showed.
+      console.log("restart draft, window:", await restarted.run("return JSON.stringify({ text: document.querySelector('.preview')?.textContent, status: document.querySelector('[role=status]')?.textContent, path: document.querySelector('.note-header')?.textContent })"));
+      throw error;
+    });
     console.log("wex02 desktop restart: draft restored and saved");
     await rm(join(vault, draftPath));
   }

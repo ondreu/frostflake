@@ -2490,6 +2490,8 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Property name").fill("status");
   await page.getByLabel("Property value").fill("open");
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  // The click starts the save; the form shows it a moment later.
+  await page.waitForFunction(() => [...document.querySelectorAll("input")].some((input) => input.disabled && input.value === "status"));
   assert.equal(await page.getByLabel("Property name").isDisabled(), true, "the add form is busy while the save is held");
   assert.equal(await page.getByRole("button", { name: "Add", exact: true }).isDisabled(), true, "Add is disabled while the save is held");
   await page.evaluate(() => window.releaseEdit());
