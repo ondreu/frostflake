@@ -176,14 +176,41 @@ test("a second write of a cell still goes through when the first one failed", as
   assert.deepEqual(seen.unsaved, []);
 });
 
+test("of two blocks alike, one gone and another put below, neither is written", async () => {
+  const block = "```csv\npart,count\nseal,2\n```\n";
+  const { file, host, snapshot } = vault(`${block}\nText.\n\n${block}`);
+  const note = snapshot();
+  file.before = () => { file.source = `Text.\n\n${block}\nMore.\n\n${block}`; file.version += 1; };
+  await assert.rejects(writeCell(host, { note, blockIndex: 1 }, { row: 1, column: 1 }, "2", "6"), CellConflict);
+  assert.equal(file.writes, 0);
+});
+
+test("an older version of the note that comes late does not take the table back", async () => {
+  const { file, elsewhere, seen, writer, load } = table(CSV);
+  load(ROWS);
+  const first = { path: "Sheets.md", source: CSV, revision: "r1" };
+  elsewhere("bolt,4", "bolt,5");
+  writer.adopt({ note: { path: "Sheets.md", source: file.source, revision: "r2" } });
+  writer.adopt({ note: first });
+  await writer.write({ row: 1, column: 1 }, "2", "6");
+  writer.adopt({ note: first });
+  await writer.undo();
+  assert.equal(file.source, "part,count\nseal,2\nbolt,5\n");
+  assert.deepEqual(seen.unsaved, []);
+});
+
 test("which block and which cell are the same", () => {
   const block = (row: string) => `\`\`\`csv\na,b\n${row}\n\`\`\`\n`;
   assert.equal(sameBlock(block("1,2") + block("3,4"), 1, block("3,4")), 0);
   assert.equal(sameBlock(block("1,2") + block("1,2"), 1, block("1,2")), undefined);
-  assert.equal(sameBlock(block("1,2") + block("1,2"), 1, block("9,2") + block("1,2")), 1);
+  assert.equal(sameBlock(block("1,2") + block("1,2"), 1, block("9,2") + block("1,2")), undefined, "one of two alike may have gone");
+  assert.equal(sameBlock(block("1,2"), 0, block("5,2")), 0, "only the block itself changed");
   assert.equal(sameBlock(block("1,2") + block("3,4"), 0, block("5,2") + block("3,5")), undefined);
   const at = { row: 1, column: 1 };
   assert.equal(sameCell([["a", "b"], ["1", "2"]], [["a", "b"], ["9", "2"]], at), true, "only its own row changed");
   assert.equal(sameCell([["a", "b"], ["1", "2"]], [["b", "a"], ["1", "2"]], at), false, "the columns changed places");
   assert.equal(sameCell([["a", "b"], ["1", "2"], ["1", "2"]], [["a", "b"], ["1", "2"]], at), false, "two alike rows, one gone");
+  const alike = [["a", "b"], ["1", "2"], ["1", "2"], ["3", "4"]];
+  assert.equal(sameCell(alike, [["a", "b"], ["1", "2"], ["1", "2"], ["3", "5"]], at), false, "one of two alike may have gone and another come");
+  assert.equal(sameCell(alike, alike, at), true, "nothing changed");
 });

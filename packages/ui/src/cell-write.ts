@@ -36,20 +36,26 @@ export async function readRows(host: CellHost, place: CellPlace): Promise<Rows> 
 export function sameBlock(source: string, index: number, next: string): number | undefined {
   const before = csvFences(source).map((fence) => fence.text);
   const after = csvFences(next).map((fence) => fence.text);
+  // Of two alike, one may have gone and another come: which is which cannot be told.
+  const alike = (all: string[]) => all.filter((text) => text === before[index]).length;
+  if (alike(before) > 1 || alike(after) > 1) return undefined;
   // At most one block changed, and all the others stand where they stood.
   if (before.length === after.length && before.filter((text, i) => text !== after[i]).length <= 1) return index;
-  const only = (all: string[]) => all.filter((text) => text === before[index]).length === 1;
-  return only(before) && only(after) ? after.indexOf(before[index]) : undefined;
+  const found = after.indexOf(before[index]);
+  return found < 0 ? undefined : found;
 }
 
 /** Whether `at` is surely the same cell of the same row in both versions; its own row may have changed only if nothing else did. */
 export function sameCell(before: Rows, after: Rows, at: Position): boolean {
   if (cellOf(before, at) !== cellOf(after, at)) return false;
+  if (JSON.stringify(before) === JSON.stringify(after)) return true;
+  // Of two rows alike, one may have gone and another come.
+  const alike = (rows: Rows) => rows.filter((row) => same(row, before[at.row])).length;
+  if (alike(before) > 1 || alike(after) > 1) return false;
   if (at.row > 0 && !same(before[0], after[0])) return false;
   if (before.length === after.length
     && (same(before[at.row], after[at.row]) || before.every((row, i) => i === at.row || same(row, after[i])))) return true;
-  const only = (rows: Rows) => rows.filter((row) => same(row, before[at.row])).length === 1;
-  return at.row < before.length && same(before[at.row], after[at.row]) && only(before) && only(after);
+  return at.row < before.length && same(before[at.row], after[at.row]);
 }
 
 /** `place` in the newest version of its file, or null when its block cannot be told. */
@@ -115,18 +121,24 @@ export class CellWriter {
   private held = new Map<string, string>();
   private problems = new Map<string, Unsaved>();
   private done: { at: Position; before: string; after: string; rows: Rows }[] = [];
-  private own = new Set<string>();
+  /** Every version seen so far: one of them that comes late is not news. */
+  private known = new Set<string>();
 
   constructor(host: CellHost, place: CellPlace, view: CellWriter["view"]) {
     this.host = host;
     this.place = place;
+    this.known.add(place.note.revision);
     this.view = view;
   }
 
-  /** The version the note now shows; one written here is known already, and may come late. */
+  /**
+   * The version the note now shows. One seen before is left out: it may come late. If the file did go back
+   * to it, the next write finds that out by its revision.
+   */
   adopt(place: CellPlace) {
-    if (place.note.path === this.place.note.path && this.own.has(place.note.revision)) return;
-    if (place.note.path !== this.place.note.path) this.done = [];
+    if (place.note.path !== this.place.note.path) { this.done = []; this.known.clear(); }
+    else if (this.known.has(place.note.revision)) return;
+    this.known.add(place.note.revision);
     this.place = place;
   }
 
@@ -178,7 +190,7 @@ export class CellWriter {
 
   private async save(at: Position, before: string, value: string) {
     this.place = await writeCell(this.host, this.place, at, before, value);
-    this.own.add(this.place.note.revision);
+    this.known.add(this.place.note.revision);
     if (this.problems.delete(key(at))) this.view.unsaved([...this.problems.values()]);
     this.view.saved(this.place);
   }
@@ -193,6 +205,7 @@ export class CellWriter {
     if (!rows) return;
     if (place.note.revision !== this.place.note.revision) {
       this.place = place;
+      this.known.add(place.note.revision);
       this.view.saved(place);
     }
     this.view.show(() => this.over(rows));

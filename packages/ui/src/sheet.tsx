@@ -359,11 +359,14 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
   const [note, setNote] = useState<Snapshot | null>(null);
   const [index, setIndex] = useState<number | undefined>(undefined);
   const [converted, setConverted] = useState(false);
+  // A read that began before a save must not bring back what was there before it.
+  const saves = useRef(0);
   useEffect(() => {
     let live = true;
+    const begun = saves.current;
     host.readNote(notePath).then(
       (next) => {
-        if (!live) return;
+        if (!live || begun !== saves.current) return;
         setNote(next);
         setIndex(csvFenceIndex(next.source, unitStart));
       },
@@ -371,13 +374,14 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
     );
     return () => { live = false; };
   }, [host, notePath, unitStart, unitHash, onStatus]);
-  const follow = (next: Snapshot, blockIndex?: number) => { setNote(next); setIndex(blockIndex); };
+  const follow = (next: Snapshot, blockIndex?: number) => { saves.current += 1; setNote(next); setIndex(blockIndex); };
   if (converted) return <p className="instruction" role="status">Converted to a Markdown table.</p>;
   if (!note || index === undefined) return <p className="instruction">Loading…</p>;
   const apply = async (patch: Patch | null) => {
     if (!patch) return;
     try {
       const next = await host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
+      saves.current += 1;
       setNote(next);
       onStatus("Saved.");
       // Only convert-back uses apply(): adopt the saved bytes into the live
@@ -406,16 +410,19 @@ export function CsvFileEmbed({ host, path, canWrite, open }: {
   const { items } = useFileItems(host, path, open);
   const [note, setNote] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const saves = useRef(0);
+  const follow = (next: Snapshot) => { saves.current += 1; setNote(next); };
   useEffect(() => {
     let live = true;
+    const begun = saves.current;
     host.readNote(path).then(
-      (next) => { if (live) setNote(next); },
+      (next) => { if (live && begun === saves.current) setNote(next); },
       (cause) => { if (live) setError(errorMessage(cause)); },
     );
     return () => { live = false; };
   }, [host, path]);
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!note) return <p className="instruction">Loading…</p>;
-  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={setNote} name={path.split("/").pop() ?? path} menu={items}
-    grid={(status) => <SheetView host={host} note={note} canWrite={canWrite} onNote={setNote} onStatus={status} />} />;
+  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={follow} name={path.split("/").pop() ?? path} menu={items}
+    grid={(status) => <SheetView host={host} note={note} canWrite={canWrite} onNote={follow} onStatus={status} />} />;
 }
