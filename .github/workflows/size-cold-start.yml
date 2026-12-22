@@ -30,6 +30,7 @@ jobs:
         with: { name: shots-windows, path: shots }
 
   android:
+    if: false
     env: { ANDROID_AVD_HOME: /home/runner/.android/avd }
     runs-on: ubuntu-24.04
     timeout-minutes: 60

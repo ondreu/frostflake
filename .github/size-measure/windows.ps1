@@ -32,15 +32,9 @@ foreach ($s in $Setups) {
   $rows = @()
   for ($i = 0; $i -le $Runs; $i++) {
     $purge = [Probe]::Purge(); Start-Sleep 1
-    $sw = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process $exe.FullName -PassThru; $win = $null; $ready = $null
-    while ($sw.Elapsed.TotalSeconds -lt 60) {
-      $p.Refresh(); if ($p.MainWindowHandle -ne 0) { if (-not $win) { $win = $sw.Elapsed.TotalSeconds }
-        if ([Probe]::Colours($p.MainWindowHandle, $null) -ge 300) { $ready = $sw.Elapsed.TotalSeconds; break } }
-      Start-Sleep -Milliseconds 20 }
-    if ($i -eq 0) { Start-Sleep 3; [void][Probe]::Colours($p.MainWindowHandle, "$PWD\shots\windows-$label.png") }
-    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-    "$i $label window=$win content=$ready purge=$purge"; if ($i -gt 0 -and $ready) { $rows += $ready }
+    $ready = node "$PSScriptRoot\windows.mjs" $exe.FullName
+    "$i $label content=$ready purge=$purge"; if ($i -gt 0 -and $ready -match '^\d+$') { $rows += [int]$ready }
   }
-  $sorted = $rows | Sort-Object; "RESULT windows ${label}: content median $($sorted[[int][Math]::Floor($sorted.Count/2)])s min $($sorted[0]) max $($sorted[-1]) n=$($sorted.Count), installed $size bytes"
+  $sorted = $rows | Sort-Object; "RESULT windows ${label}: content median $($sorted[[int][Math]::Floor($sorted.Count/2)])ms min $($sorted[0]) max $($sorted[-1]) n=$($sorted.Count), installed $size bytes"
   Start-Process -Wait "$dir\uninstall.exe" '/S'; Start-Sleep 5
 }

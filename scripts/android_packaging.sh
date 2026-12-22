@@ -2,9 +2,10 @@
 # Set how the generated Tauri Android project packs the native library, which
 # is nearly all of the APK. Run after `tauri android init`.
 #
-# - `ndkVersion` names the installed NDK. Without the version it expects, the
-#   Android Gradle plugin finds no strip tool and packs the symbols too,
-#   with only a warning in the log.
+# - `keepDebugSymbols` is emptied for release. Tauri's template adds every
+#   library to it inside the `debug` build type, but `packaging` there is the
+#   whole project's block, so release APKs kept their symbols as well.
+# - `ndkVersion` names the installed NDK, whose strip tool Gradle then uses.
 # - `useLegacyPackaging` stores the library compressed; Android unpacks it at
 #   install. Measured in docs/perf/2026-12-22-download-size.md.
 set -euo pipefail
@@ -30,6 +31,14 @@ if 'useLegacyPackaging' not in text:
     text = text.replace(anchor, f'''    ndkVersion = "{version}"
     packaging {{ jniLibs {{ useLegacyPackaging = true }} }}
 {anchor}''')
+    text = text.rstrip() + '''
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) {
+        it.packaging.jniLibs.keepDebugSymbols.set(emptySet<String>())
+    }
+}
+'''
     path.write_text(text)
 print(f'android_packaging: compressed library, stripped by NDK {version}')
 PY
