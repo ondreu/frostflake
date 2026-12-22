@@ -29,6 +29,20 @@ These are defaults, not maximum sizes. Use semantic roles and relative sizing; l
 
 Use 0, 2, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64px. Small optical adjustments are allowed. Prefer gentle padding and rounded shapes. Shell outer inset and inter-panel gap: 8px. Resize grips live in the gap and reveal a 3px accent indicator on hover/focus. Their hit area does not reduce available panel content.
 
+In CSS every padding, margin and gap is a `--space-*` token (`packages/ui/tests/spacing.test.ts` fails on a pixel number of its own). Things of one kind take their padding from the token of that kind, so they cannot drift apart:
+
+| Token | Value | For |
+| --- | --- | --- |
+| `--pad-menu` | 4px | around the entries of a menu or a popover list |
+| `--pad-item` | 4px, `--control-pad` | one entry of a menu; its height is `--control-height` |
+| `--pad-notice` | 8px 12px | banners, warnings, short results |
+| `--pad-tile` | 12px | small cards: a task, a capture, a board card |
+| `--pad-card` | 16px | cards of settings and Hearth |
+| `--pad-dialog` | 20px, 16px on a phone | dialogs and sheets |
+| `--seg-height` | `--control-height` less the 2px rim | buttons in a segmented control, so the control is as tall as a button |
+
+An icon and its text share one centre line, icons in one bar share one line, and a checkbox stands 8px before its label. Views that fill the panel with cards (a database, the graph) keep `--panel-gap` around and between them; a canvas and a drawing touch the edges under one 48px title bar. `node scripts/web_spacing_probe.mjs [--shots DIR]` checks all this on every screen, desktop and phone, in both densities.
+
 | Radius | Use |
 | --- | --- |
 | 0px | inner table cells and dividers, blockquotes, grid cells |

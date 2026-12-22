@@ -130,7 +130,7 @@ export function ExplorerInlineRow({ value, depth, problem, onCommit, onCancel }:
     input.current?.focus();
     input.current?.select();
   }, []);
-  return <div className="tree-inline" style={{ paddingLeft: depth * 14 + 6 }}>
+  return <div className="tree-inline" style={{ paddingLeft: `calc(var(--row-pad) + ${depth * 14}px)` }}>
     <input ref={input} data-explorer-inline aria-label={t("explorer.inlineName", "Name")} value={draft}
       onChange={(event) => setDraft(event.currentTarget.value)}
       onKeyDown={(event) => {
