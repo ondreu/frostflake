@@ -3,10 +3,11 @@ import { errorMessage, type GraphData, type NoteHost, type SimilarPair } from ".
 import { filterGraph, folderOf, type FilterState } from "./graph-filters";
 import type { Simulation } from "./graph-force";
 import {
-  DEFAULT_LOOK, LOOK_RANGE, colorSlots, fitCamera, forcesOf, groupOf, readLook, zoomAt,
+  DEFAULT_LOOK, LOOK_RANGE, colorSlots, fitCamera, forcesOf, groupOf, keepPlace, readLook, zoomAt,
   type Camera, type GraphColor, type GraphLook, type GraphNames, type LookSlider,
 } from "./graph-look";
 import { Icon } from "./icons";
+import { stillness } from "./motion";
 import { t } from "./i18n";
 import "./graph.css";
 
@@ -19,8 +20,6 @@ const savedLook = () => {
   try { return readLook(localStorage.getItem(LOOK_KEY)); } catch { return DEFAULT_LOOK; }
 };
 const edgeOpacity = (score: number) => score <= 0.3 ? 0 : Math.min(0.7, score - 0.3);
-const stillness = () => document.documentElement.dataset.motion === "reduce"
-  || matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** The layout has come to rest. */
 const RESTED = 0.012;
 type Point = { x: number; y: number };
@@ -61,6 +60,8 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const followRef = useRef(true);
   const legendRef = useRef<HTMLDivElement | null>(null);
   const dirtyRef = useRef(true);
+  /** Where a button sends the camera; the picture glides there. */
+  const goalRef = useRef<Camera | null>(null);
   const placesRef = useRef(new Map<string, Point>());
   const colorsRef = useRef<{ by: GraphColor; known: Map<string, number> }>({ by: look.color, known: new Map() });
   const dragRef = useRef<{ pointer: number; index: number; x: number; y: number; moved: boolean } | null>(null);
@@ -159,7 +160,8 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     let cancelled = false;
     let frame = 0;
     let drawnAt = 0;
-    let seen = "";
+    let seen: DOMRect | null = null;
+    let settling = false;
     simRef.current = null;
     Promise.all([import("./graph-force"), import("./graph-draw")]).then(([{ createSimulation }, { drawGraph, noteRadius }]) => {
       if (cancelled) return;
@@ -191,18 +193,23 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
         if (moving) work(still ? 24 : 0);
         // With reduced motion only the finished layout is shown.
         if (still && sim.alpha > RESTED && !dragRef.current) return;
-        const size = `${rect.width}x${rect.height}`;
-        const resized = size !== seen;
-        seen = size;
-        if (followRef.current && (moving || resized || dirtyRef.current)) {
-          const goal = fitCamera(sim.nodes, rect.width, rect.height, legendRef.current?.offsetHeight);
+        const resized = !seen || rect.width !== seen.width || rect.height !== seen.height;
+        // A panel beside it opened or closed: every note stays where it was on
+        // the screen, and the picture then glides to fit the new room.
+        if (seen && resized) cameraRef.current = keepPlace(cameraRef.current, seen, rect);
+        seen = rect;
+        if (goalRef.current || (followRef.current && (moving || resized || settling || dirtyRef.current))) {
+          const goal = goalRef.current ?? fitCamera(sim.nodes, rect.width, rect.height, legendRef.current?.offsetHeight);
           const from = cameraRef.current;
-          const step = still || resized || !drawnAt ? 1 : 0.14;
-          cameraRef.current = { x: from.x + (goal.x - from.x) * step, y: from.y + (goal.y - from.y) * step,
+          const step = still || !drawnAt ? 1 : 1 - Math.exp(-Math.min(64, now - drawnAt) / 90);
+          const near = Math.max(Math.abs(goal.x - from.x), Math.abs(goal.y - from.y), Math.abs(goal.size - from.size)) < goal.size / 4000;
+          cameraRef.current = near ? goal : { x: from.x + (goal.x - from.x) * step, y: from.y + (goal.y - from.y) * step,
             size: from.size + (goal.size - from.size) * step };
-        }
+          settling = !near && step < 1;
+          if (near || step === 1) goalRef.current = null;
+        } else settling = false;
         // At rest a frame twice a second is enough to follow a theme change.
-        if (!moving && !resized && !dirtyRef.current && now - drawnAt < 500) return;
+        if (!moving && !resized && !settling && !dirtyRef.current && now - drawnAt < 500) return;
         dirtyRef.current = false;
         drawnAt = now;
         const camera = cameraRef.current;
@@ -244,16 +251,18 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   }
   function moveCamera(camera: Camera) {
     followRef.current = false;
+    goalRef.current = null;
     cameraRef.current = camera;
     dirtyRef.current = true;
   }
   function zoom(factor: number) {
-    const { x, y, size } = cameraRef.current;
-    moveCamera(zoomAt(cameraRef.current, factor, { x: x + size / 2, y: y + size / 2 }));
+    const from = goalRef.current ?? cameraRef.current;
+    followRef.current = false;
+    goalRef.current = zoomAt(from, factor, { x: from.x + from.size / 2, y: from.y + from.size / 2 });
+    dirtyRef.current = true;
   }
   function fit() {
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (simRef.current && rect) cameraRef.current = fitCamera(simRef.current.nodes, rect.width, rect.height, legendRef.current?.offsetHeight);
+    goalRef.current = null;
     followRef.current = true;
     dirtyRef.current = true;
   }
@@ -266,6 +275,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   /** Another set of notes: a new picture, seen as a whole. */
   function restart() {
     placesRef.current.clear();
+    goalRef.current = null;
     followRef.current = true;
   }
 

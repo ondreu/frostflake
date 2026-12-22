@@ -63,9 +63,11 @@ function sourceName(source: string): string {
     : source === "webclip" ? t("inbox.fromWeb", "From the web") : t("inbox.from", "From {source}", { source });
 }
 
-export function InboxRow({ path, title, excerpt, source, when, created, selected, busy, done, doneLabel, doneHint, onDone, onOpen, onSelect, extra, actions }: {
+export function InboxRow({ path, title, excerpt, source, when, created, selected, busy, leaving, done, doneLabel, doneHint, onDone, onOpen, onSelect, extra, actions }: {
   path: string; title: string; excerpt: string; source: string; when: string; created: string;
   selected?: boolean; busy?: boolean;
+  /** Checked off and on its way out of the list. */
+  leaving?: boolean;
   /** Already dealt with: the check is filled and only shows it. */
   done?: boolean;
   doneLabel?: string; doneHint?: string; onDone?: () => void;
@@ -73,7 +75,7 @@ export function InboxRow({ path, title, excerpt, source, when, created, selected
   extra?: ReactNode; actions?: ReactNode;
 }) {
   const from = sourceName(source);
-  return <li data-path={path} className="inbox-row" aria-current={selected || undefined} data-done={done || undefined}
+  return <li data-path={path} className="inbox-row" aria-current={selected || undefined} data-done={done || undefined} data-leaving={leaving || undefined}
     onClick={onSelect && ((event) => { if (!(event.target instanceof Element && event.target.closest("button, a, input, select, label"))) onSelect(); })}>
     {onDone ? <button type="button" className="inbox-done inbox-process" aria-label={doneLabel} title={doneHint} disabled={busy} data-inbox-processed onClick={onDone}><Icon name="check" /></button>
       : <span className="inbox-done" aria-hidden="true">{done && <Icon name="check" />}</span>}

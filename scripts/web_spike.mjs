@@ -1615,6 +1615,8 @@ async function scenario(kind, url, workspace) {
   assert.ok(cardBox.x >= frameBox.x && cardBox.x + cardBox.width <= frameBox.x + frameBox.width + 1, "fitted");
   await board.getByRole("button", { name: "Zoom in" }).click();
   await board.getByRole("button", { name: "Zoom to fit" }).click();
+  // The view glides there.
+  await page.waitForTimeout(400);
   // Dragging a card changes only its x and y in the file.
   const card = board.locator('.canvas-node[data-id="t"]');
   const cardBox0 = await card.boundingBox();
