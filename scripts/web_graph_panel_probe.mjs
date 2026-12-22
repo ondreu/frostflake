@@ -119,18 +119,17 @@ async function clickNode(page, name) {
 }
 function toolbarAssertions(bar, children, label) {
   assert.ok(bar, `${label}: graph toolbar must be visible`);
-  assert.ok(Number(children.length) >= 5, `${label}: toolbar controls missing: ${JSON.stringify(children)}`);
+  assert.ok(Number(children.length) >= 4, `${label}: toolbar controls missing: ${JSON.stringify(children)}`);
   for (const child of children) {
     assert.ok(child.x >= bar.x - 1 && child.right <= bar.right + 1,
       `${label}: toolbar control ${child.label ?? child.cls} escapes the bar: ${JSON.stringify(child)} vs ${JSON.stringify(bar)}`);
   }
-  const summary = children.find((child) => child.cls?.includes("graph-filters-panel"));
-  assert.ok(summary?.icon, `${label}: filter summary icon missing`);
-  near(summary.icon.y, summary.y + (summary.h - summary.icon.h) / 2, 2,
-    `${label}: filter icon must be centred in its button`);
+  const customize = children.find((child) => child.cls?.includes("graph-customize"));
+  assert.ok(customize?.icon, `${label}: the Customize icon is missing`);
+  near(customize.icon.y, customize.y + (customize.h - customize.icon.h) / 2, 2,
+    `${label}: the Customize icon must be centred in its button`);
   const status = bar.status ?? [];
-  assert.equal(status.length, 2, `${label}: count and fps must be in the toolbar`);
-  near(status[0].cy, status[1].cy, 4, `${label}: count and fps share one row`);
+  assert.equal(status.length, 1, `${label}: the note count must be in the toolbar`);
 }
 
 try {
@@ -148,15 +147,13 @@ try {
           if (!el) return null;
           const b = el.getBoundingClientRect();
           const kids = Array.from(el.querySelectorAll(":scope > *")).map((child) => {
-            const summary = child.querySelector("summary");
-            const box = summary ?? child;
-            const r = box.getBoundingClientRect();
-            const svg = summary?.querySelector("svg")?.getBoundingClientRect() ?? null;
+            const r = child.getBoundingClientRect();
+            const svg = child.querySelector("svg")?.getBoundingClientRect() ?? null;
             return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, cy: r.y + r.height / 2,
               cls: String(child.className), label: child.getAttribute("aria-label"),
               icon: svg ? { y: svg.y, h: svg.height } : null };
           });
-          const status = Array.from(el.querySelectorAll(".base-count, .graph-fps")).map((s) => {
+          const status = Array.from(el.querySelectorAll(".base-count")).map((s) => {
             const r = s.getBoundingClientRect();
             return { cls: String(s.className), cy: r.y + r.height / 2 };
           });

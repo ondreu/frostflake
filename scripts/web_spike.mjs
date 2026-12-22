@@ -4833,17 +4833,26 @@ async function graphWorkspace(kind, url) {
     const nodes = map.locator(".graph-node");
     await graph.getByRole("button", { name: "This note", pressed: true }).waitFor();
     await map.locator(".graph-node.ghost").waitFor();
-    const initialView = await map.getAttribute("viewBox");
+
+    // Reduced motion shows only the finished layout, so pointer actions target stable nodes.
+    await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
+    await page.waitForFunction(() => document.documentElement.dataset.motion === "reduce");
+    const viewSettles = async () => {
+      let last = "";
+      for (;;) {
+        const next = await map.getAttribute("viewBox");
+        if (next && next === last) return next;
+        last = next;
+        await page.waitForTimeout(700);
+      }
+    };
+    const fitted = await viewSettles();
 
     // Zoom and Fit keep the same contract as the draft.
     await graph.getByRole("button", { name: "Zoom in" }).click();
-    assert.notEqual(await map.getAttribute("viewBox"), initialView, "zoom changes the viewBox");
+    await page.waitForFunction((view) => document.querySelector("svg.graph").getAttribute("viewBox") !== view, fitted);
     await graph.getByRole("button", { name: "Fit graph" }).click();
-    assert.equal(await map.getAttribute("viewBox"), initialView, "Fit restores the viewBox");
-
-    // Reduced motion freezes the layout so pointer actions target stable nodes.
-    await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
-    await page.waitForFunction(() => document.documentElement.dataset.motion === "reduce");
+    await page.waitForFunction((view) => document.querySelector("svg.graph").getAttribute("viewBox") === view, fitted);
 
     // Hover highlights neighbours and dims unrelated notes.
     await map.getByRole("button", { name: "Open Ice", exact: true }).hover();
@@ -4879,24 +4888,24 @@ async function graphWorkspace(kind, url) {
     await graph.getByRole("button", { name: "Whole vault" }).click();
     await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor();
     const all = await nodes.count();
-    await graph.getByLabel("Filters", { exact: true }).press("Enter");
-    const panel = graph.locator(".graph-filter-list");
+    await graph.getByRole("button", { name: "Customize" }).press("Enter");
+    const panel = graph.getByRole("region", { name: "Customize graph" });
+    await panel.getByText("Only these tags").click();
     await panel.getByRole("checkbox", { name: "work", exact: true }).check();
     await map.locator('.graph-node[data-id="Ice.md"]').waitFor({ state: "detached" });
     assert.ok(await nodes.count() < all, "tag filter hides nodes");
     await panel.getByRole("checkbox", { name: "work", exact: true }).uncheck();
     await map.locator('.graph-node[data-id="Ice.md"]').waitFor();
-    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).check();
+    await panel.getByRole("checkbox", { name: "Notes without links" }).uncheck();
     await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor({ state: "detached" });
-    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).uncheck();
-    await graph.getByLabel("Graph options", { exact: true }).press("Enter");
-    await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
+    await panel.getByRole("checkbox", { name: "Notes without links" }).check();
+    await panel.getByRole("checkbox", { name: "Notes not created yet" }).uncheck();
     await map.locator(".graph-node.ghost").waitFor({ state: "detached" });
 
     // Force sliders are present and labelled in the panel.
     const forceValues = await page.evaluate(() =>
-      [...document.querySelectorAll(".graph-filter-list input[type=range]")].map((input) => [input.getAttribute("aria-label"), input.value]));
-    assert.deepEqual(forceValues.map(([label]) => label), ["Repulsion", "Link distance", "Gravity"]);
+      [...document.querySelectorAll(".graph-panel input[type=range]")].map((input) => [input.getAttribute("aria-label"), input.value]));
+    assert.deepEqual(forceValues.map(([label]) => label), ["Note size", "Link width", "Repulsion", "Link length", "Link strength", "Pull to center"]);
 
     // Both themes and densities, plus a phone-width toolbar pass.
     const shots = resolve("test-results", "graph-force");
@@ -4909,8 +4918,7 @@ async function graphWorkspace(kind, url) {
     };
     await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
     await clearHover();
-    await graph.locator(".graph-options").evaluate((element) => { element.open = false; });
-    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await panel.getByRole("button", { name: "Close" }).click();
     await graph.getByRole("button", { name: "Fit graph" }).click();
     for (const theme of ["light", "dark"]) {
       for (const density of ["comfortable", "compact"]) {
@@ -4927,16 +4935,15 @@ async function graphWorkspace(kind, url) {
       document.documentElement.dataset.density = "comfortable";
     });
     await stage.waitFor();
-    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = true; });
-    const phonePanel = graph.locator(".graph-filter-list");
-    await phonePanel.waitFor();
+    await graph.getByRole("button", { name: "Customize" }).click();
+    await panel.getByText("Only these tags").click();
     const phoneBefore = await page.evaluate(() => document.querySelectorAll(".graph-node").length);
     await graph.getByRole("checkbox", { name: "home", exact: true }).check();
     await page.waitForFunction((before) => document.querySelectorAll(".graph-node").length < before,
       phoneBefore, { timeout: 4000 });
     await graph.screenshot({ path: resolve(shots, "graph-phone-light-filters.png"), animations: "disabled" });
     await graph.getByRole("checkbox", { name: "home", exact: true }).uncheck();
-    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await panel.getByRole("button", { name: "Close" }).click();
     await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
     await clearHover();
     await graph.getByRole("button", { name: "Fit graph" }).click();

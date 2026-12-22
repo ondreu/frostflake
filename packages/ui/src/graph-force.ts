@@ -7,9 +7,13 @@ export type ForceOptions = {
   seed?: number;
   repulsion?: number;
   linkDistance?: number;
+  /** The pull of one link for each unit it is too long. */
+  linkStrength?: number;
   gravity?: number;
   collision?: number;
   damping?: number;
+  /** Where notes were before, so a filter does not scatter the picture. */
+  start?: Map<string, { x: number; y: number }>;
 };
 
 export type ForceNode = {
@@ -40,7 +44,7 @@ type Cell = {
 };
 
 const DEFAULTS = {
-  seed: 1, repulsion: 5200, linkDistance: 125, gravity: 0.0035,
+  seed: 1, repulsion: 5200, linkDistance: 115, linkStrength: 0.02, gravity: 0.0035,
   collision: 34, damping: 0.82,
 };
 const THETA = 0.85;
@@ -81,11 +85,10 @@ function insert(cell: Cell, index: number, nodes: ForceNode[], depth: number): v
     const previous = cell.index;
     cell.index = -1;
     cell.leaf = false;
-    for (const [at, other] of [[previous, index] as const]) {
+    for (const other of [previous, index]) {
       const slot = childIndex(cell, nodes[other]);
       while (cell.children.length <= slot) cell.children.push(childCell(cell, cell.children.length));
       insert(cell.children[slot], other, nodes, depth + 1);
-      void at;
     }
     return;
   }
@@ -180,11 +183,13 @@ export function createSimulation(
 ): Simulation {
   let settings = { ...DEFAULTS, ...options };
   const random = seededRandom(settings.seed);
+  const spread = Math.max(320, Math.sqrt(specs.length) * 42);
   const nodes: ForceNode[] = specs.map((spec, index) => {
     const angle = index * 2.399963229728653 + random() * 0.05;
-    const radius = Math.sqrt(random()) * 320;
+    const radius = Math.sqrt(random()) * spread;
+    const before = options.start?.get(spec.id);
     return {
-      id: spec.id, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius,
+      id: spec.id, x: before?.x ?? Math.cos(angle) * radius, y: before?.y ?? Math.sin(angle) * radius,
       vx: 0, vy: 0, pinned: false, degree: spec.degree ?? 0,
     };
   });
@@ -209,7 +214,7 @@ export function createSimulation(
           let dx = b.x - a.x; let dy = b.y - a.y;
           let distance = Math.hypot(dx, dy);
           if (distance < 1e-3) { dx = 1; dy = 0; distance = 1; }
-          const magnitude = (distance - settings.linkDistance) * 0.018 * alpha;
+          const magnitude = (distance - settings.linkDistance) * settings.linkStrength * alpha;
           forces[source].x += (dx / distance) * magnitude;
           forces[source].y += (dy / distance) * magnitude;
           forces[target].x -= (dx / distance) * magnitude;
