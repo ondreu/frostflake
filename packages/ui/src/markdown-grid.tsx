@@ -1,4 +1,4 @@
-import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useId, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { clipboardCells, clipboardHtml, clipboardMarkdown, readGridClipboard } from "./grid-clipboard";
@@ -56,7 +56,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const [formulaHint, setFormulaHint] = useState(false);
   const [converting, setConverting] = useState(false);
   const [rangeMode, setRangeMode] = useState(false);
-  const [typing, setTyping] = useState<{ value: string; id: number; caret?: number } | null>(null);
+  const [typed, setTyping] = useState<{ at: GridPosition; value: string; id: number; caret?: number } | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<number, number>>({});
   const [popout, setPopout] = useState<{ at: GridPosition; draft: string } | null>(null);
   const [conditionalOpen, setConditionalOpen] = useState(false);
@@ -127,6 +127,14 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   // The view may hide the row that was active; nothing may be written to a row nobody sees.
   const activeRow = viewActive ? shownRow(shownRows, at.row) : at.row;
   const active = { row: Math.min(activeRow, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
+  // A draft belongs to the cell it was typed in and never shows in another one.
+  const typing = typed && typed.at.row === active.row && typed.at.column === active.column ? typed : null;
+  useEffect(() => {
+    if (activeRow === at.row) return;
+    setTyping(null);
+    setAt({ row: activeRow, column: at.column });
+    setAnchor({ row: activeRow, column: at.column });
+  }, [activeRow, at]);
   const raw = rows[active.row]?.[active.column] ?? "";
   const input = fromStored(raw);
   // A sorted or filtered view shows rows out of order or not at all, so a range
@@ -143,7 +151,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     if (shownNow.current && !shownNow.current.includes(cell.at.row)) { setSort(null); setQuery(""); }
     setAt(cell.at);
     setAnchor(cell.at);
-    setTyping({ value: cell.draft, id: ++typingId.current });
+    setTyping({ at: cell.at, value: cell.draft, id: ++typingId.current });
   }
   function trackEdit(run: () => void | Promise<void>) {
     const edits = lastEdits.current;
@@ -387,7 +395,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     }
     if (canWrite && !ctrl && !event.altKey && !event.nativeEvent.isComposing && event.key.length === 1) {
       event.preventDefault();
-      setTyping({ value: event.key, id: ++typingId.current });
+      setTyping({ at: position, value: event.key, id: ++typingId.current });
       setFormulaHint(!csv && needsCsvForFormula(event.key));
       return;
     }
@@ -448,7 +456,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       aria-label={label} title={label} onClick={(event) => {
         if (showLabel) closeMenu(event.currentTarget);
         if (!input) {
-          setTyping({ value: marker + marker, caret: marker.length, id: ++typingId.current });
+          setTyping({ at: active, value: marker + marker, caret: marker.length, id: ++typingId.current });
           return;
         }
         const wrapped = input.startsWith(marker) && input.endsWith(marker) && input.length >= 2 * marker.length;

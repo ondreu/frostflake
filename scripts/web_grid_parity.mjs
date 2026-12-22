@@ -223,6 +223,42 @@ try {
       assert.equal(await selected(), "B3", "the only row left is active");
       await dialog.getByRole("button", { name: "Paste from clipboard" }).click();
       await waitSource(page, notePath, (text) => text === note.replace("| Desk | 10 |", "| Desk | 71 |"));
+      await dialog.getByRole("button", { name: "Undo", exact: true }).click();
+      await waitSource(page, notePath, (text) => text === note);
+    } finally { await context.close(); }
+  });
+
+  await check("what was typed in a cell stays with that cell when a filter hides it", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { dialog, grid } = await fullGrid(page);
+      const cell = (address) => grid.locator(`[data-grid-cell="${address}"]`);
+      const typed = note.replace("| Řepa | 2 |", "| Řepa | 95 |");
+      const setFilter = async (value) => {
+        await grid.getByRole("button", { name: "Sort and filter column B", exact: true }).click();
+        const filter = dialog.getByRole("dialog", { name: "Sort and filter column B" });
+        await filter.getByRole("searchbox").first().fill(value);
+        await filter.getByRole("button", { name: "Apply filter", exact: true }).click();
+      };
+      await cell("B2").click();
+      await page.keyboard.press("9");
+      await page.keyboard.type("5");
+      await setFilter("0");
+      await cell("B2").waitFor({ state: "detached" });
+      await waitSource(page, notePath, (text) => text === typed);
+      const bar = dialog.locator(".cell-bar input").first();
+      assert.equal(await bar.inputValue(), "10", "the bar shows the cell that is now active");
+      await bar.focus();
+      await page.keyboard.press("Enter");
+      await setFilter("");
+      await cell("B2").waitFor();
+      await bar.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(600);
+      assert.equal(await source(page, notePath), typed, "no other cell was written");
     } finally { await context.close(); }
   });
 
