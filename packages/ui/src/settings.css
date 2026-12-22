@@ -4,7 +4,7 @@
 .settings { color: var(--color-text); }
 .settings-workspace { flex: 1; min-height: 0; container: settings / inline-size; }
 .settings-box { display: grid; grid-template-columns: 216px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-height: 0; }
-.settings-box .settings-import-wrap { grid-column: 1 / -1; min-width: 0; display: flex; justify-content: center; align-items: flex-start; overflow: auto; padding: 20px; }
+.settings-box .settings-import-wrap { grid-column: 1 / -1; min-width: 0; display: flex; justify-content: center; align-items: flex-start; overflow: auto; padding: var(--space-6); }
 .settings-box .settings-import-wrap .welcome-card.import-wizard { width: min(560px, 100%); max-width: 100%; }
 
 /* ---------- sections ---------- */
@@ -14,7 +14,7 @@
 .set-title { min-width: 0; padding-inline: var(--space-3); font-size: var(--type-subheading); font-weight: 650; }
 .set-search { position: relative; flex: none; }
 .set-search .icon { position: absolute; inset-inline-start: 11px; top: 50%; translate: 0 -50%; width: 14px; height: 14px; color: var(--color-text-muted); pointer-events: none; }
-.settings .set-search input { width: 100%; min-width: 0; height: var(--control-height); padding: 0 var(--space-4) 0 32px; border-radius: var(--radius-pill); }
+.settings .set-search input { width: 100%; min-width: 0; height: var(--control-height); padding: 0 var(--space-4) 0 var(--space-8); border-radius: var(--radius-pill); }
 .set-group { display: grid; gap: var(--space-1); }
 .set-group h3 { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--type-label); font-weight: 600; letter-spacing: .02em; color: var(--color-text-muted); }
 .set-group > div { display: grid; gap: var(--space-1); }
@@ -45,7 +45,7 @@
 
 /* ---------- card and row ---------- */
 .set-card { min-width: 0; }
-.set-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); padding: 0 var(--space-3) var(--space-3); }
+.set-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); padding: 0 var(--space-5) var(--space-3); }
 .set-card-head h3 { margin: 0; font-size: var(--type-ui); font-weight: 650; }
 .set-card-head small { color: var(--color-text-muted); font-size: var(--type-label); }
 .set-card-body,
@@ -65,7 +65,7 @@
 .settings .swatch.custom .icon { position: absolute; inset: 0; margin: auto; }
 .set-control textarea { width: 220px; max-width: 100%; min-height: 54px; resize: vertical; font: inherit; font-size: var(--type-meta); }
 .set-control .seg { flex-wrap: wrap; max-width: 100%; }
-.set-control .seg button { min-height: calc(var(--control-height) - 6px); white-space: nowrap; }
+.set-control .seg button { min-height: var(--seg-height); white-space: nowrap; }
 /* The chosen option is colored: a hover, which stays after a tap, never looks like the choice. */
 .settings .set-control .seg button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .settings .set-control .seg button:not([aria-pressed="true"]):hover { background: none; color: var(--color-text); filter: none; }
@@ -115,7 +115,7 @@
 .set-keys > div:last-child { border-block-end: 0; }
 .set-keys dt { font-size: var(--type-ui); }
 .set-keys dd { display: flex; flex: none; gap: var(--space-2); margin: 0; }
-.set-keys kbd { min-width: 24px; padding: 3px 7px; border: 1px solid var(--color-border-strong); border-block-end-width: 2px; border-radius: var(--radius-subtle); background: var(--color-surface-2); color: var(--color-text-secondary); font: 550 var(--type-label)/1.3 var(--font-ui); text-align: center; }
+.set-keys kbd { min-width: 24px; padding: var(--space-1) var(--space-3); border: 1px solid var(--color-border-strong); border-block-end-width: 2px; border-radius: var(--radius-subtle); background: var(--color-surface-2); color: var(--color-text-secondary); font: 550 var(--type-label)/1.3 var(--font-ui); text-align: center; }
 
 /* ---------- pages the apps and features add ---------- */
 .settings .sync-rules { padding: 0; border: 0; background: none; }
@@ -123,7 +123,7 @@
 .settings .safety-settings { gap: var(--space-5); }
 .settings .obj-intro { padding-block: var(--space-4) 0; }
 .settings .obj-types li .icon { flex: none; }
-.vault-settings-view > section, .settings .sync-settings-view > :is(section:not(.set-card), form, .sync-card), .settings .safety-restore { margin: 0; padding: var(--space-5); }
+.vault-settings-view > section, .settings .sync-settings-view > :is(section:not(.set-card), form, .sync-card), .settings .safety-restore { margin: 0; padding: var(--pad-card); }
 .vault-settings-view :is(h3, p), .settings .safety-restore :is(h3, p) { margin: 0; }
 .vault-settings-view > section { display: grid; justify-items: start; gap: var(--space-3); }
 .vault-settings-view > section > :is(form, dl, div, .instruction) { justify-self: stretch; }
@@ -144,7 +144,7 @@
 .settings .sync-setup label .instruction { max-width: 56ch; font-weight: 400; }
 .settings .sync-setup fieldset { padding: var(--space-4); border-color: var(--color-border); }
 .settings .sync-setup > button { justify-self: start; }
-.settings .kit-words { gap: var(--space-3) var(--space-5); padding: var(--space-4) var(--space-4) var(--space-4) 40px; border-radius: var(--radius-control); background: var(--color-surface-2); }
+.settings .kit-words { gap: var(--space-3) var(--space-5); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-9); border-radius: var(--radius-control); background: var(--color-surface-2); }
 .settings .sync-setup-note { font-size: var(--type-meta); }
 .sync-mark { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .sync-mark .icon { width: 18px; height: 18px; }
@@ -154,7 +154,7 @@
 .sync-glance-head > .sync-mark { width: 40px; height: 40px; }
 .settings .sync-glance h3 { font-size: var(--type-subheading); font-weight: 650; line-height: 1.35; }
 .settings .sync-glance p { color: var(--color-text-muted); font-size: var(--type-meta); line-height: 1.5; overflow-wrap: anywhere; }
-.settings .sync-glance .sync-problem { margin-block-start: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-control); background: var(--color-surface-2); color: var(--color-text-secondary); }
+.settings .sync-glance .sync-problem { margin-block-start: var(--space-2); padding: var(--pad-notice); border-radius: var(--radius-control); background: var(--color-surface-2); color: var(--color-text-secondary); }
 .sync-glance[data-tone="ok"] .sync-mark { background: var(--color-success-soft); color: var(--color-success); }
 .sync-glance[data-tone="trouble"] .sync-mark { background: var(--color-danger-soft); color: var(--color-danger); }
 .settings .sync-settings-view > .sync-glance[data-tone="trouble"] { border-color: var(--color-danger); }
@@ -200,7 +200,7 @@
 .settings .sync-settings-view .device-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: var(--space-3) var(--space-4); min-height: 56px; padding: var(--space-3) 0; border: 0; border-block-end: 1px solid var(--color-border); border-radius: 0; }
 .device-list li > .icon { flex: none; width: 20px; height: 20px; color: var(--color-text-muted); }
 .device-list li[data-active] > .icon { color: var(--color-accent-ink); }
-.device-list li > div:not(.device-confirm) { display: grid; flex: 1; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.device-list li > div:not(.device-confirm) { display: grid; flex: 1; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 .settings .device-list .device-name { font-size: var(--type-ui); font-weight: 600; }
 .settings .device-list :is(.device-contact, .device-added) { color: var(--color-text-muted); font-size: var(--type-meta); }
 .settings .device-list li[data-active] .device-contact { color: var(--color-accent-ink); }

@@ -2,8 +2,8 @@
  * Loaded by graph.tsx so the rest of the UI keeps the shared rules in ui.css. */
 
 .glacier-graph .graph-tools {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 8px; min-height: 48px; position: relative; z-index: 4;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
+  padding: var(--space-3); min-height: 48px; position: relative; z-index: 4;
   /* workspace.css also targets .graph-tools; stay in flow and keep the
      toolbar inside the graph pane so no control is clipped or covered. */
   inset: auto; width: auto; max-width: 100%;
@@ -15,6 +15,7 @@
   position: static; inset: auto; z-index: auto; background: transparent; align-items: center;
 }
 .glacier-graph .graph-tools .seg button { white-space: nowrap; }
+.glacier-graph .graph-zoom .icobtn { width: var(--seg-height); height: var(--seg-height); min-height: 0; }
 /* details/summary keep the list-item box from ui.css, where the icon hangs
    below the button's baseline. Centre the icon in the toolbar's own row. */
 .glacier-graph .graph-tools > details > summary {
@@ -22,7 +23,7 @@
 }
 .glacier-graph .graph-tools > * { flex: 0 0 auto; min-width: 0; }
 .glacier-graph .graph-tools .graph-status {
-  display: flex; align-items: center; gap: var(--space-2, 8px);
+  display: flex; align-items: center; gap: var(--space-2, var(--space-3));
   min-width: 0; margin-inline-start: auto;
 }
 .glacier-graph .graph-tools .graph-status .base-count { margin-inline-start: 0; }
@@ -61,7 +62,7 @@
 }
 
 /* The panel stands beside the graph, so a change is seen while it is made. */
-.glacier-graph .graph-body { flex: 1 1 auto; min-height: 0; display: flex; gap: var(--space-2); }
+.glacier-graph .graph-body { flex: 1 1 auto; min-height: 0; display: flex; gap: var(--panel-gap); }
 .glacier-graph .graph-body .graph-stage { min-width: 0; min-height: 0; }
 .glacier-graph .graph-panel {
   flex: 0 0 272px; display: grid; align-content: start; gap: var(--space-4);
@@ -84,18 +85,21 @@
 
 .graph-legend {
   position: absolute; inset: auto auto var(--space-3) var(--space-3); max-width: calc(100% - 2 * var(--space-3));
-  display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--radius-card);
+  display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-surface) 88%, transparent); cursor: default;
 }
 .graph-legend { align-items: center; }
-.graph-legend > * { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; font-size: var(--type-meta); font-weight: 500; color: var(--color-text-secondary); }
+.graph-legend > * { display: inline-flex; align-items: center; gap: var(--space-3); height: 28px; padding: 0 var(--space-3); font-size: var(--type-meta); font-weight: 500; color: var(--color-text-secondary); }
 .graph-legend i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--graph-plain); }
 .graph-legend button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 
 @media (max-width: 640px) {
-  .glacier-graph .graph-tools { flex: none; gap: 4px; padding: 6px; }
+  .glacier-graph .graph-tools { flex: none; gap: var(--space-2); padding: var(--space-2); }
   .glacier-graph .graph-tools .graph-status { margin-inline-start: 0; }
-  .glacier-graph .graph-customize { margin-inline-start: auto; }
+  .glacier-graph .graph-zoom .icobtn { width: var(--target-touch); height: var(--target-touch); }
+  /* The icon alone, named for screen readers: with its word the button fell to a row of its own. */
+  .glacier-graph .graph-customize { margin-inline-start: auto; flex: none; width: var(--target-touch); padding: 0; justify-content: center; }
+  .glacier-graph .graph-customize > span { display: none; }
   /* Below the graph, so that it stays in sight. */
   .glacier-graph .graph-body { flex-direction: column; }
   .glacier-graph .graph-panel { flex: 0 1 46%; min-height: 0; }
@@ -103,4 +107,10 @@
   .graph-slider input { min-height: 36px; }
   .graph-legend { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .graph-legend > * { flex: none; height: 44px; }
+}
+
+/* The narrowest phones: every control in the first row, the count below them. */
+@media (max-width: 400px) {
+  .glacier-graph .graph-tools .seg button:not(.icobtn) { padding-inline: var(--space-2); }
+  .glacier-graph .graph-tools .graph-status { order: 1; flex-basis: 100%; padding-inline: var(--space-3); }
 }

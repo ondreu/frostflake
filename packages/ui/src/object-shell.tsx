@@ -62,7 +62,7 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
     const on = target !== undefined && target === current;
     return <li key={row.id} className="object-item" data-kind={row.kind}>
       <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind}
-        data-base={target} data-open-path={target} aria-current={on} style={{ paddingLeft: 10 }} onClick={() => choose(row)}>
+        data-base={target} data-open-path={target} aria-current={on} onClick={() => choose(row)}>
         <Icon name={iconFor(row.icon)} /><span>{row.label}</span>
         {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
       </button>
@@ -163,7 +163,7 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
         <ul className="tree">
           {opened.paths.map((path) => <li key={path}>
             <button type="button" className="row tree-row" data-open-path={path} title={objectFileTitle(path)}
-              aria-current={path === current} style={{ paddingLeft: 10 }} onClick={() => open(path)}>
+              aria-current={path === current} onClick={() => open(path)}>
               <Icon name={iconFor(opened.icon)} /><span>{objectFileTitle(path)}</span>
             </button>
           </li>)}
@@ -197,7 +197,7 @@ export function DatabasesList({ host, current, open, refresh, canWrite }: {
       <ul className="tree">
         {rows.map((row) => <li key={row.path}>
           <button type="button" className="row tree-row" data-open-path={row.path} data-base={row.path}
-            title={row.path} aria-current={row.path === current} style={{ paddingLeft: 10 }} onClick={() => open(row.path)}>
+            title={row.path} aria-current={row.path === current} onClick={() => open(row.path)}>
             <Icon name="table" /><span>{row.label}</span>{row.detail && <small>{row.detail}</small>}
           </button>
         </li>)}

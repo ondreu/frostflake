@@ -13,7 +13,7 @@
 .obj-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obj-label .icon { flex: none; width: 14px; height: 14px; color: var(--color-text-muted); }
 button.obj-label:hover { background: var(--color-surface-2); }
-.obj-value { display: flex; align-items: center; min-width: 0; min-height: 28px; padding: 2px var(--space-3); border-radius: var(--radius-subtle); overflow-wrap: anywhere; }
+.obj-value { display: flex; align-items: center; min-width: 0; min-height: 28px; padding: var(--space-1) var(--space-3); border-radius: var(--radius-subtle); overflow-wrap: anywhere; }
 .obj-value[data-edit] { cursor: pointer; }
 .obj-value[data-edit]:hover { background: var(--color-surface-2); }
 .obj-value[data-edit]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }

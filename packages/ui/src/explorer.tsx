@@ -46,7 +46,7 @@ function ancestors(path: string): string[] {
 
 /** Where a tree row starts, and the room a folder's arrow takes: a file has
  *  none, so its icon stands under the icons of the folders beside it. */
-const rowInset = (depth: number) => depth * 14 + 6;
+const rowInset = (depth: number, more = 0) => `calc(var(--row-pad) + ${depth * 14 + more}px)`;
 const TWIST = 21;
 
 export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, slot,
@@ -670,7 +670,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   function render(folder: string, depth: number): ReactNode {
     const listing = listings.get(folder);
-    if (!listing) return <p className="tree-note" style={{ paddingLeft: rowInset(depth) + TWIST }}>Loading…</p>;
+    if (!listing) return <p className="tree-note" style={{ paddingLeft: rowInset(depth, TWIST) }}>Loading…</p>;
     const refreshNotice = listing.error
       ? <p className="tree-note explorer-refresh-error" role="status">{listing.error}
           <button type="button" className="ghost explorer-refresh-retry"
@@ -686,7 +686,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       entries.unshift({ kind: "folder", path: "", name: "" });
     }
     if (!entries.length && folder) {
-      return <>{refreshNotice}<p className="tree-note" style={{ paddingLeft: rowInset(depth) + TWIST }}>{t("explorer.emptyFolder", "Empty folder")}</p></>;
+      return <>{refreshNotice}<p className="tree-note" style={{ paddingLeft: rowInset(depth, TWIST) }}>{t("explorer.emptyFolder", "Empty folder")}</p></>;
     }
     if (!entries.length) return refreshNotice;
     return (
@@ -739,7 +739,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               aria-current={entry.path === current} title={entry.path}
               data-open-path={entry.path} data-explorer-note={entry.path}
               data-drop-folder={parentFolder(entry.path)} disabled={disabled}
-              style={{ paddingLeft: rowInset(depth) + TWIST }}
+              style={{ paddingLeft: rowInset(depth, TWIST) }}
               aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
               draggable={editable && !!host.moveNote}
               onDragStart={(event) => {
@@ -771,7 +771,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         })}
         {listing.next && (
           <li>
-            <button type="button" className="ghost tree-more" style={{ marginLeft: rowInset(depth) + TWIST - 8 }}
+            <button type="button" className="ghost tree-more" style={{ marginLeft: rowInset(depth, TWIST - 8) }}
               onClick={() => void load(folder, listing.next)}>{t("explorer.showMore", "Show more")}</button>
           </li>
         )}
@@ -819,7 +819,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         <div className="explorer-empty-note">{(() => {
           const listing = listings.get("");
           return (!listing || !listing.entries.length) && inline?.kind !== "folder"
-            ? <p className="tree-note" style={{ paddingLeft: rowInset(0) + TWIST }}>{t("explorer.noNotesYet", "No notes yet")}</p> : null;
+            ? <p className="tree-note" style={{ paddingLeft: rowInset(0, TWIST) }}>{t("explorer.noNotesYet", "No notes yet")}</p> : null;
         })()}</div>
         {render("", 0)}
         <div className={`explorer-empty${dropFolder === "" ? " is-drop-target" : ""}`}
