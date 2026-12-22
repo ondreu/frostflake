@@ -31,8 +31,10 @@ test("graph toolbar does not inherit absolute inset or max-content width", () =>
   expectMatch(rule, /max-width:\s*100%/, "toolbar stays inside the graph pane");
 });
 
-test("phone graph popovers open into the viewport", () => {
+test("the Customize panel stands in the page, below the graph on a phone", () => {
+  const panel = capture(css, /\.glacier-graph \.graph-panel\s*\{([^}]*)\}/, "panel rule");
+  expectNoMatch(panel, /position:\s*(absolute|fixed)/, "the panel never covers the graph");
+  expectMatch(panel, /overflow-y:\s*auto/, "a long panel scrolls by itself");
   const media = capture(css, /@media \(max-width:\s*640px\)\s*\{([\s\S]*)\}/, "phone media query");
-  expectMatch(media, /left:\s*0/, "phone popovers start at the toolbar's left edge");
-  expectNoMatch(media, /right:\s*0/, "phone popovers are not anchored to the right");
+  expectMatch(media, /\.graph-body\s*\{\s*flex-direction:\s*column/, "on a phone the panel is below the graph");
 });
