@@ -276,7 +276,7 @@ export function MermaidBuilder({ api, onClose, leave, start }: {
           <button type="button" data-mermaid-mode="source" aria-pressed={tab === "source"} onClick={() => setTab("source")}>{t("mermaid.source", "Source")}</button>
         </div>
         {tab === "source" ? <textarea ref={field} className="field mono mermaid-source" data-mermaid-source aria-label={t("mermaid.sourceLabel", "Mermaid source")}
-          value={body ?? ""} readOnly={!canWrite} spellCheck={false} onChange={(event) => type(event.target.value)} onBlur={() => { if (!problem) void flush(); }} />
+          value={body ?? ""} readOnly={!canWrite || body === null} spellCheck={false} onChange={(event) => type(event.target.value)} onBlur={() => { if (!problem) void flush(); }} />
           : !doc ? null : !kind ? <p className="mermaid-hint">{t("mermaid.unknownKind", "This diagram is edited as text. Open Source, or choose another diagram above.")}</p>
             : <Parts {...editing} picked={chosen ?? null} canWrite={canWrite}
               openLine={(line) => {
