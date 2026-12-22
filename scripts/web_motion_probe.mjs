@@ -115,7 +115,7 @@ for (const still of [false, true]) {
   const board = page.locator(".canvas-frame");
   const frame = await board.boundingBox();
   await page.mouse.move(frame.x + 20, frame.y + 20);
-  await page.mouse.wheel(0, 3000);
+  await page.mouse.wheel(0, -1500);
   await page.waitForTimeout(300);
   await b.evaluate((element) => element.focus());
   await page.waitForTimeout(500);
