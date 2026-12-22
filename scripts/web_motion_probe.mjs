@@ -88,8 +88,12 @@ for (const still of [false, true]) {
   await track(page, say("rows under a folder that closes"), "box", '[data-explorer-note="Zebra.md"]',
     () => page.locator(".tree-row", { hasText: "Folder" }).first().click(), { still });
 
+  // The first note takes the place of Hearth's tab, which moves the button too: that is over before the watch begins.
+  await row("Yak.md").click();
+  await page.locator('.workspace-tab[data-tab-path="Yak.md"]').waitFor();
+  await page.waitForTimeout(700);
   await track(page, say("the New tab button when a second tab opens"), "box", ".workspace-new-tab",
-    async () => { await row("Yak.md").click(); await row("Zebra.md").click({ modifiers: ["Control"] }); }, { still });
+    () => row("Zebra.md").click({ modifiers: ["Control"] }), { still });
   await track(page, say("the file list when a note is pinned"), "box", '[data-explorer-note="Zebra.md"]',
     () => page.getByRole("button", { name: "Pin note", exact: true }).first().click(), { still });
   await row("Board.canvas").click();
