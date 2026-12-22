@@ -1,3 +1,4 @@
+import { closesFence } from "./edit-map";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { NoteHost, Unit } from "./host";
 import { InlineView, type PartsContext } from "./preview-parts";
@@ -51,7 +52,7 @@ function useBlocks(host: NoteHost, text: string): Unit[] | null {
 /** A fence's code without its opening and closing lines. */
 function fenceCode(content: string): string {
   const lines = content.split("\n");
-  const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
+  const closed = lines.length > 1 && closesFence(lines[0], lines[lines.length - 1]);
   return lines.slice(1, closed ? -1 : undefined).join("\n");
 }
 
