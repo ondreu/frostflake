@@ -11,6 +11,7 @@ use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
 use pkm_retrieval::task_api::{self, query_task};
 use pkm_retrieval::task_objects;
 
+use crate::bases::is_template_file;
 use crate::object_transactions::TaskConversion;
 use crate::search::visit_notes;
 use crate::{Vault, VaultError};
@@ -98,6 +99,7 @@ impl Vault {
             .map(|tag| metadata::normalize_tag(tag))
             .filter(|tag| !tag.is_empty())
             .collect();
+        let templates = self.templates_folder();
         let mut found: Vec<(String, TaskHit)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
         visit_notes(
@@ -110,6 +112,9 @@ impl Vault {
                         .strip_prefix(folder)
                         .is_some_and(|rest| rest.starts_with('/'))
                 }) {
+                    return Ok(());
+                }
+                if is_template_file(path, &templates) {
                     return Ok(());
                 }
                 let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
@@ -228,6 +233,7 @@ impl Vault {
         mut properties: Option<&mut HashMap<String, Map<String, Value>>>,
     ) -> Result<Vec<QueryTaskHit>, VaultError> {
         let filter = global_filter.filter(|filter| !filter.is_empty());
+        let templates = self.templates_folder();
         let mut hits: Vec<QueryTaskHit> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
         visit_notes(
@@ -235,6 +241,9 @@ impl Vault {
             "",
             &self.access,
             &mut |directory, name, path| {
+                if is_template_file(path, &templates) {
+                    return Ok(());
+                }
                 let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
                     return Ok(());
                 };

@@ -853,15 +853,16 @@ export function browserHost(
   /** Tasks by note, read again only when the note or the filter tag changed. */
   const taskCache = new Map<string, NoteTasks & { filter: string }>();
   /**
-   * The tasks of every note stored outside hidden folders. With `current`
+   * The tasks of every note outside hidden folders and the templates folder. With `current`
    * (the note a query stands in), the frontmatter of the notes with tasks
    * and of that note comes along, for a query that reads properties.
    */
   const vaultTasks = async (filter: string | null, current?: string): Promise<NoteTasks[]> => {
     const found: NoteTasks[] = [];
     const seen = new Set<string>();
+    const templates = await templatesFolder(store);
     for (const path of await store.list()) {
-      if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+      if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith(".")) || isTemplatePath(path, templates)) continue;
       const stored = await store.read(path).catch(() => null);
       if (!stored) continue;
       seen.add(path);
