@@ -7,7 +7,7 @@
 #   ANDROID_SERIAL=emulator-5554 scripts/android_capture_smoke.sh [case ...]
 #
 # Cases: typed killed left share offline nobook photo camerakill cameradied discard
-#        full fullkeep recreated refused away files cutshort
+#        full fullkeep recreated refused away files cutshort fulldisk twoshares
 set -euo pipefail
 ADB=${ADB:-${ANDROID_HOME:-$HOME/pkm-android-build/sdk}/platform-tools/adb}
 PACKAGE=cz.frostflake.desktop
@@ -54,13 +54,18 @@ type_text() {
 }
 # The app dies at once, without a word to any screen, as when the phone needs memory.
 kill_app() { app "sh -c 'kill -9 \$(pidof $PACKAGE)'" || true; wait_for "the kill" 20 not running; }
-tap() {
-  local at
+# What is on screen, as XML; not through a file, because one test fills the disk.
+screen_tree() {
+  local tree
   # A busy screen gives no tree at the first attempt.
   for _ in 1 2 3 4; do
-    "$ADB" shell "rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml" 2>&1 | grep "dumped to" >/dev/null && break
+    tree=$("$ADB" exec-out uiautomator dump /dev/tty 2>/dev/null || true)
+    case "$tree" in *"</hierarchy>"*) printf '%s' "$tree"; return ;; esac
   done
-  at=$("$ADB" shell cat /data/local/tmp/ui.xml | python3 -c '
+}
+tap() {
+  local at
+  at=$(screen_tree | python3 -c '
 import re, sys
 for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
     if any(f"{key}=\"{sys.argv[1]}\"" in node for key in ("resource-id", "content-desc", "text")):
@@ -170,10 +175,7 @@ case_discard() { # the cross asks, and only then throws away
 
 # The entry's folder refuses every write, as a phone without room does.
 locked() { app "sh -c 'chmod $1 files/captures/*'"; }
-on_screen() {
-  "$ADB" shell "rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml" >/dev/null 2>&1
-  "$ADB" shell cat /data/local/tmp/ui.xml | grep -F "$1" >/dev/null
-}
+on_screen() { screen_tree | grep -F "$1" >/dev/null; }
 case_full() { # the last write fails: the words stay on screen, nothing says saved, and they can still be saved
   fresh; start; type_text "Keep me"
   locked 500; "$ADB" shell input text "%stoo"; sleep 3
@@ -267,9 +269,28 @@ case_cutshort() { # killed while a file comes in: the note says which
   start; wait_for "a note" 60 one_note
   app "sh -c 'cat vaults/Test/Inbox/*.md'" | grep "was not received completely" >/dev/null || die "the note does not name the file"
 }
+# Nothing left for apps: one large file, then small ones until the disk refuses.
+fill_disk() {
+  "$ADB" shell 'f=/data/local/tmp/frostflake_fill; mkdir -p $f; free=$(df -k /data | tail -1 | awk "{print \$4}"); fallocate -l $((free - 20000))K $f/large; n=0; while dd if=/dev/zero of=$f/$n bs=64k count=1 2>/dev/null; do n=$((n + 1)); [ $n -lt 3000 ] || break; done' >/dev/null 2>&1 || true
+}
+free_disk() { "$ADB" shell rm -rf /data/local/tmp/frostflake_fill; }
+case_fulldisk() { # the phone's storage really is full
+  fresh; start; type_text "Before"; fill_disk
+  "$ADB" shell input text "%safter"; sleep 5; tap "$PACKAGE:id/capture_save"; sleep 8; shot fulldisk
+  if ! on_screen "Not saved" || ! on_screen "Before after"; then free_disk; die "the words did not stay on screen, or nothing said why"; fi
+  free_disk; sleep 2; tap "$PACKAGE:id/capture_save"
+  wait_for "the whole note" 60 in_inbox "Before after.md"; one_note || die "more than one note: $(inbox)"
+}
+case_twoshares() { # the second arrives before the first is saved
+  fresh; local n
+  for n in One Two Three; do "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$n\ share" >/dev/null; done
+  wait_for "the first note" 60 in_inbox "One share.md"; wait_for "the second note" 60 in_inbox "Two share.md"
+  wait_for "the third draft" 30 drafted "Three share"; wait_for "the Save button" 10 tap "$PACKAGE:id/capture_save"
+  wait_for "the third note" 60 in_inbox "Three share.md"; [ "$(inbox | grep -c .)" = 3 ] || die "not one note each: $(inbox)"
+}
 one_note() { [ "$(inbox | grep -c .)" = 1 ]; }
 
-[ $# -gt 0 ] || set -- typed killed left share offline nobook photo camerakill cameradied discard full fullkeep recreated refused away files cutshort
+[ $# -gt 0 ] || set -- typed killed left share offline nobook photo camerakill cameradied discard full fullkeep recreated refused away files cutshort fulldisk twoshares
 for name in "$@"; do
   "case_$name"
   echo "ok $name"
