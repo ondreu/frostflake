@@ -1606,7 +1606,7 @@ pub(crate) fn key_spans(source: &str, body: &Range<usize>) -> Vec<(String, Range
 
 /// The `# comment` at the end of a key's first line, with the spaces before
 /// it. A `#` inside quotes or without a space before it is part of the value.
-fn key_comment<'a>(source: &'a str, span: &Range<usize>) -> Option<&'a str> {
+pub(crate) fn key_comment<'a>(source: &'a str, span: &Range<usize>) -> Option<&'a str> {
     let line = front::content(source, &front::line_ranges(source, span.clone()).next()?);
     let mut quote = None;
     let mut before = ' ';

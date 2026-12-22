@@ -13,6 +13,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value as Json;
 use yaml_rust2::{Yaml, YamlLoader};
 
+use crate::metadata::key_comment;
+
 const REFUSED: &str =
     "This base is written in a way the app cannot change safely. Edit it as text instead.";
 
@@ -618,6 +620,11 @@ fn set_in(
         if !source[from..to].ends_with('\n') {
             text.truncate(text.len() - newline.len());
         }
+        // The comment after the old value stays, on the line of the key.
+        if let Some(comment) = key_comment(source, &(from..to)) {
+            let at = text.find(['\r', '\n']).unwrap_or(text.len());
+            text.insert_str(at, comment);
+        }
         format!("{}{text}{}", &source[..from], &source[to..])
     };
     if last {
@@ -704,7 +711,8 @@ fn set_nested(
     set(&source, &path, value)
 }
 
-/// The byte ranges of the views in a block list.
+/// The byte ranges of the views in a block list. Blank lines and comments
+/// between two views belong to neither.
 fn view_ranges(source: &str) -> Option<Vec<(usize, usize)>> {
     let lines = Lines::new(source);
     let entries = lines.entries(0, lines.len(), 0, false)?;
@@ -716,7 +724,10 @@ fn view_ranges(source: &str) -> Option<Vec<(usize, usize)>> {
         lines
             .items(views.line + 1, views.end)?
             .into_iter()
-            .map(|(start, end, _)| (lines.offset(start), lines.offset(end)))
+            .map(|(start, end, _)| {
+                let end = lines.trimmed(start, end, indent_of(lines.line(start)));
+                (lines.offset(start), lines.offset(end))
+            })
             .collect(),
     )
 }
@@ -777,7 +788,7 @@ fn view_op(source: &str, op: ViewOp, edit: &ViewEdit) -> Result<(String, usize),
     let mut wanted = views;
     let target = match op {
         ViewOp::Duplicate => {
-            texts.insert(index + 1, texts[index].clone());
+            texts[index] = texts[index].repeat(2);
             wanted.insert(index + 1, wanted[index].clone());
             index + 1
         }
@@ -785,7 +796,7 @@ fn view_op(source: &str, op: ViewOp, edit: &ViewEdit) -> Result<(String, usize),
             if wanted.len() == 1 {
                 return Err("A base keeps at least one view.".into());
             }
-            texts.remove(index);
+            texts[index].clear();
             wanted.remove(index);
             index.min(wanted.len() - 1)
         }
@@ -798,8 +809,14 @@ fn view_op(source: &str, op: ViewOp, edit: &ViewEdit) -> Result<(String, usize),
             to
         }
     };
-    let (start, end) = (ranges[0].0, ranges[ranges.len() - 1].1);
-    let edited = format!("{}{}{}", &source[..start], texts.concat(), &source[end..]);
+    // What stands between the views stays where it is.
+    let mut edited = source[..ranges[0].0].to_owned();
+    for (slot, &(_, end)) in ranges.iter().enumerate() {
+        edited.push_str(&texts[slot]);
+        let next = ranges.get(slot + 1).map_or(end, |next| next.0);
+        edited.push_str(&source[end..next]);
+    }
+    edited.push_str(&source[ranges[ranges.len() - 1].1..]);
     check_views(source, edited, wanted).map(|text| (text, target))
 }
 

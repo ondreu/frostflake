@@ -362,7 +362,7 @@ fn views_are_added_copied_moved_and_deleted_with_their_unknown_keys() {
     );
     let moved = after(FOREIGN, json!({"op": "move", "view": 1, "to": 0}));
     assert!(
-        moved.contains("views:\r\n- type: map\r\n  name: Places\r\n  coordinates: note.place\r\n- type: table\r\n  name: \"One\"\r\n  # about this view\r\n"),
+        moved.contains("views:\r\n- type: map\r\n  name: Places\r\n  coordinates: note.place\r\n\r\n- type: table\r\n  name: \"One\"\r\n  # about this view\r\n"),
         "{moved}"
     );
     assert!(moved.contains("futureKey: [1, 2]"), "{moved}");
@@ -631,4 +631,60 @@ fn an_empty_group_order_removes_the_key_instead_of_hiding_every_note() {
         after,
         SOURCE.replace("    groupOrder:\n      - status\n", "")
     );
+}
+
+fn after_edit(source: &str, edit: serde_json::Value) -> String {
+    let edit: ViewEdit = serde_json::from_value(edit).unwrap();
+    apply(source, &plan_view_edit(source, &edit).unwrap())
+}
+
+#[test]
+fn a_comment_between_views_stays_when_views_are_copied_moved_or_deleted() {
+    for newline in ["\n", "\r\n"] {
+        let text = |lines: &str| lines.replace('\n', newline);
+        let source = text(
+            "views:\n  - type: table\n    name: A\n    # inside A\n\n  # between\n  - type: list\n    name: B\n# end\n",
+        );
+        assert_eq!(
+            after_edit(&source, json!({ "view": 0, "op": "delete" })),
+            text("views:\n\n  # between\n  - type: list\n    name: B\n# end\n")
+        );
+        assert_eq!(
+            after_edit(&source, json!({ "view": 1, "op": "delete" })),
+            text("views:\n  - type: table\n    name: A\n    # inside A\n\n  # between\n# end\n")
+        );
+        assert_eq!(
+            after_edit(&source, json!({ "view": 0, "op": "move", "to": 1 })),
+            text(
+                "views:\n  - type: list\n    name: B\n\n  # between\n  - type: table\n    name: A\n    # inside A\n# end\n"
+            )
+        );
+        for view in [0, 1] {
+            let copied = after_edit(&source, json!({ "view": view, "op": "duplicate" }));
+            assert_eq!(copied.matches("# between").count(), 1, "{copied}");
+            assert_eq!(copied.matches("# end").count(), 1, "{copied}");
+        }
+    }
+}
+
+#[test]
+fn a_changed_key_keeps_the_comment_after_it() {
+    let source = "views:\n  - type: table # kind\n    name: \"A # 1\" # title\n    limit: 5 # max\n    groupBy: status # mine\n    order: # shown\n      - file.name\n";
+    let after = after_edit(
+        source,
+        json!({ "view": 0, "name": "B", "limit": 7, "groupBy": { "property": "stage", "ascending": false } }),
+    );
+    for kept in [
+        "name: B # title",
+        "limit: 7 # max",
+        "groupBy: # mine",
+        "order: # shown",
+    ] {
+        assert!(after.contains(kept), "{kept}: {after}");
+    }
+    let after = after_edit(
+        source,
+        json!({ "view": 0, "order": ["file.name", "status"] }),
+    );
+    assert!(after.contains("order: # shown"), "{after}");
 }
