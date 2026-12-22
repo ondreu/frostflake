@@ -1,7 +1,9 @@
 import type { BulkChange, BulkPlan, ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
 import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
+import { noteSearch } from "./note-search.ts";
 import { noteTexts } from "./note-texts.ts";
+import { LARGE_VAULT } from "./vault-questions.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
@@ -21,7 +23,7 @@ import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, a
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
 import { aiFiles } from "./ai-files.ts";
-import { baseViewRow, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
+import { baseViewRow, breather, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -921,6 +923,9 @@ export function browserHost(
     return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
   };
   const allNotes = noteTexts(store);
+  const searchAside = store.sharedByName ? noteSearch(store.name) : null;
+  /** Once large, a vault is not counted again for each question. */
+  let large = false;
   type NoteTasks = { path: string; revision: string; tasks: VaultTask[]; properties?: Record<string, unknown> };
   /** Tasks by note, read again only when the note or the filter tag changed. */
   const taskCache = new Map<string, NoteTasks & { filter: string }>();
@@ -933,7 +938,10 @@ export function browserHost(
     const found: NoteTasks[] = [];
     const seen = new Set<string>();
     const templates = await templatesFolder(store);
-    for (const { path, source, revision } of await allNotes((at) => !isTemplatePath(at, templates))) {
+    const notes = await allNotes((at) => !isTemplatePath(at, templates));
+    const breathe = breather();
+    for (const { path, source, revision } of notes) {
+      await breathe();
       seen.add(path);
       let note = taskCache.get(path);
       if (!note || note.revision !== revision || note.filter !== (filter ?? "")) {
@@ -1542,6 +1550,10 @@ export function browserHost(
         .sort();
     },
     async search(query, criteria, cursor) {
+      if (searchAside && (large ||= (await store.list()).length > LARGE_VAULT)) {
+        const page = await searchAside(query, criteria ?? null, cursor ?? null, 20);
+        if (page) return page;
+      }
       const notes = await allNotes();
       return core.search(notes, query, criteria ?? null, cursor ?? null, 20);
     },

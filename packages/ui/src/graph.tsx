@@ -64,6 +64,24 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const followRef = useRef(true);
   const legendRef = useRef<HTMLDivElement | null>(null);
   const dirtyRef = useRef(true);
+  const fadesUntil = useRef(0);
+  // The canvas takes its colours from the page, which says nothing when they change.
+  useEffect(() => {
+    const changed = () => { fadesUntil.current = performance.now() + 1500; };
+    changed();
+    const seen = new MutationObserver(changed);
+    seen.observe(document.documentElement, { attributes: true });
+    seen.observe(document.body, { attributes: true });
+    seen.observe(document.head, { childList: true, subtree: true, characterData: true });
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    scheme.addEventListener("change", changed);
+    document.fonts?.addEventListener("loadingdone", changed);
+    return () => {
+      seen.disconnect();
+      scheme.removeEventListener("change", changed);
+      document.fonts?.removeEventListener("loadingdone", changed);
+    };
+  }, []);
   const { settings } = useSettings();
   const dark = useDarkMode();
   /** Where a button sends the camera; the picture glides there. */
@@ -168,6 +186,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     let cancelled = false;
     let frame = 0;
     let drawnAt = 0;
+    let ratio = devicePixelRatio;
     let seen: DOMRect | null = null;
     let settling = false;
     simRef.current = null;
@@ -229,8 +248,11 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
           settling = !near && step < 1;
           if (near || step === 1) goalRef.current = null;
         } else settling = false;
-        // At rest a frame twice a second is enough to follow a theme change.
-        if (!moving && !resized && !settling && !dirtyRef.current && now - drawnAt < 500) return;
+        // At rest nothing is drawn: a large graph costs a phone its battery.
+        // A new theme fades in, so it is followed for a moment.
+        const fading = now < fadesUntil.current && now - drawnAt > 100;
+        if (!moving && !resized && !settling && !dirtyRef.current && !fading && ratio === devicePixelRatio) return;
+        ratio = devicePixelRatio;
         dirtyRef.current = false;
         drawnAt = now;
         const camera = cameraRef.current;

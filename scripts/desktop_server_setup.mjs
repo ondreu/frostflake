@@ -267,7 +267,14 @@ try {
   assert.ok(!firstConfigText.includes(words.join(" ")), "the recovery kit appeared in the app log");
 
   // 2. Add a device: the first window shows the link and code.
+  // Twice in CI this click had no effect; why is not known, so the log says when it happens.
   await first.window.click(await first.window.button("Add a device"));
+  await new Promise((done) => setTimeout(done, 1_500));
+  if (await first.window.run(`return !document.querySelector('.server-join-link')
+    && [...document.querySelectorAll("section[aria-label='Add a server device'] button")].some((button) => button.textContent === 'Add a device' && !button.disabled)`)) {
+    console.log("Add a device: the click was lost, once more");
+    await first.window.click(await first.window.button("Add a device"));
+  }
   const joinUrl = await first.window.until("return document.querySelector('.server-join-link')?.textContent");
   const code = (await first.window.until("return document.querySelector('.pairing-code')?.textContent")).replace(" ", "");
   assert.match(joinUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1\/pairing\//);
