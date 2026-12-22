@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { errorMessage, type NoteHost, type SearchCriteria, type SearchHit } from "./host";
 import { Icon } from "./icons";
+import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import { semanticFallback } from "./tag-actions";
 
@@ -15,6 +16,7 @@ const dates = [
 type Query = { text: string; criteria: SearchCriteria };
 
 export function DeepSearch({ host, open, initialQuery }: { host: NoteHost; open: (path: string) => void; initialQuery?: string }) {
+  const words = useNoteWords();
   const [mode, setMode] = useState<"bm25" | "hybrid">("bm25");
   const [query, setQuery] = useState<Query | null>(null);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -105,7 +107,7 @@ export function DeepSearch({ host, open, initialQuery }: { host: NoteHost; open:
       {!!hits?.length && <ul className="deep-search-results">
         {hits.map((hit, index) => <li key={`${hit.path}:${index}`}>
           <button type="button" className="row" onClick={() => open(hit.path)}>
-            <span><b>{hit.title}</b><small>{hit.path}</small><span>{hit.excerpt}</span></span>
+            <span><b>{hit.title}</b><small>{hit.path}</small><span>{words(hit.excerpt)}</span></span>
           </button>
         </li>)}
       </ul>}

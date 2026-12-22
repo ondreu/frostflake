@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
+import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { mergeBodyHits, rankPaths, type BodyHit } from "./switch";
@@ -52,6 +53,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   /** The configured quick-switcher shortcut, read where the editor reads it. */
   shortcutLabel?: string;
 }) {
+  const words = useNoteWords();
   const id = useId();
   const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -191,7 +193,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
                 <span className="switcher-name">{path.slice(slash + 1).replace(/\.excalidraw\.md$|\.(md|csv|base|canvas|excalidraw)$/i, "")}</span>
                 {typeOf ? <span className="switcher-folder" data-object-type>{typeOf(path)}</span>
                   : slash > 0 && <span className="switcher-folder">{path.slice(0, slash)}</span>}
-                {item.excerpt && <span className="switcher-folder">{item.excerpt}</span>}
+                {item.excerpt && <span className="switcher-folder">{words(item.excerpt)}</span>}
               </li>
             );
           })}

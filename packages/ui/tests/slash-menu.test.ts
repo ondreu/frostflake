@@ -9,7 +9,7 @@ const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
   assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Templates", "Agents"]);
-  assert.equal(SLASH_ITEMS.length, 18);
+  assert.equal(SLASH_ITEMS.length, 17);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -21,7 +21,7 @@ test("every item belongs to a declared group and carries an icon and description
 test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
     "h1", "h2", "h3", "quote", "divider",
-    "bulleted", "numbered", "task", "checkbox", "new-task",
+    "bulleted", "numbered", "task", "checkbox",
     "code", "table", "mermaid", "math", "drawing", "canvas", "base", "template",
   ]);
 });
@@ -29,7 +29,7 @@ test("items are ordered by group, then by their place in the group", () => {
 test("filtering is case-insensitive and keeps the menu order", () => {
   assert.deepEqual(ids(""), SLASH_ITEMS.map((item) => item.id));
   assert.deepEqual(ids("HEAD"), ["h1", "h2", "h3"]);
-  assert.deepEqual(ids("ta"), ["task", "new-task", "table"]);
+  assert.deepEqual(ids("ta"), ["task", "table"]);
   assert.deepEqual(ids("co"), ["code", "table"]);
   assert.deepEqual(ids("zzz"), []);
 });
@@ -46,7 +46,7 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
   const expected = new Map([
     ["h1", "# "], ["h2", "## "], ["h3", "### "],
     ["quote", "> "], ["divider", "---"],
-    ["bulleted", "- "], ["numbered", "1. "], ["task", "- [ ] #task "], ["checkbox", "- [ ] "], ["new-task", ""],
+    ["bulleted", "- "], ["numbered", "1. "], ["task", ""], ["checkbox", "- [ ] "],
     ["table", "|  |  |  |\n| --- | --- | --- |\n|  |  |  |"],
     ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n\n$$" ],
     ["base", ""],

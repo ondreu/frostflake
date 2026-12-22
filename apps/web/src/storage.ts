@@ -296,11 +296,11 @@ export class OpfsStore implements NoteStore {
         if (!sameValue(await this.folderValue(change.path), change.before)) {
           throw new Error("The folder changed during the operation.");
         }
-        if (!/^(schema|type|file)-/.test(transaction.receipt.id) || !sameValue(change.before, change.after)) {
+        if (!/^(schema|type|file|task)-/.test(transaction.receipt.id) || !sameValue(change.before, change.after)) {
           await this.writeFolderValue(change.path, change.after);
         }
       }
-      if (/^(schema|type|file)-/.test(transaction.receipt.id)) {
+      if (/^(schema|type|file|task)-/.test(transaction.receipt.id)) {
         for (const change of writes) {
           if (!sameValue(await this.folderValue(change.path), change.after)) {
             throw new Error("A file changed during the notebook operation.");
@@ -539,7 +539,7 @@ export class IndexedDbStore implements NoteStore {
   private commitFolder(transaction: FolderWrite) {
     // All folder changes and the receipt commit as one IndexedDB transaction.
     return this.transaction<void>("readwrite", (store, done, fail) => {
-      const objectOperation = /^(schema|type|file)-/.test(transaction.receipt.id);
+      const objectOperation = /^(schema|type|file|task)-/.test(transaction.receipt.id);
       const commit = () => {
         for (const { path, before, after } of transaction.changes) {
           if (objectOperation && sameValue(before, after)) continue;

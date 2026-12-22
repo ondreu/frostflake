@@ -63,10 +63,7 @@ rest1() {
   node scripts/web_fresh_note.mjs "$@"
   node scripts/web_sync.mjs target/debug "$@"
   node scripts/web_sync.mjs target/debug --store indexeddb "$@"
-}
-
-rest2() {
-  node scripts/web_welcome.mjs "$@"
+  # The note editor, blocks and tasks: here because rest2 runs close to its 30-minute limit.
   node scripts/web_import.mjs "$@"
   node scripts/web_import.mjs --store indexeddb "$@"
   node scripts/web_run9_empty_probe.mjs --runs 6 "$@"
@@ -77,6 +74,15 @@ rest2() {
   node scripts/web_preexisting_vault.mjs --store indexeddb "$@"
   node scripts/web_mobile.mjs "$@"
   node scripts/web_editor_polish_probe.mjs "$@"
+  node scripts/web_diagrams_probe.mjs "$@"
+  node scripts/web_diagrams_probe.mjs --store indexeddb "$@"
+  node scripts/web_drawings_probe.mjs "$@"
+  node scripts/web_drawings_probe.mjs --store indexeddb "$@"
+  node scripts/web_tasks_probe.mjs
+}
+
+rest2() {
+  node scripts/web_welcome.mjs "$@"
   node scripts/web_shell.mjs "$@"
   node scripts/web_shell_fixes_probe.mjs "$@"
   node scripts/web_tags_search.mjs "$@"
@@ -113,10 +119,6 @@ rest2() {
   node scripts/web_tables_grid_probe.mjs "$@"
   node scripts/web_canvas_probe.mjs
   node scripts/web_motion_probe.mjs
-  node scripts/web_diagrams_probe.mjs "$@"
-  node scripts/web_diagrams_probe.mjs --store indexeddb "$@"
-  node scripts/web_drawings_probe.mjs "$@"
-  node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_embeds_look_probe.mjs "$@"
   node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_inbox_look_probe.mjs

@@ -10,19 +10,12 @@ fn task(path: &str, text: &str) -> QueryTask {
     QueryTask {
         path: path.into(),
         line: 1,
-        start_byte: 0,
-        end_byte: 0,
         status: "open".into(),
         text: text.into(),
         due: Some("2026-12-01".into()),
-        scheduled: None,
-        start: None,
-        created: None,
-        completion: None,
         priority: Some("high".into()),
-        repeat: None,
         tags: vec!["work".into()],
-        heading: None,
+        ..QueryTask::default()
     }
 }
 

@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use pkm_vault_fs::Vault;
+use pkm_vault_fs::{TaskQuery, Vault};
 
 #[test]
 fn query_tasks_runs_the_block_over_the_vault() {
@@ -57,4 +57,36 @@ fn query_tasks_runs_the_block_over_the_vault() {
         error.to_string().contains("frobnicate everything"),
         "{error}"
     );
+}
+
+#[test]
+fn a_template_is_not_a_task() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+    fs::write(
+        root.path().join(".obsidian/templates.json"),
+        r#"{"folder":"Shapes"}"#,
+    )
+    .unwrap();
+    for folder in ["Shapes", "Tasks"] {
+        fs::create_dir(root.path().join(folder)).unwrap();
+        fs::write(
+            root.path().join(folder).join("Task.md"),
+            "---\ntype: Task\nstatus: Todo\n---\n# Task\n\n- [ ] A step #task\n",
+        )
+        .unwrap();
+    }
+    let vault = Vault::open(root.path()).unwrap();
+
+    let asked = vault.query_tasks("not done", None).unwrap();
+    let paths: Vec<&str> = asked
+        .tasks
+        .iter()
+        .map(|hit| hit.task.path.as_str())
+        .collect();
+    assert_eq!(paths, ["Tasks/Task.md", "Tasks/Task.md"]);
+
+    let listed = vault.list_tasks(&TaskQuery::default(), None, 50).unwrap();
+    assert_eq!(listed.tasks.len(), 2);
+    assert!(listed.tasks.iter().all(|hit| hit.path == "Tasks/Task.md"));
 }

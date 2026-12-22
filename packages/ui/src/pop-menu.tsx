@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
@@ -10,6 +10,10 @@ import { anchorFloating, type Box } from "./menu-anchor";
 export type PopItem = "-" | {
   label: string;
   icon?: IconName;
+  /** Drawn in the icon's place. */
+  mark?: ReactNode;
+  /** One of a set: whether it is the chosen one. */
+  checked?: boolean;
   run?: () => void;
   /** Opens these in place of the menu, with a way back. */
   items?: PopItem[];
@@ -76,14 +80,14 @@ export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem
       onKeyDown={onKey} onClick={stop} onPointerDown={stop} onMouseDown={stop} onContextMenu={(event) => { event.preventDefault(); stop(event); }}>
       {inner && <button type="button" role="menuitem" className="pop-back" onClick={() => setInner(null)}><Icon name="chevron" /> {t("common.back", "Back")}</button>}
       {shown.map((item, index) => item === "-" ? <hr key={index} /> : (
-        <button key={item.label} type="button" role="menuitem" disabled={item.disabled} data-menu-item={item.id}
+        <button key={item.label} type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={item.checked} disabled={item.disabled} data-menu-item={item.id}
           className={item.danger ? "danger" : undefined} aria-haspopup={item.items ? "menu" : undefined}
           onClick={() => {
             if (item.items) { setInner(item.items); return; }
             onClose();
             item.run?.();
           }}>
-          {item.icon && <Icon name={item.icon} />}<span>{item.label}</span>{item.items && <Icon name="chevron" />}
+          {item.mark}{item.icon && <Icon name={item.icon} />}<span>{item.label}</span>{item.checked && <Icon name="check" />}{item.items && <Icon name="chevron" />}
         </button>
       ))}
     </div>

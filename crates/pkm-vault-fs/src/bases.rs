@@ -35,8 +35,8 @@ fn is_note(name: &str) -> bool {
 }
 
 /// Files directly in the configured templates folder are shapes, not
-/// objects: a template must not appear as a row in a Bases view.
-fn is_template_file(path: &str, templates_folder: &str) -> bool {
+/// objects: a template must not appear as a row in a Bases view or as a task.
+pub(crate) fn is_template_file(path: &str, templates_folder: &str) -> bool {
     let folder = templates_folder.trim().trim_matches('/');
     if folder.is_empty() {
         return false;
