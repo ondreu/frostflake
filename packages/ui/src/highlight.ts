@@ -5,15 +5,6 @@ export type HighlightPart = { text: string; className: string | null };
 /** Optional lowlight loader (tests inject a fake; default is a dynamic import). */
 export type LowlightLoader = () => Promise<unknown>;
 
-/**
- * Named imports let the bundler drop lowlight's `all` export: about 150 more
- * grammars that CANONICAL never asks for.
- */
-async function commonLowlight(): Promise<unknown> {
-  const { common, createLowlight } = await import("lowlight");
-  return { common, createLowlight };
-}
-
 type HastNode =
   | { type: "text"; value: string }
   | { type: string; tagName?: string; properties?: { className?: unknown }; children?: HastNode[] }
@@ -125,7 +116,7 @@ export async function highlightTokens(
   const name = normalizeLang(lang);
   if (!name) return [];
   try {
-    const mod = loader ? await loader() : await commonLowlight();
+    const mod = loader ? await loader() : await import("lowlight");
     const { lowlight, common } = resolveLowlight(mod);
     if (!lowlight || typeof lowlight.highlight !== "function") return [];
     if (!ensureRegistered(lowlight, common, name)) return [];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isUnusedLocale, woff2Only } from "../build/trim-assets.ts";
+import { isUnusedGrammars, isUnusedLocale, woff2Only } from "../build/trim-assets.ts";
 
 const EXCALIDRAW = "/app/node_modules/@excalidraw/excalidraw/dist/prod/index.js";
 
@@ -21,4 +21,10 @@ test("KaTeX keeps its woff2 fonts and loses the two older copies", () => {
   assert.equal(woff2Only(face(woff2 + older)), face(woff2));
   // Unknown shapes are left alone; the build then stops with an error.
   assert.equal(woff2Only(face('url(a.ttf) format("truetype")')), face('url(a.ttf) format("truetype")'));
+});
+
+test("only lowlight's own full language set is left out", () => {
+  assert.ok(isUnusedGrammars("./lib/all.js", "/app/node_modules/lowlight/index.js"));
+  assert.ok(!isUnusedGrammars("./lib/common.js", "/app/node_modules/lowlight/index.js"));
+  assert.ok(!isUnusedGrammars("./lib/all.js", "/app/node_modules/other/index.js"));
 });

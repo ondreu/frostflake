@@ -57,7 +57,7 @@ test("JS snippet produces at least one hljs-keyword token (fake lowlight)", asyn
 });
 
 test("every supported language is in the grammars the bundle keeps", async () => {
-  // highlight.ts bundles lowlight's `common` set only, not `all`.
+  // The build keeps lowlight's `common` set only (build/trim-assets.ts).
   const lowlight = await import(new URL("../../../apps/desktop/node_modules/lowlight/index.js", import.meta.url).href);
   const loader = async () => ({ common: lowlight.common, createLowlight: lowlight.createLowlight });
   const samples: Record<string, string> = {
