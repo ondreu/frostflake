@@ -1,0 +1,60 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Length 614 >>
+stream
+0.94 0.97 0.98 rg 40 40 515 760 re f
+0.1 0.15 0.2 RG 2 w 40 40 515 760 re S
+BT /F1 20 Tf 0.08 0.12 0.16 rg 70 730 Td (Snowbox Station - ice core log) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 692 Td (Synthetic sample sheet for the Frostflake guide) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 663 Td (Recorded 2026-12-09 at the North Shelf) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 634 Td (Core A1: 14 cm, clear. Core A2: 11 cm, cloudy.) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 605 Td (Core B1: 9 cm, clear. See Lab/Sample log.) Tj ET
+0.25 0.55 0.62 RG 3 w 150 140 m 420 140 l S
+0.25 0.55 0.62 RG 3 w 285 70 m 285 210 l S
+endstream
+endobj
+7 0 obj
+<< /Length 578 >>
+stream
+0.94 0.97 0.98 rg 40 40 515 760 re f
+0.1 0.15 0.2 RG 2 w 40 40 515 760 re S
+BT /F1 20 Tf 0.08 0.12 0.16 rg 70 730 Td (Page 2 - method notes) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 692 Td (1. Label the core.) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 663 Td (2. Photograph it beside the scale.) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 634 Td (3. Record length and clarity in the CSV block.) Tj ET
+BT /F1 11 Tf 0.08 0.12 0.16 rg 70 605 Td (This page shows the page picker in a PDF embed.) Tj ET
+0.25 0.55 0.62 RG 3 w 150 140 m 420 140 l S
+0.25 0.55 0.62 RG 3 w 285 70 m 285 210 l S
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000253 00000 n 
+0000000379 00000 n 
+0000000449 00000 n 
+0000001114 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1743
+%%EOF

@@ -1,0 +1,4 @@
+Sample,Count
+Ice,12
+Snow,8
+Total,=SUM(B2:B3)
