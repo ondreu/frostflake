@@ -1305,6 +1305,8 @@ tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-
 .csv-workbook-open { margin: var(--space-1); }
 .grid-sheet-tabs { background: var(--color-surface); padding-block-end: max(var(--space-1), env(safe-area-inset-bottom)); }
 .grid-sheet-tabs > [role="tablist"] { display: flex; gap: var(--space-1); }
+/* A drag over cells selects cells, not their text. */
+.markdown-grid .sheet-grid td { -webkit-user-select: none; user-select: none; }
 .grid-sheet-tabs .grid-add-sheet { color: var(--color-accent-ink); }
 
 @container (max-width: 800px) {

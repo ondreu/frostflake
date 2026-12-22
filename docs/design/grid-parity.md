@@ -32,6 +32,14 @@ On a roomy pane, Clipboard formats, Freeze first column, Range, Cells and
 Import move onto the toolbar. On the widest panes, Edit and Conditional
 formatting have direct toolbar buttons. More exposes the commands on narrower panes.
 
+Selection works as in a spreadsheet. Shift+arrows, a mouse drag and Shift+click
+extend the range. Ctrl/Cmd+arrow goes to the end of the filled cells or to the next
+filled one, and never past the data; with Shift it selects. Home, End, Ctrl+Home,
+Ctrl+End, Page Up and Page Down move, Ctrl+A selects the data, and a column letter
+or row number (Ctrl+Space, Shift+Space) selects its line. In a sorted or filtered
+view the keys follow the shown order and a range stays in one row, so that no
+edit reaches rows that are out of sight.
+
 Copy uses TSV. **More → Clipboard formats** also copies the selected range
 as a GFM table or an HTML table with a TSV fallback. The first selected row
 becomes the header of a copied GFM table. Paste reads a clipboard HTML table

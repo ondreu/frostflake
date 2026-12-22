@@ -162,6 +162,73 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("spreadsheet keys, mouse drag, Shift+click and headers select cells and write nothing", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { dialog, grid } = await fullGrid(page);
+      const cell = (address) => grid.locator(`[data-grid-cell="${address}"]`);
+      const selected = () => grid.locator('td[aria-selected="true"]').evaluateAll((cells) => cells.map((item) => item.dataset.gridCell).join(" "));
+      const active = () => dialog.getByLabel("Cell reference").textContent();
+      for (const [start, keys, at, range] of [
+        ["B1", "Control+ArrowDown", "B4", "B4"], ["A2", "Control+ArrowRight", "C2", "C2"],
+        ["B2", "Control+Shift+ArrowDown", "B4", "B2 B3 B4"], ["A2", "End", "C2", "C2"],
+        ["A1", "Control+End", "C4", "C4"], ["C4", "Control+Home", "A1", "A1"],
+        ["B3", "Shift+Space", "A3", "A3 B3 C3"], ["B3", "Control+Space", "B1", "B1 B2 B3 B4"],
+        ["B2", "Control+a", "A1", "A1 B1 C1 A2 B2 C2 A3 B3 C3 A4 B4 C4"],
+      ]) {
+        await cell(start).click();
+        await page.keyboard.press(keys);
+        assert.equal((await active()).trim(), at, `${keys} from ${start}`);
+        assert.equal(await selected(), range, `${keys} from ${start} selects`);
+      }
+      const from = await cell("B2").boundingBox();
+      const to = await cell("C4").boundingBox();
+      await page.mouse.move(from.x + 12, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to.x + 12, to.y + to.height / 2, { steps: 8 });
+      await page.mouse.up();
+      assert.equal(await selected(), "B2 C2 B3 C3 B4 C4", "a mouse drag selects the range");
+      await page.keyboard.press("Shift+ArrowUp");
+      assert.equal(await selected(), "B2 C2 B3 C3", "keys go on from the drag");
+      await cell("A2").click();
+      await cell("B3").click({ modifiers: ["Shift"] });
+      assert.equal(await selected(), "A2 B2 A3 B3", "Shift+click extends the range");
+      await grid.locator('[data-column-header="1"]').click();
+      assert.equal(await selected(), "B1 B2 B3 B4", "a column letter selects the column");
+      await grid.locator('[data-row-header="2"]').click();
+      assert.equal(await selected(), "A3 B3 C3", "a row number selects the row");
+      assert.equal(await source(page, notePath), note, "selecting writes nothing");
+
+      // In a sorted view a range stays in one row, so Delete cannot reach rows between.
+      await grid.getByRole("button", { name: "Sort and filter column B", exact: true }).click();
+      await dialog.getByRole("dialog", { name: "Sort and filter column B" }).getByRole("button", { name: "Z → A", exact: true }).click();
+      await cell("B4").click();
+      await page.keyboard.press("ArrowDown");
+      assert.equal((await active()).trim(), "B2", "arrows follow the shown order: 10, 3, 2");
+      await cell("B2").click();
+      await cell("C4").click({ modifiers: ["Shift"] });
+      assert.equal(await selected(), "C4", "a sorted view selects no range over rows");
+    } finally { await context.close(); }
+  });
+
+  await check("the tab of a newly opened Grid is in sight in a narrow window", async () => {
+    const context = await browser.newContext({ viewport: { width: 960, height: 700 } });
+    try {
+      const page = await openApp(context);
+      const path = "Grid with a long name for its tab.md";
+      await seed(page, path, note);
+      await openNote(page, path);
+      await fullGrid(page);
+      const close = await page.getByRole("button", { name: /^Close Grid:/ }).boundingBox();
+      const strip = await page.getByRole("tablist", { name: "Document tabs" }).boundingBox();
+      assert.ok(close.x >= strip.x && close.x + close.width <= strip.x + strip.width + 1,
+        `the close button is cut off: ${JSON.stringify({ close, strip })}`);
+    } finally { await context.close(); }
+  });
+
   await check("sort and filter are view-only; Keep this order writes one undoable edit", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpFocus,
+  calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpEdge, jumpFocus,
   matches, moveFocus, normalizeRange, numeric, parseTsv, pasteCells, rangeCells, rangeValues,
   toTsv, unescapeCell, usedBounds, type Bounds,
 } from "../src/grid-parity.ts";
@@ -28,27 +28,35 @@ test("a shift selection is a rectangle of real cells", () => {
 });
 
 test("arrows move and clamp to the table, never past the header or last cell", () => {
-  const mods = { shift: false, jump: false };
+  const mods = { shift: false };
   assert.deepEqual(moveFocus({ row: 0, column: 0 }, "ArrowLeft", mods, bounds), { row: 0, column: 0 });
   assert.deepEqual(moveFocus({ row: 0, column: 0 }, "ArrowUp", mods, bounds), { row: 0, column: 0 });
   assert.deepEqual(moveFocus({ row: 4, column: 2 }, "ArrowRight", mods, bounds), { row: 4, column: 2 });
   assert.deepEqual(moveFocus({ row: 1, column: 0 }, "ArrowDown", { ...mods, shift: true }, bounds), { row: 2, column: 0 });
 });
 
-test("Ctrl+arrows jump to the used edge; Home and End reach the whole grid", () => {
-  const jump = { shift: false, jump: true };
-  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "ArrowRight", jump, bounds), { row: 2, column: 2 });
-  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "ArrowDown", jump, bounds), { row: 4, column: 1 });
+test("Ctrl+arrows go by the filled cells, as in a spreadsheet, and never past the data", () => {
+  const sheet = [["a", "b", "c"], ["1", "", "3"], ["2", "", ""], ["", "", ""], ["4", "", "5"]];
+  const jump = (row: number, column: number, key: string) => { const to = jumpEdge(sheet, { row, column }, key)!; return [to.row, to.column]; };
+  assert.deepEqual(jump(0, 0, "ArrowDown"), [2, 0], "the end of the filled cells");
+  assert.deepEqual(jump(2, 0, "ArrowDown"), [4, 0], "over a gap to the next filled cell");
+  assert.deepEqual(jump(0, 1, "ArrowDown"), [4, 1], "nothing ahead: the edge of the data");
+  assert.deepEqual(jump(4, 0, "ArrowDown"), [4, 0], "already at the edge");
+  assert.deepEqual(jump(4, 2, "ArrowUp"), [1, 2]);
+  assert.deepEqual(jump(1, 0, "ArrowRight"), [1, 2]);
+  assert.deepEqual(jump(0, 2, "ArrowLeft"), [0, 0]);
+  assert.deepEqual(jump(30, 0, "ArrowDown"), [30, 0], "from an empty cell past the data it stays");
+  assert.deepEqual(jump(30, 0, "ArrowUp"), [4, 0], "and comes back to the data");
+  assert.equal(jumpEdge(sheet, { row: 0, column: 0 }, "Enter"), null);
   assert.deepEqual(jumpFocus("Home", bounds), { row: 0, column: 0 });
   assert.deepEqual(jumpFocus("End", bounds), { row: 4, column: 2 });
-  assert.deepEqual(usedBounds([["a", "b"], ["c"]]), { rows: 2, columns: 2 });
 });
 
 test("Tab, Shift+Tab, Enter and Shift+Enter step through cells", () => {
-  assert.deepEqual(moveFocus({ row: 1, column: 0 }, "Tab", { shift: false, jump: false }, bounds), { row: 1, column: 1 });
-  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Tab", { shift: true, jump: false }, bounds), { row: 1, column: 0 });
-  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Enter", { shift: false, jump: false }, bounds), { row: 2, column: 1 });
-  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "Enter", { shift: true, jump: false }, bounds), { row: 1, column: 1 });
+  assert.deepEqual(moveFocus({ row: 1, column: 0 }, "Tab", { shift: false }, bounds), { row: 1, column: 1 });
+  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Tab", { shift: true }, bounds), { row: 1, column: 0 });
+  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Enter", { shift: false }, bounds), { row: 2, column: 1 });
+  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "Enter", { shift: true }, bounds), { row: 1, column: 1 });
 });
 
 test("the grid claims undo and redo keys before the editor's keymap sees them", () => {

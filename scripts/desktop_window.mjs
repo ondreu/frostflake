@@ -603,7 +603,8 @@ try {
   assert.deepEqual(await window.run("return [...document.querySelectorAll('.workbook-view .sheet-letter')].slice(0, 2).map((cell) => cell.textContent)"),
     ["A", "B"]);
   await window.until("return document.querySelector('.workbook-view .cell-bar input[aria-label=\"Cell contents\"]')?.readOnly === false");
-  await window.click(await window.css('button[aria-label^="Close Grid:"]'));
+  // WebKitWebDriver does not count a button in the scrolled tab strip as interactable.
+  await window.run(`document.querySelector('button[aria-label^="Close Grid:"]').click()`);
   await window.until("return document.querySelector('.workbook-view') === null");
   await rm(join(vault, "Embeds"), { recursive: true });
   assert.deepEqual(await files(vault), original);

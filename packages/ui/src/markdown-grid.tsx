@@ -6,7 +6,7 @@ import { CellBar, closeMenu, csvText, GridMenu, GridMenuItem, downloadGrid, grid
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
-  gridCommand, inRange, joinCellComments, jumpFocus, moveFocus, normalizeRange, pasteCells,
+  gridCommand, inRange, joinCellComments, jumpEdge, jumpFocus, moveFocus, normalizeRange, pasteCells,
   rangeCells, rangeValues, splitCellComments, toTsv, unescapeCell, usedBounds,
   type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Position, type Stat,
 } from "./grid-parity";
@@ -75,6 +75,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
   const filling = useRef<GridRange | null>(null);
+  /** The cell under the mouse while it drags a selection. */
+  const dragged = useRef<GridPosition | null>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const wideActions = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -118,7 +120,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const active = { row: Math.min(at.row, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
   const raw = rows[active.row]?.[active.column] ?? "";
   const input = fromStored(raw);
-  const selection = normalizeRange(anchor, active);
+  // A sorted or filtered view shows rows out of order or not at all, so a range
+  // over several rows could change rows nobody sees selected: it stays in one row.
+  const selection = normalizeRange(viewActive && anchor.row !== active.row ? active : anchor, active);
   const view = useMemo(() => ({
     sort,
     filter: query.trim() ? { column: filterColumn, mode: filterMode, query } : null,
@@ -254,6 +258,34 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next)}"]`)?.focus();
     movingFocus.current = false;
   }
+  /** Where a key leads, by the rows as they are shown. */
+  function travel(from: GridPosition, key: string, shift: boolean, ctrl = false): GridPosition | null {
+    const shown = viewActive ? shownRows.map((index) => rows[index] ?? []) : rows;
+    const at = viewActive ? { row: Math.max(0, shownRows.indexOf(from.row)), column: from.column } : from;
+    const limit = viewActive ? { rows: Math.max(1, shownRows.length), columns: shape.columns } : bounds;
+    const page = Math.max(1, viewport.rows - 1) * (key === "PageUp" ? -1 : 1);
+    const next = ctrl && (key === "Home" || key === "End") ? jumpFocus(key, usedBounds(shown))
+      : key === "End" ? { row: at.row, column: usedBounds(rows).columns - 1 }
+        : key === "PageUp" || key === "PageDown" ? { row: Math.max(0, Math.min(limit.rows - 1, at.row + page)), column: at.column }
+          : (ctrl ? jumpEdge(shown, at, key) : null) ?? moveFocus(at, key, { shift }, limit);
+    return next && viewActive ? { row: shownRows[next.row] ?? from.row, column: next.column } : next;
+  }
+  /** Selects from `start`, which becomes the active cell, to `end`. */
+  function selectRange(start: GridPosition, end: GridPosition) {
+    select(start, true);
+    setAnchor(end);
+  }
+  const selectColumn = (index: number) => selectRange({ row: 0, column: index }, { row: usedBounds(rows).rows - 1, column: index });
+  const selectRow = (index: number) => selectRange({ row: index, column: 0 }, { row: index, column: usedBounds(rows).columns - 1 });
+  function startDrag(position: GridPosition) {
+    dragged.current = position;
+    window.addEventListener("mouseup", () => {
+      const end = dragged.current;
+      dragged.current = null;
+      // Keys go on from the cell the drag ended on.
+      if (end && end !== position) select(end, true);
+    }, { once: true });
+  }
   function pasteSelection(pasted: string[][]) {
     const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
     const batch = cells.map((at) => {
@@ -326,9 +358,15 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       select(position);
       return;
     }
-    if (ctrl && (event.key === "Home" || event.key === "End")) {
+    if (ctrl && event.key.toLowerCase() === "a") {
       event.preventDefault();
-      select(jumpFocus(event.key as "Home" | "End", bounds), event.shiftKey);
+      const used = usedBounds(rows);
+      selectRange({ row: 0, column: 0 }, { row: used.rows - 1, column: used.columns - 1 });
+      return;
+    }
+    if (event.key === " " && (ctrl || event.shiftKey)) {
+      event.preventDefault();
+      if (ctrl) selectColumn(position.column); else selectRow(position.row);
       return;
     }
     if (canWrite && !ctrl && !event.altKey && !event.nativeEvent.isComposing && event.key.length === 1) {
@@ -337,10 +375,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       setFormulaHint(!csv && needsCsvForFormula(event.key));
       return;
     }
-    const next = moveFocus(position, event.key, { shift: event.shiftKey, jump: ctrl }, bounds);
+    const next = travel(position, event.key, event.shiftKey, ctrl);
     if (next) {
       event.preventDefault();
-      select(next, event.shiftKey);
+      select(next, event.shiftKey && event.key !== "Tab" && event.key !== "Enter");
       return;
     }
     if (canWrite && (event.key === "Enter" || event.key === "F2")) {
@@ -683,7 +721,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
     <CellBar key={`${gridAddress(active)}:${typing?.id ?? 0}`} at={active} value={input} canWrite={canWrite} formula={csv} handle={cellBar} onCommit={write}
       onNavigate={(key, shift) => {
-        const next = moveFocus(active, key, { shift, jump: false }, bounds);
+        const next = travel(active, key, shift);
         if (!next) return false;
         select(next);
         return true;
@@ -762,6 +800,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         <thead><tr><th ref={corner} className="sheet-corner" aria-hidden="true" />
           {Array.from({ length: shape.columns }, (_, index) => <th key={index} className="sheet-letter" scope="col"
             draggable={canWrite && !!plan} data-column-header={index}
+            onClick={(event) => { if (!(event.target as HTMLElement).closest(".grid-column-resizer")) selectColumn(index); }}
             onDragStart={(event) => {
               if ((event.target as HTMLElement).closest(".grid-column-resizer")) return;
               event.dataTransfer.effectAllowed = "move";
@@ -814,7 +853,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
             const cells = rows[rowIndex] ?? [];
             return <tr key={rowIndex} className={rowIndex === 0 ? "sheet-head" : undefined}>
               <th className="sheet-number" scope="row" draggable={rowIndex > 0 && canWrite && !!plan}
-                data-row-header={rowIndex}
+                data-row-header={rowIndex} onClick={() => selectRow(rowIndex)}
                 onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-frostflake-grid-row", String(rowIndex)); }}
                 onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-grid-row")) event.preventDefault(); }}
                 onDrop={(event) => {
@@ -833,7 +872,18 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
                   onFocus={(event) => {
                     if (event.target === event.currentTarget && !movingFocus.current) updateSelection(position, rangeMode);
                   }}
-                  onClick={() => select(position, rangeMode)} onKeyDown={(event) => key(event, position)}
+                  onMouseDown={(event) => {
+                    if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
+                    if (event.shiftKey) { event.preventDefault(); select(position, true); }
+                    startDrag(position);
+                  }}
+                  onMouseEnter={(event) => {
+                    if (!dragged.current || !(event.buttons & 1)) return;
+                    dragged.current = position;
+                    updateSelection(position, true);
+                    event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  }}
+                  onClick={(event) => select(position, rangeMode || event.shiftKey)} onKeyDown={(event) => key(event, position)}
                   onPaste={(event) => {
                     if (!canWrite || event.target !== event.currentTarget) return;
                     event.preventDefault();
