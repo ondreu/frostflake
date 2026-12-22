@@ -239,7 +239,7 @@ async function checkDesktop() {
   await settingsButton.click();
   const settings = page.getByRole("region", { name: "Settings" });
   await settings.getByRole("button", { name: "Compact" }).click();
-  await settings.getByRole("button", { name: "Dark", exact: true }).click();
+  await settings.getByRole("group", { name: "Theme", exact: true }).getByRole("button", { name: "Dark", exact: true }).click();
   await settings.getByRole("group", { name: "Interface text size" }).getByRole("button", { name: "17" }).click();
   assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
