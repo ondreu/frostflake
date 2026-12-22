@@ -71,9 +71,22 @@ tabs), context, and the agent dock under the context panel.
 
 - **Tabs.** Notes, canvases, bases, the graph, tasks, settings, and the
   agent chat open as tabs. Open tabs are per device.
-- **Editor toolbar** (notes): block type, bold, italic, strikethrough,
-  inline code; H2, H3, quote; list, task, task query; link, table, image,
-  Mermaid diagram; undo, redo; full screen; more.
+- **Editor toolbar** (notes; user, December 22): calm, one row, nothing in it
+  moves with the caret. Block style (text, headings 1–6, lists, task, quote,
+  code), bold, italic, link; More (strikethrough, inline code, clear
+  formatting, comment on the selection); Insert (table, image or file, embed,
+  All blocks… for the slash menu with everything else); undo, redo.
+- **Blocks** (user, December 22). A note is edited as blocks. Selecting text in
+  one block is ordinary text selection; a selection that reaches another block,
+  by dragging or with Shift and the arrows, takes whole blocks. Delete, copy,
+  cut, move (Alt+Up/Down or the handle), indent and "turn into" act on all of
+  them. Ctrl/⌘ A selects the block, pressed again the note. On a phone, Select
+  block in the style sheet turns the bar into block tools.
+- **No Markdown in sight** (user, December 22). Outside Source the note shows
+  no Markdown, HTML tags or entities, block ids or closing heading marks; the
+  bytes stay as they are, and an edit changes only the bytes it touches.
+- **Nothing moves on a click** (user, December 22). A click only places the
+  caret. A table cell is edited where it stands, with its formatting shown.
 - **Table "Grid" button** opens the table in the full-screen grid. It stands in
   the bar at the table's top right; Tab in the last cell adds a row.
 - **Images, files and embeds in a note** (user, December 21) show only their
@@ -84,7 +97,7 @@ tabs), context, and the agent dock under the context panel.
   as a new version. It reads the versions sync already keeps (the server keeps
   every version; the mesh keeps append-only logs), not git.
 - **Markdown as you type** (user, December 10). Markdown typed in the rich
-  editor becomes structure: `### ` makes a level-3 heading, and `- `, `1. `,
+  editor becomes structure as it is typed: `### ` makes a level-3 heading, and `- `, `1. `,
   `> `, `- [ ] `, and a code fence work the same way. The bytes are what
   was typed; the rendered node follows the reparse.
 - **Slash menu** (user request, December 10). `/` opens a filterable menu at

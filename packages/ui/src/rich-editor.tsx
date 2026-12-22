@@ -914,7 +914,7 @@ class NoteController {
           if (!(selection instanceof BlockSelection)) return null;
           const chosen: Decoration[] = [];
           doc.forEach((node, offset, index) => {
-            if (index >= selection.first && index <= selection.last) chosen.push(Decoration.node(offset, offset + node.nodeSize, { class: "block-selected" }));
+            if (index >= selection.first && index <= selection.last) chosen.push(Decoration.node(offset, offset + node.nodeSize, { class: index < selection.last ? "block-selected joined" : "block-selected" }));
           });
           return DecorationSet.create(doc, chosen);
         },
