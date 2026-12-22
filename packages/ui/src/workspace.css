@@ -626,7 +626,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .format-bar {
   position: relative;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
   width: 100%;
@@ -669,12 +669,12 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .format-bar button:not([role]) { display: flex; align-items: center; justify-content: center; min-height: 28px; height: 28px; border-radius: var(--radius-control);
   background: transparent; box-shadow: none; color: var(--color-text-muted); }
 .format-bar button:not([role]):hover:not(:disabled) { background: var(--color-surface-2); color: var(--color-text); }
-.format-bar button:not([role]):is([aria-pressed="true"], [aria-expanded="true"], [data-on]) { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.format-bar button:not([role]):is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .format-bar button:not([role]):disabled { opacity: .35; }
-.format-bar .format-trigger { width: 124px; justify-content: space-between; padding: 4px 8px; font-size: var(--type-ui); font-weight: 500; }
+.format-bar .format-trigger { width: 116px; justify-content: space-between; padding: 4px 8px; font-size: var(--type-ui); font-weight: 500; }
 .format-bar .format-menu > button { background: transparent; box-shadow: none; }
 .format-bar .format-menu > button:is(:hover, :focus-visible, [aria-checked="true"]) { background: var(--color-surface-2); }
-.format-bar .format-history { display: flex; gap: var(--space-1); margin-inline-start: var(--space-3); }
+.format-bar .format-group { display: flex; gap: 2px; margin-inline-start: var(--space-2); }
 .format-bar .icobtn { width: 28px; min-width: 28px; height: 28px; min-height: 28px; border-radius: var(--radius-pill); }
 .format-trigger { flex: 0 0 auto; }
 .format-trigger > span {

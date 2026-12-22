@@ -5071,8 +5071,7 @@ async function commentWorkspace(kind, url) {
       selection.addRange(range);
     });
     await page.waitForFunction(() => getSelection()?.toString() === "third word");
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Comment on selection", exact: true }).click();
+    await page.getByRole("button", { name: "Comment on selection", exact: true }).click();
     const comments = page.getByRole("region", { name: "Comments", exact: true });
     await comments.getByRole("textbox", { name: "New comment", exact: true }).fill("Check this");
     await comments.getByRole("button", { name: "Add comment", exact: true }).click();

@@ -1,22 +1,19 @@
-import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { BlockKindTarget } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { anchorFloating } from "./menu-anchor";
 import { SLASH_ITEMS } from "./slash-menu";
 
-export type FormatMark = "strong" | "em" | "del" | "code";
+export type FormatMark = "strong" | "em" | "del" | "mark" | "code";
 
 const marks: { name: FormatMark; icon: IconName; label: string }[] = [
   { name: "strong", icon: "bold", label: t("format.bold", "Bold") },
   { name: "em", icon: "italic", label: t("format.italic", "Italic") },
   { name: "del", icon: "strike", label: t("format.strike", "Strikethrough") },
+  { name: "mark", icon: "highlighter", label: t("format.highlight", "Highlight") },
   { name: "code", icon: "code", label: t("format.inlineCode", "Inline code") },
 ];
-
-/** The two marks every note uses stay in the bar; the others are one press further. */
-const nearMarks = marks.slice(0, 2);
-const moreMarks = marks.slice(2);
 
 const blocks: { kind: BlockKindTarget; label: string; icon: IconName }[] = [
   { kind: "paragraph", label: t("block.paragraph", "Text"), icon: "type" },
@@ -40,6 +37,20 @@ function blockKey(kind: BlockKindTarget): string {
 function blockLabel(current: BlockKindTarget | null | undefined): string {
   if (!current) return t("block.paragraph", "Text");
   return blocks.find(({ kind }) => blockKey(kind) === blockKey(current))?.label ?? t("block.paragraph", "Text");
+}
+
+type Tool = { id: string; icon: IconName; label: string; run: (trigger: HTMLButtonElement) => void; pressed?: boolean; disabled?: boolean };
+
+/** Which tools go into More first when the bar is too narrow for all of them. */
+const GOES_FIRST = ["clear", "comment", "code", "mark", "del", "redo", "link", "em", "undo", "strong"];
+
+/** The tools in More, so that the bar is one row in `width`; `rest` is the bar without any tool, `step` one tool. */
+export function overflow(ids: string[], width: number, rest: number, step: number): Set<string> {
+  const over = rest + ids.length * step - width;
+  if (over <= 0) return new Set();
+  // More itself takes the room of one tool.
+  const count = Math.ceil(over / step) + 1;
+  return new Set(GOES_FIRST.filter((id) => ids.includes(id)).slice(0, count));
 }
 
 type Menu = "block" | "insert" | "more" | null;
@@ -117,9 +128,38 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
     type: "button" as const, "aria-haspopup": "menu" as const, "aria-expanded": menu === name, onMouseDown: keepSelection,
     onClick: () => setMenu(menu === name ? null : name),
   });
-  const item = (icon: IconName, label: string, run: () => void, pressed?: boolean) => <button key={label} type="button"
-    role={pressed === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={pressed} className="secondary"
+  const item = (icon: IconName, label: string, run: () => void) => <button key={label} type="button" role="menuitem" className="secondary"
     onMouseDown={keepSelection} onClick={() => { setMenu(null); run(); }}><Icon name={icon} /><span>{label}</span></button>;
+  // Everything that dresses words is in sight; blocks are in the two menus.
+  const groups: Tool[][] = [
+    [
+      ...marks.map(({ name, icon, label }): Tool => ({ id: name, icon, label, run: () => mark(name), pressed: active?.includes(name) ?? false })),
+      { id: "link", icon: "link", label: t("format.link", "Link"), run: (trigger) => showLink("link", trigger) },
+      ...(clearMarks ? [{ id: "clear", icon: "eraser" as const, label: t("format.clear", "Clear formatting"), run: clearMarks }] : []),
+      ...(comment ? [{ id: "comment", icon: "comment" as const, label: t("comments.onSelection", "Comment on selection"), run: comment }] : []),
+    ],
+    [
+      { id: "undo", icon: "undo", label: t("format.undo", "Undo"), run: () => undo?.(), disabled: !canUndo || !undo },
+      { id: "redo", icon: "redo", label: t("format.redo", "Redo"), run: () => redo?.(), disabled: !canRedo || !redo },
+    ],
+  ];
+  const tools = groups.flat();
+  const [room, setRoom] = useState(Infinity);
+  useLayoutEffect(() => {
+    const node = bar.current;
+    if (!node) return;
+    const measure = () => setRoom(node.clientWidth);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+  // The block style, Insert and the gaps between the groups; a tool is 28px and its gap.
+  const inMore = overflow(tools.map(({ id }) => id), room, 184, 30);
+  const shown = (group: Tool[]) => group.filter(({ id }) => !inMore.has(id)).map(({ id, icon, label, run, pressed, disabled }) =>
+    <button key={id} type="button" className="icobtn" aria-label={label} title={label} aria-pressed={pressed} disabled={disabled}
+      onMouseDown={keepSelection} onClick={(event) => run(event.currentTarget)}><Icon name={icon} /></button>);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
   const insertTrigger = useRef<HTMLButtonElement>(null);
   // A floating menu belongs under the button that opened it on both desktop
   // and phone. The menu itself is rendered by the host's format bar; this
@@ -150,19 +190,13 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
       <button {...opens("block")} className="format-trigger" title={t("format.blockStyle", "Block style")}>
         <span>{blockLabel(current)}</span><Icon name="chevron" className="down-icon" />
       </button>
-      {nearMarks.map(({ name, icon, label }) => <button key={name} type="button" className="icobtn" aria-label={label} title={label}
-        aria-pressed={active?.includes(name) ?? false}
-        onMouseDown={keepSelection} onClick={() => mark(name)}><Icon name={icon} /></button>)}
-      <button type="button" className="icobtn" aria-label={t("format.link", "Link")} title={t("format.link", "Link")}
-        onMouseDown={keepSelection} onClick={(event) => showLink("link", event.currentTarget)}><Icon name="link" /></button>
-      <button {...opens("more")} className="icobtn" aria-label={t("format.more", "More")} title={t("format.more", "More")}
-        data-on={moreMarks.some(({ name }) => active?.includes(name)) ? "" : undefined}><Icon name="dots" /></button>
-      <button {...opens("insert")} ref={insertTrigger} className="icobtn" aria-label={t("format.insert", "Insert")} title={t("format.insert", "Insert")}><Icon name="plus" /></button>
-      <span className="format-history">
-        <button type="button" className="icobtn" aria-label={t("format.undo", "Undo")} title={t("format.undo", "Undo")}
-          disabled={!canUndo || !undo} onMouseDown={keepSelection} onClick={undo}><Icon name="undo" /></button>
-        <button type="button" className="icobtn" aria-label={t("format.redo", "Redo")} title={t("format.redo", "Redo")}
-          disabled={!canRedo || !redo} onMouseDown={keepSelection} onClick={redo}><Icon name="redo" /></button>
+      <span className="format-group">
+        {shown(groups[0])}
+        {inMore.size > 0 && <button {...opens("more")} ref={moreTrigger} className="icobtn" aria-label={t("format.more", "More")} title={t("format.more", "More")}><Icon name="dots" /></button>}
+      </span>
+      <span className="format-group">
+        <button {...opens("insert")} ref={insertTrigger} className="icobtn" aria-label={t("format.insert", "Insert")} title={t("format.insert", "Insert")}><Icon name="plus" /></button>
+        {shown(groups[1])}
       </span>
       {attach && <input ref={file} type="file" multiple hidden onChange={(event) => {
         attach(Array.from(event.currentTarget.files ?? []));
@@ -182,10 +216,10 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
         {item("panel", t("format.embed", "Insert embed"), () => showLink("embed", insertTrigger.current!))}
         {openBlockMenu && item("dots", t("format.allBlocks", "All blocks…"), openBlockMenu)}
       </div>}
-      {menu === "more" && <div className="format-menu" role="menu" aria-label={t("format.more", "More")}>
-        {moreMarks.map(({ name, icon, label }) => item(icon, label, () => mark(name), active?.includes(name) ?? false))}
-        {clearMarks && item("x", t("format.clear", "Clear formatting"), clearMarks)}
-        {comment && item("comment", t("comments.onSelection", "Comment on selection"), comment)}
+      {menu === "more" && inMore.size > 0 && <div className="format-menu" role="menu" aria-label={t("format.more", "More")}>
+        {tools.filter(({ id }) => inMore.has(id)).map(({ id, icon, label, run, pressed, disabled }) => <button key={id} type="button" className="secondary"
+          role={pressed === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={pressed} disabled={disabled} onMouseDown={keepSelection}
+          onClick={() => { setMenu(null); run(moreTrigger.current!); }}><Icon name={icon} /><span>{label}</span></button>)}
       </div>}
     </div>
     {dialog && <form className="format-link" aria-labelledby={labelId}

@@ -72,10 +72,12 @@ tabs), context, and the agent dock under the context panel.
 - **Tabs.** Notes, canvases, bases, the graph, tasks, settings, and the
   agent chat open as tabs. Open tabs are per device.
 - **Editor toolbar** (notes; user, December 22): calm, one row, nothing in it
-  moves with the caret. Block style (text, headings 1–6, lists, task, quote,
-  code), bold, italic, link; More (strikethrough, inline code, clear
-  formatting, comment on the selection); Insert (table, image or file, embed,
-  All blocks… for the slash menu with everything else); undo, redo.
+  moves with the caret. Everything that dresses words is on it: bold, italic,
+  strikethrough, highlight, inline code, link, clear formatting, comment on
+  the selection; undo, redo. It never has two rows: what a narrow panel has no
+  room for goes into More, the least used first. Blocks are in its two menus: Block style (text,
+  headings 1–6, lists, task, quote) and Insert (table, image or file, embed,
+  All blocks… for the slash menu with everything else).
 - **Blocks** (user, December 22). A note is edited as blocks. Selecting text in
   one block is ordinary text selection; a selection that reaches another block,
   by dragging or with Shift and the arrows, takes whole blocks. Delete, copy,

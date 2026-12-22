@@ -25,7 +25,7 @@ export type CellTools = {
 };
 
 const decoder = new TextDecoder();
-const MARKS: FormatMark[] = ["strong", "em", "del", "code"];
+const MARKS: FormatMark[] = ["strong", "em", "del", "mark", "code"];
 
 type Props = Omit<OpenCell, "key"> & {
   schema: Schema; bytes: Uint8Array; ctx: PartsContext;

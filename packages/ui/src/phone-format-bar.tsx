@@ -91,6 +91,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
     [
       markTool("em", t("format.italic", "Italic"), "italic"),
       markTool("del", t("format.strike", "Strikethrough"), "strike"),
+      markTool("mark", t("format.highlight", "Highlight"), "highlighter"),
       markTool("code", t("format.inlineCode", "Inline code"), "code"),
       { id: "outdent", name: t("format.outdent", "Outdent"), label: <Icon name="chevron" className="back-icon" />, run: () => indent(-1) },
       { id: "indent", name: t("format.indent", "Indent"), label: icon("chevron"), run: () => indent(1) },

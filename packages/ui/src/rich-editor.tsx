@@ -1475,7 +1475,7 @@ class NoteController {
     if (this.cell) return this.cell.active();
     const { state } = this.editor;
     const { selection, schema, storedMarks } = state;
-    const types: FormatMark[] = ["strong", "em", "del", "code"];
+    const types: FormatMark[] = ["strong", "em", "del", "mark", "code"];
     return types.filter((type) => selection.empty
       ? Boolean(schema.marks[type].isInSet(storedMarks ?? selection.$from.marks()))
       : wears(this.editor.state.doc, selection.from, selection.to, type));

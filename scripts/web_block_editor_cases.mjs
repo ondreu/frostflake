@@ -316,3 +316,42 @@ c("formula closes on its last dollar", two,
   ["paragraph:one", "paragraph:two", "math_block:", "paragraph:", "paragraph:three"]);
 c("dollars in a sentence stay", two,
   async (r) => { await r.click(1); await r.type(" costs 5$ or $6"); }, two.replace("two", "two costs 5$ or $6"));
+c("every mark is one press on the bar", two,
+  async (r) => {
+    await r.click(1);
+    await r.press("Shift+Home");
+    const tool = (name) => r.page.getByRole("toolbar", { name: "Formatting" }).getByRole("button", { name, exact: true });
+    for (const name of ["Bold", "Italic", "Strikethrough", "Highlight", "Inline code"]) {
+      await tool(name).click();
+      if (await tool(name).getAttribute("aria-pressed") !== "true") throw new Error(`${name} shows as on`);
+      await tool("Clear formatting").click();
+    }
+    await tool("Highlight").click();
+  }, two.replace("two", "==two=="));
+c("the bar is one row at any width, the rest is in More", two,
+  async (r) => {
+    const { page } = r;
+    const bar = page.getByRole("toolbar", { name: "Formatting" });
+    try {
+      for (const width of [700, 490, 480, 440, 380, 320, 260]) {
+        await page.locator(".format-stack").evaluate((node, px) => { node.style.width = `${px}px`; }, width);
+        await r.wait(150);
+        const look = await bar.evaluate((node) => {
+          const tools = [...node.querySelectorAll("button:not([role])")].map((each) => each.getBoundingClientRect());
+          const box = node.getBoundingClientRect();
+          return { rows: new Set(tools.map((each) => Math.round(each.top + each.height / 2))).size,
+            inside: tools.every((each) => each.left >= box.left - 1 && each.right <= box.right + 1),
+            names: [...node.querySelectorAll("button:not([role])")].map((each) => each.getAttribute("aria-label")) };
+        });
+        if (look.rows !== 1 || !look.inside) throw new Error(`at ${width}: ${JSON.stringify(look)}`);
+        const more = bar.getByRole("button", { name: "More", exact: true });
+        let names = look.names.filter((name) => name && name !== "More" && name !== "Insert");
+        if (await more.count()) {
+          await more.click();
+          names = names.concat(await bar.locator('[role="menu"] button').allInnerTexts());
+          await page.keyboard.press("Escape");
+        }
+        if (names.length !== 10) throw new Error(`at ${width} a tool is missing: ${names}`);
+      }
+    } finally { await page.locator(".format-stack").evaluate((node) => { node.style.width = ""; }); }
+  }, two);
