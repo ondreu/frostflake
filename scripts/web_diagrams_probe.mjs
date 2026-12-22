@@ -200,6 +200,23 @@ async function scenarios(page, name, phone) {
     if (name === "desktop-dark") await writeFile(join(evidence, "saved.png"), png.bytes);
     assert.equal(await read(page, "Save.md"), flow, "the note is as it was");
   });
+  await check(`${name}: the kinds of diagram wait until the diagram is read, and Back returns to it`, async () => {
+    await openNote(page, "Name.md", phone);
+    const before = await read(page, "Name.md");
+    await page.evaluate(() => {
+      const { host } = window.pkmSpike;
+      const model = host.mermaidModel.bind(host);
+      host.mermaidModel = async (...args) => { await new Promise((done) => setTimeout(done, 1500)); return model(...args); };
+    });
+    const figure = page.locator("figure.mermaid").first();
+    await figure.hover();
+    await figure.locator(".diagram-options summary").click();
+    await figure.locator("[data-mermaid-visual]").click();
+    await page.locator("[data-mermaid-gallery]").click();
+    await page.locator("[data-mermaid-gallery-back]").click();
+    await page.locator('[data-mermaid-kind="flowchart"]').waitFor({ timeout: 5000 });
+    assert.equal(await read(page, "Name.md"), before, "the note is as it was");
+  });
   await check(`${name}: a first flowchart takes a few words and Tab`, async () => {
     await openEditor(page, "First.md", phone);
     await page.locator("[data-mermaid-gallery]").click();
