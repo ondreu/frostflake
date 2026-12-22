@@ -5,6 +5,7 @@ import { errorMessage, type NoteHost, type ObjectType } from "./host";
 // An object notebook's Inbox (Convert, Append, Mark processed) loads on demand.
 const ObjectInbox = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ObjectInbox })));
 import { Icon } from "./icons";
+import { afterMove, withDrawingSaved } from "./drawing-model";
 import { t } from "./i18n";
 import {
   captureBody, inboxGroups, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
@@ -87,23 +88,43 @@ function useInboxNotes(host: NoteHost, refresh: number, enabled: boolean): Inbox
 }
 
 /** Applies the processing plan for one capture under its mode. */
-export async function processInboxNote(
+export function processInboxNote(
   host: NoteHost,
   note: { path: string },
   processing: ProcessingMode,
   folder: string,
-): Promise<void> {
+): Promise<{ path: string; processed: boolean }> {
+  // A drawing just drawn in is saved first.
+  return withDrawingSaved(note.path, async () => {
+    try {
+      const { path, processed } = await processSaved(host, note, processing, folder);
+      return { path, processed };
+    } catch (error) {
+      // Archiving moves the file and then marks it: it may have moved before it failed.
+      const plan = planProcess(note, processing, folder);
+      const there = (path: string) => host.readNote(path).then(() => true, () => false);
+      if (plan.kind !== "edit" && !(await there(note.path)) && await there(plan.newPath)) throw afterMove(error, plan.newPath);
+      throw error;
+    }
+  });
+}
+
+async function processSaved(
+  host: NoteHost,
+  note: { path: string },
+  processing: ProcessingMode,
+  folder: string,
+): Promise<{ path: string; processed: boolean }> {
   // The shared-core host methods plan the same acts (flag/replace/move/
   // archive) with revision checks; use them when the host has them.
   if (host.processInboxNote) {
     const current = await host.readNote(note.path);
-    await host.processInboxNote(note.path, current.revision, processing, folder);
-    return;
+    return host.processInboxNote(note.path, current.revision, processing, folder);
   }
   const plan = planProcess(note, processing, folder);
   if (plan.kind === "edit") {
     await writeProperty(host, note.path, plan.edit);
-    return;
+    return { path: note.path, processed: true };
   }
   if (!host.moveNote) {
     throw {
@@ -114,10 +135,9 @@ export async function processInboxNote(
   const current = await host.readNote(note.path);
   await host.moveNote(note.path, current.revision, plan.newPath);
   if (processing === "archive") {
-    const moved = await host.readNote(plan.newPath);
     await writeProperty(host, plan.newPath, { set: { processed: true } });
-    void moved;
   }
+  return { path: plan.newPath, processed: processing === "archive" };
 }
 
 function processingLabel(mode: ProcessingMode): string {
@@ -349,34 +369,16 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed }: {
   }
 
   async function process() {
-    await act("process", async () => {
-      if (host.processInboxNote) {
-        const current = await host.readNote(note.path);
-        return host.processInboxNote(note.path, current.revision, settings.inboxProcessing, settings.inboxFolder);
-      }
-      await processInboxNote(host, note, settings.inboxProcessing, settings.inboxFolder);
-      const after = await host.readNote(note.path).catch(() => null);
-      return { path: after?.path ?? note.path, processed: true };
-    }, `Processed ${note.title}.`);
+    await act("process", () => processInboxNote(host, note, settings.inboxProcessing, settings.inboxFolder), `Processed ${note.title}.`);
   }
 
   async function fileInto() {
     const target = folder.trim() || settings.inboxFolder;
-    await act("file", async () => {
-      if (host.processInboxNote) {
-        const current = await host.readNote(note.path);
-        return host.processInboxNote(note.path, current.revision, "move", target);
-      }
-      const { moveTarget } = await import("./inbox-model");
-      const newPath = moveTarget(note.path, target);
-      const current = await host.readNote(note.path);
-      await host.moveNote!(note.path, current.revision, newPath);
-      return { path: newPath, processed: false };
-    }, `Filed in ${folder.trim() || settings.inboxFolder || "Inbox/Processed"}.`);
+    await act("file", () => processInboxNote(host, note, "move", target), `Filed in ${folder.trim() || settings.inboxFolder || "Inbox/Processed"}.`);
   }
 
   async function turnIntoTask() {
-    await act("task", async () => {
+    await act("task", () => withDrawingSaved(note.path, async () => {
       const text = taskText.trim() || note.preview;
       if (!text) throw { kind: "failed", code: "empty_capture_body", message: "This capture has no line to turn into a task." };
       // Capture-to-task is a UI daily write: it passes the settings the
@@ -391,12 +393,12 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed }: {
       const patch = await host.planPropertyEdit(current.source, { set: { processed: true } });
       if (patch) await host.editNote({ path: note.path, revision: current.revision, patches: [patch] });
       return { path: note.path, processed: true };
-    }, "Task added to today’s daily note.");
+    }), "Task added to today’s daily note.");
   }
 
   async function moveIntoNote() {
     if (!targetPath) return;
-    await act("move", async () => {
+    await act("move", () => withDrawingSaved(note.path, async () => {
       if (host.moveCaptureIntoNote) {
         const current = await host.readNote(note.path);
         return host.moveCaptureIntoNote(note.path, current.revision, targetPath);
@@ -410,18 +412,11 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed }: {
       const patch = await host.planPropertyEdit(capture.source, { set: { processed: true } });
       if (patch) await host.editNote({ path: note.path, revision: capture.revision, patches: [patch] });
       return { path: note.path, processed: true };
-    }, `Moved into ${targetPath}.`);
+    }), `Moved into ${targetPath}.`);
   }
 
   async function archive() {
-    await act("archive", async () => {
-      if (host.processInboxNote) {
-        const current = await host.readNote(note.path);
-        return host.processInboxNote(note.path, current.revision, "archive", settings.inboxFolder);
-      }
-      await processInboxNote(host, note, "archive", settings.inboxFolder);
-      return { path: note.path, processed: true };
-    }, "Archived.");
+    await act("archive", () => processInboxNote(host, note, "archive", settings.inboxFolder), "Archived.");
   }
 
   useEffect(() => {
