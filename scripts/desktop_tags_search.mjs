@@ -2,6 +2,7 @@
 // Native desktop scenarios for tags and search: nested tags, a tagged note
 // list, a previewed subtree rename applied as one batch, ranked similar notes
 // in Context, and a clear semantic fallback. Run against a synthetic vault.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,7 +36,7 @@ class Window {
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async click(element) {
     await this.call("POST", "/execute/sync", {
-      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
       args: [{ [ELEMENT]: element }],
     });
     await this.call("POST", `/element/${element}/click`, {});

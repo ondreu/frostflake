@@ -2,6 +2,7 @@
 // Native Safety backup journey on a synthetic vault: configure a folder
 // outside the vault, back up through Settings → Safety, preview and restore
 // into a new folder, and prove the source vault never changed.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
@@ -34,7 +35,10 @@ class Window {
   }
   css(selector) { return this.find("css selector", selector); }
   button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
-  click(element) { return this.call("POST", `/element/${element}/click`, {}); }
+  async click(element) {
+    await this.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
+    return this.call("POST", `/element/${element}/click`, {});
+  }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async until(script, ...args) {
     const until = Date.now() + 30_000;

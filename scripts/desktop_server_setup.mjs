@@ -4,6 +4,7 @@
 // with its setup code and recovery kit; the second joins by the link and
 // code shown by Add a device. A note crosses both ways byte for byte, then
 // the first removes the second and the second shows the plain removed state.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
@@ -57,7 +58,10 @@ class Window {
   css(selector) { return this.find("css selector", selector); }
   button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
-  click(element) { return this.call("POST", `/element/${element}/click`, {}); }
+  async click(element) {
+    await this.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
+    return this.call("POST", `/element/${element}/click`, {});
+  }
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
   async fill(selector, text) {

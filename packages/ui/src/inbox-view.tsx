@@ -7,6 +7,7 @@ const ObjectInbox = lazy(() => import("./object-dialogs").then((module) => ({ de
 import { Icon } from "./icons";
 import { InboxCapture, InboxDays, InboxEmpty, InboxRow } from "./inbox-parts";
 import { afterMove, withDrawingSaved } from "./drawing-model";
+import { useGlideList } from "./use-glide-list";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import {
@@ -209,6 +210,7 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
   const [opened, setOpened] = useState<string | null>(null);
   const inbox = useInboxNotes(host, refresh + version, settings.inboxEnabled);
   const groups = inbox.groups;
+  const glide = useGlideList(".inbox-day, .inbox-day > h3, .inbox-row, .inbox-empty");
 
   // A processed (or deleted) capture leaves the list; its selection goes with it.
   useEffect(() => {
@@ -299,7 +301,7 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
   const notes = groups ? inboxNotes(groups) : null;
   const hint = processingLabel(settings.inboxProcessing, settings.inboxFolder || "Inbox/Processed");
   return (
-    <section className="inbox-view" aria-label="Inbox">
+    <section className="inbox-view" aria-label="Inbox" ref={glide}>
       <header className="inbox-head">
         <h2>{t("workspace.inbox", "Inbox")}</h2>
         <p className="inbox-sub">{notes ? notes.length > 0 && t("inbox.waiting", "{count} to process", { count: notes.length }) : t("inbox.loading", "Loading…")}</p>
@@ -311,7 +313,7 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
       </div>
       {notes && notes.length === 0 && <InboxEmpty />}
       <InboxDays items={notes ?? []} label={t("inbox.toProcess", "To process")} row={(note, when) => (
-        <InboxRow key={note.path} path={note.path} title={note.title} excerpt={note.excerpt} source={note.source} created={note.created} when={when}
+        <InboxRow key={note.path} leaving={pending === note.path} path={note.path} title={note.title} excerpt={note.excerpt} source={note.source} created={note.created} when={when}
           selected={note.path === (inlineDetails ? opened : selectedPath)} busy={pending !== null}
           doneLabel={t("inbox.processOne", "Process {title}", { title: note.title })} doneHint={hint}
           onDone={canWrite ? () => void process(note) : undefined}

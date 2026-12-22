@@ -16,6 +16,7 @@
 // Recent vaults and opens from there; a folder from another app opens
 // read-only and stays byte for byte as it was; a non-empty folder is
 // refused for a new vault, with nothing written in it.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -59,7 +60,10 @@ class Window {
       args: [command, args],
     });
   }
-  click(element) { return this.call("POST", `/element/${element}/click`, {}); }
+  async click(element) {
+    await this.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
+    return this.call("POST", `/element/${element}/click`, {});
+  }
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
   async until(script, ...args) {

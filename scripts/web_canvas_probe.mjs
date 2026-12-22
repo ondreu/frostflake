@@ -121,6 +121,17 @@ async function drag(page, from, to, { steps = 8, before, during } = {}) {
   if (during) await during();
   await page.mouse.up();
 }
+/** Waits until nothing on the canvas glides any more. */
+const still = (page) => page.evaluate(async () => {
+  const look = () => [...document.querySelectorAll(".canvas-plane, .canvas-node")].map((element) => element.getAttribute("style")).join();
+  let same = 0;
+  for (let last = look(); same < 4;) {
+    await new Promise(requestAnimationFrame);
+    const now = look();
+    same = now === last ? same + 1 : 0;
+    last = now;
+  }
+});
 const scaleOf = (page) => page.evaluate(() =>
   Number(/scale\(([\d.e-]+)\)/.exec(document.querySelector(".canvas-plane").style.transform)?.[1] ?? 1));
 
@@ -179,9 +190,11 @@ for (const phone of [false, true]) {
       const panned = await background();
       assert.notEqual(panned.position, start.position, "panning moves the grid");
       await page.getByRole("button", { name: "Zoom in" }).click();
+      await still(page);
       const zoomed = await background();
       assert.notEqual(zoomed.size, panned.size, "zoom scales the grid");
       await page.getByRole("button", { name: "Zoom to fit" }).click();
+      await still(page);
     });
     await check(`${name}: Markdown on text and note cards (8)`, async () => {
       const goals = card(page, GOALS);

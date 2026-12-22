@@ -5,6 +5,7 @@
 // a note, types an edit, then presses Daily by its exact accessible name and
 // asserts today's note is the editor. Pressing twice and a pending edit are
 // checked on the same synthetic vault, byte for byte.
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,7 +40,7 @@ class Window {
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async click(element) {
     await this.call("POST", "/execute/sync", {
-      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
       args: [{ [ELEMENT]: element }],
     });
     await this.call("POST", `/element/${element}/click`, {});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_LOOK, colorSlots, fitCamera, forcesOf, groupOf, readLook, roomForNames, zoomAt } from "../src/graph-look.ts";
+import { DEFAULT_LOOK, colorSlots, fitCamera, keepPlace, forcesOf, groupOf, readLook, roomForNames, zoomAt } from "../src/graph-look.ts";
 import { createSimulation } from "../src/graph-force.ts";
 
 test("a saved look is read back, and a damaged one falls back to the usual", () => {
@@ -79,4 +79,16 @@ test("stronger links and less repulsion bring linked notes closer", () => {
   assert.ok(length({ linkStrength: 300 }) < usual);
   assert.ok(length({ repulsion: 300 }) > usual);
   assert.ok(length({ linkLength: 250 }) > usual);
+});
+
+test("a stage that changes size leaves every note where it was on the screen", () => {
+  const camera = { x: -100, y: -50, size: 600 };
+  const was = { left: 300, top: 100, width: 1100, height: 700 };
+  const now = { left: 300, top: 100, width: 800, height: 640 };
+  const onScreen = (view: typeof camera, stage: typeof was) => {
+    const scale = Math.min(stage.width, stage.height) / view.size;
+    return [stage.left + stage.width / 2 + (40 - view.x - view.size / 2) * scale, stage.top + stage.height / 2 + (70 - view.y - view.size / 2) * scale]
+      .map((value) => Math.round(value * 1000) / 1000);
+  };
+  assert.deepEqual(onScreen(keepPlace(camera, was, now), now), onScreen(camera, was));
 });

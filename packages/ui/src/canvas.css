@@ -12,7 +12,8 @@
 .canvas-frame {
   --canvas-dot: color-mix(in oklab, var(--ink) 13%, transparent);
   --canvas-edge: color-mix(in oklab, var(--ink) 45%, transparent);
-  position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; touch-action: none; cursor: default;
+  /* clip: focus in a card out of sight must not make the browser scroll the board under its own view. */
+  position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; outline: none; touch-action: none; cursor: default;
   background-color: var(--color-canvas, var(--panel-2));
   background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.2px);
   user-select: none; -webkit-user-select: none;

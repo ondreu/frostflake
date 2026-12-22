@@ -7,6 +7,7 @@
 // UI is saved to the synthetic vault. No real vault is touched.
 //
 //   node scripts/desktop_native_chrome.mjs PKM_DESKTOP
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,6 +43,7 @@ class Window {
   css(selector) { return this.find("css selector", selector); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async click(element) {
+    await this.run(ARRIVE);
     await this.call("POST", `/element/${element}/click`, {});
   }
   async type(element, text) { await this.call("POST", `/element/${element}/value`, { text }); }
