@@ -71,7 +71,7 @@ fn telling(key: &str) -> bool {
 }
 
 /// `type:` as the note says it, from frontmatter or a Dataview field.
-fn said<'a>(note: &'a Note<'_>) -> Vec<(&'static str, String)> {
+fn said(note: &Note<'_>) -> Vec<(&'static str, String)> {
     [
         "type",
         "fileclass",

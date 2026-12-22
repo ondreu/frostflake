@@ -46,7 +46,7 @@ function Fold({ title, items, lead, open }: { title: string; items: string[]; le
     {lead && <p className="instruction">{lead}</p>}<Lines items={items} line={(item) => item} /></details>;
 }
 
-function Properties({ type, onChange }: { type: DraftType; onChange: (change: Partial<DraftType>) => void }) {
+function Properties({ type, counted, onChange }: { type: DraftType; counted: boolean; onChange: (change: Partial<DraftType>) => void }) {
   if (!type.properties.length) return null;
   const set = (index: number, change: Partial<DraftType["properties"][number]>) =>
     onChange({ properties: type.properties.map((map, at) => at === index ? { ...map, ...change } : map) });
@@ -58,7 +58,7 @@ function Properties({ type, onChange }: { type: DraftType; onChange: (change: Pa
         <input type="checkbox" checked={map.to !== null}
           aria-label={t("import.propertyOn", "{name} belongs to the type", { name: map.from })}
           onChange={(event) => set(index, { to: event.currentTarget.checked ? map.from : null })} />
-        <span>{map.from}<small>{noteCount(map.notes)}</small></span>
+        <span>{map.from}{counted && <small>{noteCount(map.notes)}</small>}</span>
         {map.to !== null && <>
           <input value={map.to} aria-label={t("import.propertyName", "New name of {name}", { name: map.from })}
             onChange={(event) => set(index, { to: event.currentTarget.value })} />
@@ -79,7 +79,7 @@ function TypeCard({ type, draft, found, onDraft }: {
   const kinds = type.from.flatMap((from) => found.types.find((kind) => kind.id === from.suggestion) ?? []);
   const parts = type.from.flatMap((from) => found.types.flatMap((kind) => kind.splits ?? [])
     .flatMap((split) => split.parts).find((part) => part.id === from.part) ?? []);
-  const reasons = parts.length === type.from.length ? parts.map((part) => part.label)
+  const reasons = parts.length === type.from.length ? parts.map((part) => t("import.reason.part", "Split from {kind}: {part}", { kind: kinds[0]?.plural ?? "", part: part.label }))
     : kinds.flatMap((kind) => kind.reasons.slice(0, 3)).map(reasonText);
   const examples = parts.length ? [] : kinds.flatMap((kind) => kind.examples).slice(0, 5).map(nameOf);
   const splits = splitsOf(type, found);
@@ -134,7 +134,7 @@ function TypeCard({ type, draft, found, onDraft }: {
               })}</option>)}
           </select></label>}
       </div>}
-      <Properties type={type} onChange={change} />
+      <Properties type={type} counted={!parts.length} onChange={change} />
       {listed.length > 0 && <details><summary>{t("import.notes", "Notes ({count})", { count: listed.length.toLocaleString("en") })}</summary>
         <p className="instruction">{t("import.notesHint", "Uncheck a note to keep it a plain note.")}</p>
         <Lines items={listed} line={(path) => <label className="import-check">

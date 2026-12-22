@@ -4947,9 +4947,8 @@ mod open_url_tests {
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder
-        .manage(imports::Imports::default())
-        .invoke_handler(tauri::generate_handler![
+    let builder = builder.manage(imports::Imports::default());
+    builder.invoke_handler(tauri::generate_handler![
         open_url,
         imports::suggest_import,
         imports::preview_import,

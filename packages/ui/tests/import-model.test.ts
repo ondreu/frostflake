@@ -61,7 +61,7 @@ test("the end says what arrived and how to undo it", () => {
     destination: "Imported notes", notes_written: 4, attachments_written: 1,
     skipped: [], report_path: "_Import report.md", report_text: "report",
   };
-  assert.match(doneText(run), /^3 notes and 1 other file are in the new notebook/);
+  assert.match(doneText(run), /^3 notes and 1 other file are in the new notebook “Imported notes”/);
   assert.match(doneText(run), /To undo the import, delete the notebook/);
   assert.doesNotMatch(UNAVAILABLE, /desktop app/);
 });

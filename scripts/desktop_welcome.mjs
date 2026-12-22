@@ -140,7 +140,7 @@ try {
   assert.equal(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.getAttribute('aria-label')"),
     "New notebook", "New notebook is the primary way in");
   assert.match(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.textContent"),
-    /Start a notebook with typed notes\./, "the primary choice says what a notebook is");
+    /Start fresh, with objects or your own folders\./, "the primary choice says what a notebook is");
   assert.equal(await window.run("return !!document.querySelector('button.welcome-choice[aria-label=\"Open a folder\"]')"), true,
     "Open a folder is the secondary way in");
   await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));

@@ -181,7 +181,8 @@ export const UNAVAILABLE = t("import.unavailable",
   "Import is not available in this app build.");
 
 export function doneText(run: RunResult): string {
-  return t("import.doneSummary", "{notes} and {files} are in the new notebook. The report in it lists every change. To undo the import, delete the notebook.", {
+  return t("import.doneSummary", "{notes} and {files} are in the new notebook “{name}”. The report in it lists every change. To undo the import, delete the notebook.", {
+    name: run.destination.replace(/[/\\]+$/, "").replace(/^.*[/\\]/, ""),
     // The report is counted with the notes; the person did not bring it.
     notes: noteCount(Math.max(0, run.notes_written - 1)),
     files: run.attachments_written === 1 ? t("import.file.one", "1 other file")
