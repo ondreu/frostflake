@@ -68,10 +68,15 @@ async function journey(name, viewport, phone, colorScheme) {
     && [...document.querySelectorAll(".hearth-card-body")].every((body) => body.scrollWidth <= body.clientWidth + 1)), `${name}: nothing scrolls sideways`);
   // Cards off the screen are stopped; one is ready again once its last picture is live.
   const ready = async (template) => {
-    await card(template).scrollIntoViewIfNeeded();
-    // The page learns that a card came into view a frame later; ask after that.
-    await page.waitForTimeout(250);
-    await page.waitForFunction((template) => document.querySelector(`article[data-card="${template}"] .artefact-frame:not([inert]) > main[aria-busy="false"]`), template);
+    const live = () => page.evaluate((template) => !!document.querySelector(`article[data-card="${template}"] .artefact-frame:not([inert]) > main[aria-busy="false"]`), template);
+    for (const until = Date.now() + 12_000; ;) {
+      // Cards above it can still grow and push it out of view again.
+      await card(template).scrollIntoViewIfNeeded();
+      // The page learns that a card came into view a frame later; ask after that.
+      await page.waitForTimeout(250);
+      if (await live()) return;
+      assert.ok(Date.now() < until, `${name}: ${template} did not come to life`);
+    }
   };
   const add = async (title) => {
     await hearth.getByLabel("Hearth settings", { exact: true }).click();
