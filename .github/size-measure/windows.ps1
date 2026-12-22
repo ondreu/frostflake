@@ -1,5 +1,5 @@
 param([int]$Runs, [string[]]$Setups)
-Add-Type -ReferencedAssemblies System.Drawing,System.Drawing.Common,System.Drawing.Primitives,System.Collections,System.Windows.Extensions -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing,System.Core -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
 using System; using System.Drawing; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class Probe {
   [DllImport("ntdll.dll")] static extern int NtSetSystemInformation(int c, ref int v, int l);

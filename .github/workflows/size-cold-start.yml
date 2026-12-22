@@ -15,49 +15,21 @@ env:
   BUILDS: '51119790385'
 
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb x11-apps imagemagick fuse3 libfuse2t64 libwebkit2gtk-4.1-0 squashfs-tools
-          mkdir -p shots b
-          for v in base fat; do gh run download "$BUILDS" -n "linux-$v" -D "b/$v"; chmod +x "b/$v/app.AppImage" "b/$v/pkm-desktop"; done
-          ls -l b/*
-      - name: Repack
-        run: |
-          unsquashfs -s -o "$(b/fat/app.AppImage --appimage-offset)" b/fat/app.AppImage
-          for s in 128K 256K 1M; do cp b/fat/app.AppImage b/fat/app-$s.AppImage; time PKM_SQUASHFS_BLOCK=$s scripts/appimage_repack.sh b/fat/app-$s.AppImage; done
-      - run: |
-          Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 & sleep 2
-          export DISPLAY=:97
-          # A bus that starts no services: on the runner's own bus the desktop
-          # portal never answers, and every start waits 25 s for it.
-          printf '%s' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>' > bus.conf
-          export PROBE_BUS=$(dbus-daemon --config-file=bus.conf --fork --print-address)
-          python3 .github/size-measure/linux.py 12 appimage-base=$PWD/b/base/app.AppImage appimage-fat=$PWD/b/fat/app.AppImage appimage-repack-128K=$PWD/b/fat/app-128K.AppImage appimage-repack-256K=$PWD/b/fat/app-256K.AppImage appimage-repack-1M=$PWD/b/fat/app-1M.AppImage deb-base=$PWD/b/base/pkm-desktop deb-fat=$PWD/b/fat/pkm-desktop
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: shots-linux, path: shots }
-
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - shell: pwsh
+      - shell: powershell
         run: |
           mkdir shots | Out-Null
-          foreach ($v in 'base','thin','fat') { gh run download $env:BUILDS -n "windows-$v" -D "b/$v" }
-          ./.github/size-measure/windows.ps1 -Runs 10 -Setups "base=$PWD\b\base\setup.exe","thin=$PWD\b\thin\setup.exe","fat=$PWD\b\fat\setup.exe"
+          foreach ($v in 'base','fat') { gh run download $env:BUILDS -n "windows-$v" -D "b/$v" }
+          ./.github/size-measure/windows.ps1 -Runs 10 -Setups "base=$PWD\b\base\setup.exe","fat=$PWD\b\fat\setup.exe"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots-windows, path: shots }
 
   android:
-    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -66,7 +38,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           mkdir -p shots
-          for v in base thin fat; do gh run download "$BUILDS" -n "android-$v" -D "b/$v"; done
+          for v in base fat; do gh run download 51127110062 -n "android-$v" -D "b/$v"; done
           sm=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -1); echo "$sm" >> "$GITHUB_PATH"; echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           yes | "$sm/sdkmanager" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' >/dev/null
           echo no | "$sm/avdmanager" create avd -n size -k 'system-images;android-34;google_apis;x86_64' --force
@@ -74,7 +46,7 @@ jobs:
           emulator -avd size -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel on -memory 4096 -cores 4 -skin 360x720 > emulator.log 2>&1 &
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
           adb root; sleep 3; adb wait-for-device; sleep 30
-          python3 .github/size-measure/android.py 3 6 base=b/base/x86_64-stored.apk fat-stored=b/fat/x86_64-stored.apk fat-deflated=b/fat/x86_64-deflated.apk thin-stored=b/thin/x86_64-stored.apk
+          python3 .github/size-measure/android.py 3 6 base=b/base/x86_64-stored.apk fat-stored=b/fat/x86_64-stored.apk fat-deflated=b/fat/x86_64-deflated.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots-android, path: shots }
