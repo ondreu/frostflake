@@ -3506,17 +3506,9 @@ async fn convert_task(
     let session = session.current()?;
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || {
-        vault.convert_task(
-            &id,
-            &path,
-            Some(&revision),
-            Some(line),
-            None,
-            None,
-        )
-    })
-    .await;
+    let result =
+        vault_task(move || vault.convert_task(&id, &path, Some(&revision), Some(line), None, None))
+            .await;
     if result.is_ok() {
         session.wrote();
     }
