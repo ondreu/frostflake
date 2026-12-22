@@ -4002,6 +4002,7 @@ dependencies = [
  "getrandom 0.3.4",
  "pkm-core",
  "pkm-mesh",
+ "pkm-objects",
  "pkm-vault-fs",
  "serde",
  "serde_json",
@@ -4015,6 +4016,7 @@ dependencies = [
 name = "pkm-objects"
 version = "0.1.0"
 dependencies = [
+ "pkm-syntax",
  "pkm-template",
  "serde",
  "serde_json",

@@ -51,7 +51,7 @@ const request = (id = "one"): Conversion => ({
   id, path: "Plán.md", revision: core.revision(enc.encode(NOTE)), start, end,
   plan: async (_source, paths) => {
     if (paths.includes(OBJECT)) throw { kind: "failed", code: "exists" };
-    return { path: OBJECT, source: "---\ntype: Task\n---\n", startByte: start, endByte: end, replacement: "- [[Tasks/Žluť]]" };
+    return { path: OBJECT, source: "---\ntype: Task\n---\n", patches: [{ startByte: start, endByte: end, replacement: "- [[Tasks/Žluť]]" }] };
   },
 });
 

@@ -1,3 +1,4 @@
+import { keepUpdated } from "./history";
 import { useEffect, useMemo, useState } from "react";
 import { diffLines, foldUnchanged } from "./conflicts";
 import { FullScreen } from "./fullscreen";
@@ -71,7 +72,7 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
       // A restore is an ordinary revision-checked write, so it is snapshotted
       // like any other write and this restore can itself be undone.
       const saved = await host.editNote({ path, revision: current.revision,
-        patches: [{ startByte: 0, endByte: utf8Length(current.source), replacement: previous.source }] });
+        patches: [{ startByte: 0, endByte: utf8Length(current.source), replacement: keepUpdated(previous.source, current.source) }] });
       onRestore(saved);
     } catch (failure) {
       if ((failure as { kind?: string } | null)?.kind === "conflict") {

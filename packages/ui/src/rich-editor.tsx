@@ -20,7 +20,7 @@ import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
-import { invertPatches } from "./history";
+import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { TaskObjectBar, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
 import { attachTasks, continuation, foldCompletion, localDate, soleLink } from "./tasks-model";
@@ -1560,7 +1560,7 @@ class NoteController {
             : await host.planCommentRemove?.(base.source, change.comment);
         if (!patch) return false;
         const saved = await host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
-        this.history.record(base.source, saved.source, Date.now(), false);
+        this.history.record(base.source, saved.source, Date.now(), false, [patch]);
         try { await this.adopt(saved); } catch { this.env.onNote(saved); }
         this.env.onStatus(t("editor.saved", "Saved."));
         return true;
@@ -1715,7 +1715,7 @@ class NoteController {
         }
         return false;
       }
-      this.history.record(base.source, saved.source, Date.now(), false);
+      this.history.record(base.source, saved.source, Date.now(), false, [patch]);
       try {
         await this.adopt(saved);
         this.env.onStatus(t("editor.saved", "Saved."));
@@ -2156,7 +2156,7 @@ class NoteController {
     if (!patches) return { outcome: "unchanged" };
     const saved = await this.writePlanned(base, patches);
     if (!saved) return { outcome: "conflict" };
-    const inverse = invertPatches(base.bytes, patches);
+    const inverse = undoPatches(base.source, patches, saved.source);
     return { outcome: "saved", undo: () => this.taskJob(async (now) =>
       now.revision === saved.revision && await this.writePlanned(now, inverse) !== null) };
   }
@@ -2174,7 +2174,7 @@ class NoteController {
       await this.adopt(await host.readNote(base.path));
       return null;
     }
-    this.history.record(base.source, saved.source, Date.now(), false);
+    this.history.record(base.source, saved.source, Date.now(), false, patches);
     await this.adopt(saved);
     this.env.tasks?.actions.writer.changed(base.path);
     return saved;
@@ -2642,13 +2642,19 @@ class NoteController {
     let lost: string[] = [];
     try {
       const next = await this.unitsOf(snapshot);
-      if (this.log === log && snapshot.source === applyPatches(base.source, plan.patches)) this.settle(captured, plan.placed, snapshot, next, log);
+      // The host may have written the object's `updated` with this save: that is above every block.
+      const added = addedBySave(base.source, plan.patches, snapshot.source);
+      const above = !added || plan.placed.every((at) => !at || at.start >= added.end);
+      const placed = !added ? plan.placed : plan.placed.map((at) => at && { ...at,
+        start: at.start + added.by, contentStart: at.contentStart + added.by, contentEnd: at.contentEnd + added.by, end: at.end + added.by,
+        map: at.map && shiftMap(at.map, added.by), ...(at.delta === undefined ? {} : { delta: at.delta + added.by }) });
+      if (this.log === log && above) this.settle(captured, placed, snapshot, next, log);
       else lost = this.rebase(snapshot, next);
     } finally {
       this.log = null;
     }
     // One undo step per save (typing saves group in the stack; slice 5).
-    this.history.record(base.source, snapshot.source, Date.now(), options.group === true);
+    this.history.record(base.source, snapshot.source, Date.now(), options.group === true, plan.patches);
     this.env.onNote(snapshot);
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
     this.env.onStatus("Saved.");
@@ -2743,7 +2749,7 @@ class NoteController {
       const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches });
       await this.adopt(saved, { restoreByte });
       if (saved.source !== base.source) {
-        this.history.record(base.source, saved.source, Date.now(), false);
+        this.history.record(base.source, saved.source, Date.now(), false, patches);
       }
       return true;
     } catch (error) {
@@ -2951,7 +2957,7 @@ class NoteController {
       }
       try {
         const note = await host.editNote({ path: base.path, revision: base.revision, patches });
-        this.history.record(base.source, note.source, Date.now(), false);
+        this.history.record(base.source, note.source, Date.now(), false, patches);
         await this.adopt(note);
         this.env.onStatus(t("editor.saved", "Saved."));
       } catch (error) {
@@ -2985,7 +2991,7 @@ class NoteController {
           return null;
         }
         const note = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: plan.patches });
-        this.history.record(base.source, note.source, Date.now(), false);
+        this.history.record(base.source, note.source, Date.now(), false, plan.patches);
         await this.adopt(note);
         this.env.onStatus(t("editor.saved", "Saved."));
         return null;
@@ -3024,7 +3030,7 @@ class NoteController {
           return null;
         }
         const note = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
-        this.history.record(base.source, note.source, Date.now(), false);
+        this.history.record(base.source, note.source, Date.now(), false, [patch]);
         await this.adopt(note);
         this.env.onStatus(t("editor.saved", "Saved."));
         return null;
@@ -3095,7 +3101,7 @@ class NoteController {
           const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
           await this.adopt(saved);
           if (saved.source !== latest.source) {
-            this.history.record(latest.source, saved.source, Date.now(), false);
+            this.history.record(latest.source, saved.source, Date.now(), false, [patch]);
           }
           this.env.onStatus("Saved.");
           return true;

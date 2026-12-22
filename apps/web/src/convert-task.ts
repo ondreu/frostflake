@@ -7,7 +7,11 @@ import type { FolderSession } from "./folder-storage.ts";
 import type { NoteStore } from "./storage.ts";
 
 /** What the core planned for the note as it is now. */
-export type ConversionPlan = { path: string; source: string; startByte: number; endByte: number; replacement: string };
+export type ConversionPlan = {
+  path: string; source: string;
+  /** The note's change, sorted: the link, and the note's own `updated` before it. */
+  patches: Parameters<Core["applyPatches"]>[2];
+};
 export type Conversion = {
   id: string;
   /** The note with the task, the revision it was read at, and the line's range there. */
@@ -35,13 +39,24 @@ export async function convertLine(core: Bytes, store: NoteStore, request: Conver
     const now = current && core.revision(current);
     if (!current || now !== revision) throw { kind: "conflict", current_revision: now };
     const plan = await request.plan(decoder.decode(current), paths);
-    const after = join(current.subarray(0, plan.startByte), encoder.encode(plan.replacement), current.subarray(plan.endByte));
+    let from = 0;
+    const parts: Uint8Array[] = [];
+    for (const { startByte, endByte, replacement } of plan.patches) {
+      parts.push(current.subarray(from, startByte), encoder.encode(replacement));
+      from = endByte;
+    }
+    const after = join(...parts, current.subarray(from));
     return { plan, before: current, after, object: encoder.encode(plan.source) };
   };
-  const receipt = (objectPath: string, object: Uint8Array, before: Uint8Array, after: Uint8Array): ConvertedTask => ({
-    path: objectPath, revision: core.revision(object), note: path, note_revision: core.revision(after),
-    start_byte: start, end_byte: end + after.length - before.length,
-  });
+  const receipt = (objectPath: string, object: Uint8Array, before: Uint8Array, after: Uint8Array): ConvertedTask => {
+    // The text behind the task is as it was; a date before it may have moved the link, not its column.
+    const linkEnd = end + after.length - before.length;
+    const lineOf = (bytes: Uint8Array, at: number) => at === 0 ? 0 : bytes.lastIndexOf(10, at - 1) + 1;
+    return {
+      path: objectPath, revision: core.revision(object), note: path, note_revision: core.revision(after),
+      start_byte: lineOf(after, linkEnd) + start - lineOf(before, start), end_byte: linkEnd,
+    };
+  };
   if (store.withFolders) {
     return store.withFolders(async (session: FolderSession) => {
       const id = conversionId(request.id);
@@ -73,7 +88,7 @@ export async function convertLine(core: Bytes, store: NoteStore, request: Conver
     try {
       await store.writeIf(plan.path, object, null);
       const result = await store.edit({ path, expectedRevision: revision,
-        patches: [{ startByte: plan.startByte, endByte: plan.endByte, replacement: plan.replacement }] });
+        patches: plan.patches });
       if (!result.ok) throw result.error === "conflict" ? { kind: "conflict", current_revision: result.current_revision } : { kind: "failed", code: result.error, message: "The browser could not save the note." };
     } catch (error) {
       await takeBack(core, store, { path, line, object: plan.path, revision: core.revision(object) });

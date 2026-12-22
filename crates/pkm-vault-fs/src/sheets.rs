@@ -159,7 +159,9 @@ impl Vault {
                 recovery_id: None,
             });
         };
-        let EditReceipt { note, recovery_id } = self.edit_note_with_reason(
+        let EditReceipt {
+            note, recovery_id, ..
+        } = self.edit_note_with_reason(
             path,
             expected_revision,
             patch.start..patch.end,

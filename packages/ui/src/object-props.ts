@@ -48,6 +48,7 @@ export function propertyKey(label: string): string {
 
 /** What a property is, in a few words: "Choice · 3", "Link to Person". */
 export function propertyDetail(property: ObjectProperty): string {
+  if (property.auto) return t("objects.autoDate", "Filled in for you");
   const look = lookOf(property);
   if (look === "choice") return t("objects.choiceCount", "Choice · {count}", { count: property.choices!.length });
   if (look === "link" && property.target) return t("objects.linkTo", "Link to {type}", { type: property.target });

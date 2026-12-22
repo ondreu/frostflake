@@ -55,7 +55,7 @@ const WRITERS = [
   "importFolder", "createObjectType", "updateObjectType", "renameObjectType",
   "removeObjectType", "adoptObjectCandidate", "setPropertyType", "saveObjectTypes",
   "ensureObjectBase", "pin", "unpin", "movePinned", "applyTagRename",
-  "applySchemaChange", "undoSchemaChange", "applyTypeChange", "undoTypeChange",
+  "applySchemaChange", "undoSchemaChange", "applyTypeChange", "undoTypeChange", "applyBulkChange", "undoBulkChange",
   "moveFolder", "renameFolder", "deleteFolder", "undoFolder", "createBaseFile",
   "addTask", "aiFiles", "localAgents", "fetchPage", "planCommentAdd", "planCommentEdit", "planCommentRemove", "listComments",
 ];

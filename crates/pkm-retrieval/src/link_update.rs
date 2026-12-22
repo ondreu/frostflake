@@ -287,7 +287,12 @@ fn plan_mapped_links(
             .chain(files.iter().map(String::as_str))
     };
     let before = LinkResolver::new(paths().map(str::to_owned));
-    let after = LinkResolver::new(paths().map(&moved));
+    // Two notes merged into one share the path afterwards.
+    let after = LinkResolver::new(
+        paths()
+            .map(&moved)
+            .collect::<std::collections::BTreeSet<_>>(),
+    );
     let mut plan = LinkPlan::default();
     for &(path, source, links) in notes {
         let new_path = moved(path);
@@ -380,7 +385,16 @@ pub fn plan_folder_links(
     from: &str,
     to: &str,
 ) -> LinkPlan {
-    let moved = |path: &str| folder_destination(path, from, to);
+    plan_moved_links(notes, paths, &|path| folder_destination(path, from, to))
+}
+
+/// The same for any set of files that move at once: `moved` gives each path
+/// after the move. Edits carry the path after it.
+pub fn plan_moved_links(
+    notes: &[(String, String)],
+    paths: &[String],
+    moved: &dyn Fn(&str) -> String,
+) -> LinkPlan {
     let links: Vec<_> = notes
         .iter()
         .map(|(path, source)| {
@@ -434,7 +448,7 @@ pub fn plan_folder_links(
                 path,
                 &new_path,
                 &|p| present.contains(p),
-                Some(&moved),
+                Some(moved),
             )
             .into_iter()
             .filter(|edit| {
@@ -450,6 +464,124 @@ pub fn plan_folder_links(
     plan.edits
         .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
     plan.problems
+        .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
+    plan
+}
+
+/// The file cards on canvases that show a file `moved` puts elsewhere, with
+/// the rule of [`plan_broken_links`] for which file a card shows.
+pub fn plan_moved_cards(
+    canvases: &[(String, String)],
+    paths: &[String],
+    moved: &std::collections::BTreeMap<String, String>,
+) -> Vec<LinkEdit> {
+    let mut by_lower: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    for path in paths {
+        let kept = by_lower.entry(path.to_lowercase()).or_insert(path);
+        if path.as_str() < *kept {
+            *kept = path;
+        }
+    }
+    let exact: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
+    let mut edits = Vec::new();
+    for (path, source) in canvases {
+        for reference in pkm_core::canvas::file_references(source).unwrap_or_default() {
+            let file = reference.file.as_str();
+            let shown = exact
+                .get(file)
+                .or_else(|| by_lower.get(&file.to_lowercase()));
+            if let Some(to) = shown.and_then(|shown| moved.get(*shown)) {
+                edits.push(LinkEdit {
+                    path: path.clone(),
+                    start_byte: reference.start,
+                    end_byte: reference.end,
+                    removed: source[reference.start..reference.end].to_owned(),
+                    inserted: serde_json::Value::String(to.clone()).to_string(),
+                });
+            }
+        }
+    }
+    edits
+}
+
+/// What merging the note `from` into the note `to` changes: the edits of
+/// every other note and canvas (and of `to` itself), and those of the text of
+/// `from`, planned as it stands in `to`. Edits of `from` carry its own path.
+pub fn plan_merge_links(
+    notes: &[(String, String)],
+    paths: &[String],
+    canvases: &[(String, String)],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    let links: Vec<Vec<Link>> = notes
+        .iter()
+        .map(|(_, source)| metadata::links_to(source, MOVABLE_EXTENSIONS))
+        .collect();
+    let files: Vec<String> = paths
+        .iter()
+        .filter(|path| {
+            Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    !extension.eq_ignore_ascii_case("md")
+                        && MOVABLE_EXTENSIONS
+                            .iter()
+                            .any(|kind| extension.eq_ignore_ascii_case(kind))
+                })
+        })
+        .cloned()
+        .collect();
+    let moved = |path: &str| if path == from { to } else { path }.to_owned();
+    let side = |own: bool| {
+        let shown: Vec<(&str, &str, &[Link])> = notes
+            .iter()
+            .zip(&links)
+            .map(|((path, source), links)| {
+                let links: &[Link] = if (path == from) == own { links } else { &[] };
+                (path.as_str(), source.as_str(), links)
+            })
+            .collect();
+        plan_mapped_links(&shown, &files, moved)
+    };
+    let mut plan = side(false);
+    let mut own = side(true);
+    if let Some((_, source)) = notes.iter().find(|(path, _)| path == from) {
+        let present: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let taken: Vec<(usize, usize)> = own
+            .edits
+            .iter()
+            .map(|edit| (edit.start_byte, edit.end_byte))
+            .collect();
+        own.edits.extend(
+            plan_attachment_updates(source, from, to, &|path| present.contains(path))
+                .into_iter()
+                .filter(|edit| {
+                    taken
+                        .iter()
+                        .all(|(start, end)| edit.end_byte <= *start || *end <= edit.start_byte)
+                }),
+        );
+    }
+    for edit in &mut own.edits {
+        from.clone_into(&mut edit.path);
+    }
+    for problem in &mut own.problems {
+        from.clone_into(&mut problem.path);
+    }
+    plan.edits.append(&mut own.edits);
+    plan.problems.append(&mut own.problems);
+    for card in plan_broken_links(&[], &[], canvases, paths, from) {
+        plan.edits.push(LinkEdit {
+            path: card.path,
+            start_byte: card.start_byte,
+            end_byte: card.end_byte,
+            removed: card.link,
+            inserted: serde_json::Value::String(to.to_owned()).to_string(),
+        });
+    }
+    plan.edits
         .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
     plan
 }

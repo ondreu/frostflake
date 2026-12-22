@@ -201,9 +201,11 @@ when they ask — while the shown side stays at the path. `keep_mine` and
 | Both insert at one place | Clean, both kept (theirs first) | Normal sync | n/a |
 | Frontmatter: different keys | Clean, per key | Normal sync | n/a |
 | Frontmatter: same key differently | Pending conflict (`SameWords`) | Prompt; note usable | History |
+| Frontmatter: `updated`, two times | Clean, the later moment | Normal sync | n/a |
 | Frontmatter: `tags`/`aliases` both add | Clean, set union minus removals | Normal sync | n/a |
 | Edit vs delete | Clean, edit wins | Note stays | The delete is a tombstone version in history |
 | Rename vs edit | Clean, both (step 3 wiring) | Note at new name, edited | n/a |
+| Object given another type (moved and changed at once) vs edit | Server: clean, both. Mesh: not recognised as one file; both stay | Server: note at its new place, edited. Mesh: the edited note also stays at its old place | n/a |
 | Rename vs rename | Deterministic winner by device id; other name in history (step 3) | Note at the winner's name; history lists the other name | History (the other rename version) |
 | Same words, differently | Pending conflict (`SameWords`) | Prompt with highlighted ranges | History |
 | Word change touching syntax vs nearby edit | Pending conflict (`SyntaxTouch`) | Prompt | History |

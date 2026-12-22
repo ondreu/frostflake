@@ -208,6 +208,10 @@ impl Vault {
         now: &str,
     ) -> Result<TemplateCreateReceipt, VaultError> {
         let plan = self.plan_template_note(title, folder, body, template_path, "", now)?;
+        let length = plan.source.len();
+        let source = self.with_new_dates(plan.source, now)?;
+        // The dates go into the frontmatter, before any cursor.
+        let cursor_byte = plan.cursor_byte.map(|byte| byte + source.len() - length);
         let stamp = format!(
             "template-{}-{}",
             crate::batch::batch_fingerprint(&(title, folder, body, template_path, now))?,
@@ -222,7 +226,7 @@ impl Vault {
                 item_id: "note".into(),
                 path: plan.path.clone(),
                 operation: crate::batch::BatchOperation::Create {
-                    source: plan.source.clone(),
+                    source,
                     create_folders: true,
                 },
             }],
@@ -240,7 +244,7 @@ impl Vault {
             crate::batch::BatchOutcome::Applied { revision, .. } => Ok(TemplateCreateReceipt {
                 path: plan.path,
                 revision,
-                cursor_byte: plan.cursor_byte,
+                cursor_byte,
             }),
             crate::batch::BatchOutcome::Rejected {
                 reason,
@@ -342,7 +346,7 @@ impl Vault {
         Ok(TemplateInsertReceipt {
             path: path.to_owned(),
             revision: receipt.note.revision().to_string(),
-            cursor_byte: plan.cursor_byte,
+            cursor_byte: receipt.saved_at(plan.cursor_byte),
         })
     }
 }

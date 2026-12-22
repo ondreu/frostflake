@@ -1,4 +1,4 @@
-import type { ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
+import type { BulkChange, BulkPlan, ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
 import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
 import { noteTexts } from "./note-texts.ts";
@@ -8,6 +8,7 @@ import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.t
 import { DEFAULT_RETENTION } from "./snapshots.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { convertLine, recoverConversion } from "./convert-task.ts";
+import { EditSessions, noteTime, type DateRules } from "./edit-sessions.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { buildBackup, downloadBackup } from "./backup.ts";
 import type { BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
@@ -292,7 +293,7 @@ async function browserObjectTypes(core: Core, store: Pick<NoteStore, "readBytes"
 
 type ObjectMutation<P> = { plan: P; changes: FolderChange[] };
 type LockedNotebook = Pick<NoteStore, "readBytes" | "list">;
-type NotebookOperation = "schema" | "type";
+type NotebookOperation = "schema" | "type" | "bulk";
 
 function mutationReceipt(id: string, changes: FolderChange[]): ObjectOperationReceipt {
   return { id, files: changes.filter(({ before, after }) => !sameValue(before, after)).map(({ path }) => path) };
@@ -543,7 +544,64 @@ async function previewBrowserType(
   };
 }
 
-function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void): Partial<NoteHost> {
+/** The same plan as the native hosts make, from the whole notebook. */
+async function previewBrowserBulk(
+  core: Core, session: FolderSession, view: LockedNotebook, change: BulkChange,
+): Promise<ObjectMutation<BulkPlan>> {
+  const paths = await view.list();
+  const sources = new Map<string, Uint8Array>();
+  const read = async (path: string): Promise<string | null> => {
+    const bytes = await view.readBytes(path);
+    if (bytes === null) return null;
+    sources.set(path, bytes);
+    return notebookDecoder.decode(bytes);
+  };
+  const all = async (extension: RegExp): Promise<[string, string][]> => {
+    const found: [string, string][] = [];
+    for (const path of paths) {
+      if (!extension.test(path)) continue;
+      // A note that is no text stays out; the plan names it.
+      const text = await read(path).catch(() => null);
+      if (text !== null) found.push([path, text]);
+    }
+    return found;
+  };
+  const merge = change.action === "merge_objects";
+  const answer = await core.notebook<{ plan: BulkPlan } | { refused: { code: string; at: string | null } }>({
+    op: "bulk", change,
+    vault: {
+      notes: await all(/\.md$/i), paths,
+      canvases: change.action === "add_dates" ? [] : await all(/\.canvas$/i),
+      bases: await all(/\.base$/i),
+      templates: await templatesFolder(view),
+      registry: await read(PROPERTY_TYPES_PATH),
+      pinned: await read(".frostflake/pinned.json"),
+      trash: merge ? (await session.inventory()).map(({ path }) => path).filter((path) => path.startsWith(".trash/")) : [],
+      now: noteTime(), now_ms: Date.now(),
+    },
+  });
+  if ("refused" in answer) {
+    const { code, at } = answer.refused;
+    throw Object.assign(failed(code, at ? `The change cannot be made because of ${JSON.stringify(at)}.` : "The change cannot be made."), { related_path: at });
+  }
+  const changes: FolderChange[] = [];
+  for (const file of answer.plan.files) {
+    const before = file.expected_revision === null ? null : sources.get(file.path) ?? null;
+    if ((before === null ? null : core.revision(before)) !== file.expected_revision
+      || (before === null && await session.readBytes(file.path) !== null)) {
+      throw failed("conflict", "A file changed while planning.");
+    }
+    const after = file.splice ? spliceBytes(core, before!, [file.splice]) : file.source === undefined ? before : notebookEncoder.encode(file.source);
+    if (file.to) {
+      if (await session.readBytes(file.to) !== null) throw failed("conflict", "A file changed while planning.");
+      changes.push({ path: file.to, before: null, after });
+    }
+    changes.push({ path: file.path, before, after: file.to ? null : after });
+  }
+  return { plan: { ...answer.plan, id: `bulk-${answer.plan.id}` }, changes };
+}
+
+function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void, changed: () => void): Partial<NoteHost> {
   if (!store.withFolders) return {};
   const run = <T>(task: (session: FolderSession, view: LockedNotebook) => Promise<T>) =>
     store.withFolders!(async (session) => {
@@ -561,13 +619,14 @@ function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void
     return id;
   };
   const apply = <P extends { id: string }>(
-    operation: NotebookOperation, id: string, prepare: (view: LockedNotebook) => Promise<ObjectMutation<P>>,
+    operation: NotebookOperation, id: string, prepare: (view: LockedNotebook, session: FolderSession) => Promise<ObjectMutation<P>>,
   ) => run(async (session, view) => {
     const existing = await session.receipt(idFor(operation, id));
     if (existing) return mutationReceipt(id, existing.changes);
-    const { plan, changes } = await prepare(view);
+    const { plan, changes } = await prepare(view, session);
     if (!id.startsWith(`${plan.id}-`)) throw failed("conflict", "The notebook changed. Preview the operation again.");
     await session.commit({ receipt: { id, from: "", to: "" }, changes });
+    changed();
     onWrite();
     return mutationReceipt(id, changes);
   });
@@ -584,6 +643,7 @@ function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void
       }
     }
     await session.commit({ receipt: { id: undoId, from: "", to: "" }, changes });
+    changed();
     onWrite();
     return mutationReceipt(undoId, changes);
   });
@@ -597,6 +657,15 @@ function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void
     previewTypeChange: (path, type, mode) => run(async (_, view) => newPreview((await previewBrowserType(core, view, path, type, mode)).plan)),
     applyTypeChange: (path, type, mode, id) => apply("type", id, (view) => previewBrowserType(core, view, path, type, mode)),
     undoTypeChange: (id) => undo("type", id),
+    previewBulkChange: (change) => run(async (session, view) => newPreview((await previewBrowserBulk(core, session, view, change)).plan)),
+    applyBulkChange: (change, id) => apply("bulk", id, async (view, session) => {
+      const made = await previewBrowserBulk(core, session, view, change);
+      if (made.plan.differences.some(({ picked }) => picked === null)) {
+        throw failed("undecided", "Choose a value for every property that differs.");
+      }
+      return made;
+    }),
+    undoBulkChange: (id) => undo("bulk", id),
   };
 }
 
@@ -1011,8 +1080,28 @@ export function browserHost(
     const present = new Set(await store.list());
     return paths.map((path) => ({ path, missing: !present.has(path) }));
   };
+  const dateRules = async (): Promise<DateRules> => ({
+    templates: await templateNotes(store), registry: await readTextFile(store, PROPERTY_TYPES_PATH),
+  });
+  const sessions = new EditSessions(core, dateRules);
+  const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  /**
+   * The user's edit of a note, or one made for them: the first save of a
+   * session also writes the object's `updated`, in the same write. `at` says
+   * where a byte of the text as planned is in the saved note.
+   */
+  const saveEdit = async (path: string, revision: string, patches: Parameters<NoteStore["edit"]>[0]["patches"]) => {
+    const current = await store.readBytes(path).catch(() => null);
+    const edit = current !== null && core.revision(current) === revision
+      ? await sessions.stamp(path, text(current), patches)
+      : { patches, time: null, at: (byte: number) => byte };
+    const result = await store.edit({ path, expectedRevision: revision, patches: edit.patches });
+    if (result.ok && result.revision !== revision) sessions.saved(path, edit.time);
+    return { result, at: edit.at };
+  };
+  const folders = folderMethods(core, store, onWrite, (from, to) => sessions.moved(from, to));
   const host: NoteHost = {
-    ...(readOnly ? {} : { ...folderMethods(core, store, onWrite), ...objectNotebookMethods(core, store, onWrite) }),
+    ...(readOnly ? {} : { ...folders, ...objectNotebookMethods(core, store, onWrite, () => sessions.clear()) }),
     notebookKind: () => notebookKind(core, store),
     async findFileWrapper(path) {
       if (await notebookKind(core, store) !== "objects") return null;
@@ -1176,7 +1265,7 @@ export function browserHost(
     async editNote({ path, revision, patches }) {
       let result;
       try {
-        result = await store.edit({ path, expectedRevision: revision, patches });
+        ({ result } = await saveEdit(path, revision, patches));
       } catch (error) {
         // An external folder that has not been approved for editing refuses
         // with a clear code; do not bury it under a generic storage failure.
@@ -1243,6 +1332,7 @@ export function browserHost(
         if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
         if ((await store.readBytes(newPath)) !== null) throw failed("exists", `${newPath} already exists.`);
         await store.renameIf(path, newPath, revision);
+        sessions.moved(path, newPath);
         onWrite();
         const done = await store.read(newPath);
         return snapshot(newPath, done.bytes, done.revision);
@@ -1286,6 +1376,7 @@ export function browserHost(
       }
       try {
         await store.renameIf(path, newPath, revision);
+        sessions.moved(path, newPath);
       } catch (error) {
         throw failed("move_failed", `The note could not be moved: ${describe(error)}`);
       }
@@ -1994,7 +2085,10 @@ export function browserHost(
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
       const patch = await planNewTask(core.tasks, source, text, details, await this.taskFilter!(), today);
       const saved = await this.editNote({ path, revision: stored.revision, patches: [patch] });
-      return { path, revision: saved.revision, start_byte: patch.startByte, end_byte: patch.endByte };
+      // The save may also have written the note's date, before the new line.
+      const length = (value: string) => notebookEncoder.encode(value).length;
+      const moved = length(saved.source) - (stored.bytes.length + length(patch.replacement) - (patch.endByte - patch.startByte));
+      return { path, revision: saved.revision, start_byte: patch.startByte + moved, end_byte: patch.endByte + moved };
     },
     async convertTask(task, id) {
       const type = (await this.objectTypes!()).types.find(({ name }) => name === "Task");
@@ -2002,6 +2096,9 @@ export function browserHost(
       const filter = await this.taskFilter!();
       const now = localNow();
       const pad = (value: number) => String(value).padStart(2, "0");
+      // Read before the store is locked for the conversion.
+      const rules = await dateRules();
+      let time: string | null = null;
       const made = await convertLine(core, store, {
         id, path: task.path, revision: task.revision, start: task.start_byte, end: task.end_byte,
         async plan(source, paths) {
@@ -2012,9 +2109,14 @@ export function browserHost(
           } }) as { path: string; source: string; patch: unknown };
           const wanted = sameNameKey(plan.path);
           if (paths.some((path) => sameNameKey(path) === wanted)) throw failed("exists", `${plan.path} is already in this vault.`);
-          return { path: plan.path, source: plan.source, ...taskPatch(plan.patch)! };
+          // Taking the task out is an edit of its note.
+          const patch = taskPatch(plan.patch)!;
+          const edit = await sessions.stamp(task.path, source, [patch], rules);
+          time = edit.time;
+          return { path: plan.path, source: await sessions.fill(plan.source, rules), patches: edit.patches };
         },
       });
+      sessions.saved(task.path, time);
       onWrite();
       return made;
     },
@@ -2114,7 +2216,7 @@ export function browserHost(
       }
       try {
         // The store's create: the file must not exist, as the sync import writes.
-        await store.writeIf(plan.path, new TextEncoder().encode(plan.source), null);
+        await store.writeIf(plan.path, new TextEncoder().encode(await sessions.fill(plan.source)), null);
       } catch (error) {
         try {
           await store.read(plan.path);
@@ -2137,15 +2239,12 @@ export function browserHost(
       if (!name || ![...name].some((ch) => /[0-9A-Za-z]/.test(ch) || ch.charCodeAt(0) > 127)) {
         throw failed("empty_title", "The title has no name to make a file from.");
       }
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, "0");
-      const offset = -now.getTimezoneOffset();
-      const sign = offset >= 0 ? "+" : "-";
-      const created = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}${sign}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
-      const text = renderCapture(title, request.body, source, created, request.tags ?? []);
+      const created = noteTime();
+      const rendered = renderCapture(title, request.body, source, created, request.tags ?? []);
       const objects = await notebookKind(core, store) === "objects";
       const folder = objects ? "Inbox" : (request.folder ?? "Inbox").trim().replace(/^\/+|\/+$/g, "");
-      const bytes = new TextEncoder().encode(objects ? await core.notebook<string>({ op: "capture", source: text }) : text);
+      const bytes = new TextEncoder().encode(await sessions.fill(
+        objects ? await core.notebook<string>({ op: "capture", source: rendered }) : rendered));
       for (let number = 1; number <= 999; number += 1) {
         const path = capturePath(folder, name, number);
         const clash = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(path));
@@ -2301,11 +2400,19 @@ export function browserHost(
           else if (property.default !== undefined) out.default = property.default;
           if (Array.isArray(property.choices)) out.choices = property.choices.map(String);
           if (property.stars) out.stars = Number(property.stars);
+          if (property.auto === true) out.auto = true;
           return out;
         }),
         view: request.view ?? { kind: "table", columns: [], sort: [{ property: "file.name", descending: false }] },
         template_body: request.body ?? null,
       };
+      // The dates the app keeps: both unless the request says otherwise.
+      for (const key of ["created", "updated"]) {
+        if (Array.isArray(request.dates) && !request.dates.includes(key)) continue;
+        const own = kind.properties.find((property: any) => property.key === key);
+        if (!own) kind.properties.push({ key, kind: "date", auto: true });
+        else if (own.kind === "date") { own.auto = true; delete own.default; }
+      }
       if (kind.view.columns.length === 0) kind.view.columns = kind.properties.map((property: any) => property.key);
       // Validate the whole set with the core before writing anything.
       try {
@@ -2369,6 +2476,8 @@ export function browserHost(
           const stars = property.stars ?? known?.stars;
           if (choices && out.kind === "text") out.choices = choices.map(String);
           if (stars && out.kind === "number") out.stars = Number(stars);
+          // A listed date the app keeps stays the app's.
+          if (known?.auto && out.kind === "date") { out.auto = true; delete out.default; }
           return out;
         }) : before.properties,
         template_body: request.body ?? (before as any).template_body ?? null,
@@ -2769,7 +2878,7 @@ export function browserHost(
           ? failed("exists", `${plan.path} is already in this vault.`)
           : failed("equivalent_exists", `${plan.path} already exists in a form that differs only by capitals or accents (${clash}).`);
       }
-      const bytes = new TextEncoder().encode(plan.source);
+      const bytes = new TextEncoder().encode(await sessions.fill(plan.source));
       try {
         await store.writeIf(plan.path, bytes, null);
       } catch (error) {
@@ -2789,7 +2898,8 @@ export function browserHost(
         if (template === null) throw failed("missing_template", "The Note template is unavailable.");
         const plan = await core.createObject({ types: JSON.stringify(types), type: type.name, title: request.title,
           properties: {}, template, now: localNow() });
-        const bytes = notebookEncoder.encode(request.body ? `${plan.source}\n\n${request.body}` : plan.source);
+        const made = await sessions.fill(plan.source);
+        const bytes = notebookEncoder.encode(request.body ? `${made}\n\n${request.body}` : made);
         if ((await store.list()).some((path) => sameNameKey(path) === sameNameKey(plan.path))) {
           throw failed("exists", "The note path is already taken.");
         }
@@ -2877,7 +2987,9 @@ export function browserHost(
           ? failed("exists", `${plan.path} is already in this vault.`)
           : failed("equivalent_exists", `${plan.path} already exists in a form that differs only by capitals or accents (${clash}).`);
       }
-      const bytes = new TextEncoder().encode(plan.source);
+      const bytes = new TextEncoder().encode(await sessions.fill(plan.source));
+      // The dates go into the frontmatter, before any cursor.
+      if (plan.cursor_byte !== undefined) plan.cursor_byte += bytes.length - notebookEncoder.encode(plan.source).length;
       try {
         await store.writeIf(plan.path, bytes, null);
       } catch (error) {
@@ -2954,7 +3066,11 @@ export function browserHost(
           startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
         })),
       });
-      return { path: saved.path, revision: saved.revision, cursor_byte: plan.cursor_byte };
+      // The save may also have written the note's date, before the cursor.
+      const expected = plan.patches.reduce((size, patch) =>
+        size + notebookEncoder.encode(patch.replacement).length - (patch.end_byte - patch.start_byte), targetBytes.length);
+      const moved = notebookEncoder.encode(saved.source).length - expected;
+      return { path: saved.path, revision: saved.revision, cursor_byte: plan.cursor_byte + moved };
     },
     async importAttachment(request) {
       checkImportName(request.name);
@@ -3019,7 +3135,8 @@ export function browserHost(
         try {
           if (objects && explicitFolder === "Attachments") {
             if (!store.withFolders) throw failed("object_unavailable", "This store cannot create a journaled File object.");
-            const [wrapper, text] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path });
+            const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path });
+            const text = await sessions.fill(undated);
             await store.withFolders(async (session) => {
               const files = await session.inventory();
               if (files.some(({ path }) => [plan.path, wrapper].some((target) => sameNameKey(target) === sameNameKey(path)))) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyPatches, invertPatches, UndoStack, type BytePatch } from "../src/history.ts";
+import { addedBySave, applyPatches, invertPatches, keepUpdated, undoPatches, UndoStack, type BytePatch } from "../src/history.ts";
 
 const encoder = new TextEncoder();
 
@@ -98,4 +98,44 @@ test("applyPatches refuses overlapping or unsorted patches", () => {
     { startByte: 2, endByte: 4, replacement: "x" },
     { startByte: 1, endByte: 2, replacement: "y" },
   ]));
+});
+
+const STAMP = "2026-12-22T14:03:05+01:00";
+
+test("a date the save added is no step to undo", () => {
+  const before = "---\ntype: Book\n---\nOne é two\nend\n";
+  const at = new TextEncoder().encode("---\ntype: Book\n---\nOne é").length;
+  const patches = [
+    { startByte: at, endByte: at + 4, replacement: " or three" },
+    { startByte: at + 5, endByte: at + 8, replacement: "END" },
+  ];
+  const planned = applyPatches(before, patches);
+  const saved = planned.replace("type: Book\n", `type: Book\nupdated: ${STAMP}\n`);
+  const kept = before.replace("type: Book\n", `type: Book\nupdated: ${STAMP}\n`);
+  assert.equal(applyPatches(saved, undoPatches(before, patches, saved)), kept);
+  assert.equal(applyPatches(planned, undoPatches(before, patches, planned)), before);
+  assert.deepEqual(addedBySave(before, patches, planned), null);
+
+  const stack = new UndoStack();
+  stack.record(before, saved, 0, false, patches);
+  const step = stack.peekUndo()!;
+  assert.ok(stack.checkUndo(saved).ok);
+  assert.equal(applyPatches(saved, step.inverse), kept);
+  assert.equal(applyPatches(kept, step.forward), saved);
+});
+
+test("undoing a property edit beside the date keeps the date", () => {
+  const before = "---\ntype: Book\nstatus: Open\nupdated: 2020-01-01\n---\n";
+  const start = before.indexOf("Open");
+  const patches = [{ startByte: start, endByte: start + 4, replacement: "Read" }];
+  const saved = applyPatches(before, patches).replace("2020-01-01", STAMP);
+  assert.equal(applyPatches(saved, undoPatches(before, patches, saved)), before.replace("2020-01-01", STAMP));
+});
+
+test("an earlier version comes back with the present date", () => {
+  const version = "---\r\ntype: Book\r\nupdated: 2020-01-01\r\n---\r\nupdated: in the text\r\n";
+  const current = `---\r\ntype: Book\r\nupdated: ${STAMP}\r\n---\r\nNew\r\n`;
+  assert.equal(keepUpdated(version, current), version.replace("2020-01-01", STAMP));
+  assert.equal(keepUpdated("No properties\n", current), "No properties\n");
+  assert.equal(keepUpdated(version, "No properties\n"), version);
 });

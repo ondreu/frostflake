@@ -25,7 +25,9 @@
 //! both apply, a key one side changed and the other removed keeps the change,
 //! and set-valued keys (`tags`, `aliases`, `cssclasses`) changed on both
 //! sides take both sides' additions and removals. The same scalar changed
-//! differently is a conflict. No rule looks at clocks: the result depends
+//! differently is a conflict, except `updated`: when both sides hold a full
+//! date and time there, the later one is kept, wherever the rest of the merge
+//! goes. No rule looks at a device's clock: the result depends
 //! only on the three texts and which side is `theirs` (insertions keep
 //! `theirs` first, so the order is a function of the inputs, and swapping
 //! the sides of a clean merge that took both insertions puts them in the
@@ -211,6 +213,13 @@ impl PendingConflict {
 
 /// Merges `ours` and `theirs`, two edits of `base`.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
+    match later_updated(base, ours, theirs) {
+        Some((ours, theirs)) => merge3_aligned(base, &ours, &theirs),
+        None => merge3_aligned(base, ours, theirs),
+    }
+}
+
+fn merge3_aligned(base: &str, ours: &str, theirs: &str) -> Merge {
     if ours == theirs || ours == base || theirs == base {
         return merge3_nonstate(base, ours, theirs);
     }
@@ -242,6 +251,52 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
         return result;
     }
     merge3_nonstate(base, ours, theirs)
+}
+
+/// Both sides with the later of their two `updated` times, when both changed
+/// it to a date and time. Two texts for one instant settle on the greater
+/// text, so every device writes the same bytes.
+fn later_updated(base: &str, ours: &str, theirs: &str) -> Option<(String, String)> {
+    let (o, t) = (updated_value(ours)?, updated_value(theirs)?);
+    let (o_text, t_text) = (&ours[o.clone()], &theirs[t.clone()]);
+    if o_text == t_text {
+        return None;
+    }
+    if let Some(b) = updated_value(base)
+        && (base[b.clone()] == *o_text || base[b] == *t_text)
+    {
+        return None;
+    }
+    let when = |text| Some((pkm_syntax::instant(unquoted(text))?, text));
+    let later = when(o_text)?.max(when(t_text)?).1.to_owned();
+    let with = |source: &str, at: Range<usize>| {
+        let mut text = source.to_owned();
+        text.replace_range(at, &later);
+        text
+    };
+    Some((with(ours, o), with(theirs, t)))
+}
+
+fn unquoted(text: &str) -> &str {
+    text.trim_matches(['"', '\''])
+}
+
+/// The bytes of the one top-level `updated:` value, quotes included.
+fn updated_value(source: &str) -> Option<Range<usize>> {
+    let (front, _) = split_front(source)?;
+    let (mut at, mut found) = (0, None);
+    for line in front.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix("updated:") {
+            if found.is_some() {
+                return None;
+            }
+            let value = rest.split(" #").next()?.trim();
+            let start = at + (value.as_ptr() as usize - line.as_ptr() as usize);
+            found = Some(start..start + value.len());
+        }
+        at += line.len();
+    }
+    found
 }
 
 /// If an entire note has several artifact sections, use parser-verified
@@ -378,6 +433,10 @@ pub fn conflict_info(base: &str, ours: &str, theirs: &str) -> Option<ConflictInf
     if let Merge::Clean(_) = merge3(base, ours, theirs) {
         return None;
     }
+    // `updated` settles itself, so it is never what the sides disagree on.
+    let aligned = later_updated(base, ours, theirs);
+    let settled =
+        |line: &str| aligned.is_some() && line.starts_with("updated:") && lines(line).len() == 1;
     let mut kind = ConflictKind::SameWords;
     let mut ranges = Vec::new();
     let (bl, ol, tl) = (lines(base), lines(ours), lines(theirs));
@@ -391,6 +450,9 @@ pub fn conflict_info(base: &str, ours: &str, theirs: &str) -> Option<ConflictInf
         else {
             continue;
         };
+        if settled(&o) && settled(&t) {
+            continue;
+        }
         let (b0, o0, t0) = (
             byte_offset(&bl, at.0),
             byte_offset(&ol, at.1),
@@ -405,9 +467,16 @@ pub fn conflict_info(base: &str, ours: &str, theirs: &str) -> Option<ConflictInf
             theirs: t0..t0 + t.len(),
         });
     }
+    let merged = aligned
+        .as_ref()
+        .map_or((ours, theirs), |(ours, theirs)| (ours, theirs));
+    let refused = matches!(
+        (split_front(base), split_front(merged.0), split_front(merged.1)),
+        (Some(b), Some(o), Some(t)) if merge_frontmatter(b.0, o.0, t.0).is_none()
+    );
     if let (Some((bf, _)), Some((of, _)), Some((tf, _))) =
         (split_front(base), split_front(ours), split_front(theirs))
-        && merge_frontmatter(bf, of, tf).is_none()
+        && refused
     {
         // The same frontmatter key changed differently on both sides.
         // Whether the body alone would merge does not matter: the whole
@@ -430,7 +499,7 @@ pub fn conflict_info(base: &str, ours: &str, theirs: &str) -> Option<ConflictInf
                 })
             };
             let (bv, ov, tv) = (val(bf, key), val(of, key), val(tf, key));
-            if ov != tv && ov != bv && tv != bv {
+            if ov != tv && ov != bv && tv != bv && !(aligned.is_some() && key == "updated") {
                 ranges.push(ConflictRange {
                     base: byte_offset(&bl, 0)..byte_offset(&bl, 0) + bf.len(),
                     ours: byte_offset(&ol, 0)..byte_offset(&ol, 0) + of.len(),

@@ -58,6 +58,39 @@ export function invertPatches(before: Uint8Array, patches: BytePatch[]): BytePat
   return inverse;
 }
 
+/**
+ * Where the host added to a save of its own: the first save of an editing
+ * session also writes the object's `updated`. `patches` are what was asked
+ * for on `before`; the range is in the text they give, and `by` is how far it
+ * moved what follows. Null when the save is exactly what was asked for.
+ */
+export function addedBySave(before: string, patches: BytePatch[], saved: string): { start: number; end: number; by: number } | null {
+  const planned = applyPatches(before, patches);
+  if (planned === saved) return null;
+  const [added] = diffPatches(planned, saved);
+  return { start: added.startByte, end: added.endByte, by: encoder.encode(added.replacement).length - (added.endByte - added.startByte) };
+}
+
+/** The patches that take `patches` back from the saved text, and leave what the host added: a date is no step to undo. */
+export function undoPatches(before: string, patches: BytePatch[], saved: string): BytePatch[] {
+  const sorted = [...patches].sort((a, b) => a.startByte - b.startByte || a.endByte - b.endByte);
+  const inverse = invertPatches(encoder.encode(before), sorted);
+  const added = addedBySave(before, sorted, saved);
+  if (!added) return inverse;
+  if (inverse.some((patch) => patch.startByte < added.end && patch.endByte > added.start)) return diffPatches(saved, before);
+  return inverse.map((patch) => patch.startByte < added.end || (patch.startByte === added.end && patch.endByte < added.end) ? patch
+    : { ...patch, startByte: patch.startByte + added.by, endByte: patch.endByte + added.by });
+}
+
+/** An earlier version's text with the note's present `updated`: putting a version back is an edit, not a journey in time. */
+export function keepUpdated(version: string, current: string): string {
+  const line = /^(updated:)([^\r\n]*)/m;
+  const head = (source: string) => /^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?=\r?\n|$)/.exec(source)?.[0] ?? "";
+  const now = line.exec(head(current));
+  const old = head(version);
+  return now && line.test(old) ? old.replace(line, () => now[0]) + version.slice(old.length) : version;
+}
+
 /** The smallest patch list turning `before` into `after` (the unit diff of units.ts, local to avoid a cycle). */
 function diffPatches(before: string, after: string): BytePatch[] {
   const a = encoder.encode(before);
@@ -146,7 +179,9 @@ export class UndoStack {
    * (typing) save merges into the previous step when both are insert-only at
    * the same edge within GROUP_MS. Any new edit clears the redo stack.
    */
-  record(beforeSource: string, afterSource: string, at: number, groupable: boolean): void {
+  record(edited: string, afterSource: string, at: number, groupable: boolean, patches?: BytePatch[]): void {
+    // With the patches known, a date the save added stays when the step is undone.
+    const beforeSource = patches ? applyPatches(afterSource, undoPatches(edited, patches, afterSource)) : edited;
     if (beforeSource === afterSource) return;
     const forward = diffPatches(beforeSource, afterSource);
     const inverse = invertPatches(encoder.encode(beforeSource), forward);

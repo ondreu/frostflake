@@ -46,6 +46,68 @@ with `type_in_use` while another type links to it.
 In a type change with a mapping, a property that the mapping does not name
 stays in the note byte for byte; only `null` drops one.
 
+## Dates the app keeps
+
+A type opts in per key: `frostflake: {auto: {created: true, updated: true}}`
+beside the plain empty keys. A new type has both unless the person leaves one
+out. A property called `created` or `updated` without that mark is the
+person's own, and the app never writes it. Values are date-times with an
+offset, `2026-12-22T21:10:14+01:00`.
+
+- **`created`** is written once, when the app makes the object.
+- **`updated`** is written when a person, or an AI on their behalf, edits the
+  object: its text, a property, a task, a comment, a restored version, an
+  inserted template. It is part of the same save, at most once per editing
+  session: one window or process and one note, ended by 30 quiet minutes. A
+  move keeps the session.
+- **Never written by:** opening, sync, import, moving or renaming, the link
+  edits these cause, renaming a tag, a schema change, or a bulk change of a
+  type. A template is no object and has no dates.
+- A value that is not a time is the person's text and stays.
+- **Sync** keeps the later `updated` when two devices changed it, compared as
+  moments, not as text, and never makes a conflict of it.
+- A type change that starts with empty properties keeps both dates.
+
+Code: `pkm-objects/src/dates.rs`, `pkm-vault-fs/src/edit_sessions.rs`,
+`apps/web/src/edit-sessions.ts`, `pkm-core/src/merge.rs`.
+
+## Bulk changes
+
+Four changes reach many files at once, with the same preview, apply and undo
+as a schema change (`pkm-retrieval/src/bulk.rs` plans, the host writes):
+
+| `action` | What it does |
+| --- | --- |
+| `add_dates` | Gives types the dates above. An existing `created` stays; without one it stays empty, never a guess. `updated` stays empty until the next edit |
+| `split_type` | Makes a new type with the same properties from the objects chosen by `paths`, `tag`, `property` and value, or `folder` |
+| `merge_types` | Objects of `from` become objects of `into`. `mapping` says where each property goes, `add` which are added to `into`; the rest stays in the notes. The template of `from` stays as a further template |
+| `merge_objects` | The text of `other` goes under the text of `keep`, lists are joined, links lead to `keep`, and `other` goes to the trash. Every property that differs is listed until `choices` says `keep` or `other` |
+
+- The preview names every file with its revision and exact edits, and whatever
+  a person should know (`notices`). Nothing is written until it is applied by
+  its ID, and a file changed since then refuses the whole change.
+- Objects of a split or merged type move to the folder of their new type. Links
+  in notes, link properties, canvas cards and pinned notes follow. If the name
+  is taken there, the object gets a number, and the preview says so.
+- Applying is all or nothing, also through a crash: the journal puts the old
+  bytes back or finishes. New files are written before old ones are removed.
+- Undo restores every byte and refuses if one of the files was edited later.
+- Refused, with the note named: a note of the type whose properties cannot be
+  read safely, objects of different types, two paragraphs with one block ID, one
+  link label with two addresses, a code block without an end, a property link
+  that cannot be redirected.
+- A view written inside a note (a ```` ```base ```` block) that asks for the old
+  type is named, not changed.
+- MCP: `preview_bulk_change`, `apply_bulk_change` (needs `user_approved: true`)
+  and `undo_bulk_change`. The server cannot check that a person really agreed;
+  the tool tells the client to show the preview first.
+
+**On two devices.** An edit made elsewhere while a type was split or merged is
+never lost. Through a sync server it lands in the moved object. In
+device-to-device sync a file that moved and changed at once is not recognised
+as the same file, so the edited object also stays at its old place, with its
+old type, beside the moved one.
+
 ## Where definitions live
 
 The definition IS the template file in the vault's templates folder
@@ -91,6 +153,8 @@ frostflake:
   stars:
     rating: 5
 ```
+
+`auto` marks the dates the app keeps (see above).
 
 A value outside the options is kept and shown as it is. A type can have
 further templates: notes in the templates folder with the type and

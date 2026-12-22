@@ -281,7 +281,7 @@ impl Vault {
         Ok(entries)
     }
 
-    fn folder_documents(&self) -> Result<LinkInputs, VaultError> {
+    pub(crate) fn folder_documents(&self) -> Result<LinkInputs, VaultError> {
         let mut notes = BTreeMap::new();
         let mut paths = Vec::new();
         visit_files(
@@ -704,6 +704,7 @@ impl Vault {
             return Err(error);
         }
         store.save_record(&pending, &Option::<Transaction>::None)?;
+        self.edit_sessions.moved(&tx.receipt.from, &tx.receipt.to);
         Ok(tx.receipt.clone())
     }
 

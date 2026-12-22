@@ -1,3 +1,4 @@
+import { undoPatches } from "./history.ts";
 import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHit, VaultTask } from "./host";
 import type { ArtifactAction, ArtifactQuery, ArtifactCapability } from "./artifact-permissions";
 import type { VaultManifest } from "./artifact-vault-api.ts";
@@ -98,11 +99,6 @@ function mix(text: string): number {
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
   return hash >>> 0;
-}
-function inversePatch(source: string, patch: Patch): Patch {
-  const sourceBytes = enc.encode(source), replacementBytes = enc.encode(patch.replacement);
-  return { startByte: patch.startByte, endByte: patch.startByte + replacementBytes.length,
-    replacement: new TextDecoder().decode(sourceBytes.slice(patch.startByte, patch.endByte)) };
 }
 
 function safeHit(hit: SearchHit) { return { title: clip(hit.title, 160), excerpt: clip(hit.excerpt, ARTIFACT_BRIDGE_LIMITS.excerpt) }; }
@@ -446,7 +442,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!await allowed(capability, `Allow this artifact to toggle “${clip(task.text, 120)}”?`)) throw new Error("Permission denied.");
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       const saved = await options.host.editNote({ path: task.path, revision: current.revision, patches: [patch] });
-      const inverse = inversePatch(current.source, patch);
+      const [inverse] = undoPatches(current.source, [patch], saved.source);
       offerUndo(async () => {
         const undone = await options.host.editNote({ path: saved.path, revision: saved.revision, patches: [inverse] });
         vaultChanged();
@@ -465,7 +461,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const current = await options.host.readNote(daily.path);
       const patch = await options.host.planArtifactDailyAppend(current.source, line);
       const saved = await options.host.editNote({ path: daily.path, revision: current.revision, patches: [patch] });
-      const inverse = inversePatch(current.source, patch);
+      const [inverse] = undoPatches(current.source, [patch], saved.source);
       offerUndo(async () => {
         const undone = await options.host.editNote({ path: saved.path, revision: saved.revision, patches: [inverse] });
         vaultChanged();

@@ -295,6 +295,7 @@ impl Vault {
             },
             |_| None,
         )?;
+        self.edit_sessions.moved(&planned.from, &planned.to);
         crate::crash_point("move_renamed");
         let mut grouped: BTreeMap<&str, Vec<&LinkUpdate>> = BTreeMap::new();
         for update in &planned.updates {

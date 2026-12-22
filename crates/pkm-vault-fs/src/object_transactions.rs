@@ -14,6 +14,7 @@ use pkm_objects::{
         plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
     },
 };
+use pkm_retrieval::bulk::{BulkChange, BulkPlan, BulkVault};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -83,6 +84,7 @@ struct Change {
 enum Operation {
     Schema,
     Type,
+    Bulk,
     File,
     Task,
 }
@@ -792,6 +794,171 @@ impl Vault {
         ))
     }
 
+    /// Previews a change to many objects: every file it writes, what it will
+    /// ask and what stays as it is. Writes nothing.
+    pub fn preview_bulk_change(&self, change: &BulkChange) -> Result<BulkPlan, VaultError> {
+        let _guard = save_lock()?;
+        let _file = self
+            .batch_store
+            .as_ref()
+            .map(BatchStore::lock_for_reading)
+            .transpose()?;
+        let (mut plan, _) = self.build_bulk_change(change)?;
+        plan.id = preview_id(&plan.id);
+        Ok(plan)
+    }
+
+    /// Writes all of a previewed change or nothing. A notebook that changed
+    /// since the preview is refused before the first write.
+    pub fn apply_bulk_change(
+        &self,
+        change: &BulkChange,
+        id: &str,
+    ) -> Result<ObjectOperationReceipt, VaultError> {
+        self.require_object_notebook()?;
+        validate_id(id)?;
+        let store = self.object_store()?;
+        let _guard = save_lock()?;
+        let _file = store.lock()?;
+        self.recover_object_locked(store)?;
+        if let Some(saved) = self.object_receipt(store, id, Operation::Bulk)? {
+            return Ok(saved.receipt);
+        }
+        let (plan, mut transaction) = self.build_bulk_change(change)?;
+        if !id.starts_with(&plan.id) {
+            return Err(stale());
+        }
+        if !plan.decided() {
+            return Err(error(
+                "undecided",
+                "Choose a value for every property that differs.",
+            ));
+        }
+        transaction.receipt.id = id.to_owned();
+        self.run_object_transaction(store, &transaction, None)
+    }
+
+    /// Restores every file of the change, or nothing when one of them was
+    /// changed since.
+    pub fn undo_bulk_change(&self, id: &str) -> Result<ObjectOperationReceipt, VaultError> {
+        self.undo_object_transaction(Operation::Bulk, id)
+    }
+
+    fn build_bulk_change(
+        &self,
+        change: &BulkChange,
+    ) -> Result<(BulkPlan, Transaction), VaultError> {
+        self.require_object_notebook()?;
+        let (notes, paths) = self.folder_documents()?;
+        let read = |extension: &str| -> Result<Vec<(String, String)>, VaultError> {
+            let mut found = Vec::new();
+            for path in &paths {
+                if path.to_ascii_lowercase().ends_with(extension)
+                    && let Some(text) = self.read_change(path)?
+                {
+                    found.push((path.clone(), text));
+                }
+            }
+            Ok(found)
+        };
+        let merges_objects = matches!(change, BulkChange::MergeObjects { .. });
+        let vault = BulkVault {
+            canvases: if matches!(change, BulkChange::AddDates { .. }) {
+                Vec::new()
+            } else {
+                read(".canvas")?
+            },
+            bases: read(".base")?,
+            templates: self.templates_folder(),
+            registry: self.read_change(PROPERTY_TYPES_PATH)?,
+            pinned: self.read_change(pkm_core::pinned::PINNED_PATH)?,
+            trash: if merges_objects {
+                let mut taken = self.vault_paths_snapshot();
+                taken.retain(|path| path.starts_with(".trash/"));
+                taken
+            } else {
+                Vec::new()
+            },
+            now: crate::edit_sessions::note_time(&crate::typed::resolve_now(None, None)?)?,
+            now_ms: crate::trash::now_ms(),
+            notes: notes.into_iter().collect(),
+            paths,
+        };
+        let plan =
+            pkm_retrieval::bulk::plan(&vault, change).map_err(|refused| VaultError::Object {
+                code: refused.code,
+                message: match &refused.at {
+                    Some(at) => format!("The change cannot be made because of {at:?}."),
+                    None => "The change cannot be made.".into(),
+                },
+                related_path: refused.at,
+                detail: None,
+            })?;
+        let mut changes = Vec::new();
+        for file in &plan.files {
+            let before = match file.expected_revision {
+                Some(_) => Some(self.read_change(&file.path)?.ok_or_else(stale)?),
+                None => None,
+            };
+            if before
+                .as_deref()
+                .map(|text| Revision::of(text.as_bytes()).to_string())
+                != file.expected_revision
+            {
+                return Err(stale());
+            }
+            if before.is_none() && !file.path.starts_with('.') {
+                validate_path(&file.path)?;
+                if let Some((_, code)) = self.case_collision(Path::new(&file.path), None)? {
+                    return Err(error(code, format!("{:?} already exists.", file.path)));
+                }
+            }
+            let after = match (&file.splice, &before) {
+                (Some(splice), Some(before)) => {
+                    let mut text = before.clone();
+                    text.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
+                    Some(text)
+                }
+                (None, Some(before)) if file.to.is_some() => Some(before.clone()),
+                _ => file.source.clone(),
+            };
+            let after = match &file.to {
+                Some(to) => {
+                    if !to.starts_with('.') {
+                        validate_path(to)?;
+                    }
+                    if self.read_change(to)?.is_some() {
+                        return Err(stale());
+                    }
+                    changes.push(Change {
+                        path: to.clone(),
+                        before: None,
+                        after,
+                    });
+                    None
+                }
+                None => after,
+            };
+            changes.push(Change {
+                path: file.path.clone(),
+                before,
+                after,
+            });
+        }
+        let transaction = Transaction {
+            operation: Operation::Bulk,
+            receipt: ObjectOperationReceipt {
+                id: plan.id.clone(),
+                files: changes.iter().map(|change| change.path.clone()).collect(),
+            },
+            changes,
+            relocation: None,
+            binary: None,
+            task: None,
+        };
+        Ok((plan, transaction))
+    }
+
     /// Creates an attachment and its File wrapper under the same journal.
     pub fn create_file_object(
         &self,
@@ -808,6 +975,7 @@ impl Vault {
                 )
             })?;
         validate_path(&wrapper)?;
+        let source = self.with_new_dates(source, &crate::typed::resolve_now(None, None)?)?;
         if bytes.len() > 64 * 1024 * 1024 {
             return Err(VaultError::TooLarge {
                 size: bytes.len() as u64,
@@ -885,6 +1053,22 @@ impl Vault {
             };
         }
         let planned = plan()?;
+        // Taking the task out is an edit of its note.
+        let link = planned.start_byte..planned.end_byte;
+        let stamped = self.stamp_edit(
+            &planned.note_path,
+            planned.note.source(),
+            &link,
+            &planned.replacement,
+        );
+        let link_start = crate::edit_sessions::moved_by(
+            stamped.as_ref().map(|edit| edit.moves),
+            planned.start_byte,
+        );
+        let (range, replacement, time) = match stamped {
+            Some(edit) => (edit.range, edit.replacement, Some(edit.time)),
+            None => (link, planned.replacement.clone(), None),
+        };
         self.check_write(Path::new(&planned.path))?;
         self.check_write(Path::new(&planned.note_path))?;
         let before = planned.note.source().to_owned();
@@ -902,9 +1086,9 @@ impl Vault {
                 path: planned.note_path.clone(),
                 operation: BatchOperation::Edit {
                     expected_revision: planned.note.revision().to_string(),
-                    start_byte: planned.start_byte,
-                    end_byte: planned.end_byte,
-                    replacement: planned.replacement.clone(),
+                    start_byte: range.start,
+                    end_byte: range.end,
+                    replacement: replacement.clone(),
                 },
             },
         ];
@@ -927,7 +1111,7 @@ impl Vault {
         }
         let line = before[planned.start_byte..planned.end_byte].to_owned();
         let mut after = before.clone();
-        after.replace_range(planned.start_byte..planned.end_byte, &planned.replacement);
+        after.replace_range(range, &replacement);
         let target = planned.path.strip_suffix(".md").unwrap_or(&planned.path);
         let transaction = Transaction {
             operation: Operation::Task,
@@ -944,8 +1128,8 @@ impl Vault {
                     revision: Revision::of(planned.source.as_bytes()).to_string(),
                     note: planned.note_path.clone(),
                     note_revision: Revision::of(after.as_bytes()).to_string(),
-                    start_byte: planned.start_byte,
-                    end_byte: planned.start_byte + planned.replacement.len(),
+                    start_byte: link_start,
+                    end_byte: link_start + planned.replacement.len(),
                 },
             }),
             // The note first: a line must never link to a note that is not there.
@@ -975,10 +1159,12 @@ impl Vault {
             },
             |_| None,
         )?;
-        Ok(transaction
+        let receipt = transaction
             .task
             .expect("a conversion keeps its receipt")
-            .receipt)
+            .receipt;
+        self.edit_sessions.saved(&receipt.note, time);
+        Ok(receipt)
     }
 
     /// Ends an interrupted conversion. With both halves in place it is done.
@@ -1140,10 +1326,19 @@ impl Vault {
                 crash_point("object_file_written");
             }
             if transaction.operation == Operation::Schema {
-                self.write_schema_files(&transaction.changes)?;
+                self.write_schema_files(&transaction.changes.iter().collect::<Vec<_>>(), false)?;
+            } else if transaction.operation == Operation::Bulk {
+                // A file goes only once everything it held is somewhere else.
+                let (gone, written): (Vec<_>, Vec<_>) = transaction
+                    .changes
+                    .iter()
+                    .partition(|change| change.after.is_none());
+                self.write_schema_files(&written, true)?;
+                crash_point("object_copies_written");
+                self.write_schema_files(&gone, true)?;
             } else {
                 for change in &transaction.changes {
-                    self.write_object_change(change, true)?;
+                    self.write_object_change(change, true, false)?;
                 }
             }
             if let Some(relocation) = &transaction.relocation {
@@ -1167,6 +1362,12 @@ impl Vault {
             }
             store.publish_record(&pending, &receipt_name(store, &transaction.receipt.id))?;
             crash_point("object_receipt_written");
+            match (&transaction.operation, &transaction.relocation) {
+                // What a type keeps may have changed with it.
+                (Operation::Schema | Operation::Bulk, _) => self.edit_sessions.clear(),
+                (_, Some(moved)) => self.edit_sessions.moved(&moved.from, &moved.to),
+                _ => {}
+            }
             Ok(())
         })();
         if let Err(failure) = applied {
@@ -1176,7 +1377,12 @@ impl Vault {
         Ok(transaction.receipt.clone())
     }
 
-    fn write_object_change(&self, change: &Change, sync_directory: bool) -> Result<(), VaultError> {
+    fn write_object_change(
+        &self,
+        change: &Change,
+        sync_directory: bool,
+        moved: bool,
+    ) -> Result<(), VaultError> {
         if change.before == change.after {
             return Ok(());
         }
@@ -1185,7 +1391,7 @@ impl Vault {
                 &change.path,
                 before.as_bytes(),
                 "object_change",
-                change.after.is_none(),
+                change.after.is_none() && !moved,
             );
         }
         self.write_journal_change(&change.path, &change.before, &change.after, sync_directory)?;
@@ -1199,9 +1405,12 @@ impl Vault {
         Ok(())
     }
 
-    fn write_schema_files(&self, changes: &[Change]) -> Result<(), VaultError> {
+    /// Writes many files at once. `moved` files that go are in another place
+    /// already, so they are not listed as deleted.
+    fn write_schema_files(&self, changes: &[&Change], moved: bool) -> Result<(), VaultError> {
         let changed: Vec<_> = changes
             .iter()
+            .copied()
             .filter(|change| change.after != change.before)
             .collect();
         if changed.is_empty() {
@@ -1219,7 +1428,7 @@ impl Vault {
                 .map(|chunk| {
                     scope.spawn(move || {
                         for change in chunk {
-                            self.write_object_change(change, false)?;
+                            self.write_object_change(change, false, moved)?;
                         }
                         Ok::<(), VaultError>(())
                     })
@@ -1535,6 +1744,7 @@ mod tests {
             target: None,
             choices: None,
             stars: None,
+            auto: false,
         };
         let (_, transaction) = vault.build_schema_change("Note", &action).unwrap();
         let store = vault.object_store().unwrap();
@@ -1554,7 +1764,9 @@ mod tests {
             }
         }
         store.save_record(&pending, &Some(&transaction)).unwrap();
-        vault.write_schema_files(&transaction.changes).unwrap();
+        vault
+            .write_schema_files(&transaction.changes.iter().collect::<Vec<_>>(), false)
+            .unwrap();
         store.publish_record(&pending, &receipt).unwrap();
         assert!(
             store

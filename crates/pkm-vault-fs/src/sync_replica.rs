@@ -302,7 +302,7 @@ impl Vault {
         };
         // Sync applies a remote write; the bytes it replaces belong in the
         // private timeline before the note edit path runs. The identical
-        // second hook in `edit_note_with_reason` dedupes, so this row keeps
+        // second hook in `edit_note_as_given` dedupes, so this row keeps
         // its `sync` kind.
         if let Ok(old) = self.sync_read(path) {
             self.snapshot_before_write(path, &old, "sync", false);
@@ -320,15 +320,12 @@ impl Vault {
                         .into());
                     }
                     return self
-                        .edit_note_with_reason(
-                            path,
-                            expected,
-                            0..current.source().len(),
-                            text,
-                            REASON,
-                        )
+                        .edit_note_as_given(path, expected, 0..current.source().len(), text, REASON)
                         .map(|_| ());
                 }
+                // In a hidden folder it is no note to the app, but it syncs:
+                // a note one device moved to `.trash` while another edited it.
+                Err(VaultError::InvalidNotePath) => {}
                 // A note that is not UTF-8 yet is replaced as a file.
                 Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::InvalidData => {}
                 Err(error) => return Err(error),
