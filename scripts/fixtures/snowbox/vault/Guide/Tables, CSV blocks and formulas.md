@@ -26,4 +26,4 @@ The Total cell shows 20. Edit the Ice count and watch it change.
 
 The same table as a file: ![[Assets/measurements.csv]]
 
-Open [[Mathematics]] for a Markdown table, a code block and the math examples. In a Markdown table, `=SUM(B2:B3)` is stored as plain text and the grid says so.
+Open [[Mathematics]] for a Markdown table, a code block and the math examples. In a Markdown table, `=SUM(B2:B3)` is stored as plain text.
