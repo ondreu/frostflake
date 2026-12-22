@@ -135,13 +135,14 @@ pub fn file_backlinks<'a>(
         if path == target || !is_note(path) || !filter.may_link(text) {
             continue;
         }
+        let contexts = backlink_context::Contexts::new(text);
         for link in metadata::links_to(text, extensions) {
             if resolve(&resolver, path, &link).as_deref() != Some(target) {
                 continue;
             }
             let embed =
                 link.kind == LinkKind::Embed || text.as_bytes().get(link.start_byte) == Some(&b'!');
-            let context = backlink_context::for_link_range(text, link.start_byte, link.end_byte);
+            let context = contexts.link(link.start_byte, link.end_byte);
             links.push(FileBacklink {
                 path: path.to_owned(),
                 link,

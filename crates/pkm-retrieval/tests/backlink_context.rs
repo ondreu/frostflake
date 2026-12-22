@@ -165,3 +165,54 @@ fn links_in_code_and_comments_are_not_backlinks() {
     let targets: Vec<&str> = links.iter().map(|l| l.target.as_str()).collect();
     assert_eq!(targets, ["Target"]);
 }
+
+/// One split of the note serves all its links: the block of each is the one a
+/// search through every block finds.
+#[test]
+fn every_link_of_a_note_gets_its_own_block() {
+    let note = "\u{feff}---\na: \"[[Zero]]\"\n---\n# [[One]]\r\n\r\ntext [[Two]]\nand [[Three|t]] ^id\n\n- [ ] [[Four]]\n  - [[Five]]\n\n  [[Six]]\n\n> [[Seven]]\n> ![[Eight]]\n\n| [[Nine]] | b |\n|---|---|\n| [[Ten]] | [x](Eleven.md) |\n[[Twelve]]";
+    let blocks = pkm_core::blocks::blocks(note);
+    let contexts = backlink_context::Contexts::new(note);
+    let links = pkm_retrieval::metadata::links(note);
+    assert!(links.len() >= 12, "{}", links.len());
+    for link in links {
+        let found = contexts.link(link.start_byte, link.end_byte);
+        let block = blocks
+            .iter()
+            .find(|b| b.content_start <= link.start_byte && link.end_byte <= b.content_end)
+            .or_else(|| {
+                blocks
+                    .iter()
+                    .find(|b| b.start <= link.start_byte && link.end_byte <= b.end)
+            })
+            .unwrap();
+        assert_eq!(
+            (found.block_start_byte, found.block_end_byte),
+            (block.start, block.content_end)
+        );
+        assert_eq!(
+            &found.context[found.highlight.byte_start..found.highlight.byte_end],
+            &note[link.start_byte..link.end_byte]
+        );
+    }
+}
+
+/// Splitting the note again for every link took minutes here.
+#[test]
+fn a_note_of_very_many_links_has_its_graph_in_seconds() {
+    let text: String = (0..20_000)
+        .map(|n| format!("Paragraph {n} and [[Link {n}]].\n\n"))
+        .collect();
+    let notes = [pkm_retrieval::graph::GraphNote {
+        path: "Long.md".into(),
+        text,
+    }];
+    let options = pkm_retrieval::graph::GraphOptions {
+        center: Some("Long.md".into()),
+        ..Default::default()
+    };
+    let start = std::time::Instant::now();
+    let graph = pkm_retrieval::graph::build(&notes, &options);
+    assert_eq!(graph.total, 20_001);
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}

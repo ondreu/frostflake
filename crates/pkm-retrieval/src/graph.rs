@@ -175,6 +175,7 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
     let mut ghosts: HashMap<String, usize> = HashMap::new();
     let mut hits: Vec<GraphEdge> = Vec::new();
     for (from, note) in notes.iter().enumerate() {
+        let contexts = backlink_context::Contexts::new(&note.text);
         for link in metadata::links(&note.text) {
             let link_start_byte = link.start_byte;
             let to = match resolver.resolve(&note.path, &link) {
@@ -208,7 +209,7 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
                 // The sentences of every link would be most of a large
                 // vault's text again, and its graph shows none of them.
                 let context = if options.center.is_some() {
-                    backlink_context::for_link_range(&note.text, link.start_byte, link.end_byte)
+                    contexts.link(link.start_byte, link.end_byte)
                 } else {
                     BacklinkContext::default()
                 };
