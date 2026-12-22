@@ -2,7 +2,7 @@
 // each one inserts. Self-contained (no imports) so `node --experimental-strip-types`
 // runs the unit tests directly, like edit-map.ts.
 
-export type SlashGroup = "Text" | "Lists" | "Blocks" | "Templates";
+export type SlashGroup = "Text" | "Lists" | "Blocks" | "Templates" | "Agents";
 
 export type SlashItem = {
   id: string;
@@ -16,7 +16,7 @@ export type SlashItem = {
   insert: string;
 };
 
-export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks", "Templates"];
+export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks", "Templates", "Agents"];
 
 // Declaration order is the menu order: by group, then top to bottom in it.
 export const SLASH_ITEMS: SlashItem[] = [
@@ -69,10 +69,24 @@ export const CODE_LANGUAGES: string[] = [
 /** Insert commands that create a file or open a file-creating dialog. */
 export const CARD_WRITE_ITEMS = new Set(["base", "template", "drawing", "canvas", "task"]);
 
+let agentItems: SlashItem[] = [];
+export const ADD_AGENT = "agent-add";
+
+/** The vault's agents, offered by name. Returns whether anything changed. Without any, the menu says nothing about them. */
+export function setAgentItems(agents: readonly { name: string; label: string; place: string }[]): boolean {
+  const next: SlashItem[] = agents.map(({ name, label, place }) => ({ id: `agent:${name}`, group: "Agents" as const, icon: "chat",
+    label: name, description: [label, place].filter(Boolean).join(", ") || "Agent", keywords: ["agent", label], insert: `/${name} ` }));
+  if (next.length) next.push({ id: ADD_AGENT, group: "Agents", icon: "plus", label: "Add an agent…",
+    description: "A program that takes work from your notes", keywords: ["agent"], insert: "" });
+  if (JSON.stringify(next) === JSON.stringify(agentItems)) return false;
+  agentItems = next;
+  return true;
+}
+
 /** Items whose label, id or keywords contain the filter, in menu order. In a canvas card the file-creating entries are absent. */
 export function filterItems(query: string, allowWrites = true): SlashItem[] {
   const q = query.trim().toLowerCase();
-  const items = allowWrites ? SLASH_ITEMS : SLASH_ITEMS.filter((item) => !CARD_WRITE_ITEMS.has(item.id));
+  const items = allowWrites ? [...SLASH_ITEMS, ...agentItems] : SLASH_ITEMS.filter((item) => !CARD_WRITE_ITEMS.has(item.id));
   if (q === "") return items.slice();
   return items.filter((item) => [item.label, item.id, ...item.keywords]
     .some((value) => value.toLowerCase().includes(q)));

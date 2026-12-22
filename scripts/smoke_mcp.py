@@ -115,7 +115,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch", "preview_folder",
             "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
-            "list_home_cards",
+            "list_home_cards", "list_chats", "read_chat",
             "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block",
             "edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
@@ -338,6 +338,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         offered = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}
         assert "pin_note" not in offered and "unpin_note" not in offered, offered
         assert "import_attachment" not in offered and "read_attachment" in offered, offered
+        assert "append_chat_reply" not in offered and "list_chats" in offered, offered
         assert not (root / ".frostflake" / "pinned.json").exists()
     assert note.read_bytes() == source.encode()
 
@@ -346,7 +347,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
                     "list_home_cards", "add_home_card", "update_home_card", "move_home_card",
-                    "remove_home_card", "apply_home_change",
+                    "remove_home_card", "apply_home_change", "list_chats", "read_chat", "append_chat_reply",
                     "preview_batch", "preview_folder", "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block", "read_csv_block",
                     "set_cell", "edit_canvas_card", "change_canvas", "edit_table", "edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",

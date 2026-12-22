@@ -157,7 +157,7 @@ one behaviour from the contract; Missing means not implemented.
 | Import HTML: validate + preview before creating | Done | Size/type/external-code checks; metadata, hosts and bridge calls previewed; starts inert. |
 | Library previews never execute guest code | Done | Source shown as text only. |
 | First-party templates may run; synced/imported/agent cards need Run | Done | Trusted-template autorun is hash-verified; imports start click-to-run. |
-| Create with AI | Missing | Shown as Planned; no chat/skill insertion path yet. |
+| Create with AI | Done | Description only goes to the model; preview with made-up data; then a foreign card with Run and its prompts (`ai-card.ts`, `hearth-create.tsx`). |
 | Export/copy stays in normal permission/review paths | Done | Export downloads a file; copy-to-note and copy-to-vault go through batch/host checks. |
 | Cross-vault personal history / retention policy | Missing | Open policy detail from the handoff; library is vault-local only. |
 
@@ -180,6 +180,6 @@ one behaviour from the contract; Missing means not implemented.
 ### Follow-up slices suggested by the gaps
 
 1. Full acceptance matrix: 20 reference states, densities, 200% zoom, touch/IME, screen reader.
-2. Create-with-AI insertion path (chat + card-making skill under AI write mode).
+2. Create-with-AI insertion path: done December 22.
 3. Cross-vault library policy (history, retention, import of definitions).
 4. Composited contrast pass and 16 px mark check.

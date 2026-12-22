@@ -32,6 +32,9 @@
       "react-dom": [
         "./node_modules/@types/react-dom"
       ],
+      "defuddle": [
+        "./node_modules/defuddle/dist/index.d.ts"
+      ],
       "pele": [
         "./node_modules/pele/dist/index.d.ts"
       ],

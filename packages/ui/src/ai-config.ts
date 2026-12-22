@@ -8,8 +8,16 @@
 
 export type AiProviderKind = "openai" | "anthropic";
 
-/** Read-only offers no write tools; confirm shows each change and writes it only when the user applies it. */
-export type AiWriteMode = "read" | "confirm";
+/**
+ * Read-only offers no write tools; confirm shows each change and writes it
+ * only when the user applies it; auto writes at once, with Undo.
+ */
+export type AiWriteMode = "read" | "confirm" | "auto";
+/** When note content may go to the model: asked each time, once in each chat, or never asked. */
+export type AiShareMode = "each" | "chat" | "never";
+export type AiSearchMode = "off" | "ask" | "never";
+/** Who searches the web. "basic" needs no key and knows short facts only. */
+export type AiSearcher = "basic" | "tavily" | "exa" | "searxng" | "anthropic";
 
 export type AiConfig = {
   provider: AiProviderKind;
@@ -20,10 +28,20 @@ export type AiConfig = {
   writeMode: AiWriteMode;
   /** Send the open note with a message unless the user removes it. */
   attachOpenNote: boolean;
+  shareMode: AiShareMode;
+  /** The one address `shareMode` was chosen for; every other address asks each time. */
+  shareAddress: string;
+  searchMode: AiSearchMode;
+  searcher: AiSearcher;
+  /** The user's own SearXNG. */
+  searchUrl: string;
+  /** Show the AI's cursor moving and typing in the open note. */
+  showTyping: boolean;
 };
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
   provider: "openai", baseUrl: "", model: "", writeMode: "confirm", attachOpenNote: true,
+  shareMode: "each", shareAddress: "", searchMode: "ask", searcher: "basic", searchUrl: "", showTyping: true,
 };
 
 /** The usual address of each kind, offered as a starting point. */
@@ -47,9 +65,63 @@ function normalise(value: unknown): AiConfig {
     provider: saved.provider === "anthropic" ? "anthropic" : "openai",
     baseUrl: typeof saved.baseUrl === "string" ? saved.baseUrl.trim() : "",
     model: typeof saved.model === "string" ? saved.model.trim() : "",
-    writeMode: saved.writeMode === "read" ? "read" : "confirm",
+    // Anything unknown reads as the careful choice.
+    writeMode: one(saved.writeMode, ["read", "confirm", "auto"], "confirm"),
     attachOpenNote: saved.attachOpenNote !== false,
+    shareMode: one(saved.shareMode, ["each", "chat", "never"], "each"),
+    shareAddress: typeof saved.shareAddress === "string" ? saved.shareAddress : "",
+    searchMode: one(saved.searchMode, ["off", "ask", "never"], "ask"),
+    searcher: one(saved.searcher, ["basic", "tavily", "exa", "searxng", "anthropic"], "basic"),
+    searchUrl: typeof saved.searchUrl === "string" ? saved.searchUrl.trim() : "",
+    showTyping: saved.showTyping !== false,
   };
+}
+
+function one<T extends string>(value: unknown, options: readonly T[], fallback: T): T {
+  return options.includes(value as T) ? value as T : fallback;
+}
+
+/** The address requests go to, compared as written apart from trailing slashes. */
+export function addressOf(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "");
+}
+
+/** The provider's host, as the consent card names it. */
+export function destinationOf(baseUrl: string): string {
+  try { return new URL(baseUrl).host || baseUrl; } catch { return baseUrl; }
+}
+
+/** Whether the address is this very device. A name or another device on the network is not. */
+export function isLocalServer(baseUrl: string): boolean {
+  try {
+    const { hostname, protocol } = new URL(baseUrl);
+    return /^https?:$/.test(protocol) && (hostname === "localhost" || hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(hostname));
+  } catch { return false; }
+}
+
+/** How to ask before sending to the address in use now. A new address starts again with asking. */
+export function shareModeNow(config: AiConfig): AiShareMode {
+  return config.shareAddress === addressOf(config.baseUrl) ? config.shareMode : "each";
+}
+
+export type AiPreset = "ask" | "once" | "free";
+const PRESETS: Record<AiPreset, Pick<AiConfig, "shareMode" | "writeMode" | "searchMode">> = {
+  ask: { shareMode: "each", writeMode: "confirm", searchMode: "ask" },
+  once: { shareMode: "chat", writeMode: "auto", searchMode: "never" },
+  free: { shareMode: "never", writeMode: "auto", searchMode: "never" },
+};
+
+export function presetPatch(preset: AiPreset, config: AiConfig): Partial<AiConfig> {
+  return { ...PRESETS[preset], shareAddress: addressOf(config.baseUrl) };
+}
+
+/** The preset the settings match now, or null when they were set one by one. */
+export function presetOf(config: AiConfig): AiPreset | null {
+  const share = shareModeNow(config);
+  return (Object.keys(PRESETS) as AiPreset[]).find((name) => {
+    const preset = PRESETS[name];
+    return preset.shareMode === share && preset.writeMode === config.writeMode && preset.searchMode === config.searchMode;
+  }) ?? null;
 }
 
 let cached: { raw: string | null; config: AiConfig } | null = null;
@@ -91,7 +163,8 @@ export type SecretRecords = {
   delete(id: string): Promise<void>;
 };
 
-const RECORD = "provider-key";
+/** The model provider's key, and the web search service's. */
+export type AiKeyName = "provider" | "search";
 
 /**
  * The key encrypted with AES-GCM under a key generated as non-extractable:
@@ -99,7 +172,8 @@ const RECORD = "provider-key";
  * itself. This keeps the key out of plain-text storage, backups and disk
  * images; code running in this page could still decrypt it.
  */
-export function encryptedVault(records: SecretRecords, subtle: SubtleCrypto = globalThis.crypto.subtle): KeyVault {
+export function encryptedVault(records: SecretRecords, subtle: SubtleCrypto = globalThis.crypto.subtle, name: AiKeyName = "provider"): KeyVault {
+  const RECORD = `${name}-key`;
   return {
     async load() {
       const saved = await records.get(RECORD) as { wrap?: CryptoKey; iv?: Uint8Array<ArrayBuffer>; data?: ArrayBuffer } | undefined;
@@ -143,12 +217,13 @@ async function indexedRecords(): Promise<SecretRecords | null> {
   };
 }
 
-let vaultSource: (() => Promise<KeyVault | null>) = async () => {
+type KeyState = { vault: KeyVault | null; key: string; remembered: boolean };
+let vaultSource: ((name: AiKeyName) => Promise<KeyVault | null>) = async (name) => {
   const records = await indexedRecords();
-  return records ? encryptedVault(records) : null;
+  return records ? encryptedVault(records, undefined, name) : null;
 };
-let keyState: { vault: KeyVault | null; key: string; remembered: boolean } | null = null;
-let loading: Promise<void> | null = null;
+let keyStates: Partial<Record<AiKeyName, KeyState>> = {};
+let loading: Partial<Record<AiKeyName, Promise<void>>> = {};
 
 /**
  * Keeps the key in memory only and never tries IndexedDB: for the no-trace
@@ -160,50 +235,49 @@ export function keepAiKeyInMemory() {
 
 /** For tests: where keys are remembered (null: nowhere), and a fresh start. */
 export function setKeyVault(vault: KeyVault | null) {
-  vaultSource = async () => vault;
-  keyState = null;
-  loading = null;
+  vaultSource = async (name) => name === "provider" ? vault : null;
+  keyStates = {};
+  loading = {};
 }
 
 /** Loads a remembered key once; later calls wait for the same load. */
-export function loadAiKey(): Promise<void> {
-  if (keyState) return Promise.resolve();
-  loading ??= (async () => {
+export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
+  if (keyStates[name]) return Promise.resolve();
+  return loading[name] ??= (async () => {
     let vault: KeyVault | null = null;
     let key = "";
     try {
-      vault = await vaultSource();
+      vault = await vaultSource(name);
       key = (await vault?.load()) ?? "";
     } catch { key = ""; }
-    keyState = { vault, key, remembered: !!key };
+    keyStates[name] = { vault, key, remembered: !!key };
     changed();
   })();
-  return loading;
 }
 
 /** The key, for the request headers only. Never render it. Empty until loadAiKey has finished. */
-export function readAiKey(): string {
-  return keyState?.key ?? "";
+export function readAiKey(name: AiKeyName = "provider"): string {
+  return keyStates[name]?.key ?? "";
 }
 
-export function hasAiKey(): boolean {
-  return readAiKey().length > 0;
+export function hasAiKey(name: AiKeyName = "provider"): boolean {
+  return readAiKey(name).length > 0;
 }
 
 /** Whether a saved key is remembered on this device (encrypted) or kept for this tab only. */
-export function aiKeyRemembered(): boolean {
-  return !!keyState?.remembered;
+export function aiKeyRemembered(name: AiKeyName = "provider"): boolean {
+  return !!keyStates[name]?.remembered;
 }
 
 /** Where this device can remember a key. */
-export function aiKeyStorage(): KeyStorage {
-  return keyState?.vault ? "encrypted" : "memory";
+export function aiKeyStorage(name: AiKeyName = "provider"): KeyStorage {
+  return keyStates[name]?.vault ? "encrypted" : "memory";
 }
 
 /** Sets the key for this tab and, when `remember` is set and the device allows it, encrypted on this device. Empty removes it. */
-export async function writeAiKey(key: string, remember = true) {
-  await loadAiKey();
-  const state = keyState!;
+export async function writeAiKey(key: string, remember = true, name: AiKeyName = "provider") {
+  await loadAiKey(name);
+  const state = keyStates[name]!;
   state.key = key;
   state.remembered = false;
   try {
@@ -212,6 +286,23 @@ export async function writeAiKey(key: string, remember = true) {
       state.remembered = true;
     } else await state.vault?.clear();
   } catch { state.remembered = false; }
+  changed();
+}
+
+/** What this device learned from real answers: when the model last answered, and whether it takes images. */
+export type AiStatus = { answered?: number; images?: "yes" | "no"; searched?: number; problem?: string };
+const STATUS_KEY = "pkm-ai-status";
+const statusId = (config: AiConfig) => `${config.provider} ${addressOf(config.baseUrl)} ${config.model}`;
+
+export function readAiStatus(config: AiConfig = readAiConfig()): AiStatus {
+  try {
+    const saved = JSON.parse(storage()?.getItem(STATUS_KEY) ?? "null");
+    return saved?.id === statusId(config) ? saved.status ?? {} : {};
+  } catch { return {}; }
+}
+
+export function noteAiStatus(patch: Partial<AiStatus>, config: AiConfig = readAiConfig()) {
+  try { storage()?.setItem(STATUS_KEY, JSON.stringify({ id: statusId(config), status: { ...readAiStatus(config), ...patch } })); } catch { /* only a hint */ }
   changed();
 }
 

@@ -147,7 +147,7 @@ try {
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
   await openScreen(page, "Home");
   const tiles = page.locator(".phone-tiles");
-  assert.deepEqual((await tiles.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, "")), ["Inbox", "AI", "Graph"]);
+  assert.deepEqual((await tiles.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, "")), ["Inbox", "Graph"], "no AI tile before a model is set up (web_ai_workspace_probe.mjs covers it with one)");
   const inboxCount = Number(await tiles.getByRole("button", { name: /^Inbox/ }).locator("em.badge").textContent({ timeout: 10_000 }));
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
   assert.ok(await badge("Tasks") > 0, "the Tasks badge counts open tasks");
@@ -189,9 +189,6 @@ try {
   await page.keyboard.press("Escape");
   await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
   await page.locator(".daily-status").getByText("Saved.").waitFor();
-  await openScreen(page, "AI");
-  await page.getByRole("status").getByText("Not connected").waitFor();
-  assert.equal(await page.locator(".phone-list").count(), 0);
   // Hearth is a choice of the phone's home page, one step back closes each sheet.
   await homeMenu(page, "Home page");
   await page.getByRole("menuitemradio", { name: "Hearth", exact: true }).click();

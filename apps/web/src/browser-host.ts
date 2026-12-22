@@ -18,6 +18,7 @@ import { afterMove } from "../../../packages/ui/src/drawing-model.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
+import { aiFiles } from "./ai-files.ts";
 import { baseViewRow, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
@@ -1163,6 +1164,12 @@ export function browserHost(
       const updated = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.bytes);
       return { ...core.artifactSnapshot(updated, { kind: "file" }), fileRevision: result.revision };
     },
+    aiFiles: aiFiles({ store, revision: (bytes) => core.revision(bytes), writable: () => !readOnly, onWrite }),
+    ...(store.kind === "memory" ? {} : {
+      async noteTimes() {
+        return (await store.files()).flatMap(({ path, modified }) => modified && /\.md$/i.test(path) && !path.startsWith(".") ? [{ path, modified }] : []);
+      },
+    }),
     async planArtifactDailyAppend(source, line) {
       return core.planArtifactDailyAppend(source, line);
     },

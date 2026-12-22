@@ -91,6 +91,7 @@ const paths = {
   lock: "M6 11h12v9H6z M9 11V8a3 3 0 0 1 6 0v3",
   start: "M5 5v14 M9 12h11 M15 7l5 5-5 5",
   down: "M6 9l6 6 6-6",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3 12h18 M12 3c3.4 3 3.4 15 0 18 M12 3c-3.4 3-3.4 15 0 18",
   trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
 } as const;
 

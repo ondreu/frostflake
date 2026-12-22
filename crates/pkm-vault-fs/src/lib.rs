@@ -17,6 +17,7 @@ use pkm_objects::PropertyKindMismatch;
 use staging::StagedFile;
 
 mod access;
+mod ai_files;
 mod app_vaults;
 mod attachments;
 mod audit;
