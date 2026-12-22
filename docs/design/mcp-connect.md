@@ -404,6 +404,12 @@ the default simple without locking anyone in.
 
 ### 6.6 Agents and chats: dedicated chat tools, optional agent node
 
+**Built December 22, 2026, with two changes to the text below.** Conversations
+with an agent are in the vault and sync; only the in-app chat with a model
+stays on the device. The runner (`crates/pkm-agents`) lives in the desktop app
+and in `pkm-mcp --agents`, not in the zero-knowledge sync server. See
+[ai-workspace.md](ai-workspace.md).
+
 **Chats live in `.frostflake/chats/`** (device-local chat store) and
 are exposed to agents through dedicated MCP chat tools —
 `list_chats`, `read_chat`, `append_chat_reply` — never by listing
@@ -526,6 +532,9 @@ meter, or add accounts to the relay.
 ## 7. OAuth design (device AS)
 
 ### 7.0 AI write access: one setting, three modes (decision 7, updated 2026-12-12)
+
+**Updated December 22, 2026 (user):** the in-app chat offers Read only, Ask
+first (default) and Write at once, as one part of "How much it asks".
 
 AI write access is **one setting with three modes**, applied per
 connector (MCP clients, cloud connectors, remote agents) and also

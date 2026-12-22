@@ -7,18 +7,18 @@ const src = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta
 const apply = (value: string, edit: TextEdit) => value.slice(0, edit.from) + edit.text + value.slice(edit.to);
 
 test("PR #171 review 1: the Composer keeps unsent text outside the mounted component", () => {
-  const source = src("agent-dock.tsx");
-  const store = source.indexOf("const composerDrafts = new Map<string, string>()");
-  const composer = source.indexOf("function Composer(");
+  const source = src("ai-composer.tsx");
+  const store = source.indexOf("const drafts = new Map<string, Draft>()");
+  const composer = source.indexOf("export function Composer(");
   assert.ok(store >= 0 && store < composer, "a module-level draft store lives outside Composer");
-  assert.match(source, /composerDraftKey\(conversation\?\.id\)/, "the draft belongs to the conversation, so opening another note keeps it");
-  assert.match(source, /useState\(\(\) => readComposerDraft\(key\)\)/, "Composer restores the draft when it mounts");
-  assert.match(source, /useEffect\(\(\) => \{ setTextState\(readComposerDraft\(key\)\); \}, \[key\]\)/,
+  assert.match(source, /`chat:\$\{conversation\.id\}`/, "the draft belongs to the conversation, so opening another note keeps it");
+  assert.match(source, /useState<Draft>\(\(\) => drafts\.get\(key\) \?\? EMPTY\)/, "Composer restores the draft when it mounts");
+  assert.match(source, /useEffect\(\(\) => \{ setDraftState\(drafts\.get\(key\) \?\? EMPTY\); \}, \[key\]\)/,
     "Composer restores the draft when the conversation changes");
-  assert.match(source, /writeComposerDraft\(key, next\)/, "typing keeps the draft in the store");
-  const send = /async function send\(message = text\) \{([\s\S]*?)\n  \}/.exec(source);
+  assert.match(source, /drafts\.set\(key, next\)/, "typing keeps the draft in the store");
+  const send = /async function send\(\) \{([\s\S]*?)\n  \}/.exec(source);
   assert.ok(send, "Composer has a send function");
-  assert.match(send[1], /setText\(""\)/, "sending clears the draft");
+  assert.match(send[1], /setDraft\(EMPTY\)/, "sending clears the draft");
 });
 
 test("PR #171 review 2: phone capture reads its draft again when vaultKey changes", () => {

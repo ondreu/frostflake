@@ -1,3 +1,4 @@
+pub mod ai_files;
 pub mod artifact;
 pub mod artifact_state;
 pub mod at_rest;

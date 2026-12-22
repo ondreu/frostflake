@@ -1,16 +1,22 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
-import { writeAiConfig } from "./ai-config";
-import {
-  chatState, currentConversation, decideChange, decideShare, deleteChat, newChat, selectChat, sendMessage, stopChat, subscribeChat,
-  undoChange, type Entry,
-} from "./ai-chat-store";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { agentTitle, agentsView, refreshAgents, seenText, type AgentChat } from "./ai-agents";
+import { currentConversation, deleteChat, newChat, selectChat, sendMessage, type Conversation } from "./ai-chat-store";
+import { splitEventPath, CHATS_FOLDER } from "./ai-files";
+import { Composer } from "./ai-composer";
+import { onOpenAi, takeAiTarget, type AiPage } from "./ai-open";
 import { useAiSetup } from "./ai-settings";
-import { resolvePath, toolSpecs } from "./ai-tools";
-import { CardMarkdown } from "./canvas-card";
+import { AgentThread, Thread } from "./ai-thread";
+import { setWho, useAiVisible, useChat, useWho } from "./ai-view";
+import { useAgents } from "./agent-lines";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { SheetMenu } from "./phone-sheet";
 import { useSettings } from "./settings";
+import "./ai.css";
+
+const AiPages = lazy(() => import("./ai-pages"));
+const AddAgent = lazy(() => import("./ai-add-agent"));
 
 export const aiLabel = t("ai.title", "AI");
 export const disconnected = t("ai.notConnected", "Not connected");
@@ -20,34 +26,17 @@ export type AgentProps = {
   host: NoteHost;
   /** The note open in the editor, offered as context. */
   notePath?: string | null;
+  canWrite?: boolean;
   onOpen: (path: string) => void;
   /** A change was written or undone in this note. */
   onChanged?: (path: string) => void;
+  /** Adds a card to Hearth; absent where Hearth is off or read-only. */
+  onHearth?: (card: { title: string; source: string }) => void;
 };
 
 function useOpenAiSettings() {
   const { open } = useSettings();
   return () => open("ai");
-}
-
-function useChat() {
-  return useSyncExternalStore(subscribeChat, chatState, chatState);
-}
-
-const plannedTools: { icon: "file" | "link"; label: string }[] = [
-  { icon: "file", label: t("ai.skills", "Skills") },
-  { icon: "link", label: t("ai.connections", "Connections") },
-];
-
-/** Unsent Composer text lives outside the mounted component, per conversation; it stays when another note is opened. */
-const composerDrafts = new Map<string, string>();
-function composerDraftKey(conversationId: string | null | undefined): string {
-  return conversationId ? `chat:${conversationId}` : "new";
-}
-function readComposerDraft(key: string): string { return composerDrafts.get(key) ?? ""; }
-function writeComposerDraft(key: string, text: string): void {
-  if (text) composerDrafts.set(key, text);
-  else composerDrafts.delete(key);
 }
 
 const STARTERS = [
@@ -57,309 +46,246 @@ const STARTERS = [
   { label: t("ai.starter.organise", "Tidy up a folder"), prompt: "Look at my vault's folders and tags and suggest how to organise them better. Do not change anything yet.", note: false },
 ];
 
-function Diff({ before, after }: { before: string; after: string }) {
-  return <div className="ai-diff">
-    {before && <pre className="ai-diff-before" aria-label={t("ai.change.before", "Before")}>{before}</pre>}
-    <pre className="ai-diff-after" aria-label={t("ai.change.after", "After")}>{after}</pre>
-  </div>;
-}
-
-function ChangeCard({ entry, onOpen, onChanged }: { entry: Extract<Entry, { kind: "change" }>; onOpen: (path: string) => void; onChanged?: (path: string) => void }) {
-  const status: Record<string, string> = {
-    pending: t("ai.change.pending", "Waiting for you"),
-    applying: t("ai.change.applying", "Writing…"),
-    applied: t("ai.change.applied", "Applied"),
-    declined: t("ai.change.declined", "Not applied"),
-    undone: t("ai.change.undone", "Undone"),
-    failed: t("ai.change.failed", "Could not be written"),
-  };
-  const isMove = entry.title.startsWith("Move ");
-  return (
-    <article className={`ai-change ${entry.status}`} aria-label={entry.title}>
-      <header>
-        <Icon name="file" />
-        <b>{entry.title}</b>
-        <small role="status">{status[entry.status]}</small>
-      </header>
-      {isMove ? <p className="ai-change-move">{entry.preview.before} → {entry.preview.after}</p>
-        : <Diff before={entry.preview.before} after={entry.preview.after} />}
-      {entry.note && <p className="ai-change-note">{entry.note}</p>}
-      <footer>
-        {entry.status === "pending" && <>
-          <button type="button" className="primary" onClick={() => void decideChange(entry.id, true)}>{t("ai.change.apply", "Apply")}</button>
-          <button type="button" className="secondary" onClick={() => void decideChange(entry.id, false)}>{t("ai.change.discard", "Discard")}</button>
-        </>}
-        {entry.status === "applied" && entry.canUndo && <button type="button" className="secondary"
-          onClick={() => void undoChange(entry.id, onChanged)}>{t("ai.change.undo", "Undo")}</button>}
-        {(entry.status === "applied" || entry.status === "undone") && !isMove && <button type="button" className="link"
-          onClick={() => onOpen(entry.preview.path)}>{t("ai.change.open", "Open note")}</button>}
-      </footer>
-    </article>
-  );
-}
-
-/** "1,234 characters", the size a consent card names. */
-function characters(count: number): string {
-  return count === 1 ? t("ai.share.char", "1 character") : t("ai.share.chars", "{count} characters", { count: count.toLocaleString("en-US") });
-}
-
-/** Which vault content would leave the device, to which host, and how much; nothing goes until Send. */
-function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>; onOpen: (path: string) => void }) {
-  const total = entry.items.reduce((sum, item) => sum + item.size, 0);
-  const title = entry.status === "pending" ? t("ai.share.ask", "Send to {host}?", { host: entry.destination })
-    : entry.status === "sent" ? t("ai.share.sent", "Sent to {host}", { host: entry.destination })
-    : t("ai.share.withheld", "Not sent to {host}", { host: entry.destination });
-  return (
-    <article className={`ai-share ${entry.status}`} aria-label={title}>
-      <header><Icon name="shield" /><b>{title}</b><small>{characters(total)}</small></header>
-      {entry.previous && <p className="ai-share-note">{t("ai.share.previous",
-        "This conversation was sent to {host} until now. The address changed, so what it holds is asked about again.", { host: entry.previous })}</p>}
-      <ul>{entry.items.map((item, index) => <li key={index}>
-        <span>{item.label}</span>
-        {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>
-          {(path.split("/").pop() ?? path).replace(/\.md$/, "")}</button>)}
-        {item.paths.length > 6 && <small>+{item.paths.length - 6}</small>}
-        <small className="ai-share-size">{characters(item.size)}</small>
-      </li>)}</ul>
-      {entry.status === "pending" && <footer>
-        <button type="button" className="primary" onClick={() => decideShare(entry.id, true)}>{t("ai.share.send", "Send")}</button>
-        <button type="button" className="secondary" onClick={() => decideShare(entry.id, false)}>{t("ai.share.keep", "Don't send")}</button>
-      </footer>}
-    </article>
-  );
-}
-
-function Message({ entry, host, notePath, follow, onOpen, onChanged }: {
-  entry: Entry; host: NoteHost; notePath: string; follow: (target: string) => void; onOpen: (path: string) => void; onChanged?: (path: string) => void;
-}) {
-  const ctx = useMemo(() => ({
-    host, notePath, settings: { relativeDates: false, loadRemote: false }, follow, openPath: (path: string) => onOpen(path),
-  }), [host, notePath, follow, onOpen]);
-  switch (entry.kind) {
-    case "user":
-      return <div className="ai-msg user">
-        {entry.attached && <span className="ai-attached"><Icon name="file" />{entry.attached.replace(/\.md$/, "")}</span>}
-        <p>{entry.text}</p>
-      </div>;
-    case "assistant":
-      return <div className="ai-msg assistant" aria-busy={entry.streaming || undefined}>
-        {entry.streaming ? <p className="ai-streaming">{entry.text}</p> : <CardMarkdown text={entry.text} ctx={ctx} />}
-      </div>;
-    case "activity":
-      return <div className="ai-activity"><Icon name="search" /><span>{entry.label}</span>
-        {entry.paths.slice(0, 4).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>
-          {(path.split("/").pop() ?? path).replace(/\.md$/, "")}</button>)}
-        {entry.paths.length > 4 && <small>+{entry.paths.length - 4}</small>}
-      </div>;
-    case "change":
-      return <ChangeCard entry={entry} onOpen={onOpen} onChanged={onChanged} />;
-    case "share":
-      return <ShareCard entry={entry} onOpen={onOpen} />;
-    case "error":
-      return <p className="ai-error" role="alert">{entry.text}</p>;
-  }
-}
-
-function Thread({ entries, host, notePath, onOpen, onChanged, compact = false }: {
-  entries: Entry[]; host: NoteHost; notePath: string; onOpen: (path: string) => void; onChanged?: (path: string) => void; compact?: boolean;
-}) {
-  const end = useRef<HTMLDivElement>(null);
-  const follow = useMemo(() => (target: string) => {
-    void resolvePath(host, target).then((path) => { if (path) onOpen(path); });
-  }, [host, onOpen]);
-  const last = entries[entries.length - 1];
-  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [entries.length, last?.kind === "assistant" ? last.text.length : 0]);
-  return <div className={`ai-messages${compact ? " compact" : ""}`} role="log" aria-label={t("ai.messages", "Messages")} aria-live="polite">
-    {entries.map((entry) => <Message key={entry.id} entry={entry} host={host} notePath={notePath} follow={follow} onOpen={onOpen} onChanged={onChanged} />)}
-    <div ref={end} />
-  </div>;
-}
-
-function Composer({ host, notePath, onChanged, ready, onSetup, compact = false, autoFocus = false }: {
-  host: NoteHost; notePath?: string | null; onChanged?: (path: string) => void; ready: boolean; onSetup?: () => void; compact?: boolean; autoFocus?: boolean;
-}) {
-  const { config } = useAiSetup();
-  const { running } = useChat();
-  const conversation = currentConversation();
-  const key = composerDraftKey(conversation?.id);
-  const [text, setTextState] = useState(() => readComposerDraft(key));
-  const setText = (next: string) => { setTextState(next); writeComposerDraft(key, next); };
-  useEffect(() => { setTextState(readComposerDraft(key)); }, [key]);
-  const [skipNote, setSkipNote] = useState<string | null>(null);
-  const attach = ready && config.attachOpenNote && notePath && /\.md$/i.test(notePath) && skipNote !== notePath ? notePath : null;
-  async function send(message = text) {
-    if (!ready || running || !message.trim()) return;
-    setText("");
-    const note = attach ? await host.readNote(attach).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
-    await sendMessage({ host, text: message, note, changed: onChanged });
-  }
-  function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void send();
-    }
-  }
-  return (
-    <form className={`ai-composer${compact ? " compact" : ""}`} onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <textarea aria-label={t("ai.message", "Message")} rows={compact ? 1 : 2} value={text} disabled={!ready} autoFocus={autoFocus}
-        placeholder={ready ? t("ai.placeholder", "Ask about your notes, or ask for a change…") : t("ai.notConnectedHint", "Connect a model in Settings → AI to chat.")}
-        onChange={(event) => setText(event.currentTarget.value)} onKeyDown={onKey} />
-      <div className="ai-composer-foot">
-        {attach ? <span className="ai-attach-chip"><Icon name="file" />{attach.split("/").pop()?.replace(/\.md$/, "")}
-          <button type="button" className="icobtn" aria-label={t("ai.detach", "Don't send the open note")} onClick={() => setSkipNote(attach)}><Icon name="x" /></button>
-        </span> : <small>{ready
-          ? config.writeMode === "read" ? t("ai.mode.readShort", "Read only") : t("ai.mode.confirmShort", "Changes wait for you")
-          : <button type="button" className="link" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>}</small>}
-        {running
-          ? <button type="button" className="secondary ai-stop" onClick={stopChat}><Icon name="square" />{t("ai.stop", "Stop")}</button>
-          : <button type="submit" className="icobtn ai-send" disabled={!ready || !text.trim()} aria-label={t("ai.send", "Send message")}><Icon name="arrowUp" /></button>}
-      </div>
-    </form>
-  );
-}
-
-function ToolsPanel({ host, onSetup }: { host: NoteHost; onSetup?: () => void }) {
-  const { config } = useAiSetup();
-  const tools = toolSpecs(host, config.writeMode);
-  return <div className="ai-tools-list" role="region" aria-label={t("ai.tools", "Tools")}>
-    <p>{config.writeMode === "read" ? t("ai.tools.read", "The AI can read and search; changing notes is off.")
-      : t("ai.tools.write", "Every change shows up as a card first.")}</p>
-    <ul>{tools.map((tool) => <li key={tool.name}><code>{tool.name}</code></li>)}</ul>
-    <div className="seg" role="group" aria-label={t("ai.writes", "AI changes")}>
-      {(["read", "confirm"] as const).map((mode) => <button key={mode} type="button" aria-pressed={config.writeMode === mode}
-        onClick={() => writeAiConfig({ writeMode: mode })}>{mode === "read" ? t("ai.mode.read", "Read only") : t("ai.mode.confirm", "Ask first")}</button>)}
-    </div>
-    {onSetup && <button type="button" className="link" onClick={onSetup}>{t("ai.settings", "AI settings")}</button>}
-  </div>;
-}
-
-export function AgentWorkspace({ phone = false, host, notePath = null, onOpen, onChanged }: AgentProps & { phone?: boolean }) {
-  const onSetup = useOpenAiSettings();
-  const { ready, config } = useAiSetup();
+function Starters({ host, notePath, onChanged, onlyNote = false }: AgentProps & { onlyNote?: boolean }) {
   const chat = useChat();
-  const conversation = currentConversation();
-  const [history, setHistory] = useState(!phone);
-  const [tools, setTools] = useState(false);
-  const [query, setQuery] = useState("");
-  const historyTitle = t("ai.conversations", "Conversations");
-  const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
-  const shown = chat.conversations.filter((item) => item.entries.length && (!query || item.title.toLowerCase().includes(query.toLowerCase())));
-  const open = (path: string) => { onOpen(path); };
-  const pick = (id: string | null) => { if (id) selectChat(id); else newChat(); if (phone) setHistory(false); };
-  async function starter(prompt: string, withNote: boolean) {
-    if (!ready || chat.running) return;
-    const note = withNote && notePath && /\.md$/i.test(notePath)
-      ? await host.readNote(notePath).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
+  const isNote = !!notePath && /\.md$/i.test(notePath);
+  // What needs a note is offered only while one is open.
+  const shown = STARTERS.filter((item) => item.note ? isNote : !onlyNote);
+  async function start(prompt: string, withNote: boolean) {
+    if (chat.running) return;
+    const note = withNote && isNote
+      ? await host.readNote(notePath!).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
     await sendMessage({ host, text: prompt, note, changed: onChanged });
   }
-  const status = !ready ? disconnected : chat.running ? t("ai.thinking", "Working…") : config.model;
+  return <div className="ai-starters">{shown.map((item) => <button key={item.label} type="button" disabled={chat.running}
+    onClick={() => void start(item.prompt, item.note)}><Icon name="chat" /><span>{item.label}</span><Icon name="chevron" /></button>)}</div>;
+}
+
+/** Who the chat talks to, whether it is there, and the menu to choose another. */
+function WhoPicker({ host, canWrite, onAddAgent, onSetup }: { host: NoteHost; canWrite: boolean; onAddAgent: () => void; onSetup: () => void }) {
+  const { ready, config } = useAiSetup();
+  const chat = useChat();
+  const { cards } = useAgents(host);
+  const who = useWho();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  const phone = !!document.querySelector(".phone-shell");
+  const card = cards.find((item) => item.name === who.agent);
+  const status = who.agent ? `${agentTitle(card, who.agent)}, ${seenText(card).text.replace(/^Seen|^Not/, (word) => word.toLowerCase())}`
+    : !ready ? disconnected : chat.running ? t("ai.thinking", "Working…") : config.model;
+  if (!cards.length && !(host.aiFiles && canWrite)) return <small role="status">{status}</small>;
+  const pick = (agent: string | null) => { setOpen(false); if (agent !== who.agent) setWho({ agent, chat: null }); };
+  const items = [
+    ready ? { id: "model", label: config.model, hint: t("ai.who.now", "answers now"), icon: "spark" as const, checked: !who.agent, onSelect: () => pick(null) }
+      : { id: "setup", label: t("ai.setup", "Set up AI"), hint: undefined, icon: "spark" as const, checked: false, onSelect: () => { setOpen(false); onSetup(); } },
+    ...cards.map((item) => ({ id: item.name, label: agentTitle(item, item.name), hint: seenText(item).text, icon: "server" as const, checked: who.agent === item.name, onSelect: () => pick(item.name) })),
+    ...(host.aiFiles && canWrite ? [{ id: "add", label: t("agents.addMenu", "Add an agent…"), hint: undefined, icon: "plus" as const, checked: false, onSelect: () => { setOpen(false); onAddAgent(); } }] : []),
+  ];
+  return <div className="ai-plus ai-who" ref={box} onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); setOpen(false); } }}>
+    <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={t("ai.who", "Who answers: {name}", { name: status })} onClick={() => setOpen(!open)}><small role="status">{status}</small><Icon name="chevron" /></button>
+    {open && !phone && <div className="ai-menu down start" role="menu" aria-label={t("connections.who", "Who answers")}>{items.map((item) =>
+      <button key={item.id} type="button" role="menuitemradio" aria-checked={item.checked} onClick={item.onSelect}><Icon name={item.checked ? "check" : item.icon} /><span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</button>)}</div>}
+    {open && phone && <SheetMenu title={t("connections.who", "Who answers")} items={items} onClose={() => setOpen(false)} />}
+  </div>;
+}
+
+/** The shown conversation, with the model or with an agent. */
+function useShown(host: NoteHost) {
+  useChat();
+  const who = useWho();
+  const { cards, chats } = useAgents(host);
+  const agentChat = who.agent && who.chat ? chats.find((item) => item.id === who.chat) ?? null : null;
+  const name = who.agent ? cards.find((card) => card.name === who.agent)?.label || who.agent : "";
+  return { who, name, agentChat, conversation: who.agent ? null : currentConversation() };
+}
+
+function Shown({ compact = false, last, ...props }: AgentProps & { compact?: boolean; last?: number }) {
+  const { agentChat, name, conversation } = useShown(props.host);
+  const shared = { host: props.host, notePath: props.notePath ?? "", onOpen: props.onOpen, onChanged: props.onChanged, onHearth: props.onHearth, compact };
+  if (agentChat) return <AgentThread key={agentChat.id} chat={agentChat} name={name} {...shared} />;
+  if (conversation?.entries.length) return <Thread key={conversation.id} entries={last ? conversation.entries.slice(-last) : conversation.entries} {...shared} />;
+  return null;
+}
+
+/** Moves every message of an agent conversation to the vault's Trash. */
+async function trashChat(host: NoteHost, chat: AgentChat) {
+  const paths = (await host.aiFiles!.list(CHATS_FOLDER)).filter((path) => splitEventPath(path)?.chat === chat.id);
+  const files = await host.aiFiles!.read(paths);
+  for (const [index, path] of paths.entries()) if (files[index]) await host.aiFiles!.trash(path, files[index]!.revision);
+  await refreshAgents(host);
+}
+
+export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone?: boolean }) {
+  const { host, notePath = null, canWrite = true, onOpen, onChanged } = props;
+  const onSetup = useOpenAiSettings();
+  const { ready } = useAiSetup();
+  const visible = useAiVisible(host);
+  const chat = useChat();
+  const { chats } = useAgents(host);
+  const { who, name, agentChat, conversation } = useShown(host);
+  const [page, setPage] = useState<AiPage>("chat");
+  const [history, setHistory] = useState(!phone);
+  const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [problem, setProblem] = useState("");
+  const historyTitle = t("ai.conversations", "Conversations");
+  const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
+
+  useEffect(() => {
+    const arrive = () => {
+      const target = takeAiTarget();
+      if (!target) return;
+      if (target.addAgent) setAdding(true);
+      if (target.page) setPage(target.page);
+      if (target.chat) {
+        setPage("chat");
+        const fresh = /^new:(.+)$/.exec(target.chat)?.[1];
+        const found = agentsView(host).chats.find((item) => item.id === target.chat);
+        if (fresh) setWho({ agent: fresh, chat: null });
+        else if (found) setWho({ agent: found.agent, chat: found.id });
+      }
+      if (phone) setHistory(false);
+    };
+    arrive();
+    return onOpenAi(arrive);
+  }, [host, phone]);
+
+  type Row = { id: string; title: string; updated: number; model?: Conversation; agent?: AgentChat };
+  const rows: Row[] = [
+    ...chat.conversations.filter((item) => item.entries.length).map((item) => ({ id: item.id, title: item.title, updated: item.updated, model: item })),
+    ...chats.map((item) => ({ id: item.id, title: item.title, updated: item.updated, agent: item })),
+  ].filter((item) => !query || item.title.toLowerCase().includes(query.toLowerCase())).sort((a, b) => b.updated - a.updated);
+  const here = page === "chat" ? who.agent ? who.chat : conversation?.id : null;
+  const go = (next: AiPage) => { setPage(next); if (phone) setHistory(false); };
+  function fresh() { if (who.agent) setWho({ agent: who.agent, chat: null }); else newChat(); go("chat"); }
+  function pick(row: Row) {
+    if (row.agent) setWho({ agent: row.agent.agent, chat: row.id });
+    else { setWho({ agent: null, chat: null }); selectChat(row.id); }
+    go("chat");
+  }
+  function remove(row: Row) {
+    if (row.model) deleteChat(row.id);
+    else void trashChat(host, row.agent!).then(() => { if (who.chat === row.id) setWho({ agent: who.agent, chat: null }); }, (error) => setProblem((error as Error)?.message ?? String(error)));
+  }
+  const canChat = ready || !!who.agent;
+  const pages: { page: AiPage; icon: "spark" | "link" | "board"; label: string }[] = [
+    ...(host.aiFiles ? [{ page: "skills" as const, icon: "spark" as const, label: t("ai.skills", "Skills") }] : []),
+    { page: "connections", icon: "link", label: t("ai.connections", "Connections") },
+    ...(host.aiFiles ? [{ page: "work" as const, icon: "board" as const, label: t("agents.work", "Agent work") }] : []),
+  ];
+  const attention = chats.filter((item) => item.state === "needs_you").length;
+  const showHistory = history && visible;
+  const title = page !== "chat" ? pages.find((item) => item.page === page)?.label : who.agent ? agentChat?.title ?? name : conversation?.title ?? aiLabel;
   return (
-    <section className={`ai-workspace${phone ? " phone" : ""}${history ? " history-open" : ""}`} aria-label={aiLabel}>
-      {history && <aside aria-label={historyTitle} className="ai-history">
+    <section className={`ai-workspace${phone ? " phone" : ""}${showHistory ? " history-open" : ""}`} aria-label={aiLabel}>
+      {showHistory && <aside aria-label={historyTitle} className="ai-history">
         <header className="ai-history-head">
           {phone && <button type="button" className="icobtn" aria-label={t("ai.backToChat", "Back to chat")}
             title={t("ai.backToChat", "Back to chat")} onClick={() => setHistory(false)}><Icon name="chevron" className="ai-back" /></button>}
           <h2>{historyTitle}</h2>
           <button type="button" className="icobtn" aria-label={t("ai.newChat", "New chat")} title={t("ai.newChat", "New chat")}
-            disabled={!ready || chat.running} onClick={() => pick(null)}><Icon name="plus" /></button>
+            disabled={!canChat || (chat.running && !who.agent)} onClick={fresh}><Icon name="plus" /></button>
         </header>
         <label className="ai-history-search"><Icon name="search" />
           <input aria-label={t("ai.searchChats", "Search conversations")} placeholder={t("ai.searchChats", "Search conversations")}
-            value={query} onChange={(event) => setQuery(event.currentTarget.value)} disabled={!chat.conversations.length} />
+            value={query} onChange={(event) => setQuery(event.currentTarget.value)} disabled={!query && !rows.length} />
         </label>
-        {shown.length ? <ul className="ai-history-list">
-          {shown.map((item) => <li key={item.id} className={item.id === chat.currentId ? "current" : undefined}>
-            <button type="button" className="ai-history-item" aria-current={item.id === chat.currentId || undefined}
-              disabled={chat.running} onClick={() => pick(item.id)}>{item.title}</button>
-            <button type="button" className="icobtn" aria-label={t("ai.deleteChat", "Delete {title}", { title: item.title })}
-              disabled={chat.running && item.id === chat.currentId} onClick={() => deleteChat(item.id)}><Icon name="trash" /></button>
+        {problem && <p className="ai-error" role="alert">{problem}</p>}
+        {rows.length ? <ul className="ai-history-list">
+          {rows.map((item) => <li key={item.id} className={item.id === here ? "current" : undefined}>
+            <button type="button" className="ai-history-item" aria-current={item.id === here || undefined} title={item.agent ? agentTitle(undefined, item.agent.agent) : undefined}
+              disabled={chat.running && !!item.model} onClick={() => pick(item)}>{item.agent && <Icon name="server" />}<span>{item.title}</span></button>
+            {(item.model || canWrite) && <button type="button" className="icobtn" aria-label={t("ai.deleteChat", "Delete {title}", { title: item.title })}
+              disabled={chat.running && item.id === chat.currentId} onClick={() => remove(item)}><Icon name="trash" /></button>}
           </li>)}
         </ul> : <p className="ai-history-empty">{t("ai.history.empty", "No conversations yet")}</p>}
-        <div className="ai-history-foot">
-          <small className="ai-history-label">{t("ai.workspaceTools", "Workspace")}</small>
-          <button type="button" aria-expanded={tools} onClick={() => setTools(!tools)} disabled={!ready}><Icon name="list" /><span>{t("ai.tools", "Tools")}</span></button>
-          {tools && ready && <ToolsPanel host={host} onSetup={onSetup} />}
-          {plannedTools.map(({ icon, label }) => <button key={label} type="button" disabled>
-            <Icon name={icon} /><span>{label}</span><small className="ai-planned-tag">{t("ai.planned", "Planned")}</small>
-          </button>)}
-          <button type="button" onClick={onSetup} disabled={!onSetup}><Icon name="gear" /><span>{t("ai.settings", "AI settings")}</span></button>
-        </div>
+        <nav className="ai-history-foot" aria-label={t("ai.workspaceTools", "Workspace")}>
+          {pages.map((item) => <button key={item.page} type="button" className={page === item.page ? "on" : undefined} aria-current={page === item.page ? "page" : undefined}
+            onClick={() => go(page === item.page ? "chat" : item.page)}><Icon name={item.icon} /><span>{item.label}</span>
+            {item.page === "work" && attention > 0 && <small className="ai-badge" aria-label={t("agents.needYou", "{count} need you", { count: String(attention) })}>{attention}</small>}</button>)}
+          <button type="button" onClick={onSetup}><Icon name="gear" /><span>{t("ai.settings", "AI settings")}</span></button>
+        </nav>
       </aside>}
       <div className="ai-thread">
         <header className="ai-thread-head">
-          <button type="button" className="icobtn" aria-label={historyTitle} title={historyTitle}
-            aria-expanded={history} onClick={() => setHistory(!history)}><Icon name="panel" /></button>
-          <div className="ai-thread-title"><b>{conversation?.title ?? aiLabel}</b><small role="status">{status}</small></div>
-          {ready && conversation && <button type="button" className="icobtn" aria-label={t("ai.newChat", "New chat")} title={t("ai.newChat", "New chat")}
-            disabled={chat.running} onClick={() => pick(null)}><Icon name="plus" /></button>}
+          {visible && <button type="button" className="icobtn" aria-label={historyTitle} title={historyTitle}
+            aria-expanded={showHistory} onClick={() => setHistory(!history)}><Icon name="panel" /></button>}
+          <div className="ai-thread-title"><b>{title}</b>
+            {page === "chat" && visible && <WhoPicker host={host} canWrite={canWrite} onAddAgent={() => setAdding(true)} onSetup={onSetup} />}</div>
+          {page !== "chat" ? <button type="button" className="secondary" onClick={() => setPage("chat")}>{t("ai.backToChat", "Back to chat")}</button>
+            : canChat && (conversation || agentChat) && <button type="button" className="icobtn" aria-label={t("ai.newChat", "New chat")} title={t("ai.newChat", "New chat")}
+              disabled={chat.running && !who.agent} onClick={fresh}><Icon name="plus" /></button>}
         </header>
-        {conversation?.entries.length
-          ? <Thread entries={conversation.entries} host={host} notePath={notePath ?? ""} onOpen={open} onChanged={onChanged} />
-          : <div className="ai-home">
-            <img className="ai-mark" src={mark} alt="" />
-            <h2>{t("ai.greeting", "What are we thinking about?")}</h2>
-            <p>{ready
-              ? t("ai.greetingReady", "Ask about your notes, draft something new, or ask for changes. It searches and reads your vault; every change shows up for you first.")
-              : t("ai.greetingSetup", "Connect a model to chat with your notes: a local server such as Ollama, or a provider with your key.")}</p>
-            {!ready && onSetup && <button type="button" className="primary" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>}
-            <div className="ai-starters">
-              {STARTERS.map((starterItem) => <button key={starterItem.label} type="button" disabled={!ready || chat.running || (starterItem.note && !notePath)}
-                onClick={() => void starter(starterItem.prompt, starterItem.note)}>
-                <Icon name="chat" /><span>{starterItem.label}</span><Icon name="chevron" />
-              </button>)}
-            </div>
-          </div>}
-        <Composer host={host} notePath={notePath} onChanged={onChanged} ready={ready} onSetup={onSetup} />
+        {page !== "chat" ? <Suspense fallback={<p className="ai-quiet ai-page">{t("common.loading", "Loading…")}</p>}>
+          <AiPages page={page} host={host} notePath={notePath} canWrite={canWrite} onOpen={onOpen} onChanged={onChanged} onSetup={onSetup} onAddAgent={() => setAdding(true)} /></Suspense>
+          : <>
+            {agentChat || conversation?.entries.length ? <Shown {...props} />
+              : <div className="ai-home">
+                <img className="ai-mark" src={mark} alt="" />
+                <h2>{who.agent ? t("agents.greeting", "What should {name} do?", { name }) : t("ai.greeting", "What are we thinking about?")}</h2>
+                <p>{who.agent ? t("agents.greetingText", "Your message is kept in this vault and reaches it by sync. The answer comes back the same way, even when you close the app.")
+                  : ready ? t("ai.greetingReady2", "Ask about your notes, draft something new, or ask for changes. It searches and reads your vault.")
+                  : t("ai.greetingSetup", "Connect a model to chat with your notes: a local server such as Ollama, or a provider with your key.")}</p>
+                {!canChat && <div className="ai-page-actions"><button type="button" className="primary" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>
+                  {host.aiFiles && canWrite && <button type="button" className="link" onClick={() => setAdding(true)}>{t("agents.addInstead", "Add an agent instead")}</button>}</div>}
+                {ready && !who.agent && <Starters {...props} />}
+              </div>}
+            {canChat && <Composer host={host} notePath={notePath} onChanged={onChanged} ready={ready} />}
+          </>}
       </div>
+      {adding && <Suspense fallback={null}><AddAgent host={host} onClose={() => setAdding(false)} /></Suspense>}
     </section>
   );
 }
 
 /** The same conversation in the phone's sheet over a note, with that note attached. */
-export function AgentSheetBody({ host, notePath, onOpen, onChanged }: AgentProps) {
-  const onSetup = useOpenAiSettings();
-  const chat = useChat();
-  const conversation = currentConversation();
-  async function starter(prompt: string) {
-    if (chat.running) return;
-    const note = notePath && /\.md$/i.test(notePath)
-      ? await host.readNote(notePath).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
-    await sendMessage({ host, text: prompt, note, changed: onChanged });
-  }
+export function AgentSheetBody(props: AgentProps) {
+  const { agentChat, conversation, who } = useShown(props.host);
+  const { ready } = useAiSetup();
   return <div className="agent-sheet">
-    {conversation?.entries.length
-      ? <Thread entries={conversation.entries} host={host} notePath={notePath ?? ""} onOpen={onOpen} onChanged={onChanged} compact />
-      : <div className="ai-starters">
-        {STARTERS.filter((item) => item.note).map((item) => <button key={item.label} type="button" disabled={chat.running || !notePath}
-          onClick={() => void starter(item.prompt)}><Icon name="chat" /><span>{item.label}</span></button>)}
-      </div>}
-    <Composer host={host} notePath={notePath} onChanged={onChanged} ready onSetup={onSetup} compact />
+    {agentChat || conversation?.entries.length ? <Shown {...props} compact /> : ready && !who.agent ? <Starters {...props} onlyNote /> : <div />}
+    <Composer host={props.host} notePath={props.notePath} onChanged={props.onChanged} ready={ready} compact />
   </div>;
 }
 
-/** The chat under the context panel; shown only while a model is set up. */
-export function AgentDock({ open, onToggle, onExpand, host, notePath, onOpen, onChanged }: AgentProps & {
+/** The chat under the context panel; shown only while someone can answer. */
+export function AgentDock({ open, onToggle, onExpand, ...props }: AgentProps & {
   open: boolean; onToggle: () => void; onExpand: () => void;
 }) {
-  const onSetup = useOpenAiSettings();
-  const { config } = useAiSetup();
+  const { config, ready } = useAiSetup();
   const chat = useChat();
-  const conversation = currentConversation();
+  const { agentChat, conversation, name } = useShown(props.host);
   const expand = t("ai.openWorkspace", "Open AI workspace");
   return (
     <section className="agent-dock panel" aria-label={aiLabel}>
       <div className="agent-header">
         <button type="button" className="agent-toggle" aria-expanded={open} onClick={onToggle}>
-          <Icon name="chat" /><b>{aiLabel}</b><small>{chat.running ? t("ai.thinking", "Working…") : config.model}</small><Icon name="chevron" />
+          <Icon name="chat" /><b>{aiLabel}</b><small>{name || (chat.running ? t("ai.thinking", "Working…") : config.model)}</small><Icon name="chevron" />
         </button>
         <button type="button" className="icobtn" title={expand} aria-label={expand} onClick={onExpand}><Icon name="square" /></button>
       </div>
       {open && <>
-        {conversation?.entries.length
-          ? <Thread entries={conversation.entries.slice(-12)} host={host} notePath={notePath ?? ""} onOpen={onOpen} onChanged={onChanged} compact />
+        {agentChat || conversation?.entries.length ? <Shown {...props} compact last={12} />
           : <div className="ai-empty"><Icon name="chat" /><span>{t("ai.dockHint", "Ask anything about your notes.")}</span></div>}
-        <Composer host={host} notePath={notePath} onChanged={onChanged} ready onSetup={onSetup} compact />
+        <Composer host={props.host} notePath={props.notePath} onChanged={props.onChanged} ready={ready} compact />
       </>}
     </section>
   );
+}
+
+/** Whether someone can answer in the small chat: a set-up model, or an agent. */
+export function useAiAnswers(host: NoteHost | undefined): boolean {
+  const { ready } = useAiSetup();
+  const who = useWho();
+  const { cards } = useAgents(host);
+  const only = !ready && !who.agent ? cards[0]?.name : undefined;
+  // Without a model, the first agent is the one to talk to.
+  useEffect(() => { if (only) setWho({ agent: only, chat: null }); }, [only]);
+  return !!host && (ready || !!who.agent);
 }

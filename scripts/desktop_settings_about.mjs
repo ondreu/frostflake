@@ -24,12 +24,16 @@ const LICENSE = "AGPL-3.0-or-later";
 /** Set on the outgoing document only; a fresh document has no such property. */
 export const RELOAD_SENTINEL = "__pkmDesktopAboutReloadPending";
 export const SETTINGS_BUTTON = ".side-foot button[aria-label='Settings']";
-export const RELOAD_SCRIPT = `const saved = JSON.parse(localStorage.getItem('pkm-settings') || '{}');
-  localStorage.setItem('pkm-settings', JSON.stringify({ ...saved, mode: 'dark', density: 'compact' }));
+// The settings are written as the page goes away: the Settings button shows
+// before the app has saved its own settings once, and that save would win
+// over a value written here and now.
+const reloadWith = (values) => `window.addEventListener('pagehide', () => {
+    const saved = JSON.parse(localStorage.getItem('pkm-settings') || '{}');
+    localStorage.setItem('pkm-settings', JSON.stringify({ ...saved, ${values} }));
+  });
   window.${RELOAD_SENTINEL} = true; location.reload(); return true`;
-export const LIGHT_RELOAD_SCRIPT = `const saved = JSON.parse(localStorage.getItem('pkm-settings') || '{}');
-  localStorage.setItem('pkm-settings', JSON.stringify({ ...saved, mode: 'light', density: 'comfortable' }));
-  window.${RELOAD_SENTINEL} = true; location.reload(); return true`;
+export const RELOAD_SCRIPT = reloadWith("mode: 'dark', density: 'compact'");
+export const LIGHT_RELOAD_SCRIPT = reloadWith("mode: 'light', density: 'comfortable'");
 /** Ready means a NEW parsed document with its app rendered, not a stale button. */
 export const FRESH_DOCUMENT_SCRIPT = `return window.${RELOAD_SENTINEL} === undefined && document.readyState !== 'loading' && !!document.querySelector("${SETTINGS_BUTTON}")`;
 

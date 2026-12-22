@@ -229,8 +229,9 @@ try {
         await settings.getByRole("button", { name: "Save key" }).click();
         await settings.getByText("Saved on this device, encrypted.").waitFor();
         assert.equal(await settings.getByLabel("API key").count(), 0, `${label}: the saved key is never shown again`);
-        const modes = await settings.getByRole("group", { name: "AI changes" }).getByRole("button").allInnerTexts();
-        assert.deepEqual(modes, ["Read only", "Ask first"], `${label}: no mode writes without Apply`);
+        for (const [group, picked] of [["How much it asks", "Ask first"], ["Sending notes to the model", "Every time"], ["Changing notes", "Ask first"], ["Searching the web", "Ask first"]]) {
+          assert.equal(await settings.getByRole("group", { name: group }).locator('[aria-pressed="true"]').innerText(), picked, `${label}: ${group} asks unless the user chooses otherwise`);
+        }
         const storage = await page.evaluate(() => Object.keys(localStorage).map((key) => `${key}=${localStorage.getItem(key)}`).join("\n"));
         assert.ok(!storage.includes(KEY), `${label}: the key is nowhere in localStorage`);
         const records = await secretRecords(page);

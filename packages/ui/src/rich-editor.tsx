@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
@@ -59,9 +59,15 @@ import { fenceKind } from "./fence-info";
 import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
+import { chatState, subscribeChat } from "./ai-chat-store";
+import { agentsView, refreshAgents } from "./ai-agents";
+import { openAi } from "./ai-open";
+
+const AiInNote = lazy(() => import("./ai-in-note"));
+const AgentLines = lazy(() => import("./agent-lines"));
 
 // The live-preview editor. The note's units become a ProseMirror document with
 // one top-level node per shown unit; the core plans every write as byte patches
@@ -3781,6 +3787,11 @@ class NoteController {
     const coords = this.editor.view.coordsAtPos(sel.from);
     const x = coords.left;
     const y = coords.bottom + 6;
+    const { host } = this.env;
+    // The agents' names are read when the menu opens; it shows them as they come.
+    if (!this.menu && host.aiFiles && !host.cardOnly) void refreshAgents(host).then(() => {
+      if (setAgentItems(agentsView(host).cards) && this.menu?.kind === "items") this.env.changed();
+    });
     const previous = this.menu;
     if (previous && previous.from === from && previous.query === found.query
       && previous.to === sel.from && previous.x === x && previous.y === y) return;
@@ -3898,6 +3909,20 @@ class NoteController {
     if (item.id === "new-task") {
       this.menu = null;
       openTaskDialog();
+      this.env.changed();
+      return true;
+    }
+    if (item.id === ADD_AGENT) {
+      this.editor.view.dispatch(state.tr.delete(menu.from, menu.to));
+      this.menu = null;
+      this.env.changed();
+      openAi({ addAgent: true });
+      return true;
+    }
+    if (item.group === "Agents") {
+      this.menu = null;
+      const tr = state.tr.insertText(item.insert, menu.from, menu.to);
+      this.editor.view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(menu.to)))));
       this.env.changed();
       return true;
     }
@@ -4055,6 +4080,25 @@ function positionAt(doc: PMNode, entries: Entry[], byte: number, bytes: Uint8Arr
   return null;
 }
 
+/** The document range that shows the bytes `start..end`: text to the character, other blocks whole. */
+function rangeOfBytes(doc: PMNode, entries: Entry[], start: number, end: number, bytes: Uint8Array): { from: number; to: number } | null {
+  let offset = 0;
+  let found: { from: number; to: number } | null = null;
+  let before: { from: number; to: number } | null = null;
+  for (let i = 0; i < doc.childCount; i += 1) {
+    const size = doc.child(i).nodeSize;
+    const unit = entries[i]?.unit;
+    if (unit && unit.start <= end && unit.end >= start && (unit.end > start || end === start)) {
+      const inText = (byte: number) => positionAt(doc, entries, Math.min(unit.content_end, Math.max(unit.content_start, byte)), bytes);
+      const from = inText(start), to = inText(end);
+      const range = from !== null && to !== null && from > offset && to < offset + size ? { from, to } : { from: offset, to: offset + size };
+      found = found ? { from: found.from, to: range.to } : range;
+    } else if (unit && unit.end <= start) before = { from: offset + size, to: offset + size };
+    offset += size;
+  }
+  return found ?? before;
+}
+
 /** The anchor's target among the rendered units: a heading or a block id, else the unit at a byte. */
 function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anchor): HTMLElement | null {
   if (anchor.heading) {
@@ -4099,9 +4143,13 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
     // which scrolls with the text, so scrolling never moves it. Measuring on
     // every scroll frame forced a layout and a React render per frame.
     window.addEventListener("resize", schedule);
+    // Something above the caret grew, such as an image or an agent's line.
+    const grown = new ResizeObserver(schedule);
+    grown.observe(editor.view.dom);
     schedule();
     return () => {
       cancelAnimationFrame(frame);
+      grown.disconnect();
       editor.off("selectionUpdate", schedule);
       editor.off("transaction", schedule);
       editor.off("focus", schedule);
@@ -4118,6 +4166,7 @@ export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
   const phone = useIsMobile();
   const { host, note, canWrite, vaultKey, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh, onOpenWorkbook } = props;
+  const aiHere = useSyncExternalStore(subscribeChat, () => chatState().conversations.length > 0, () => false);
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   /** Lost text belongs to one note; a different note must not inherit the banner. */
@@ -4620,6 +4669,11 @@ export default function RichEditor(props: PreviewProps) {
     } else if (entry.kind === "code") current = "codeFence";
     return [{ unit: entry.unit, element, facts, current, info }];
   });
+  const agentBlocks = !base || !host.aiFiles || host.cardOnly ? [] : blocks.flatMap(({ unit, element, current }) => {
+    if (current !== "paragraph") return [];
+    const text = visibleRaw(base.bytes, unit.start, unit.end).trim();
+    return text.startsWith("/") ? [{ element, key: `${unit.start}:${unit.hash}`, text }] : [];
+  });
   const draftBlock = blockDraft && blocks.find(({ unit }) =>
     unit.start === blockDraft.unit.start && unit.hash === blockDraft.unit.hash);
   const sourceInput = blockDraft && <form className="block-source" contentEditable={false} aria-label={t("block.source", "Block source")}
@@ -4745,6 +4799,11 @@ export default function RichEditor(props: PreviewProps) {
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
+        {!host.cardOnly && aiHere && base && <Suspense fallback={null}>
+          <AiInNote editor={controller.editor} root={root} base={() => controller.base} revision={base.revision}
+            rangeOf={(start, end) => controller.base && rangeOfBytes(controller.editor.state.doc, controller.entries, start, end, controller.base.bytes)}
+            onChanged={(path) => { void host.readNote(path).then((saved) => { if (saved.path === note.path) onNote(saved); }, () => {}); }} />
+        </Suspense>}
         {objectType && !host.cardOnly && <ObjectLinks host={host} path={note.path} type={objectType} types={props.objects!.types} refresh={taskRefresh} canWrite={canWrite} onOpen={(path) => openPath(path)} onStatus={onStatus} />}
       </ViewContext.Provider>
       {/* The note's title (its first # heading) stays above the properties. */}
@@ -4753,6 +4812,9 @@ export default function RichEditor(props: PreviewProps) {
           {objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
         </div>, titleBlock)}
       {titleBlock && phoneChips && createPortal(phoneChips, titleBlock)}
+      {canWrite && base && agentBlocks.length > 0 && <Suspense fallback={null}>
+        <AgentLines host={host} path={note.path} blocks={agentBlocks} flush={() => controller.flush()} onStatus={onStatus} />
+      </Suspense>}
       {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>
