@@ -14,6 +14,8 @@ const KEY = /^[A-Za-z][\w:.-]{0,99}$/;
 /** Property names the app and Obsidian already use for something else. */
 const RESERVED = new Set(["date", "title", "type", "tags", "tag", "aliases", "alias", "created", "updated", "modified", "status", "inbox", "processed", "cssclasses", "publish"]);
 const MAX_DAYS = 90;
+/** The names importAttachment gives a habits file: habits.csv or `habits N.csv`. */
+const CSV_PATH = /^Attachments\/habits(?: [1-9]\d*)?\.csv$/;
 
 /** The property or column name for a habit: plain letters, unique in its card. */
 export function habitKeys(labels: readonly string[]): Habit[] {
@@ -111,7 +113,14 @@ export function readHabitSetup(source: string): HabitSetup | null {
     if (!habits.every(({ key, label }) => typeof key === "string" && KEY.test(key) && typeof label === "string"
       && label.length > 0 && label.length <= MAX_LABEL)) return null;
     const list = habits.map(({ key, label }) => ({ key, label }));
-    const setup: HabitSetup = scope.type === "csv-file" ? { target: "csv", path: String(scope.path), habits: list } : { target: "daily", habits: list };
+    const made = habitKeys(list.map(({ label }) => label));
+    const same = (other: Habit[]) => list.length === other.length
+      && list.every((habit, at) => habit.key === other[at].key && habit.label === other[at].label);
+    const keys = list.map(({ key }) => key);
+    if (new Set(keys).size !== keys.length || keys.some((key) => RESERVED.has(key))
+      || (!same(made) && !same(FIRST_HABITS))) return null;
+    if (scope.type === "csv-file" && (typeof scope.path !== "string" || !CSV_PATH.test(scope.path))) return null;
+    const setup: HabitSetup = scope.type === "csv-file" ? { target: "csv", path: scope.path, habits: list } : { target: "daily", habits: list };
     return habitSource(setup) === source ? setup : null;
   } catch { return null; }
 }
