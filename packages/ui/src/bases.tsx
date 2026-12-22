@@ -11,7 +11,7 @@ import { NewBaseDialog } from "./base-new";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
-import { applyPatch, composeBase, createRow, definitionEdit, undoWrite, writeProperty, writeView, type UndoStep } from "./base-write.ts";
+import { applyPatch, composeBase, createRow, definitionEdit, notePaths, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
@@ -179,13 +179,14 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   async function setValues(paths: string[], id: string, value: Json) {
+    const notes = notePaths(paths);
     const key = columnProperty(id);
-    if (!key || !canWrite) return;
+    if (!key || !canWrite || !notes.length) return;
     const edit: PropertyEdit = isBlank(value) ? { remove: [key] } : { set: { [key]: value } };
     const steps: UndoStep[] = [];
     const failed: string[] = [];
     await inOrder(async () => {
-      for (const path of paths) {
+      for (const path of notes) {
         try {
           if (applyProperty) await applyProperty(path, edit);
           else { const step = await writeProperty(host, path, edit); if (step) steps.push(step); }
@@ -196,8 +197,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     });
     if (failed.length) setNotice({ text: t("bases.notSaved", "Not saved – {failed}", { failed: failed.join("; ") }), problem: true, undo: steps.length ? steps : undefined });
     else if (steps.length) {
-      setNotice({ text: paths.length > 1 ? t("bases.savedMany", "Changed {count} notes.", { count: steps.length })
-        : t("bases.savedOne", "Saved in “{name}”.", { name: rowTitle({ path: paths[0], cells: [] }) }), undo: steps });
+      setNotice({ text: notes.length > 1 ? t("bases.savedMany", "Changed {count} notes.", { count: steps.length })
+        : t("bases.savedOne", "Saved in “{name}”.", { name: rowTitle({ path: notes[0], cells: [] }) }), undo: steps });
     }
     refreshRows();
   }
@@ -205,10 +206,17 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   async function undo(steps: UndoStep[]) {
     setNotice(null);
     const kept: string[] = [];
+    let failed = 0;
     try {
-      await inOrder(async () => { for (const step of [...steps].reverse()) if (!await undoWrite(host, step)) kept.push(step.path); });
+      await inOrder(async () => {
+        const outcome = await undoSteps(host, steps);
+        for (const path of outcome.refused) kept.push(path);
+        for (const item of outcome.failed) { failed += 1; kept.push(`${item.path}: ${errorMessage(item.problem)}`); }
+      });
       setNotice(kept.length
-        ? { text: t("bases.undoRefused", "Not undone: {files} changed in the meantime.", { files: kept.join(", ") }), problem: true }
+        ? { text: failed
+          ? t("bases.undoFailed", "Not undone: {files}", { files: kept.join(", ") })
+          : t("bases.undoRefused", "Not undone: {files} changed in the meantime.", { files: kept.join(", ") }), problem: true }
         : { text: t("bases.undone", "Undone.") });
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });

@@ -5,6 +5,7 @@ import {
   summaryLabel, todayIso, weekdayLabel, weekStart, cellOf, cellText, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
 import { KIND_ICONS, Value, editable } from "./base-values";
+import { canDragRow } from "./base-write.ts";
 import { cardTitle, plainSnippet } from "./display-copy.ts";
 import type { BaseResult, Json, NoteHost } from "./host";
 import { t } from "./i18n";
@@ -356,7 +357,7 @@ function BoardColumn({ group, by, writable, props }: { group: BaseResult["groups
   const preset = presetFor(props.result, group.key);
   return <section className="bv-col" aria-label={cellText(group.key) || t("bases.noValue", "No value")} data-key={cellText(group.key)} {...drop}>
     <h3><GroupKey value={group.key} props={props} /><span className="bv-count">{group.rows.length}</span></h3>
-    {group.rows.map((row) => <Card key={row.path} row={row} gallery={false} props={props} drag={writable && !props.mobile ? dragRow(row) : undefined}
+    {group.rows.map((row) => <Card key={row.path} row={row} gallery={false} props={props} drag={canDragRow(row, writable, props.mobile) ? dragRow(row) : undefined}
       tools={writable && /\.md$/i.test(row.path) ? <button type="button" className="icobtn bv-move" aria-label={t("bases.moveCard", "Move {name} to another column", { name: rowTitle(row) })}
         onClick={(event) => props.onEdit(row, by, event.currentTarget)}><Icon name="board" /></button> : undefined} />)}
     {props.onNew && preset && <button type="button" className="ghost bv-col-new" onClick={(event) => props.onNew!(preset, event)}><Icon name="plus" />{t("bases.newHere", "New")}</button>}
@@ -446,7 +447,8 @@ function CalendarDay({ day, today, out, rows, writable, props, field, limit, onD
       {onNew && <button type="button" className="icobtn bv-day-new" aria-label={t("bases.newOnDay", "New note on {day}", { day: longDay(day) })} onClick={onNew}><Icon name="plus" /></button>}</span>
     {rows.slice(0, rows.length > limit ? limit - 1 : limit).map((row) => {
       const value = cellOf(props.result, row, field);
-      return <button key={row.path} type="button" className="bv-event" data-path={row.path} title={rowTitle(row)} draggable={writable} onDragStart={writable ? dragRow(row) : undefined}
+      const drag = canDragRow(row, writable, phone) ? dragRow(row) : undefined;
+      return <button key={row.path} type="button" className="bv-event" data-path={row.path} title={rowTitle(row)} draggable={!!drag} onDragStart={drag}
         onClick={() => props.onOpen(row.path)}>{typeof value === "string" && value.length > 10 && <time>{value.slice(11, 16)}</time>}{rowTitle(row)}</button>;
     })}
     {rows.length > limit && <button type="button" className="bv-more" onClick={onMore}>{t("bases.moreCount", "{count} more", { count: rows.length - limit + 1 })}</button>}
@@ -458,9 +460,12 @@ function Undated({ rows, writable, field, props, onDrop }: { rows: Row[]; writab
   if (!rows.length) return null;
   return <section className="bv-undated" {...drop}>
     <h3>{t("bases.noDate", "No date")}<span className="bv-count">{rows.length}</span></h3>
-    <div className="bv-chips">{rows.map((row) => <span key={row.path} className="bv-undated-item" data-path={row.path} draggable={writable && !props.mobile} onDragStart={writable ? dragRow(row) : undefined}>
-      <Title row={row} onOpen={props.onOpen} />{writable && <button type="button" className="icobtn" aria-label={t("bases.setDate", "Set the date of {name}", { name: rowTitle(row) })}
-        onClick={(event) => props.onEdit(row, field, event.currentTarget)}><Icon name="calendar" /></button>}</span>)}</div>
+    <div className="bv-chips">{rows.map((row) => {
+      const drag = canDragRow(row, writable, props.mobile) ? dragRow(row) : undefined;
+      return <span key={row.path} className="bv-undated-item" data-path={row.path} draggable={!!drag} onDragStart={drag}>
+        <Title row={row} onOpen={props.onOpen} />{writable && <button type="button" className="icobtn" aria-label={t("bases.setDate", "Set the date of {name}", { name: rowTitle(row) })}
+          onClick={(event) => props.onEdit(row, field, event.currentTarget)}><Icon name="calendar" /></button>}</span>;
+    })}</div>
   </section>;
 }
 

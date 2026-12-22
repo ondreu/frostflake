@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import * as baseWrite from "../src/base-write.ts";
 import type { NoteHost, Patch } from "../src/host.ts";
 import { applyPatch, createRow, inversePatch, undoWrite, writeProperty, writeView } from "../src/base-write.ts";
 
@@ -98,4 +100,148 @@ test("a new note whose properties could not be saved is still named, so it is no
   const made = await createRow(broken, "Two", plan);
   assert.equal(made.path, "Projects/Two.md");
   assert.equal((made.problem as { message: string }).message, "No room");
+});
+
+const TWO_VIEWS = "views:\n  - type: table\n    name: A\n  - type: table\n    name: B\n";
+
+/** A saved base whose views are simple blocks; `meanwhile` edits the file before a write is checked. */
+function viewMemory(source: string, meanwhile?: (files: Record<string, string>) => void) {
+  const files: Record<string, string> = { "a.base": source };
+  const writes: string[] = [];
+  const revision = (path: string) => `${path}@${files[path]}`;
+  const plan = (current: string, edit: { view: number; op?: string; name?: string }): Patch[] => {
+    if (edit.op === "add") {
+      const at = Buffer.byteLength(current);
+      return [{ startByte: at, endByte: at, replacement: `  - type: table\n    name: ${edit.name}\n` }];
+    }
+    const starts = [...current.matchAll(/^  - type:/gm)].map((match) => match.index!);
+    const start = starts[edit.view];
+    if (start === undefined) throw { message: "this base has no such view" };
+    const end = starts[edit.view + 1] ?? current.length;
+    const block = current.slice(start, end);
+    const label = block.indexOf("    name: ");
+    if (label < 0) throw { message: "this view has no name" };
+    const valueStart = start + label + "    name: ".length;
+    const newline = current.indexOf("\n", valueStart);
+    const valueEnd = newline < 0 ? current.length : newline;
+    return [{
+      startByte: Buffer.byteLength(current.slice(0, valueStart)),
+      endByte: Buffer.byteLength(current.slice(0, valueEnd)),
+      replacement: edit.name ?? "",
+    }];
+  };
+  const host = {
+    readNote: async (path: string) => ({ path, source: files[path], revision: revision(path) }),
+    editNote: async ({ path, revision: seen, patches }: { path: string; revision: string; patches: Patch[] }) => {
+      meanwhile?.(files);
+      if (seen !== revision(path)) throw { kind: "conflict" };
+      files[path] = patches.reduce(applyPatch, files[path]);
+      writes.push(path);
+      return { path, revision: revision(path) };
+    },
+    planBaseViewEdit: async (current: string, edit: { view: number; op?: string; name?: string }) => plan(current, edit),
+  } as unknown as NoteHost;
+  return { host, files, writes };
+}
+
+test("a view changed elsewhere is not overwritten after a conflict", async () => {
+  let once = true;
+  const changed = TWO_VIEWS.replace("name: B", "name: X");
+  const vault = viewMemory(TWO_VIEWS, (files) => {
+    if (!once) return;
+    once = false;
+    files["a.base"] = changed;
+  });
+  await assert.rejects(writeView(vault.host, "a.base", { view: 1, name: "B2" }), { code: "conflict" });
+  assert.equal(vault.files["a.base"], changed);
+  assert.deepEqual(vault.writes, []);
+});
+
+test("a view inserted before the target is not edited after a conflict", async () => {
+  let once = true;
+  const inserted = `views:\n  - type: table\n    name: First\n${TWO_VIEWS.slice("views:\n".length)}`;
+  const vault = viewMemory(TWO_VIEWS, (files) => {
+    if (!once) return;
+    once = false;
+    files["a.base"] = inserted;
+  });
+  await assert.rejects(writeView(vault.host, "a.base", { view: 1, name: "B2" }), { code: "conflict" });
+  assert.equal(vault.files["a.base"], inserted);
+  assert.deepEqual(vault.writes, []);
+});
+
+test("a duplicate view block is not edited after a conflict", async () => {
+  let once = true;
+  const duplicated = `${TWO_VIEWS}  - type: table\n    name: B\n`;
+  const vault = viewMemory(TWO_VIEWS, (files) => {
+    if (!once) return;
+    once = false;
+    files["a.base"] = duplicated;
+  });
+  await assert.rejects(writeView(vault.host, "a.base", { view: 1, name: "B2" }), { code: "conflict" });
+  assert.equal(vault.files["a.base"], duplicated);
+  assert.deepEqual(vault.writes, []);
+});
+
+test("a view that is still unique at its index is planned again after a conflict", async () => {
+  let once = true;
+  const longer = `${TWO_VIEWS}  - type: table\n    name: C\n`;
+  const vault = viewMemory(TWO_VIEWS, (files) => {
+    if (!once) return;
+    once = false;
+    files["a.base"] = longer;
+  });
+  const step = await writeView(vault.host, "a.base", { view: 1, name: "B2" });
+  assert.ok(step);
+  assert.equal(vault.files["a.base"], longer.replace("name: B", "name: B2"));
+  assert.deepEqual(vault.writes, ["a.base"]);
+});
+
+test("adding a view at the end is planned again after a conflict", async () => {
+  let once = true;
+  const longer = `${TWO_VIEWS}  - type: table\n    name: D\n`;
+  const vault = viewMemory(TWO_VIEWS, (files) => {
+    if (!once) return;
+    once = false;
+    files["a.base"] = longer;
+  });
+  const step = await writeView(vault.host, "a.base", { view: 0, op: "add", name: "C" });
+  assert.ok(step);
+  assert.equal(vault.files["a.base"], `${longer}  - type: table\n    name: C\n`);
+  assert.deepEqual(vault.writes, ["a.base"]);
+});
+
+test("only notes are written and dragged in Boards and Calendars", () => {
+  assert.deepEqual(baseWrite.notePaths(["a.md", "b.csv", "C.MD", "d.base", "noext"]), ["a.md", "C.MD"]);
+  assert.equal(baseWrite.canDragRow({ path: "a.md" }, true), true);
+  assert.equal(baseWrite.canDragRow({ path: "a.csv" }, true), false);
+  assert.equal(baseWrite.canDragRow({ path: "a.md" }, false), false);
+  assert.equal(baseWrite.canDragRow({ path: "a.md" }, true, true), false);
+  const bases = readFileSync(new URL("../src/bases.tsx", import.meta.url), "utf8");
+  const layouts = readFileSync(new URL("../src/base-layouts.tsx", import.meta.url), "utf8");
+  assert.match(bases, /notePaths\(paths\)/);
+  assert.equal((layouts.match(/canDragRow\(row, writable/g) ?? []).length, 3);
+});
+
+test("undoing several notes goes on after one fails and names the ones not undone", async () => {
+  const { host, files } = memory({ "a.md": "v: 1\n", "b.md": "v: 1\n", "c.md": "v: 1\n" });
+  const steps = [];
+  for (const path of ["a.md", "b.md", "c.md"]) steps.push((await writeProperty(host, path, { set: { v: "2" } }))!);
+  files["a.md"] = "v: 2\nother: changed\n";
+  const flaky = {
+    ...host,
+    editNote: async (args: { path: string; revision: string; patches: Patch[] }) => {
+      if (args.path === "b.md") throw { kind: "failed", code: "x", message: "No room" };
+      return host.editNote(args);
+    },
+  } as unknown as NoteHost;
+  const outcome = await baseWrite.undoSteps(flaky, steps);
+  assert.deepEqual(outcome.refused, ["a.md"]);
+  assert.deepEqual(outcome.failed.map((item) => item.path), ["b.md"]);
+  assert.equal((outcome.failed[0].problem as { message: string }).message, "No room");
+  assert.equal(files["c.md"], "v: 1\n");
+  assert.equal(files["b.md"], "v: 2\n");
+  assert.equal(files["a.md"], "v: 2\nother: changed\n");
+  const bases = readFileSync(new URL("../src/bases.tsx", import.meta.url), "utf8");
+  assert.match(bases, /undoSteps\(host, steps\)/);
 });
