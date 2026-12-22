@@ -2804,13 +2804,14 @@ async function seeded(kind, url) {
     }
 
     // Keep the entire folder-notebook plan pinned independently of Welcome.
+    // Its seven starting types keep `created` and `updated`.
     const folderPlan = await page.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20"));
     const folderHash = createHash("sha256");
     for (const { path, source } of folderPlan.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "b8a052869bf7219bee02600f473e67482ea4c34df314678a4b7b952dd9515e1c");
+    assert.equal(folderHash.digest("hex"), "99d37718b8f302ba7d820fc9f8d250e14000345c3df9f6b4cd2887937f9d25b4");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {
@@ -3797,8 +3798,8 @@ async function objects(kind, url) {
     await settings2.getByRole("button", { name: "Edit Book" }).click();
     const bookForm = settings2.getByRole("form", { name: "Edit Book" });
     await bookForm.getByRole("button", { name: "Add a property" }).click();
-    await bookForm.getByLabel("Property 3 key").fill("rating");
-    await bookForm.getByLabel("Property 3 kind").selectOption("number");
+    await bookForm.getByLabel("Property 5 key").fill("rating");
+    await bookForm.getByLabel("Property 5 kind").selectOption("number");
     await bookForm.getByRole("button", { name: "Save type" }).click();
     await waitForSavedType(page, settings2, "Book");
     assert.match(await storeText("Templates/Book.md"), /\nrating:\n/);

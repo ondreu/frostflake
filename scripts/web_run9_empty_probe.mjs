@@ -102,11 +102,12 @@ try {
   assert.match(vaultId ?? "", /^[0-9a-f]{32}$/, "synthetic notebook was not created");
   const location = `notes-${vaultId}`;
   // With starter notes unchecked, only the marker and the ten type
-  // templates and views belong to the initial object notebook.
+  // templates and views belong to the initial object notebook. Every type
+  // keeps `created` and `updated`.
   const seedPlan = await first.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20", true, false));
   const seeded = seedPlan.map(({ path, source }) => [path, Buffer.from(source).toString("base64")]);
   assert.equal(seeded.length, 22);
-  assert.equal(fingerprint(seeded), "dd9051591a0e93921e56ced9deb257c2f4fbfa01ef3ef64406b2defa30f835c4",
+  assert.equal(fingerprint(seeded), "dd99765968245875c96ca5a68fba19c53f45452f45c27d8664d1856f2b2e161b",
     "mandatory object notebook seed bytes or paths changed");
 
   // Synthetic notes and a custom artifact folder. CRLF and non-UTF-8 bytes

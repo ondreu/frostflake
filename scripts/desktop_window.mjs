@@ -1335,7 +1335,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // The core refuses a key with a space, in words, and writes nothing.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 4 key']", "bad key");
+  await setValue("input[aria-label='Property 6 key']", "bad key");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
   await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
     document.querySelector(".settings-workspace [role=alert]")?.textContent ?? "")`);
@@ -1396,8 +1396,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 4 key']", "rating");
-  await setValue("select[aria-label='Property 4 kind']", "number");
+  await setValue("input[aria-label='Property 6 key']", "rating");
+  await setValue("select[aria-label='Property 6 kind']", "number");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
   await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
   assert.match(await readFile(templatePath, "utf8"), /\nrating:\n/);
