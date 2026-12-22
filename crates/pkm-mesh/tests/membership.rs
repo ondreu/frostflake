@@ -773,3 +773,40 @@ fn a_shorter_word_count_is_not_a_recovery_kit() {
     // (checksum will almost surely fail too; either way it is refused)
     assert!(RecoveryKit::from_words(twelve).is_err());
 }
+
+/// The removal screen signs exactly what the user picked: a device can
+/// remove the one that once admitted it and stay a member, and a list with
+/// the caller on it is refused before anything is signed.
+#[test]
+fn remove_each_removes_only_the_listed_devices() {
+    let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
+    let (desktop, laptop, phone) = (
+        devices[0].member_key(),
+        devices[1].member_key(),
+        devices[2].member_key(),
+    );
+    pair(&mut devices, 0, 1).unwrap();
+    pair(&mut devices, 1, 2).unwrap();
+    let before = devices[1].roster.ids();
+    assert_eq!(
+        devices[1].remove_each(&[phone, laptop]),
+        Err(pkm_mesh::MembershipError::WouldRemoveSelf(laptop))
+    );
+    assert_eq!(devices[1].roster.ids(), before, "nothing was signed");
+
+    // The laptop came in through the desktop's chain and still removes it.
+    assert!(devices[1].admitted_by(desktop).contains(&laptop));
+    devices[1].remove_each(&[desktop]).unwrap();
+    assert!(!devices[1].roster.is_member(&desktop));
+    pair(&mut devices, 1, 2).unwrap();
+    for device in &devices[1..] {
+        assert!(device.roster.is_member(&laptop) && device.roster.is_member(&phone));
+        assert!(!device.roster.is_member(&desktop));
+    }
+    // Told of its removal, the desktop cannot remove anyone back.
+    assert!(pair(&mut devices, 1, 0).is_err());
+    assert_eq!(
+        devices[0].remove_each(&[laptop]),
+        Err(pkm_mesh::MembershipError::NotAMember(desktop))
+    );
+}

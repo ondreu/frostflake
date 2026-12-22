@@ -28,14 +28,20 @@ test("a failed sync says when it tries again, that changes are safe, and why", (
 });
 
 test("device-to-device sync names the state of the other devices", () => {
-  const device = (change: Partial<MapDevice>): MapDevice => ({ name: "Laptop", fingerprint: "a", status: "member", added_by: "Desk",
+  const device = (change: Partial<MapDevice>): MapDevice => ({ name: "Laptop", fingerprint: "a", status: "member", added_by: "Desk", added: [],
     last_session_at: 940, sessions: 1, via: "lan", active: true, ...change });
-  const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({ as_of: 1000, state, devices, last_round_at: 990, next_round_at: null });
+  const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({ as_of: 1000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 990, next_round_at: null });
   const me = device({ name: "Desk", status: "this", last_session_at: null, via: null, active: false });
   assert.equal(meshGlance(map([me])).title, "Only this device so far");
   assert.deepEqual([meshGlance(map([me, device({})])).tone, meshGlance(map([me, device({})])).lines[0]], ["ok", "Last synced 1 min ago · directly between your devices"]);
   assert.equal(meshGlance(map([me, device({ active: false })])).title, "Waiting for your other devices");
   assert.equal(meshGlance(map([me, device({})], "error")).tone, "trouble");
+  assert.equal(meshGlance({ ...map([me, device({})]), this_removed: true }).title, "This device was removed");
+  // Shown for as long as it is not saved, whatever the last round did.
+  for (const state of ["running", "error"] as const) {
+    const unsaved = meshGlance({ ...map([me, device({})], state), removal_unsaved: true });
+    assert.deepEqual([unsaved.tone, unsaved.title], ["trouble", "The removal is not saved yet"]);
+  }
 });
 
 test("only the host name of the server is shown", () => {

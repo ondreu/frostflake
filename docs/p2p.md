@@ -511,6 +511,21 @@ narrowed the first wording, which claimed it unconditionally.
   `Device::admitted_by` lists the current members a device admitted,
   directly or through one it admitted, and the removal screen offers them
   (test `removing_a_stolen_device_can_also_remove_the_devices_it_admitted`).
+- In the app (Settings → Sync → Devices, December 21) each other member has
+  Remove. The question lists the devices it added, ticked, and
+  `Device::remove_each` removes exactly what stays ticked. This device is
+  never on that list, nor is anything that came in through it, so a device
+  can also remove the one that once admitted it, which the CLI's cascade
+  refuses. `MeshService::remove_devices` takes the fingerprints the map
+  shows, refuses the whole list if one does not name exactly one member,
+  tries to save before it answers, and starts a round. If the save fails the
+  removal counts in memory only: every round and session saves it first,
+  before anything newer, and the status card says "The removal is not saved
+  yet" until that works. Closing the app before then loses the removal. A
+  device that has not heard of a removal can still send the removed device
+  new changes; the question says so. A removed device says so in
+  its status card once it has heard. The app cannot yet add a removed
+  device back or restore a group from the recovery kit.
 - Where a key is still needed: anything that stores the vault for devices
   that are not members, such as the optional self-hosted server, hosted
   sync later, or an encrypted backup. Those keep the vault key of

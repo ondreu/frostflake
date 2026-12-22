@@ -199,8 +199,8 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
         <SyncStatusCard glance={meshGlance(mesh)} />
         {reviews(mesh.last_round_at)}
         <SetCard title={t("sync.devices", "Devices")}>
-          <DeviceMapView map={mesh} />
-          <AddDevice host={tauriSyncSetup} />
+          <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
+          {!mesh.this_removed && <AddDevice host={tauriSyncSetup} />}
         </SetCard>
         {rules}
         <SyncFold className="sync-card sync-server-setup" title={t("sync.serverToo", "Use a sync server")}>

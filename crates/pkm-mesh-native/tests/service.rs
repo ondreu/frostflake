@@ -313,3 +313,85 @@ fn simultaneous_rounds_after_discovery_sync_both_ways() {
     a.stop();
     b.stop();
 }
+
+/// Removing from the app: by fingerprint, all or nothing, saved at once,
+/// and the removed device hears of it, gets nothing new and says so.
+#[test]
+fn a_running_service_removes_a_device_by_its_fingerprint() {
+    use pkm_mesh_native::{map::device_map, service::RemoveError};
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (vault_a, vault_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = RecoveryKit::generate().root_key("");
+    let mut a = MeshState::create_first(state_a.path(), &root, "Desktop").unwrap();
+    let mut b =
+        MeshState::create_joining(state_b.path(), a.device.roster.create_op().clone()).unwrap();
+    a.device.approve(b.device.member_key(), "Laptop").unwrap();
+    connect(&mut a.device, &mut b.device, None).unwrap();
+    a.flush().unwrap();
+    b.flush().unwrap();
+    let print = |key: pkm_mesh::MemberKey| key.hex()[..16].to_owned();
+    let (desktop, laptop) = (print(a.device.member_key()), print(b.device.member_key()));
+    let start = |state, vault: &tempfile::TempDir, peers| {
+        MeshService::start(
+            state,
+            Vault::open(vault.path()).unwrap(),
+            settings(peers),
+            Box::new(|_| {}),
+        )
+        .unwrap()
+    };
+    let a = start(a, &vault_a, Vec::new());
+    let b = start(b, &vault_b, vec![a.listening().to_string()]);
+    b.run(Some(1));
+
+    // An unknown fingerprint, this device or an empty list removes nobody.
+    let list = |items: &[&str]| {
+        items
+            .iter()
+            .map(|item| (*item).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        a.remove_devices(&list(&[&laptop, "0000000000000000"])),
+        Err(RemoveError::Unknown)
+    );
+    assert_eq!(a.remove_devices(&[]), Err(RemoveError::Unknown));
+    assert_eq!(
+        a.remove_devices(&list(&[&laptop, &desktop])),
+        Err(RemoveError::ThisDevice)
+    );
+    assert!(
+        a.status()
+            .devices
+            .iter()
+            .all(|d| d.status != DeviceStatus::Removed)
+    );
+
+    // While a pairing or session holds the device, the app is told to wait.
+    let held = a.quiet();
+    assert_eq!(a.remove_devices(&list(&[&laptop])), Err(RemoveError::Busy));
+    drop(held);
+
+    a.remove_devices(&list(&[&laptop])).unwrap();
+    // The status shows it without waiting for a round, and it is on disk.
+    let gone = |devices: &[pkm_mesh_native::state::DeviceView]| {
+        devices
+            .iter()
+            .any(|d| d.name == "Laptop" && d.status == DeviceStatus::Removed)
+    };
+    assert!(gone(&a.status().devices));
+    fs::write(vault_a.path().join("After.md"), "after the removal\n").unwrap();
+    a.run(Some(1));
+    b.run(Some(1));
+    assert!(!vault_b.path().join("After.md").exists());
+    assert!(device_map(&b.status(), 0, 30).this_removed);
+    assert!(!device_map(&a.status(), 0, 30).this_removed);
+    assert_eq!(
+        b.remove_devices(&list(&[&desktop])),
+        Err(RemoveError::NotAMember)
+    );
+    a.stop();
+    drop(a);
+    assert!(gone(&MeshState::open(state_a.path()).unwrap().devices()));
+    b.stop();
+}

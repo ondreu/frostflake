@@ -1,7 +1,9 @@
+import { useState } from "react";
+import { errorMessage } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { SyncFold } from "./sync-page";
-import { addedLine, contactLine, mapLayout, seenAgo, viaLabel, type DeviceMap, type MapDevice, type Placed } from "./devices";
+import { addedDevices, addedLine, contactLine, mapLayout, seenAgo, viaLabel, type DeviceMap, type MapDevice, type Placed } from "./devices";
 
 export { meshSummary, type DeviceMap } from "./devices";
 
@@ -44,7 +46,53 @@ function Node({ placed, now, from }: { placed: Placed; now: number; from?: { x: 
   );
 }
 
-export function DeviceMapView({ map }: { map: DeviceMap }) {
+/** Asks before a device is removed, and which of the devices it added go with it. */
+function RemoveDevice({ map, device, onRemove, onClose }: {
+  map: DeviceMap; device: MapDevice; onRemove: (fingerprints: string[]) => Promise<void>; onClose: () => void;
+}) {
+  const [kept, setKept] = useState<string[]>([]);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const added = addedDevices(map, device);
+  const remove = async () => {
+    setWorking(true);
+    setMessage("");
+    try {
+      await onRemove([device.fingerprint, ...added.map((one) => one.fingerprint).filter((one) => !kept.includes(one))]);
+      onClose();
+    } catch (error) {
+      setMessage(errorMessage(error));
+      setWorking(false);
+    }
+  };
+  return (
+    <div className="device-confirm" role="group" aria-label={t("sync.mesh.remove.question", "Remove {name}?", { name: device.name })}>
+      <p>{t("sync.mesh.remove.effect", "{name} keeps the notes it already has. Changes made on it that have not synced yet may stay only there.", { name: device.name })}</p>
+      <p>{t("sync.mesh.remove.spread", "This device stops syncing with it now, your other devices once they hear of the removal. Until then, a device that has not heard can still send it new changes. This cannot be undone here.")}</p>
+      {added.length > 0 && (
+        <fieldset disabled={working}>
+          <legend>{t("sync.mesh.remove.added", "{name} also added these devices. If it was lost or stolen, remove the ones you do not recognize too.", { name: device.name })}</legend>
+          {added.map((one) => (
+            <label key={one.fingerprint} className="sync-setup-choice">
+              <input type="checkbox" checked={!kept.includes(one.fingerprint)}
+                onChange={(event) => setKept(event.target.checked ? kept.filter((other) => other !== one.fingerprint) : [...kept, one.fingerprint])} />
+              {t("sync.mesh.remove.too", "Remove {name} too", { name: one.name })}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {message && <p role="alert">{message}</p>}
+      <div className="sync-setup-actions">
+        <button type="button" className="danger" disabled={working} onClick={() => void remove()}>{t("sync.mesh.remove.confirm", "Remove device")}</button>
+        <button type="button" className="ghost" disabled={working} onClick={onClose}>{t("sync.mesh.remove.keep", "Keep")}</button>
+      </div>
+    </div>
+  );
+}
+
+/** `onRemove` takes fingerprints; without it the list only shows. */
+export function DeviceMapView({ map, onRemove }: { map: DeviceMap; onRemove?: (fingerprints: string[]) => Promise<void> }) {
+  const [removing, setRemoving] = useState<string | null>(null);
   const now = map.as_of;
   const { center, members } = mapLayout(map.devices, SIZE);
   const removed = map.devices.filter((device) => device.status === "removed");
@@ -66,6 +114,10 @@ export function DeviceMapView({ map }: { map: DeviceMap }) {
               )}
               {device.status !== "removed" && <span className="device-added">{addedLine(device)}</span>}
             </div>
+            {onRemove && device.status === "member" && !map.this_removed && (removing === device.fingerprint
+              ? <RemoveDevice map={map} device={device} onRemove={onRemove} onClose={() => setRemoving(null)} />
+              : <button type="button" className="ghost" aria-label={t("sync.mesh.remove", "Remove {name}", { name: device.name })}
+                  onClick={() => setRemoving(device.fingerprint)}>{t("sync.mesh.remove.short", "Remove")}</button>)}
           </li>
         ))}
       </ul>

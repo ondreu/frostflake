@@ -2727,6 +2727,24 @@ impl Device {
         Ok(std::iter::once(device).chain(admitted).collect())
     }
 
+    /// Removes exactly `devices`: the ones the user picked on the removal
+    /// screen. Unlike [`Device::remove_stolen`] nothing is added to the
+    /// list, so a device can also remove the one that once admitted it and
+    /// stay a member itself. Checked as a whole before anything is signed:
+    /// refused when this device is not a member, or when it is on the list.
+    pub fn remove_each(&mut self, devices: &[MemberKey]) -> Result<(), MembershipError> {
+        self.check_membership_action()?;
+        let me = self.member_key();
+        if devices.contains(&me) {
+            return Err(MembershipError::WouldRemoveSelf(me));
+        }
+        let key = self.key.clone();
+        for device in devices {
+            self.remove_with(key.as_ref(), *device);
+        }
+        Ok(())
+    }
+
     fn check_member(&self) -> Result<(), MembershipError> {
         self.check_membership_action()
     }

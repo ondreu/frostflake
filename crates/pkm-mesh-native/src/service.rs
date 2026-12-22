@@ -8,7 +8,7 @@ use std::{
     collections::BTreeSet,
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -69,6 +69,9 @@ pub struct MeshStatus {
     pub next_round_at: Option<u64>,
     /// Paths the mesh wrote to the vault folder, newest last, with when.
     pub recent_writes: Vec<(u64, String)>,
+    /// A removal made here is not in the state folder yet: closing the app
+    /// now would undo it.
+    pub removal_unsaved: bool,
     /// Pending-conflict records at snapshot time (path, shown bytes and the
     /// other side are read from the replica; the list is just paths here).
     pub pending_conflicts: Vec<String>,
@@ -88,6 +91,26 @@ impl MeshStatus {
         self.recent_writes.last().map(|(at, _)| *at)
     }
 }
+
+/// Why [`MeshService::remove_devices`] did not finish. Nothing was removed,
+/// except for `Save`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemoveError {
+    /// A fingerprint names no current member, or more than one.
+    Unknown,
+    /// This device was removed itself, so its removals would not count.
+    NotAMember,
+    /// The list includes this device.
+    ThisDevice,
+    /// Another device is being added right now.
+    Busy,
+    /// The devices are removed in memory, but that could not be written to
+    /// this device's state folder. Every round tries again.
+    Save(String),
+}
+
+/// How long a removal waits for a session or a pairing to let go.
+const REMOVE_WAIT: Duration = Duration::from_secs(10);
 
 pub struct MeshService {
     state: Mutex<MeshState>,
@@ -148,6 +171,7 @@ impl MeshService {
             last_round: None,
             next_round_at: None,
             recent_writes: Vec::new(),
+            removal_unsaved: false,
             pending_conflicts: Vec::new(),
         };
         let service = Arc::new(Self {
@@ -258,6 +282,7 @@ impl MeshService {
         snapshot.devices = devices;
         snapshot.discovered = discovered;
         snapshot.pending_conflicts = pending;
+        snapshot.removal_unsaved &= !state.is_saved();
     }
 
     /// The pending-conflict records held by this device, fresh from the
@@ -286,6 +311,62 @@ impl MeshService {
             self.round_soon();
         }
         Ok(done)
+    }
+
+    /// Removes the members with these fingerprints (as the device map shows
+    /// them): all of them or, when one cannot be removed, none. The removal
+    /// is saved before this returns; the others learn of it in the round
+    /// that starts now, or whenever they next meet a device that knows.
+    pub fn remove_devices(&self, fingerprints: &[String]) -> Result<(), RemoveError> {
+        let mut state = self.lock_within(REMOVE_WAIT).ok_or(RemoveError::Busy)?;
+        let members = state.device.roster.members();
+        if !members.contains_key(&state.device.member_key()) {
+            return Err(RemoveError::NotAMember);
+        }
+        let mut keys = BTreeSet::new();
+        for fingerprint in fingerprints {
+            let mut matching = members
+                .keys()
+                .filter(|key| key.hex()[..16] == **fingerprint);
+            match (matching.next(), matching.next()) {
+                (Some(key), None) => keys.insert(*key),
+                _ => return Err(RemoveError::Unknown),
+            };
+        }
+        if keys.is_empty() {
+            return Err(RemoveError::Unknown);
+        }
+        let keys: Vec<MemberKey> = keys.into_iter().collect();
+        state
+            .device
+            .remove_each(&keys)
+            .map_err(|error| match error {
+                pkm_mesh::MembershipError::NotAMember(_) => RemoveError::NotAMember,
+                pkm_mesh::MembershipError::WouldRemoveSelf(_) => RemoveError::ThisDevice,
+            })?;
+        let saved = state.flush();
+        self.log(&format!("removed {} device(s)", keys.len()));
+        lock(&self.snapshot).removal_unsaved |= saved.is_err();
+        self.refresh(&state);
+        drop(state);
+        self.round_soon();
+        saved.map_err(|error| RemoveError::Save(error.to_string()))
+    }
+
+    /// The state, if it becomes free within `wait` (pairing holds it while
+    /// the user decides).
+    fn lock_within(&self, wait: Duration) -> Option<MutexGuard<'_, MeshState>> {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            match self.state.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => return None,
+            }
+        }
     }
 
     /// A note's retained mesh versions (T17), newest first. The writing
@@ -549,5 +630,128 @@ impl MeshService {
     /// The latest snapshot; never waits for a session.
     pub fn status(&self) -> MeshStatus {
         lock(&self.snapshot).clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use pkm_mesh::{RecoveryKit, connect};
+
+    use super::*;
+    use crate::{map::device_map, state::DeviceStatus};
+
+    fn settings() -> LanSettings {
+        LanSettings {
+            listen: "127.0.0.1:0".into(),
+            peers: Vec::new(),
+            discover: None,
+            announce: None,
+            interval: 1,
+        }
+    }
+
+    /// This device with one more member, running on a synthetic vault.
+    fn running() -> (Arc<MeshService>, MemberKey, [tempfile::TempDir; 3]) {
+        let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let root = RecoveryKit::generate().root_key("pass");
+        let mut a = MeshState::create_first(dirs[0].path(), &root, "Desktop").unwrap();
+        let create = a.device.roster.create_op().clone();
+        let mut b = MeshState::create_joining(dirs[1].path(), create).unwrap();
+        let laptop = b.device.member_key();
+        a.device.approve(laptop, "Laptop").unwrap();
+        connect(&mut a.device, &mut b.device, None).unwrap();
+        a.flush().unwrap();
+        fs::write(dirs[2].path().join("Plan.md"), "first\n").unwrap();
+        let vault = Vault::open(dirs[2].path()).unwrap();
+        let service = MeshService::start(a, vault, settings(), Box::new(|_| {})).unwrap();
+        service.round();
+        (service, laptop, dirs)
+    }
+
+    fn view(state: &MeshState, path: &str) -> Option<Vec<u8>> {
+        state.device.replica.view().get(path).cloned()
+    }
+
+    /// A removal whose save failed, then a change and a round: the log must
+    /// hold both, in order, when the device is opened again.
+    #[test]
+    fn a_removal_that_could_not_be_saved_is_saved_by_the_next_round() {
+        let (service, laptop, dirs) = running();
+        lock(&service.state).saves_work(false);
+        let refused = service.remove_devices(&[laptop.hex()[..16].to_owned()]);
+        assert!(matches!(refused, Err(RemoveError::Save(_))), "{refused:?}");
+        let warns = || device_map(&service.status(), 0, 1).removal_unsaved;
+        assert!(warns());
+        fs::write(dirs[2].path().join("Plan.md"), "second\n").unwrap();
+        service.round();
+        assert!(warns(), "the warning stays while saving fails");
+        // The failed write left part of its bytes in the file.
+        let log = dirs[0].path().join("mesh.log");
+        let mut torn = fs::read(&log).unwrap();
+        torn.extend(b"torn");
+        fs::write(&log, torn).unwrap();
+        lock(&service.state).saves_work(true);
+        service.round();
+        assert!(!warns(), "saved, so the warning goes");
+        service.stop();
+        drop(service);
+
+        let again = MeshState::open(dirs[0].path()).unwrap();
+        let devices = again.devices();
+        let removed = devices.iter().find(|d| d.key == laptop).unwrap();
+        assert_eq!(removed.status, DeviceStatus::Removed);
+        assert_eq!(view(&again, "Plan.md").unwrap(), b"second\n");
+    }
+
+    /// The app closes while saving still fails: the edit is not in the log,
+    /// so it must be taken again, not overwritten with the older version.
+    #[test]
+    fn an_edit_whose_save_failed_survives_a_restart() {
+        let (service, _, dirs) = running();
+        lock(&service.state).saves_work(false);
+        let note = dirs[2].path().join("Plan.md");
+        fs::write(&note, "edited\n").unwrap();
+        service.round();
+        service.stop();
+        drop(service);
+
+        let mut again = MeshState::open(dirs[0].path()).unwrap();
+        let vault = Vault::open(dirs[2].path()).unwrap();
+        again.reconcile(&vault).unwrap();
+        assert_eq!(fs::read(&note).unwrap(), b"edited\n");
+        assert_eq!(view(&again, "Plan.md").unwrap(), b"edited\n");
+    }
+
+    /// Compaction changes the device's bytes in memory first. When the
+    /// rewrite fails, the next save must rewrite the file, not append.
+    #[test]
+    fn a_compaction_that_could_not_be_saved_is_finished_by_the_next_save() {
+        let (service, _, dirs) = running();
+        for n in 0..5 {
+            fs::write(
+                dirs[2].path().join("Plan.md"),
+                format!("{n}{}\n", "x".repeat(2000)),
+            )
+            .unwrap();
+            service.round();
+        }
+        {
+            let mut state = lock(&service.state);
+            // A folder in the way of the file written aside.
+            let aside = dirs[0].path().join("mesh.log.new");
+            fs::create_dir(&aside).unwrap();
+            assert!(state.compact().is_err());
+            assert!(!state.is_saved());
+            fs::remove_dir(&aside).unwrap();
+        }
+        fs::write(dirs[2].path().join("Plan.md"), "after\n").unwrap();
+        service.round();
+        service.stop();
+        drop(service);
+        let again = MeshState::open(dirs[0].path()).unwrap();
+        assert_eq!(view(&again, "Plan.md").unwrap(), b"after\n");
+        assert_eq!(again.devices().len(), 2);
     }
 }
