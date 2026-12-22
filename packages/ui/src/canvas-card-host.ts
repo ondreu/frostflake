@@ -31,7 +31,7 @@ const WITHHELD = new Set<string | symbol>([
   "ensureObjectBase", "pin", "unpin", "movePinned", "applyTagRename",
   "applySchemaChange", "undoSchemaChange", "applyTypeChange", "undoTypeChange",
   "moveFolder", "renameFolder", "deleteFolder", "undoFolder", "createBaseFile",
-  "createDrawing", "addTask",
+  "createDrawing", "addTask", "convertTask",
 ]);
 
 export type CardHost = {

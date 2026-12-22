@@ -7,6 +7,7 @@ const ObjectInbox = lazy(() => import("./object-dialogs").then((module) => ({ de
 import { Icon } from "./icons";
 import { InboxCapture, InboxDays, InboxEmpty, InboxRow } from "./inbox-parts";
 import { afterMove, withDrawingSaved } from "./drawing-model";
+import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import {
   inboxGroups, inboxNotes, patchedText, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
@@ -424,13 +425,14 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed, onClos
   }, [host, note.path, note.preview]);
 
   const canAct = canWrite && !!host.processInboxNote;
+  const words = useNoteWords();
 
   return (
     <>
       <section className="ctx-card" aria-label="Selected capture">
         <div className="inbox-card-head"><h3>{note.title}</h3>
           {onClose && <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>}</div>
-        {note.excerpt && <p>{note.excerpt}</p>}
+        {note.excerpt && <p>{words(note.excerpt)}</p>}
         <p className="ctx-path">{note.path}</p>
         <div className="actions">
           {canWrite && (

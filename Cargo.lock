@@ -3802,6 +3802,7 @@ dependencies = [
  "pkm-syntax",
  "pkm-xlsx",
  "proptest",
+ "regex-lite",
  "schemars",
  "serde",
  "serde_json",

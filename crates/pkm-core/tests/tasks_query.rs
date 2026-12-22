@@ -2,7 +2,7 @@
 //! nesting, fixed-today date keywords, sorting stability, limit, groups,
 //! hide/show flags, and typed errors over a synthetic vault index.
 
-use pkm_core::tasks_query::{QueryTask, evaluate, parse};
+use pkm_core::tasks_query::{QueryScope, QueryTask, Vault, evaluate, evaluate_in, parse, parse_in};
 
 const TODAY: &str = "2026-12-11";
 
@@ -10,19 +10,9 @@ fn task(path: &str, line: usize, text: &str) -> QueryTask {
     QueryTask {
         path: path.to_owned(),
         line,
-        start_byte: 0,
-        end_byte: 0,
         status: "open".into(),
         text: text.into(),
-        due: None,
-        scheduled: None,
-        start: None,
-        created: None,
-        completion: None,
-        priority: None,
-        repeat: None,
-        tags: Vec::new(),
-        heading: None,
+        ..QueryTask::default()
     }
 }
 
@@ -68,7 +58,14 @@ fn vault() -> Vec<QueryTask> {
 fn run(source: &str) -> Vec<String> {
     let query = parse(source).unwrap_or_else(|error| panic!("{error}"));
     let result = evaluate(&query, &vault(), TODAY);
-    result.tasks.iter().map(|task| task.text.clone()).collect()
+    assert_eq!(result.error, "", "{source}");
+    let mut found: Vec<String> = result.tasks.iter().map(|task| task.text.clone()).collect();
+    // Filter checks read in the vault's own order; sorting has its tests.
+    if !source.contains("sort by") && !source.contains("limit") {
+        let order = vault();
+        found.sort_by_key(|text| order.iter().position(|task| task.text == *text));
+    }
+    found
 }
 
 #[test]
@@ -219,7 +216,8 @@ fn sorting_is_stable_and_limit_applies_after_sorting() {
     );
     assert_eq!(
         run("tags include ops\nsort by path"),
-        ["Buy stamps", "Repair pump", "Write report", "Check valve"]
+        // Tasks of one note fall back to urgency, as in the plugin.
+        ["Buy stamps", "Repair pump", "Check valve", "Write report"]
     );
     assert_eq!(
         run("sort by description"),
@@ -232,7 +230,7 @@ fn sorting_is_stable_and_limit_applies_after_sorting() {
             "Write report"
         ]
     );
-    assert_eq!(run("not done\nlimit 2"), ["Repair pump", "Write report"]);
+    assert_eq!(run("not done\nlimit 2"), ["Repair pump", "Check valve"]);
     assert_eq!(
         run("not done\nsort by due\nlimit 2"),
         ["Call Ada", "Repair pump"]
@@ -242,7 +240,7 @@ fn sorting_is_stable_and_limit_applies_after_sorting() {
 #[test]
 fn groups_and_display_flags_are_returned() {
     let query = parse("not done\ngroup by priority\nhide due date\nshow tags").unwrap();
-    assert_eq!(query.group_by.as_deref(), Some("priority"));
+    assert_eq!(query.group_names(), ["priority"]);
     assert_eq!(query.hide, ["due date"]);
     assert_eq!(query.show, ["tags"]);
     let result = evaluate(&query, &vault(), TODAY);
@@ -279,9 +277,9 @@ fn unknown_or_malformed_instructions_are_typed_errors_naming_the_line() {
         ("(not done", "(not done"),
         ("not done)", "not done)"),
         ("sort by nonsense", "sort by nonsense"),
-        ("group by function x => x", "group by function"),
+        ("group by function x =>", "x =>"),
         ("limit banana", "limit banana"),
-        ("due before in three weeks", "in three weeks"),
+        ("due before in umpteen weeks", "umpteen weeks"),
     ];
     for (source, named) in cases {
         let error = parse(source).unwrap_err();
@@ -309,20 +307,23 @@ fn invalid_today_is_a_typed_error_not_a_panic() {
 }
 
 #[test]
-fn happens_uses_due_else_scheduled_else_start() {
-    // Effective dates (today = 2026-12-11): Repair due 12-12,
-    // Write report start 12-08, Call Ada due 12-11, Buy stamps (done,
+fn happens_looks_at_start_scheduled_and_due() {
+    // Any of the three dates may match (today = 2026-12-11): Repair is
+    // scheduled 12-10 and due 12-12, Write report start 12-08, Call Ada due 12-11, Buy stamps (done,
     // no dates), Someday (none), Check valve due 12-18.
     assert_eq!(run("happens on today"), ["Call Ada"]);
-    assert_eq!(run("happens before tomorrow"), ["Write report", "Call Ada"]);
+    assert_eq!(
+        run("happens before tomorrow"),
+        ["Repair pump", "Write report", "Call Ada"]
+    );
     assert_eq!(
         run("happens on or before today"),
-        ["Write report", "Call Ada"]
+        ["Repair pump", "Write report", "Call Ada"]
     );
     assert_eq!(run("happens after today"), ["Repair pump", "Check valve"]);
     assert_eq!(
         run("not done\nhappens before tomorrow"),
-        ["Write report", "Call Ada"]
+        ["Repair pump", "Write report", "Call Ada"]
     );
     // A task with no effective date never happens.
     assert!(!run("happens on or after 2026-01-01").contains(&"Someday maybe".to_string()));
@@ -338,4 +339,210 @@ fn has_and_no_tags_and_is_not_recurring() {
     assert_eq!(run("is not recurring").len(), 6);
     // `not (is recurring)` agrees with `is not recurring`.
     assert_eq!(run("NOT (is recurring)"), run("is not recurring"));
+}
+
+/// Every instruction of the plugin's Quick Reference parses.
+#[test]
+fn the_plugins_quick_reference_is_understood() {
+    for line in [
+        "status.name includes progress",
+        "status.name regex matches /prog/i",
+        "status.type is not IN_PROGRESS",
+        "status.type is ON_HOLD",
+        "due 2026-12-11",
+        "due in or before next month",
+        "due in 2026-W50",
+        "due in 2026-Q4",
+        "due in 2026-12",
+        "due in 2026",
+        "due before 3 days ago",
+        "due after in two weeks",
+        "happens this week",
+        "has happens date",
+        "no cancelled date",
+        "cancelled after 2026-01-01",
+        "due date is invalid",
+        "recurrence includes week",
+        "recurrence does not include when done",
+        "priority is above none",
+        "priority is not highest",
+        "root includes Work",
+        "folder regex does not match /^Archive\\//",
+        "filename includes 2026",
+        "tag regex matches /#(a|b)$/i",
+        "id includes a",
+        "has id",
+        "no depends on",
+        "is blocked",
+        "is not blocking",
+        "exclude sub-items",
+        "sort by status.type reverse",
+        "sort by tag 2",
+        "sort by random",
+        "sort by urgency",
+        "sort by happens",
+        "group by backlink",
+        "group by status.name reverse",
+        "group by urgency",
+        "group by root",
+        "limit to 5 tasks",
+        "limit groups to 2 tasks",
+        "short mode",
+        "full mode",
+        "hide postpone button",
+        "show tree",
+        "show urgency",
+        "explain",
+        "ignore global query",
+        "preset hide_everything",
+        "[done] XOR {has due date}",
+        "\"not done\" AND NOT (path includes x)",
+        "filter by function task.tags.length > 1",
+        "sort by function reverse task.description.length",
+        "group by function task.due.format('YYYY-MM', 'no date')",
+    ] {
+        let query = parse(line).unwrap_or_else(|error| panic!("{error}"));
+        let result = evaluate(&query, &vault(), TODAY);
+        assert_eq!(result.error, "", "{line}");
+    }
+}
+
+#[test]
+fn dates_name_periods_and_ranges() {
+    assert_eq!(run("due in 2026-W50"), ["Repair pump", "Call Ada"]);
+    assert_eq!(run("due in 2026-W51"), ["Check valve"]);
+    assert_eq!(run("due after 2026-Q3"), run("has due date"));
+    assert_eq!(
+        run("due 2026-12-10 2026-12-12"),
+        ["Repair pump", "Call Ada"]
+    );
+    assert_eq!(run("due in 1 week"), ["Check valve"]);
+    assert_eq!(run("done before 5 days ago"), ["Buy stamps"]);
+    assert!(parse("due in 2026-W54").is_err());
+}
+
+#[test]
+fn operators_have_the_plugins_precedence_and_text_keeps_small_words() {
+    // OR is loosest: (done) or (ops and high).
+    assert_eq!(
+        run("done OR tags include ops AND priority is high"),
+        ["Repair pump", "Buy stamps"]
+    );
+    let mut task = task("A.md", 1, "bread and butter");
+    task.indent = 2;
+    let found = |source: &str| {
+        evaluate(&parse(source).unwrap(), std::slice::from_ref(&task), TODAY)
+            .tasks
+            .len()
+    };
+    assert_eq!(found("description includes bread and butter"), 1);
+    assert_eq!(found("exclude sub-items"), 0);
+    assert_eq!(found("not done and no due date"), 1);
+    assert_eq!(found("description regex matches /and|OR/ AND not done"), 1);
+}
+
+#[test]
+fn dependencies_follow_the_ids() {
+    let mut first = task("A.md", 1, "first");
+    first.id = Some("a".into());
+    let mut second = task("B.md", 1, "second");
+    second.depends_on = vec!["a".into()];
+    let names = |tasks: &[QueryTask], source: &str| -> Vec<String> {
+        evaluate(&parse(source).unwrap(), tasks, TODAY)
+            .tasks
+            .iter()
+            .map(|task| task.text.clone())
+            .collect()
+    };
+    let mut tasks = vec![first, second];
+    assert_eq!(names(&tasks, "is blocked"), ["second"]);
+    assert_eq!(names(&tasks, "is blocking"), ["first"]);
+    assert_eq!(
+        names(&tasks, "filter by function task.isBlocked(query.allTasks)"),
+        ["second"]
+    );
+    tasks[0].status = "done".into();
+    assert_eq!(names(&tasks, "is blocked"), Vec::<String>::new());
+}
+
+#[test]
+fn several_sorts_groups_and_group_limits_work_together() {
+    let query =
+        parse("not done\ngroup by folder\ngroup by tags\nsort by priority reverse\nlimit groups 1")
+            .unwrap();
+    let result = evaluate(&query, &vault(), TODAY);
+    assert_eq!(result.group_by, ["folder", "tags"]);
+    let ops = result
+        .groups
+        .iter()
+        .find(|group| group.keys == ["Work/", "ops"])
+        .unwrap();
+    assert_eq!(ops.tasks.len(), 1);
+    assert_eq!(ops.tasks[0].text, "Write report");
+    assert_eq!(result.total, 5);
+}
+
+#[test]
+fn the_vaults_settings_and_the_blocks_note_reach_the_query() {
+    let settings = pkm_core::tasks::task_settings(Some(
+        r##"{"filter":"#task","presets":{"mine":"tags include ops\nsort by due"},
+            "globalQuery":"not done","statuses":[{"symbol":"w","name":"Waiting","type":"ON_HOLD"}]}"##,
+    ))
+    .unwrap();
+    let scope = QueryScope {
+        settings: Some(&settings),
+        file: Some("Work/Repairs.md"),
+        properties: None,
+    };
+    let texts = |source: &str| -> Vec<String> {
+        let query = parse_in(source, scope).unwrap_or_else(|error| panic!("{error}"));
+        let vault_info = Vault {
+            settings: Some(&settings),
+            ..Vault::default()
+        };
+        let mut tasks = vault();
+        tasks[4].status = "w".into();
+        let result = evaluate_in(&query, &tasks, TODAY, &vault_info);
+        assert_eq!(result.error, "", "{source}");
+        result.tasks.into_iter().map(|task| task.text).collect()
+    };
+    assert_eq!(
+        texts("preset mine\npath includes {{query.file.path}}"),
+        ["Repair pump", "Check valve", "Write report"]
+    );
+    assert_eq!(texts("status.type is ON_HOLD"), ["Someday maybe"]);
+    assert_eq!(texts("status.name includes wait"), ["Someday maybe"]);
+    assert_eq!(texts("ignore global query\ndone"), ["Buy stamps"]);
+    assert!(parse("path includes {{query.file.path}}").is_err());
+    assert!(parse_in("preset nothing", scope).is_err());
+}
+
+#[test]
+fn a_broken_function_is_an_error_not_a_wrong_answer() {
+    for source in [
+        "filter by function task.description",
+        "filter by function fetch('x')",
+        "group by function task.nope.length",
+    ] {
+        let result = evaluate(&parse(source).unwrap(), &vault(), TODAY);
+        assert!(!result.error.is_empty(), "{source}");
+        assert!(result.tasks.is_empty());
+    }
+    assert!(parse("filter by function task.").is_err());
+}
+
+#[test]
+fn explain_says_what_the_dates_mean_today() {
+    let result = evaluate(
+        &parse("due this week\nnot done\nexplain").unwrap(),
+        &vault(),
+        TODAY,
+    );
+    assert_eq!(
+        result.explain,
+        [
+            "due this week (this week = 2026-12-07 – 2026-12-13)",
+            "not done"
+        ]
+    );
 }

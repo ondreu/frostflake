@@ -1,10 +1,17 @@
 //! Task queries across the vault for agents and the daily view.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 
 use serde::Serialize;
+use serde_json::{Map, Value};
 
+use pkm_core::tasks_query::{self, QueryScope, QueryTask};
 use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
+use pkm_retrieval::task_api::{self, query_task};
+use pkm_retrieval::task_objects;
+
+use crate::batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest};
 
 use crate::search::visit_notes;
 use crate::{Vault, VaultError};
@@ -110,16 +117,8 @@ impl Vault {
                     return Ok(());
                 };
                 visited.push(path.to_owned());
-                // The unfiltered task lines are cached; a global filter is
-                // rarer and re-derives from the cached source.
-                let cached_tasks;
-                let tasks: &[Task] = match query.global_filter {
-                    None => parsed.tasks(),
-                    Some(filter) => {
-                        cached_tasks = metadata::tasks_filtered(&parsed.source, Some(filter));
-                        &cached_tasks
-                    }
-                };
+                let filter = query.global_filter.filter(|filter| !filter.is_empty());
+                let tasks = parsed.tasks_for(path, filter)?;
                 let revision = parsed.revision.as_ref();
                 for task in tasks.iter().cloned() {
                     let state_ok = match query.state {
@@ -176,18 +175,19 @@ impl Vault {
 pub use pkm_core::tasks::{DEFAULT_GLOBAL_FILTER, TASKS_SETTINGS_PATH};
 
 /// One task of a `tasks` query result, with its note revision for edits.
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct QueryTaskHit {
-    pub path: String,
     pub revision: String,
     #[serde(flatten)]
-    pub task: pkm_core::tasks_query::QueryTask,
+    pub task: QueryTask,
 }
 
 /// One `group by` bucket of a query result, in display order.
 #[derive(Debug, serde::Serialize)]
 pub struct QueryTaskGroup {
     pub key: String,
+    /// One key per `group by` line, outermost first.
+    pub keys: Vec<String>,
     pub tasks: Vec<QueryTaskHit>,
 }
 
@@ -199,12 +199,67 @@ pub struct TaskQueryResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<QueryTaskGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hide: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub show: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub short: bool,
+    /// How many tasks matched before a limit cut the list.
+    pub total: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explain: Vec<String>,
 }
 
 impl Vault {
+    /// Every task of the vault under `global_filter` (`None` or empty for
+    /// every checkbox), in any state, with the heading above it: task
+    /// lines, and notes that are Task objects. By path and position.
+    pub fn index_tasks(
+        &self,
+        global_filter: Option<&str>,
+    ) -> Result<Vec<QueryTaskHit>, VaultError> {
+        self.index_with(global_filter, None)
+    }
+
+    fn index_with(
+        &self,
+        global_filter: Option<&str>,
+        mut properties: Option<&mut HashMap<String, Map<String, Value>>>,
+    ) -> Result<Vec<QueryTaskHit>, VaultError> {
+        let filter = global_filter.filter(|filter| !filter.is_empty());
+        let mut hits: Vec<QueryTaskHit> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
+                    return Ok(());
+                };
+                visited.push(path.to_owned());
+                // Tasks and their heading rows come from the parse cache:
+                // a repeat scan re-derives neither.
+                let tasks = parsed.tasks_for(path, filter)?;
+                let headings = parsed.task_headings_for(filter.unwrap_or(""), &tasks)?;
+                for (task, (_, heading)) in tasks.iter().zip(headings.iter()) {
+                    hits.push(QueryTaskHit {
+                        revision: parsed.revision.as_ref().to_owned(),
+                        task: query_task(path, task, heading.clone()),
+                    });
+                }
+                if let Some(properties) = &mut properties {
+                    properties.insert(path.to_owned(), parsed.properties().as_ref().clone());
+                }
+                Ok(())
+            },
+        )?;
+        self.evict_note_cache(&visited)?;
+        Ok(hits)
+    }
+
     /// Runs one `tasks` query block over this vault's task index: every
     /// note's tasks (any state, under the vault's global filter) with the
     /// nearest preceding heading, evaluated by the pure core against
@@ -216,198 +271,109 @@ impl Vault {
         source: &str,
         today: Option<&str>,
     ) -> Result<TaskQueryResult, VaultError> {
-        let query = pkm_core::tasks_query::parse(source)
-            .map_err(|error| VaultError::InvalidTaskQuery(error.to_string()))?;
-        let global_filter = self.task_filter()?;
-        let filter = (!global_filter.is_empty()).then_some(global_filter.as_str());
-        let mut tasks: Vec<pkm_core::tasks_query::QueryTask> = Vec::new();
-        let mut revisions: Vec<String> = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
-        visit_notes(
-            &self.root,
-            "",
-            &self.access,
-            &mut |directory, name, path| {
-                let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
-                    return Ok(());
-                };
-                visited.push(path.to_owned());
-                // Task lines and their heading rows come from the parse
-                // cache under the vault's global filter: a repeat scan
-                // re-derives neither (the unfiltered lines are a clone of
-                // the cached Arc slice's contents).
-                let task_rows = parsed.tasks_for(filter)?;
-                let heading_rows = parsed.task_headings_for(filter.unwrap_or(""), &task_rows)?;
-                let revision = parsed.revision.as_ref();
-                for (task, (_, heading)) in task_rows.iter().zip(heading_rows.iter()) {
-                    revisions.push(revision.to_owned());
-                    tasks.push(pkm_core::tasks_query::QueryTask {
-                        path: path.to_owned(),
-                        line: task.line,
-                        start_byte: task.start_byte,
-                        end_byte: task.end_byte,
-                        status: task.state.clone(),
-                        text: task.text.clone(),
-                        due: task.due.clone(),
-                        scheduled: task.scheduled.clone(),
-                        start: task.start.clone(),
-                        created: task.created.clone(),
-                        completion: task.completion.clone(),
-                        priority: task.priority.clone(),
-                        repeat: task.repeat.clone(),
-                        tags: task.tags.clone(),
-                        heading: heading.clone(),
-                    });
-                }
-                Ok(())
+        self.query_tasks_in(source, today, None)
+    }
+
+    /// [`Vault::query_tasks`] for a block that stands in the note `path`,
+    /// so `{{query.file.path}}` and `query.file` mean that note.
+    pub fn query_tasks_in(
+        &self,
+        source: &str,
+        today: Option<&str>,
+        path: Option<&str>,
+    ) -> Result<TaskQueryResult, VaultError> {
+        let settings = self.task_settings()?;
+        let own = path.map(|path| self.read_note(path)).transpose()?;
+        let own = own.map(|note| match metadata::frontmatter(note.source()) {
+            Some(metadata::Frontmatter {
+                value: Some(Value::Object(fields)),
+                ..
+            }) => fields,
+            _ => Map::new(),
+        });
+        let query = tasks_query::parse_in(
+            source,
+            QueryScope {
+                settings: Some(&settings),
+                file: path,
+                properties: own.as_ref(),
             },
+        )
+        .map_err(|error| VaultError::InvalidTaskQuery(error.to_string()))?;
+        let mut properties = HashMap::new();
+        let hits = self.index_with(
+            Some(&settings.filter),
+            query.needs_properties.then_some(&mut properties),
         )?;
-        self.evict_note_cache(&visited)?;
-        let today_owned;
         let today = match today {
             Some(today) => today.to_owned(),
-            None => {
-                let now = crate::typed::resolve_now(None, None)?;
-                let clock = crate::typed::local_time(&now)?;
-                today_owned = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
-                today_owned
-            }
+            None => self.local_today(None)?,
         };
-        let result = pkm_core::tasks_query::evaluate(&query, &tasks, &today);
-        if !result.error.is_empty() {
-            return Err(VaultError::InvalidTaskQuery(format!(
-                "invalid_today: {today:?} is not a YYYY-MM-DD date"
-            )));
-        }
-        let by_position: std::collections::HashMap<(String, usize), String> = tasks
+        let revisions: HashMap<String, String> = hits
             .iter()
-            .zip(revisions.iter())
-            .map(|(task, revision)| ((task.path.clone(), task.line), revision.clone()))
+            .map(|hit| (hit.task.path.clone(), hit.revision.clone()))
             .collect();
-        let mut convert = |task: pkm_core::tasks_query::QueryTask| QueryTaskHit {
-            revision: by_position
-                .get(&(task.path.clone(), task.line))
-                .cloned()
-                .unwrap_or_default(),
-            path: task.path.clone(),
+        let tasks: Vec<QueryTask> = hits.into_iter().map(|hit| hit.task).collect();
+        let result = tasks_query::evaluate_in(
+            &query,
+            &tasks,
+            &today,
+            &tasks_query::Vault {
+                settings: Some(&settings),
+                properties,
+            },
+        );
+        if !result.error.is_empty() {
+            let message = if result.error == "invalid_today" {
+                format!("invalid_today: {today:?} is not a YYYY-MM-DD date")
+            } else {
+                result.error
+            };
+            return Err(VaultError::InvalidTaskQuery(message));
+        }
+        let convert = |task: QueryTask| QueryTaskHit {
+            revision: revisions.get(&task.path).cloned().unwrap_or_default(),
             task,
         };
         Ok(TaskQueryResult {
-            tasks: result.tasks.into_iter().map(&mut convert).collect(),
+            tasks: result.tasks.into_iter().map(convert).collect(),
             groups: result
                 .groups
                 .into_iter()
                 .map(|group| QueryTaskGroup {
                     key: group.key,
-                    tasks: group.tasks.into_iter().map(&mut convert).collect(),
+                    keys: group.keys,
+                    tasks: group.tasks.into_iter().map(convert).collect(),
                 })
                 .collect(),
+            group_by: result.group_by,
             hide: result.hide,
             show: result.show,
+            short: result.short,
+            total: result.total,
+            explain: result.explain,
         })
     }
+
+    fn local_today(&self, now: Option<&str>) -> Result<String, VaultError> {
+        let now = crate::typed::resolve_now(now, None)?;
+        let clock = crate::typed::local_time(&now)?;
+        Ok(format!(
+            "{:04}-{:02}-{:02}",
+            clock.year, clock.month, clock.day
+        ))
+    }
 }
 
-/// Structured fields [`Vault::add_task_fields`] composes into a task
-/// line. Dates may be `YYYY-MM-DD` or natural words; see that method.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct AddTaskFields<'a> {
-    pub due: Option<&'a str>,
-    pub scheduled: Option<&'a str>,
-    pub start: Option<&'a str>,
-    pub priority: Option<&'a str>,
-    pub repeat: Option<&'a str>,
-    pub tags: &'a [&'a str],
-}
-
-/// Composes structured fields into `text` (see [`Vault::add_task_fields`]).
-fn compose_fields(
-    text: &str,
-    fields: &AddTaskFields<'_>,
-    today: &str,
-) -> Result<String, VaultError> {
-    let mut parts: Vec<String> = vec![text.to_owned()];
-    let date = |name: &str, value: Option<&str>| -> Result<Option<String>, VaultError> {
-        match value {
-            None => Ok(None),
-            Some(value) => pkm_core::task_dates::parse_natural_date(value, today)
-                .map(Some)
-                .ok_or_else(|| {
-                    VaultError::InvalidTaskText(format!(
-                        "the {name} date {value:?} is not a date (try 2026-12-20, tomorrow, or next friday)"
-                    ))
-                }),
-        }
-    };
-    let has = |emoji: &str, key: &str| {
-        text.contains(emoji)
-            || text.contains(&format!("[{key}::"))
-            || text.contains(&format!("({key}::"))
-    };
-    if let Some(due) = date("due", fields.due)?
-        && !has("\u{1f4c5}", "due")
-    {
-        parts.push(format!("\u{1f4c5} {due}"));
-    }
-    if let Some(scheduled) = date("scheduled", fields.scheduled)?
-        && !has("\u{23f3}", "scheduled")
-    {
-        parts.push(format!("\u{23f3} {scheduled}"));
-    }
-    if let Some(start) = date("start", fields.start)?
-        && !has("\u{1f6eb}", "start")
-    {
-        parts.push(format!("\u{1f6eb} {start}"));
-    }
-    if let Some(priority) = fields.priority {
-        let emoji = match priority.trim().to_lowercase().as_str() {
-            "highest" => "\u{1f53a}",
-            "high" => "\u{23eb}",
-            "medium" => "\u{1f53c}",
-            "low" => "\u{23ec}",
-            "lowest" => "\u{1f53d}",
-            other => {
-                return Err(VaultError::InvalidTaskText(format!(
-                    "the priority {other:?} is not one of highest, high, medium, low, lowest"
-                )));
-            }
-        };
-        let any_priority = [
-            "\u{1f53a}",
-            "\u{23eb}",
-            "\u{1f53c}",
-            "\u{23ec}",
-            "\u{1f53d}",
-        ]
-        .iter()
-        .any(|e| text.contains(*e));
-        if !any_priority && !text.contains("[priority::") && !text.contains("(priority::") {
-            parts.push(emoji.to_owned());
-        }
-    }
-    if let Some(repeat) = fields.repeat {
-        let repeat = repeat.trim();
-        if !repeat.is_empty()
-            && !text.contains("\u{1f501}")
-            && !text.contains("[repeat::")
-            && !text.contains("(repeat::")
-        {
-            parts.push(format!("\u{1f501} {repeat}"));
-        }
-    }
-    for tag in fields.tags {
-        let tag = tag.trim();
-        if !tag.is_empty() {
-            let normalized = tag.strip_prefix('#').unwrap_or(tag);
-            if !text
-                .split_whitespace()
-                .any(|word| word.trim_start_matches('#') == normalized)
-            {
-                parts.push(format!("#{normalized}"));
-            }
-        }
-    }
-    Ok(parts.join(" "))
+/// What a new task holds besides its words, for [`Vault::add_task_fields`].
+#[derive(Clone, Debug, Default)]
+pub struct AddTaskFields {
+    /// Field values by Dataview name (`due`, `priority`, `dependsOn`, …).
+    /// Dates may be `YYYY-MM-DD` or natural words.
+    pub fields: BTreeMap<String, Option<String>>,
+    pub tags: Vec<String>,
+    /// `open` when omitted.
+    pub status: Option<String>,
 }
 
 /// What [`Vault::add_task`] wrote.
@@ -424,7 +390,13 @@ impl Vault {
     /// or the `filter` string of `.frostflake/tasks.json`. An empty filter
     /// makes every checkbox a task. Config files are outside folder scopes.
     pub fn task_filter(&self) -> Result<String, VaultError> {
-        pkm_core::tasks::task_filter(self.read_config(TASKS_SETTINGS_PATH)?.as_deref())
+        self.task_settings().map(|settings| settings.filter)
+    }
+
+    /// The whole of `.frostflake/tasks.json`: the filter tag, the vault's
+    /// own statuses, query presets and the global query.
+    pub fn task_settings(&self) -> Result<pkm_core::tasks::TaskSettings, VaultError> {
+        pkm_core::tasks::task_settings(self.read_config(TASKS_SETTINGS_PATH)?.as_deref())
             .map_err(VaultError::InvalidTaskSettings)
     }
 
@@ -451,37 +423,38 @@ impl Vault {
         self.add_task_fields(text, target, now, writable, None, daily_settings)
     }
 
-    /// Like [`Vault::add_task`], with structured fields composed into the
-    /// line in Obsidian Tasks syntax (emoji dates/priority/repeat, as
-    /// [`pkm_core::tasks::append_line`] writes the filter tag): `due`,
-    /// `scheduled`, `start` accept `YYYY-MM-DD` or natural words
-    /// (`tomorrow`, `fri`, `next week`) resolved against today; `priority`
-    /// is a priority name; `repeat` is the rule text (`every week`); `tags`
-    /// are extra `#tag`s. A field already written in `text` wins and is
-    /// not duplicated; fields are appended in due, scheduled, start,
-    /// priority, repeat, tags order before the filter tag. An unparseable
-    /// date or priority is `InvalidTaskText` naming the field.
+    /// Like [`Vault::add_task`], with structured fields: dates accept
+    /// `YYYY-MM-DD` or natural words (`tomorrow`, `fri`, `next week`)
+    /// resolved against today. The line is written in Dataview form, tags
+    /// after the words and fields last. A field already written in `text`
+    /// wins and is not duplicated. An unparseable date or priority is
+    /// `InvalidTaskText` naming the field.
     pub fn add_task_fields(
         &self,
         text: &str,
         target: Option<&str>,
         now: Option<&str>,
         writable: bool,
-        fields: Option<&AddTaskFields<'_>>,
+        fields: Option<&AddTaskFields>,
         daily_settings: Option<&pkm_daily::DailySettings>,
     ) -> Result<AddTaskReceipt, VaultError> {
         if !writable {
             return Err(VaultError::ReadOnly);
         }
-        let text = text.trim();
-        if text.is_empty() || text.contains(['\n', '\r']) {
-            return Err(VaultError::InvalidTaskText(
-                "task text must be one non-empty line".to_owned(),
-            ));
-        }
         let now = crate::typed::resolve_now(now, None)?;
-        let clock = crate::typed::local_time(&now)?;
-        let today = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
+        let today = self.local_today(Some(&now))?;
+        // The line first: a refused one must not leave a new daily note.
+        let none = AddTaskFields::default();
+        let fields = fields.unwrap_or(&none);
+        let line = task_api::new_task_line(&task_api::NewTask {
+            text,
+            fields: &fields.fields,
+            tags: &fields.tags,
+            status: fields.status.as_deref(),
+            filter: &self.task_filter()?,
+            today: &today,
+        })
+        .map_err(|error| VaultError::InvalidTaskText(error.message.unwrap_or(error.code)))?;
         // Today's daily note under the caller's settings (the app UI's
         // effective settings, or MCP's vault convention); the defaults
         // when none are given — never a silent detected convention here.
@@ -502,19 +475,146 @@ impl Vault {
             }
             Err(error) => return Err(error),
         };
-        let text = match fields {
-            Some(fields) => compose_fields(text, fields, &today)?,
-            None => text.to_owned(),
-        };
-        let filter = self.task_filter()?;
-        let (start, replacement) = pkm_core::tasks::append_line(&source, &text, &filter)
-            .map_err(|message| VaultError::InvalidTaskText(message.to_owned()))?;
+        let (start, replacement) = task_api::append(&source, &line);
         let note = self.edit_note(&path, revision, start..start, &replacement)?;
         Ok(AddTaskReceipt {
             path,
             revision: note.revision().to_string(),
             start_byte: start,
             end_byte: start + replacement.len(),
+        })
+    }
+}
+
+/// A batch id for one conversion, unique on this machine.
+pub fn convert_batch_id() -> String {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    format!("task-object-{stamp}")
+}
+
+/// What [`Vault::convert_task`] wrote.
+#[derive(Debug, Serialize)]
+pub struct ConvertTaskReceipt {
+    /// The new object, and its revision.
+    pub path: String,
+    pub revision: String,
+    /// The note that held the task line, its revision now, and the range
+    /// the link took.
+    pub note: String,
+    pub note_revision: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+impl Vault {
+    /// Turns the task at `line` (1-based) or at a trailing block id into an
+    /// object: a new note of the vault's Task type that owns the task's
+    /// fields as properties, and a wikilink where the line was. One batch
+    /// writes both, so a failure leaves neither half.
+    pub fn convert_task(
+        &self,
+        batch_id: &str,
+        path: &str,
+        expected_revision: Option<&str>,
+        line: Option<usize>,
+        task_id: Option<&str>,
+        now: Option<&str>,
+    ) -> Result<ConvertTaskReceipt, VaultError> {
+        let refused = |code: &str| {
+            VaultError::InvalidTaskText(match code {
+                "invalid_task" => "no such task line or id in this note".to_owned(),
+                "invalid_date" => "a date of this task cannot be read; correct it first".to_owned(),
+                code => format!("the task cannot become a note: {code}"),
+            })
+        };
+        let types = self.object_types()?;
+        let kind = types
+            .get(task_objects::TASK_TYPE)
+            .cloned()
+            .unwrap_or_else(task_objects::default_task_type);
+        let template = self.read_template(&kind)?;
+        let now = crate::typed::resolve_now(now, None)?;
+        let filter = self.task_filter()?;
+        let note = self.read_note(path)?;
+        let revision = note.revision().to_string();
+        if let Some(expected) = expected_revision
+            && expected != revision
+        {
+            return Err(VaultError::Edit(pkm_core::EditError::StaleRevision {
+                actual: note.revision(),
+            }));
+        }
+        let tasks = metadata::tasks_filtered(
+            note.source(),
+            (!filter.is_empty()).then_some(filter.as_str()),
+        );
+        let task = crate::digest::find_task(&tasks, line, task_id)
+            .ok_or_else(|| refused("invalid_task"))?;
+        let mut taken = Vec::new();
+        visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
+            taken.push(path.to_owned());
+            Ok(())
+        })?;
+        let plan = task_objects::plan_convert(
+            note.source(),
+            task.start_byte,
+            task.end_byte,
+            &filter,
+            &kind,
+            &template,
+            crate::typed::local_time(&now)?,
+            &taken,
+        )
+        .map_err(refused)?;
+        let result = self.apply_batch(BatchRequest {
+            batch_id: batch_id.to_owned(),
+            items: vec![
+                BatchItem {
+                    item_id: "object".into(),
+                    path: plan.path.clone(),
+                    operation: BatchOperation::Create {
+                        source: plan.source,
+                        create_folders: true,
+                    },
+                },
+                BatchItem {
+                    item_id: "line".into(),
+                    path: path.to_owned(),
+                    operation: BatchOperation::Edit {
+                        expected_revision: revision,
+                        start_byte: plan.patch.start_byte,
+                        end_byte: plan.patch.end_byte,
+                        replacement: plan.patch.replacement.clone(),
+                    },
+                },
+            ],
+            reason: None,
+            now: Some(now),
+            time_zone: None,
+        })?;
+        let mut revisions = Vec::new();
+        for item in result.items {
+            match item.outcome {
+                BatchOutcome::Applied { revision, .. } => revisions.push(revision),
+                other => {
+                    return Err(VaultError::InvalidTaskText(format!(
+                        "the task was not converted: {}",
+                        serde_json::to_string(&other).unwrap_or_default()
+                    )));
+                }
+            }
+        }
+        let [revision, note_revision] = <[String; 2]>::try_from(revisions)
+            .map_err(|_| io::Error::other("the batch answered for the wrong items"))?;
+        Ok(ConvertTaskReceipt {
+            path: plan.path,
+            revision,
+            note: path.to_owned(),
+            note_revision,
+            start_byte: plan.patch.start_byte,
+            end_byte: plan.patch.start_byte + plan.patch.replacement.len(),
         })
     }
 }

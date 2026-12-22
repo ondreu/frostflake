@@ -76,13 +76,13 @@ const MERMAID_BROTLI_CAP = 120_000;
 // bytes; the cap covers their combined footprint in this merged module.
 const SHEETS_BROTLI_CAP = 420_000;
 // The tasks module is lazily loaded like Mermaid and Sheets (fetched by
-// apps/web only when a task is completed or a natural date is parsed).
-// It carries the completion planner and the natural-date/recurrence
-// rules. Measured on the Bazzite desktop (Ryzen 5 5500, opt-level "z"):
-// 656,095 raw / 180,979 Brotli bytes with zero imports; the cap is that
-// plus ~5%, mirroring the other modules. Most of the mass is the shared
-// retrieval metadata code the planner sits on, not the planner itself.
-const TASKS_BROTLI_CAP = 190_000;
+// apps/web when a note with checkboxes, the task overview or a query block
+// first needs it). Raised from 190,000 on December 22, 2026: listing,
+// editing, adding and converting tasks, Task objects and the whole Tasks
+// query language, with its interpreter for JavaScript filters, live here now
+// instead of in pkm_web, which got smaller by it. Measured at 1,541,808 raw
+// / 406,567 Brotli bytes with zero imports; the cap is that plus ~4%.
+const TASKS_BROTLI_CAP = 420_000;
 // The workflows module is lazily loaded like Mermaid (fetched only when a
 // Bases view, daily note, object type, tag tree, graph, conflict, or table
 // recalculation is used). Measured after the split from pkm_web

@@ -11,6 +11,7 @@ import { buildBackup, downloadBackup } from "./backup.ts";
 import type { BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
+import { planNewTask, queryResult, readTaskSettings, taskMethods, taskPatch } from "../../../packages/ui/src/task-api.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { afterMove } from "../../../packages/ui/src/drawing-model.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
@@ -21,6 +22,7 @@ import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
 } from "../../../packages/ui/src/trash.ts";
+import { GLOBAL_FILTER, withoutTaskTag } from "../../../packages/ui/src/tasks-model.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
@@ -157,29 +159,6 @@ const PINNED_PATH = ".frostflake/pinned.json";
 /** Where a Frostflake vault keeps its task-filter setting. */
 const TASKS_PATH = ".frostflake/tasks.json";
 
-/** The nearest heading above byte `at` in `source` (ATX or setext), or undefined. */
-function headingAbove(source: string, at: number): string | undefined {
-  let heading: string | undefined;
-  let offset = 0;
-  const lines = source.split("\n");
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index].replace(/\r$/, "");
-    const lineStart = offset;
-    offset += lines[index].length + 1;
-    if (lineStart > at) break;
-    const atx = /^#{1,6}\s+(.*)$/.exec(line);
-    if (atx) {
-      heading = atx[1].replace(/\s+#+\s*$/, "").trim();
-      continue;
-    }
-    if (/^=+\s*$/.test(line) && index > 0) {
-      heading = lines[index - 1].replace(/\r$/, "").trim() || heading;
-    } else if (/^-+\s*$/.test(line) && index > 0 && lines[index - 1].trim()) {
-      heading = lines[index - 1].replace(/\r$/, "").trim();
-    }
-  }
-  return heading;
-}
 /** Where an external Obsidian vault keeps its settings; its `attachmentFolderPath` decides the import folder. */
 const APP_JSON_PATH = ".obsidian/app.json";
 /** The largest attachment a host imports, as the desktop caps it (64 MiB). */
@@ -780,6 +759,53 @@ export function browserHost(
       const folder = typeof saved?.attachmentFolder === "string" ? saved.attachmentFolder.trim() : "";
       return folder === "" ? null : JSON.stringify({ attachmentFolderPath: folder });
     } catch { return null; }
+  };
+  /** The task settings file's text; empty when there is none. */
+  const taskConfig = async (): Promise<string> => {
+    const bytes = await store.readBytes(TASKS_PATH);
+    return bytes === null ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  };
+  const localDay = (): string => {
+    const now = localNow();
+    return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
+  };
+  type NoteTasks = { path: string; revision: string; tasks: VaultTask[]; properties?: Record<string, unknown> };
+  /** Tasks by note, read again only when the note or the filter tag changed. */
+  const taskCache = new Map<string, NoteTasks & { filter: string }>();
+  /**
+   * The tasks of every note stored outside hidden folders. With `current`
+   * (the note a query stands in), the frontmatter of the notes with tasks
+   * and of that note comes along, for a query that reads properties.
+   */
+  const vaultTasks = async (filter: string | null, current?: string): Promise<NoteTasks[]> => {
+    const found: NoteTasks[] = [];
+    const seen = new Set<string>();
+    for (const path of await store.list()) {
+      if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+      const stored = await store.read(path).catch(() => null);
+      if (!stored) continue;
+      seen.add(path);
+      let note = taskCache.get(path);
+      let text: string | undefined;
+      try {
+        if (!note || note.revision !== stored.revision || note.filter !== (filter ?? "")) {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+          // Most notes have neither a checkbox nor a Task type: do not ask about them.
+          const tasks = /\[.\]|^type:/mu.test(text)
+            ? await core.tasks(text, { op: "list", path, filter }) as Omit<VaultTask, "revision">[] : [];
+          note = { path, revision: stored.revision, filter: filter ?? "",
+            tasks: tasks.map((task) => ({ ...task, revision: stored.revision })) };
+          taskCache.set(path, note);
+        }
+        const wanted = current !== undefined && (note.tasks.length > 0 || path === current);
+        const values = wanted ? core.properties(text ?? new TextDecoder("utf-8", { fatal: true }).decode(stored.bytes)).properties : null;
+        if (note.tasks.length > 0 || wanted) found.push(values ? { ...note, properties: Object.fromEntries(values) } : note);
+      } catch {
+        continue; // Not UTF-8: not a note.
+      }
+    }
+    for (const path of taskCache.keys()) if (!seen.has(path)) taskCache.delete(path);
+    return found;
   };
   /** Download URLs not yet released; all are revoked when the page goes away. */
   const downloads = new Set<string>();
@@ -1447,7 +1473,7 @@ export function browserHost(
         }
       }
       try {
-        return await core.tagTree(notes);
+        return withoutTaskTag(await core.tagTree(notes), await this.taskFilter!().catch(() => GLOBAL_FILTER));
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -1886,103 +1912,67 @@ export function browserHost(
       // it plans a patch; the shared UI calls this same host method on both apps.
       return core.planPropertyEdit(source, edit, JSON.stringify(await this.objectTypes!()));
     },
+    ...taskMethods(core.tasks),
     async listTasks(filter) {
-      // Every note the browser stores outside hidden folders, read as text;
-      // the core reads its tasks, this host attaches path and revision and
-      // orders them like the vault query (due date, path, position).
-      const tasks: VaultTask[] = [];
-      for (const path of await store.list()) {
-        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
-        const stored = await store.read(path).catch(() => null);
-        if (!stored) continue;
-        let text: string;
-        try {
-          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-        } catch {
-          continue; // Removed meanwhile, or not UTF-8: not a note.
-        }
-        for (const task of core.listTasks(text, filter.globalFilter)) {
-          tasks.push({ ...task, path, revision: stored.revision });
-        }
-      }
-      tasks.sort((left, right) => {
-        const due = (left.due ?? "~").localeCompare(right.due ?? "~");
-        if (due !== 0) return due;
-        if (left.path !== right.path) return left.path.localeCompare(right.path);
-        return left.start_byte - right.start_byte;
+      const tasks = (await vaultTasks(filter.globalFilter)).flatMap((note) => note.tasks);
+      // The vault query's order: due date, path, position.
+      return tasks.sort((left, right) => (left.due ?? "~").localeCompare(right.due ?? "~")
+        || left.path.localeCompare(right.path) || left.start_byte - right.start_byte);
+    },
+    taskSettings: async () => readTaskSettings(core.tasks, await taskConfig()),
+    taskFilter: async () => (await readTaskSettings(core.tasks, await taskConfig())).filter,
+    async queryTasks(source, today, path) {
+      // The whole stored vault as the index, then the core filters, sorts,
+      // limits and groups it.
+      const settings = await taskConfig();
+      const { filter } = await readTaskSettings(core.tasks, settings);
+      const needs = await core.tasks(source, { op: "query_needs", settings, path: path ?? null }) as { properties: boolean };
+      const notes = await vaultTasks(filter, needs.properties ? path ?? "" : undefined);
+      const answer = await core.tasks(source, {
+        op: "query", today: today ?? localDay(), settings, path: path ?? null,
+        tasks: notes.flatMap((note) => note.tasks.map(({ revision: _revision, ...task }) => task)),
+        properties: Object.fromEntries(notes.flatMap((note) => note.properties ? [[note.path, note.properties]] : [])),
       });
-      return tasks;
+      return queryResult(answer, new Map(notes.map((note) => [note.path, note.revision])));
     },
-    async taskFilter() {
-      const bytes = await store.readBytes(TASKS_PATH);
-      const config = bytes === null ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-      try {
-        return core.taskFilter(config);
-      } catch (error) {
-        const shaped = error as { code?: string; message?: string } | null;
-        throw failed(shaped?.code ?? "invalid_task_settings", shaped?.message ?? describe(error));
-      }
-    },
-    async queryTasks(source, today) {
-      // The whole stored vault as the note index, then the pure core
-      // filters, sorts, limits, and groups it (the same index the task
-      // list reads), with headings from each note.
-      const filter = await this.taskFilter!();
-      const day = today ?? (() => {
-        const now = localNow();
-        return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
-      })();
-      const notes = [];
-      for (const path of await store.list()) {
-        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
-        const stored = await store.read(path).catch(() => null);
-        if (!stored) continue;
-        let text: string;
-        try {
-          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-        } catch {
-          continue;
-        }
-        const tasks = core.listTasks(text, filter).map((task) => ({
-          ...task,
-          path,
-          heading: headingAbove(text, task.start_byte),
-        }));
-        notes.push({ path, revision: stored.revision, tasks });
-      }
-      try {
-        return core.queryTasks({ source, today: day, globalFilter: filter, notes });
-      } catch (error) {
-        const shaped = error as { code?: string; message?: string } | null;
-        throw failed(shaped?.code ?? "invalid_task_query", shaped?.message ?? describe(error));
-      }
-    },
-    async addTask(text, target, dailySettings) {
-      const now = localNow();
-      const date = `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
-      const path = target ?? (await this.dailyNote!(date, dailySettings)).path;
+    async addTask(text, target, dailySettings, details) {
+      const today = localDay();
+      const path = target ?? (await this.dailyNote!(today, dailySettings)).path;
       const stored = await store.read(path);
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-      const filter = await this.taskFilter!();
-      let patch;
+      const patch = await planNewTask(core.tasks, source, text, details, await this.taskFilter!(), today);
+      const saved = await this.editNote({ path, revision: stored.revision, patches: [patch] });
+      return { path, revision: saved.revision, start_byte: patch.startByte, end_byte: patch.endByte };
+    },
+    async convertTask(task) {
+      const stored = await store.read(task.path);
+      if (stored.revision !== task.revision) throw { kind: "conflict", current_revision: stored.revision };
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+      const type = (await this.objectTypes!()).types.find(({ name }) => name === "Task");
+      const template = type ? await readTextFile(store, type.template) : null;
+      const now = localNow();
+      const pad = (value: number) => String(value).padStart(2, "0");
+      const plan = await core.tasks(source, { op: "convert", request: {
+        start_byte: task.start_byte, end_byte: task.end_byte, filter: await this.taskFilter!(),
+        type: type ? coreType(type) : null, template, paths: await store.list(),
+        now: `${localDay()}T${pad(now.hour)}:${pad(now.minute)}`,
+      } }) as { path: string; source: string; patch: unknown };
+      const wanted = sameNameKey(plan.path);
+      if ((await store.list()).some((path) => sameNameKey(path) === wanted)) throw failed("exists", `${plan.path} is already in this vault.`);
+      const bytes = new TextEncoder().encode(plan.source);
+      const patch = taskPatch(plan.patch)!;
+      // The object first: a note must never link to a task that was not saved.
+      await store.writeIf(plan.path, bytes, null);
+      let saved: Snapshot;
       try {
-        patch = core.addTask(source, text, filter);
+        saved = await this.editNote({ path: task.path, revision: task.revision, patches: [patch] });
       } catch (error) {
-        const shaped = error as { code?: string; message?: string } | null;
-        throw failed(shaped?.code ?? "invalid_task_text", shaped?.message ?? describe(error));
+        // The line still holds the task, so the copy made a moment ago goes.
+        await store.removeIf(plan.path, core.revision(bytes)).catch(() => undefined);
+        throw error;
       }
-      const result = await store.edit({ path, expectedRevision: stored.revision, patches: [patch] });
-      if (!result.ok) {
-        throw result.error === "conflict"
-          ? { kind: "conflict", current_revision: result.current_revision }
-          : failed(result.error, messages[result.error as keyof typeof messages] ?? describe(result.error));
-      }
-      onWrite();
-      const current = await store.read(path);
-      return {
-        path, revision: current.revision,
-        start_byte: patch.startByte, end_byte: patch.endByte,
-      };
+      return { path: plan.path, revision: core.revision(bytes), note: task.path, note_revision: saved.revision,
+        start_byte: patch.startByte, end_byte: patch.startByte + new TextEncoder().encode(patch.replacement).length };
     },
     async listComments(source) {
       return core.comments(source);
@@ -1995,12 +1985,6 @@ export function browserHost(
     },
     async planCommentRemove(source: string, comment: Comment) {
       return core.planCommentRemove(source, comment);
-    },
-    async planTaskEdit(source, task, edit) {
-      return core.planTaskEdit(source, task, edit);
-    },
-    async planTaskCompletion(source, task, done, today) {
-      return core.planTaskCompletion(source, task, done, today);
     },
     async graph(center, depth) {
       // Every note the browser stores outside hidden folders, read as text.

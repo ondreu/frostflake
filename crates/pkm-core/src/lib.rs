@@ -18,6 +18,7 @@ pub mod portable;
 pub mod sheet;
 pub mod table;
 pub mod task_dates;
+pub mod task_script;
 pub mod tasks;
 pub mod tasks_query;
 pub mod transaction;

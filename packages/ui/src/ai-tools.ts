@@ -307,7 +307,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
         return json(notes.slice(0, 200));
       }
       case "list_tasks": {
-        const tasks = await host.listTasks!({ globalFilter: null });
+        const tasks = await host.listTasks!({ globalFilter: await host.taskFilter?.() || null });
         const shown = tasks.filter((task) => args.include_done || (task.status !== "done" && task.status !== "cancelled")).slice(0, 100);
         context.report?.({ kind: "read", label: "Listed tasks", paths: [] });
         return json(shown.map((task) => ({ path: task.path, text: task.text, status: task.status, due: task.due })));
