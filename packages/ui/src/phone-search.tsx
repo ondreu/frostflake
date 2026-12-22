@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
+import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { markParts, phoneHits } from "./phone-search-model.ts";
@@ -26,6 +27,7 @@ export function MobileSearch({ host, open, back, recent = [], commands = [], typ
   typeOf?: (path: string) => string | null;
 }) {
   const [query, setQuery] = useState("");
+  const words = useNoteWords();
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [paths, setPaths] = useState<string[] | null>(null);
   const [pending, setPending] = useState(false);
@@ -67,7 +69,7 @@ export function MobileSearch({ host, open, back, recent = [], commands = [], typ
               <button type="button" className="mobile-search-hit" data-best={at === 0 || undefined} title={hit.path} onClick={() => void open(hit.path)}>
                 <span className="mobile-search-title"><Marked text={noteLabel(hit.path)} query={term} /></span>
                 <small>{where(hit.path)}</small>
-                {hit.excerpt && <span className="mobile-search-excerpt"><Marked text={hit.excerpt} query={term} />
+                {hit.excerpt && <span className="mobile-search-excerpt"><Marked text={words(hit.excerpt)} query={term} />
                   {hit.more > 0 && <i>{hit.more === 1 ? t("search.onceMore", " and 1 more place") : t("search.moreTimes", " and {count} more places", { count: hit.more })}</i>}</span>}
               </button>
             </li>)}

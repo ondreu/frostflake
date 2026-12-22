@@ -1,0 +1,125 @@
+// Turning a task line into a note writes two files: the new note, and a link
+// where the line was. Both or neither, also when the tab dies in between.
+
+import type { ConvertedTask } from "../../../packages/ui/src/host.ts";
+import type { Core } from "./core.ts";
+import type { FolderSession } from "./folder-storage.ts";
+import type { NoteStore } from "./storage.ts";
+
+/** What the core planned for the note as it is now. */
+export type ConversionPlan = { path: string; source: string; startByte: number; endByte: number; replacement: string };
+export type Conversion = {
+  id: string;
+  /** The note with the task, the revision it was read at, and the line's range there. */
+  path: string; revision: string; start: number; end: number;
+  /** Plans against the note's bytes and the vault's paths; throws when the name is taken. */
+  plan(source: string, paths: string[]): Promise<ConversionPlan>;
+};
+type Bytes = Pick<Core, "revision">;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const join = (...parts: Uint8Array[]) => {
+  const all = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let at = 0;
+  for (const part of parts) { all.set(part, at); at += part.length; }
+  return all;
+};
+
+/** The ids of conversions, apart from the other operations in a store's journal. */
+export const conversionId = (id: string) => `task-${id}`;
+
+export async function convertLine(core: Bytes, store: NoteStore, request: Conversion): Promise<ConvertedTask> {
+  const { path, revision, start, end } = request;
+  const planned = async (current: Uint8Array | null, paths: string[]) => {
+    const now = current && core.revision(current);
+    if (!current || now !== revision) throw { kind: "conflict", current_revision: now };
+    const plan = await request.plan(decoder.decode(current), paths);
+    const after = join(current.subarray(0, plan.startByte), encoder.encode(plan.replacement), current.subarray(plan.endByte));
+    return { plan, before: current, after, object: encoder.encode(plan.source) };
+  };
+  const receipt = (objectPath: string, object: Uint8Array, before: Uint8Array, after: Uint8Array): ConvertedTask => ({
+    path: objectPath, revision: core.revision(object), note: path, note_revision: core.revision(after),
+    start_byte: start, end_byte: end + after.length - before.length,
+  });
+  if (store.withFolders) {
+    return store.withFolders(async (session: FolderSession) => {
+      const id = conversionId(request.id);
+      const done = await session.receipt(id);
+      if (done) {
+        // A retry whose first answer was lost.
+        const object = done.changes.find((change) => change.before === null);
+        const note = done.changes.find((change) => change.path === path);
+        if (!(object?.after instanceof Uint8Array && note?.before instanceof Uint8Array && note.after instanceof Uint8Array)
+          || core.revision(note.before) !== revision) throw { kind: "failed", code: "batch_id_reused", message: "This request was used for another task." };
+        return receipt(object.path, object.after, note.before, note.after);
+      }
+      const paths = (await session.inventory()).filter(({ directory }) => !directory).map((node) => node.path);
+      const { plan, before, after, object } = await planned(await session.readBytes(path), paths);
+      await session.commit({ receipt: { id, from: "", to: "" }, changes: [
+        { path: plan.path, before: null, after: object },
+        { path, before, after },
+      ] });
+      return receipt(plan.path, object, before, after);
+    });
+  }
+  // A picked folder, or the memory of a server session: no journal of the
+  // store's own. The order and the check below keep the task in every case.
+  return exclusively(store, async () => {
+    await finishConversion(core, store);
+    const { plan, before, after, object } = await planned(await store.readBytes(path), await store.list());
+    const line = decoder.decode(before.subarray(start, end));
+    remember(store, { path, line, object: plan.path, revision: core.revision(object) });
+    try {
+      await store.writeIf(plan.path, object, null);
+      const result = await store.edit({ path, expectedRevision: revision,
+        patches: [{ startByte: plan.startByte, endByte: plan.endByte, replacement: plan.replacement }] });
+      if (!result.ok) throw result.error === "conflict" ? { kind: "conflict", current_revision: result.current_revision } : { kind: "failed", code: result.error, message: "The browser could not save the note." };
+    } catch (error) {
+      await takeBack(core, store, { path, line, object: plan.path, revision: core.revision(object) });
+      forget(store);
+      throw error;
+    }
+    forget(store);
+    return receipt(plan.path, object, before, after);
+  });
+}
+
+type Unfinished = { path: string; line: string; object: string; revision: string };
+const key = (store: NoteStore) => `pkm-task-conversion-${store.name}`;
+/** A server session leaves no trace in the browser, so it keeps no record either. */
+const kept = (store: NoteStore) => store.kind !== "memory" && typeof localStorage !== "undefined";
+
+function remember(store: NoteStore, record: Unfinished) {
+  // Without the record a crash could leave a copy behind, so a failure stops here.
+  if (kept(store)) localStorage.setItem(key(store), JSON.stringify(record));
+}
+
+function forget(store: NoteStore) {
+  if (kept(store)) localStorage.removeItem(key(store));
+}
+
+function exclusively<T>(store: NoteStore, run: () => Promise<T>): Promise<T> {
+  if (typeof navigator === "undefined" || !("locks" in navigator)) return run();
+  return navigator.locks.request(key(store), run) as unknown as Promise<T>;
+}
+
+/** Removes the new note, but only while the task's own line is still in its note. */
+async function takeBack(core: Bytes, store: NoteStore, { path, line, object, revision }: Unfinished) {
+  const [note, copy] = [await store.readBytes(path), await store.readBytes(object)];
+  if (!note || !copy || core.revision(copy) !== revision) return;
+  const text = decoder.decode(note);
+  if (text.split(/\r?\n/).includes(line) && !text.includes(`[[${object.replace(/\.md$/, "")}`)) await store.removeIf(object, revision);
+}
+
+async function finishConversion(core: Bytes, store: NoteStore) {
+  const saved = kept(store) ? localStorage.getItem(key(store)) : null;
+  if (!saved) return;
+  await takeBack(core, store, JSON.parse(saved) as Unfinished);
+  forget(store);
+}
+
+/** Ends a conversion the last tab did not finish. Stores with a journal do it themselves. */
+export async function recoverConversion(core: Bytes, store: NoteStore): Promise<void> {
+  if (!store.withFolders && kept(store) && localStorage.getItem(key(store))) await exclusively(store, () => finishConversion(core, store));
+}

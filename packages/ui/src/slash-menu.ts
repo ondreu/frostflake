@@ -34,12 +34,10 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "An unordered list item", keywords: ["bullet", "ul", "unordered"], insert: "- " },
   { id: "numbered", label: "Numbered list", group: "Lists", icon: "list",
     description: "An ordered list item", keywords: ["ordered", "ol", "number"], insert: "1. " },
-  { id: "task", label: "Task", group: "Lists", icon: "check",
-    description: "A task for the Tasks view, with dates and priority", keywords: ["todo", "done", "task"], insert: "- [ ] #task " },
+  { id: "task", label: "Task", group: "Lists", icon: "tasks",
+    description: "A task with a date, a priority and a repeat", keywords: ["todo", "done", "new", "create"], insert: "" },
   { id: "checkbox", label: "Checkbox", group: "Lists", icon: "checkbox",
     description: "A plain checkbox in this note", keywords: ["check", "tick", "todo"], insert: "- [ ] " },
-  { id: "new-task", label: "New task", group: "Lists", icon: "check",
-    description: "Open the task dialog with dates and recurrence", keywords: ["create", "new", "task", "modal"], insert: "" },
   { id: "code", label: "Code block", group: "Blocks", icon: "file",
     description: "Fenced code with a language", keywords: ["fence", "snippet", "programming"],
     insert: "```\n\n```" },
@@ -69,7 +67,7 @@ export const CODE_LANGUAGES: string[] = [
 ];
 
 /** Insert commands that create a file or open a file-creating dialog. */
-export const CARD_WRITE_ITEMS = new Set(["base", "template", "drawing", "canvas", "new-task"]);
+export const CARD_WRITE_ITEMS = new Set(["base", "template", "drawing", "canvas", "task"]);
 
 let agentItems: SlashItem[] = [];
 export const ADD_AGENT = "agent-add";
@@ -104,12 +102,8 @@ export function filterLanguages(query: string): string[] {
  * The Markdown an item writes. A code block puts the chosen language after the
  * backticks; no language gives a plain fence.
  */
-export function insertFor(item: SlashItem, language?: string, taskFilter?: string): string {
-  if (item.id === "task" && taskFilter) {
-    const tag = taskFilter.trim();
-    if (tag) return `- [ ] ${tag} `;
-  }
-  if (item.id === "template" || item.id === "base") return "";
+export function insertFor(item: SlashItem, language?: string): string {
+  if (item.id === "template" || item.id === "base" || item.id === "task") return "";
   if (item.id !== "code") return item.insert;
   return `\`\`\`${language ?? ""}\n\n\`\`\``;
 }

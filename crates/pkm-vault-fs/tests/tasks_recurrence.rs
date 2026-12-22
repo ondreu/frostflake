@@ -66,11 +66,11 @@ fn completing_a_recurring_task_spawns_the_next_occurrence() {
     let today = stamped_today(&receipt.replacement);
     let next_due = weekly_due_after(due, today);
     let expected_next =
-        format!("- [ ] Sweep floors \u{1f501} every week \u{1f4c5} {next_due} #task");
+        format!("- [ ] Sweep floors [repeat:: every week] [due:: {next_due}] #task");
     assert_eq!(receipt.next_line.as_deref(), Some(expected_next.as_str()));
     let after = fs::read_to_string(root.path().join("Notes.md")).unwrap();
     let expected = format!(
-        "- [x] Sweep floors \u{1f501} every week \u{1f4c5} {due} #task [completion:: {today}]\n{expected_next}\n- [ ] Other\n"
+        "- [x] Sweep floors [repeat:: every week] [due:: {due}] #task [completion:: {today}]\n{expected_next}\n- [ ] Other\n"
     );
     assert_eq!(after, expected);
 }
@@ -88,11 +88,11 @@ fn completing_a_recurring_task_due_after_today_spawns_the_next_occurrence() {
     let today = stamped_today(&receipt.replacement);
     let next_due = weekly_due_after(&due, today);
     let expected_next =
-        format!("- [ ] Sweep floors \u{1f501} every week \u{1f4c5} {next_due} #task");
+        format!("- [ ] Sweep floors [repeat:: every week] [due:: {next_due}] #task");
     assert_eq!(receipt.next_line.as_deref(), Some(expected_next.as_str()));
     let after = fs::read_to_string(root.path().join("Notes.md")).unwrap();
     let expected = format!(
-        "- [x] Sweep floors \u{1f501} every week \u{1f4c5} {due} #task [completion:: {today}]\n{expected_next}\n- [ ] Other\n"
+        "- [x] Sweep floors [repeat:: every week] [due:: {due}] #task [completion:: {today}]\n{expected_next}\n- [ ] Other\n"
     );
     assert_eq!(after, expected);
 }
@@ -139,29 +139,33 @@ fn add_task_fields_composes_natural_dates_and_priority() {
     fs::create_dir(root.path().join("Daily")).unwrap();
     fs::write(root.path().join("Daily/2026-12-11.md"), "").unwrap();
     let vault = Vault::open(root.path()).unwrap();
-    let fields = AddTaskFields {
-        due: Some("tomorrow"),
-        scheduled: Some("fri"),
-        start: Some("2026-12-09"),
-        priority: Some("high"),
-        repeat: Some("every week"),
-        tags: &["work"],
+    let with = |pairs: &[(&str, &str)]| AddTaskFields {
+        fields: pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), Some((*value).to_owned())))
+            .collect(),
+        ..AddTaskFields::default()
     };
+    let mut fields = with(&[
+        ("due", "tomorrow"),
+        ("scheduled", "fri"),
+        ("start", "2026-12-09"),
+        ("priority", "high"),
+        ("repeat", "every week"),
+    ]);
+    fields.tags = vec!["work".into()];
     let receipt = vault
         .add_task_fields("Call Ada", None, Some(NOW), true, Some(&fields), None)
         .unwrap();
     let after = fs::read_to_string(root.path().join(&receipt.path)).unwrap();
     assert_eq!(
         after,
-        "- [ ] Call Ada \u{1f4c5} 2026-12-12 \u{23f3} 2026-12-11 \u{1f6eb} 2026-12-09 \u{23eb} \u{1f501} every week #work #task\n"
+        "- [ ] Call Ada #work #task [due:: 2026-12-12] [scheduled:: 2026-12-11] [start:: 2026-12-09] [priority:: high] [repeat:: every week]\n"
     );
 
     // A date already in the text wins; nothing is duplicated, and a bad
     // date refuses in words without writing.
-    let fields = AddTaskFields {
-        due: Some("2027-01-01"),
-        ..AddTaskFields::default()
-    };
+    let fields = with(&[("due", "2027-01-01")]);
     vault
         .add_task_fields(
             "Buy stamps \u{1f4c5} 2026-12-01",
@@ -174,7 +178,7 @@ fn add_task_fields_composes_natural_dates_and_priority() {
         .unwrap();
     let after = fs::read_to_string(root.path().join("Daily/2026-12-11.md")).unwrap();
     assert!(
-        after.contains("- [ ] Buy stamps \u{1f4c5} 2026-12-01 #task\n"),
+        after.contains("- [ ] Buy stamps [due:: 2026-12-01] #task\n"),
         "{after}"
     );
     let error = vault
@@ -183,10 +187,7 @@ fn add_task_fields_composes_natural_dates_and_priority() {
             None,
             Some(NOW),
             true,
-            Some(&AddTaskFields {
-                due: Some("whenever"),
-                ..AddTaskFields::default()
-            }),
+            Some(&with(&[("due", "whenever")])),
             None,
         )
         .unwrap_err();

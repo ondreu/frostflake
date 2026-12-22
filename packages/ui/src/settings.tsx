@@ -12,7 +12,7 @@ import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { CustomiseSections } from "./panel-sections";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
 import { comboKeys, groupPages, PAGE_SCOPE, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
-import { URGENT_DAYS } from "./tasks-model";
+import { URGENT_DAYS, type GroupBy, type SortKey } from "./tasks-model";
 import "./settings.css";
 
 // App settings: kept on this device (app config), never in the vault.
@@ -74,6 +74,8 @@ export type Settings = {
   /** Where new drawings go; the Obsidian Excalidraw plugin's default folder. */
   excalidrawFolder: string;
   tasksView: "list" | "board" | "matrix";
+  tasksGroup: GroupBy;
+  tasksSort: SortKey;
   tasksCompletedInList: boolean;
   tasksUrgencyDays: number;
 };
@@ -90,7 +92,7 @@ export const DEFAULT_SETTINGS: Settings = {
   attachmentFolder: "",
   ...DEFAULT_DAILY_APP_SETTINGS,
   excalidrawFolder: "Excalidraw",
-  tasksView: "list", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS,
+  tasksView: "list", tasksGroup: "due", tasksSort: "urgency", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS,
 };
 
 const KEY = "pkm-settings";

@@ -12,7 +12,7 @@ const transforms: { kind: BlockKindTarget; key: string; label: string }[] = [
   { kind: { heading: 3 }, key: "heading:3", label: t("block.heading3", "Heading 3") },
   { kind: "bulletList", key: "bulletList", label: t("block.bullets", "Bulleted list") },
   { kind: "numberedList", key: "numberedList", label: t("block.numbers", "Numbered list") },
-  { kind: "task", key: "task", label: t("block.task", "Task") },
+  { kind: "task", key: "task", label: t("block.checkbox", "Checkbox") },
   { kind: "quote", key: "quote", label: t("block.quote", "Quote") },
   { kind: "codeFence", key: "codeFence", label: t("block.code", "Code block") },
 ];
@@ -27,6 +27,8 @@ type Props = {
   onStep: (plan: BlockPlan) => void;
   onSource?: () => void;
   onCopyLink?: () => void;
+  /** An ordinary checkbox becomes a task. */
+  onMakeTask?: () => void;
   onClearFormatting?: () => void;
   onHeight?: (height: number) => void;
   onDrag: (event: DragEvent) => void;
@@ -38,7 +40,7 @@ type Props = {
  * always reachable by keyboard) that drags the block and opens a short menu.
  * The menu also provides the full keyboard path for a move.
  */
-export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onHeight, onDrag, onDragEnd }: Props) {
+export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag, onDragEnd }: Props) {
   const grip = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -139,6 +141,7 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
         </> : entries.map((entry, index) => {
           switch (entry.id) {
             case "turnInto": return item("turnInto", `${t("block.turnInto", "Turn into")} ›`, () => setTurning(true));
+            case "makeTask": return item("makeTask", t("block.makeTask", "Make it a task"), () => { close(false); onMakeTask?.(); }, !onMakeTask);
             case "duplicate": return item("duplicate", t("block.duplicate", "Duplicate"), () => apply({ op: "duplicate", units: [unit] }));
             case "moveUp": return item("moveUp", t("block.moveUp", "Move up"), () => up && apply({ op: "move", units: [unit], before: up }), !up);
             case "moveDown": return item("moveDown", t("block.moveDown", "Move down"),

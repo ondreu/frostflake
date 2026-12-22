@@ -59,11 +59,10 @@ test("dropdown options and popovers use the active theme surface", () => {
   assert.match(source("ui.css"), /:is\(select option, select optgroup, \[popover\], \[role="menu"\], \[role="listbox"\]\)/);
 });
 
-test("in-progress checkboxes are mixed and board cards have no status switcher", () => {
-  const view = source("tasks-view.tsx");
+test("in-progress checkboxes are mixed and drawn half full", () => {
+  const view = source("task-parts.tsx");
   assert.match(view, /aria-checked=\{kind === "progress" \? "mixed"/);
-  assert.match(view, /onStatus=\{mode === "matrix" \?/);
-  assert.match(source("ui.css"), /\.tcheck\.progress::after/);
+  assert.match(source("tasks.css"), /\.tcheck\.progress \{[^}]*50%, transparent 50%/);
 });
 
 test("PDF and audio share the in-app attachment renderer", () => {

@@ -637,7 +637,7 @@ enum Entry {
     },
 }
 
-enum Prepared {
+pub(crate) enum Prepared {
     /// The note, and whether missing folders on its path are created.
     Create(Note, bool),
     Edit {
@@ -700,7 +700,7 @@ impl Prepared {
         }
     }
 
-    fn planned_write<'a>(
+    pub(crate) fn planned_write<'a>(
         &self,
         item: &'a BatchItem,
         batch_id: &'a str,
@@ -757,7 +757,7 @@ pub fn batch_fingerprint(inputs: &impl serde::Serialize) -> Result<String, Vault
     Ok(Note::from_source(text).revision().to_string())
 }
 
-fn journal_name(store: &BatchStore, batch_id: &str) -> String {
+pub(crate) fn journal_name(store: &BatchStore, batch_id: &str) -> String {
     let key = Note::from_source(batch_id.to_owned()).revision();
     format!("{}-{key}.json", store.journals)
 }
@@ -1581,7 +1581,7 @@ impl Vault {
         Err(VaultError::RecoveryUnavailable)
     }
 
-    fn prepare(&self, item: &BatchItem) -> Result<Prepared, BatchOutcome> {
+    pub(crate) fn prepare(&self, item: &BatchItem) -> Result<Prepared, BatchOutcome> {
         self.prepare_with(item, &|path: &Path| self.read_note(path), &|_| false)
     }
 
@@ -2306,7 +2306,7 @@ pub(crate) fn name_key(name: &OsStr) -> String {
         .collect()
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= 128
 }
 

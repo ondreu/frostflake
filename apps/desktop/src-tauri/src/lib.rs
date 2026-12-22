@@ -42,7 +42,7 @@ use pkm_vault_fs::{
     AddTaskReceipt, BACKUP_PREFIX, BackupOptions, BatchItem, BatchOperation, BatchOutcome,
     BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, Conventions,
     ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt,
-    SearchPage, TagTree, TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
+    SearchPage, TagTree, TaskQueryResult, Vault, VaultError,
 };
 use serde::Serialize;
 use tauri::Manager;
@@ -3399,49 +3399,47 @@ async fn plan_property_edit(
     }
 }
 
-/// Every checkbox task of the open vault under a global filter (`null` for
-/// every checkbox), in the vault's task order (due date, path, position),
-/// collected over the paged vault query.
+/// Every task of the open vault under a global filter (`null` for every
+/// checkbox), in any state, with the heading above it: task lines and
+/// notes that are Task objects.
 #[tauri::command]
 async fn list_tasks(
     session: tauri::State<'_, Session>,
     global_filter: Option<String>,
-) -> Result<Vec<TaskHit>, CommandError> {
+) -> Result<Vec<pkm_vault_fs::QueryTaskHit>, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    vault_task(move || {
-        let query = TaskQuery {
-            state: TaskStateFilter::Any,
-            global_filter: global_filter.as_deref(),
-            ..TaskQuery::default()
-        };
-        let mut all = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let page = vault.list_tasks(&query, cursor.as_deref(), pkm_vault_fs::MAX_TASK_LIMIT)?;
-            let done = page.next_cursor.is_none();
-            cursor = page.next_cursor;
-            all.extend(page.tasks);
-            if done {
-                return Ok(all);
-            }
-        }
-    })
-    .await
+    vault_task(move || vault.index_tasks(global_filter.as_deref())).await
 }
 
 /// Runs one `tasks` query block over the open vault with the shared
-/// core. `today` is `YYYY-MM-DD`; omitted uses the local date. An
-/// unsupported instruction is `invalid_task_query`, naming the line.
+/// core. `today` is `YYYY-MM-DD`; omitted uses the local date. `path` is
+/// the note the block stands in. An unsupported instruction is
+/// `invalid_task_query`, naming the line.
 #[tauri::command]
 async fn query_tasks(
     session: tauri::State<'_, Session>,
     source: String,
     today: Option<String>,
+    path: Option<String>,
 ) -> Result<TaskQueryResult, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    vault_task(move || vault.query_tasks(&source, today.as_deref())).await
+    vault_task(move || vault.query_tasks_in(&source, today.as_deref(), path.as_deref())).await
+}
+
+/// The vault's task settings (`.frostflake/tasks.json`, or the defaults).
+#[tauri::command]
+async fn task_settings(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let settings = vault.task_settings()?;
+        serde_json::to_value(&settings).map_err(|error| std::io::Error::other(error).into())
+    })
+    .await
 }
 
 /// The vault's global task filter, from `.frostflake/tasks.json` or `#task`.
@@ -3462,6 +3460,13 @@ struct AddTaskRequest {
     text: String,
     target: Option<String>,
     daily_settings: Option<pkm_vault_fs::DailySettings>,
+    /// Field values by Dataview name.
+    #[serde(default)]
+    fields: std::collections::BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    status: Option<String>,
 }
 
 /// Appends a task to today's daily note (or `target`) through the shared
@@ -3476,11 +3481,16 @@ async fn add_task(
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
-        vault.add_task(
+        vault.add_task_fields(
             &request.text,
             request.target.as_deref(),
             None,
             true,
+            Some(&pkm_vault_fs::AddTaskFields {
+                fields: request.fields,
+                tags: request.tags,
+                status: request.status,
+            }),
             request.daily_settings.as_ref(),
         )
     })
@@ -3491,21 +3501,33 @@ async fn add_task(
     result
 }
 
-/// Plans a task edit as one byte patch on the task line (JSON, or `null`
-/// for no change); the caller writes it with `edit_note`. Errors are
-/// `task_edit_json`'s codes.
+/// Answers one planning question about tasks (JSON in, JSON out) with the
+/// same door the browser uses; see `pkm_retrieval::task_api`. It writes
+/// nothing: the caller saves a returned patch with `edit_note`.
 #[tauri::command]
-fn plan_task_edit(source: String, request: String) -> Result<String, String> {
-    pkm_retrieval::metadata::task_edit_json(&source, &request).map_err(str::to_owned)
+fn task_api(source: String, request: String) -> Result<String, String> {
+    pkm_retrieval::task_api::call(&source, &request).map_err(|error| error.json())
 }
 
-/// Plans a task completion as the completion patch on the task line
-/// (JSON with `next_line` on a recurrence spawn, or `null` for no
-/// change); the caller folds it with `edit_note`. Errors are
-/// `task_completion_json`'s codes.
+/// Turns the task line at `line` into a note of its own, leaving a link.
 #[tauri::command]
-fn plan_task_completion(source: String, request: String) -> Result<String, String> {
-    pkm_retrieval::metadata::task_completion_json(&source, &request).map_err(str::to_owned)
+async fn convert_task(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    line: usize,
+    id: String,
+) -> Result<pkm_vault_fs::ConvertTaskReceipt, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result =
+        vault_task(move || vault.convert_task(&id, &path, Some(&revision), Some(line), None, None))
+            .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
 }
 
 /// Applies one planned comment edit through the vault's revision-checked
@@ -5061,8 +5083,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_similar_pairs,
         note_properties,
         plan_property_edit,
-        plan_task_edit,
-        plan_task_completion,
+        task_api,
+        task_settings,
+        convert_task,
         task_filter,
         query_tasks,
         add_task,

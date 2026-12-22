@@ -398,20 +398,29 @@ impl ParsedNote {
         }
     }
 
-    /// Task lines under `filter` (the vault's global filter tag; `None`
-    /// for every checkbox), cached per stamp. The unfiltered lines are
-    /// the ones parsed with the note; a filtered scan derives once and
-    /// reuses.
-    pub(crate) fn tasks_for(&self, filter: Option<&str>) -> Result<Arc<[Task]>, VaultError> {
+    /// Tasks under `filter` (the vault's global filter tag; `None` for
+    /// every checkbox), cached per stamp: the note itself when it is a
+    /// Task object, then its task lines. The unfiltered lines are the ones
+    /// parsed with the note; a filtered scan derives once and reuses.
+    pub(crate) fn tasks_for(
+        &self,
+        path: &str,
+        filter: Option<&str>,
+    ) -> Result<Arc<[Task]>, VaultError> {
         let key = filter.unwrap_or("");
         if let Ok(map) = self.filtered_tasks.lock()
             && let Some(hit) = map.get(key)
         {
             return Ok(Arc::clone(hit));
         }
-        let computed: Arc<[Task]> = match filter {
-            None => Arc::clone(self.tasks()),
-            Some(_) => metadata::tasks_filtered(&self.source, filter).into(),
+        let title = pkm_retrieval::task_api::note_title(path);
+        let object = pkm_retrieval::task_objects::object_task(&self.source, title);
+        let computed: Arc<[Task]> = match (filter, object) {
+            (None, None) => Arc::clone(self.tasks()),
+            (Some(_), None) => metadata::tasks_filtered(&self.source, filter).into(),
+            (_, Some(object)) => std::iter::once(object)
+                .chain(metadata::tasks_filtered(&self.source, filter))
+                .collect(),
         };
         let mut map = self
             .filtered_tasks
@@ -439,7 +448,9 @@ impl ParsedNote {
             .map(|task| {
                 (
                     task.start_byte,
-                    heading_for(self.headings(), task.start_byte),
+                    (!task.object)
+                        .then(|| heading_for(self.headings(), task.start_byte))
+                        .flatten(),
                 )
             })
             .collect();

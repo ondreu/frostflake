@@ -459,12 +459,76 @@ pub struct Task {
     pub priority: Option<String>,
     /// `[repeat:: every week]` / `(repeat:: ...)` or `🔁 every week`.
     pub repeat: Option<String>,
+    /// `[cancelled:: ...]` / `(cancelled:: ...)` or `❌ YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<String>,
+    /// `[id:: abc]` or `🆔 abc`: the name other tasks depend on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// `[dependsOn:: a, b]` or `⛔ a,b`: ids that must be done first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    /// `[onCompletion:: delete]` or `🏁 delete`: `keep` or `delete`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_completion: Option<String>,
+    /// Date fields whose written value is not a real date, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invalid_dates: Vec<String>,
+    /// Columns of indentation before the list marker (a tab counts as four).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub indent: usize,
+    /// Whether the task is a note of its own (an object of type Task):
+    /// then its fields are the note's properties and the byte range is
+    /// empty. See [`crate::task_objects`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub object: bool,
     /// Inline tags on the line, normalized; under a global filter, without
     /// the filter tag itself.
     pub tags: Vec<String>,
+    /// Whether another task of the note says exactly the same: then only its
+    /// place in this revision tells which of them it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub twin: bool,
 }
 
-fn task_state(mark: char) -> String {
+impl Task {
+    /// The task without where it stands.
+    fn wording(&self) -> Self {
+        Self {
+            line: 0,
+            start_byte: 0,
+            end_byte: 0,
+            indent: 0,
+            twin: false,
+            invalid_dates: Vec::new(),
+            tags: Vec::new(),
+            ..self.clone()
+        }
+    }
+}
+
+/// Marks the tasks of one note that cannot be told apart by what they say.
+fn mark_twins(tasks: &mut [Task]) {
+    let mut seen: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for (index, task) in tasks.iter().enumerate() {
+        seen.entry(task.text.clone()).or_default().push(index);
+    }
+    for same in seen.into_values().filter(|same| same.len() > 1) {
+        let words: Vec<Task> = same.iter().map(|index| tasks[*index].wording()).collect();
+        for (at, index) in same.iter().enumerate() {
+            tasks[*index].twin = words
+                .iter()
+                .enumerate()
+                .any(|(other, word)| other != at && *word == words[at]);
+        }
+    }
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+pub(crate) fn task_state(mark: char) -> String {
     match mark {
         ' ' => "open".into(),
         'x' | 'X' => "done".into(),
@@ -478,7 +542,7 @@ fn task_state(mark: char) -> String {
 /// spaces), if it is a real calendar date. A date-shaped token that is not
 /// a real date is not a date field value, so plans never write one and
 /// readers never sort by one.
-fn date_at(text: &str) -> Option<String> {
+pub(crate) fn date_at(text: &str) -> Option<String> {
     let candidate = text.trim_start().get(..10)?;
     let bytes = candidate.as_bytes();
     let shaped = bytes.len() == 10
@@ -515,6 +579,10 @@ enum FieldKey {
     Completion,
     Priority,
     Repeat,
+    Cancelled,
+    Id,
+    DependsOn,
+    OnCompletion,
 }
 
 impl FieldKey {
@@ -527,11 +595,20 @@ impl FieldKey {
             Self::Completion => "completion",
             Self::Priority => "priority",
             Self::Repeat => "repeat",
+            Self::Cancelled => "cancelled",
+            Self::Id => "id",
+            Self::DependsOn => "dependsOn",
+            Self::OnCompletion => "onCompletion",
         }
     }
 
+    /// The field of a lowercased Dataview key.
     fn from_name(name: &str) -> Option<Self> {
         match name {
+            "cancelled" => Some(Self::Cancelled),
+            "id" => Some(Self::Id),
+            "dependson" => Some(Self::DependsOn),
+            "oncompletion" => Some(Self::OnCompletion),
             "due" => Some(Self::Due),
             "scheduled" => Some(Self::Scheduled),
             "start" => Some(Self::Start),
@@ -546,13 +623,17 @@ impl FieldKey {
     /// The emoji that carries this field, for the planner's rewrites.
     fn emoji(self) -> &'static str {
         match self {
-            Self::Due => "\u{1f4c5}",       // 📅
-            Self::Scheduled => "\u{23f3}",  // ⏳
-            Self::Start => "\u{1f6eb}",     // 🛫
-            Self::Created => "\u{2795}",    // ➕
-            Self::Completion => "\u{2705}", // ✅
-            Self::Priority => "",           // one emoji per value, see below
-            Self::Repeat => "\u{1f501}",    // 🔁
+            Self::Due => "\u{1f4c5}",          // 📅
+            Self::Scheduled => "\u{23f3}",     // ⏳
+            Self::Start => "\u{1f6eb}",        // 🛫
+            Self::Created => "\u{2795}",       // ➕
+            Self::Completion => "\u{2705}",    // ✅
+            Self::Priority => "",              // one emoji per value, see below
+            Self::Repeat => "\u{1f501}",       // 🔁
+            Self::Cancelled => "\u{274c}",     // ❌
+            Self::Id => "\u{1f194}",           // 🆔
+            Self::DependsOn => "\u{26d4}",     // ⛔
+            Self::OnCompletion => "\u{1f3c1}", // 🏁
         }
     }
 }
@@ -570,6 +651,8 @@ enum FieldForm {
     EmojiRepeat,
     /// A single priority emoji.
     EmojiPriority,
+    /// `🆔 abc`, `⛔ a,b`, `🏁 delete`: an emoji and one word.
+    EmojiWord,
 }
 
 /// One recognized inline field on a task line, with byte offsets in the
@@ -583,7 +666,14 @@ struct FieldOcc {
     value: String,
 }
 
-const EMOJI_DATES: [(FieldKey, &str); 5] = [
+const EMOJI_WORDS: [(FieldKey, &str); 3] = [
+    (FieldKey::Id, "\u{1f194}"),           // 🆔
+    (FieldKey::DependsOn, "\u{26d4}"),     // ⛔
+    (FieldKey::OnCompletion, "\u{1f3c1}"), // 🏁
+];
+
+const EMOJI_DATES: [(FieldKey, &str); 6] = [
+    (FieldKey::Cancelled, "\u{274c}"),  // ❌
     (FieldKey::Due, "\u{1f4c5}"),       // 📅
     (FieldKey::Scheduled, "\u{23f3}"),  // ⏳
     (FieldKey::Start, "\u{1f6eb}"),     // 🛫
@@ -620,6 +710,9 @@ fn emoji_field_at(text: &str, start: usize) -> bool {
         || EMOJI_DATES
             .iter()
             .any(|(_, emoji)| emoji_at(text, start, emoji).is_some())
+        || EMOJI_WORDS
+            .iter()
+            .any(|(_, emoji)| emoji_at(text, start, emoji).is_some())
         || emoji_at(text, start, FieldKey::Repeat.emoji()).is_some()
 }
 
@@ -648,7 +741,8 @@ fn repeat_value_end(text: &str, from: usize) -> usize {
     while index < text.len() {
         let character = text[index..].chars().next().unwrap();
         let at_token = index == from || text.as_bytes()[index - 1] == b' ';
-        let stops = emoji_field_at(text, index)
+        let stops = character == '\0'
+            || emoji_field_at(text, index)
             || (at_token && bracket_field_at(text, index).is_some())
             || (character == '#' && at_token)
             || (character == '^' && at_token && !text[index..].contains(' '));
@@ -683,13 +777,158 @@ fn time_end(text: &str, mut end: usize) -> usize {
     end
 }
 
-/// Every recognized inline field in `text`, in order. Inline code spans
-/// are blanked first (offsets kept), so a field shown as code is not one.
-fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
-    let mut masked = text.to_owned();
-    for (from, to) in code_spans(text) {
-        masked.replace_range(from..to, &" ".repeat(to - from));
+/// The end of the word value of an id-like emoji field: ids are letters,
+/// digits, `-` and `_`; a dependency list joins them with commas, which
+/// may have spaces around them.
+fn emoji_word_end(text: &str, from: usize, list: bool) -> usize {
+    let word = |at: usize| {
+        at + text[at..]
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            .count()
+    };
+    let mut end = word(from);
+    while list && end > from {
+        let rest = &text[end..];
+        let Some(after) = rest.trim_start_matches(' ').strip_prefix(',') else {
+            break;
+        };
+        let next = text.len() - after.trim_start_matches(' ').len();
+        let stop = word(next);
+        if stop == next {
+            break;
+        }
+        end = stop;
     }
+    end
+}
+
+/// The parts of a line whose bytes are never a task's own fields or tags:
+/// inline code, `<!-- -->` and `%% %%` comments, `[[wikilinks]]`,
+/// `[links](to)` and bare web addresses. In order, without overlaps.
+fn opaque_ranges(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let closed = |from: usize, close: &str| {
+        text[from..]
+            .find(close)
+            .map(|offset| from + offset + close.len())
+    };
+    let mut code = code_spans(text).into_iter().peekable();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        while code.next_if(|(from, _)| *from < at).is_some() {}
+        let rest = &bytes[at..];
+        let end = match rest[0] {
+            b'`' => code.next_if(|(from, _)| *from == at).map(|(_, to)| to),
+            b'<' if rest.starts_with(b"<!--") => closed(at + 4, "-->"),
+            b'%' if rest.starts_with(b"%%") => closed(at + 2, "%%"),
+            b'[' if rest.starts_with(b"[[") => closed(at + 2, "]]"),
+            b'[' => link_end(text, at),
+            b':' if rest.starts_with(b"://") => {
+                let scheme = bytes[..at]
+                    .iter()
+                    .rev()
+                    .take_while(|byte| byte.is_ascii_alphanumeric())
+                    .count();
+                let from = at - scheme;
+                let to = at
+                    + rest
+                        .iter()
+                        .take_while(|byte| byte.is_ascii_graphic() && !b"[<`".contains(byte))
+                        .count();
+                if scheme > 0
+                    && found
+                        .last()
+                        .is_none_or(|last: &Range<usize>| last.end <= from)
+                {
+                    found.push(from..to);
+                }
+                at = to;
+                continue;
+            }
+            _ => None,
+        };
+        match end {
+            Some(end) => {
+                found.push(at..end);
+                at = end;
+            }
+            // A run of backticks that closes nothing is one piece of text.
+            None if rest[0] == b'`' => at += rest.iter().take_while(|byte| **byte == b'`').count(),
+            None => at += 1,
+        }
+    }
+    found
+}
+
+/// The end of the `[words](address)` link that starts at `start`. Two fields
+/// side by side, `[due:: …](repeat:: …)`, are not a link.
+fn link_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let matching = |from: usize, open: u8, close: u8| {
+        let mut depth = 0usize;
+        bytes[from..].iter().position(|byte| {
+            depth += usize::from(*byte == open);
+            depth -= usize::from(*byte == close && depth > 0);
+            depth == 0
+        })
+    };
+    let words = start + matching(start, b'[', b']')? + 1;
+    if bytes.get(words) != Some(&b'(') || bracket_field_at(text, words).is_some() {
+        return None;
+    }
+    Some(words + matching(words, b'(', b')')? + 1)
+}
+
+/// `text` with its opaque parts blanked by NULs, offsets kept: unlike
+/// spaces, they also stop a value from reaching across them.
+fn mask_opaque(text: &str) -> String {
+    let mut masked = text.to_owned();
+    for range in opaque_ranges(text) {
+        let blank = "\0".repeat(range.len());
+        masked.replace_range(range, &blank);
+    }
+    masked
+}
+
+/// The links, comments and code of a note that go on over a line's end.
+fn wrapped_ranges(parsed: &pkm_syntax::parsed::Parsed) -> Vec<Range<usize>> {
+    use pkm_syntax::Kind;
+    let (source, tree) = (parsed.source(), parsed.tree());
+    tree.nodes()
+        .filter(|id| {
+            matches!(
+                tree.kind(*id),
+                Kind::CodeSpan
+                    | Kind::Comment
+                    | Kind::HtmlInline
+                    | Kind::Link
+                    | Kind::Image
+                    | Kind::Wikilink
+                    | Kind::Embed
+                    | Kind::InlineMath
+            )
+        })
+        .map(|id| tree.range(id))
+        .filter(|range| source[range.clone()].contains('\n'))
+        .collect()
+}
+
+/// Where one of them starts on the line `start..end` and goes on below it:
+/// from there on the line is opaque.
+fn open_end(wrapped: &[Range<usize>], start: usize, end: usize) -> Option<usize> {
+    wrapped
+        .iter()
+        .filter(|range| start <= range.start && range.start < end && range.end > end)
+        .map(|range| range.start)
+        .min()
+}
+
+/// Every recognized inline field in `text`, in order. What is shown as code,
+/// in a link or in a comment is not one.
+fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
+    let masked = mask_opaque(text);
     let mut found = Vec::new();
     let mut index = 0;
     while index < masked.len() {
@@ -703,7 +942,7 @@ fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
                 },
                 start: index,
                 end,
-                value: masked[value].trim().to_owned(),
+                value: text[value].trim().to_owned(),
             });
             index = end;
             continue;
@@ -744,6 +983,26 @@ fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
             index = emoji_end;
             continue;
         }
+        if let Some((key, emoji_end)) = EMOJI_WORDS
+            .iter()
+            .find_map(|(key, emoji)| emoji_at(&masked, index, emoji).map(|end| (*key, end)))
+        {
+            let value_start = masked.len() - masked[emoji_end..].trim_start_matches(' ').len();
+            let end = emoji_word_end(&masked, value_start, key == FieldKey::DependsOn);
+            if end > value_start {
+                found.push(FieldOcc {
+                    key,
+                    form: FieldForm::EmojiWord,
+                    start: index,
+                    end,
+                    value: masked[value_start..end].to_owned(),
+                });
+                index = end;
+                continue;
+            }
+            index = emoji_end;
+            continue;
+        }
         if let Some(emoji_end) = emoji_at(&masked, index, FieldKey::Repeat.emoji()) {
             let value_start = masked[emoji_end..]
                 .find(|character: char| character != ' ')
@@ -768,11 +1027,70 @@ fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
     found
 }
 
-fn priority_of(value: &str) -> Option<String> {
+pub(crate) fn priority_of(value: &str) -> Option<String> {
     let lowered = value.trim().to_lowercase();
     ["highest", "high", "medium", "low", "lowest"]
         .contains(&lowered.as_str())
         .then_some(lowered)
+}
+
+/// Whether `value` can name a task (`[A-Za-z0-9_-]+`).
+pub(crate) fn valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// The ids of a dependency list, in order, without repeats.
+pub(crate) fn id_list(value: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in value.split(',').map(str::trim).filter(|id| valid_id(id)) {
+        if !ids.iter().any(|known| known == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    ids
+}
+
+/// `keep` or `delete`, from a completion action's text.
+pub(crate) fn completion_action(value: &str) -> Option<String> {
+    let lowered = value.trim().to_lowercase();
+    matches!(lowered.as_str(), "keep" | "delete").then_some(lowered)
+}
+
+fn field_text(occurrences: &[FieldOcc], key: FieldKey) -> Option<&str> {
+    occurrences
+        .iter()
+        .find(|occ| occ.key == key)
+        .map(|occ| occ.value.as_str())
+}
+
+/// Date fields present on the line without a real date in them.
+fn invalid_dates(occurrences: &[FieldOcc]) -> Vec<String> {
+    [
+        FieldKey::Due,
+        FieldKey::Scheduled,
+        FieldKey::Start,
+        FieldKey::Created,
+        FieldKey::Completion,
+        FieldKey::Cancelled,
+    ]
+    .into_iter()
+    .filter(|key| {
+        field_text(occurrences, *key)
+            .is_some_and(|value| !value.is_empty() && date_at(value).is_none())
+    })
+    .map(|key| key.name().to_owned())
+    .collect()
+}
+
+/// Columns of white space at the start of a line.
+fn indent_of(line: &str) -> usize {
+    line.chars()
+        .take_while(|character| matches!(character, ' ' | '\t'))
+        .map(|character| if character == '\t' { 4 } else { 1 })
+        .sum()
 }
 
 fn field_date(occurrences: &[FieldOcc], key: FieldKey) -> Option<String> {
@@ -802,8 +1120,9 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
     let filter = global_filter
         .map(normalize_tag)
         .filter(|tag| !tag.is_empty());
-    with_parsed(source, |parsed| {
+    let mut tasks: Vec<Task> = with_parsed(source, |parsed| {
         let tags = parsed.tags();
+        let wrapped = wrapped_ranges(parsed);
         parsed
             .tasks()
             .into_iter()
@@ -817,9 +1136,18 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                 if end > start && source.as_bytes()[end - 1] == b'\r' {
                     end -= 1;
                 }
+                let raw = &source[marker.range.end..end];
+                let shown = open_end(&wrapped, marker.range.end, end).unwrap_or(end);
+                let opaque = opaque_ranges(&source[marker.range.end..shown]);
+                let is_own = |tag: &&pkm_syntax::query::TagQuery| {
+                    let at = tag.range.start.wrapping_sub(marker.range.end);
+                    tag.range.start >= start
+                        && tag.range.end <= shown
+                        && !opaque.iter().any(|range| range.contains(&at))
+                };
                 let mut task_tags: Vec<String> = tags
                     .iter()
-                    .filter(|tag| tag.range.start >= start && tag.range.end <= end)
+                    .filter(is_own)
                     .map(|tag| normalize_tag(&tag.name))
                     .collect();
                 task_tags.sort();
@@ -829,14 +1157,12 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                 {
                     return None;
                 }
-                let raw = &source[marker.range.end..end];
-                let occurrences = scan_task_fields(raw);
+                let occurrences = scan_task_fields(&source[marker.range.end..shown]);
                 let mut removals: Vec<Range<usize>> =
                     occurrences.iter().map(|occ| occ.start..occ.end).collect();
                 if let Some(filter) = &filter {
-                    removals.extend(tags.iter().filter_map(|tag| {
+                    removals.extend(tags.iter().filter(is_own).filter_map(|tag| {
                         if tag.range.start >= marker.range.end
-                            && tag.range.end <= end
                             && normalize_tag(&tag.name) == *filter
                         {
                             Some(
@@ -887,15 +1213,31 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                             let value = occ.value.trim();
                             (!value.is_empty()).then(|| value.to_owned())
                         }),
+                    cancelled: field_date(&occurrences, FieldKey::Cancelled),
+                    id: field_text(&occurrences, FieldKey::Id)
+                        .filter(|id| valid_id(id))
+                        .map(str::to_owned),
+                    depends_on: field_text(&occurrences, FieldKey::DependsOn)
+                        .map(id_list)
+                        .unwrap_or_default(),
+                    on_completion: field_text(&occurrences, FieldKey::OnCompletion)
+                        .and_then(completion_action),
+                    invalid_dates: invalid_dates(&occurrences),
+                    indent: indent_of(&source[start..end]),
+                    object: false,
                     tags: task_tags,
+                    twin: false,
                 })
             })
             .collect()
-    })
+    });
+    mark_twins(&mut tasks);
+    tasks
 }
 
-/// A task field a task edit can set or remove. Completion is not one: it
-/// follows the status (marking done stamps it, reopening clears it).
+/// A task field a task edit can set or remove. The completion and
+/// cancelled dates follow the status (marking done stamps one, reopening
+/// clears it); setting them corrects a stamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskField {
     Due,
@@ -903,6 +1245,12 @@ pub enum TaskField {
     Start,
     Priority,
     Repeat,
+    Created,
+    Completion,
+    Cancelled,
+    Id,
+    DependsOn,
+    OnCompletion,
 }
 
 impl TaskField {
@@ -913,11 +1261,28 @@ impl TaskField {
             Self::Start => FieldKey::Start,
             Self::Priority => FieldKey::Priority,
             Self::Repeat => FieldKey::Repeat,
+            Self::Created => FieldKey::Created,
+            Self::Completion => FieldKey::Completion,
+            Self::Cancelled => FieldKey::Cancelled,
+            Self::Id => FieldKey::Id,
+            Self::DependsOn => FieldKey::DependsOn,
+            Self::OnCompletion => FieldKey::OnCompletion,
         }
     }
 
-    fn from_name(name: &str) -> Option<Self> {
+    /// The Dataview key, which is also the property name of an object task.
+    pub fn name(self) -> &'static str {
+        self.key().name()
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
         match name {
+            "created" => Some(Self::Created),
+            "completion" => Some(Self::Completion),
+            "cancelled" => Some(Self::Cancelled),
+            "id" => Some(Self::Id),
+            "dependsOn" => Some(Self::DependsOn),
+            "onCompletion" => Some(Self::OnCompletion),
             "due" => Some(Self::Due),
             "scheduled" => Some(Self::Scheduled),
             "start" => Some(Self::Start),
@@ -939,14 +1304,38 @@ pub enum TaskEdit {
     /// field. `today` is `YYYY-MM-DD`.
     Status { status: String, today: String },
     /// Set a field's value (`YYYY-MM-DD` for the date fields, a priority
-    /// name, or free recurrence text), or remove it with `None`. A field
-    /// present in emoji form is rewritten in that form; a missing field is
-    /// inserted in Dataview form (`[key:: value]`) before a trailing block
-    /// id. Duplicate occurrences beyond the first are removed.
+    /// name, or free recurrence text), or remove it with `None`. A missing
+    /// field is inserted (`[key:: value]`) before a trailing block id.
+    /// Duplicate occurrences beyond the first are removed.
     Field {
         field: TaskField,
         value: Option<String>,
     },
+    /// Everything the edit window changed, as one edit.
+    Update(Box<TaskChanges>),
+    /// Tick or untick an ordinary checkbox: its mark, and nothing else.
+    Check { done: bool },
+    /// Turn the task into an ordinary checkbox: the global filter tag and
+    /// every task field leave the line.
+    MakePlain { filter: String },
+    /// Turn an ordinary checkbox into a task: the filter tag is added.
+    MakeTask { filter: String },
+}
+
+/// What one save of the edit window changes; an absent part stays as it
+/// is on the line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskChanges {
+    pub status: Option<String>,
+    /// The task's words, without the tags at its end (see `tags`).
+    pub text: Option<String>,
+    /// The tags after the words, without `#` and without the filter tag.
+    pub tags: Option<Vec<String>>,
+    pub fields: Vec<(TaskField, Option<String>)>,
+    /// `YYYY-MM-DD`, for the completion and cancelled stamps.
+    pub today: String,
+    /// The vault's global filter tag; empty when every checkbox is a task.
+    pub filter: String,
 }
 
 /// A byte-range replacement confined to one task line: applying it leaves
@@ -966,6 +1355,9 @@ pub struct TaskPatch {
     /// The next occurrence's line (without its line ending), when this
     /// patch completes a recurring task.
     pub next_line: Option<String>,
+    /// Reopening a recurring task did not find the next occurrence as it was
+    /// written, so nothing was taken back and it may still be in the note.
+    pub next_kept: bool,
 }
 
 impl TaskPatch {
@@ -976,6 +1368,7 @@ impl TaskPatch {
             end_byte,
             replacement,
             next_line: None,
+            next_kept: false,
         }
     }
 }
@@ -988,7 +1381,7 @@ struct LineOp {
 }
 
 /// The byte index of a trailing block id (`^id`) on the line, if present.
-fn trailing_block_id(line: &str) -> Option<usize> {
+pub(crate) fn trailing_block_id(line: &str) -> Option<usize> {
     let trimmed = line.trim_end();
     let token_start = trimmed.rfind([' ', '\t']).map_or(0, |index| index + 1);
     trimmed[token_start..]
@@ -1048,7 +1441,9 @@ fn field_in_form(form: FieldForm, key: FieldKey, value: &str) -> String {
     match form {
         FieldForm::Bracket => format!("[{}:: {value}]", key.name()),
         FieldForm::Paren => format!("({}:: {value})", key.name()),
-        FieldForm::EmojiDate | FieldForm::EmojiRepeat => format!("{} {value}", key.emoji()),
+        FieldForm::EmojiDate | FieldForm::EmojiRepeat | FieldForm::EmojiWord => {
+            format!("{} {value}", key.emoji())
+        }
         FieldForm::EmojiPriority => priority_emoji(value).unwrap_or_default().to_owned(),
     }
 }
@@ -1057,11 +1452,26 @@ fn field_in_form(form: FieldForm, key: FieldKey, value: &str) -> String {
 /// fields take exactly `YYYY-MM-DD`; priority takes a priority name
 /// (case-insensitive, normalized lower); repeat takes one line of text
 /// that survives both written forms.
-fn valid_field_value(field: TaskField, value: &str) -> Result<String, &'static str> {
+pub(crate) fn valid_field_value(field: TaskField, value: &str) -> Result<String, &'static str> {
     match field {
-        TaskField::Due | TaskField::Scheduled | TaskField::Start => date_at(value)
+        TaskField::Due
+        | TaskField::Scheduled
+        | TaskField::Start
+        | TaskField::Created
+        | TaskField::Completion
+        | TaskField::Cancelled => date_at(value)
             .filter(|date| date == value)
             .ok_or("invalid_value"),
+        TaskField::Id => valid_id(value)
+            .then(|| value.to_owned())
+            .ok_or("invalid_value"),
+        TaskField::DependsOn => {
+            let ids = id_list(value);
+            (!ids.is_empty() && value.split(',').all(|id| valid_id(id.trim())))
+                .then(|| ids.join(", "))
+                .ok_or("invalid_value")
+        }
+        TaskField::OnCompletion => completion_action(value).ok_or("invalid_value"),
         TaskField::Priority => priority_of(value).ok_or("invalid_value"),
         TaskField::Repeat => {
             let trimmed = value.trim();
@@ -1092,22 +1502,73 @@ pub fn plan_task_completion(
     today: &str,
 ) -> Result<Option<TaskPatch>, &'static str> {
     let status = if done { "done" } else { "open" };
-    let Some(mut patch) = plan_task_edit(
+    plan_task_edit(
         source,
         start_byte,
         end_byte,
-        &TaskEdit::Status {
-            status: status.to_owned(),
+        &TaskEdit::Update(Box::new(TaskChanges {
+            status: Some(status.to_owned()),
             today: today.to_owned(),
-        },
-    )?
-    else {
-        return Ok(None);
-    };
-    if done {
-        patch.next_line = next_occurrence_line(&patch.replacement, today);
+            ..TaskChanges::default()
+        })),
+    )
+}
+
+/// Finishes a patch whose status just became `done`: a recurring task
+/// carries its next occurrence, and `onCompletion:: delete` removes the
+/// completed line (with its line ending, unless the next occurrence takes
+/// its place).
+fn finish_completion(source: &str, mut patch: TaskPatch, today: &str) -> TaskPatch {
+    let occurrences = scan_task_fields(&patch.replacement);
+    let next = next_occurrence_line(&patch.replacement, today);
+    let delete = field_text(&occurrences, FieldKey::OnCompletion)
+        .and_then(completion_action)
+        .is_some_and(|action| action == "delete");
+    if !delete {
+        patch.next_line = next;
+        return patch;
     }
-    Ok(Some(patch))
+    if let Some(next) = next {
+        patch.replacement = next;
+        return patch;
+    }
+    patch.replacement.clear();
+    let rest = &source[patch.end_byte..];
+    if rest.starts_with("\r\n") {
+        patch.end_byte += 2;
+    } else if rest.starts_with('\n') {
+        patch.end_byte += 1;
+    } else if source[..patch.start_byte].ends_with("\r\n") {
+        patch.start_byte -= 2;
+    } else if source[..patch.start_byte].ends_with('\n') {
+        patch.start_byte -= 1;
+    }
+    patch
+}
+
+/// Finishes a patch that reopens the done `line`. The next occurrence that
+/// finishing it added goes with it, but only from its place under the line
+/// and only when it is byte for byte what was written there.
+fn take_back_next(source: &str, mut patch: TaskPatch, line: &str) -> TaskPatch {
+    let completed = field_date(&scan_task_fields(line), FieldKey::Completion);
+    let Some(next) = next_occurrence_line(line, completed.as_deref().unwrap_or_default()) else {
+        return patch;
+    };
+    let below = &source[patch.end_byte..];
+    let start = match below {
+        _ if below.starts_with("\r\n") => 2,
+        _ if below.starts_with('\n') => 1,
+        _ => 0,
+    };
+    let end = below[start..]
+        .find('\n')
+        .map_or(below.len(), |at| start + at);
+    if start > 0 && below[start..end].trim_end_matches('\r') == next {
+        patch.end_byte += start + next.len();
+    } else {
+        patch.next_kept = true;
+    }
+    patch
 }
 
 /// The next occurrence's line for a recurring task being completed, built
@@ -1161,7 +1622,11 @@ fn spawn_line(
     }
     for occ in occurrences {
         match occ.key {
-            FieldKey::Completion => ops.push(remove_field_op(line, occ)),
+            // The new occurrence starts clean: no stamps, and no part in
+            // the finished one's dependencies.
+            FieldKey::Completion | FieldKey::Cancelled | FieldKey::Id | FieldKey::DependsOn => {
+                ops.push(remove_field_op(line, occ))
+            }
             FieldKey::Due | FieldKey::Scheduled | FieldKey::Start => {
                 let value = match occ.key {
                     FieldKey::Due => &next.due,
@@ -1229,8 +1694,8 @@ pub fn plan_task_edit(
     if line.contains('\n') || line.ends_with('\r') {
         return Err("invalid_range");
     }
-    let marker = with_parsed(source, |parsed| {
-        parsed.tasks().into_iter().find_map(|marker| {
+    let (marker, open) = with_parsed(source, |parsed| {
+        let marker = parsed.tasks().into_iter().find_map(|marker| {
             let start = source[..marker.range.start]
                 .rfind('\n')
                 .map_or(0, |index| index + 1);
@@ -1241,14 +1706,294 @@ pub fn plan_task_edit(
                 end -= 1;
             }
             (start == start_byte && end == end_byte).then_some(marker.range)
-        })
+        })?;
+        let open = open_end(&wrapped_ranges(parsed), marker.end, end_byte);
+        Some((marker, open))
     })
     .ok_or("invalid_task")?;
     let mark_at = marker.start - start_byte + 1;
     let mark = line[mark_at..].chars().next().ok_or("invalid_task")?;
+    // What goes on in the next line is left alone, and so is its start here.
+    let (line, rest) = line.split_at(open.map_or(line.len(), |at| at - start_byte));
+    if !rest.is_empty()
+        && let TaskEdit::Update(changes) = edit
+        && (changes.text.is_some()
+            || changes.tags.is_some()
+            || changes.status.as_deref() == Some("done")
+                && scan_task_fields(line)
+                    .iter()
+                    .any(|occ| matches!(occ.key, FieldKey::Repeat | FieldKey::OnCompletion)))
+    {
+        return Err("spans_lines");
+    }
+    let edited = edit_line(line, mark_at, edit)?;
+    if edited == line {
+        return Ok(None);
+    }
+    // A line that changes at all is stored in one form: its emoji fields
+    // become Dataview fields with it. An ordinary checkbox has no fields.
+    let written = match edit {
+        TaskEdit::Check { .. } => edited,
+        _ => dataview_line(&edited),
+    };
+    let patch = TaskPatch::new(start_byte, end_byte, written + rest);
+    let status = match edit {
+        TaskEdit::Update(changes) => changes.status.as_deref(),
+        TaskEdit::Status { status, .. } => Some(status.as_str()),
+        _ => None,
+    };
+    if task_state(mark) == "done" && status.is_some_and(|to| !matches!(to, "done" | "cancelled")) {
+        return Ok(Some(take_back_next(source, patch, line)));
+    }
+    if let TaskEdit::Update(changes) = edit
+        && changes.status.as_deref() == Some("done")
+        && task_state(mark) != "done"
+    {
+        return Ok(Some(finish_completion(source, patch, &changes.today)));
+    }
+    Ok(Some(patch))
+}
+
+/// The line with every emoji field written as a Dataview field, in place.
+/// A time after an emoji date moves into the brackets, so no byte of the
+/// value is lost.
+pub(crate) fn dataview_line(line: &str) -> String {
+    let mut out = line.to_owned();
+    for occ in scan_task_fields(line).iter().rev() {
+        let value = match occ.form {
+            FieldForm::Bracket | FieldForm::Paren => continue,
+            FieldForm::EmojiPriority => occ.value.as_str(),
+            FieldForm::EmojiDate | FieldForm::EmojiRepeat | FieldForm::EmojiWord => line
+                [occ.start + occ.key.emoji().len()..occ.end]
+                .trim_start_matches('\u{fe0f}')
+                .trim(),
+        };
+        out.replace_range(
+            occ.start..occ.end,
+            &format!("[{}:: {value}]", occ.key.name()),
+        );
+    }
+    out
+}
+
+/// The tags at the end of a task's words, and where the words stop.
+fn trailing_tags(text: &str) -> (usize, Vec<String>) {
+    let mut end = text.trim_end().len();
+    let mut tags = Vec::new();
+    loop {
+        let start = text[..end].rfind([' ', '\t']).map_or(0, |index| index + 1);
+        let word = &text[start..end];
+        let is_tag = word.strip_prefix('#').is_some_and(|name| {
+            !name.is_empty() && !name.contains(['#', '[', ']', '(', ')', ',', '.', ';', ':'])
+        });
+        if !is_tag {
+            break;
+        }
+        tags.insert(0, word[1..].to_owned());
+        end = text[..start].trim_end().len();
+        if end == 0 {
+            break;
+        }
+    }
+    (end, tags)
+}
+
+/// A task's display text as its words and the tags that close it (without
+/// `#`): the edit window shows the two apart.
+pub fn split_trailing_tags(text: &str) -> (String, Vec<String>) {
+    let (end, tags) = trailing_tags(text);
+    (text[..end].to_owned(), tags)
+}
+
+/// Rewrites the words and closing tags of a task line, keeping its marker,
+/// its filter tag, every field as written, and its block id.
+fn rewrite_words(
+    line: &str,
+    body_at: usize,
+    changes: &TaskChanges,
+) -> Result<String, &'static str> {
+    let block = trailing_block_id(line).filter(|at| *at >= body_at);
+    let body = &line[body_at..block.unwrap_or(line.len())];
+    let filter = normalize_tag(&changes.filter);
+    let mut words = String::new();
+    let mut fields: Vec<&str> = Vec::new();
+    let mut cursor = 0;
+    for occ in scan_task_fields(body) {
+        words.push_str(&body[cursor..occ.start]);
+        fields.push(&body[occ.start..occ.end]);
+        cursor = occ.end;
+    }
+    words.push_str(&body[cursor..]);
+    let mut filter_tag = None;
+    let kept: Vec<&str> = split_words(&words)
+        .into_iter()
+        .filter(|word| {
+            let is_filter = !filter.is_empty()
+                && word.strip_prefix('#').map(normalize_tag).as_ref() == Some(&filter);
+            if is_filter {
+                filter_tag = Some((*word).to_owned());
+            }
+            !is_filter
+        })
+        .collect();
+    let words = kept.join(" ");
+    let (end, old_tags) = trailing_tags(&words);
+    let text = match &changes.text {
+        Some(text) if text.contains(['\n', '\r']) || text.trim().is_empty() => {
+            return Err("invalid_text");
+        }
+        Some(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+        None => words[..end].to_owned(),
+    };
+    let tags = match &changes.tags {
+        None => old_tags,
+        Some(tags) => {
+            let mut clean = Vec::new();
+            for tag in tags {
+                let tag = tag.trim().trim_start_matches('#');
+                if tag.is_empty()
+                    || tag.contains(|character: char| {
+                        character.is_whitespace() || "#[](),;:".contains(character)
+                    })
+                    || tag.chars().all(|character| character.is_ascii_digit())
+                {
+                    return Err("invalid_tag");
+                }
+                if normalize_tag(tag) != filter && !clean.iter().any(|known| known == tag) {
+                    clean.push(tag.to_owned());
+                }
+            }
+            clean
+        }
+    };
+    let mut parts = vec![text];
+    parts.extend(tags.iter().map(|tag| format!("#{tag}")));
+    parts.extend(filter_tag);
+    parts.extend(fields.into_iter().map(str::to_owned));
+    if let Some(at) = block {
+        parts.push(line[at..].trim_end().to_owned());
+    }
+    parts.retain(|part| !part.is_empty());
+    Ok(format!("{}{}", &line[..body_at], parts.join(" ")))
+}
+
+/// The words of `text`, with the blanks inside code, links and comments kept.
+fn split_words(text: &str) -> Vec<&str> {
+    let mut opaque = opaque_ranges(text).into_iter().peekable();
+    let mut words = Vec::new();
+    let mut from = None;
+    for (at, character) in text.char_indices() {
+        while opaque.next_if(|range| range.end <= at).is_some() {}
+        let blank = character.is_whitespace() && opaque.peek().is_none_or(|range| at < range.start);
+        match (blank, from) {
+            (true, Some(start)) => {
+                words.push(&text[start..at]);
+                from = None;
+            }
+            (false, None) => from = Some(at),
+            _ => {}
+        }
+    }
+    words.extend(from.map(|start| &text[start..]));
+    words
+}
+
+/// Where a task's words start: after `[x]` and the blanks that follow it.
+fn body_start(line: &str, mark_at: usize) -> usize {
+    let after = line[mark_at..]
+        .find(']')
+        .map_or(line.len(), |at| mark_at + at + 1);
+    line.len() - line[after..].trim_start_matches([' ', '\t']).len()
+}
+
+/// The filter tag's byte ranges on the line, code, links and comments left out.
+fn filter_ranges(line: &str, filter: &str) -> Vec<Range<usize>> {
+    let wanted = normalize_tag(filter);
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let opaque = opaque_ranges(line);
+    let mut found = Vec::new();
+    let mut at = 0;
+    for word in line.split([' ', '\t']) {
+        let end = at + word.len();
+        if word.strip_prefix('#').map(normalize_tag).as_ref() == Some(&wanted)
+            && !opaque
+                .iter()
+                .any(|range| range.start < end && at < range.end)
+        {
+            found.push(at..end);
+        }
+        at = end + 1;
+    }
+    found
+}
+
+/// One task line after `edit`, before its emoji fields are normalized.
+fn edit_line(line: &str, mark_at: usize, edit: &TaskEdit) -> Result<String, &'static str> {
+    let mark = line[mark_at..].chars().next().ok_or("invalid_task")?;
     let occurrences = scan_task_fields(line);
     let mut ops: Vec<LineOp> = Vec::new();
     match edit {
+        TaskEdit::Update(changes) => {
+            let mut current = line.to_owned();
+            if let Some(status) = &changes.status {
+                current = edit_line(
+                    &current,
+                    mark_at,
+                    &TaskEdit::Status {
+                        status: status.clone(),
+                        today: changes.today.clone(),
+                    },
+                )?;
+            }
+            for (field, value) in &changes.fields {
+                current = edit_line(
+                    &current,
+                    mark_at,
+                    &TaskEdit::Field {
+                        field: *field,
+                        value: value.clone(),
+                    },
+                )?;
+            }
+            if changes.text.is_some() || changes.tags.is_some() {
+                current = rewrite_words(&current, body_start(&current, mark_at), changes)?;
+            }
+            return Ok(current);
+        }
+        TaskEdit::Check { done } => {
+            let new_mark = if *done { "x" } else { " " };
+            if mark.to_string() != new_mark {
+                return Ok(format!(
+                    "{}{new_mark}{}",
+                    &line[..mark_at],
+                    &line[mark_at + mark.len_utf8()..]
+                ));
+            }
+        }
+        TaskEdit::MakePlain { filter } => {
+            for occ in &occurrences {
+                ops.push(remove_field_op(line, occ));
+            }
+            for range in filter_ranges(line, filter) {
+                let blank = matches!(line.as_bytes()[range.start - 1], b' ' | b'\t');
+                ops.push(LineOp {
+                    start: range.start - usize::from(blank),
+                    end: range.end,
+                    replacement: String::new(),
+                });
+            }
+        }
+        TaskEdit::MakeTask { filter } => {
+            let tag = normalize_tag(filter);
+            if !tag.is_empty() && filter_ranges(line, filter).is_empty() {
+                ops.push(insert_field_op(
+                    line,
+                    &format!("#{}", filter.trim().trim_start_matches('#')),
+                ));
+            }
+        }
         TaskEdit::Status { status, today } => {
             let new_mark = match status.as_str() {
                 "open" => ' ',
@@ -1271,20 +2016,26 @@ pub fn plan_task_edit(
                     replacement: new_mark.to_string(),
                 });
             }
-            let completions: Vec<&FieldOcc> = occurrences
-                .iter()
-                .filter(|occ| occ.key == FieldKey::Completion)
-                .collect();
-            if status == "done" {
-                if completions.is_empty() {
-                    let today = date_at(today)
-                        .filter(|date| date == today)
-                        .ok_or("invalid_date")?;
-                    ops.push(insert_field_op(line, &format!("[completion:: {today}]")));
-                }
-            } else if task_state(mark) == "done" {
-                for occ in completions {
-                    ops.push(remove_field_op(line, occ));
+            for (state, key) in [
+                ("done", FieldKey::Completion),
+                ("cancelled", FieldKey::Cancelled),
+            ] {
+                let stamps: Vec<&FieldOcc> =
+                    occurrences.iter().filter(|occ| occ.key == key).collect();
+                if status == state {
+                    if stamps.is_empty() {
+                        let today = date_at(today)
+                            .filter(|date| date == today)
+                            .ok_or("invalid_date")?;
+                        ops.push(insert_field_op(
+                            line,
+                            &format!("[{}:: {today}]", key.name()),
+                        ));
+                    }
+                } else if task_state(mark) == state {
+                    for occ in stamps {
+                        ops.push(remove_field_op(line, occ));
+                    }
                 }
             }
         }
@@ -1331,10 +2082,7 @@ pub fn plan_task_edit(
     for op in ops {
         replacement.replace_range(op.start..op.end, &op.replacement);
     }
-    if replacement == line {
-        return Ok(None);
-    }
-    Ok(Some(TaskPatch::new(start_byte, end_byte, replacement)))
+    Ok(replacement)
 }
 
 /// The host JSON request [`task_edit_json`] reads.
@@ -1343,6 +2091,8 @@ pub fn plan_task_edit(
 struct TaskEditRequest {
     start_byte: usize,
     end_byte: usize,
+    #[serde(default)]
+    object: bool,
     edit: TaskEditRequestEdit,
 }
 
@@ -1357,6 +2107,55 @@ enum TaskEditRequestEdit {
         field: String,
         value: Option<String>,
     },
+    Update {
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+        /// Field name to value; null removes the field.
+        #[serde(default)]
+        fields: std::collections::BTreeMap<String, Option<String>>,
+        today: String,
+        #[serde(default)]
+        filter: String,
+    },
+    Check {
+        done: bool,
+    },
+    MakePlain {
+        filter: String,
+    },
+    MakeTask {
+        filter: String,
+    },
+}
+
+/// The changes of an `update` request; field names are the Dataview keys.
+pub(crate) fn changes_from_request(
+    status: Option<String>,
+    text: Option<String>,
+    tags: Option<Vec<String>>,
+    fields: std::collections::BTreeMap<String, Option<String>>,
+    today: String,
+    filter: String,
+) -> Result<TaskChanges, &'static str> {
+    Ok(TaskChanges {
+        status,
+        text,
+        tags,
+        fields: fields
+            .into_iter()
+            .map(|(name, value)| {
+                TaskField::from_name(&name)
+                    .map(|field| (field, value))
+                    .ok_or("invalid_request")
+            })
+            .collect::<Result<_, _>>()?,
+        today,
+        filter,
+    })
 }
 
 /// Plans a task edit from JSON `{"start_byte", "end_byte", "edit"}` where
@@ -1365,56 +2164,61 @@ enum TaskEditRequestEdit {
 /// byte patch `{"start_byte", "end_byte", "replacement"}` that
 /// [`plan_task_edit`] gives, or `null` when nothing changes. Malformed
 /// JSON is `invalid_request`; other errors are [`plan_task_edit`]'s codes.
+///
+/// With `"object": true` the note itself is the task (see
+/// [`crate::task_objects`]): the range is ignored, and `status`, `field`
+/// and `update` edits become one frontmatter patch.
 pub fn task_edit_json(source: &str, request: &str) -> Result<String, &'static str> {
     let request: TaskEditRequest = serde_json::from_str(request).map_err(|_| "invalid_request")?;
+    let object = request.object;
     let edit = match request.edit {
         TaskEditRequestEdit::Status { status, today } => TaskEdit::Status { status, today },
         TaskEditRequestEdit::Field { field, value } => TaskEdit::Field {
             field: TaskField::from_name(&field).ok_or("invalid_request")?,
             value,
         },
+        TaskEditRequestEdit::Update {
+            status,
+            text,
+            tags,
+            fields,
+            today,
+            filter,
+        } => TaskEdit::Update(Box::new(changes_from_request(
+            status, text, tags, fields, today, filter,
+        )?)),
+        TaskEditRequestEdit::Check { done } => TaskEdit::Check { done },
+        TaskEditRequestEdit::MakePlain { filter } => TaskEdit::MakePlain { filter },
+        TaskEditRequestEdit::MakeTask { filter } => TaskEdit::MakeTask { filter },
     };
-    match plan_task_edit(source, request.start_byte, request.end_byte, &edit)? {
-        None => Ok("null".to_owned()),
-        Some(patch) => Ok(serde_json::json!({
-            "start_byte": patch.start_byte,
-            "end_byte": patch.end_byte,
-            "replacement": patch.replacement,
-        })
-        .to_string()),
-    }
-}
-
-/// Plans one completion (mark done, or reopen) from JSON
-/// `{"start_byte", "end_byte", "done", "today"}`: the same one-patch
-/// shape as [`task_edit_json`], plus `"next_line"` when the completed
-/// task recurs and the next occurrence spawns after it. `null` when
-/// nothing changes. Malformed JSON is `invalid_request`; other errors
-/// are [`plan_task_edit`]'s codes.
-pub fn task_completion_json(source: &str, request: &str) -> Result<String, &'static str> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct CompletionRequest {
-        start_byte: usize,
-        end_byte: usize,
-        done: bool,
-        today: String,
-    }
-    let request: CompletionRequest =
-        serde_json::from_str(request).map_err(|_| "invalid_request")?;
-    match plan_task_completion(
-        source,
-        request.start_byte,
-        request.end_byte,
-        request.done,
-        &request.today,
-    )? {
+    let patch = if object {
+        let changes = match edit {
+            TaskEdit::Update(changes) => *changes,
+            TaskEdit::Status { status, today } => TaskChanges {
+                status: Some(status),
+                today,
+                ..TaskChanges::default()
+            },
+            TaskEdit::Field { field, value } => TaskChanges {
+                fields: vec![(field, value)],
+                ..TaskChanges::default()
+            },
+            TaskEdit::Check { .. } | TaskEdit::MakePlain { .. } | TaskEdit::MakeTask { .. } => {
+                return Err("invalid_request");
+            }
+        };
+        crate::task_objects::plan_object_update(source, &changes)?
+    } else {
+        plan_task_edit(source, request.start_byte, request.end_byte, &edit)?
+    };
+    match patch {
         None => Ok("null".to_owned()),
         Some(patch) => Ok(serde_json::json!({
             "start_byte": patch.start_byte,
             "end_byte": patch.end_byte,
             "replacement": patch.replacement,
             "next_line": patch.next_line,
+            "next_kept": patch.next_kept,
         })
         .to_string()),
     }
@@ -2609,6 +3413,19 @@ mod tests {
     }
 
     #[test]
+    fn checking_an_ordinary_checkbox_changes_its_mark_only() {
+        let source = "- [ ] Milk 📅 2026-12-01 [x:: 1]\r\n";
+        let patch = plan_on(source, &TaskEdit::Check { done: true })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            applied(source, &patch),
+            "- [x] Milk 📅 2026-12-01 [x:: 1]\r\n"
+        );
+        assert_eq!(plan_on(source, &TaskEdit::Check { done: false }), Ok(None));
+    }
+
+    #[test]
     fn plan_task_edit_reopening_removes_completion() {
         let source = "- [x] Call Novak [completion:: 2026-12-09]\n";
         let patch = plan_on(source, &status("open", "2026-12-09"))
@@ -2649,7 +3466,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_task_edit_field_replaces_in_its_own_form() {
+    fn plan_task_edit_field_replaces_in_place_as_dataview() {
         let cases = [
             (
                 "- [ ] A [due:: 2026-12-01] [due:: 2026-12-02]\n",
@@ -2667,14 +3484,19 @@ mod tests {
                 "- [ ] A 📅 2026-12-01\n",
                 TaskField::Due,
                 "2026-12-12",
-                "- [ ] A 📅 2026-12-12\n",
+                "- [ ] A [due:: 2026-12-12]\n",
             ),
-            ("- [ ] A 🔺\n", TaskField::Priority, "low", "- [ ] A ⏬\n"),
+            (
+                "- [ ] A 🔺\n",
+                TaskField::Priority,
+                "low",
+                "- [ ] A [priority:: low]\n",
+            ),
             (
                 "- [ ] A 🔁 every week\n",
                 TaskField::Repeat,
                 "every month",
-                "- [ ] A 🔁 every month\n",
+                "- [ ] A [repeat:: every month]\n",
             ),
         ];
         for (source, which, value, expected) in cases {
@@ -2759,10 +3581,249 @@ mod tests {
         assert_eq!(applied(source, &patch), "- [?] A\n");
     }
 
+    fn update(source: &str, change: impl FnOnce(&mut TaskChanges)) -> String {
+        let mut changes = TaskChanges {
+            today: "2026-12-22".into(),
+            filter: "#task".into(),
+            ..TaskChanges::default()
+        };
+        change(&mut changes);
+        let patch = plan_on(source, &TaskEdit::Update(Box::new(changes)))
+            .unwrap()
+            .unwrap();
+        applied(source, &patch)
+    }
+
+    #[test]
+    fn every_plugin_field_reads_in_both_written_forms() {
+        let dataview = "  - [ ] A #task [id:: a-1] [dependsOn:: b, c_2] [onCompletion:: delete] [cancelled:: 2026-12-01] [due:: 2026-02-30]\n";
+        let emoji = "  - [ ] A #task \u{1f194} a-1 \u{26d4} b,c_2 \u{1f3c1} delete \u{274c} 2026-12-01 [due:: 2026-02-30]\n";
+        for source in [dataview, emoji] {
+            let task = &tasks_filtered(source, Some("#task"))[0];
+            assert_eq!(task.text, "A", "{source}");
+            assert_eq!(task.id.as_deref(), Some("a-1"));
+            assert_eq!(task.depends_on, ["b", "c_2"]);
+            assert_eq!(task.on_completion.as_deref(), Some("delete"));
+            assert_eq!(task.cancelled.as_deref(), Some("2026-12-01"));
+            assert_eq!(task.invalid_dates, ["due"]);
+            assert_eq!(task.indent, 2);
+        }
+    }
+
+    #[test]
+    fn one_update_edits_words_tags_and_fields_and_keeps_the_rest_of_the_line() {
+        let source = "x\r\n* [ ] Old words #home #task (due:: 2026-12-20) \u{23eb} ^b1\r\ny\r\n";
+        let result = update(source, |change| {
+            change.text = Some("Call  #mom today".into());
+            change.tags = Some(vec!["family".into()]);
+            change.fields = vec![(TaskField::Due, Some("2026-12-24".into()))];
+        });
+        assert_eq!(
+            result,
+            "x\r\n* [ ] Call #mom today #family #task (due:: 2026-12-24) [priority:: high] ^b1\r\ny\r\n"
+        );
+    }
+
+    #[test]
+    fn an_emoji_line_keeps_the_time_after_its_date() {
+        let result = update("- [ ] A \u{1f4c5} 2026-12-20 14:30\n", |change| {
+            change.fields = vec![(TaskField::Priority, Some("low".into()))];
+        });
+        assert_eq!(
+            result,
+            "- [ ] A [due:: 2026-12-20 14:30] [priority:: low]\n"
+        );
+        assert_eq!(tasks(&result)[0].due.as_deref(), Some("2026-12-20"));
+    }
+
+    #[test]
+    fn cancelling_stamps_a_date_and_ends_the_repeat() {
+        let source = "- [ ] A [repeat:: every day] [due:: 2026-12-22]\n";
+        let result = update(source, |change| change.status = Some("cancelled".into()));
+        assert_eq!(
+            result,
+            "- [-] A [repeat:: every day] [due:: 2026-12-22] [cancelled:: 2026-12-22]\n"
+        );
+        let back = update(&result, |change| change.status = Some("open".into()));
+        assert_eq!(back, source);
+    }
+
+    #[test]
+    fn on_completion_delete_removes_only_the_finished_line() {
+        let done = |source: &str| {
+            let task = &tasks(source)[0];
+            let patch =
+                plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-22")
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(patch.next_line, None);
+            applied(source, &patch)
+        };
+        assert_eq!(
+            done("a\r\n- [ ] B [onCompletion:: delete]\r\nc\r\n"),
+            "a\r\nc\r\n"
+        );
+        assert_eq!(done("a\n- [ ] B [onCompletion:: delete]"), "a");
+        assert_eq!(
+            done("- [ ] B [repeat:: every day] [due:: 2026-12-22] [onCompletion:: delete]\nc\n"),
+            "- [ ] B [repeat:: every day] [due:: 2026-12-23] [onCompletion:: delete]\nc\n"
+        );
+    }
+
+    #[test]
+    fn code_links_and_comments_in_a_task_are_left_alone() {
+        for kept in [
+            "`code #task  [due:: 2026-01-01]`",
+            "``a ` 📅 2026-01-02``",
+            "[[Note #task (due:: 2026-01-03)|the  words]]",
+            "[see  #task 📅 2026-01-04](https://example.com/a_(id::3)?x=🔁)",
+            "![pic (id:: a)](pic.png)",
+            "<!-- #task  [due:: 2026-01-05] ⏫ -->",
+            "%% #task  (repeat:: every day) %%",
+            "https://example.com/(id::9)#task",
+        ] {
+            let source = format!("- [ ] Old {kept} end #task [due:: 2026-12-30] ^b\n");
+            let task = &tasks_filtered(&source, Some("#task"))[0];
+            assert_eq!(task.due.as_deref(), Some("2026-12-30"), "{kept}");
+            assert_eq!(
+                (&task.repeat, &task.id, &task.priority),
+                (&None, &None, &None)
+            );
+            assert!(task.tags.is_empty(), "{kept}: {:?}", task.tags);
+            // Every edit that rewrites the line keeps the bytes in there.
+            let after = update(&source, |change| {
+                change.tags = Some(vec!["home".into()]);
+                change.fields = vec![
+                    (TaskField::Due, Some("2026-12-31".into())),
+                    (TaskField::Priority, Some("low".into())),
+                ];
+            });
+            let wanted = format!(
+                "- [ ] Old {kept} end #home #task [due:: 2026-12-31] [priority:: low] ^b\n"
+            );
+            assert_eq!(after, wanted);
+            let plain = TaskEdit::MakePlain {
+                filter: "#task".into(),
+            };
+            let patch = plan_on(&source, &plain).unwrap().unwrap();
+            assert_eq!(
+                applied(&source, &patch),
+                format!("- [ ] Old {kept} end ^b\n")
+            );
+            // The tag in there does not make a checkbox a task.
+            let checkbox = format!("- [ ] Old {kept} end\n");
+            assert!(
+                tasks_filtered(&checkbox, Some("#task")).is_empty(),
+                "{kept}"
+            );
+        }
+        // Fields that only look like a link, and an open `%%`, are fields and text.
+        let task = &tasks("- [ ] 100%% [due:: 2026-12-30](repeat:: every week)\n")[0];
+        assert_eq!(task.due.as_deref(), Some("2026-12-30"));
+        assert_eq!(task.repeat.as_deref(), Some("every week"));
+    }
+
+    #[test]
+    fn a_link_that_goes_on_in_the_next_line_is_not_cut() {
+        let source = "- [ ] See #task [the\n  plan](a.md) now\n";
+        let result = update(source, |change| change.status = Some("done".into()));
+        assert_eq!(
+            result,
+            "- [x] See #task [completion:: 2026-12-22] [the\n  plan](a.md) now\n"
+        );
+        let words = TaskEdit::Update(Box::new(TaskChanges {
+            text: Some("Other".into()),
+            ..TaskChanges::default()
+        }));
+        assert_eq!(plan_on(source, &words), Err("spans_lines"));
+    }
+
+    #[test]
+    fn reopening_takes_back_the_next_occurrence_only_as_it_was_written() {
+        for eol in ["\n", "\r\n"] {
+            for rule in ["every week", "every week when done"] {
+                let source = [
+                    "a",
+                    &format!("  - [ ] B #task [repeat:: {rule}] [due:: 2026-12-20] ^b"),
+                    "    - [ ] step",
+                    "c",
+                ]
+                .join(eol);
+                let line = |text: &str, at: usize| text.split(eol).nth(at).unwrap().to_owned();
+                let edit = |text: &str, status: &str| {
+                    let task = tasks(text)[0].clone();
+                    let edit = TaskEdit::Update(Box::new(TaskChanges {
+                        status: Some(status.into()),
+                        today: "2026-12-22".into(),
+                        ..TaskChanges::default()
+                    }));
+                    plan_task_edit(text, task.start_byte, task.end_byte, &edit)
+                        .unwrap()
+                        .unwrap()
+                };
+                let patch = edit(&source, "done");
+                let next = patch.next_line.clone().unwrap();
+                let mut done = source.clone();
+                done.replace_range(
+                    patch.start_byte..patch.end_byte,
+                    &format!("{}{eol}{next}", patch.replacement),
+                );
+                assert_eq!(line(&done, 2), next);
+
+                let patch = edit(&done, "open");
+                assert_eq!(applied(&done, &patch), source);
+                assert!(!patch.next_kept);
+                // A cancelled task stays finished, and the series goes on.
+                assert!(applied(&done, &edit(&done, "cancelled")).contains(&next));
+
+                // Changed, ticked, moved or pushed away: it is the user's now.
+                for changed in [
+                    done.replace(&next, &format!("{next} more")),
+                    done.replace(&next, &next.replace("[ ]", "[x]")),
+                    done.replace(&next, &format!("new{eol}{next}")),
+                ] {
+                    let patch = edit(&changed, "open");
+                    assert!(patch.next_kept);
+                    let first = line(&changed, 1);
+                    assert_eq!(
+                        applied(&changed, &patch),
+                        changed.replace(&first, &line(&source, 1)),
+                    );
+                }
+            }
+        }
+        // Without a rule nothing was added, so there is nothing to tell.
+        let patch = plan_task_completion("- [x] A\n", 0, 7, false, "2026-12-22");
+        assert!(!patch.unwrap().unwrap().next_kept);
+    }
+
+    #[test]
+    fn tasks_that_say_the_same_know_it() {
+        let found = tasks("- [ ] A\n  - [ ] A\n- [x] A\n- [ ] A ^one\n- [ ] B\n");
+        let twins: Vec<bool> = found.iter().map(|task| task.twin).collect();
+        assert_eq!(twins, [true, true, false, false, false]);
+    }
+
+    #[test]
+    fn a_task_becomes_a_checkbox_and_back() {
+        let source = "- [ ] Milk #shop #task [due:: 2026-12-24] ^m\n";
+        let filter = || "#task".to_owned();
+        let patch = plan_on(source, &TaskEdit::MakePlain { filter: filter() })
+            .unwrap()
+            .unwrap();
+        let plain = applied(source, &patch);
+        assert_eq!(plain, "- [ ] Milk #shop ^m\n");
+        assert!(tasks_filtered(&plain, Some("#task")).is_empty());
+        let patch = plan_on(&plain, &TaskEdit::MakeTask { filter: filter() })
+            .unwrap()
+            .unwrap();
+        assert_eq!(applied(&plain, &patch), "- [ ] Milk #shop #task ^m\n");
+    }
+
     #[test]
     fn plan_task_completion_spawns_the_next_occurrence() {
-        // Emoji line, completing on Friday 2026-12-11: done line keeps
-        // its repeat form and gains the completion stamp; the spawn is
+        // Emoji line, completing on Friday 2026-12-11: the done line is
+        // stored as Dataview and gains the completion stamp; the spawn is
         // open, its due advanced a week, no completion field.
         let source = "- [ ] Sweep floors \u{1f501} every week \u{1f4c5} 2026-12-11 ^id9\n";
         let task = &tasks(source)[0];
@@ -2782,8 +3843,8 @@ mod tests {
         );
         let next = patch.next_line.expect("spawn");
         assert!(next.starts_with("- [ ] Sweep floors"), "{next}");
-        assert!(next.contains("\u{1f4c5} 2026-12-18"), "{next}");
-        assert!(next.contains("\u{1f501} every week"), "{next}");
+        assert!(next.contains("[due:: 2026-12-18]"), "{next}");
+        assert!(next.contains("[repeat:: every week]"), "{next}");
         assert!(!next.contains("completion"), "{next}");
         assert!(!next.contains("^id9"), "{next}");
 
@@ -2806,7 +3867,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
         let next = patch.next_line.expect("spawn");
-        assert!(next.contains("\u{1f4c5} 2026-12-18"), "{next}");
+        assert!(next.contains("[due:: 2026-12-18]"), "{next}");
 
         // `[/]` in-progress recurring task completes and spawns open.
         let source = "- [/] Water plants [due:: 2026-12-11] [repeat:: every day]\n";
@@ -2871,24 +3932,6 @@ mod tests {
             plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11"),
             Ok(None)
         );
-    }
-
-    #[test]
-    fn task_completion_json_round_trips_the_host_request() {
-        let source = "- [ ] Sweep [due:: 2026-12-11] [repeat:: every week]\n";
-        let task = &tasks(source)[0];
-        let request = format!(
-            "{{\"start_byte\":{},\"end_byte\":{},\"done\":true,\"today\":\"2026-12-11\"}}",
-            task.start_byte, task.end_byte
-        );
-        let json = task_completion_json(source, &request).unwrap();
-        let patch: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(
-            patch["next_line"],
-            "- [ ] Sweep [due:: 2026-12-18] [repeat:: every week]"
-        );
-        let bad = task_completion_json(source, "{\"start_byte\":0}");
-        assert_eq!(bad, Err("invalid_request"));
     }
 
     #[test]
