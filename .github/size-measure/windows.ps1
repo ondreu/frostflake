@@ -1,0 +1,46 @@
+param([int]$Runs, [string[]]$Setups)
+Add-Type -ReferencedAssemblies System.Drawing,System.Drawing.Common,System.Drawing.Primitives,System.Collections,System.Windows.Extensions -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
+using System; using System.Drawing; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class Probe {
+  [DllImport("ntdll.dll")] static extern int NtSetSystemInformation(int c, ref int v, int l);
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] static extern bool LookupPrivilegeValue(string s, string n, out long l);
+  [StructLayout(LayoutKind.Sequential, Pack=4)] struct TP { public int n; public long luid; public int attr; }
+  [DllImport("advapi32.dll")] static extern bool AdjustTokenPrivileges(IntPtr t, bool d, ref TP n, int l, IntPtr p, IntPtr r);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  public static int Purge() {
+    IntPtr t; OpenProcessToken(GetCurrentProcess(), 0x28, out t); long l; LookupPrivilegeValue(null, "SeProfileSingleProcessPrivilege", out l);
+    TP tp; tp.n = 1; tp.luid = l; tp.attr = 2; AdjustTokenPrivileges(t, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+    int c = 3; NtSetSystemInformation(80, ref c, 4); c = 4; return NtSetSystemInformation(80, ref c, 4);
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  public static int Colours(IntPtr h, string save) {
+    R r; GetWindowRect(h, out r); int w = r.r - r.l, x = r.b - r.t; if (w < 100 || x < 100) return 0; SetForegroundWindow(h);
+    using (var b = new Bitmap(w, x)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(r.l, r.t, 0, 0, b.Size);
+      if (save != null) b.Save(save); var s = new HashSet<int>(); for (int j = 60; j < x - 10; j += 5) for (int i = 10; i < w - 10; i += 5) s.Add(b.GetPixel(i, j).ToArgb()); return s.Count; }
+  }
+}
+'@
+$dir = "$env:LOCALAPPDATA\Frostflake"; $all = @{}
+foreach ($s in $Setups) {
+  $label, $file = $s.Split('=', 2)
+  Start-Process -Wait $file '/S'; Start-Sleep 3
+  $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1
+  $size = (Get-ChildItem $dir -Recurse -File | Measure-Object Length -Sum).Sum
+  $rows = @()
+  for ($i = 0; $i -le $Runs; $i++) {
+    $purge = [Probe]::Purge(); Start-Sleep 1
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process $exe.FullName -PassThru; $win = $null; $ready = $null
+    while ($sw.Elapsed.TotalSeconds -lt 60) {
+      $p.Refresh(); if ($p.MainWindowHandle -ne 0) { if (-not $win) { $win = $sw.Elapsed.TotalSeconds }
+        if ([Probe]::Colours($p.MainWindowHandle, $null) -ge 25) { $ready = $sw.Elapsed.TotalSeconds; break } }
+      Start-Sleep -Milliseconds 20 }
+    if ($i -eq 0) { Start-Sleep 3; [void][Probe]::Colours($p.MainWindowHandle, "$PWD\shots\windows-$label.png") }
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+    "$i $label window=$win content=$ready purge=$purge"; if ($i -gt 0 -and $ready) { $rows += $ready }
+  }
+  $sorted = $rows | Sort-Object; "RESULT windows ${label}: content median $($sorted[[int][Math]::Floor($sorted.Count/2)])s min $($sorted[0]) max $($sorted[-1]) n=$($sorted.Count), installed $size bytes"
+  Start-Process -Wait "$dir\uninstall.exe" '/S'; Start-Sleep 5
+}

@@ -1,0 +1,81 @@
+name: size-cold-start
+
+# Temporary: starts the builds from a size-measure run. Publishes nothing.
+on:
+  push:
+    branches: [claude/exciting-einstein-jt9lvt]
+    paths: ['.github/size-measure/builds.txt'] # changed once the builds are ready
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  BUILDS: '51119790385'
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11-apps imagemagick fuse3 libfuse2t64 libwebkit2gtk-4.1-0 zstd
+          mkdir -p shots b
+          for v in base thin fat; do gh run download "$BUILDS" -n "linux-$v" -D "b/$v"; chmod +x "b/$v/app.AppImage" "b/$v/pkm-desktop"; done
+          ls -l b/*
+      - name: Recompress the AppImage payload
+        run: |
+          cp b/fat/app.AppImage "$RUNNER_TEMP/a"; cd "$RUNNER_TEMP"; chmod +x a
+          off=$(./a --appimage-offset); head -c "$off" a > runtime; ./a --appimage-extract >/dev/null
+          unsquashfs -s -o "$off" a
+          for c in 'zstd -Xcompression-level 22 -b 131072' 'zstd -Xcompression-level 22 -b 1M'; do
+            rm -f fs; start=$SECONDS; mksquashfs squashfs-root fs -root-owned -noappend -no-progress -comp $c >/dev/null
+            echo "RESULT squashfs $c: $(( $(stat -c %s fs) + off )) bytes in $((SECONDS - start))s"
+          done
+          cat runtime fs > "$GITHUB_WORKSPACE/b/fat/app-1M.AppImage"; chmod +x "$GITHUB_WORKSPACE/b/fat/app-1M.AppImage"
+      - run: |
+          Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 & sleep 2
+          export DISPLAY=:97
+          python3 .github/size-measure/linux.py 12 appimage-base=$PWD/b/base/app.AppImage appimage-thin=$PWD/b/thin/app.AppImage appimage-fat=$PWD/b/fat/app.AppImage appimage-fat-1M=$PWD/b/fat/app-1M.AppImage deb-base=$PWD/b/base/pkm-desktop deb-thin=$PWD/b/thin/pkm-desktop deb-fat=$PWD/b/fat/pkm-desktop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-linux, path: shots }
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          mkdir shots | Out-Null
+          foreach ($v in 'base','thin','fat') { gh run download $env:BUILDS -n "windows-$v" -D "b/$v" }
+          ./.github/size-measure/windows.ps1 -Runs 10 -Setups "base=$PWD\b\base\setup.exe","thin=$PWD\b\thin\setup.exe","fat=$PWD\b\fat\setup.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-windows, path: shots }
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          mkdir -p shots
+          for v in base thin fat; do gh run download "$BUILDS" -n "android-$v" -D "b/$v"; done
+          sm=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -1); echo "$sm" >> "$GITHUB_PATH"; echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          yes | "$sm/sdkmanager" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' >/dev/null
+          echo no | "$sm/avdmanager" create avd -n size -k 'system-images;android-34;google_apis;x86_64' --force
+      - run: |
+          emulator -avd size -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel on -memory 4096 -cores 4 -skin 360x720 > emulator.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
+          adb root; sleep 3; adb wait-for-device; sleep 30
+          python3 .github/size-measure/android.py 3 6 base=b/base/x86_64-stored.apk fat-stored=b/fat/x86_64-stored.apk fat-deflated=b/fat/x86_64-deflated.apk thin-stored=b/thin/x86_64-stored.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-android, path: shots }
