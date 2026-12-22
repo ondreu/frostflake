@@ -331,7 +331,19 @@ try {
   const mobile = await phone.newPage();
   mobile.setDefaultTimeout(8000);
   await seedPage(mobile, true);
-  await check("phone menu stays above the dock near the bottom edge", async () => {
+  /** The menu opens from the bottom edge, inside the screen, with rows a thumb can hit. */
+  const sheetFits = async (page) => {
+    const menu = page.getByRole("menu", { name: "Context menu" });
+    await menu.waitFor();
+    await page.waitForTimeout(400);
+    const screen = page.viewportSize();
+    const sheet = await page.locator(".phone-sheet").boundingBox();
+    const last = await menu.getByRole("menuitem").last().boundingBox();
+    assert.ok(sheet.y >= 8 && Math.abs(sheet.y + sheet.height - screen.height) <= 1 && sheet.width === screen.width,
+      `the sheet is not at the bottom edge: ${JSON.stringify(sheet)}`);
+    assert.ok(last.height >= 44 && last.y + last.height <= screen.height, `the last row is off screen: ${JSON.stringify(last)}`);
+  };
+  await check("the phone menu is a bottom sheet with every entry on screen", async () => {
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
     await expandFolder(mobile, "Inbox");
     await mobile.locator('[data-explorer-note="Inbox/Target.md"]').waitFor();
@@ -341,17 +353,10 @@ try {
         bubbles: true, cancelable: true, clientX: 320, clientY: window.innerHeight - 40,
       }));
     });
-    const menu = mobile.locator(".app-context-menu");
-    await menu.waitFor();
-    const box = await menu.boundingBox();
-    const dock = await mobile.locator(".phone-dock").boundingBox();
-    assert.ok(box && dock && box.y >= 8 && box.y + box.height <= dock.y - 4,
-      `the phone menu covers the dock: ${JSON.stringify({ box, dock })}`);
-    assert.ok(box.width >= 190 && box.width < 340,
-      `the phone menu is ${box.width}px wide, expected 190-340: ${JSON.stringify(box)}`);
+    await sheetFits(mobile);
     await mobile.screenshot({ path: join(evidence, "context-menu-phone-412x915-light.png"), animations: "disabled" });
   });
-  await check("phone dark theme keeps the menu above the dock", async () => {
+  await check("the phone menu fits in the dark theme too", async () => {
     await mobile.evaluate(() => {
       const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
       localStorage.setItem("pkm-settings", JSON.stringify({ ...saved, mode: "dark" }));
@@ -367,10 +372,7 @@ try {
         bubbles: true, cancelable: true, clientX: 320, clientY: window.innerHeight - 40,
       }));
     });
-    await mobile.locator(".app-context-menu").waitFor();
-    const box = await mobile.locator(".app-context-menu").boundingBox();
-    const dock = await mobile.locator(".phone-dock").boundingBox();
-    assert.ok(box && dock && box.y + box.height <= dock.y - 4, "dark phone menu fits");
+    await sheetFits(mobile);
     await mobile.screenshot({ path: join(evidence, "context-menu-phone-412x915-dark.png"), animations: "disabled" });
   });
 
@@ -389,14 +391,16 @@ try {
     await mobile.evaluate(() => {
       history.pushState({ pkmMobile: { view: "list", panel: null, tab: "home" } }, "");
     });
-    await mobile.locator(".object-picker-floating button.fab").click();
+    await mobile.getByRole("button", { name: "Add", exact: true }).click();
+    await mobile.locator(".phone-capture").getByRole("button", { name: "New note", exact: true }).click();
     const noteDialog = mobile.getByRole("dialog", { name: "New note" });
     await noteDialog.waitFor();
     await noteDialog.locator("input").fill("R12 Back Note");
     await noteDialog.getByRole("button", { name: "Create note" }).click();
     await mobile.locator(".phone-doc").waitFor();
     await mobile.screenshot({ path: join(evidence, "r12-phone-note-from-explorer-light.png"), animations: "disabled" });
-    await mobile.locator('.phone-pill button[aria-label="Back"]').click();
+    // The new note is being written, so its bar is hidden: the system's back.
+    await mobile.goBack();
     await mobile.locator('nav[aria-label="Files"]').waitFor();
     await mobile.locator('[data-explorer-note]').first().waitFor();
     const current = await mobile.locator('.phone-dock button[aria-current="page"]').innerText();

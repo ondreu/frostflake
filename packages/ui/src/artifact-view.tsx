@@ -2,12 +2,12 @@ import { newId } from "./id.ts";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
-import { ArtifactRunner } from "./artifact-runner";
+import { ArtifactRunner, clearArtifactDrafts } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
 import { artifactNetworkUrl, fetchArtifactText } from "./artifact-network";
 import {
   grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, subscribeArtifactPermissions,
-  type ArtifactCapability,
+  type ArtifactAction, type ArtifactCapability,
 } from "./artifact-permissions";
 import { vaultPermissionCopy } from "./artifact-grants.ts";
 import type { VaultManifest } from "./artifact-vault-api.ts";
@@ -17,6 +17,7 @@ import type { ArtifactFence } from "./fence-info";
 import type { HearthCard } from "./hearth-types";
 import { getHearthTemplate, hearthSourceWithoutState, isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates";
 import { hearthTemplateMayAutorun } from "./hearth-autorun";
+import { builtInMay } from "./hearth-builtin-access";
 import { useSettings } from "./settings";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type Json, type NoteHost } from "./host";
@@ -36,6 +37,7 @@ const sessionArtifacts = new Map<string, { hash: string; revision: string; recor
 
 /** Drop runtime-only state when the owning vault closes. */
 export function clearArtifactSession(vaultKey?: string) {
+  clearArtifactDrafts();
   if (vaultKey === undefined) {
     sessionArtifacts.clear();
     return;
@@ -119,7 +121,7 @@ function artifactStateRecords(source: string): ArtifactRecord[] {
 
 export function ArtifactView({ host, path, selection, fence, fallbackSource = "", hearthId, visible = true,
   templateId, allowTemplateAutorun = false, frequentNotes, selectedNotePath, onOpenNote, onOpenTasks,
-  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick }: {
+  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick, onUndo, refreshKey }: {
   host: NoteHost;
   path?: string;
   selection?: ArtifactSelection;
@@ -134,6 +136,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   onOpenNote?: (path: string) => Promise<void> | void;
   onOpenTasks?: () => Promise<void> | void;
   onVaultChanged?: () => void;
+  /** Hearth offers Undo in one place for all cards; without this the artifact shows its own button. */
+  onUndo?: (undo: () => Promise<unknown>, action: ArtifactAction) => void;
+  /** Changes when a card should read the vault again. */
+  refreshKey?: string | number;
   onTemplateAutorun?: () => void;
   /** Keep grants in memory for externally opened read-only cards. */
   ephemeralPermissions?: boolean;
@@ -163,13 +169,16 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     setPermissionPrompt({ text, answer: resolve });
   }), []);
   const [vaultApi, setVaultApi] = useState<VaultBinding | null>(null);
+  // A card that was told no does not ask again by itself; only pressing
+  // something in it brings the question back.
+  const refused = useRef(new Set<string>());
   const vaultReady = useRef<Promise<void> | null>(null);
   const vaultApiRef = useRef<VaultBinding | null>(null);
   const [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null);
   const recentRef = useRef(recent);
   recentRef.current = recent;
-  const bridgeInputs = useRef({ frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged });
-  bridgeInputs.current = { frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged };
+  const bridgeInputs = useRef({ frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onUndo });
+  bridgeInputs.current = { frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onUndo };
   const hash = snapshot?.trustRevision;
   const source = snapshot?.source;
   // Inline fences lack persistent IDs. Including their cleaned content guards
@@ -267,10 +276,11 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     if (!binding || !hash || !permitted("run")) return false;
     const info = binding.module.describeVaultManifest(binding.manifest);
     const copy = vaultPermissionCopy(info);
+    if (refused.current.has("vault")) return false;
     const text = t("artifact.vaultPermissionPrompt",
       "{artifact} wants to use {target}.\n• {read}, up to {days} days back.\n• {write}.\nIt cannot open other files, change other text, columns or properties, or choose paths. If a file changes after it was read, the write is refused. You will be asked again if this card's code changes.\nAllow?",
       { artifact: title || instance, target: copy.target, read: copy.read, write: copy.write, days: String(info.maxDays) });
-    if (!await askPermission(text)) return false;
+    if (!await askPermission(text)) { refused.current.add("vault"); return false; }
     for (const capability of binding.manifest.capabilities.map((item) => item.name)) {
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability as ArtifactCapability, hash, binding.digest, binding.label);
       else sessionPermissions.current.add(permissionKey(capability));
@@ -295,6 +305,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     return () => { live = false; };
   }, [host, path, target, hearthId, fallbackSource, sessionOnly, refresh]);
 
+  const templateTrusted = useMemo(() => Boolean(hearthId && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source)),
+    [hearthId, templateId, snapshot?.source]);
   const bridge = useMemo(() => createArtifactBridgeGuard({
     host,
     vaultApi: () => {
@@ -308,7 +320,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     approveAction: async (capability, summary) => {
       const binding = vaultApiRef.current ?? vaultApi;
       if (binding && binding.module.isVaultCapability(capability)) return approveVault();
-      if (!hash || !permitted("run") || !await askPermission(permissionText(instance, title, capability, summary))) return false;
+      if (refused.current.has(capability)) return false;
+      if (!hash || !permitted("run") || !await askPermission(permissionText(instance, title, capability, summary))) { refused.current.add(capability); return false; }
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
       else sessionPermissions.current.add(capability);
       return permitted(capability);
@@ -316,8 +329,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     recentNotes: async () => (recentRef.current ?? [])
       .filter((entry) => /\.md$/i.test(entry) && !entry.split("/").some((part) => part.startsWith(".")))
       .map((entry) => ({ path: entry, title: entry.split("/").pop()?.replace(/\.md$/i, "") ?? entry })),
-    frequentNotes: bridgeInputs.current.frequentNotes,
-    selectedNotePath: bridgeInputs.current.selectedNotePath,
+    get frequentNotes() { return bridgeInputs.current.frequentNotes; },
+    get selectedNotePath() { return bridgeInputs.current.selectedNotePath; },
     openNote: (path) => {
       const callback = bridgeInputs.current.onOpenNote;
       if (!callback) throw new Error("Note navigation is unavailable.");
@@ -336,16 +349,20 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
         template: currentSettings.dailyTemplate || null, carryOver: currentSettings.dailyCarryOver,
       };
     },
-    onUndoAvailable: (action) => setUndo(() => action),
-  }), [host, permissionVaultKey, hash, instance, title]);
+    onUndoAvailable: (undoAction, name) => {
+      if (bridgeInputs.current.onUndo) bridgeInputs.current.onUndo(undoAction, name);
+      else setUndo(() => undoAction);
+    },
+  }), [host, permissionVaultKey, hash, instance, title, templateTrusted]);
 
   // Token authority is checked again by the bridge on every action. Clearing
   // on every permission write would erase note/task tokens immediately after
   // the user grants the query that created them.
   useEffect(() => { bridge.clearTokens(); }, [bridge]);
 
-  function permitted(capability: ArtifactCapability) {
+  function permitted(capability: ArtifactCapability): boolean {
     if (!hash) return false;
+    if (capability !== "run" && builtInMay(templateId, templateTrusted, permitted("run"), capability)) return true;
     const binding = vaultApiRef.current ?? vaultApi;
     if (binding && binding.module.isVaultCapability(capability)) {
       return permissionVaultKey
@@ -360,7 +377,6 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const profile = profileOverride ?? fence?.profile;
   // Hearth passes profileOverride "plain" for every non-Preact card; the
   // autorun gate keys on the Preact profile (see hearth-autorun.ts).
-  const templateTrusted = Boolean(hearthId && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source));
 
   useEffect(() => {
     if (!hearthId || !hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun) || !hash) return;
@@ -374,6 +390,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   }, [hearthId, templateTrusted, allowTemplateAutorun, hash, permissionVaultKey, instance, onTemplateAutorun]);
 
   async function onRequest(request: ArtifactRequest) {
+    if (request.gesture) refused.current.clear();
     // A trusted card can call the bridge before its lazy manifest module has
     // loaded; wait for the host-side parse instead of answering "no scope".
     if (!vaultApiRef.current && source?.includes("application/frostflake-manifest+json")) await vaultReady.current;
@@ -496,6 +513,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     : <ArtifactRunner
     key={`${instance}:${hash ?? ""}:${remembered}:${vaultApi ? permissionVersion : 0}`}
     active={visible}
+    refreshKey={refreshKey}
+    draftKey={hearthId ? sessionKey : undefined}
     source={snapshot?.source ?? fallbackSource}
     profile={profile}
     byteLen={snapshot?.byteLen}

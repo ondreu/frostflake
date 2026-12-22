@@ -1,21 +1,29 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { AgentWorkspace, aiLabel, type AgentProps } from "./agent-dock";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AgentSheetBody, AgentWorkspace, aiLabel, type AgentProps } from "./agent-dock";
+import { useAiSetup } from "./ai-settings";
 import { AppContextMenu } from "./context-menu";
-import { activeDock, dockItems } from "./dock";
-import { errorMessage, type NoteHost, type SearchHit } from "./host";
+import { activeDock, splitDock } from "./dock";
+import { writePhoneHome, type HomeView } from "./home-choice";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { noteBackTarget, type MobileScreen } from "./mobile-back-target.ts";
+import { phoneHistory } from "./phone-history.ts";
+import { PhoneTiles, type HomeParts } from "./phone-home";
+import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
+import { PhoneTools, hideKeyboard, useFieldFocus, useKeyboardInset, type PhoneTool } from "./phone-tools";
 import { useSettings } from "./settings";
-import { SWIPE_THRESHOLD, sheetRows, stepSheet, tapSheet, type SheetState } from "./sheet-state";
+import { listEdit, wrapEdit, type TextEdit } from "./source-tools-model.ts";
+
+export { MobileSearch } from "./phone-search";
 
 /** A full-screen context view in the phone shell. */
-export type MobilePanel = { id: string; label: string; render: (showNote: () => void) => ReactNode };
+export type MobilePanel = { id: string; label: string; render: (showNote: () => void, back: () => void) => ReactNode };
 
 /**
- * One item of the bottom dock. Home and Agent are built in; the app adds the
- * others (Tasks, and later Inbox and Daily). An item with `visible: false` is
- * not shown, so a host without the feature simply leaves it out.
+ * One top-level screen. Home, the explorer and AI are built in; the app adds the
+ * others (Tasks, Daily, Inbox, Graph). dock.ts decides which are in the dock and
+ * which are tiles on Home. An item with `visible: false` is not shown, so a
+ * host without the feature simply leaves it out.
  */
 export type MobileDockItem = {
   id: string;
@@ -30,15 +38,8 @@ export type MobileDockItem = {
   onSelect?: () => void;
 };
 
-/** One entry of the note screen's "more" menu. `checked` makes it a radio choice (Preview, Source). */
-export type MobileMenuItem = {
-  id: string;
-  label: string;
-  icon?: IconName;
-  checked?: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-};
+/** One entry of the note screen's "more" sheet. `checked` makes it a radio choice (Preview, Source). */
+export type MobileMenuItem = SheetItem;
 
 /** True below the one-column breakpoint; the desktop shell stays unchanged. */
 export function useIsMobile(): boolean {
@@ -59,252 +60,311 @@ type Nav = { view: View; panel: string | null; tab: string };
 type SavedView = { pkmMobile?: Partial<Nav> };
 
 const HOME: Nav = { view: "list", panel: null, tab: "home" };
+const saved = (nav: Nav): SavedView => ({ pkmMobile: nav });
+
+/** What the app hands the phone shell for its one-hand controls. */
+export type PhoneApp = {
+  /** The dock's add button: quick capture, or the things to create; absent in a read-only vault. */
+  add?: () => void;
+  /** The home page shown, and whether Hearth can be chosen at all. */
+  home: HomeView;
+  hearthAvailable: boolean;
+  /** Pinned notes: on Quick access, or above the explorer while Hearth is home. */
+  pinned?: ReactNode;
+  /** The open file's "Links & info", with the number of notes linking here. */
+  links?: { open: () => void; count: ReactNode };
+  /** The page shows its own title, so the top line names it only once that title has scrolled away. */
+  ownTitle?: boolean;
+  /** What the explorer's menu can add, besides Settings. */
+  explorerMenu?: SheetItem[];
+  /** On a type's list: creates one more of that type. */
+  create?: { label: string; run: () => void };
+};
 
 type MobileShellProps = {
   title: string;
   /** The list tab's name: "Objects" in an object notebook, else Explorer. */
   explorerLabel?: string;
   docPath?: string | null;
-  home?: MobileDockItem["render"];
-  /** Which home surface the header icon opens; only one is shown at a time. */
+  home: (parts: HomeParts) => ReactNode;
+  phone: PhoneApp;
+  /** Steps back in the open tab's own history; false when it has none. */
   onDocumentBack?: () => boolean;
   onDocumentForward?: () => void;
-  homeView?: "hearth" | "quick";
-  /** Home's explorer. */
+  /** The explorer. */
   sidebar: ReactNode;
-  vault?: ReactNode;
   children: ReactNode;
-  /** Sync state, shown on Home and in the note's top pill. */
+  /** Sync state, shown in the note's top line. */
   topRight?: ReactNode;
   panels?: MobilePanel[];
-  /** The chat's view of the app; without it the AI tab explains that it is not connected. */
+  /** The chat's view of the app; without it the AI screen explains that it is not connected. */
   agent?: AgentProps;
-  /** Dock items besides Home and Agent. */
+  /** Screens besides Home, the explorer and AI. */
   dock?: MobileDockItem[];
-  /** Entries for the note screen's more menu, before the panels. */
+  /** The actions of the open note. */
   menu?: MobileMenuItem[];
   /** The note screen's status line (saved, conflict, errors). */
   status?: string;
-  /** A floating action on Home (New object); the app supplies the button. */
-  fab?: ReactNode;
 };
 
+type OpenSheet = "home" | "homePage" | "explorer" | "note" | "ai" | null;
+
 /**
- * The phone shell: a bottom dock (Home, Inbox, Tasks, Daily, Agent) over the
- * top-level screens, the note full screen with a floating top pill and a
- * Markdown toolbar, and context panels, with history entries for each so
- * Android's back button and the browser's history go back to the screen you
- * came from (a panel to its note, a note to the tab that opened it).
+ * The phone shell, made for one hand: a bottom dock (Home, Explorer, add,
+ * Tasks, Daily) under the top-level screens, a bottom bar on the note, and
+ * bottom sheets for every menu. Each screen has a history entry, so Android's
+ * back closes the keyboard, then a sheet, then goes to the previous note, the
+ * screen the note was opened from, Home, and out of the app.
  */
-export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, homeView = "hearth", onDocumentBack, onDocumentForward, panels = [], dock = [], menu = [], status, fab, explorerLabel, agent }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, children, topRight, home, phone, onDocumentBack, onDocumentForward,
+  panels = [], dock = [], menu = [], status, explorerLabel, agent }: MobileShellProps) {
   const { open: openSettings } = useSettings();
+  const aiReady = useAiSetup().ready && !!agent;
   const listLabel = explorerLabel ?? t("workspace.explorer", "Explorer");
   const [nav, setNav] = useState<Nav>(HOME);
+  const [sheet, setSheet] = useState<OpenSheet>(null);
+  const [scrolled, setScrolled] = useState(false);
+  useKeyboardInset();
   // The latest nav, readable in the same tick as a change (opening a note
   // from a tab fires both the document effect and the tab's own showNote).
   const navRef = useRef<Nav>(HOME);
   const documentBack = useRef(onDocumentBack);
   documentBack.current = onDocumentBack;
   const seenDoc = useRef<string | null>(null);
-  // Where an open note came from. A dock tab switch is a history replace, so
-  // the entry under the note can be Home even when the note opened from
-  // Explorer; the captured origin wins over that stale entry on Back.
+  // Where an open note came from; Back leads there whatever entry is under it.
   const noteOrigin = useRef<MobileScreen | null>(null);
+  // The panel was opened over a note, so choosing a note in it goes back to that screen.
+  const overNote = useRef(false);
 
   function apply(next: Nav) {
     navRef.current = next;
     setNav(next);
   }
   function push(next: Nav) {
-    history.pushState({ pkmMobile: next } satisfies SavedView, "");
+    phoneHistory().push(saved(next));
     apply(next);
   }
 
   useEffect(() => {
-    history.replaceState({ pkmMobile: HOME } satisfies SavedView, "");
+    const detach = phoneHistory().attach(saved(HOME));
     const onPop = (event: PopStateEvent) => {
-      const saved = (event.state as SavedView | null)?.pkmMobile;
-      const target: Nav = { view: saved?.view ?? "list", panel: saved?.panel ?? null, tab: saved?.tab ?? "home" };
+      // A bottom sheet closes first, and leaves the screen as it is.
+      if (phoneHistory().handled()) return;
+      const state = (event.state as SavedView | null)?.pkmMobile;
+      const target: Nav = { view: state?.view ?? "list", panel: state?.panel ?? null, tab: state?.tab ?? "home" };
       if (navRef.current.view === "note" && documentBack.current?.()) {
-        history.pushState({ pkmMobile: navRef.current } satisfies SavedView, "");
+        phoneHistory().push(saved(navRef.current));
         return;
       }
       const origin = noteOrigin.current;
       if (navRef.current.view === "note" && origin) {
-        // Browser and Android Back from a note use the same target as the
-        // header button, even if the popped entry is an older Home state.
         noteOrigin.current = null;
-        history.replaceState({ pkmMobile: origin } satisfies SavedView, "");
+        phoneHistory().replace(saved(origin));
         apply(origin);
         return;
       }
-      noteOrigin.current = null;
+      if (target.view !== "note") noteOrigin.current = null;
+      phoneHistory().replace(saved(target));
       apply(target);
     };
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    return () => { window.removeEventListener("popstate", onPop); detach(); };
   }, []);
 
+  function toNote() {
+    const current = navRef.current;
+    if (current.view === "note") return;
+    const next: Nav = { view: "note", panel: null, tab: current.tab };
+    if (current.view === "panel" && overNote.current) {
+      // The note's own entry is right under the panel.
+      phoneHistory().drop(saved(next));
+      apply(next);
+      return;
+    }
+    noteOrigin.current = noteBackTarget(current);
+    // A panel gives its entry to the note, so back returns to the list that hosted it.
+    if (current.view === "panel") { phoneHistory().replace(saved(next)); apply(next); }
+    else push(next);
+  }
   useEffect(() => {
     if (!docPath || docPath === seenDoc.current) return;
     seenDoc.current = docPath;
-    const current = navRef.current;
-    if (current.view === "note") return;
-    noteOrigin.current = noteBackTarget(current);
-    const next: Nav = { view: "note", panel: null, tab: current.tab };
-    // Opening a note from a panel replaces that panel with the note, so back
-    // from the note returns to the list that hosted the panel.
-    if (current.view === "panel") {
-      history.replaceState({ pkmMobile: next } satisfies SavedView, "");
-      apply(next);
-    } else if (current.view === "list") push(next);
+    toNote();
   }, [docPath]);
+  useEffect(() => setScrolled(false), [docPath, nav.view]);
+  // A sheet belongs to the screen it was opened on.
+  useEffect(() => setSheet(null), [docPath, nav.view, nav.tab, nav.panel]);
 
-  const items = dockItems<MobileDockItem>([
-    // The dock's Home tab follows the same choice as the button beside Search:
-    // it never names Hearth when Quick access is chosen, and the app still
-    // opens the chosen home on load.
-    homeView === "hearth"
-      ? { id: "home", label: t("workspace.hearth", "Hearth"), icon: "home", render: () => null }
-      : { id: "home", label: t("workspace.quick", "Quick access"), icon: "spark", render: () => null },
-    ...(home ? [{ id: "files", label: listLabel, icon: explorerLabel ? "objects" as const : "folder" as const, render: () => null }] : []),
+  const { dock: docked, tiles } = splitDock<MobileDockItem>([
+    { id: "home", label: t("workspace.home", "Home"), icon: "home", render: () => null },
+    { id: "files", label: listLabel, icon: explorerLabel ? "objects" : "folder", render: () => null },
     ...dock,
     { id: "agent", label: aiLabel, icon: "chat", render: () => <AgentScreen agent={agent} /> },
   ]);
+  const items = [...docked, ...tiles];
   const tab = activeDock(items, nav.tab);
+  // A screen opened from a tile belongs to Home.
+  const dockTab = docked.some((item) => item.id === tab) ? tab : "home";
 
-  function showNote() {
-    const current = navRef.current;
-    const next: Nav = { view: "note", panel: null, tab: current.tab };
-    if (current.view === "panel") {
-      noteOrigin.current = noteBackTarget(current);
-      history.replaceState({ pkmMobile: next } satisfies SavedView, "");
-      apply(next);
-    } else if (current.view !== "note") {
-      noteOrigin.current = noteBackTarget(current);
-      push(next);
-    }
-  }
   function showPanel(id: string) {
     const current = navRef.current;
     if (current.view === "panel" && current.panel === id) return;
+    overNote.current = current.view === "note";
     push({ view: "panel", panel: id, tab: current.tab });
   }
-  function chooseTab(item: MobileDockItem) {
-    item.onSelect?.();
+  function chooseTab(id: string) {
+    items.find((item) => item.id === id)?.onSelect?.();
     const current = navRef.current;
-    if (current.view === "list" && current.tab === item.id) return;
-    // Tabs are siblings: switching replaces the entry, so back leaves the
-    // app (or the previous screen) instead of walking through every tab.
-    const next: Nav = { view: "list", panel: null, tab: item.id };
-    history.replaceState({ pkmMobile: next } satisfies SavedView, "");
-    apply(next);
+    if (current.view === "list" && current.tab === id) return;
+    const next: Nav = { view: "list", panel: null, tab: id };
+    if (id === "home") {
+      // Home is the entry under every other tab: step back to it.
+      phoneHistory().drop(saved(next));
+      phoneHistory().replace(saved(next));
+      apply(next);
+    } else if (current.view === "list" && current.tab !== "home") {
+      // Tabs are siblings: back from any of them leads Home, not through all of them.
+      phoneHistory().replace(saved(next));
+      apply(next);
+    } else push(next);
   }
-
-  const explorer = tab === (home ? "files" : "home");
-  const current = items.find((item) => item.id === tab) ?? items[0];
-  const activePanel = panels.find((item) => item.id === nav.panel);
   const back = () => {
     if (navRef.current.view === "note" && onDocumentBack?.()) return;
-    const origin = noteOrigin.current;
-    if (navRef.current.view === "note" && origin) {
-      // The header button and Android/browser Back agree: leave the note on
-      // the screen it was opened from, never on the Home default. Replacing
-      // the note entry keeps the next Back consistent with this one.
-      noteOrigin.current = null;
-      history.replaceState({ pkmMobile: origin } satisfies SavedView, "");
-      apply(origin);
-      return;
-    }
-    history.back();
+    window.history.back();
   };
 
+  const current = items.find((item) => item.id === tab) ?? items[0];
+  const activePanel = panels.find((item) => item.id === nav.panel);
+  const closeSheet = () => setSheet(null);
+  const settingsItem: SheetItem = { id: "settings", label: t("settings.title", "Settings"), icon: "gear",
+    // After the sheet has closed, so closing Settings gives focus back to the More button.
+    onSelect: () => { window.setTimeout(() => openSettings(), 0); } };
+  const homeSheet: SheetItem[] = [
+    settingsItem,
+    ...(phone.hearthAvailable ? [{ id: "home-page", label: t("hearth.settings.home", "Home page"), icon: "home" as const,
+      hint: phone.home === "hearth" ? t("workspace.hearth", "Hearth") : t("workspace.quick", "Quick access"),
+      onSelect: () => { window.setTimeout(() => setSheet("homePage"), 0); } }] : []),
+    ...panels.filter(({ id }) => id !== "search").map((panel): SheetItem => ({
+      id: `panel:${panel.id}`, label: panel.label, icon: panel.id === "sync" ? "sync" : panel.id === "trash" ? "trash" : "sidebar",
+      onSelect: () => showPanel(panel.id),
+    })),
+  ];
+  const explorerSheet: SheetItem[] = [
+    // The tree does the adding, so these need it on screen (not Tags or Databases).
+    ...(sheet === "explorer" && document.querySelector("[data-explorer-caps]") ? phone.explorerMenu ?? [] : []),
+    ...(explorerLabel ? [{ id: "types", label: t("objects.manageTypes", "Manage types"), icon: "objects" as const, onSelect: () => openSettings("objects") }] : []),
+    settingsItem,
+  ];
+  const noteSheet: SheetItem[] = [
+    ...menu.filter(({ id }) => id !== "links-info"),
+    { id: "search", label: t("search.submit", "Search"), icon: "search", onSelect: () => showPanel("search") },
+    ...(onDocumentForward ? [{ id: "forward", label: t("workspace.forward", "Forward"), icon: "chevron" as const, onSelect: onDocumentForward }] : []),
+  ];
+  const more = (which: Exclude<OpenSheet, null>) => (
+    <button type="button" className="phone-icon" aria-label={t("common.more", "More")} aria-haspopup="menu" aria-expanded={sheet === which}
+      onClick={() => setSheet(which)}><Icon name="dots" className="dots-icon" /></button>
+  );
+  const parts: HomeParts = {
+    showNote: toNote, menu: more("home"), pinned: phone.pinned,
+    tiles: <PhoneTiles tiles={tiles} onChoose={chooseTab} />,
+  };
+  const find = <button type="button" className="phone-find" onClick={() => showPanel("search")}>
+    <Icon name="search" />{t("phone.find", "Find a note")}</button>;
+  const addButton = <button type="button" className="phone-add" aria-label={t("phone.add", "Add")} aria-haspopup="dialog" disabled={!phone.add} onClick={phone.add}>
+    <Icon name="plus" /></button>;
+
   return (
-    <div className="app phone-shell">
-      {nav.view === "panel" && (
+    <div className="app phone-shell" data-view={nav.view}>
+      {nav.view === "panel" && nav.panel !== "search" && (
         <header className="phone-top">
-          <button type="button" className="phone-icon" aria-label="Back" onClick={back}>
+          <button type="button" className="phone-icon" aria-label={t("workspace.back", "Back")} onClick={back}>
             <Icon name="chevron" className="back-icon" />
           </button>
-          <div className="phone-title" title={activePanel?.label}>{activePanel?.label ?? "Frostflake"}</div>
+          <div className="phone-title" title={activePanel?.label}>{activePanel?.label ?? t("app.name", "Frostflake")}</div>
         </header>
       )}
       <div className="phone-main">
-        {nav.view === "list" && explorer && (
-          <nav className="phone-list" aria-label="Notes"
+        {nav.view === "list" && tab === "files" && (
+          <nav className="phone-list" aria-label={t("phone.notes", "Notes")}
             onClick={(event) => {
-              const target = event.target as HTMLElement;
-              const opened = target.closest<HTMLButtonElement>("button[data-open-path]");
-              if (opened?.dataset.openPath === docPath) showNote();
+              const opened = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-open-path]");
+              if (opened?.dataset.openPath === docPath) toNote();
             }}>
             <header className="phone-home">
-              <div className="phone-vault"><h1>{listLabel}</h1>{vault}</div>
+              <h1>{listLabel}</h1>
               <div className="phone-actions">
-                {homeView === "hearth" && panels.some(({ id }) => id === "hearth")
-                  ? <button type="button" className="phone-icon"
-                    aria-label={t("workspace.hearth", "Hearth")} onClick={() => showPanel("hearth")}><Icon name="home" /></button>
-                  : homeView === "quick" && panels.some(({ id }) => id === "quick") && <button type="button" className="phone-icon"
-                    aria-label={t("workspace.quick", "Quick access")} onClick={() => showPanel("quick")}><Icon name="spark" /></button>}
                 <button type="button" className="phone-icon" aria-label={t("search.submit", "Search")} onClick={() => showPanel("search")}>
                   <Icon name="search" />
                 </button>
-                <button type="button" className="phone-icon" aria-label={t("settings.title", "Settings")} onClick={() => openSettings()}>
-                  <Icon name="gear" />
-                </button>
+                {more("explorer")}
               </div>
             </header>
-            {topRight && <div className="phone-sync">{topRight}</div>}
+            {phone.home === "hearth" && phone.pinned}
             {sidebar}
           </nav>
         )}
-        {nav.view === "list" && !explorer && (
-          <section className="phone-tab" aria-label={current.label}>
-            {tab === "home" && home ? home({ showNote }) : current.render({ showNote })}
+        {nav.view === "list" && tab !== "files" && (
+          <section className="phone-tab" data-tab={tab} aria-label={current.label}>
+            {tab === "home" ? home(parts) : current.render({ showNote: toNote })}
           </section>
         )}
         {nav.view === "note" && (
           <main className="phone-doc">
-            <div className="phone-pill">
-              <button type="button" className="phone-icon" aria-label="Back" onClick={back}>
-                <Icon name="chevron" className="back-icon" />
-              </button>
-              {onDocumentForward && <button type="button" className="phone-icon" aria-label={t("workspace.forward", "Forward")}
-                onClick={onDocumentForward}><Icon name="chevron" /></button>}
+            <div className="phone-line" data-title={!phone.ownTitle || scrolled || undefined}>
               <div className="phone-title" title={title}>{title}</div>
+              {status && <p className="status phone-status" role="status">{status}</p>}
               {topRight}
-              <PillMenu items={[
-                ...menu,
-                ...panels.map((panel): MobileMenuItem => ({
-                  id: `panel:${panel.id}`, label: panel.label,
-                  icon: panel.id === "search" ? "search" : panel.id === "sync" ? "sync" : "sidebar",
-                  onSelect: () => showPanel(panel.id),
-                })),
-              ]} />
             </div>
-            {status && <p className="status phone-status" role="status">{status}</p>}
-            <div className="doc-scroll"><div className="doc-inner">{children}</div></div>
+            <div className="doc-scroll" onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 56)}><div className="doc-inner">{children}</div></div>
             <MarkdownToolbar />
+            {phone.create && <div className="phone-above"><button type="button" className="phone-find phone-create" onClick={phone.create.run}>
+              <Icon name="plus" />{phone.create.label}</button></div>}
+            <div className="phone-pill phone-bar" role="group" aria-label={t("phone.noteBar", "Note")}>
+              <button type="button" className="phone-icon" aria-label={t("workspace.back", "Back")} onClick={back}>
+                <Icon name="chevron" className="back-icon" /><span>{t("workspace.back", "Back")}</span></button>
+              {aiReady
+                ? <button type="button" className="phone-icon" aria-label={aiLabel} aria-haspopup="dialog" onClick={() => setSheet("ai")}>
+                  <Icon name="chat" /><span>{aiLabel}</span></button>
+                : <button type="button" className="phone-icon" aria-label={t("search.submit", "Search")} onClick={() => showPanel("search")}>
+                  <Icon name="search" /><span>{t("search.submit", "Search")}</span></button>}
+              {addButton}
+              <button type="button" className="phone-icon" aria-label={t("phone.links", "Links")} aria-haspopup="dialog" disabled={!phone.links} onClick={phone.links?.open}>
+                <Icon name="link" /><span>{t("phone.links", "Links")}{phone.links?.count}</span></button>
+              <button type="button" className="phone-icon" aria-label={t("common.more", "More")} aria-haspopup="menu" aria-expanded={sheet === "note"}
+                onClick={() => setSheet("note")}><Icon name="dots" className="dots-icon" /><span>{t("common.more", "More")}</span></button>
+            </div>
           </main>
         )}
         {nav.view === "panel" && (
-          <section className="phone-panel" aria-label={activePanel?.label ?? "Panel"}>
-            {activePanel ? activePanel.render(showNote) : <p className="instruction">No panel is open.</p>}
+          <section className={nav.panel === "search" ? "phone-panel phone-search" : "phone-panel"} aria-label={activePanel?.label ?? t("phone.panel", "Panel")}>
+            {activePanel ? activePanel.render(toNote, back) : <p className="instruction">{t("phone.noPanel", "No panel is open.")}</p>}
           </section>
         )}
       </div>
-      {nav.view === "list" && explorer && fab}
-      {nav.view === "list" && items.length > 1 && (
-        <nav className="phone-dock" aria-label="Main">
-          {items.map((item) => (
-            <button key={item.id} type="button" aria-current={item.id === tab ? "page" : undefined}
-              onClick={() => chooseTab(item)}>
+      {nav.view === "list" && <div className="phone-foot">
+        {tab === "home" && find}
+        <nav className="phone-dock" aria-label={t("phone.main", "Main")}>
+          {docked.map((item, at) => [
+            at === 2 && <span key="add" className="phone-add-slot">{addButton}</span>,
+            <button key={item.id} type="button" aria-current={item.id === dockTab ? "page" : undefined} onClick={() => chooseTab(item.id)}>
               <Icon name={item.icon} />
               <span>{item.label}</span>
-              {!!item.badge && <em className="badge" aria-label={`${item.badge} new`}>{item.badge}</em>}
-            </button>
-          ))}
+              {!!item.badge && <em className="badge" aria-label={t("phone.badge", "{count} new", { count: item.badge })}>{item.badge}</em>}
+            </button>,
+          ])}
         </nav>
-      )}
+      </div>}
+      {sheet === "home" && <SheetMenu label={t("common.more", "More")} items={homeSheet} onClose={closeSheet} />}
+      {sheet === "homePage" && <SheetMenu title={t("phone.homePage", "Home page on the phone")} onClose={closeSheet} items={[
+        { id: "quick", label: t("workspace.quick", "Quick access"), icon: "spark", checked: phone.home === "quick", onSelect: () => writePhoneHome("quick") },
+        { id: "hearth", label: t("workspace.hearth", "Hearth"), icon: "home", checked: phone.home === "hearth", onSelect: () => writePhoneHome("hearth") },
+      ]} />}
+      {sheet === "explorer" && <SheetMenu label={t("common.more", "More")} items={explorerSheet} onClose={closeSheet} />}
+      {sheet === "note" && <SheetMenu title={title} label={t("common.more", "More")} items={noteSheet} onClose={closeSheet} />}
+      {sheet === "ai" && agent && <PhoneSheet title={aiLabel} className="agent-dock-sheet" onClose={closeSheet} actions={
+        <button type="button" className="link" onClick={() => { closeSheet(); chooseTab("agent"); }}>{t("ai.fullScreen", "Full screen")}</button>}>
+        <AgentSheetBody {...agent} onOpen={(path) => { closeSheet(); agent.onOpen(path); }} />
+      </PhoneSheet>}
       <AppContextMenu />
     </div>
   );
@@ -318,297 +378,49 @@ function AgentScreen({ agent }: { agent?: AgentProps }) {
   );
 }
 
-/** The more menu of the note's top pill: a popup of actions, closed by choosing, Escape, or a tap outside. */
-function PillMenu({ items }: { items: MobileMenuItem[] }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const id = useId();
+const sourceField = () => document.querySelector<HTMLTextAreaElement>("textarea[data-markdown-source]");
 
-  useEffect(() => {
-    if (!open) return;
-    box.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
-    const outside = (event: globalThis.PointerEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [open]);
-
-  function keys(event: React.KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      setOpen(false);
-      trigger.current?.focus();
-      return;
-    }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const all = Array.from(box.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? []);
-    const at = all.indexOf(document.activeElement as HTMLElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    event.preventDefault();
-    all[(at + step + all.length) % all.length]?.focus();
+/** Writes one change through the browser's own editing, so Undo takes it back; React sees it as typing. */
+function writeSource(plan: (value: string, start: number, end: number) => TextEdit) {
+  const field = sourceField();
+  if (!field || field.readOnly) return;
+  const edit = plan(field.value, field.selectionStart, field.selectionEnd);
+  field.focus();
+  field.setSelectionRange(edit.from, edit.to);
+  if (!document.execCommand(edit.text ? "insertText" : "delete", false, edit.text)) {
+    field.setRangeText(edit.text, edit.from, edit.to, "end");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   }
-
-  return (
-    <div className="phone-menu" ref={box} onKeyDown={keys}>
-      <button type="button" ref={trigger} className="phone-icon" aria-label="More" aria-haspopup="menu"
-        aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
-        <Icon name="dots" className="dots-icon" />
-      </button>
-      {open && (
-        <div className="phone-menu-list" role="menu" id={id} aria-label="More">
-          {items.map((item) => (
-            <button key={item.id} type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"}
-              aria-checked={item.checked} disabled={item.disabled}
-              onClick={() => { setOpen(false); item.onSelect(); }}>
-              {item.icon ? <Icon name={item.icon} /> : <span className="menu-gap" aria-hidden="true" />}
-              <span>{item.label}</span>
-              {item.checked && <Icon name="check" className="menu-check" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  field.setSelectionRange(edit.start, edit.end);
 }
+const wrap = (before: string, after = before) => () => writeSource((value, start, end) => wrapEdit(value, start, end, before, after));
+const list = (kind: Parameters<typeof listEdit>[3]) => () => writeSource((value, start, end) => listEdit(value, start, end, kind));
+const history = (command: "undo" | "redo") => () => { sourceField()?.focus(); document.execCommand(command); };
+const glyph = (name: IconName, className?: string) => <Icon name={name} className={className} />;
 
-/** Full-text search in the phone panel; paths filter instantly while results load. */
-export function MobileSearch({ host, open }: { host: NoteHost; open: (path: string) => void | Promise<void> }) {
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const [paths, setPaths] = useState<string[] | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    void host.listPaths().then(setPaths, () => setPaths([]));
-  }, [host]);
-  useEffect(() => {
-    const term = query.trim();
-    if (!term) { setHits([]); setPending(false); return; }
-    setPending(true);
-    setError("");
-    const timer = window.setTimeout(() => {
-      void host.search(term).then((page) => setHits(page.hits), (reason) => {
-        setHits([]);
-        setError(errorMessage(reason));
-      }).finally(() => setPending(false));
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [host, query]);
-  const wanted = query.trim().toLowerCase();
-  const fallback = pending && wanted
-    ? (paths ?? []).filter((path) => path.toLowerCase().includes(wanted)).slice(0, 20)
-    : [];
-  return (
-    <div className="mobile-search">
-      <h2>Search</h2>
-      <label>
-        Search notes
-        <input autoFocus value={query} onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder="Text or note name" spellCheck={false} />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      {pending && <p className="instruction">Searching notes…</p>}
-      {fallback.length > 0 && (
-        <ul className="mobile-search-hits mobile-search-fallback">
-          {fallback.map((path) => (
-            <li key={path}>
-              <button type="button" className="row" onClick={() => void open(path)}>
-                <Icon name="file" />
-                <span>{path.split("/").pop()?.replace(/\.(md|csv|canvas)$/i, "") ?? path}</span>
-                <small title={path}>{path.split("/").slice(0, -1).join("/")}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {hits !== null && hits.length > 0 && (
-        <ul className="mobile-search-hits">
-          {hits.map((hit) => (
-            <li key={`${hit.path}:${hit.excerpt}`}>
-              <button type="button" className="row mobile-search-hit" onClick={() => void open(hit.path)}>
-                <Icon name="file" />
-                <span className="mobile-search-title">{hit.title}</span>
-                <small title={hit.path}>{hit.path}</small>
-                <span className="mobile-search-excerpt">{hit.excerpt}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {!pending && query.trim() && hits !== null && hits.length === 0 && !error && <p className="instruction">No notes match.</p>}
-    </div>
-  );
-}
-
-
-type Action = { label: string; name: string; before: string; after?: string; prefix?: boolean };
-
-const BOLD: Action = { label: "B", name: "Bold", before: "**", after: "**" };
-const ITALIC: Action = { label: "I", name: "Italic", before: "*", after: "*" };
-const HEADING: Action = { label: "H1", name: "Heading 1", before: "# ", prefix: true };
-const BULLET: Action = { label: "•", name: "Bullet list", before: "- ", prefix: true };
-const QUOTE: Action = { label: "❝", name: "Quote", before: "> ", prefix: true };
-const TASK: Action = { label: "☐", name: "Task", before: "- [ ] ", prefix: true };
-const CODE: Action = { label: "</>", name: "Code", before: "`", after: "`" };
-const LINK: Action = { label: "↗", name: "Link", before: "[", after: "](https://)" };
-
-/**
- * The toolbar's actions in rows: the compact state shows the first row, the
- * half state adds the second, the full state shows every action in a grid
- * with its name. More tools go on the end of a row or in a new row.
- */
-const TOOL_ROWS: readonly (readonly Action[])[] = [
-  [BOLD, ITALIC, HEADING, BULLET, TASK],
-  [QUOTE, CODE, LINK],
+const SOURCE_TOOLS: readonly (readonly PhoneTool[])[] = [
+  [
+    { id: "heading", name: t("block.heading1", "Heading 1"), label: "H1", run: list("heading") },
+    { id: "strong", name: t("format.bold", "Bold"), label: glyph("bold"), run: wrap("**") },
+    { id: "task", name: t("block.task", "Task"), label: glyph("tasks"), run: list("task") },
+    { id: "list", name: t("block.bullets", "Bulleted list"), label: glyph("list"), run: list("bullet") },
+    { id: "link", name: t("format.link", "Link"), label: glyph("link"), run: wrap("[", "](https://)") },
+    { id: "undo", name: t("format.undo", "Undo"), label: glyph("undo"), run: history("undo") },
+    { id: "keyboard", name: t("tools.hideKeyboard", "Hide keyboard"), label: glyph("keyboard"), run: hideKeyboard },
+  ],
+  [
+    { id: "em", name: t("format.italic", "Italic"), label: glyph("italic"), run: wrap("*") },
+    { id: "del", name: t("format.strike", "Strikethrough"), label: glyph("strike"), run: wrap("~~") },
+    { id: "code", name: t("format.inlineCode", "Inline code"), label: glyph("code"), run: wrap("`") },
+    { id: "quote", name: t("block.quote", "Quote"), label: glyph("panel"), run: list("quote") },
+    { id: "outdent", name: t("format.outdent", "Outdent"), label: glyph("chevron", "back-icon"), run: list("outdent") },
+    { id: "indent", name: t("format.indent", "Indent"), label: glyph("chevron"), run: list("indent") },
+    { id: "redo", name: t("format.redo", "Redo"), label: glyph("redo"), run: history("redo") },
+  ],
 ];
 
-const HANDLE_LABEL: Record<SheetState, string> = {
-  compact: "Show more tools",
-  half: "Show all tools",
-  full: "Show fewer tools",
-};
-
-/**
- * Markdown actions for the focused textarea, fixed above the on-screen
- * keyboard. visualViewport moves it with the keyboard without resizing the
- * document, so the layout does not jump. It has three states (see
- * sheet-state.ts): swipe up or press the handle to open it, swipe down to
- * step back.
- */
+/** The same toolbar for the Source view: Markdown actions for the source field, on the keyboard. */
 export function MarkdownToolbar() {
-  const [visible, setVisible] = useState(false);
-  const [state, setState] = useState<SheetState>("compact");
-  const toolbar = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ y: number } | null>(null);
-  const swiped = useRef(false);
-  const rowsId = useId();
-
-  useEffect(() => {
-    const onFocus = (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement && event.target.matches("textarea[data-markdown-source]")) setVisible(true);
-    };
-    const onBlur = () => {
-      // Keep the toolbar while a toolbar button takes the pointer (the
-      // button prevents its own focus change) or the keyboard (the handle
-      // and the tools are reachable with Tab).
-      window.setTimeout(() => {
-        const active = document.activeElement as HTMLElement | null;
-        if (!active?.matches("textarea[data-markdown-source]") && !toolbar.current?.contains(active)) setVisible(false);
-      }, 0);
-    };
-    document.addEventListener("focusin", onFocus);
-    document.addEventListener("focusout", onBlur);
-    return () => {
-      document.removeEventListener("focusin", onFocus);
-      document.removeEventListener("focusout", onBlur);
-    };
-  }, []);
-
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    const update = () => {
-      const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
-      document.documentElement.style.setProperty("--keyboard-inset", `${inset}px`);
-    };
-    update();
-    viewport?.addEventListener("resize", update);
-    viewport?.addEventListener("scroll", update);
-    window.addEventListener("resize", update);
-    return () => {
-      viewport?.removeEventListener("resize", update);
-      viewport?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
-  }, []);
-
-  // The toolbar's height, so the field above it can leave room as it grows.
-  useLayoutEffect(() => {
-    const node = toolbar.current;
-    const root = document.documentElement;
-    if (!visible || !node) {
-      root.style.removeProperty("--toolbar-h");
-      return;
-    }
-    const measure = () => root.style.setProperty("--toolbar-h", `${node.offsetHeight}px`);
-    measure();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    observer?.observe(node);
-    return () => {
-      observer?.disconnect();
-      root.style.removeProperty("--toolbar-h");
-    };
-  }, [visible, state]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const field = document.querySelector<HTMLTextAreaElement>("textarea[data-markdown-source]");
-    field?.scrollIntoView({ block: "nearest" });
-  }, [visible]);
-
-  function apply(action: Action) {
-    const field = document.querySelector<HTMLTextAreaElement>("textarea[data-markdown-source]");
-    if (!field) return;
-    const start = field.selectionStart;
-    const end = field.selectionEnd;
-    if (action.prefix) {
-      const line = field.value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-      field.setRangeText(action.before, line, line, "end");
-    } else {
-      const text = field.value.slice(start, end) || "text";
-      field.setRangeText(`${action.before}${text}${action.after ?? ""}`, start, end, "select");
-    }
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-    field.focus();
-  }
-
-  // A vertical drag of at least the threshold moves one state; the click
-  // that follows such a drag on a button is swallowed.
-  function down(event: PointerEvent) {
-    swiped.current = false;
-    drag.current = { y: event.clientY };
-  }
-  function move(event: PointerEvent) {
-    if (!drag.current) return;
-    const delta = event.clientY - drag.current.y;
-    if (Math.abs(delta) < SWIPE_THRESHOLD) return;
-    drag.current = null;
-    swiped.current = true;
-    setState((now) => stepSheet(now, delta));
-  }
-  const end = () => { drag.current = null; };
-
-  if (!visible) return null;
-  const rows = sheetRows(state, TOOL_ROWS);
-  return (
-    <div className="markdown-toolbar" data-markdown-toolbar data-state={state} role="toolbar"
-      aria-label="Markdown actions" ref={toolbar}
-      onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
-      onClickCapture={(event) => {
-        if (!swiped.current) return;
-        swiped.current = false;
-        event.preventDefault();
-        event.stopPropagation();
-      }}>
-      <button type="button" className="tool-handle" aria-label={HANDLE_LABEL[state]} title={HANDLE_LABEL[state]}
-        aria-expanded={state !== "compact"} aria-controls={rowsId}
-        onPointerDown={(event) => event.preventDefault()} onClick={() => setState(tapSheet(state))}>
-        <i aria-hidden="true" />
-      </button>
-      <div className="tool-rows" id={rowsId}>
-        {rows.map((row, at) => (
-          <div className="tool-row" key={at}>
-            {row.map((action) => (
-              <button key={action.name} type="button" aria-label={action.name} title={action.name}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => apply(action)}>
-                <b aria-hidden="true">{action.label}</b>
-                {state === "full" && <small aria-hidden="true">{action.name}</small>}
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  const visible = useFieldFocus((element) => element.matches("textarea[data-markdown-source]:not([readonly])"));
+  return visible ? <PhoneTools source label={t("tools.markdown", "Markdown actions")} rows={SOURCE_TOOLS} /> : null;
 }

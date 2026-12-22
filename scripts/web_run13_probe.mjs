@@ -383,11 +383,11 @@ try {
       await new Promise((done) => setTimeout(done, 650));
       assert.ok(await mobile.locator("[data-touch-drag-ghost]").isVisible(), "the hold shows the ghost");
       await touch("touchEnd", from.x, from.y);
-      const menu = mobile.locator(".app-context-menu");
+      const menu = mobile.getByRole("menu", { name: "Context menu" });
       await menu.waitFor();
       assert.equal(await mobile.locator("[data-touch-drag-ghost]").count(), 0,
         "releasing in place clears the drag ghost");
-      assert.equal(await menu.locator('[data-menu-command="delete"]').count(), 1, "the same row menu is open");
+      assert.equal(await menu.locator('[data-sheet-item="delete"]').count(), 1, "the same row menu is open");
       assert.equal(await text(mobile, source), seed[source], "holding in place never moves the note");
       await mobile.screenshot({ path: join(evidence, `touch-longpress-menu-412x915-${theme}.png`), animations: "disabled" });
       await mobile.keyboard.press("Escape");

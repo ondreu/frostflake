@@ -1,0 +1,32 @@
+import type { ArtifactCapability } from "./artifact-permissions.ts";
+
+/**
+ * What each built-in card may use without a question. It holds only while the
+ * card's code is, byte for byte, the code this app ships and the card may run
+ * on this device. Reading happens on its own; every action below still needs a
+ * click or Enter in the card, which the host checks, and nothing here names a
+ * path. Imported, edited and generated cards never get anything from this list.
+ */
+const OPEN = "vault:action:open-note" as const;
+const HABIT = ["vault:query:daily-properties", "vault:action:set-daily-property"] as const;
+const HABIT_CSV = ["vault:query:csv-rows", "vault:action:upsert-csv-row"] as const;
+const ACCESS: Record<string, readonly ArtifactCapability[]> = {
+  tasks: ["vault:query:tasks", "vault:action:toggle-task", "vault:action:open-tasks", OPEN],
+  notes: ["vault:query:recent-notes", "vault:query:frequent-notes", OPEN],
+  "quick-capture": ["vault:action:capture-inbox", OPEN],
+  "daily-note": ["vault:query:daily-note", "vault:query:note-preview", "vault:action:append-daily", "vault:action:create-daily", "vault:action:open-daily"],
+  "selected-note": ["vault:query:selected-note", "vault:query:note-preview", OPEN],
+  "pinned-notes": ["vault:query:pinned-notes", OPEN],
+  upcoming: ["vault:query:tasks", "vault:query:daily-notes", "vault:action:toggle-task", OPEN],
+  resurface: ["vault:query:resurface-note", "vault:query:note-preview", OPEN],
+  habit: HABIT,
+  "habit-csv": HABIT_CSV,
+};
+
+export function builtInAccess(templateId: string | undefined): readonly ArtifactCapability[] {
+  return templateId && Object.hasOwn(ACCESS, templateId) ? ACCESS[templateId] : [];
+}
+
+export function builtInMay(templateId: string | undefined, trusted: boolean, mayRun: boolean, capability: ArtifactCapability): boolean {
+  return trusted && mayRun && builtInAccess(templateId).includes(capability);
+}

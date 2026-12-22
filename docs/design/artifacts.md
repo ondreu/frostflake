@@ -890,15 +890,17 @@ any card (a template is just an artifact the host copies into
 
 | Template | What it does | Needs |
 | --- | --- | --- |
-| Tasks | Open tasks including undated, with local due-date presets and completion | query: tasks; action: toggle task |
-| Notes | Recent opens, with a planned Frequent view over local usage | query: recent notes; bounded note navigation |
-| Quick capture | Text captured in the vault Inbox | named Inbox capture action |
-| Daily note | Preview and open today’s configured note, with explicit creation when absent | bounded daily query, navigation and create |
-| Selected note | Preview an explicitly selected note | bounded selected-note preview and navigation |
-| Pinned notes | The pinned list (`.frostflake/pinned.json`), open on click | query: pinned |
-| Habit tracker | Streaks and a tick grid; ticks in daily-note frontmatter or a declared CSV attachment, chosen at setup | manifest-declared `vault:query`/`vault:action` scopes ([vault API](artifact-vault-api.md)) |
-| Upcoming dates | Birthdays, deadlines and reviews from frontmatter dates | query: frontmatter/Base |
-| Resurface a note | A random older note, "show another" | query: search/recent |
+| Tasks | Due work from every note, completed in place | tasks; toggle task |
+| Daily note | Today's date and first lines, one line to add | daily note, note preview; append, create, open |
+| Quick capture | Text saved to Inbox | capture to Inbox |
+| Notes | Opened last, opened most | recent and frequent notes |
+| This week | Seven days with daily notes and due tasks | tasks, daily notes; toggle task |
+| Habits | Named habits with a week of ticks and a streak, in daily notes or a CSV file | manifest-declared `vault:query`/`vault:action` scopes ([vault API](artifact-vault-api.md)) |
+| Pinned notes | The pinned list (`.frostflake/pinned.json`) | pinned notes |
+| Note | The first lines of a chosen note | selected note, note preview |
+| Look back | A note from a year, month or week ago, or an older one | resurface, note preview |
+
+Behaviour and trust rules: [Hearth, Built-in cards](hearth.md#built-in-cards-december-22-2026). The queries added for them return host tokens, titles, days and plain text, never a path: `frostflake.query.dailyNotes({ from, to })`, `notePreview({ token })` for a token from an earlier query, and `resurfaceNote({ skip })`. A tasks row carries its note as `{ token, title }`.
 
 **Add card with AI** opens the AI chat with a **card-making skill**
 loaded (the artifact types, grid sizes, the bridge API, the Preact+htm
@@ -907,6 +909,8 @@ result is inserted through `add_home_card` under the AI write mode, so the
 default shows a preview first.
 
 ### Bridges and permissions
+
+The app's own unchanged cards need no question (December 22, 2026); the rest of this section is about every other card.
 
 A card sees the vault only through two narrow bridges, never raw file
 access, and each is a **named per-artifact permission**, Android-style:

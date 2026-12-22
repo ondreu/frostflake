@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { AgentDock, aiLabel, type AgentProps } from "./agent-dock";
 import { useAiSetup } from "./ai-settings";
 import { AppContextMenu } from "./context-menu";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
-import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
+import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 import { LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
@@ -54,13 +54,13 @@ export type ShellProps = {
   mobileDocPath?: string | null;
   mobilePanels?: MobilePanel[];
   mobileDock?: MobileDockItem[];
-  mobileHome?: MobileDockItem["render"];
+  mobileHome?: ComponentProps<typeof MobileShell>["home"];
+  /** The phone's add button, home page, links and the like. */
+  phone?: PhoneApp;
   mobileDocumentBack?: () => boolean;
   mobileDocumentForward?: () => void;
-  mobileHomeView?: "hearth" | "quick";
   mobileMenu?: MobileMenuItem[];
   mobileStatus?: string;
-  mobileFab?: ReactNode;
   settingsSections?: SettingsSection[];
   /** Lets an ancestor use the real close callback from inside SettingsProvider. */
   settingsBridge?: { current: { close?: () => void } };
@@ -77,10 +77,10 @@ export function Shell(props: ShellProps) {
       {props.titleBar}
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
-          sidebar={<>{props.sidebarTop2}{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
-          home={props.mobileHome} homeView={props.mobileHomeView} onDocumentBack={props.mobileDocumentBack}
+          sidebar={props.sidebar} topRight={props.topRight} home={props.mobileHome ?? (() => null)}
+          phone={props.phone ?? { home: "quick", hearthAvailable: false }} onDocumentBack={props.mobileDocumentBack}
           onDocumentForward={props.mobileDocumentForward} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
-          status={props.mobileStatus} fab={props.mobileFab} explorerLabel={props.explorerLabel} agent={props.agent}>
+          status={props.mobileStatus} explorerLabel={props.explorerLabel} agent={props.agent}>
           {props.children}
         </MobileShell>
       ) : <Frame {...props} />}

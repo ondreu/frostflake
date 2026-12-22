@@ -5,6 +5,7 @@ import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
+import { choosePhoneHome, openPhoneSettings, toDock } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -168,26 +169,25 @@ try {
           await objects.locator('[data-object-row="views"]').click();
           await objects.locator('[data-open-path="Example.base"]').waitFor();
           await objects.getByRole("button", { name: "All objects" }).click();
-          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Hearth", exact: true }).click();
+          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Home", exact: true }).click();
         });
 
         await check("3 one setting controls Home and new desktop tabs", async () => {
+          // The phone starts on Quick access and keeps its own choice of home page.
+          if (phone) { await page.locator(".phone-quick:visible").waitFor(); await choosePhoneHome(page, "Hearth"); }
           await page.locator(".hearth:visible").waitFor();
-          assert.equal(await page.locator(".quick-access:visible").count(), 0);
+          assert.equal(await page.locator(".quick-access:visible, .phone-quick:visible").count(), 0);
           if (!phone) {
             await page.getByRole("button", { name: "New tab", exact: true }).click();
             await page.getByRole("tab", { name: "Hearth", selected: true }).waitFor();
-          } else {
-            await page.locator(".phone-dock").getByRole("button", { name: "Objects", exact: true }).click();
-          }
-          await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+            await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+          } else await openPhoneSettings(page);
           const settings = page.getByRole(phone ? "dialog" : "region", { name: "Settings" });
           await settings.getByRole("button", { name: "Workspace", exact: true }).click();
           await settings.getByRole("group", { name: "Home page", exact: true }).getByRole("button", { name: "Quick access" }).click();
           await settings.getByRole("button", { name: "Close settings" }).first().click();
-          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Quick access", exact: true }).click();
-          else await page.getByRole("button", { name: "New tab", exact: true }).click();
-          await page.locator(".quick-access:visible").waitFor();
+          if (!phone) await page.getByRole("button", { name: "New tab", exact: true }).click();
+          await page.locator(phone ? ".phone-quick:visible" : ".quick-access:visible").waitFor();
           assert.equal(await page.locator(".hearth:visible").count(), 0);
           assert.equal(await page.getByRole("button", { name: "Hearth", exact: true }).count(), 0);
         });
@@ -319,9 +319,7 @@ try {
           const title = page.locator(".document-title-edit input");
           if (await title.count()) await title.press("Escape");
           if (phone) {
-            for (let step = 0; step < 5 && !(await page.locator(".phone-dock").isVisible()); step += 1) {
-              await page.locator(".phone-pill").getByRole("button", { name: "Back", exact: true }).click();
-            }
+            await toDock(page);
             await page.locator(".phone-dock").getByRole("button", { name: /^Tasks/ }).click();
           } else {
             await page.locator(".sidebar-shortcuts").getByRole("button", { name: /^Tasks/ }).click();
@@ -357,7 +355,7 @@ Tasks: ${await tasks.innerText()}`);
         });
 
         await check("10 PDF and audio open from links and inside File wrappers", async () => {
-          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Quick access", exact: true }).click();
+          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Home", exact: true }).click();
           const paths = await page.evaluate(() => window.pkmSpike.store.list());
           const wrapper = paths.includes("Moved PDF wrapper.md") ? "Moved PDF wrapper" : "PDF Wrapper";
           await chooseFile(page, wrapper, `${wrapper}.md`);

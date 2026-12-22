@@ -1,0 +1,91 @@
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from "react";
+import { createPortal } from "react-dom";
+import { Icon, type IconName } from "./icons";
+import { t } from "./i18n";
+import { anchorFloating, type Box } from "./menu-anchor";
+
+// The one menu of tables and embeds in a note: beside its button or the
+// pointer on a wide window, a sheet from the bottom edge on a phone.
+
+export type PopItem = "-" | {
+  label: string;
+  icon?: IconName;
+  run?: () => void;
+  /** Opens these in place of the menu, with a way back. */
+  items?: PopItem[];
+  disabled?: boolean;
+  danger?: boolean;
+  /** A stable name for tests: `data-menu-item`. */
+  id?: string;
+};
+
+export type MenuPoint = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+export const pointBox = (x: number, y: number): MenuPoint => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 });
+
+const stop = (event: SyntheticEvent) => event.stopPropagation();
+
+export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem[]; label: string; onClose: () => void }) {
+  const menu = useRef<HTMLDivElement>(null);
+  const [inner, setInner] = useState<PopItem[] | null>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const shown = inner ?? items;
+
+  useLayoutEffect(() => {
+    const size = menu.current?.getBoundingClientRect();
+    if (!size) return;
+    // Under its button the menu ends where the button does; at the pointer it starts there.
+    const { top, right, bottom, width, height } = at;
+    setPlace(anchorFloating({ left: width ? right - size.width : at.left, top, right, bottom, width, height }, size,
+      { width: window.innerWidth, height: window.innerHeight }));
+    menu.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    // Placed once for each list it shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inner]);
+
+  useEffect(() => {
+    const opener = document.activeElement !== document.body && !menu.current?.contains(document.activeElement)
+      ? document.activeElement as HTMLElement | null : null;
+    const outside = (event: Event) => { if (!menu.current?.contains(event.target as Node)) close.current(); };
+    // The phone's sheet stays while the keyboard leaves and the note settles.
+    const scrolled = (event: Event) => { if (!window.matchMedia("(max-width: 600px)").matches) outside(event); };
+    window.addEventListener("pointerdown", outside, true);
+    window.addEventListener("scroll", scrolled, true);
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("scroll", scrolled, true);
+      if (opener?.isConnected && document.activeElement === document.body) opener.focus({ preventScroll: true });
+    };
+  }, []);
+
+  function onKey(event: KeyboardEvent<HTMLDivElement>) {
+    event.stopPropagation();
+    if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); onClose(); return; }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const buttons = Array.from(menu.current!.querySelectorAll<HTMLElement>("button:not(:disabled)"));
+    const next = buttons.indexOf(document.activeElement as HTMLElement) + step;
+    buttons[(next + buttons.length) % buttons.length]?.focus();
+  }
+
+  return createPortal(<>
+    <div className="pop-shade" />
+    <div ref={menu} className="pop-menu" role="menu" aria-label={label} style={place ?? { left: 0, top: 0, visibility: "hidden" }}
+      onKeyDown={onKey} onClick={stop} onPointerDown={stop} onMouseDown={stop} onContextMenu={(event) => { event.preventDefault(); stop(event); }}>
+      {inner && <button type="button" role="menuitem" className="pop-back" onClick={() => setInner(null)}><Icon name="chevron" /> {t("common.back", "Back")}</button>}
+      {shown.map((item, index) => item === "-" ? <hr key={index} /> : (
+        <button key={item.label} type="button" role="menuitem" disabled={item.disabled} data-menu-item={item.id}
+          className={item.danger ? "danger" : undefined} aria-haspopup={item.items ? "menu" : undefined}
+          onClick={() => {
+            if (item.items) { setInner(item.items); return; }
+            onClose();
+            item.run?.();
+          }}>
+          {item.icon && <Icon name={item.icon} />}<span>{item.label}</span>{item.items && <Icon name="chevron" />}
+        </button>
+      ))}
+    </div>
+  </>, document.body);
+}

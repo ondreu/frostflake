@@ -87,6 +87,7 @@ rest2() {
   node scripts/web_hearth.mjs "$@"
   node scripts/web_hearth.mjs "$@" --store indexeddb
   node scripts/web_hearth_embers_1219.mjs "$@"
+  node scripts/web_hearth_cards_1222.mjs
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_settings_probe.mjs "$@"
   node scripts/web_sync_page_probe.mjs "$@"
@@ -113,6 +114,7 @@ rest2() {
   node scripts/web_diagrams_probe.mjs --store indexeddb "$@"
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
+  node scripts/web_embeds_look_probe.mjs "$@"
   node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_graph_panel_probe.mjs "$@"
   node scripts/web_side_panel_probe.mjs "$@"

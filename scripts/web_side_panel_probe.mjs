@@ -504,8 +504,7 @@ try {
           await openNote(page, "Hub.md", true);
           assert.equal(await page.locator("aside.ctx").count(), 0, `${label}: no side panel on a phone`);
           const sheet = page.getByRole("dialog", { name: "Links & info" });
-          await page.locator('button.phone-icon[aria-label="More"]').click();
-          await page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name: "Links & info" }).click();
+          await page.locator(".phone-bar").getByRole("button", { name: "Links" }).click();
           await sheet.waitFor({ timeout: 20000 });
           await page.locator('.note-sheet [data-panel-section="backlinks"] .count').waitFor({ timeout: 20000 });
           await settle(page);
@@ -537,7 +536,7 @@ try {
           await openNote(page, "Lonely.md", true);
           await settle(page);
           assert.equal(await page.locator(".phone-doc .backlink-chip").count(), 0, `${label}: no chip without backlinks`);
-          return "menu and chip open it; half, full, Escape; backlink opens";
+          return "the bar and the chip open it; half, full, Escape; backlink opens";
         });
         await attempt(`${label} attachment sheet`, async () => {
           // Back from the open note to the home screen, where the Explorer is.
@@ -548,8 +547,7 @@ try {
           await phoneExplorer(page);
           await page.locator('[data-open-path="Chart.png"]').first().click();
           await page.locator(".phone-doc .att-view").waitFor({ timeout: 20000 });
-          await page.locator('button.phone-icon[aria-label="More"]').click();
-          await page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name: "Links & info" }).click();
+          await page.locator(".phone-bar").getByRole("button", { name: "Links" }).click();
           const sheet = page.getByRole("dialog", { name: "Links & info" });
           await sheet.waitFor({ timeout: 20000 });
           await page.locator('.note-sheet [data-panel-section="backlinks"] .count').waitFor({ timeout: 20000 });

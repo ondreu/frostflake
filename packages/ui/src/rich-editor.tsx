@@ -26,6 +26,8 @@ import { BlockControls } from "./block-controls";
 import { infoWithHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
+import { PhoneFormatBar } from "./phone-format-bar";
+import { PhoneNoteChips } from "./phone-note";
 import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
@@ -33,8 +35,11 @@ import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import { CsvFenceView } from "./sheet";
+import { changedEmbed, type EmbedChange } from "./embed-edit";
+import { EmbedActionsContext, EmbedPlaceContext, type EmbedActions, type EmbedPlace } from "./embed-frame";
+import { cellEmbed, embedAddress, embedAt, exactEmbed, type EmbedSpot } from "./embed-spot";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pasteParts, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -485,7 +490,10 @@ type ViewState = {
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
-  resizeMedia: (unit: Unit, inline: Inline, width: number) => void;
+  /** Changes one embed's own text; `spot` finds it in the block as it is once typed text is saved. */
+  changeEmbed: (getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit) => Promise<boolean>;
+  /** Opens a block's Markdown in the source editor. */
+  openSource: (unit: Unit) => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -506,18 +514,26 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
     : view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && u.kind === kind) ?? null;
   const text = (start: number, end: number) => visibleOf(view.bytes, start, end);
   let body: ReactNode = null;
+  /** An embed drawn in this block, by its bytes from `from` on. */
+  const embeds = (from: number, find: (unit: Unit, bytes: Uint8Array, start: number, end: number) => EmbedSpot | null): EmbedPlace | null =>
+    view.canWrite && unit ? (embed) => {
+      const spot = find(unit, view.bytes, from + embed.start, from + embed.end);
+      return spot && embedActions(embed, (change) => view.changeEmbed(getPos, spot, change, unit), () => view.openSource(unit));
+    } : null;
   if (unit) {
     if (kind === "table") {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
-          onPlanEdit={view.canWrite ? view.planTable : undefined} />
+          onPlanEdit={view.canWrite ? view.planTable : undefined} embedPlace={embeds(0, cellEmbed)} />
       );
     } else if (kind === "callout") {
-      body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
+      body = <EmbedPlaceContext.Provider value={embeds(unit.start, exactEmbed)}>
+        <CalloutBlock raw={visibleRaw(view.bytes, unit.start, unit.end)} ctx={view.parts} />
+      </EmbedPlaceContext.Provider>;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
-      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
-        onStatus={() => {}} onConverted={view.onConverted}
+      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start} unitHash={unit.hash}
+        canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted}
         openWorkbook={/^ {0,3}(?:`{3,}|~{3,})\s*csv[ \t]*(?:\r?\n|$)/i.test(text(unit.start, unit.end))
           && view.parts.openWorkbook ? () => view.parts.openWorkbook?.(unit) : undefined} />;
     } else if (BLOCK_KINDS.has(kind)) {
@@ -533,56 +549,33 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   );
 }
 
-/** Corner handles that set an image embed's persisted width. */
-function ResizableMedia({ children, width, onResize }: { children: ReactNode; width?: number; onResize: (width: number) => void }) {
-  const [live, setLive] = useState<number | undefined>(width);
-  const drag = useRef<{ pointer: number; start: number; width: number; side: -1 | 1 } | null>(null);
-  useEffect(() => { setLive(width); }, [width]);
-  const start = (event: React.PointerEvent<HTMLButtonElement>, side: -1 | 1) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const box = event.currentTarget.parentElement?.getBoundingClientRect();
-    if (!box) return;
-    drag.current = { pointer: event.pointerId, start: event.clientX, width: box.width, side };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const move = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const state = drag.current;
-    if (state?.pointer !== event.pointerId) return;
-    const next = Math.max(96, Math.min(1400, state.width + (event.clientX - state.start) * state.side));
-    setLive(next);
-  };
-  const finish = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const state = drag.current;
-    if (state?.pointer !== event.pointerId) return;
-    drag.current = null;
-    if (live !== undefined) onResize(Math.round(live));
-  };
-  return <span className="media-resize" style={live ? { width: live } : undefined}>
-    {children}
-    <button type="button" className="media-handle nw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle ne" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle sw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
-    <button type="button" className="media-handle se" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
-  </span>;
-}
-
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
 function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const inline = node.attrs.node as Inline;
-  let content: ReactNode;
-  if (inline.t === "text") content = inline.text;
-  else if (inline.t === "code") content = <code>{inline.text}</code>;
-  else content = view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
-  const resizable = view?.canWrite && (inline.t === "image"
-    || (inline.t === "embed" && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(inline.target)));
-  if (resizable) {
-    const unit = view?.unitAt(getPos());
-    const size = inline.t === "image" ? imageSizeFromAlt(inline.alt).width : (inline as { width?: number }).width;
-    content = <ResizableMedia width={size} onResize={(width) => { if (unit) view?.resizeMedia(unit, inline, width); }}>{content}</ResizableMedia>;
-  }
-  return <NodeViewWrapper as="span">{content}</NodeViewWrapper>;
+  const latest = useRef(view);
+  latest.current = view;
+  const embed = inline.t === "image" || inline.t === "embed";
+  const canWrite = view?.canWrite ?? false;
+  /** What the embed's bar may do to its text; the same object while the note may be written. */
+  const actions = useMemo<EmbedActions | null>(() => {
+    if (!embed || !canWrite) return null;
+    return embedActions(inline, (change) => latest.current!.changeEmbed(getPos, inline, change),
+      () => { const unit = latest.current?.unitAt(getPos()); if (unit) latest.current!.openSource(unit); });
+  }, [embed, canWrite, getPos, inline]);
+  const content: ReactNode = inline.t === "text" ? inline.text : inline.t === "code" ? <code>{inline.text}</code>
+    : view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
+  return <NodeViewWrapper as="span"><EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></NodeViewWrapper>;
+}
+
+/** What an embed's bar may do, given how its text is changed. */
+function embedActions(embed: Inline, change: (change: EmbedChange) => Promise<boolean>, editSource: () => void): EmbedActions {
+  return {
+    // `![[file|words]]` has no room for a size as well (see changedEmbed).
+    resize: embed.t === "embed" && embed.label !== embed.target ? null : (width) => change({ width }),
+    asLink: () => void change("link"),
+    editSource,
+  };
 }
 
 const schemaMarks = [
@@ -1556,22 +1549,49 @@ class NoteController {
     this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
   }
 
-  /** Persists a new width on an image or image embed, leaving the rest of its syntax alone. */
-  resizeMedia(unit: Unit, inline: Inline, width: number) {
-    const base = this.base;
-    if (!base) return;
-    const raw = visibleRaw(base.bytes, unit.start, unit.end);
-    let next = raw;
-    if (inline.t === "image") {
-      const alt = inline.alt.replace(/\|\s*\d+(?:x\d+)?\s*$/, "");
-      const src = inline.src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      next = raw.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${src}(\\s+"[^"]*")?\\)`),
-        (_match, _old, title = "") => `![${alt}|${width}](${inline.src}${title})`);
-    } else if (inline.t === "embed") {
-      const target = inline.target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      next = raw.replace(new RegExp(`!\\[\\[${target}(?:\\|[^\\]]*)?\\]\\]`), `![[${inline.target}|${width}]]`);
-    }
-    if (next !== raw) void this.editBlockSource(unit, raw, next);
+  /** Links the selection, or the caret, to a note; selected text stays as the link's text. */
+  insertNoteLink(target: string) {
+    const { doc, selection } = this.editor.state;
+    const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]|]/g, " ").trim();
+    this.insertFormatted(text && text !== target ? `[[${target}|${text}]]` : `[[${target}]]`);
+  }
+
+  /**
+   * Changes one embed's own text (its width, or into a link); every other byte of the note stays.
+   * The embed is looked up only once the text being typed is saved, for that may move it.
+   */
+  changeEmbed(getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return false;
+      const pos = getPos();
+      // A block redrawn by that save has no place on the page any more; it is found by its text.
+      const unit = this.unitAt(pos) ?? (drawn && this.tableAt(base.units, drawn));
+      const found = !unit ? null : typeof spot === "function" ? spot(unit, base.bytes)
+        : pos === undefined ? null : this.inlineEmbed(pos, spot);
+      const token = found && visibleRaw(base.bytes, found.start, found.end);
+      const next = token && changedEmbed(token, change, unit?.kind === "table");
+      if (!found || !next) {
+        this.env.onStatus(t("embed.conflict", "This file's place in the note changed, so nothing was written. Try again."));
+        return false;
+      }
+      if (next === token) return false;
+      const saved = await this.commitPatches([{ startByte: found.start, endByte: found.end, replacement: next }],
+        t("embed.conflict", "This file's place in the note changed, so nothing was written. Try again."));
+      if (saved) this.env.onStatus(t("editor.saved", "Saved."));
+      return saved;
+    }).then((result) => result ?? false);
+  }
+
+  /** The bytes of the embed drawn at `pos` in a line of text, or null when `embed` is not there. */
+  private inlineEmbed(pos: number, embed: Inline): { start: number; end: number } | null {
+    const at = this.editor.state.doc.resolve(pos);
+    const drawn = at.nodeAfter?.attrs.node as Inline | undefined;
+    const entry = this.entries[at.index(0)];
+    if (at.depth !== 1 || !drawn || embedAddress(drawn) !== embedAddress(embed) || !entry?.unit || !entry.map) return null;
+    return embedAt(entry.unit.inline, embed, entry.map.right[at.parentOffset]);
   }
 
   attach(files: File[]) {
@@ -3263,6 +3283,17 @@ class NoteController {
   }
 
   /**
+   * On a phone focus brings up the keyboard over half the note, so opening a
+   * note that has text leaves it alone; a tap starts writing. A note that is
+   * empty, or only has its title, is there to be written, except in a tab
+   * (Daily), where the keyboard would cover the way to the other tabs.
+   */
+  private readsFirst(): boolean {
+    return window.matchMedia("(max-width: 820px)").matches
+      && (this.entries.length > 2 || !!this.editor.view.dom.closest(".phone-tab"));
+  }
+
+  /**
    * A click's own default action (mousedown focusing the scroll container)
    * runs after the pointerdown handler and the microtask, and would take the
    * focus back from a synchronous focus. So the caret is placed in a
@@ -3342,17 +3373,17 @@ class NoteController {
           const view = this.editor.view;
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
             .setMeta("frostflake", "local"));
-          if (this.focusStillWanted()) view.focus();
+          if (this.focusStillWanted() && !this.readsFirst()) view.focus();
           const generation = this.syncGeneration;
           requestAnimationFrame(() => {
-            if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted()) return;
+            if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted() || this.readsFirst()) return;
             if (!view.hasFocus()) {
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
                 .setMeta("frostflake", "local"));
               view.focus();
             }
           });
-        } else if (!this.editor.view.hasFocus() && this.focusStillWanted()) {
+        } else if (!this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) {
           this.focusPendingCaret();
         }
       }
@@ -4288,6 +4319,14 @@ export default function RichEditor(props: PreviewProps) {
   }, [anchor?.nonce, version, controller.base]);
 
   const base = controller.base;
+  const openBlockSource = (unit: Unit) => {
+    const current = controller.base;
+    if (!current) return;
+    const raw = visibleRaw(current.bytes, unit.start, unit.end);
+    sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setBlockProblem(false);
+    setBlockDraft({ unit, raw, value: visible(raw) });
+  };
   const view = useMemo<ViewState>(() => ({
     units: base?.units ?? [],
     bytes: base?.bytes ?? new Uint8Array(),
@@ -4295,6 +4334,7 @@ export default function RichEditor(props: PreviewProps) {
     parts: {
       host,
       notePath: note.path,
+      canWrite,
       settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow: (target) => void follow(target),
       openPath,
@@ -4326,10 +4366,7 @@ export default function RichEditor(props: PreviewProps) {
           const current = controller.base;
           const unit = current?.units.find((candidate) => candidate.kind === "fence" && candidate.start === start);
           if (!current || !unit) return;
-          const raw = visibleRaw(current.bytes, unit.start, unit.end);
-          sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          setBlockProblem(false);
-          setBlockDraft({ unit, raw, value: visible(raw) });
+          openBlockSource(unit);
         },
       } : undefined,
     },
@@ -4344,7 +4381,8 @@ export default function RichEditor(props: PreviewProps) {
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,
-    resizeMedia: (unit, inline, width) => controller.resizeMedia(unit, inline, width),
+    changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
+    openSource: openBlockSource,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook]);
 
@@ -4383,8 +4421,8 @@ export default function RichEditor(props: PreviewProps) {
         onEdit={(edit) => controller.editProperties(edit)} />}
     </div>
   );
-  // On a phone the note must read first: the properties stay reachable, but
-  // behind a single control below the document instead of a wall of selects.
+  // On a phone the note must read first: the properties stay reachable behind
+  // one chip under the title, which opens them in a bottom sheet.
   const propertyCount = properties?.properties?.length ?? 0;
   // A note whose first shown block is a level-1 heading reads that heading as
   // its title: the in-note properties go right under it.
@@ -4392,9 +4430,9 @@ export default function RichEditor(props: PreviewProps) {
   const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
   const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
-  const phonePropertyCard = phone && propertyCard ? (
-    <PropertiesFold count={propertyCount} className="phone-properties">{propertyCard}</PropertiesFold>
-  ) : null;
+  const phoneType = phone ? declaredObjectType : null;
+  const phoneChips = phone && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
+    type={phoneType} onType={props.onChangeType} /> : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
   // Finding 9: comments float beside the text, level with their anchors (a
   // rail in the doc's right margin); on a phone a marker in the margin opens
@@ -4506,21 +4544,30 @@ export default function RichEditor(props: PreviewProps) {
     </div>
   </form>;
   const visibleLost = lost?.path === note.path ? lost.text : null;
-  const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
-    insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
-    suggest={host.listPaths ? () => host.listPaths() : undefined}
-    current={controller.currentBlockKind()} active={controller.marksAtSelection()} canUndo={controller.canUndo()} canRedo={controller.canRedo()}
-    undo={() => controller.undo()} redo={() => controller.redo()} clearMarks={() => controller.clearMarks()}
-    openBlockMenu={() => controller.openBlockMenu()}
-    attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
-    comment={canComment ? () => {
+  const formatActions = {
+    mark: (name: FormatMark) => controller.formatMark(name),
+    transform: (kind: BlockKindTarget) => controller.formatBlock(kind),
+    insertBlock: (source: string) => controller.insertFormatted(source, true),
+    applyLink: (url: string, embed: boolean) => controller.insertLink(url, embed),
+    suggest: host.listPaths ? () => host.listPaths() : undefined,
+    current: controller.currentBlockKind(), active: controller.marksAtSelection(),
+    canUndo: controller.canUndo(), canRedo: controller.canRedo(),
+    undo: () => { controller.undo(); }, redo: () => { controller.redo(); },
+    openBlockMenu: () => controller.openBlockMenu(),
+    attach: host.importAttachment ? (files: File[]) => controller.attach(files) : undefined,
+    comment: canComment ? () => {
       const selection = controller.commentSelection();
       if (!selection) {
         onStatus(t("comments.selectText", "Select text within a block to add a comment."));
         return;
       }
       setCommentSelection(selection);
-    } : undefined} />;
+    } : undefined,
+  };
+  const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
+  // The block the caret is in, for the phone's block actions.
+  const caretUnit = phone ? controller.entries[controller.editor.state.selection.$from.index(0)]?.unit : null;
+  const caretBlock = caretUnit ? blocks.findIndex(({ unit }) => unit.start === caretUnit.start && unit.hash === caretUnit.hash) : -1;
 
   return (
     <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
@@ -4595,6 +4642,7 @@ export default function RichEditor(props: PreviewProps) {
         {propertyCard}
       </>, props.propertiesTarget) : null)
         : phone || !propertyCard || titleBlock ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
+      {!titleBlock && phoneChips}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
@@ -4604,7 +4652,7 @@ export default function RichEditor(props: PreviewProps) {
         <div className="block-controls props-after-title" contentEditable={false}>
           <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>
         </div>, titleBlock)}
-      {phonePropertyCard}
+      {titleBlock && phoneChips && createPortal(phoneChips, titleBlock)}
       {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>
@@ -4656,7 +4704,16 @@ export default function RichEditor(props: PreviewProps) {
           onClick={() => { setCommentSheet(null); setCommentSelection(null); }}><Icon name="x" /></button>
         {commentPanel}
       </div>}
-      {phone && formatting}
+      {phone && (host.cardOnly ? formatting : canWrite && base && <PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
+        insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => controller.insertNoteLink(path.replace(/\.md$/i, ""))}
+        indent={(direction) => { controller.tab(direction); }} canMove={{ up: caretBlock > 0, down: caretBlock >= 0 && caretBlock + 1 < blocks.length }}
+        blockAction={(action) => {
+          const unit = blocks[caretBlock]?.unit;
+          if (!unit) return;
+          if (action === "duplicate" || action === "delete") controller.editBlockStructure({ op: action, units: [unit] });
+          else if (action === "moveUp" && caretBlock > 0) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock - 1].unit });
+          else if (action === "moveDown" && caretBlock + 1 < blocks.length) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock + 2]?.unit ?? null });
+        }} />)}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />

@@ -294,9 +294,9 @@ try {
         await check(`${prefix}: delete goes to Trash with a count dialog, is restorable and undoable`, async () => {
           await expand(page, "Projects/Alpha");
           await folderRow(page, "Projects/Alpha").click({ button: "right" });
-          const menu = page.locator(".app-context-menu");
+          const menu = page.getByRole("menu", { name: "Context menu" });
           await menu.waitFor();
-          await menu.locator('[data-explorer-command="delete"]').click();
+          await menu.locator('[data-explorer-command="delete"], [data-sheet-item="delete"]').click();
           const dialog = page.locator("dialog[data-folder-confirm]");
           await dialog.waitFor();
           assert.match(await dialog.locator("[data-folder-confirm-text]").textContent(),

@@ -1,7 +1,8 @@
+import type { ComponentProps } from "react";
 import type { HearthCard } from "./hearth-types";
 import type { NoteHost } from "./host";
 import { ArtifactView } from "./artifact-view";
-import { isTrustedHearthTemplate } from "./hearth-templates";
+import { isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates";
 
 /** Runtime body for one Hearth artifact card; the shell owns layout and title chrome. */
 export type HearthCardContentProps = {
@@ -22,13 +23,16 @@ export type HearthCardContentProps = {
   onOpenNote?: (path: string) => Promise<void> | void;
   onOpenTasks?: () => Promise<void> | void;
   onVaultChanged?: () => void;
+  onUndo?: ComponentProps<typeof ArtifactView>["onUndo"];
+  refreshKey?: string | number;
 };
 
 export function HearthCardContent({
-  host, card, source, visible = true, allowTemplateAutorun = false, frequentNotes,
-  selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onTemplateAutorun, ephemeralPermissions, onHeartbeat, onWatchdogTick,
+  host, card, source: saved, visible = true, allowTemplateAutorun = false, frequentNotes,
+  selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onTemplateAutorun, ephemeralPermissions, onHeartbeat, onWatchdogTick, onUndo, refreshKey,
 }: HearthCardContentProps) {
   const templateId = typeof card.template === "string" ? card.template : undefined;
+  const source = saved === undefined ? undefined : normalizeHearthTemplateSource(templateId, saved);
   // When the shell supplied session source, verify it here before marking it
   // eligible. Persisted sources are rechecked again by ArtifactView after read.
   const verifiedTemplateId = source === undefined || isTrustedHearthTemplate(templateId, source)
@@ -53,6 +57,8 @@ export function HearthCardContent({
     onOpenNote={onOpenNote}
     onOpenTasks={onOpenTasks}
     onVaultChanged={onVaultChanged}
+    onUndo={onUndo}
+    refreshKey={refreshKey}
     titleOverride={card.title}
     profileOverride={profile}
     embedded

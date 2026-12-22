@@ -22,13 +22,11 @@ test("D1: the shell's home control beside Search follows the chosen home only", 
   assert.equal(resolveHomeView("quick", true), "quick", "the Quick choice wins when selected");
 });
 
-test("D2: the phone dock no longer offers a Hearth entry when Quick access is chosen", () => {
+test("D2: the phone dock has one Home, and Hearth is a choice of what it shows", () => {
   const mobile = source("mobile.tsx");
-  assert.match(mobile,
-    /homeView === "hearth"[\s\S]{0,120}id:\s*"home",\s*label:\s*t\("workspace\.hearth",\s*"Hearth"\)[\s\S]{0,240}t\("workspace\.quick",\s*"Quick access"\)/,
-    "the dock Home tab must follow the chosen home, never keep a Hearth entry with Quick access");
-  assert.match(mobile, /phone-home .phone-actions|aria-label=\{t\("workspace\.quick"/,
-    "the remaining home button beside phone Search must still support Quick access");
+  assert.match(mobile, /id: "home", label: t\("workspace\.home", "Home"\)/);
+  assert.match(mobile, /writePhoneHome\("quick"\)[\s\S]{0,200}writePhoneHome\("hearth"\)/, "both pages stay reachable from Home's menu");
+  assert.match(mobile, /phone\.hearthAvailable \?/, "without Hearth there is nothing to choose");
 });
 
 test("D3: Settings offers a two-way home button choice with Hearth as the default", () => {

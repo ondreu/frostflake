@@ -93,7 +93,9 @@ async function waitSource(page, path, test) {
   throw new Error(`the note never reached the expected bytes: ${JSON.stringify((await source(page, path)).slice(0, 180))}`);
 }
 async function fullGrid(page) {
-  await page.getByRole("button", { name: "Open grid", exact: true }).first().click();
+  // The bar shows with the pointer over the table.
+  await page.locator(".preview .note-table").first().hover();
+  await page.getByRole("button", { name: "Open in Grid", exact: true }).first().click();
   const dialog = page.getByRole("region", { name: "Workbook" });
   await dialog.waitFor();
   return { dialog, grid: dialog.getByRole("grid", { name: "Table" }) };

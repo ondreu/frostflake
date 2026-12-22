@@ -1,9 +1,9 @@
-import { createElement, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
+import { createElement, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 
 import type { ArtifactDomNode, ArtifactDomElementNode } from "./artifact-vm-types";
 
 export type ArtifactDomEvent = {
-  type: "click" | "input" | "change";
+  type: "click" | "input" | "change" | "submit";
   targetId: string;
   value?: string;
   checked?: boolean;
@@ -26,6 +26,78 @@ const STYLES = new Set([
   "margin", "max-height", "max-width", "min-height", "min-width", "opacity", "padding",
   "text-align", "vertical-align", "white-space", "width",
 ]);
+
+/**
+ * The parts an artifact may name with `data-ui`. The host styles them with the
+ * app's own tokens, so a card looks native without shipping CSS. Any other
+ * value is dropped; none of them carries behaviour.
+ */
+const PARTS = new Set((
+  "actions big check chip chips date day dot empty entry field habit lead link list meta nav note primary row spacer " +
+  "stack streak tick title week"
+).split(" "));
+const TONES = new Set(["done", "due", "late", "on", "today"]);
+const STATES: Record<string, readonly string[]> = {
+  "aria-busy": ["true", "false"], "aria-pressed": ["true", "false"],
+  "aria-current": ["true", "false", "date"], "aria-hidden": ["true", "false"],
+};
+
+/** True while a card says it is still loading its first content. */
+export function artifactBusy(tree: unknown): boolean {
+  const root = tree as Partial<ArtifactDomElementNode> | null;
+  return Boolean(root && Array.isArray(root.children)
+    && root.children.some((node) => (node as Partial<ArtifactDomElementNode>).tag === "main" && node.attrs?.["aria-busy"] === "true"));
+}
+
+/** The text a card's own fields hold, by the field's `id`. */
+export function artifactFields(tree: unknown): { nodeId: string; name: string; value: string }[] {
+  const found: { nodeId: string; name: string; value: string }[] = [];
+  const walk = (node: ArtifactDomNode, depth: number) => {
+    if (depth > MAX_DEPTH || found.length > 40 || !node || typeof node !== "object") return;
+    if (node.tag === "#text") return;
+    if ((node.tag === "textarea" || node.tag === "input") && node.attrs?.id) {
+      found.push({ nodeId: node.id, name: node.attrs.id, value: node.attrs.value ?? "" });
+    }
+    for (const child of (node as ArtifactDomElementNode).children ?? []) walk(child, depth + 1);
+  };
+  walk(tree as ArtifactDomNode, 0);
+  return found;
+}
+
+/**
+ * A text field of a card. The card runs in a worker, so its answer to a key
+ * press arrives later: the field keeps what the person typed and takes the
+ * card's value only when the card changed it itself (cleared it, say).
+ */
+function GuestField({ tag, value, fieldProps, onEdit, onSubmit }: {
+  tag: "input" | "textarea"; value: string; fieldProps: Record<string, unknown>;
+  onEdit(event: SyntheticEvent<HTMLElement>, type: "input"): void; onSubmit(event: SyntheticEvent<HTMLElement>): void;
+}) {
+  const [shown, setShown] = useState(value);
+  const [guest, setGuest] = useState(value);
+  const echoes = useRef<string[]>([]);
+  if (value !== guest) {
+    setGuest(value);
+    const at = echoes.current.lastIndexOf(value);
+    if (at >= 0) echoes.current = echoes.current.slice(at + 1);
+    else { echoes.current = []; setShown(value); }
+  }
+  return createElement(tag, {
+    ...fieldProps, value: shown,
+    onChange: (event: SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const next = event.currentTarget.value.slice(0, 4096);
+      echoes.current = [...echoes.current, next].slice(-200);
+      setShown(next);
+      onEdit(event, "input");
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+      if (tag === "textarea" && !event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      onSubmit(event);
+    },
+  });
+}
 
 export function parseArtifactHtml(source: string): { dom: ArtifactDomElementNode; scripts: string[]; profile?: "preact-htm" } {
   // Template content is inert while parsed. No stage attaches original markup.
@@ -116,6 +188,14 @@ export function artifactDomElements(
       const value = get(name);
       if (value !== null) props[name] = value.slice(0, 512);
     }
+    const part = get("data-ui"), tone = get("data-tone");
+    if (part !== null && PARTS.has(part)) props["data-ui"] = part;
+    if (tone !== null && TONES.has(tone)) props["data-tone"] = tone;
+    for (const [name, values] of Object.entries(STATES)) {
+      const value = get(name);
+      if (value !== null && values.includes(value)) props[name] = value;
+    }
+    if (get("hidden") !== null) props.hidden = true;
     const style = get("style");
     if (style) props.style = safeStyle(style);
     if (tag === "img") {
@@ -144,6 +224,12 @@ export function artifactDomElements(
     if (["input", "select", "textarea"].includes(tag)) {
       props.onInput = (event: SyntheticEvent<HTMLElement>) => forward("input", event);
       props.onChange = (event: SyntheticEvent<HTMLElement>) => forward("change", event);
+    }
+    if (tag === "textarea" || tag === "input" && ["search", "text"].includes(String(props.type))) {
+      const { value, onInput: _input, onChange: _change, key, ...fieldProps } = props;
+      return createElement(GuestField, { key: key as string, tag, value: String(value ?? ""), fieldProps,
+        onEdit: (event: SyntheticEvent<HTMLElement>, type: "input") => forward(type, event),
+        onSubmit: (event: SyntheticEvent<HTMLElement>) => forward("submit", event) });
     }
     const items = VOID.has(tag) || tag === "textarea" ? [] : children.slice(0, MAX_NODES)
       .map((child, position) => render(child, position, depth + 1));

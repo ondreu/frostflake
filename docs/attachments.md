@@ -85,7 +85,8 @@ default app", "Open with another app", "Download").
   rendering.
 - A Markdown image with a vault-relative or note-relative path (percent-decoded,
   `..` may not leave the vault, no hidden folders) renders the same way.
-- Clicking an embedded image opens the image view.
+- Clicking an embedded image shows it large over the note; its bar opens the
+  image view. How embeds look and work: `docs/design/note-embeds.md`.
 
 **Images the webview cannot decode.** `AttachmentImage` first gives the
 webview the original bytes. On the `<img>` error event it asks the host once
@@ -188,12 +189,12 @@ All are unstyled except `.att-image` (`max-width: 100%; height: auto`) and
 | --- | --- | --- | --- |
 | `att-view` | `section` | An opened attachment in the editor area (header and view) | — |
 | `att-image` | `img` | Any attachment image, fitted to its column | — |
-| `att-embed` | `img` | An embedded `![[...]]` image (also `att-image`); `width`/`height` from the embed size | click or Enter opens the image view |
-| `att-markdown` | `img` | A local Markdown `![](...)` image (also `att-image`) | click or Enter opens the image view |
+| `att-embed` | `img` | An embedded `![[...]]` image (also `att-image`); `width`/`height` from the embed size | click or Enter enlarges it over the note |
+| `att-markdown` | `img` | A local Markdown `![](...)` image (also `att-image`) | click or Enter enlarges it over the note |
 | `att-pending` | `span` | Still resolving or loading; shows the alt text or label | — |
 | `att-broken` | `span` | The image could not be shown: alt text, reason | `openExternal` |
 | `att-remote` | `span` | A remote image that is not loaded: alt text and a link | the link opens in the browser |
-| `att-missing` | `span` | The embed or image target is not in the vault, or is not an image | — |
+| `att-missing` | `span` | The embed or image target is not in the vault (a `file-row` that says so) | Edit link |
 | `att-image-view` | `div` | Image view: image, actions, message | Full screen, `openExternal`, Show in folder |
 | `att-text-view` | `div` | Text view: language caption, error, text | — |
 | `att-text-language` | `p` | The language hint (also `secondary`) | — |

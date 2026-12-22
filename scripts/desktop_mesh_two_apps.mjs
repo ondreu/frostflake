@@ -66,7 +66,8 @@ class Window {
       await new Promise((done) => setTimeout(done, 100));
     }
     const text = await this.run("return document.body.innerText");
-    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}; page: ${text.slice(0, 400)}`);
+    const said = await this.run("return [...document.querySelectorAll('[role=alert], [role=status]')].map((node) => node.textContent.trim()).filter(Boolean).join(' | ')");
+    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}; said: ${said.slice(0, 400)}; page: ${text.slice(0, 400)}`);
   }
 }
 

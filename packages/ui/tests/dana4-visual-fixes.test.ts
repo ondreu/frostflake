@@ -25,15 +25,9 @@ test("R5: a hearth card shows one title, not header plus artifact heading", () =
   assert.match(css, /\.hearth-card-body[^{}]*main > h2:first-child\s*\{\s*display:\s*none/);
 });
 
-test("R6: on a phone the note reads first and properties sit behind a control after it", () => {
-  const editor = source("rich-editor.tsx");
-  const phoneCard = editor.indexOf("phone && propertyCard");
-  const editorContent = editor.indexOf("<EditorContent editor={controller.editor} />");
-  assert.ok(phoneCard >= 0, "phone property card must be wrapped in a disclosure");
-  assert.ok(editorContent >= 0);
-  assert.ok(phoneCard < editorContent && phoneCard + 200 < editorContent,
-    "phone disclosure is defined, but it must render after the editor content");
-  assert.match(source("workspace.css"), /\.phone-shell \.preview \.phone-properties[^}]*margin-block/);
+test("R6: on a phone the note reads first and properties sit behind one chip that opens a sheet", () => {
+  assert.match(source("rich-editor.tsx"), /const phoneChips = phone && [^;]*<PhoneNoteChips[^;]*card=\{propertyCard/);
+  assert.match(source("phone-note.tsx"), /open && <PhoneSheet[^\n]*>\{card\}<\/PhoneSheet>/, "the card is drawn only in the sheet");
 });
 
 test("R10: internal snapshot sidecars never appear in Recently deleted", () => {

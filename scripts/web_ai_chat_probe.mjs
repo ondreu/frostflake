@@ -11,6 +11,7 @@
 //     [--screenshots] [--dark] [--store opfs|indexeddb]
 //
 // Set FROSTFLAKE_TEST_DIST to probe a bundle outside apps/web/dist.
+import { openScreen } from "./web_phone.mjs";
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
@@ -420,7 +421,7 @@ try {
     try {
       await seed(page, true);
       await attempt(`${label} chat`, async () => {
-        await page.locator('nav[aria-label="Main"]').getByRole("button", { name: "AI", exact: true }).click();
+        await openScreen(page, "AI");
         const ws = page.locator(".ai-workspace");
         await ws.waitFor();
         await send(ws, "What links to Hub?");
@@ -435,6 +436,30 @@ try {
         assert.equal(log[0].auth, null, `${label}: no key, no Authorization header`);
         await shot(page, "phone-chat");
         return "search activity, answer, read-only tools";
+      });
+      await attempt(`${label} AI over the open note`, async () => {
+        await openScreen(page, "Explorer");
+        await page.locator('[data-open-path="Hub.md"]').first().click();
+        const bar = page.locator(".phone-bar");
+        await bar.getByRole("button", { name: "AI", exact: true }).click();
+        const sheet = page.getByRole("dialog", { name: "AI", exact: true });
+        await sheet.waitFor();
+        assert.match(await sheet.locator(".ai-attach-chip").innerText(), /Hub/, `${label}: the note is attached`);
+        const before = log.length;
+        await send(sheet, "What links to Hub?");
+        await sheet.locator(".ai-share.pending").waitFor({ timeout: 10000 });
+        assert.equal(log.length, before, `${label}: the attached note waits for consent in the sheet too`);
+        await shot(page, "phone-sheet-consent");
+        await consent(sheet, "Don't send", label);
+        await page.goBack();
+        await sheet.waitFor({ state: "detached" });
+        await page.locator(".phone-doc").waitFor();
+        await bar.getByRole("button", { name: "AI", exact: true }).click();
+        await sheet.getByRole("button", { name: "Full screen", exact: true }).click();
+        await page.locator(".ai-workspace").waitFor();
+        await page.goBack();
+        await page.locator(".phone-doc").waitFor();
+        return "note attached, asks first, back returns to the note";
       });
       assert.deepEqual(errors, [], `${label}: page errors`);
     } finally {

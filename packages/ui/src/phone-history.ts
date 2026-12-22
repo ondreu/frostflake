@@ -1,0 +1,133 @@
+// The phone's history entries, in one place. Android's back gesture and the
+// browser's Back are the same event (popstate), and three things need it: the
+// screens, an open bottom sheet, and going Home from another dock tab.
+//
+// `history.back()` finishes later, on popstate. A push made in between would
+// be the entry that gets popped, so writes wait until a pending step is done.
+
+export type HistoryLike = Pick<History, "pushState" | "replaceState" | "back">;
+/** Closes the layer. Returning false keeps it open (a sheet that is saving). */
+export type CloseLayer = () => void | boolean;
+type Defer = (run: () => void) => void;
+
+export class PhoneHistory {
+  private layers: { close: CloseLayer }[] = [];
+  /** The top entry belongs to the open sheets, not to a screen. */
+  private layerEntry = false;
+  /** A back step this module started itself; its popstate is not the user's. */
+  private stepping = false;
+  private waiting: (() => void)[] = [];
+  private state: unknown = null;
+  private attached = 0;
+  private history: HistoryLike;
+  private defer: Defer;
+
+  constructor(history: HistoryLike, defer: Defer) {
+    this.history = history;
+    this.defer = defer;
+  }
+
+  /** The phone shell is on screen; without it sheets leave history alone. */
+  attach(state: unknown): () => void {
+    this.attached += 1;
+    this.replace(state);
+    return () => { this.attached -= 1; };
+  }
+
+  push(state: unknown): void {
+    this.write(() => {
+      this.state = state;
+      // A sheet that just closed left its entry: the new screen takes it.
+      if (this.layerEntry) { this.layerEntry = false; this.history.replaceState(state, ""); }
+      else this.history.pushState(state, "");
+    });
+  }
+
+  replace(state: unknown): void {
+    this.write(() => {
+      this.state = state;
+      if (!this.layerEntry) this.history.replaceState(state, "");
+      else {
+        // Drop the sheet's entry first, then change the screen under it.
+        this.layerEntry = false;
+        this.step();
+        this.waiting.push(() => this.history.replaceState(state, ""));
+      }
+    });
+  }
+
+  /** One step back that changes no screen: the caller already shows the target. */
+  drop(state: unknown): void {
+    this.write(() => {
+      this.state = state;
+      this.step();
+    });
+  }
+
+  /** Opens a sheet's layer; call the result when the sheet is gone. */
+  open(close: CloseLayer): () => void {
+    const layer = { close };
+    this.layers.push(layer);
+    // Its entry is there at once: a quick back must close the sheet, not the note.
+    this.enter();
+    this.settle();
+    return () => {
+      this.layers = this.layers.filter((each) => each !== layer);
+      this.settle();
+    };
+  }
+
+  /** True when this popstate was a sheet's or our own: the screens stay. */
+  handled(): boolean {
+    if (this.stepping) {
+      this.stepping = false;
+      const waiting = this.waiting;
+      this.waiting = [];
+      for (const run of waiting) this.write(run);
+      this.settle();
+      return true;
+    }
+    if (!this.layerEntry) return false;
+    this.layerEntry = false;
+    const top = this.layers[this.layers.length - 1];
+    if (top) {
+      if (top.close() !== false) this.layers = this.layers.filter((each) => each !== top);
+      this.settle();
+    }
+    return true;
+  }
+
+  private write(run: () => void): void {
+    if (this.stepping) this.waiting.push(run);
+    else run();
+  }
+
+  private step(): void {
+    this.stepping = true;
+    this.history.back();
+  }
+
+  private enter(): void {
+    if (!this.attached || this.stepping || !this.layers.length || this.layerEntry) return;
+    this.layerEntry = true;
+    this.history.pushState(this.state, "");
+  }
+
+  /** Later, so a sheet replaced by another sheet or a screen costs no step. */
+  private settle(): void {
+    this.defer(() => {
+      if (!this.attached || this.stepping) return;
+      this.enter();
+      if (!this.layers.length && this.layerEntry) {
+        this.layerEntry = false;
+        this.step();
+      }
+    });
+  }
+}
+
+let shared: PhoneHistory | null = null;
+export function phoneHistory(): PhoneHistory {
+  shared ??= new PhoneHistory(window.history, (run) => { window.setTimeout(run, 0); });
+  return shared;
+}

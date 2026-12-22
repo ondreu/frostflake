@@ -8,7 +8,8 @@ export type ExplorerMenuCaps = {
   canWrite: boolean;
   hasDrawing: boolean;
   hasBeside: boolean;
-  noteCount: number;
+  /** Files in the folder, or null while not all of it has been read. */
+  noteCount: number | null;
   /** Only true when the host can rename/delete a whole folder atomically. */
   hasFolderWrite: boolean;
   /** Only true when the host has a safe, link-aware duplicate. */
@@ -144,7 +145,8 @@ export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps
     { id: "newDrawing", label: t("explorer.newDrawing", "New drawing"), disabled: !editable || !caps.hasDrawing },
     { id: "rename", label: t("common.rename", "Rename"), disabled: !editable || !caps.hasFolderWrite,
       hint: !editable ? readOnly : !caps.hasFolderWrite ? unavailable : undefined, shortcut: "F2" },
-    { id: "delete", label: t("explorer.deleteFolderCount", "Delete folder · {count} note(s)", { count: caps.noteCount }),
+    { id: "delete", label: caps.noteCount === null ? t("explorer.deleteFolder", "Delete folder")
+      : t("explorer.deleteFolderCount", "Delete folder · {count} note(s)", { count: caps.noteCount }),
       disabled: !editable || !caps.hasFolderWrite, shortcut: "Delete",
       hint: !editable ? readOnly : !caps.hasFolderWrite ? unavailable : undefined },
   ];

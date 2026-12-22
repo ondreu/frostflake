@@ -86,8 +86,10 @@ async function openNote(page, path) {
   await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null);
 }
 async function fullGrid(page) {
-  await page.getByRole("button", { name: "Full screen", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Table" });
+  // The bar shows with the pointer over the table.
+  await page.locator(".preview .note-table").first().hover();
+  await page.getByRole("button", { name: "Open in Grid", exact: true }).click();
+  const dialog = page.getByRole("region", { name: "Workbook" });
   await dialog.waitFor();
   return dialog;
 }

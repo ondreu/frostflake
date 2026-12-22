@@ -1,37 +1,49 @@
-<!doctype html><meta charset="utf-8"><main><h2>Quick capture</h2><label for="capture-text">Add a note to Inbox</label><textarea id="capture-text" rows="3" placeholder="Write a quick note"></textarea><button id="capture" type="button">Capture</button><p id="status" role="status"></p><div id="actions"></div></main><script>
+<!doctype html><meta charset="utf-8"><main id="card" aria-busy="true"><h2>Quick capture</h2><textarea id="capture-text" data-ui="field" rows="3" aria-label="Write a quick note" placeholder="Write a quick note"></textarea><div data-ui="actions"><button id="capture" data-ui="primary">Capture</button><span id="saved" data-ui="actions"></span></div><p id="status" role="status" data-ui="empty" hidden></p></main><script>
 const $ = id => document.getElementById(id);
-const make = (tag, text, attrs = {}) => {
+const make = (tag, part, text, attrs = {}) => {
   const node = document.createElement(tag);
+  if (part) node.setAttribute("data-ui", part);
   for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
   if (text !== undefined) node.textContent = text;
   return node;
 };
-const button = (parent, text, handler, attrs = {}) => {
-  const node = make("button", text, attrs);
-  parent.appendChild(node);
-  if (handler) node.addEventListener("click", handler);
-  return node;
-};
-const line = (parent, text) => parent.appendChild(make("p", text));
-const clear = node => { node.textContent = ""; };
-const fail = (node, error) => { node.textContent = error && error.message ? error.message : "Unable to load this card."; };
-
-
-const input = $("capture-text"), status = $("status"), actions = $("actions");
-$("capture").addEventListener("click", async () => {
+const add = (parent, ...nodes) => { for (const node of nodes) parent.appendChild(node); return parent; };
+const button = (part, text, run, attrs) => { const node = make("button", part, text, attrs); node.addEventListener("click", run); return node; };
+const show = (node, yes) => { if (yes) node.removeAttribute("hidden"); else node.setAttribute("hidden", ""); };
+const say = text => { $("status").textContent = text; show($("status"), Boolean(text)); };
+const problem = error => say(error && error.message ? error.message : "This card could not load.");
+const open = token => () => { frostflake.action.openNote({ token }).catch(problem); };
+const ready = () => $("card").setAttribute("aria-busy", "false");
+let turn = 0;
+const input = $("capture-text"), saved = $("saved");
+async function capture() {
   const text = input.value.trim();
-  if (!text) { status.textContent = "Write something first."; return; }
-  status.textContent = "Saving…";
+  if (!text) { say("Write something first."); return; }
+  const mine = ++turn;
+  saved.textContent = ""; say("Saving…");
   try {
     const result = await frostflake.action.captureInbox({ text });
-    input.value = "";
-    status.textContent = result && result.warning ? result.warning
-      : result && result.inboxFiled === false ? "Captured, but could not add it to Inbox." : "Saved to Inbox.";
-    clear(actions);
-    if (result && result.token) button(actions, "Open captured note", () => frostflake.action.openNote({ token: result.token }));
+    if (input.value.trim() === text) input.value = "";
+    if (mine !== turn) return;
+    say(result.warning || (result.inboxFiled === false ? "Saved, but could not add it to Inbox." : "Saved to Inbox."));
+    if (result.token) add(saved, button("link", "Open captured note", open(result.token)));
+  } catch (error) {
+    if (error && error.message === "Permission denied.") say("Not allowed — nothing was saved."); else problem(error);
   }
-  catch (error) { fail(status, error); }
-});
+}
+input.addEventListener("submit", capture);
+input.addEventListener("input", () => { if (input.value) { say(""); saved.textContent = ""; } });
+$("capture").addEventListener("click", capture);
+async function load() {
+  try {
+    const writable = await frostflake.host.canWrite();
+    show(input, writable); show($("capture"), writable);
+    if (!writable) say("This vault is read-only.");
+  } catch (error) { problem(error); }
+  ready();
+}
+document.addEventListener("refresh", load);
+void load();
 </script>
 <script type="application/json" data-frostflake-state="ndjson">
 </script>

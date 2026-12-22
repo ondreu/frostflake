@@ -1,4 +1,4 @@
-
+import type { IconName } from "./icons";
 export type HearthTemplateId =
   | "tasks" | "notes" | "quick-capture" | "daily-note" | "selected-note"
   | "pinned-notes" | "habit" | "habit-csv" | "upcoming" | "resurface";
@@ -8,179 +8,78 @@ export type HearthLibraryTemplate = Readonly<{
   title: string;
   description: string;
   source: string;
+  icon?: IconName;
   profile?: "preact-htm";
 }>;
 
-const DATA_SECTION = `\n<script type="application/json" data-frostflake-state="ndjson">\n</script>\n`;
-const SCRIPT_HEAD = String.raw`
-const $ = id => document.getElementById(id);
-const make = (tag, text, attrs = {}) => {
-  const node = document.createElement(tag);
-  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
-const button = (parent, text, handler, attrs = {}) => {
-  const node = make("button", text, attrs);
-  parent.appendChild(node);
-  if (handler) node.addEventListener("click", handler);
-  return node;
-};
-const line = (parent, text) => parent.appendChild(make("p", text));
-const clear = node => { node.textContent = ""; };
-const fail = (node, error) => { node.textContent = error && error.message ? error.message : "Unable to load this card."; };
-`;
+import { habit, habitCsv, readHabitSetup } from "./hearth-habit-template.ts";
+import { lookBack, pinnedNotes, selectedNote, thisWeek } from "./hearth-card-sources.ts";
 
-function artifact(markup: string, app: string, state = true): string {
-  return `<!doctype html><meta charset="utf-8"><main>${markup}</main><script>${SCRIPT_HEAD}\n${app}</script>${state ? DATA_SECTION : ""}`;
+import tasks from "../../../crates/pkm-core/src/hearth_templates/tasks.html?raw";
+import notes from "../../../crates/pkm-core/src/hearth_templates/notes.html?raw";
+import capture from "../../../crates/pkm-core/src/hearth_templates/quick-capture.html?raw";
+import daily from "../../../crates/pkm-core/src/hearth_templates/daily-note.html?raw";
+
+/**
+ * Marks of the untouched built-in cards from before December 22, 2026. A card
+ * that still holds one of them shows the current version of the same card. The
+ * mark is not a trust check: it only picks a source this app ships, in memory,
+ * and the saved file is never rewritten.
+ */
+const EARLIER: Record<string, readonly number[]> = {
+  tasks: [6862722329806372],
+  notes: [2675571665235404, 209849021809601],
+  "quick-capture": [2291785496618071, 8283320190655708],
+  "daily-note": [7655342819776058],
+  "selected-note": [247724658159498],
+  "pinned-notes": [6396665696860667],
+  habit: [5459452699424890],
+  "habit-csv": [2843756983542887],
+  upcoming: [2769184988645899],
+  resurface: [1345987234347285],
+};
+
+function mark(text: string): number {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return 4294967296 * (2097151 & b) + (a >>> 0);
 }
 
-import { habit, habitCsv } from "./hearth-habit-template.ts";
-
-import tasksSource from "../../../crates/pkm-core/src/hearth_templates/tasks.html?raw";
-import notesSource from "../../../crates/pkm-core/src/hearth_templates/notes.html?raw";
-import captureSource from "../../../crates/pkm-core/src/hearth_templates/quick-capture.html?raw";
-import dailySource from "../../../crates/pkm-core/src/hearth_templates/daily-note.html?raw";
-
-const tasks = tasksSource;
-const notes = notesSource.replace('<label for="source">Notes</label>', '<label for="source">Show</label>');
-const capture = captureSource
-  .replace('status.textContent = "Saving…";', 'status.textContent = "Waiting for you to allow this…";')
-  .replace('catch (error) { fail(status, error); }',
-    'catch (error) { if (error && error.message === "Permission denied.") status.textContent = "Not allowed — nothing was saved."; else fail(status, error); }');
-const daily = dailySource;
-
-// Vaults created on current main were seeded straight from the raw Rust
-// includes, before the copy overrides above existed. Keep that spelling valid
-// and upgrade it in memory to the current trusted source so existing vaults
-// recover without a manual edit. The NDJSON state body is never rewritten.
-const upgradeNotesSeed = (source: string) =>
-  source.replace('<label for="source">Notes</label>', '<label for="source">Show</label>');
-const upgradeCaptureSeed = (source: string) => source
-  .replace('status.textContent = "Saving…";', 'status.textContent = "Waiting for you to allow this…";')
-  .replace('catch (error) { fail(status, error); }',
-    'catch (error) { if (error && error.message === "Permission denied.") status.textContent = "Not allowed — nothing was saved."; else fail(status, error); }');
-
-const LEGACY_SEEDS: Partial<Record<HearthTemplateId, { raw: string; upgrade: (source: string) => string }>> = {
-  notes: { raw: notesSource, upgrade: upgradeNotesSeed },
-  "quick-capture": { raw: captureSource, upgrade: upgradeCaptureSeed },
-};
-
-function legacySeed(id: string | undefined) {
-  return id && Object.hasOwn(LEGACY_SEEDS, id) ? LEGACY_SEEDS[id as HearthTemplateId] : undefined;
-}
-
-/** Is this source the raw Rust seed a brand-new vault wrote to disk? */
+/** Is this an untouched earlier version of the built-in card? */
 export function isLegacyHearthSeed(id: string | undefined, source: string): boolean {
-  const seed = legacySeed(id);
-  if (!seed) return false;
+  if (!id || !Object.hasOwn(EARLIER, id)) return false;
   const actual = hearthSourceWithoutState(source);
-  const raw = hearthSourceWithoutState(seed.raw);
-  return actual !== null && raw !== null && actual === raw;
+  return actual !== null && EARLIER[id].includes(mark(actual));
 }
 
-/** Return the current trusted source for a stored raw seed; leave all other sources byte-identical. */
+/** The current source for an untouched earlier built-in card; every other source stays byte-identical. */
 export function normalizeHearthTemplateSource(id: string | undefined, source: string): string {
-  const seed = legacySeed(id);
-  return seed && isLegacyHearthSeed(id, source) ? seed.upgrade(source) : source;
+  return isLegacyHearthSeed(id, source) ? getHearthTemplate(id)!.source : source;
 }
-
-const selectedNote = artifact(
-  `<h2>Selected note</h2><p id="status">Choose a note in the workspace.</p><div id="preview"></div><div id="actions"></div><button id="refresh" type="button">Refresh</button>`,
-  String.raw`
-const status = $("status"), preview = $("preview"), actions = $("actions");
-async function load() {
-  clear(preview); clear(actions);
-  try {
-    const note = await frostflake.query.selectedNote({});
-    if (!note) { status.textContent = "Choose a note in the workspace."; return; }
-    status.textContent = note.title;
-    if (note.preview) line(preview, note.preview);
-    button(actions, "Open note", () => frostflake.action.openNote({ token: note.token }));
-  } catch (error) { fail(status, error); }
-}
-$("refresh").addEventListener("click", load);
-`, false,
-);
-
-const pinned = artifact(
-  `<h2>Pinned notes</h2><p id="status">Choose refresh to load pinned notes.</p><div id="rows"></div><button id="refresh" type="button">Load pinned notes</button>`,
-  String.raw`
-const status = $("status"), rows = $("rows");
-async function load() {
-  clear(rows); status.textContent = "Loading pins…";
-  try {
-    const notes = await frostflake.query.pinnedNotes({});
-    status.textContent = notes.length ? "" : "No pinned notes.";
-    for (const note of notes) button(rows, note.title, () => frostflake.action.openNote({ token: note.token }), { style: "display:block;width:100%;text-align:left;padding:8px" });
-  } catch (error) { fail(status, error); }
-}
-$("refresh").addEventListener("click", load);
-`,
-);
-
-const upcoming = artifact(
-  `<h2>Upcoming dates</h2><p id="status">Choose refresh to scan recent note properties.</p><div id="rows"></div><button id="refresh" type="button">Check dates</button>`,
-  String.raw`
-const status = $("status"), rows = $("rows");
-async function load() {
-  clear(rows); status.textContent = "Checking recent notes…";
-  try {
-    const notes = await frostflake.query.recentNotes({});
-    let found = 0;
-    for (const note of notes.slice(0, 12)) {
-      const properties = await frostflake.query.frontmatter({ token: note.token });
-      for (const [key, value] of Object.entries(properties)) {
-        if (typeof value === "string" && /date|birthday|due|review/i.test(key)) {
-          line(rows, note.title + " · " + key + ": " + value); found++;
-        }
-      }
-    }
-    status.textContent = found ? "From recent note properties" : "No upcoming dates found in recent notes.";
-  } catch (error) { fail(status, error); }
-}
-$("refresh").addEventListener("click", load);
-`,
-);
-
-const resurface = artifact(
-  `<h2>Resurface a note</h2><p id="status">Find something to revisit.</p><div id="preview"></div><div id="actions"></div><button id="another" type="button">Show another</button>`,
-  String.raw`
-const status = $("status"), preview = $("preview"), actions = $("actions");
-let lastToken = "";
-async function load() {
-  clear(preview); clear(actions); status.textContent = "Looking for a note…";
-  try {
-    const notes = await frostflake.query.recentNotes({});
-    const candidates = notes.filter(note => note.token !== lastToken);
-    if (!candidates.length) { status.textContent = "No other recent notes to resurface."; return; }
-    const note = candidates[Math.floor(Math.random() * candidates.length)];
-    lastToken = note.token; status.textContent = note.title;
-    const properties = await frostflake.query.frontmatter({ token: note.token });
-    const previewText = Object.keys(properties).length ? Object.entries(properties).map(([key, value]) => key + ": " + value).join(" · ") : "A note from your recent notes.";
-    line(preview, previewText);
-    button(actions, "Open note", () => frostflake.action.openNote({ token: note.token }));
-  } catch (error) { fail(status, error); }
-}
-$("another").addEventListener("click", load);
-`,
-);
 
 export const HEARTH_TEMPLATES: readonly HearthLibraryTemplate[] = [
-  { id: "tasks", title: "Tasks", description: "Open tasks across your vault.", source: tasks },
-  { id: "notes", title: "Notes", description: "Open recent notes.", source: notes },
-  { id: "quick-capture", title: "Quick capture", description: "Add a thought to Inbox.", source: capture },
-  { id: "daily-note", title: "Daily note", description: "Preview and open today’s note.", source: daily },
-  { id: "selected-note", title: "Selected note", description: "Preview the note selected in the workspace.", source: selectedNote },
-  { id: "pinned-notes", title: "Pinned notes", description: "Open pinned notes.", source: pinned },
-  { id: "habit", title: "Habit tracker · Daily notes", description: "Setup choice: keep ticks in daily-note frontmatter, portable to Obsidian and Bases.", source: habit },
-  { id: "habit-csv", title: "Habit tracker · CSV file", description: "Setup choice: keep ticks in Attachments/habits.csv (create the file with a date,run:read header first).", source: habitCsv },
-  { id: "upcoming", title: "Upcoming dates", description: "Find dates in recent note properties.", source: upcoming },
-  { id: "resurface", title: "Resurface a note", description: "Pick a note from your recent activity.", source: resurface },
+  { id: "tasks", title: "Tasks", icon: "tasks", description: "What is due, from every note. Tick it off here.", source: tasks },
+  { id: "daily-note", title: "Daily note", icon: "calendar", description: "Today at a glance, with a line to add to it.", source: daily },
+  { id: "quick-capture", title: "Quick capture", icon: "inbox", description: "Write a thought and send it to Inbox.", source: capture },
+  { id: "notes", title: "Notes", icon: "history", description: "The notes you opened last or open most.", source: notes },
+  { id: "upcoming", title: "This week", icon: "board", description: "Seven days with their tasks and daily notes.", source: thisWeek },
+  { id: "habit", title: "Habits", icon: "check", description: "Tick a few habits each day and keep the streak.", source: habit },
+  { id: "pinned-notes", title: "Pinned notes", icon: "pin", description: "Your pinned notes, in your order.", source: pinnedNotes },
+  { id: "selected-note", title: "Note", icon: "file", description: "The first lines of one note you choose.", source: selectedNote },
+  { id: "resurface", title: "Look back", icon: "refresh", description: "A note from a year, month or week ago, or an older one.", source: lookBack },
 ];
 
+/** The Habits card whose ticks live in a table file; the Habits setup offers it. */
+const HABIT_FILE: HearthLibraryTemplate = { ...HEARTH_TEMPLATES.find(({ id }) => id === "habit")!, id: "habit-csv", source: habitCsv };
+
 export function getHearthTemplate(id: string | undefined): HearthLibraryTemplate | undefined {
-  return HEARTH_TEMPLATES.find((template) => template.id === id);
+  return id === HABIT_FILE.id ? HABIT_FILE : HEARTH_TEMPLATES.find((template) => template.id === id);
 }
 
 const STATE_OPEN = '<script type="application/json" data-frostflake-state="ndjson">';
@@ -212,6 +111,9 @@ export function hearthSourceWithoutState(source: string): string | null {
 export function isTrustedHearthTemplate(id: string | undefined, source: string): boolean {
   const template = getHearthTemplate(id);
   if (!template) return false;
+  if (id === "habit" || id === "habit-csv") {
+    if (readHabitSetup(source)?.target === (id === "habit" ? "daily" : "csv")) return true;
+  }
   const actual = hearthSourceWithoutState(source);
   const expected = hearthSourceWithoutState(template.source);
   return actual !== null && expected !== null

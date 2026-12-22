@@ -1,0 +1,153 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import type { FormatMark } from "./format-bar";
+import type { BlockKindTarget } from "./host";
+import { t } from "./i18n";
+import { Icon, iconFor, type IconName } from "./icons";
+import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
+import { PhoneTools, hideKeyboard, useFieldFocus, type PhoneTool } from "./phone-tools";
+import { SLASH_ITEMS } from "./slash-menu";
+
+export type PhoneBlockAction = "moveUp" | "moveDown" | "duplicate" | "delete";
+
+const STYLES: { kind: BlockKindTarget; label: string }[] = [
+  { kind: "paragraph", label: t("block.paragraph", "Text") },
+  ...[1, 2, 3, 4, 5, 6].map((heading) => ({ kind: { heading }, label: t("block.headingN", "Heading {level}", { level: heading }) })),
+  { kind: "bulletList", label: t("block.bullets", "Bulleted list") },
+  { kind: "numberedList", label: t("block.numbers", "Numbered list") },
+  { kind: "task", label: t("block.task", "Task") },
+  { kind: "quote", label: t("block.quote", "Quote") },
+];
+const INSERTS = ["table", "code", "divider", "math", "mermaid"];
+const key = (kind: BlockKindTarget | null | undefined) => !kind ? "" : typeof kind === "string" ? kind : `heading:${kind.heading}`;
+const today = () => {
+  const now = new Date();
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+};
+
+/** The phone's formatting toolbar for the note itself: shown on the keyboard while the note has focus. */
+export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkNote, attach, comment, clearMarks, undo, redo,
+  canUndo, canRedo, openBlockMenu, current, active = [], suggest, indent, blockAction, canMove }: {
+  root: RefObject<HTMLElement | null>;
+  mark: (name: FormatMark) => void;
+  transform: (target: BlockKindTarget) => void;
+  insertBlock: (source: string) => void;
+  insertText: (text: string) => void;
+  applyLink: (url: string, embed: boolean) => void;
+  linkNote: (path: string) => void;
+  attach?: (files: File[]) => void;
+  comment?: () => void;
+  clearMarks: () => void;
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  openBlockMenu: () => void;
+  current: BlockKindTarget | null;
+  active?: FormatMark[];
+  suggest?: () => Promise<string[]>;
+  indent: (direction: 1 | -1) => void;
+  blockAction: (action: PhoneBlockAction) => void;
+  canMove: { up: boolean; down: boolean };
+}) {
+  const visible = useFieldFocus((element) => element.classList.contains("ProseMirror") && !!root.current?.contains(element));
+  const [sheet, setSheet] = useState<"insert" | "style" | "link" | "embed" | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const icon = (name: IconName) => <Icon name={name} />;
+  const markTool = (name: FormatMark, label: string, glyph: IconName): PhoneTool =>
+    ({ id: name, name: label, label: icon(glyph), pressed: active.includes(name), run: () => mark(name) });
+  const rows: PhoneTool[][] = [
+    [
+      { id: "insert", name: t("format.insert", "Insert"), label: icon("plus"), menu: true, run: () => setSheet("insert") },
+      { id: "style", name: t("format.styleBlock", "Style and block"), label: "Aa", menu: true, run: () => setSheet("style") },
+      markTool("strong", t("format.bold", "Bold"), "bold"),
+      { id: "task", name: t("block.task", "Task"), label: icon("tasks"), pressed: current === "task", run: () => transform(current === "task" ? "paragraph" : "task") },
+      { id: "list", name: t("block.bullets", "Bulleted list"), label: icon("list"), pressed: current === "bulletList", run: () => transform(current === "bulletList" ? "paragraph" : "bulletList") },
+      { id: "link", name: t("format.link", "Link"), label: icon("link"), menu: true, run: () => setSheet("link") },
+      { id: "undo", name: t("format.undo", "Undo"), label: icon("undo"), disabled: !canUndo, run: undo },
+      { id: "keyboard", name: t("tools.hideKeyboard", "Hide keyboard"), label: icon("keyboard"), run: hideKeyboard },
+    ],
+    [
+      markTool("em", t("format.italic", "Italic"), "italic"),
+      markTool("del", t("format.strike", "Strikethrough"), "strike"),
+      markTool("code", t("format.inlineCode", "Inline code"), "code"),
+      { id: "outdent", name: t("format.outdent", "Outdent"), label: <Icon name="chevron" className="back-icon" />, run: () => indent(-1) },
+      { id: "indent", name: t("format.indent", "Indent"), label: icon("chevron"), run: () => indent(1) },
+      ...(attach ? [{ id: "image", name: t("format.attachment", "Insert image or file"), label: icon("image"), run: () => file.current?.click() }] : []),
+      ...(comment ? [{ id: "comment", name: t("comments.onSelection", "Comment on selection"), label: icon("comment"), run: comment }] : []),
+      { id: "redo", name: t("format.redo", "Redo"), label: icon("redo"), disabled: !canRedo, run: redo },
+    ],
+  ];
+  const close = () => setSheet(null);
+  const inserts: SheetItem[] = [
+    ...(attach ? [{ id: "image", label: t("format.imageOrFile", "Image or file"), icon: "image" as const, onSelect: () => file.current?.click() }] : []),
+    { id: "embed", label: t("format.embed", "Insert embed"), icon: "panel", onSelect: () => window.setTimeout(() => setSheet("embed"), 0) },
+    ...INSERTS.flatMap((id): SheetItem[] => {
+      const item = SLASH_ITEMS.find((each) => each.id === id);
+      return item ? [{ id, label: item.label, icon: iconFor(item.icon), onSelect: () => insertBlock(item.insert) }] : [];
+    }),
+    { id: "today", label: t("format.today", "Today's date"), icon: "calendar", hint: today(), onSelect: () => insertText(today()) },
+    { id: "blocks", label: t("format.allBlocks", "All blocks…"), icon: "dots", onSelect: openBlockMenu },
+  ];
+  return <>
+    {visible && !sheet && <PhoneTools label={t("format.toolbar", "Formatting")} rows={rows} />}
+    {attach && <input ref={file} type="file" multiple hidden onChange={(event) => {
+      attach(Array.from(event.currentTarget.files ?? []));
+      event.currentTarget.value = "";
+    }} />}
+    {sheet === "insert" && <SheetMenu title={t("format.insert", "Insert")} items={inserts} onClose={() => setSheet((now) => now === "insert" ? null : now)} />}
+    {sheet === "style" && <PhoneSheet title={t("format.styleBlock", "Style and block")} onClose={close}>
+      <div className="sheet-chips" role="group" aria-label={t("format.blockStyle", "Block style")}>
+        {STYLES.map(({ kind, label }) => <button key={label} type="button" className="sheet-chip" aria-pressed={key(kind) === key(current)}
+          onClick={() => { transform(kind); close(); }}>{label}</button>)}
+      </div>
+      <div className="sheet-menu" role="group" aria-label={t("block.options", "Block options")}>
+        <button type="button" onClick={() => { clearMarks(); close(); }}>{icon("x")}<span>{t("format.clear", "Clear formatting")}</span></button>
+        <button type="button" disabled={!canMove.up} onClick={() => { blockAction("moveUp"); close(); }}>{icon("arrowUp")}<span>{t("block.moveUp", "Move up")}</span></button>
+        <button type="button" disabled={!canMove.down} onClick={() => { blockAction("moveDown"); close(); }}><Icon name="arrowUp" className="flip-icon" /><span>{t("block.moveDown", "Move down")}</span></button>
+        <button type="button" onClick={() => { blockAction("duplicate"); close(); }}>{icon("file")}<span>{t("block.duplicate", "Duplicate")}</span></button>
+        <button type="button" className="danger" onClick={() => { blockAction("delete"); close(); }}>{icon("trash")}<span>{t("block.delete", "Delete block")}</span></button>
+      </div>
+    </PhoneSheet>}
+    {(sheet === "link" || sheet === "embed") && <LinkSheet embed={sheet === "embed"} suggest={suggest} onClose={close}
+      onUrl={(url) => { applyLink(url, false); close(); }}
+      onPath={(path) => { if (sheet === "embed") applyLink(path, true); else linkNote(path); close(); }} />}
+  </>;
+}
+
+/** Link to a note by name, or to a web address; embeds take a file of the vault. */
+function LinkSheet({ embed, suggest, onUrl, onPath, onClose }: {
+  embed: boolean; suggest?: () => Promise<string[]>; onUrl: (url: string) => void; onPath: (path: string) => void; onClose: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [paths, setPaths] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    void suggest?.().then((next) => { if (live) setPaths(next); }, () => {});
+    return () => { live = false; };
+    // The list is read once, when the sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const wanted = text.trim();
+  const url = !embed && /^([a-z][a-z0-9+.-]*:|\/\/|www\.)/i.test(wanted);
+  const found = url ? [] : paths.filter((path) => (embed ? /\.(md|canvas|excalidraw|base|png|jpe?g|gif|webp|svg|pdf)$/i : /\.md$/i).test(path))
+    .filter((path) => path.toLowerCase().includes(wanted.toLowerCase())).slice(0, 8);
+  const title = embed ? t("format.embed", "Insert embed") : t("format.link", "Link");
+  return <PhoneSheet title={title} onClose={onClose}>
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      if (url) onUrl(/^www\./i.test(wanted) ? `https://${wanted}` : wanted);
+      else if (found[0]) onPath(found[0]);
+    }}>
+      <input className="sheet-field" autoFocus value={text} onChange={(event) => setText(event.currentTarget.value)} spellCheck={false} autoCapitalize="off"
+        aria-label={embed ? t("format.embedPath", "Vault path") : t("format.linkTarget", "Note name or web address")}
+        placeholder={embed ? t("format.embedPath", "Vault path") : t("format.linkTarget", "Note name or web address")} />
+      <div className="sheet-menu">
+        {url && <button type="submit"><Icon name="link" /><span>{t("format.linkTo", "Link to {address}", { address: wanted })}</span></button>}
+        {found.map((path) => <button key={path} type="button" onClick={() => onPath(path)}>
+          <Icon name="file" /><span>{path.split("/").pop()?.replace(/\.md$/i, "")}</span><small>{path.split("/").slice(0, -1).join("/")}</small></button>)}
+        {!url && wanted && !found.length && <p className="instruction">{t("format.linkNone", "No note matches. Type a web address starting with https:// to link outside.")}</p>}
+      </div>
+    </form>
+  </PhoneSheet>;
+}

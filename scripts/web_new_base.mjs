@@ -250,17 +250,15 @@ try {
     await page.keyboard.press("Escape");
   });
 
-  await check("phone width keeps the New base entry reachable above the dock", async () => {
+  await check("phone width keeps the New base entry in the explorer's menu", async () => {
     await page.setViewportSize({ width: 412, height: 915 });
     await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
-    await page.locator("[data-explorer-new]").waitFor();
-    await page.locator("[data-explorer-new]").click();
-    const entry = page.locator('[data-command="newBase"]');
+    await page.locator(".phone-list").getByRole("button", { name: "More", exact: true }).click();
+    const entry = page.locator('[data-sheet-item="newBase"]');
     await entry.waitFor();
-    assert.equal(await entry.isVisible(), true);
-    const [box, dock] = [await entry.boundingBox(), await page.locator(".phone-dock").boundingBox()];
-    assert.ok(box && dock && box.y + box.height <= dock.y + 2,
-      `New base entry is hidden by the phone dock: ${JSON.stringify({ box, dock })}`);
+    await page.waitForTimeout(400);
+    const box = await entry.boundingBox();
+    assert.ok(box && box.height >= 44 && box.y + box.height <= 915, `New base entry is off screen: ${JSON.stringify(box)}`);
     await page.screenshot({ path: join(evidence, "phone-dark-new-base.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
     await page.evaluate(() => {

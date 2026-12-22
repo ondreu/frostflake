@@ -103,7 +103,7 @@ async function stroke(page, from, to) {
   await page.mouse.move(box.x + box.width * to[0], box.y + box.height * to[1], { steps: 8 });
   await page.mouse.up();
 }
-const back = (page, phone) => (phone ? page.getByRole("button", { name: "Back" }).first() : page.locator("[data-drawing-back]")).click();
+const back = (page, phone) => (phone ? page.getByRole("button", { name: "Back", exact: true }).first() : page.locator("[data-drawing-back]")).click();
 const menu = (page) => page.locator(".drawing-canvas .main-menu-trigger").click();
 
 async function run(phone, dark) {

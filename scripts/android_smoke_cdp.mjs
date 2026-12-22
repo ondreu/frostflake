@@ -171,14 +171,13 @@ async function openSource(marker) {
         await evaluate(clickByText("Smoke"));
         await waitFor("document.querySelector('.phone-list') !== null || document.querySelector('.phone-dock') !== null", "the phone shell after reopening the vault", 30000);
       }
-      // The dock can reopen on a non-Explorer tab; Search lives in Explorer.
+      // The dock can reopen on another tab; the Explorer has a Search button.
       if (!(await evaluate("document.querySelector('.phone-list') !== null"))) {
         await evaluate(clickByText("Explorer"));
         await waitFor("document.querySelector('.phone-list') !== null", "the Explorer tab after reload", 15000);
       }
     }
-    // The dock can open on a different tab (Tasks/Inbox); Search lives in
-    // the Explorer header, so switch to that tab first.
+    // The dock can open on a different tab; the Explorer has a Search button.
     if (!(await evaluate("document.querySelector('button[aria-label=\"Search\"]') !== null"))) {
       await evaluate(clickByText("Explorer"));
       await waitFor("document.querySelector('.phone-list') !== null", "the Explorer tab", 15000);

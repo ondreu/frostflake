@@ -104,6 +104,21 @@ class Mcp {
   }
 }
 
+/** Opens the Grid of the first table in the note. */
+const openGrid = async (page) => {
+  const table = page.locator(".preview .note-table").first();
+  await table.waitFor();
+  await table.hover();
+  await table.getByRole("button", { name: "Open in Grid", exact: true }).click();
+};
+const openAddFormula = async (page) => {
+  // The table's bar mounts a frame after the unit wrapper; its menu holds "Add formula".
+  const table = page.locator(".preview .note-table").first();
+  await table.waitFor();
+  await table.hover();
+  await table.locator(".embed-more").click();
+  await page.locator('[data-menu-item="formula"]').click();
+};
 async function serve() {
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
   const server = createServer(async (request, response) => {
@@ -2090,7 +2105,7 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
-  await page.getByLabel("Row 1, column 2").press("Tab");
+  await page.getByLabel("Row 1, column 2").blur();
   slice = slice.replace("| Valve | 2 |", "| Valve | 5 |");
   await waitForBytes(page, SLICE, encode(slice));
   // Enter splits the paragraph at the caret; typing goes on in the new one.
@@ -2131,7 +2146,7 @@ async function scenario(kind, url, workspace) {
   const tableRows = page.locator(".preview .u-table tbody tr");
   await tableRows.last().hover();
   await tableRows.last().locator(".table-row-handle .table-handle-trigger").click();
-  await page.locator(".table-handle-menu[role=menu]").getByRole("menuitem", { name: "Insert row below", exact: true }).click();
+  await page.locator(".pop-menu[role=menu]").getByRole("menuitem", { name: "Insert row below", exact: true }).click();
   await page.waitForTimeout(300);
   slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n| | |\r\n");
   await waitForBytes(page, SLICE, encode(slice));
@@ -2146,14 +2161,14 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, TABLE, "preview");
-  assert.equal(await page.locator(".preview .table-tools button.secondary").count(), 0,
-    "the in-note table does not show large action buttons");
+  assert.equal(await page.locator(".preview .table-tools, .preview .table-context-actions").count(), 0,
+    "the in-note table has no toolbars of its own");
   await page.getByRole("button", { name: "Add row", exact: true }).waitFor({ state: "attached" });
   await page.getByRole("button", { name: "Add column", exact: true }).waitFor({ state: "attached" });
   await page.locator('.preview [data-cell="2:1"]').click();
   await page.getByLabel("Row 2, column 2").fill("1");
-  // Tab at the last cell commits without inserting a row. Enter now moves down.
-  await page.getByLabel("Row 2, column 2").press("Tab");
+  // Leaving the cell saves it. (Tab here would go on into a new row.)
+  await page.getByLabel("Row 2, column 2").blur();
   const oneCell = tableText.replace("| Pump |  |", "| Pump | 1 |");
   await waitForBytes(page, TABLE, encode(oneCell));
   // Tab saves and moves to the next cell; a pipe is escaped.
@@ -2174,7 +2189,7 @@ async function scenario(kind, url, workspace) {
   // Markdown tables no longer have a formula bar (formulas live in CSV).
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
-  await page.getByRole("button", { name: "Open grid" }).click();
+  await openGrid(page);
   const tableView = page.getByRole("region", { name: "Workbook" });
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
@@ -2203,7 +2218,7 @@ async function scenario(kind, url, workspace) {
   assert.ok(withRow.includes("| =literal | 3 |"));
   assert.ok(withRow.startsWith("\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n"));
   assert.ok(withRow.endsWith("\r\nAfter.\r\n"));
-  await page.getByRole("button", { name: "Open grid" }).click();
+  await openGrid(page);
   const formulaGrid = page.getByRole("region", { name: "Workbook", exact: true });
   await formulaGrid.locator('[data-grid-cell="B3"]').click();
   await formulaGrid.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
@@ -2252,7 +2267,7 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row 2, column 1").fill("Pump big");
   await page.getByLabel("Row 2, column 1").press("Tab");
   await page.getByLabel("Row 2, column 2").fill("4");
-  await page.getByLabel("Row 2, column 2").press("Tab");
+  await page.getByLabel("Row 2, column 2").blur();
   await page.evaluate(() => window.releaseEdit());
   await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")
     .replace("| Pump | 1 |", "| Pump big | 4 |")));
@@ -2778,7 +2793,7 @@ async function seeded(kind, url) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "d5353982b03f1909387907a4eff4e06f75f542eace172925a8bdcc44db4f4eff");
+    assert.equal(folderHash.digest("hex"), "36b73514d34f79fd219392ebe6caa239107b28782f8e1f98ada96daf17afc63c");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {
@@ -3633,7 +3648,8 @@ async function createImport(kind, url) {
       "folder import skipped the hidden entry",
     );
 
-    // A PDF embed shows its first page and an audio embed a player, rather
+    // A PDF embed shows its first page and an audio embed a player (these two
+    // cannot be read, so a row that says so), rather
     // than a plain link.
     await page.evaluate(async () => {
       const store = window.pkmSpike.store;
@@ -3649,9 +3665,9 @@ async function createImport(kind, url) {
     // The loop above embedded loop1..10 PDFs in the previous note, and the
     // preview still holds them while this note loads; scope the waits to
     // this note's own embeds (the strict-mode locator otherwise matches
-    // every accumulated att-pdf frame, as the gate commit shows too).
-    await page.locator('iframe.att-pdf[title="show.pdf"]').waitFor({ timeout: 20000 });
-    await page.locator("audio.att-media").first().waitFor({ timeout: 20000 });
+    // every accumulated PDF, as the gate commit shows too).
+    await page.locator('[data-pdf-embed$="show.pdf"], [data-file-row$="show.pdf"]').waitFor({ timeout: 20000 });
+    await page.locator('[data-sound], [data-file-row$="tone.mp3"]').first().waitFor({ timeout: 20000 });
     assert.equal(await page.evaluate(() => document.querySelectorAll("a[href*='show.pdf']").length), 0,
       "the PDF embed is a preview, not a bare link");
     await context.close();
@@ -4455,8 +4471,7 @@ async function markdownGrid(kind, url) {
     await putExternal(page, path, encode(original));
     await page.reload();
     await openNote(page, path, "preview");
-    const opener = page.getByRole("button", { name: "Open grid", exact: true });
-    await opener.click();
+    await openGrid(page);
     const dialog = page.getByRole("region", { name: "Workbook", exact: true });
     const table = dialog.getByRole("grid", { name: "Table" });
     await table.locator('[data-grid-cell="A2"]').click();
@@ -4497,7 +4512,7 @@ async function markdownGrid(kind, url) {
     const firstBodyRow = page.locator('.preview .u-table tbody tr').first();
     await firstBodyRow.hover();
     await firstBodyRow.locator('.table-row-handle .table-handle-trigger').click();
-    await page.locator('.table-handle-menu[role=menu]').getByRole("menuitem", { name: "Insert row below", exact: true }).click();
+    await page.locator('.pop-menu[role=menu]').getByRole("menuitem", { name: "Insert row below", exact: true }).click();
     await page.locator('.preview [data-cell="2:0"]').waitFor();
     const after = (await exportStore(page))[path].toString("utf8");
     assert.ok(after.startsWith("\uFEFF# Grid fixture\r\n\r\n| Qty | Total |\r\n|--:|--:|"));
@@ -4574,19 +4589,19 @@ async function csvTables(kind, url) {
     await putExternal(page, blockPath, encode(blockSource));
     await page.reload();
     await openNote(page, blockPath, "preview");
-    await page.waitForFunction(() => document.querySelector("[data-csv-block]")
+    await page.waitForFunction(() => document.querySelector("[data-csv-table]")
       || document.querySelector(".preview .notice"));
     const blockNotice = await page.locator(".preview .notice").textContent().catch(() => null);
     assert.equal(blockNotice, null, `CSV block did not render: ${blockNotice}; errors: ${JSON.stringify(page.errors)}`);
-    const grid = page.locator('[data-csv-block="0"]');
+    const grid = page.locator('[data-csv-table="0"]');
     await grid.waitFor();
-    const cell = grid.locator('[data-row="1"][data-column="1"]');
+    const cell = grid.locator('[data-csv-cell="1:1"]');
     await cell.click();
-    await cell.press("Enter");
-    await grid.locator("input.cell-input").fill("=2*3");
-    await grid.locator("input.cell-input").press("Enter");
+    await grid.locator("[contenteditable=true]").fill("=2*3");
+    await grid.locator("[contenteditable=true]").press("Enter");
+    await grid.locator("[contenteditable=true]").press("Escape");
     await waitForBytes(page, blockPath, encode(blockSource.replace("Pump,2", "Pump,=2*3")));
-    const computed = grid.locator('[data-row="1"][data-column="1"]');
+    const computed = grid.locator('[data-csv-cell="1:1"]');
     for (let attempt = 0; attempt < 50 && (await computed.textContent())?.trim() !== "6"; attempt += 1) {
       await new Promise((done) => setTimeout(done, 100));
     }
@@ -4599,7 +4614,7 @@ async function csvTables(kind, url) {
     await putExternal(page, inNote, encode(table));
     await page.reload();
     await openNote(page, inNote, "preview");
-    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await openAddFormula(page);
     await page.getByText("Formulas need a CSV table. Convert this table?").waitFor();
     await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
     await waitForBytes(page, inNote, encode("```csv\nName,Qty\nPump,6\n```\n"));
@@ -4618,7 +4633,7 @@ async function csvTables(kind, url) {
     await putExternal(page, exactPath, encode(prefix + exactTable + suffix));
     await page.reload();
     await openNote(page, exactPath, "preview");
-    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await openAddFormula(page);
     await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
     const exactWant = `${prefix}\`\`\`csv\r\nName,Qty\r\nPears,3\r\n\`\`\`${suffix}`;
     await waitForBytes(page, exactPath, encode(exactWant));
@@ -4631,7 +4646,7 @@ async function csvTables(kind, url) {
     await putExternal(page, asFile, encode(table));
     await page.reload();
     await openNote(page, asFile, "preview");
-    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await openAddFormula(page);
     await page.getByRole("button", { name: "Save as a CSV file in attachments" }).click();
     for (let attempt = 0; attempt < 50; attempt += 1) {
       if (/!\[\[CSV convert file\.csv\]\]/.test((await exportStore(page))[asFile]?.toString("utf8") ?? "")) break;
@@ -4641,17 +4656,16 @@ async function csvTables(kind, url) {
     assert.match(stored[asFile].toString("utf8"), /!\[\[CSV convert file\.csv\]\]/);
     assert.equal(stored["Attachments/CSV convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6");
 
-    // 4. A CSV file embed is the same live grid.
+    // 4. A CSV file embed shows the same computed values.
     const embedded = "Data/CSV embedded.md";
     await putExternal(page, embedded, encode("See:\n\n![[Parts data.csv]]\n"));
     await putExternal(page, "Attachments/Parts data.csv", encode("Qty,Total\n2,=A2*3\n"));
     await page.reload();
     await openNote(page, embedded, "preview");
-    const embeddedGrid = page.locator(".sheet-grid");
+    const embeddedGrid = page.locator('[data-csv-table="Parts data.csv"]');
     await embeddedGrid.waitFor();
-    const formulaCell = embeddedGrid.locator('[title="=A2*3"]');
+    const formulaCell = embeddedGrid.locator('[title^="=A2*3"]', { hasText: "6" });
     await formulaCell.waitFor();
-    assert.equal((await formulaCell.textContent())?.trim(), "6");
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
@@ -4674,11 +4688,7 @@ async function csvConvertRoundTrip(kind, url) {
       await putExternal(page, path, encode(table("\n")));
       await page.reload();
       await openNote(page, path, "preview");
-      // The table's NodeView mounts its tools a frame after the unit wrapper.
-      // Waiting for the wrapper alone reports a healthy table as missing.
-      const button = page.locator(`.preview [data-add-formula]`).first();
-      await button.waitFor();
-      await button.click();
+      await openAddFormula(page);
       const dialog = page.getByRole("dialog", { name: "Convert table" });
       await dialog.waitFor();
       await dialog.getByRole("button", { name: choice, exact: true }).click();
@@ -4719,8 +4729,7 @@ async function csvConvertRoundTrip(kind, url) {
     await putExternal(page, crlf, encode(table("\r\n")));
     await page.reload();
     await openNote(page, crlf, "preview");
-    await page.locator(".preview [data-add-formula]").first().waitFor();
-    await page.locator(".preview [data-add-formula]").first().click();
+    await openAddFormula(page);
     await page.getByRole("dialog", { name: "Convert table" })
       .getByRole("button", { name: fileChoice, exact: true }).click();
     await waitForBytes(page, crlf, encode("![[Convert crlf.csv]]\r\n"));
@@ -4732,18 +4741,17 @@ async function csvConvertRoundTrip(kind, url) {
     await putExternal(page, formula, encode(table("\n")));
     await page.reload();
     await openNote(page, formula, "preview");
-    await page.locator(".preview [data-add-formula]").first().waitFor();
-    await page.locator(".preview [data-add-formula]").first().click();
+    await openAddFormula(page);
     await page.getByRole("dialog", { name: "Convert table" })
       .getByRole("button", { name: blockChoice, exact: true }).click();
     await waitForBytes(page, formula, encode(fence));
-    const grid = page.locator('[data-csv-block="0"]');
+    const grid = page.locator('[data-csv-table="0"]');
     await grid.waitFor();
-    const cell = grid.locator('[data-row="1"][data-column="1"]');
+    const cell = grid.locator('[data-csv-cell="1:1"]');
     await cell.click();
-    await cell.press("Enter");
-    await grid.locator("input.cell-input").fill("=2*4");
-    await grid.locator("input.cell-input").press("Enter");
+    await grid.locator("[contenteditable=true]").fill("=2*4");
+    await grid.locator("[contenteditable=true]").press("Enter");
+    await grid.locator("[contenteditable=true]").press("Escape");
     await waitForBytes(page, formula, encode(fence.replace("Pump,6", "Pump,=2*4")));
     for (let attempt = 0; attempt < 50 && (await cell.textContent())?.trim() !== "8"; attempt += 1) {
       await new Promise((done) => setTimeout(done, 100));

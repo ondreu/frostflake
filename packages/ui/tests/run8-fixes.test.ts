@@ -56,31 +56,7 @@ test("run8 #1 (RED): a freshly seeded raw Notes template is trusted and renders 
   assert.equal(templates.isTrustedHearthTemplate("notes", seed), true,
     "a brand-new vault's raw seed must be recognized as the current template");
   const current = templates.normalizeHearthTemplateSource("notes", seed);
-  assert.match(current, /<label for="source">Show<\/label>/, "one title, with a Show control label");
-  assert.doesNotMatch(current, /<label for="source">Notes<\/label>/, "the select must not repeat the title");
-  const main = current.match(/<main>([\s\S]*?)<\/main>/)?.[1] ?? "";
-  assert.equal((main.match(/>Notes</g) ?? []).length, 1, "only the card heading says Notes");
-});
-
-test("run8 #1 (RED): a stale raw Quick capture seed waits for allowance, not Saving", async () => {
-  const seed = seedFile("quick-capture.html");
-  assert.equal(templates.isTrustedHearthTemplate("quick-capture", seed), true,
-    "an existing vault's raw seed must recover without a manual edit");
-  const normalized = templates.normalizeHearthTemplateSource("quick-capture", seed);
-  assert.match(normalized, /Waiting for you to allow this…/, "the waiting copy must reach the rendered source");
-  assert.doesNotMatch(normalized, /status\.textContent = "Saving…"/, "Saving… must not show while the prompt is open");
-
-  let grant: (value: { warning?: string }) => void = () => {};
-  const pending = new Promise<{ warning?: string }>((resolve) => { grant = resolve; });
-  const frostflake = { action: { captureInbox: async () => pending } };
-  const ui = runGuest(normalized, frostflake);
-  ui.get("capture-text")!.value = "Run 8 capture test";
-  const clicked = ui.get("capture")!.click();
-  assert.equal(ui.get("status")!.textContent, "Waiting for you to allow this…",
-    "the card says it is waiting while the Allow dialog is open");
-  grant({});
-  await clicked;
-  assert.equal(ui.get("status")!.textContent, "Saved to Inbox.", "it resumes after the grant");
+  assert.equal((current.match(/>Notes</g) ?? []).length, 1, "only the card heading says Notes");
 });
 
 test("run8 #1 (RED): upgrading a stored seed preserves its NDJSON state records byte for byte", () => {
@@ -97,7 +73,7 @@ test("run8 #1 (RED): upgrading a stored seed preserves its NDJSON state records 
 });
 
 test("run8 #1 (RED): a genuinely edited card is still untrusted", () => {
-  const edited = seedFile("notes.html").replace("Load notes", "Load my notes");
+  const edited = seedFile("notes.html").replace("Notes you open show up here.", "Nothing yet.");
   assert.equal(templates.isTrustedHearthTemplate("notes", edited), false,
     "an edited card must not inherit the seed's trust");
   assert.equal(templates.normalizeHearthTemplateSource("notes", edited), edited,

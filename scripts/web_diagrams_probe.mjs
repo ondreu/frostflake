@@ -90,6 +90,8 @@ const typeSource = async (page, from, to) => {
   await openPanel(page);
   await page.locator('[data-mermaid-mode="source"]').click();
   const field = page.locator("textarea[data-mermaid-source]");
+  // It can be typed in once the note's text is there.
+  await page.locator("textarea[data-mermaid-source]:not([readonly])").waitFor();
   await field.fill((await field.inputValue()).replace(from, to));
   return field;
 };

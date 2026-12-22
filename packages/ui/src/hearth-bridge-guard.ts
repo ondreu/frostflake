@@ -51,7 +51,7 @@ export function createArtifactBridgeGuard(options: {
   onOpenTasks?: () => Promise<void> | void;
   onVaultChanged?: () => void;
   dailySettings?: () => import("./host.ts").DailySettings;
-  onUndoAvailable?: (undo: () => Promise<unknown>) => void;
+  onUndoAvailable?: (undo: () => Promise<unknown>, action: import("./artifact-permissions.ts").ArtifactAction) => void;
 }): BridgeGuard {
   const maxRequests = options.maxRequests ?? BRIDGE_FLOOD_LIMIT;
   const windowMs = options.windowMs ?? BRIDGE_FLOOD_WINDOW_MS;
@@ -66,8 +66,9 @@ export function createArtifactBridgeGuard(options: {
     approveAction: options.approveAction ?? (async () => false),
     vaultApi: options.vaultApi,
     recentNotes: options.recentNotes,
-    frequentNotes: options.frequentNotes,
-    selectedNotePath: options.selectedNotePath,
+    // Read at each request: both change while the card is open.
+    get frequentNotes() { return options.frequentNotes; },
+    get selectedNotePath() { return options.selectedNotePath; },
     openNote: options.openNote,
     onOpenTasks: options.onOpenTasks,
     onVaultChanged: options.onVaultChanged,

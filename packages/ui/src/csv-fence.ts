@@ -15,8 +15,14 @@ export function csvFromTableFence(fenced: string): string {
   return lines.slice(1, lines.length - tail).join(eol);
 }
 
-/** Which `csv`/`tsv` fence contains `byte` in a note. Mirrors pkm-core's block scan. */
+/** Which `csv`/`tsv` fence contains `byte` in a note. */
 export function csvFenceIndex(source: string, byte: number): number | undefined {
+  const index = csvFences(source).findIndex((fence) => byte >= fence.byteStart && byte < fence.byteEnd);
+  return index < 0 ? undefined : index;
+}
+
+/** Every `csv`/`tsv` fence of a note, in order: its text and its bytes. Mirrors pkm-core's block scan. */
+export function csvFences(source: string): { text: string; byteStart: number; byteEnd: number }[] {
   const encoder = new TextEncoder();
   // `byte` comes from the core's block scan. Index lines by their UTF-8
   // byte offsets, not their JavaScript string indices: one emoji before a
@@ -34,8 +40,8 @@ export function csvFenceIndex(source: string, byte: number): number | undefined 
     byteAt += advance;
     at = end + 1;
   }
-  let index = 0;
-  let byteEnd = byteAt;
+  const found: { text: string; byteStart: number; byteEnd: number }[] = [];
+  const sourceEnd = byteAt;
   let i = 0;
   while (i < lines.length) {
     const text = source.slice(lines[i].start, lines[i].end).replace(/[ \t]+$/, "");
@@ -48,7 +54,7 @@ export function csvFenceIndex(source: string, byte: number): number | undefined 
     }
     const info = length >= 3 ? rest.slice(length).trim().toLowerCase() : "";
     if (info !== "csv" && info !== "tsv") { i += 1; continue; }
-    let end = byteEnd;
+    let end = sourceEnd;
     let closeLine = lines.length - 1;
     for (let j = i + 1; j < lines.length; j += 1) {
       const closer = source.slice(lines[j].start, lines[j].end).trim();
@@ -58,9 +64,8 @@ export function csvFenceIndex(source: string, byte: number): number | undefined 
         break;
       }
     }
-    if (byte >= lines[i].byteStart && byte < end) return index;
-    index += 1;
+    found.push({ text: source.slice(lines[i].start, lines[closeLine].next), byteStart: lines[i].byteStart, byteEnd: end });
     i = closeLine + 1;
   }
-  return undefined;
+  return found;
 }

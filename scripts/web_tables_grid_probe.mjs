@@ -96,8 +96,9 @@ async function openToolbarMenu(panel, label) {
 
 async function evidenceJourney(page, name, device, excelRequests) {
   await openNote(page, workbookPath);
-  const openLabel = before ? "Full screen" : "Open grid";
+  const openLabel = before ? "Full screen" : "Open in Grid";
   const first = page.locator(".preview .note-table").first();
+  await first.hover();
   await first.getByRole("button", { name: openLabel, exact: true }).click();
   const panel = before ? page.getByRole("dialog", { name: "Table", exact: true }) : workbook(page);
   await panel.getByRole("grid").waitFor();
@@ -451,10 +452,12 @@ try {
         await next.press("Escape");
         const inlineEdited = original.replace("| Pear | 2 |", "| Pear fresh | 2 |");
         await waitSource(page, notePath, inlineEdited);
-        assert.equal(await first.locator(".table-tools button.secondary").count(), 0);
+        assert.equal(await first.locator(".table-tools, .table-context-actions").count(), 0);
         await page.screenshot({ path: join(evidenceDir, `${name}-note.png`), animations: "disabled" });
 
-        await first.getByRole("button", { name: "Open grid", exact: true }).click();
+        // The bar shows with the pointer over the table.
+        await first.hover();
+        await first.getByRole("button", { name: "Open in Grid", exact: true }).click();
         const dialog = workbook(page);
         const grid = dialog.getByRole("grid", { name: "Table" });
         await grid.waitFor();
@@ -518,7 +521,9 @@ try {
         await page.waitForFunction(() => document.querySelector("nav"));
         await page.waitForTimeout(500);
         await openNote(page, polishPath);
-        await page.locator(".preview .note-table").first().getByRole("button", { name: "Open grid", exact: true }).click();
+        // The bar shows with the pointer over the table.
+        await page.locator(".preview .note-table").first().hover();
+        await page.locator(".preview .note-table").first().getByRole("button", { name: "Open in Grid", exact: true }).click();
         const polishDialog = workbook(page);
         const polishGrid = polishDialog.getByRole("grid", { name: "Table" });
         await polishGrid.waitFor();

@@ -4,14 +4,13 @@ import { activeDock, dockItems, DOCK_ORDER } from "../src/dock.ts";
 
 const ids = (items: { id: string }[]) => items.map((item) => item.id);
 
-test("items are ordered Home, Inbox, Capture, Tasks, Daily, Graph, Agent whatever order they come in", () => {
-  const items = [{ id: "agent" }, { id: "graph" }, { id: "tasks" }, { id: "home" }, { id: "daily" }, { id: "inbox" }, { id: "capture" }];
-  assert.deepEqual(ids(dockItems(items)), ["home", "inbox", "capture", "tasks", "daily", "graph", "agent"]);
+test("items are ordered Home, Explorer, Tasks, Daily, Inbox, AI, Graph whatever order they come in", () => {
+  const items = [{ id: "agent" }, { id: "graph" }, { id: "tasks" }, { id: "home" }, { id: "daily" }, { id: "inbox" }, { id: "files" }];
+  assert.deepEqual(ids(dockItems(items)), ["home", "files", "tasks", "daily", "inbox", "agent", "graph"]);
 });
 
-test("Graph is a fixed dock item before Agent", () => {
-  assert.ok(DOCK_ORDER.includes("graph"), "the phone dock has a Graph item");
-  assert.ok(DOCK_ORDER.indexOf("graph") < DOCK_ORDER.indexOf("agent"), "Graph sits before Agent");
+test("Graph is always reachable from the phone's Home", () => {
+  assert.ok(DOCK_ORDER.includes("graph"), "the phone has a Graph screen");
 });
 
 test("a hidden item is dropped; visible defaults to true", () => {

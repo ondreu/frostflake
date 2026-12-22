@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { getHabitTemplate as getHearthTemplate } from "../src/hearth-habit-template.ts";
+import { habit, habitCsv } from "../src/hearth-habit-template.ts";
 import { parseVaultManifest } from "../src/artifact-vault-api.ts";
 
+const getHearthTemplate = (id: string) => ({ source: id === "habit" ? habit : habitCsv });
+
 test("habit tracker starter declares daily-note properties, not in-card state", () => {
-  const template = getHearthTemplate("habit")!;
+  const template = getHearthTemplate("habit");
   const manifest = parseVaultManifest(template.source);
   assert.deepEqual(manifest?.capabilities.map((item) => item.name), [
     "vault:query:daily-properties", "vault:action:set-daily-property",
@@ -19,7 +21,7 @@ test("habit tracker starter declares daily-note properties, not in-card state", 
 });
 
 test("habit tracker CSV starter declares a fixed CSV path and keyed columns", () => {
-  const template = getHearthTemplate("habit-csv")!;
+  const template = getHearthTemplate("habit-csv");
   const manifest = parseVaultManifest(template.source);
   assert.deepEqual(manifest?.capabilities.map((item) => item.name), [
     "vault:query:csv-rows", "vault:action:upsert-csv-row",
@@ -47,7 +49,7 @@ test("guest camelCase bridge names map to the vault capabilities", () => {
 
 test("habit starters show a read-only state instead of stopping or prompting", () => {
   for (const id of ["habit", "habit-csv"]) {
-    const source = getHearthTemplate(id)!.source;
+    const source = getHearthTemplate(id).source;
     assert.match(source, /frostflake\.host\.canWrite\(\)/);
     assert.match(source, /This vault is read-only/);
     assert.doesNotMatch(source, /Stopped: this card stopped responding/);

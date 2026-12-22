@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { register } from "node:module";
+import test from "node:test";
+import type { NoteHost, VaultTask } from "../src/host.ts";
+import { createArtifactBridge } from "../src/artifact-bridge.ts";
+import { plainNotePreview } from "../src/artifact-note-preview.ts";
+import { parseVaultManifest } from "../src/artifact-vault-api.ts";
+import { builtInAccess, builtInMay } from "../src/hearth-builtin-access.ts";
+import { FIRST_HABITS, habitKeys, habitSource, readHabitSetup, type HabitSetup } from "../src/hearth-habit-template.ts";
+
+register(new URL("./fixtures/raw-loader.mjs", import.meta.url), import.meta.url);
+const { HEARTH_TEMPLATES, getHearthTemplate, isTrustedHearthTemplate, normalizeHearthTemplateSource } = await import("../src/hearth-templates.ts");
+const read = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+
+test("the built-in cards are few, named once and each trusted only as shipped", () => {
+  assert.ok(HEARTH_TEMPLATES.length <= 9);
+  for (const { id, source } of [...HEARTH_TEMPLATES, getHearthTemplate("habit-csv")!]) {
+    assert.ok(isTrustedHearthTemplate(id, source), id);
+    assert.equal(isTrustedHearthTemplate(id, source.replace("let turn = 0;", "let turn = 1;")), false, `${id}: one changed byte ends the trust`);
+    assert.equal(isTrustedHearthTemplate(id === "tasks" ? "notes" : "tasks", source), false, `${id} is not another card`);
+  }
+});
+
+test("a built-in card may do exactly what its own code asks for", () => {
+  const names: Record<string, string> = { completeTask: "toggle-task" };
+  const dash = (name: string) => names[name] ?? name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+  for (const { id, source } of [...HEARTH_TEMPLATES, getHearthTemplate("habit-csv")!]) {
+    const used = new Set([...source.matchAll(/frostflake\.(query|action)\.(\w+)/g)].map(([, type, name]) => `vault:${type}:${dash(name)}`));
+    // One Habits program serves both places; its setup decides which half runs.
+    if (id.startsWith("habit")) for (const name of [...used]) if (/csv/.test(name) !== (id === "habit-csv")) used.delete(name);
+    const allowed = new Set<string>(builtInAccess(id));
+    for (const name of used) if (name !== "vault:action:open-note") assert.ok(allowed.has(name), `${id} uses ${name}`);
+    for (const name of allowed) if (name !== "vault:action:open-note") assert.ok(used.has(name), `${id} never uses ${name}`);
+  }
+});
+
+test("built-in access needs trusted code and the run permission, and never covers more", () => {
+  assert.equal(builtInMay("tasks", true, true, "vault:query:tasks"), true);
+  assert.equal(builtInMay("tasks", false, true, "vault:query:tasks"), false);
+  assert.equal(builtInMay("tasks", true, false, "vault:query:tasks"), false);
+  assert.equal(builtInMay("tasks", true, true, "vault:query:search"), false);
+  assert.equal(builtInMay("tasks", true, true, "network:example.com"), false);
+  assert.equal(builtInMay("constructor", true, true, "vault:query:tasks"), false);
+  assert.equal(builtInMay(undefined, true, true, "vault:query:tasks"), false);
+  assert.match(read("artifact-view.tsx"), /capability !== "run" && builtInMay\(templateId, templateTrusted, permitted\("run"\), capability\)/);
+});
+
+test("a card that was refused does not ask again by itself", () => {
+  const view = read("artifact-view.tsx");
+  assert.match(view, /if \(request\.gesture\) refused\.current\.clear\(\);/);
+  assert.match(view, /if \(refused\.current\.has\(capability\)\) return false;/);
+  assert.match(view, /if \(refused\.current\.has\("vault"\)\) return false;/);
+});
+
+test("habit names become safe, unique property names", () => {
+  assert.deepEqual(habitKeys(["Číst  knihu", "date", "10 000 steps", "Číst knihu!", "číst KNIHU", " ", "水"]).map(({ key }) => key),
+    ["cist-knihu", "habit-date", "habit-10-000-steps", "cist-knihu-2", "habit"]);
+  assert.equal(habitKeys(Array.from({ length: 20 }, (_, at) => `Habit ${at}`)).length, 7);
+});
+
+test("a Habits card is trusted only for a setup the app could have made", () => {
+  const setup: HabitSetup = { target: "daily", habits: habitKeys(["Read </script><script>alert(1)", "Run"]) };
+  const source = habitSource(setup);
+  assert.equal(source.match(/<\/script>/g)!.length, 2, "a name cannot close the script");
+  assert.deepEqual(readHabitSetup(source), setup);
+  assert.ok(isTrustedHearthTemplate("habit", source));
+  assert.equal(isTrustedHearthTemplate("habit-csv", source), false);
+  assert.equal(readHabitSetup(source.replace("await load();\n  } catch", "await load(); frostflake.action.openTasks({});\n  } catch")), null);
+  assert.equal(readHabitSetup(source.replace('"keys":["read', '"keys":["title","read')), null, "a wider scope is not the built-in card");
+  const csv = habitSource({ target: "csv", path: "Attachments/habits 1.csv", habits: setup.habits });
+  assert.ok(isTrustedHearthTemplate("habit-csv", csv));
+  assert.equal(parseVaultManifest(csv)?.capabilities[0].scope.type, "csv-file");
+});
+
+test("a Habits setup is accepted only when the setup form or the shipped default could make it", () => {
+  const made = habitKeys(["Read", "Drink water", "date", "Read"]);
+  for (const setup of [
+    { target: "daily", habits: made },
+    { target: "csv", path: "Attachments/habits.csv", habits: made },
+    { target: "csv", path: "Attachments/habits 1.csv", habits: made },
+    { target: "csv", path: "Attachments/habits 12.csv", habits: made },
+    { target: "daily", habits: FIRST_HABITS },
+    { target: "csv", path: "Attachments/habits.csv", habits: FIRST_HABITS },
+  ] as HabitSetup[]) {
+    const source = habitSource(setup);
+    assert.deepEqual(readHabitSetup(source), setup, JSON.stringify(setup));
+    assert.equal(isTrustedHearthTemplate(setup.target === "daily" ? "habit" : "habit-csv", source), true, JSON.stringify(setup));
+  }
+  for (const setup of [
+    { target: "daily", habits: [{ key: "tags", label: "Tags" }] },
+    { target: "daily", habits: [{ key: "secret", label: "Read" }] },
+    { target: "daily", habits: [{ key: "read", label: "Read" }, { key: "read", label: "Run" }] },
+    { target: "csv", path: "Attachments/budget.csv", habits: habitKeys(["Read"]) },
+    { target: "csv", path: "Attachments/habits-2.csv", habits: habitKeys(["Read"]) },
+  ] as HabitSetup[]) {
+    const source = habitSource(setup);
+    assert.equal(readHabitSetup(source), null, JSON.stringify(setup));
+    assert.equal(isTrustedHearthTemplate(setup.target === "daily" ? "habit" : "habit-csv", source), false, JSON.stringify(setup));
+  }
+});
+
+test("Habits asks for at most 90 days, so a long-kept vault still fits the query", () => {
+  assert.match(habitSource({ target: "daily", habits: habitKeys(["Read"]) }), /const SPAN = 90;/);
+});
+
+test("untouched earlier built-in cards show the current one; an edited card is never replaced", () => {
+  const edited = getHearthTemplate("tasks")!.source.replace("Enjoy it.", "Well done.");
+  assert.equal(normalizeHearthTemplateSource("tasks", edited), edited);
+  const earlier = readFileSync(new URL("./fixtures/hearth-notes-20261215.html", import.meta.url), "utf8");
+  assert.equal(normalizeHearthTemplateSource("notes", earlier), getHearthTemplate("notes")!.source);
+  assert.equal(normalizeHearthTemplateSource("notes", earlier.replace("Load notes", "Load my notes")).includes("Load my notes"), true);
+});
+
+test("the note preview is plain text without properties, code, comments or marks", () => {
+  assert.equal(plainNotePreview(`---\nsecret: 1\n---\n# Plan\n\n> [!note] Hello **there** and [[Folder/Page#Part|a page]], [[Folder/Other]]\n\n\`\`\`js\nsecret()\n\`\`\`\n<!-- hidden\nlines -->\n- [ ] Pack [due:: 2026-12-24] #task\n- [x] Done\n| a | b |\n|---|---|\n![[image.png]]\nsnake_case_name stays`, "Plan"),
+    "Hello there and a page, Other\n☐ Pack\n☑ Done\na · b\nsnake_case_name stays");
+  assert.ok(plainNotePreview("word ".repeat(400)).length <= 481);
+  assert.equal(plainNotePreview("one\ntwo\nthree", "", 480, 2), "one\ntwo");
+});
+
+const base = { artifactId: "card", contentHash: "hash", vaultKey: "vault", canWrite: () => true, hasPermission: () => true, approveAction: async () => true };
+const ask = (bridge: ReturnType<typeof createArtifactBridge>, name: string, args: unknown = {}, type: "query" | "action" = "query", trustedGesture = false) =>
+  bridge.dispatch({ type, name, args } as never, { trustedGesture });
+
+test("completing a repeating task from a card keeps its next occurrence, and Undo restores the note", async () => {
+  const before = "- [ ] Water plants 🔁 every week\n", after = "- [x] Water plants 🔁 every week ✅ 2026-12-22\n- [ ] Water plants 🔁 every week 📅 2026-12-29\n";
+  const task: VaultTask = { path: "Home.md", revision: "r1", line: 0, start_byte: 0, end_byte: new TextEncoder().encode(before).length, status: "open", text: "Water plants", tags: [] } as never;
+  let source = before, revision = 1;
+  const undos: { run: () => Promise<unknown>; action: string }[] = [];
+  const host: Partial<NoteHost> = {
+    queryTasks: async () => ({ tasks: [task] }), capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
+    readNote: async (path) => ({ path, source, revision: `r${revision}` }),
+    planTaskEdit: async () => { throw new Error("must use the shared completion"); },
+    planTaskCompletion: async () => ({ startByte: 0, endByte: new TextEncoder().encode(before).length - 1,
+      replacement: "- [x] Water plants 🔁 every week ✅ 2026-12-22", nextLine: "- [ ] Water plants 🔁 every week 📅 2026-12-29" }) as never,
+    editNote: async ({ path, revision: expected, patches }) => {
+      assert.equal(expected, `r${revision}`);
+      const bytes = Buffer.from(source), [patch] = patches;
+      source = Buffer.concat([bytes.subarray(0, patch.startByte), Buffer.from(patch.replacement), bytes.subarray(patch.endByte)]).toString();
+      return { path, source, revision: `r${++revision}` };
+    },
+  };
+  const bridge = createArtifactBridge({ ...base, host: host as NoteHost, today: () => "2026-12-22", onUndoAvailable: (run, action) => undos.push({ run, action }) });
+  const rows = await ask(bridge, "tasks", { query: "not done" });
+  assert.ok(rows.ok);
+  const [{ token }] = rows.data as { token: string }[];
+  assert.equal((await ask(bridge, "toggle-task", { token }, "action")).ok, false, "no write without a press");
+  assert.equal(source, before);
+  const saved = await ask(bridge, "toggle-task", { token }, "action", true);
+  assert.ok(saved.ok, JSON.stringify(saved));
+  assert.equal(source, after);
+  assert.equal(undos[0].action, "toggle-task");
+  await undos[0].run();
+  assert.equal(source, before);
+});
+
+test("daily notes, previews and older notes come from host tokens only", async () => {
+  const daily = (date: string) => ({ date, path: `Daily/${date}.md` });
+  const paths = ["Daily/2025-12-22.md", "Daily/2026-12-15.md", "Daily/2026-12-21.md", "Ideas/Garden.md", "Recent.md", "Templates/Week.md", ".private/Hidden.md"];
+  const host: Partial<NoteHost> = {
+    listPaths: async () => paths, listDailyNotes: async () => ({ notes: [daily("2026-12-21"), daily("2026-12-15"), daily("2025-12-22"), daily("2024-01-01")] }) as never,
+    readNote: async (path) => ({ path, source: "---\nkey: value\n---\nHello", revision: "r" }),
+  };
+  const bridge = createArtifactBridge({ ...base, host: host as NoteHost, today: () => "2026-12-22", recentNotes: async () => [{ path: "Recent.md", title: "Recent" }] });
+  const week = await ask(bridge, "daily-notes", { from: "2026-12-21", to: "2026-12-27" });
+  assert.ok(week.ok);
+  const [day, ...rest] = week.data as { day: string; token: string }[];
+  assert.equal(day.day, "2026-12-21");
+  assert.equal(rest.length, 0);
+  assert.equal(JSON.stringify(week.data).includes("Daily/"), false, "no path leaves the host");
+  assert.equal((await ask(bridge, "daily-notes", { from: "2026-12-27", to: "2026-12-21" })).ok, false);
+  const preview = await ask(bridge, "note-preview", { token: day.token });
+  assert.deepEqual(preview.ok && preview.data, { title: "2026-12-21", text: "Hello" });
+  for (const token of ["Ideas/Garden.md", "guess", undefined]) assert.equal((await ask(bridge, "note-preview", { token })).ok, false);
+  const seen = [];
+  for (const skip of [0, 1, 2, 3]) { const pick = await ask(bridge, "resurface-note", { skip }); assert.ok(pick.ok); const { title, reason, total } = pick.data as any; seen.push([title, reason, total]); }
+  assert.deepEqual(seen, [["2025-12-22", "year", 3], ["2026-12-15", "week", 3], ["Garden", null, 3], ["2025-12-22", "year", 3]],
+    "recent notes, templates and hidden files stay out");
+});
+
+test("a failed restore keeps its dialog and never claims success", () => {
+  const hearth = read("hearth.tsx"), restore = hearth.slice(hearth.indexOf("function confirmRestore"), hearth.indexOf("function useStarters"));
+  assert.doesNotMatch(restore, /\.catch\([\s\S]*?\)\.then\(/, "a swallowed failure would run the success branch");
+  assert.match(restore, /\.then\(\(\) => \{[\s\S]*restored[\s\S]*\}, \(\) => \{/);
+});

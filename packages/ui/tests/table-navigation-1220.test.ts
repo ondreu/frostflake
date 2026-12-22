@@ -46,3 +46,8 @@ test("table tabs follow a uniquely moved table and refuse ambiguous duplicates",
   assert.equal(tableTabIndex([{ start: 10, hash: "same" }, { start: 50, hash: "same" }], { start: 30, hash: "same" }), -1);
   assert.equal(tableTabIndex(tables, { start: 80, hash: "gone" }), -1);
 });
+
+test("Tab in the last cell goes on into a new row", () => {
+  const two = [["Part", "Qty"], ["Valve", "2"]];
+  assert.deepEqual(nextInNoteCell(two, { row: 1, column: 1 }, "Tab", false), { row: 2, column: 0, draft: "", insertRow: true });
+});

@@ -8,6 +8,8 @@ Date: 2026-12-14. Supersedes the "Habit tracker |
 none (in-artifact state)" line in [artifacts.md](artifacts.md#prebuilt-card-templates)
 for the rebuilt starter.
 
+> **Built-in cards (December 22, 2026).** The Habits card the app ships uses these capabilities without a prompt while its code is exactly what the app generates for its setup ([Hearth](hearth.md#built-in-cards-december-22-2026)). Everything below applies unchanged to every other card, including an edited copy of it.
+
 ## Intent and why
 
 An artifact today sees the vault through fixed queries and fixed verbs

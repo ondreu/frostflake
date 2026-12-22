@@ -6,7 +6,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName, withDrawingDeleted, withDrawingSaved, withFolderSaved } from "./drawing-model";
 import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
-import { explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
+import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
   parentFolder, renameTitle, targetFolder, folderAction, folderApplyDecision, folderBlockMessage, folderCollisionMessage,
   folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
   folderUndoCall, folderWriteAvailable, undoAfterWrite, type ListingState, type ExplorerUndo,
@@ -600,6 +600,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       case "newFolder": newFolderIn(target); break;
       case "newFolderHere": newFolderIn(path); break;
       case "newBase": if (host.createBaseFile && editable) setNewBaseIn(target); break;
+      case "importFolder": folderInput.current?.click(); break;
       case "newDrawing": newDrawing?.(command.startsWith("new") && !path ? target : path); break;
     }
   };
@@ -659,10 +660,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
   }
 
-  function folderCount(folder: string): number {
-    return (listings.get(folder)?.entries ?? []).filter((entry) => entry.kind !== "folder").length;
-  }
-
   function render(folder: string, depth: number): ReactNode {
     const listing = listings.get(folder);
     if (!listing) return <p className="tree-note" style={{ paddingLeft: depth * 14 + 8 }}>Loading…</p>;
@@ -704,7 +701,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
             return <li key={entry.path}>
               <button type="button" className={`row tree-row${selected ? " is-selected" : ""}${dropFolder === entry.path ? " is-drop-target" : ""}`}
                 aria-expanded={expanded.has(entry.path)} title={entry.path} data-explorer-folder={entry.path}
-                data-note-count={folderCount(entry.path)} data-drop-folder={entry.path}
+                data-note-count={knownNoteCount(listings, entry.path) ?? undefined} data-drop-folder={entry.path}
                 draggable={hasFolderWrite}
                 style={{ paddingLeft: depth * 14 + 6 }}
                 onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}

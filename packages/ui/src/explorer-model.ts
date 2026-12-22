@@ -350,3 +350,19 @@ export function failedListing<T>(previous: ListingState<T> | undefined, error: u
   }
   return { entries: [], next: null, error: message, detail };
 }
+/**
+ * How many files a folder holds, subfolders included, when every listing in it
+ * has been read to the end; otherwise null. A folder that was never opened is
+ * unknown, not empty: its Delete must not say "0 notes".
+ */
+export function knownNoteCount(listings: ReadonlyMap<string, ListingState<{ kind: string; path: string }>>, folder: string): number | null {
+  const listing = listings.get(folder);
+  if (!listing || listing.next || listing.error) return null;
+  let count = 0;
+  for (const entry of listing.entries) {
+    const inside = entry.kind === "folder" ? knownNoteCount(listings, entry.path) : 1;
+    if (inside === null) return null;
+    count += inside;
+  }
+  return count;
+}
