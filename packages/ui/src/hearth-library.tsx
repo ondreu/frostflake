@@ -1,5 +1,6 @@
 import { newId } from "./id.ts";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useAiSetup } from "./ai-settings";
 import type { ArtifactRecord } from "./artifact-types";
 import type { HearthLibraryTemplate } from "./hearth-templates";
 import { Icon } from "./icons";
@@ -10,6 +11,8 @@ import { HabitForm, NoteChooser, type CardSetup } from "./hearth-setup";
 import { usePhoneLayer } from "./phone-sheet";
 import type { NoteHost } from "./host";
 import "./hearth-library.css";
+
+const HearthCreate = lazy(() => import("./hearth-create"));
 
 export type { HearthLibraryTemplate } from "./hearth-templates";
 
@@ -39,7 +42,6 @@ export type HearthLibraryProps = {
   vaultKey: string;
   templates: readonly HearthLibraryTemplate[];
   onAdd: (item: HearthAddItem, meta: HearthAddMeta) => Promise<void>;
-  onCreateWithAI?: () => void;
 };
 
 const PREFIX = "frostflake-hearth-library:v1:";
@@ -156,7 +158,7 @@ function downloadHtml(title: string, source: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function HearthLibrary({ open, onClose, host, canWrite, phone = false, recent, vaultKey, templates, onAdd, onCreateWithAI }: HearthLibraryProps) {
+export function HearthLibrary({ open, onClose, host, canWrite, phone = false, recent, vaultKey, templates, onAdd }: HearthLibraryProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<"templates" | "mine">("templates");
@@ -172,7 +174,9 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
   const [success, setSuccess] = useState<string | null>(null);
   /** A built-in card that asks something first: which habits, or which note. */
   const [setup, setSetup] = useState<HearthLibraryTemplate | null>(null);
-  usePhoneLayer(phone && open, () => { if (setup) { setSetup(null); return false; } onClose(); });
+  const aiReady = useAiSetup().ready;
+  const [creating, setCreating] = useState(false);
+  usePhoneLayer(phone && open, () => { if (creating) { setCreating(false); return false; } if (setup) { setSetup(null); return false; } onClose(); });
 
   useEffect(() => {
     if (!open) return;
@@ -186,7 +190,7 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
     window.addEventListener("storage", reload);
     return () => { window.removeEventListener("frostflake-hearth-library", reload); window.removeEventListener("storage", reload); };
   }, [vaultKey]);
-  useEffect(() => { if (open) { setSearch(""); setError(null); setSuccess(null); setImported(null); setSetup(null); } }, [open]);
+  useEffect(() => { if (open) { setSearch(""); setError(null); setSuccess(null); setImported(null); setSetup(null); setCreating(false); } }, [open]);
 
   const query = search.trim().toLocaleLowerCase();
   const visible = useMemo(() => (tab === "templates" ? templates : items).filter((item) =>
@@ -245,7 +249,14 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
 
   if (!open) return null;
   const close = <button type="button" className="hearth-library__close" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>;
-  const back = (event: { preventDefault(): void }) => { event.preventDefault(); if (setup) setSetup(null); else onClose(); };
+  const back = (event: { preventDefault(): void }) => { event.preventDefault(); if (creating) setCreating(false); else if (setup) setSetup(null); else onClose(); };
+  if (creating) return <dialog ref={dialog} className="hearth-library hearth-library--create" aria-modal="true" aria-label={t("hearth.create.title", "Create with AI")} onCancel={back}>
+    <Suspense fallback={<p className="hearth-create__status">{t("common.loading", "Loading…")}</p>}>
+      <HearthCreate close={close} onBack={() => { setCreating(false); setError(null); }} busy={pending} error={error}
+        parse={(source) => { const { item, error: problem } = importedArtifact(source, t("hearth.create.untitled", "New card")); return { title: item.title, ...(problem ? { error: problem } : {}) }; }}
+        onAdd={(source) => void addItem(importedArtifact(source, t("hearth.create.untitled", "New card")).item, "import")} />
+    </Suspense>
+  </dialog>;
   if (setup) return <dialog ref={dialog} className="hearth-library hearth-library--setup" aria-modal="true" aria-label={setup.title} onCancel={back}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <header className="hearth-library__header">
@@ -287,9 +298,8 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
       <div className="hearth-library__tools">
         <input ref={fileInput} className="visually-hidden" type="file" accept=".html,.htm,.xhtml,text/html,application/xhtml+xml" onChange={(event) => void readImport(event)} />
         <button type="button" className="hearth-library__secondary" onClick={() => fileInput.current?.click()}>{t("hearth.library.import", "Import HTML")}</button>
-        {tab === "mine" && <button type="button" className="hearth-library__secondary" disabled aria-disabled="true" title={t("hearth.library.aiPlannedHint", "Artifact creation with AI is not available yet.")} onClick={onCreateWithAI}>
-          {t("hearth.library.aiPlanned", "Create with AI · Planned")}
-        </button>}
+        {aiReady && <button type="button" className="hearth-library__primary" onClick={() => { setImported(null); setCreating(true); }}>
+          <Icon name="spark" />{t("hearth.create.title", "Create with AI")}</button>}
       </div>
     </div>
     {error && <p className="hearth-library__alert" role="alert">{error}</p>}

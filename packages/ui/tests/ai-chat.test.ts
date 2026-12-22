@@ -4,10 +4,11 @@ import {
   aiKeyRemembered, aiKeyStorage, aiReady, DEFAULT_AI_CONFIG, encryptedVault, loadAiKey, readAiConfig, readAiKey, redactKey,
   setKeyVault, writeAiConfig, writeAiKey, type AiConfig, type KeyVault,
 } from "../src/ai-config.ts";
-import { runAgent, systemPrompt, withNote, WITHHELD } from "../src/ai-agent.ts";
+import { runAgent, systemPrompt, WITHHELD } from "../src/ai-agent.ts";
 import { chatState, decideChange, decideShare, reloadChatStore, resetChatStore, selectChat, sendMessage, type Entry } from "../src/ai-chat-store.ts";
 import { ProviderError, sseData, streamChat, type StreamEvent } from "../src/ai-providers.ts";
 import { planReplace, resolvePath, resultCarriesVaultContent, runTool, toolSpecs, type ProposedChange } from "../src/ai-tools.ts";
+import { prepareAttachments } from "../src/ai-attachments.ts";
 import type { NoteHost, Snapshot } from "../src/host.ts";
 
 function memoryStore() {
@@ -193,9 +194,11 @@ test("results that carry vault content wait for consent; declined ones never rea
   assert.deepEqual(tools.map((turn) => turn.result), [WITHHELD, "Done: Append to A.md."]);
 });
 
-test("prompt and attached note", () => {
+test("prompt and attached note", async () => {
   assert.match(systemPrompt("read", "2026-12-21", []), /Writing is turned off/);
-  assert.match(withNote("hi", { path: "A.md", source: "body" }), /<note path="A.md">\nbody\n<\/note>\n\nhi$/);
+  const { documents, items } = await prepareAttachments({} as NoteHost, [], { path: "A.md", source: "body" });
+  assert.match(documents.join(), /<note path="A.md">\nbody\n<\/note>$/);
+  assert.deepEqual(items, [{ label: "The open note", paths: ["A.md"], size: 4 }]);
 });
 
 // A tiny vault host for the tools.

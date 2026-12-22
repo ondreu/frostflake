@@ -97,6 +97,12 @@ a note into the inbox folder (`Inbox` by default) with `inbox: <source>`,
 `created` in UTC, and optional tags, and appends ` 2` to a name that is taken;
 it needs `--allow-write` and batch state, like the other batch writers.
 
+Agents answer the user's messages with `list_chats`, `read_chat` and
+`append_chat_reply` (needs `--allow-write`). A client limited to some folders
+is not offered them, because a message can hold any note. With
+`--agents <file>` the server also starts the programs listed in that file when
+a message for them arrives ([design](design/ai-workspace.md)).
+
 The digest and maintenance tools (`changes_since`, `suggest_links`,
 `explain_change`, `undo_batch`, `extract_section`, `weekly_review`,
 `complete_task`) live in the shared core (`pkm-vault-fs`), so desktop and web

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { AgentDock, aiLabel, type AgentProps } from "./agent-dock";
-import { useAiSetup } from "./ai-settings";
+import { AgentDock, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
+import { onOpenAiBeside } from "./ai-open";
 import { AppContextMenu } from "./context-menu";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
@@ -108,7 +108,7 @@ function ShellButton({ icon, label, onClick, expanded }: {
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
   contextPeek = false, contextCustomise, onOpenAi, agent, settingsSections = [] }: ShellProps) {
-  const aiAvailable = useAiSetup().ready && !!agent;
+  const aiAvailable = useAiAnswers(agent?.host);
   const { open: openSettings, close: closeSettings, shown } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
@@ -194,6 +194,10 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     if (open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".agent-toggle")?.focus());
     if (!open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".right-rail .context-control button")?.focus());
   }
+
+  const showAi = useRef(() => {});
+  showAi.current = () => toggleAi(true);
+  useEffect(() => onOpenAiBeside(() => showAi.current()), []);
 
   function limits(which: Size): readonly [number, number] {
     return which === "ctx" || which === "peek" ? widthLimits(which, width) : LIMITS[which];
@@ -335,7 +339,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
           </aside>}
         </div>
       )}
-      <AppContextMenu />
+      <AppContextMenu agent={agent} />
     </div>
   );
 }

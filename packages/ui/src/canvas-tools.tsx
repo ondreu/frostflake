@@ -88,7 +88,7 @@ export function Popover({ onClose, className, children, label }: {
 }
 
 /** Every file in the vault, folder by folder, up to `limit` entries. */
-async function vaultFiles(host: NoteHost, limit = 4000): Promise<string[]> {
+export async function vaultFiles(host: NoteHost, limit = 4000): Promise<string[]> {
   const files: string[] = [];
   const folders = [""];
   while (folders.length && files.length < limit) {

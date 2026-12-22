@@ -1,0 +1,19 @@
+[package]
+name = "pkm-agents"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+getrandom = "0.3"
+pkm-core = { path = "../pkm-core" }
+pkm-vault-fs = { path = "../pkm-vault-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+tempfile = "3"
