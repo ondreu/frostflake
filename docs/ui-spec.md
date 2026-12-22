@@ -163,13 +163,14 @@ compact form. While no model is set up there is no dock at all (user,
 December 21); the workspace opens from the command switcher and offers
 **Set up AI**. The AI searches and reads the vault through the same host
 calls as the app; every change it wants is a card with the exact before and
-after text, written only when the user presses **Apply** (Settings → AI → AI
-changes: Read only / Ask first). Before the open note or anything the AI read
-goes to the provider, a consent card names the host, the notes and the size
-in characters, and nothing is sent until **Send**. Skills and Connections are labelled
-**Planned**. An agent connected over MCP (for example Iris on the NAS) is a
-later provider for the same chat and the same write path. Design:
-[ai-workspace.md](design/ai-workspace.md).
+after text, written only when the user presses **Apply**. Before the open note or
+anything the AI read goes to the provider, a consent card names the host, the
+notes and the size in characters, and nothing is sent until **Send**. Both are
+the default; Settings → AI lets the user choose Ask once or Don't ask. The
+workspace also has Skills, Connections and Agent work, and an agent such as
+Claude Code can be the one who answers. Nothing of AI shows in the app until a
+model or an agent is set up, except in Settings and the command switcher.
+Design: [ai-workspace.md](design/ai-workspace.md).
 
 ## Views
 

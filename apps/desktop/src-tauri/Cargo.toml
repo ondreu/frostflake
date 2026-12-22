@@ -18,6 +18,7 @@ tauri-build = { version = "2", default-features = false, features = ["config-jso
 
 [dependencies]
 getrandom = "0.3"
+pkm-agents = { path = "../../../crates/pkm-agents" }
 pkm-core = { path = "../../../crates/pkm-core" }
 pkm-import = { path = "../../../crates/pkm-import" }
 pkm-inbox = { path = "../../../crates/pkm-inbox" }
@@ -41,6 +42,7 @@ tauri = { version = "2", default-features = false, features = ["wry", "x11", "co
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
+ureq = "3"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = "4.2"

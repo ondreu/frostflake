@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AgentSheetBody, AgentWorkspace, aiLabel, type AgentProps } from "./agent-dock";
-import { useAiSetup } from "./ai-settings";
+import { AgentSheetBody, AgentWorkspace, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
+import { onOpenAi, onOpenAiBeside } from "./ai-open";
+import { useAiVisible } from "./ai-view";
+import { onHearthCard } from "./hearth-pending";
 import { AppContextMenu } from "./context-menu";
 import { activeDock, splitDock } from "./dock";
 import { writePhoneHome, type HomeView } from "./home-choice";
@@ -121,7 +123,8 @@ type OpenSheet = "home" | "homePage" | "explorer" | "note" | "ai" | null;
 export function MobileShell({ title, docPath, sidebar, children, topRight, home, phone, onDocumentBack, onDocumentForward,
   panels = [], dock = [], menu = [], status, explorerLabel, agent }: MobileShellProps) {
   const { open: openSettings } = useSettings();
-  const aiReady = useAiSetup().ready && !!agent;
+  const aiReady = useAiAnswers(agent?.host);
+  const aiVisible = useAiVisible(agent?.host);
   const listLabel = explorerLabel ?? t("workspace.explorer", "Explorer");
   const [nav, setNav] = useState<Nav>(HOME);
   const [sheet, setSheet] = useState<OpenSheet>(null);
@@ -201,7 +204,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     { id: "home", label: t("workspace.home", "Home"), icon: "home", render: () => null },
     { id: "files", label: listLabel, icon: explorerLabel ? "objects" : "folder", render: () => null },
     ...dock,
-    { id: "agent", label: aiLabel, icon: "chat", render: () => <AgentScreen agent={agent} /> },
+    ...(aiVisible || nav.tab === "agent" ? [{ id: "agent", label: aiLabel, icon: "chat" as const, render: () => <AgentScreen agent={agent} /> }] : []),
   ]);
   const items = [...docked, ...tiles];
   const tab = activeDock(items, nav.tab);
@@ -230,6 +233,16 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
       apply(next);
     } else push(next);
   }
+  const go = useRef(chooseTab);
+  go.current = chooseTab;
+  useEffect(() => {
+    const stops = [
+      onOpenAi((target) => { if (!target.skill) { setSheet(null); go.current("agent"); } }),
+      onOpenAiBeside(() => { if (navRef.current.view === "note") setSheet("ai"); else go.current("agent"); }),
+      onHearthCard(() => { setSheet(null); go.current("home"); }),
+    ];
+    return () => stops.forEach((stop) => stop());
+  }, []);
   const back = () => {
     if (navRef.current.view === "note" && onDocumentBack?.()) return;
     window.history.back();
@@ -367,7 +380,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
         <button type="button" className="link" onClick={() => { closeSheet(); chooseTab("agent"); }}>{t("ai.fullScreen", "Full screen")}</button>}>
         <AgentSheetBody {...agent} onOpen={(path) => { closeSheet(); agent.onOpen(path); }} />
       </PhoneSheet>}
-      <AppContextMenu />
+      <AppContextMenu agent={agent} />
     </div>
   );
 }

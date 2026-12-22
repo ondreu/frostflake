@@ -123,3 +123,21 @@ test("the desktop harness keeps its strict About assertions", async () => {
     assert.ok(source.includes(assertion), `kept strict assertion: ${assertion}`);
   }
 });
+
+// PR #187, desktop-window: the Settings button shows before React's effects
+// run, so the app's first save of its own settings could land between this
+// script and the unload, and the next document started with the defaults.
+test("the chosen mode survives the app saving its settings before the page unloads", () => {
+  for (const [script, mode, density] of [[mod.LIGHT_RELOAD_SCRIPT, "light", "comfortable"], [mod.RELOAD_SCRIPT, "dark", "compact"]]) {
+    const stored = new Map([["pkm-settings", JSON.stringify({ mode: "system", density: "compact", uiSize: 13 })]]);
+    const localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+    const unload = [];
+    const window = { addEventListener: (type, run) => { assert.equal(type, "pagehide"); unload.push(run); } };
+    const location = { reload() {
+      localStorage.setItem("pkm-settings", JSON.stringify({ mode: "system", density: "compact", uiSize: 13 }));
+      unload.forEach((run) => run());
+    } };
+    new Function("window", "localStorage", "location", script)(window, localStorage, location);
+    assert.deepEqual(JSON.parse(stored.get("pkm-settings")), { mode, density, uiSize: 13 });
+  }
+});

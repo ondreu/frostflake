@@ -8,6 +8,6 @@ export default defineConfig({
   build: { assetsInlineLimit: 0 },
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
   plugins: [excalidrawFonts(fileURLToPath(new URL(".", import.meta.url)))],
-  resolve: { dedupe: ["exceljs", "marked", "pdfjs-dist", "react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
+  resolve: { dedupe: ["defuddle", "exceljs", "marked", "pdfjs-dist", "react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
   server: { fs: { allow: ["../.."] } },
 });

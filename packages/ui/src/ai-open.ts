@@ -1,0 +1,36 @@
+// Opens the AI workspace on one of its pages, or a small dialog of it, from
+// anywhere in the app: a note's line, the slash menu, Hearth or a menu.
+export type AiPage = "chat" | "skills" | "connections" | "work";
+export type AiTarget = {
+  page?: AiPage; chat?: string; addAgent?: boolean;
+  /** Runs this saved instruction on the open note, or on `selection` from it, in the small chat beside the note. */
+  skill?: string; selection?: string;
+};
+
+const EVENT = "pkm-open-ai", BESIDE = "pkm-open-ai-beside";
+let wanted: AiTarget | null = null;
+
+export function openAi(target: AiTarget) {
+  if (!target.skill) wanted = target;
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: target }));
+}
+
+/** The page asked for, once: the workspace may only be mounted after the request. */
+export function takeAiTarget(): AiTarget | null {
+  const target = wanted;
+  wanted = null;
+  return target;
+}
+
+export function onOpenAi(listener: (target: AiTarget) => void): () => void {
+  const hear = (event: Event) => listener((event as CustomEvent<AiTarget>).detail ?? {});
+  window.addEventListener(EVENT, hear);
+  return () => window.removeEventListener(EVENT, hear);
+}
+
+/** Shows the small chat beside the note: the dock on a computer, the sheet on a phone. */
+export const openAiBeside = () => { window.dispatchEvent(new CustomEvent(BESIDE)); };
+export function onOpenAiBeside(listener: () => void): () => void {
+  window.addEventListener(BESIDE, listener);
+  return () => window.removeEventListener(BESIDE, listener);
+}
