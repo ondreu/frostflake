@@ -300,6 +300,28 @@ async function run({ name, width, height, dark = false }) {
       assert.equal(await read(made), null, "the page went to the Trash");
     });
 
+    await step("a tab that dies halfway through leaves the task where it was", async () => {
+      const made = "Tasks/Buy a gift 🎁 for Žofie.md";
+      // The write of the second file never ends, as when the tab is closed.
+      await page.evaluate(() => {
+        const { createWritable } = FileSystemFileHandle.prototype;
+        FileSystemFileHandle.prototype.createWritable = function (options) {
+          if (this.name.startsWith("Buy a gift")) window.halfway = true;
+          else if (window.halfway) return new Promise(() => {});
+          return createWritable.call(this, options);
+        };
+      });
+      await panel("Buy a gift").getByRole("button", { name: /^Options for/ }).click();
+      await page.getByRole("menuitem", { name: "Turn into an object" }).click();
+      await page.waitForFunction(() => window.halfway);
+      await page.waitForTimeout(500);
+      await page.reload();
+      await openNote(HOME);
+      await panel("Buy a gift").waitFor();
+      await files("a conversion cut short");
+      assert.equal(await read(made), null, "the half that was written is gone");
+    });
+
     // ---- a query block
     await step("the query block is edited by clicking", async () => {
       await openNote(WEB);

@@ -2,6 +2,7 @@ import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHi
 import type { ArtifactAction, ArtifactQuery, ArtifactCapability } from "./artifact-permissions";
 import type { VaultManifest } from "./artifact-vault-api.ts";
 import { plainNotePreview } from "./artifact-note-preview.ts";
+import { nextKeptText, taskNotice } from "./task-actions.ts";
 import { foldCompletion } from "./tasks-model.ts";
 type VaultApiModule = typeof import("./artifact-vault-api.ts");
 
@@ -452,6 +453,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         return undone;
       }, name);
       vaultChanged();
+      if (wire?.nextKept) taskNotice({ text: nextKeptText() });
       return { changed: true };
     }
     if (name === "append-daily") {

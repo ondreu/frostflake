@@ -27,6 +27,7 @@ function listed(source: string, path: string, revision: string): VaultTask[] {
     if (match) found.push({ path, revision, line: index + 1, start_byte: at, end_byte: at + bytes(line).length, status: match[1] === "x" ? "done" : "open", text: match[2], tags: [] } as VaultTask);
     at += bytes(raw).length + 1;
   });
+  for (const task of found) task.twin = found.some((other) => other !== task && other.text === task.text && other.status === task.status);
   return found;
 }
 
@@ -90,6 +91,49 @@ test("two tasks that say the same after an outside change are not guessed betwee
   // In the version it was read from, its place says which one it is.
   const [a, b] = listed(twins, "Å.md", "r1");
   assert.equal(sameTask([a, b], b), b);
+});
+
+test("one of two equal tasks is not taken for the other after an outside change", async () => {
+  const twins = "- [ ] A #task\n- [ ] A #task\n";
+  const { actions, outside, now } = vault(twins);
+  const [first, second] = listed(twins, "Å.md", "r1");
+  // In the version on screen the place is enough.
+  assert.equal(await actions.setStatus(second, "done"), "saved");
+  assert.equal(now(), "- [ ] A #task\n- [x] A #task\n");
+  // The second one was ticked elsewhere; the one left is not it.
+  outside("- [ ] A #task\n- [x] A #task\n");
+  assert.equal(await actions.setStatus(second, "cancelled"), "conflict");
+  assert.equal(await actions.remove(first), "conflict");
+  assert.equal(now(), "- [ ] A #task\n- [x] A #task\n");
+});
+
+test("reopening says so when the next occurrence stays", async () => {
+  const { host, actions } = vault("- [x] A #task\n");
+  const [task] = listed("- [x] A #task\n", "Å.md", "r1");
+  host.planTaskEdit = async () => ({ startByte: 3, endByte: 4, replacement: " ", nextKept: true });
+  notices.length = 0;
+  assert.equal(await actions.setStatus(task, "open"), "saved");
+  assert.match(notices[0].text, /next one was changed or moved/);
+  assert.equal(typeof notices[0].undo, "function");
+});
+
+test("a conversion without an answer is asked about again by its id", async () => {
+  const source = "- [ ] A #task\n";
+  const { host, actions, outside } = vault(source);
+  const [task] = listed(source, "Å.md", "r1");
+  const asked: string[] = [];
+  let answers = false;
+  host.convertTask = async (_task, id) => {
+    asked.push(id);
+    // Written, but the answer got lost.
+    if (!answers) { outside("- [[Tasks/A]]\n"); throw new Error("lost"); }
+    return { path: "Tasks/A.md", revision: "o1", note: "Å.md", note_revision: "r2", start_byte: 0, end_byte: 13 };
+  };
+  assert.equal(await actions.convert(task), null);
+  answers = true;
+  assert.equal(await actions.convert(task), "Tasks/A.md");
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0], asked[1]);
 });
 
 test("Undo after another edit refuses instead of writing over it", async () => {

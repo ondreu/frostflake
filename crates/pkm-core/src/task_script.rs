@@ -742,28 +742,82 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
-/// A value as text, the way a template shows it.
-pub fn show(value: &Value) -> String {
-    match value {
-        Value::Undefined => "undefined".into(),
-        Value::Null => "null".into(),
-        Value::Bool(value) => value.to_string(),
-        Value::Num(number) => number_text(*number),
-        Value::Str(text) => text.to_string(),
-        Value::List(items) => items
-            .iter()
-            .map(|item| match item {
-                Value::Null | Value::Undefined => String::new(),
-                other => show(other),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Date(day) => day.map_or_else(String::new, day_text),
-        Value::Moment(day) => day.map_or_else(|| "Invalid date".into(), day_text),
-        Value::Object(_) => "[object Object]".into(),
-        Value::Regex(_) => "[regular expression]".into(),
-        Value::Function(_) | Value::Builtin(_) => "[function]".into(),
+/// A text a script builds. It refuses a part that would make it longer than
+/// `MAX_LENGTH` before taking room for it.
+#[derive(Default)]
+struct Built(String);
+
+impl Built {
+    fn push(&mut self, part: &str) -> Result<(), String> {
+        if part.len() > MAX_LENGTH - self.0.len() {
+            return Err("the function builds too long a text".into());
+        }
+        self.0.push_str(part);
+        Ok(())
     }
+
+    fn show(&mut self, value: &Value) -> Result<(), String> {
+        match value {
+            Value::Undefined => self.push("undefined"),
+            Value::Null => self.push("null"),
+            Value::Bool(value) => self.push(if *value { "true" } else { "false" }),
+            Value::Num(number) => self.push(&number_text(*number)),
+            Value::Str(text) => self.push(text),
+            Value::List(items) => self.join(items, ",", true),
+            Value::Date(day) => self.push(&day.map_or_else(String::new, day_text)),
+            Value::Moment(day) => self.push(&day.map_or_else(|| "Invalid date".into(), day_text)),
+            Value::Object(_) => self.push("[object Object]"),
+            Value::Regex(_) => self.push("[regular expression]"),
+            Value::Function(_) | Value::Builtin(_) => self.push("[function]"),
+        }
+    }
+
+    /// The items with `by` between them; `blank` leaves the empty ones out.
+    fn join(&mut self, items: &[Value], by: &str, blank: bool) -> Result<(), String> {
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 {
+                self.push(by)?;
+            }
+            if !(blank && matches!(item, Value::Null | Value::Undefined)) {
+                self.show(item)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `text` with the first `times` occurrences of `by` swapped for `with`.
+    fn swap(&mut self, text: &str, by: &str, with: &str, times: usize) -> Result<(), String> {
+        let mut cursor = 0;
+        for (start, found) in text.match_indices(by).take(times) {
+            self.push(&text[cursor..start])?;
+            self.push(with)?;
+            cursor = start + found.len();
+        }
+        self.push(&text[cursor..])
+    }
+
+    fn value(self) -> Value {
+        text(&self.0)
+    }
+}
+
+fn shown(value: &Value) -> Result<String, String> {
+    let mut out = Built::default();
+    out.show(value)?;
+    Ok(out.0)
+}
+
+fn swapped(text: &str, by: &str, with: &str, times: usize) -> Result<String, String> {
+    let mut out = Built::default();
+    out.swap(text, by, with, times)?;
+    Ok(out.0)
+}
+
+/// A value as text, the way a template shows it; one that is too long is cut.
+pub fn show(value: &Value) -> String {
+    let mut out = Built::default();
+    let _ = out.show(value);
+    out.0
 }
 
 fn day_text(day: i64) -> String {
@@ -914,14 +968,14 @@ impl Run {
         Ok(match expr {
             Expr::Value(value) => value.clone(),
             Expr::Template(pieces, parts) => {
-                let mut out = String::new();
+                let mut out = Built::default();
                 for (index, piece) in pieces.iter().enumerate() {
-                    out.push_str(piece);
+                    out.push(piece)?;
                     if let Some(part) = parts.get(index) {
-                        out.push_str(&show(&self.eval(part, scope)?));
+                        out.show(&self.eval(part, scope)?)?;
                     }
                 }
-                limited(&out)?
+                out.value()
             }
             Expr::Name(name) => {
                 let mut frame = scope;
@@ -1056,7 +1110,10 @@ impl Run {
                         )
                     ) =>
                     {
-                        limited(&(show(&left) + &show(&right)))?
+                        let mut out = Built::default();
+                        out.show(&left)?;
+                        out.show(&right)?;
+                        out.value()
                     }
                     "+" => Value::Num(as_number(&left) + as_number(&right)),
                     "-" => Value::Num(as_number(&left) - as_number(&right)),
@@ -1126,7 +1183,7 @@ impl Run {
                 Value::Str(text) => day_of(&text),
                 _ => None,
             })),
-            Value::Builtin("String") => Ok(text(&show(&argument(args, 0)))),
+            Value::Builtin("String") => Ok(text(&shown(&argument(args, 0))?)),
             Value::Builtin("Number") => Ok(Value::Num(as_number(&argument(args, 0)))),
             Value::Builtin("Boolean") => Ok(Value::Bool(truthy(&argument(args, 0)))),
             _ => Err("this value is not a function".into()),
@@ -1148,10 +1205,10 @@ impl Run {
                     (as_number(&first).max(0.0) as usize).min(20),
                     number
                 ))),
-                "toString" | "toLocaleString" => Ok(text(&show(object))),
+                "toString" | "toLocaleString" => Ok(text(&shown(object)?)),
                 _ => Err(format!("a number has no `{name}()`")),
             },
-            Value::Bool(_) if name == "toString" => Ok(text(&show(object))),
+            Value::Bool(_) if name == "toString" => Ok(text(&shown(object)?)),
             Value::Regex(pattern) if name == "test" => {
                 Ok(Value::Bool(pattern.is_match(&show(&first))))
             }
@@ -1286,42 +1343,39 @@ impl Run {
                 let replacement = |found: &str| match &second {
                     function @ Value::Function(_) => self
                         .call(function, &[text(found)])
-                        .map(|value| show(&value)),
-                    other => Ok(show(other).replace("$&", found)),
+                        .and_then(|value| shown(&value)),
+                    other => swapped(&shown(other)?, "$&", found, usize::MAX),
                 };
                 match &first {
                     Value::Regex(pattern) => {
-                        let mut out = String::new();
+                        let mut out = Built::default();
                         let mut cursor = 0;
                         for captures in pattern.regex.captures_iter(value) {
                             self.step()?;
                             let whole = captures.get(0).ok_or("no match")?;
-                            out.push_str(&value[cursor..whole.start()]);
+                            out.push(&value[cursor..whole.start()])?;
                             let mut with = replacement(whole.as_str())?;
                             if !matches!(second, Value::Function(_)) {
                                 for index in 1..captures.len().min(10) {
                                     let group =
                                         captures.get(index).map_or("", |group| group.as_str());
-                                    with = with.replace(&format!("${index}"), group);
+                                    with = swapped(&with, &format!("${index}"), group, usize::MAX)?;
                                 }
                             }
-                            out.push_str(&with);
+                            out.push(&with)?;
                             cursor = whole.end();
                             if !pattern.global {
                                 break;
                             }
                         }
-                        out.push_str(&value[cursor..]);
-                        limited(&out)?
+                        out.push(&value[cursor..])?;
+                        out.value()
                     }
                     by => {
-                        let by = show(by);
+                        let by = shown(by)?;
                         let with = replacement(&by)?;
-                        limited(&if name == "replaceAll" {
-                            value.replace(&by, &with)
-                        } else {
-                            value.replacen(&by, &with, 1)
-                        })?
+                        let times = if name == "replaceAll" { usize::MAX } else { 1 };
+                        text(&swapped(value, &by, &with, times)?)
                     }
                 }
             }
@@ -1374,7 +1428,12 @@ impl Run {
                 self.room(times.saturating_mul(value.len()))?;
                 text(&value.repeat(times))
             }
-            "concat" => limited(&(value.to_owned() + &args.iter().map(show).collect::<String>()))?,
+            "concat" => {
+                let mut out = Built::default();
+                out.push(value)?;
+                out.join(args, "", false)?;
+                out.value()
+            }
             "localeCompare" => Value::Num(match compare(&text(value), &first) {
                 std::cmp::Ordering::Less => -1.0,
                 std::cmp::Ordering::Equal => 0.0,
@@ -1407,10 +1466,12 @@ impl Run {
                 let mut found = Vec::new();
                 for (index, item) in items.iter().enumerate() {
                     match each(item, index)? {
-                        Value::List(more) => found.extend(more.iter().cloned()),
+                        Value::List(more) => {
+                            self.room(found.len() + more.len())?;
+                            found.extend(more.iter().cloned());
+                        }
                         other => found.push(other),
                     }
-                    self.room(found.len())?;
                 }
                 list(found)
             }
@@ -1458,7 +1519,9 @@ impl Run {
                     Value::Undefined => ",".to_owned(),
                     other => show(other),
                 };
-                limited(&items.iter().map(show).collect::<Vec<_>>().join(&by))?
+                let mut out = Built::default();
+                out.join(items, &by, true)?;
+                out.value()
             }
             "includes" => Value::Bool(items.iter().any(|item| equal(item, &first, true))),
             "indexOf" => Value::Num(
@@ -1486,6 +1549,12 @@ impl Run {
                 list(items.get(from..to).unwrap_or_default().to_vec())
             }
             "concat" => {
+                self.room(args.iter().fold(items.len(), |sum, arg| {
+                    sum + match arg {
+                        Value::List(more) => more.len(),
+                        _ => 1,
+                    }
+                }))?;
                 let mut all = items.to_vec();
                 for arg in args {
                     match arg {
@@ -1493,7 +1562,6 @@ impl Run {
                         other => all.push(other.clone()),
                     }
                 }
-                self.room(all.len())?;
                 list(all)
             }
             "reverse" | "toReversed" => list(items.iter().rev().cloned().collect()),
@@ -1660,14 +1728,6 @@ fn chained(expr: &Expr) -> bool {
 
 fn field(fields: &BTreeMap<&'static str, Value>, name: &str) -> Value {
     fields.get(name).cloned().unwrap_or(Value::Undefined)
-}
-
-fn limited(value: &str) -> Result<Value, String> {
-    if value.len() > MAX_LENGTH {
-        Err("the function builds too long a text".into())
-    } else {
-        Ok(text(value))
-    }
 }
 
 /// The day number at the start of a date text.
@@ -1912,6 +1972,62 @@ mod tests {
             assert!(eval(source).is_err(), "{source}: {:?}", eval(source));
         }
     }
+
+    /// Each of these would take gigabytes if it were built before it is
+    /// measured, and a page has no gigabytes: the block must say so instead.
+    #[test]
+    fn a_text_that_would_be_too_long_is_refused_before_it_is_built() {
+        let big = "const big = 'x'.repeat(900000);";
+        for source in [
+            "return 'x'.repeat(200000).replaceAll('x', big)",
+            "return 'x'.repeat(200000).replaceAll('x', () => big)",
+            "return big.replaceAll('', big)",
+            "return big.replace('x', '$&'.repeat(400000))",
+            "return big.replace(/x+/, '$&'.repeat(400000))",
+            "return big.replace(/(x+)/, '$1'.repeat(400000))",
+            "return 'x'.repeat(100000).replace(/x/g, big)",
+            "return 'x'.repeat(100000).split('').join(big)",
+            "const all = 'x'.repeat(20000).split('').map(() => big); return all.join('')",
+            "const all = 'x'.repeat(20000).split('').map(() => big); return `${all}`",
+            "const all = 'x'.repeat(20000).split('').map(() => big); return ''.concat(all)",
+            "const all = 'x'.repeat(20000).split('').map(() => big); return '' + all",
+        ] {
+            let before = PEAK.with(|peak| peak.replace(0));
+            assert!(eval(&format!("{big} {source}")).is_err(), "{source}");
+            let peak = PEAK.with(|peak| peak.replace(before));
+            assert!(peak < 64 << 20, "{source} asked for {peak} bytes at once");
+        }
+        let many = "const many = 'x'.repeat(900000).split('');";
+        assert!(eval(&format!("{many} return many.concat(many, many)")).is_err());
+        assert_eq!(eval("'a.b.c'.replaceAll('.', '-')").unwrap(), "a-b-c");
+        assert_eq!(eval("'ab'.replaceAll('', '-')").unwrap(), "-a-b-");
+        assert_eq!(eval("'a.b.c'.replace('.', '$&$&')").unwrap(), "a..b.c");
+        assert_eq!(eval("'ab'.replace(/(a)(b)/, '$2$1')").unwrap(), "ba");
+        assert_eq!(eval("[1, null, [2, null]].join('|')").unwrap(), "1||2,");
+        assert_eq!(eval("'a'.concat('b', 1)").unwrap(), "ab1");
+    }
+
+    thread_local! {
+        /// The largest single allocation this thread asked for.
+        static PEAK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct Measured;
+
+    // SAFETY: every call goes to the system allocator unchanged.
+    unsafe impl std::alloc::GlobalAlloc for Measured {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            let _ = PEAK.try_with(|peak| peak.set(peak.get().max(layout.size())));
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+            unsafe { std::alloc::System.dealloc(at, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static MEASURED: Measured = Measured;
 
     #[test]
     fn a_script_that_never_ends_is_stopped() {

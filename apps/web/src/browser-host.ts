@@ -6,6 +6,7 @@ import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Com
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { DEFAULT_RETENTION } from "./snapshots.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
+import { convertLine, recoverConversion } from "./convert-task.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { buildBackup, downloadBackup } from "./backup.ts";
 import type { BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
@@ -739,6 +740,7 @@ export function browserHost(
    * only, exactly as before.
    */
   let draftsPromise: Promise<DraftStore | null> | undefined;
+  if (!readOnly) void recoverConversion(core, store).catch(() => undefined);
   const drafts = (): Promise<DraftStore | null> => {
     draftsPromise ??= draftVaultId === null
       ? Promise.resolve(null)
@@ -1944,35 +1946,27 @@ export function browserHost(
       const saved = await this.editNote({ path, revision: stored.revision, patches: [patch] });
       return { path, revision: saved.revision, start_byte: patch.startByte, end_byte: patch.endByte };
     },
-    async convertTask(task) {
-      const stored = await store.read(task.path);
-      if (stored.revision !== task.revision) throw { kind: "conflict", current_revision: stored.revision };
-      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+    async convertTask(task, id) {
       const type = (await this.objectTypes!()).types.find(({ name }) => name === "Task");
       const template = type ? await readTextFile(store, type.template) : null;
+      const filter = await this.taskFilter!();
       const now = localNow();
       const pad = (value: number) => String(value).padStart(2, "0");
-      const plan = await core.tasks(source, { op: "convert", request: {
-        start_byte: task.start_byte, end_byte: task.end_byte, filter: await this.taskFilter!(),
-        type: type ? coreType(type) : null, template, paths: await store.list(),
-        now: `${localDay()}T${pad(now.hour)}:${pad(now.minute)}`,
-      } }) as { path: string; source: string; patch: unknown };
-      const wanted = sameNameKey(plan.path);
-      if ((await store.list()).some((path) => sameNameKey(path) === wanted)) throw failed("exists", `${plan.path} is already in this vault.`);
-      const bytes = new TextEncoder().encode(plan.source);
-      const patch = taskPatch(plan.patch)!;
-      // The object first: a note must never link to a task that was not saved.
-      await store.writeIf(plan.path, bytes, null);
-      let saved: Snapshot;
-      try {
-        saved = await this.editNote({ path: task.path, revision: task.revision, patches: [patch] });
-      } catch (error) {
-        // The line still holds the task, so the copy made a moment ago goes.
-        await store.removeIf(plan.path, core.revision(bytes)).catch(() => undefined);
-        throw error;
-      }
-      return { path: plan.path, revision: core.revision(bytes), note: task.path, note_revision: saved.revision,
-        start_byte: patch.startByte, end_byte: patch.startByte + new TextEncoder().encode(patch.replacement).length };
+      const made = await convertLine(core, store, {
+        id, path: task.path, revision: task.revision, start: task.start_byte, end: task.end_byte,
+        async plan(source, paths) {
+          const plan = await core.tasks(source, { op: "convert", request: {
+            start_byte: task.start_byte, end_byte: task.end_byte, filter,
+            type: type ? coreType(type) : null, template, paths,
+            now: `${localDay()}T${pad(now.hour)}:${pad(now.minute)}`,
+          } }) as { path: string; source: string; patch: unknown };
+          const wanted = sameNameKey(plan.path);
+          if (paths.some((path) => sameNameKey(path) === wanted)) throw failed("exists", `${plan.path} is already in this vault.`);
+          return { path: plan.path, source: plan.source, ...taskPatch(plan.patch)! };
+        },
+      });
+      onWrite();
+      return made;
     },
     async listComments(source) {
       return core.comments(source);

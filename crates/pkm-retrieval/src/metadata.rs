@@ -485,6 +485,43 @@ pub struct Task {
     /// Inline tags on the line, normalized; under a global filter, without
     /// the filter tag itself.
     pub tags: Vec<String>,
+    /// Whether another task of the note says exactly the same: then only its
+    /// place in this revision tells which of them it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub twin: bool,
+}
+
+impl Task {
+    /// The task without where it stands.
+    fn wording(&self) -> Self {
+        Self {
+            line: 0,
+            start_byte: 0,
+            end_byte: 0,
+            indent: 0,
+            twin: false,
+            invalid_dates: Vec::new(),
+            tags: Vec::new(),
+            ..self.clone()
+        }
+    }
+}
+
+/// Marks the tasks of one note that cannot be told apart by what they say.
+fn mark_twins(tasks: &mut [Task]) {
+    let mut seen: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for (index, task) in tasks.iter().enumerate() {
+        seen.entry(task.text.clone()).or_default().push(index);
+    }
+    for same in seen.into_values().filter(|same| same.len() > 1) {
+        let words: Vec<Task> = same.iter().map(|index| tasks[*index].wording()).collect();
+        for (at, index) in same.iter().enumerate() {
+            tasks[*index].twin = words
+                .iter()
+                .enumerate()
+                .any(|(other, word)| other != at && *word == words[at]);
+        }
+    }
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -704,7 +741,8 @@ fn repeat_value_end(text: &str, from: usize) -> usize {
     while index < text.len() {
         let character = text[index..].chars().next().unwrap();
         let at_token = index == from || text.as_bytes()[index - 1] == b' ';
-        let stops = emoji_field_at(text, index)
+        let stops = character == '\0'
+            || emoji_field_at(text, index)
             || (at_token && bracket_field_at(text, index).is_some())
             || (character == '#' && at_token)
             || (character == '^' && at_token && !text[index..].contains(' '));
@@ -765,13 +803,132 @@ fn emoji_word_end(text: &str, from: usize, list: bool) -> usize {
     end
 }
 
-/// Every recognized inline field in `text`, in order. Inline code spans
-/// are blanked first (offsets kept), so a field shown as code is not one.
-fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
-    let mut masked = text.to_owned();
-    for (from, to) in code_spans(text) {
-        masked.replace_range(from..to, &" ".repeat(to - from));
+/// The parts of a line whose bytes are never a task's own fields or tags:
+/// inline code, `<!-- -->` and `%% %%` comments, `[[wikilinks]]`,
+/// `[links](to)` and bare web addresses. In order, without overlaps.
+fn opaque_ranges(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let closed = |from: usize, close: &str| {
+        text[from..]
+            .find(close)
+            .map(|offset| from + offset + close.len())
+    };
+    let mut code = code_spans(text).into_iter().peekable();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        while code.next_if(|(from, _)| *from < at).is_some() {}
+        let rest = &bytes[at..];
+        let end = match rest[0] {
+            b'`' => code.next_if(|(from, _)| *from == at).map(|(_, to)| to),
+            b'<' if rest.starts_with(b"<!--") => closed(at + 4, "-->"),
+            b'%' if rest.starts_with(b"%%") => closed(at + 2, "%%"),
+            b'[' if rest.starts_with(b"[[") => closed(at + 2, "]]"),
+            b'[' => link_end(text, at),
+            b':' if rest.starts_with(b"://") => {
+                let scheme = bytes[..at]
+                    .iter()
+                    .rev()
+                    .take_while(|byte| byte.is_ascii_alphanumeric())
+                    .count();
+                let from = at - scheme;
+                let to = at
+                    + rest
+                        .iter()
+                        .take_while(|byte| byte.is_ascii_graphic() && !b"[<`".contains(byte))
+                        .count();
+                if scheme > 0
+                    && found
+                        .last()
+                        .is_none_or(|last: &Range<usize>| last.end <= from)
+                {
+                    found.push(from..to);
+                }
+                at = to;
+                continue;
+            }
+            _ => None,
+        };
+        match end {
+            Some(end) => {
+                found.push(at..end);
+                at = end;
+            }
+            // A run of backticks that closes nothing is one piece of text.
+            None if rest[0] == b'`' => at += rest.iter().take_while(|byte| **byte == b'`').count(),
+            None => at += 1,
+        }
     }
+    found
+}
+
+/// The end of the `[words](address)` link that starts at `start`. Two fields
+/// side by side, `[due:: …](repeat:: …)`, are not a link.
+fn link_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let matching = |from: usize, open: u8, close: u8| {
+        let mut depth = 0usize;
+        bytes[from..].iter().position(|byte| {
+            depth += usize::from(*byte == open);
+            depth -= usize::from(*byte == close && depth > 0);
+            depth == 0
+        })
+    };
+    let words = start + matching(start, b'[', b']')? + 1;
+    if bytes.get(words) != Some(&b'(') || bracket_field_at(text, words).is_some() {
+        return None;
+    }
+    Some(words + matching(words, b'(', b')')? + 1)
+}
+
+/// `text` with its opaque parts blanked by NULs, offsets kept: unlike
+/// spaces, they also stop a value from reaching across them.
+fn mask_opaque(text: &str) -> String {
+    let mut masked = text.to_owned();
+    for range in opaque_ranges(text) {
+        let blank = "\0".repeat(range.len());
+        masked.replace_range(range, &blank);
+    }
+    masked
+}
+
+/// The links, comments and code of a note that go on over a line's end.
+fn wrapped_ranges(parsed: &pkm_syntax::parsed::Parsed) -> Vec<Range<usize>> {
+    use pkm_syntax::Kind;
+    let (source, tree) = (parsed.source(), parsed.tree());
+    tree.nodes()
+        .filter(|id| {
+            matches!(
+                tree.kind(*id),
+                Kind::CodeSpan
+                    | Kind::Comment
+                    | Kind::HtmlInline
+                    | Kind::Link
+                    | Kind::Image
+                    | Kind::Wikilink
+                    | Kind::Embed
+                    | Kind::InlineMath
+            )
+        })
+        .map(|id| tree.range(id))
+        .filter(|range| source[range.clone()].contains('\n'))
+        .collect()
+}
+
+/// Where one of them starts on the line `start..end` and goes on below it:
+/// from there on the line is opaque.
+fn open_end(wrapped: &[Range<usize>], start: usize, end: usize) -> Option<usize> {
+    wrapped
+        .iter()
+        .filter(|range| start <= range.start && range.start < end && range.end > end)
+        .map(|range| range.start)
+        .min()
+}
+
+/// Every recognized inline field in `text`, in order. What is shown as code,
+/// in a link or in a comment is not one.
+fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
+    let masked = mask_opaque(text);
     let mut found = Vec::new();
     let mut index = 0;
     while index < masked.len() {
@@ -785,7 +942,7 @@ fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
                 },
                 start: index,
                 end,
-                value: masked[value].trim().to_owned(),
+                value: text[value].trim().to_owned(),
             });
             index = end;
             continue;
@@ -963,8 +1120,9 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
     let filter = global_filter
         .map(normalize_tag)
         .filter(|tag| !tag.is_empty());
-    with_parsed(source, |parsed| {
+    let mut tasks: Vec<Task> = with_parsed(source, |parsed| {
         let tags = parsed.tags();
+        let wrapped = wrapped_ranges(parsed);
         parsed
             .tasks()
             .into_iter()
@@ -978,9 +1136,18 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                 if end > start && source.as_bytes()[end - 1] == b'\r' {
                     end -= 1;
                 }
+                let raw = &source[marker.range.end..end];
+                let shown = open_end(&wrapped, marker.range.end, end).unwrap_or(end);
+                let opaque = opaque_ranges(&source[marker.range.end..shown]);
+                let is_own = |tag: &&pkm_syntax::query::TagQuery| {
+                    let at = tag.range.start.wrapping_sub(marker.range.end);
+                    tag.range.start >= start
+                        && tag.range.end <= shown
+                        && !opaque.iter().any(|range| range.contains(&at))
+                };
                 let mut task_tags: Vec<String> = tags
                     .iter()
-                    .filter(|tag| tag.range.start >= start && tag.range.end <= end)
+                    .filter(is_own)
                     .map(|tag| normalize_tag(&tag.name))
                     .collect();
                 task_tags.sort();
@@ -990,14 +1157,12 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                 {
                     return None;
                 }
-                let raw = &source[marker.range.end..end];
-                let occurrences = scan_task_fields(raw);
+                let occurrences = scan_task_fields(&source[marker.range.end..shown]);
                 let mut removals: Vec<Range<usize>> =
                     occurrences.iter().map(|occ| occ.start..occ.end).collect();
                 if let Some(filter) = &filter {
-                    removals.extend(tags.iter().filter_map(|tag| {
+                    removals.extend(tags.iter().filter(is_own).filter_map(|tag| {
                         if tag.range.start >= marker.range.end
-                            && tag.range.end <= end
                             && normalize_tag(&tag.name) == *filter
                         {
                             Some(
@@ -1061,10 +1226,13 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                     indent: indent_of(&source[start..end]),
                     object: false,
                     tags: task_tags,
+                    twin: false,
                 })
             })
             .collect()
-    })
+    });
+    mark_twins(&mut tasks);
+    tasks
 }
 
 /// A task field a task edit can set or remove. The completion and
@@ -1187,6 +1355,9 @@ pub struct TaskPatch {
     /// The next occurrence's line (without its line ending), when this
     /// patch completes a recurring task.
     pub next_line: Option<String>,
+    /// Reopening a recurring task did not find the next occurrence as it was
+    /// written, so nothing was taken back and it may still be in the note.
+    pub next_kept: bool,
 }
 
 impl TaskPatch {
@@ -1197,6 +1368,7 @@ impl TaskPatch {
             end_byte,
             replacement,
             next_line: None,
+            next_kept: false,
         }
     }
 }
@@ -1374,6 +1546,31 @@ fn finish_completion(source: &str, mut patch: TaskPatch, today: &str) -> TaskPat
     patch
 }
 
+/// Finishes a patch that reopens the done `line`. The next occurrence that
+/// finishing it added goes with it, but only from its place under the line
+/// and only when it is byte for byte what was written there.
+fn take_back_next(source: &str, mut patch: TaskPatch, line: &str) -> TaskPatch {
+    let completed = field_date(&scan_task_fields(line), FieldKey::Completion);
+    let Some(next) = next_occurrence_line(line, completed.as_deref().unwrap_or_default()) else {
+        return patch;
+    };
+    let below = &source[patch.end_byte..];
+    let start = match below {
+        _ if below.starts_with("\r\n") => 2,
+        _ if below.starts_with('\n') => 1,
+        _ => 0,
+    };
+    let end = below[start..]
+        .find('\n')
+        .map_or(below.len(), |at| start + at);
+    if start > 0 && below[start..end].trim_end_matches('\r') == next {
+        patch.end_byte += start + next.len();
+    } else {
+        patch.next_kept = true;
+    }
+    patch
+}
+
 /// The next occurrence's line for a recurring task being completed, built
 /// from the completed (planned) line, or `None` when the line has no
 /// repeat rule, the rule does not parse, or no date can be advanced
@@ -1497,8 +1694,8 @@ pub fn plan_task_edit(
     if line.contains('\n') || line.ends_with('\r') {
         return Err("invalid_range");
     }
-    let marker = with_parsed(source, |parsed| {
-        parsed.tasks().into_iter().find_map(|marker| {
+    let (marker, open) = with_parsed(source, |parsed| {
+        let marker = parsed.tasks().into_iter().find_map(|marker| {
             let start = source[..marker.range.start]
                 .rfind('\n')
                 .map_or(0, |index| index + 1);
@@ -1509,22 +1706,45 @@ pub fn plan_task_edit(
                 end -= 1;
             }
             (start == start_byte && end == end_byte).then_some(marker.range)
-        })
+        })?;
+        let open = open_end(&wrapped_ranges(parsed), marker.end, end_byte);
+        Some((marker, open))
     })
     .ok_or("invalid_task")?;
     let mark_at = marker.start - start_byte + 1;
     let mark = line[mark_at..].chars().next().ok_or("invalid_task")?;
+    // What goes on in the next line is left alone, and so is its start here.
+    let (line, rest) = line.split_at(open.map_or(line.len(), |at| at - start_byte));
+    if !rest.is_empty()
+        && let TaskEdit::Update(changes) = edit
+        && (changes.text.is_some()
+            || changes.tags.is_some()
+            || changes.status.as_deref() == Some("done")
+                && scan_task_fields(line)
+                    .iter()
+                    .any(|occ| matches!(occ.key, FieldKey::Repeat | FieldKey::OnCompletion)))
+    {
+        return Err("spans_lines");
+    }
     let edited = edit_line(line, mark_at, edit)?;
     if edited == line {
         return Ok(None);
     }
     // A line that changes at all is stored in one form: its emoji fields
     // become Dataview fields with it. An ordinary checkbox has no fields.
-    let line = match edit {
+    let written = match edit {
         TaskEdit::Check { .. } => edited,
         _ => dataview_line(&edited),
     };
-    let patch = TaskPatch::new(start_byte, end_byte, line);
+    let patch = TaskPatch::new(start_byte, end_byte, written + rest);
+    let status = match edit {
+        TaskEdit::Update(changes) => changes.status.as_deref(),
+        TaskEdit::Status { status, .. } => Some(status.as_str()),
+        _ => None,
+    };
+    if task_state(mark) == "done" && status.is_some_and(|to| !matches!(to, "done" | "cancelled")) {
+        return Ok(Some(take_back_next(source, patch, line)));
+    }
     if let TaskEdit::Update(changes) = edit
         && changes.status.as_deref() == Some("done")
         && task_state(mark) != "done"
@@ -1605,8 +1825,8 @@ fn rewrite_words(
     }
     words.push_str(&body[cursor..]);
     let mut filter_tag = None;
-    let kept: Vec<&str> = words
-        .split_whitespace()
+    let kept: Vec<&str> = split_words(&words)
+        .into_iter()
         .filter(|word| {
             let is_filter = !filter.is_empty()
                 && word.strip_prefix('#').map(normalize_tag).as_ref() == Some(&filter);
@@ -1657,6 +1877,27 @@ fn rewrite_words(
     Ok(format!("{}{}", &line[..body_at], parts.join(" ")))
 }
 
+/// The words of `text`, with the blanks inside code, links and comments kept.
+fn split_words(text: &str) -> Vec<&str> {
+    let mut opaque = opaque_ranges(text).into_iter().peekable();
+    let mut words = Vec::new();
+    let mut from = None;
+    for (at, character) in text.char_indices() {
+        while opaque.next_if(|range| range.end <= at).is_some() {}
+        let blank = character.is_whitespace() && opaque.peek().is_none_or(|range| at < range.start);
+        match (blank, from) {
+            (true, Some(start)) => {
+                words.push(&text[start..at]);
+                from = None;
+            }
+            (false, None) => from = Some(at),
+            _ => {}
+        }
+    }
+    words.extend(from.map(|start| &text[start..]));
+    words
+}
+
 /// Where a task's words start: after `[x]` and the blanks that follow it.
 fn body_start(line: &str, mark_at: usize) -> usize {
     let after = line[mark_at..]
@@ -1665,19 +1906,21 @@ fn body_start(line: &str, mark_at: usize) -> usize {
     line.len() - line[after..].trim_start_matches([' ', '\t']).len()
 }
 
-/// The filter tag's byte ranges on the line, code spans left out.
+/// The filter tag's byte ranges on the line, code, links and comments left out.
 fn filter_ranges(line: &str, filter: &str) -> Vec<Range<usize>> {
     let wanted = normalize_tag(filter);
     if wanted.is_empty() {
         return Vec::new();
     }
-    let code = code_spans(line);
+    let opaque = opaque_ranges(line);
     let mut found = Vec::new();
     let mut at = 0;
     for word in line.split([' ', '\t']) {
         let end = at + word.len();
         if word.strip_prefix('#').map(normalize_tag).as_ref() == Some(&wanted)
-            && !code.iter().any(|(from, to)| *from < end && at < *to)
+            && !opaque
+                .iter()
+                .any(|range| range.start < end && at < range.end)
         {
             found.push(at..end);
         }
@@ -1975,6 +2218,7 @@ pub fn task_edit_json(source: &str, request: &str) -> Result<String, &'static st
             "end_byte": patch.end_byte,
             "replacement": patch.replacement,
             "next_line": patch.next_line,
+            "next_kept": patch.next_kept,
         })
         .to_string()),
     }
@@ -3424,6 +3668,140 @@ mod tests {
             done("- [ ] B [repeat:: every day] [due:: 2026-12-22] [onCompletion:: delete]\nc\n"),
             "- [ ] B [repeat:: every day] [due:: 2026-12-23] [onCompletion:: delete]\nc\n"
         );
+    }
+
+    #[test]
+    fn code_links_and_comments_in_a_task_are_left_alone() {
+        for kept in [
+            "`code #task  [due:: 2026-01-01]`",
+            "``a ` 📅 2026-01-02``",
+            "[[Note #task (due:: 2026-01-03)|the  words]]",
+            "[see  #task 📅 2026-01-04](https://example.com/a_(id::3)?x=🔁)",
+            "![pic (id:: a)](pic.png)",
+            "<!-- #task  [due:: 2026-01-05] ⏫ -->",
+            "%% #task  (repeat:: every day) %%",
+            "https://example.com/(id::9)#task",
+        ] {
+            let source = format!("- [ ] Old {kept} end #task [due:: 2026-12-30] ^b\n");
+            let task = &tasks_filtered(&source, Some("#task"))[0];
+            assert_eq!(task.due.as_deref(), Some("2026-12-30"), "{kept}");
+            assert_eq!(
+                (&task.repeat, &task.id, &task.priority),
+                (&None, &None, &None)
+            );
+            assert!(task.tags.is_empty(), "{kept}: {:?}", task.tags);
+            // Every edit that rewrites the line keeps the bytes in there.
+            let after = update(&source, |change| {
+                change.tags = Some(vec!["home".into()]);
+                change.fields = vec![
+                    (TaskField::Due, Some("2026-12-31".into())),
+                    (TaskField::Priority, Some("low".into())),
+                ];
+            });
+            let wanted = format!(
+                "- [ ] Old {kept} end #home #task [due:: 2026-12-31] [priority:: low] ^b\n"
+            );
+            assert_eq!(after, wanted);
+            let plain = TaskEdit::MakePlain {
+                filter: "#task".into(),
+            };
+            let patch = plan_on(&source, &plain).unwrap().unwrap();
+            assert_eq!(
+                applied(&source, &patch),
+                format!("- [ ] Old {kept} end ^b\n")
+            );
+            // The tag in there does not make a checkbox a task.
+            let checkbox = format!("- [ ] Old {kept} end\n");
+            assert!(
+                tasks_filtered(&checkbox, Some("#task")).is_empty(),
+                "{kept}"
+            );
+        }
+        // Fields that only look like a link, and an open `%%`, are fields and text.
+        let task = &tasks("- [ ] 100%% [due:: 2026-12-30](repeat:: every week)\n")[0];
+        assert_eq!(task.due.as_deref(), Some("2026-12-30"));
+        assert_eq!(task.repeat.as_deref(), Some("every week"));
+    }
+
+    #[test]
+    fn a_link_that_goes_on_in_the_next_line_is_not_cut() {
+        let source = "- [ ] See #task [the\n  plan](a.md) now\n";
+        let result = update(source, |change| change.status = Some("done".into()));
+        assert_eq!(
+            result,
+            "- [x] See #task [completion:: 2026-12-22] [the\n  plan](a.md) now\n"
+        );
+        let words = TaskEdit::Update(Box::new(TaskChanges {
+            text: Some("Other".into()),
+            ..TaskChanges::default()
+        }));
+        assert_eq!(plan_on(source, &words), Err("spans_lines"));
+    }
+
+    #[test]
+    fn reopening_takes_back_the_next_occurrence_only_as_it_was_written() {
+        for eol in ["\n", "\r\n"] {
+            for rule in ["every week", "every week when done"] {
+                let source = [
+                    "a",
+                    &format!("  - [ ] B #task [repeat:: {rule}] [due:: 2026-12-20] ^b"),
+                    "    - [ ] step",
+                    "c",
+                ]
+                .join(eol);
+                let line = |text: &str, at: usize| text.split(eol).nth(at).unwrap().to_owned();
+                let edit = |text: &str, status: &str| {
+                    let task = tasks(text)[0].clone();
+                    let edit = TaskEdit::Update(Box::new(TaskChanges {
+                        status: Some(status.into()),
+                        today: "2026-12-22".into(),
+                        ..TaskChanges::default()
+                    }));
+                    plan_task_edit(text, task.start_byte, task.end_byte, &edit)
+                        .unwrap()
+                        .unwrap()
+                };
+                let patch = edit(&source, "done");
+                let next = patch.next_line.clone().unwrap();
+                let mut done = source.clone();
+                done.replace_range(
+                    patch.start_byte..patch.end_byte,
+                    &format!("{}{eol}{next}", patch.replacement),
+                );
+                assert_eq!(line(&done, 2), next);
+
+                let patch = edit(&done, "open");
+                assert_eq!(applied(&done, &patch), source);
+                assert!(!patch.next_kept);
+                // A cancelled task stays finished, and the series goes on.
+                assert!(applied(&done, &edit(&done, "cancelled")).contains(&next));
+
+                // Changed, ticked, moved or pushed away: it is the user's now.
+                for changed in [
+                    done.replace(&next, &format!("{next} more")),
+                    done.replace(&next, &next.replace("[ ]", "[x]")),
+                    done.replace(&next, &format!("new{eol}{next}")),
+                ] {
+                    let patch = edit(&changed, "open");
+                    assert!(patch.next_kept);
+                    let first = line(&changed, 1);
+                    assert_eq!(
+                        applied(&changed, &patch),
+                        changed.replace(&first, &line(&source, 1)),
+                    );
+                }
+            }
+        }
+        // Without a rule nothing was added, so there is nothing to tell.
+        let patch = plan_task_completion("- [x] A\n", 0, 7, false, "2026-12-22");
+        assert!(!patch.unwrap().unwrap().next_kept);
+    }
+
+    #[test]
+    fn tasks_that_say_the_same_know_it() {
+        let found = tasks("- [ ] A\n  - [ ] A\n- [x] A\n- [ ] A ^one\n- [ ] B\n");
+        let twins: Vec<bool> = found.iter().map(|task| task.twin).collect();
+        assert_eq!(twins, [true, true, false, false, false]);
     }
 
     #[test]

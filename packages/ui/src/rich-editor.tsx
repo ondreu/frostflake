@@ -20,7 +20,7 @@ import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { invertPatches } from "./history";
-import { TaskActions, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
+import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { TaskObjectBar, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
 import { attachTasks, continuation, foldCompletion, localDate, soleLink } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
@@ -3045,6 +3045,7 @@ class NoteController {
         const host = this.env.host;
         let patches: Patch[] | null = null;
         let spawned = false;
+        let kept = false;
         if (!current.vaultTask && this.env.tasks && host.planTaskEdit) {
           // An ordinary checkbox: its mark, and nothing written after it.
           const patch = await host.planTaskEdit(base.source, itemRange, { kind: "check", done });
@@ -3058,6 +3059,7 @@ class NoteController {
             { startByte: wire.startByte, endByte: wire.endByte, replacement: wire.replacement },
             wire.nextLine ?? null, base.source);
           spawned = !!wire.nextLine;
+          kept = !!wire.nextKept;
         } else if (host.planTaskEdit) {
           const patch = await host.planTaskEdit(base.source, itemRange,
             { kind: "status", status: done ? "done" : "open", today });
@@ -3077,7 +3079,7 @@ class NoteController {
           } else if (done && !checked) {
             this.env.onStatus(t("tasks.donePlain", "Task done."));
           } else {
-            this.env.onStatus(t("tasks.reopened", "Task reopened."));
+            this.env.onStatus(kept ? nextKeptText() : t("tasks.reopened", "Task reopened."));
           }
         }
       } catch (error) {

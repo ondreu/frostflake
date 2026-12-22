@@ -591,6 +591,8 @@ export type VaultTask = {
   indent?: number;
   /** The note itself is the task (an object of type Task); the byte range is empty. */
   object?: boolean;
+  /** Another task of the note says exactly the same; only its place in this revision tells them apart. */
+  twin?: boolean;
   /** The nearest heading above it. */
   heading?: string;
 };
@@ -660,7 +662,11 @@ export type TasksQueryResult = {
  * `nextLine` - the next occurrence's line, when a recurring task spawns
  * one after the completed line.
  */
-export type TaskPatchWire = Patch & { nextLine?: string | null };
+export type TaskPatchWire = Patch & {
+  nextLine?: string | null;
+  /** Reopening found the next occurrence changed or moved, so it was left where it is. */
+  nextKept?: boolean;
+};
 
 /** What to change on one task; the core plans it as a byte patch. */
 export type TaskEdit =
@@ -903,9 +909,10 @@ export interface NoteHost {
   taskDate?(text: string, today: string): Promise<string | null>;
   /**
    * Turns a task line into an object of type Task: its fields move into the
-   * new note and a link takes the line's place. Both files or neither.
+   * new note and a link takes the line's place. Both files or neither. A
+   * retry passes the same `id` and gets the first attempt's answer.
    */
-  convertTask?(task: VaultTask): Promise<ConvertedTask>;
+  convertTask?(task: VaultTask, id: string): Promise<ConvertedTask>;
   /**
    * Appends one checkbox task to the target note, or today's daily note.
    * `dailySettings` is the caller's effective settings (the settings the

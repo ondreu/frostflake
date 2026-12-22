@@ -235,6 +235,10 @@ pub struct CompleteTaskReceipt {
     /// spawned one after this line (same text as written).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_line: Option<String>,
+    /// Reopening left the next occurrence in the note: it is not as it was
+    /// written, or not under this line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub next_kept: bool,
 }
 
 /// The inspected form of one journaled batch (see `inspected_batch_bytes`).
@@ -1365,6 +1369,7 @@ impl Vault {
             status: task.state.clone(),
             due: task.due.clone(),
             next_line: None,
+            next_kept: false,
         };
         // Nothing would change: report the task as it is.
         let Some(patch) = patch else {
@@ -1409,6 +1414,7 @@ impl Vault {
         receipt.end_byte = patch.start_byte + patch.replacement.len();
         receipt.replacement = patch.replacement;
         receipt.next_line = patch.next_line;
+        receipt.next_kept = patch.next_kept;
         Ok(receipt)
     }
 

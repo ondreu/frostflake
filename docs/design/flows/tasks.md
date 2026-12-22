@@ -40,6 +40,9 @@ Behaviour of record; `docs/tasks-query.md` is the query-language reference.
 | A repeating object stays one note and moves its dates | A new note for each week would fill the folder and break links to it |
 | Quick adding goes to today's daily note | No question to answer; the edit window can pick a note |
 | Emoji fields are converted only when that task is edited | Opening a vault must not change it |
+| Fields and tags inside code, links and comments are text | They belong to what the user quoted or linked |
+| After a change elsewhere, one of several equal tasks is a conflict | Its words no longer say which one it is |
+| Reopening takes the next occurrence back only from its place and exactly as written; otherwise it stays, and the message says so | An edited task is the user's |
 | Cancelled tasks are hidden until Filter shows them | They are kept for the record, not for work |
 | Cancelling a repeating task ends the repeat | Otherwise a cancelled task keeps coming back |
 

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use pkm_core::tasks_query::{self, QueryScope, QueryTask};
@@ -11,8 +11,7 @@ use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
 use pkm_retrieval::task_api::{self, query_task};
 use pkm_retrieval::task_objects;
 
-use crate::batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest};
-
+use crate::object_transactions::TaskConversion;
 use crate::search::visit_notes;
 use crate::{Vault, VaultError};
 
@@ -495,7 +494,7 @@ pub fn convert_batch_id() -> String {
 }
 
 /// What [`Vault::convert_task`] wrote.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ConvertTaskReceipt {
     /// The new object, and its revision.
     pub path: String,
@@ -511,8 +510,10 @@ pub struct ConvertTaskReceipt {
 impl Vault {
     /// Turns the task at `line` (1-based) or at a trailing block id into an
     /// object: a new note of the vault's Task type that owns the task's
-    /// fields as properties, and a wikilink where the line was. One batch
-    /// writes both, so a failure leaves neither half.
+    /// fields as properties, and a wikilink where the line was. Both are
+    /// written or neither, also through a crash (see
+    /// [`Vault::recover_object_operations`]). A retry with the same
+    /// `batch_id` answers for the first attempt instead of converting again.
     pub fn convert_task(
         &self,
         batch_id: &str,
@@ -537,84 +538,45 @@ impl Vault {
         let template = self.read_template(&kind)?;
         let now = crate::typed::resolve_now(now, None)?;
         let filter = self.task_filter()?;
-        let note = self.read_note(path)?;
-        let revision = note.revision().to_string();
-        if let Some(expected) = expected_revision
-            && expected != revision
-        {
-            return Err(VaultError::Edit(pkm_core::EditError::StaleRevision {
-                actual: note.revision(),
-            }));
-        }
-        let tasks = metadata::tasks_filtered(
-            note.source(),
-            (!filter.is_empty()).then_some(filter.as_str()),
-        );
-        let task = crate::digest::find_task(&tasks, line, task_id)
-            .ok_or_else(|| refused("invalid_task"))?;
-        let mut taken = Vec::new();
-        visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
-            taken.push(path.to_owned());
-            Ok(())
-        })?;
-        let plan = task_objects::plan_convert(
-            note.source(),
-            task.start_byte,
-            task.end_byte,
-            &filter,
-            &kind,
-            &template,
-            crate::typed::local_time(&now)?,
-            &taken,
-        )
-        .map_err(refused)?;
-        let result = self.apply_batch(BatchRequest {
-            batch_id: batch_id.to_owned(),
-            items: vec![
-                BatchItem {
-                    item_id: "object".into(),
-                    path: plan.path.clone(),
-                    operation: BatchOperation::Create {
-                        source: plan.source,
-                        create_folders: true,
-                    },
-                },
-                BatchItem {
-                    item_id: "line".into(),
-                    path: path.to_owned(),
-                    operation: BatchOperation::Edit {
-                        expected_revision: revision,
-                        start_byte: plan.patch.start_byte,
-                        end_byte: plan.patch.end_byte,
-                        replacement: plan.patch.replacement.clone(),
-                    },
-                },
-            ],
-            reason: None,
-            now: Some(now),
-            time_zone: None,
-        })?;
-        let mut revisions = Vec::new();
-        for item in result.items {
-            match item.outcome {
-                BatchOutcome::Applied { revision, .. } => revisions.push(revision),
-                other => {
-                    return Err(VaultError::InvalidTaskText(format!(
-                        "the task was not converted: {}",
-                        serde_json::to_string(&other).unwrap_or_default()
-                    )));
-                }
+        let inputs = crate::batch::batch_fingerprint(&(path, expected_revision, line, task_id))?;
+        self.run_task_conversion(batch_id, inputs, || {
+            let note = self.read_note(path)?;
+            if expected_revision.is_some_and(|expected| expected != note.revision().to_string()) {
+                return Err(VaultError::Edit(pkm_core::EditError::StaleRevision {
+                    actual: note.revision(),
+                }));
             }
-        }
-        let [revision, note_revision] = <[String; 2]>::try_from(revisions)
-            .map_err(|_| io::Error::other("the batch answered for the wrong items"))?;
-        Ok(ConvertTaskReceipt {
-            path: plan.path,
-            revision,
-            note: path.to_owned(),
-            note_revision,
-            start_byte: plan.patch.start_byte,
-            end_byte: plan.patch.start_byte + plan.patch.replacement.len(),
+            let tasks = metadata::tasks_filtered(
+                note.source(),
+                (!filter.is_empty()).then_some(filter.as_str()),
+            );
+            let task = crate::digest::find_task(&tasks, line, task_id)
+                .ok_or_else(|| refused("invalid_task"))?;
+            let mut taken = Vec::new();
+            visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
+                taken.push(path.to_owned());
+                Ok(())
+            })?;
+            let plan = task_objects::plan_convert(
+                note.source(),
+                task.start_byte,
+                task.end_byte,
+                &filter,
+                &kind,
+                &template,
+                crate::typed::local_time(&now)?,
+                &taken,
+            )
+            .map_err(refused)?;
+            Ok(TaskConversion {
+                path: plan.path,
+                source: plan.source,
+                note_path: path.to_owned(),
+                start_byte: plan.patch.start_byte,
+                end_byte: plan.patch.end_byte,
+                replacement: plan.patch.replacement,
+                note,
+            })
         })
     }
 }

@@ -74,6 +74,9 @@ pub struct QueryTask {
     /// Whether the note itself is the task (an object of type Task).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub object: bool,
+    /// Whether another task of its note says exactly the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub twin: bool,
     #[serde(default)]
     pub tags: Vec<String>,
     /// The nearest heading above the task in its note, if any.

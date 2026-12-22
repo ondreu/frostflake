@@ -2371,6 +2371,10 @@ struct ConvertTask {
     task_id: Option<String>,
     /// The note's revision as last read; a changed note is refused.
     expected_revision: String,
+    /// Names this conversion. Send the same id again when no answer came:
+    /// the first attempt's result returns and nothing is converted twice.
+    #[serde(default)]
+    batch_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -6767,7 +6771,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true), and its frontmatter changes instead. action done marks it done (adding the completion field in the line's form; a recurring task also spawns its next occurrence after the line, returned as next_line), open reopens it, reschedule sets the due date (date: YYYY-MM-DD or natural words like tomorrow or next friday) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, due, and next_line when one spawned. Writing needs --allow-write.",
+        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true), and its frontmatter changes instead. action done marks it done (adding the completion field in the line's form; a recurring task also spawns its next occurrence after the line, returned as next_line), open reopens it (and takes that next occurrence back when it is still directly below exactly as written; otherwise it stays and next_kept is true), reschedule sets the due date (date: YYYY-MM-DD or natural words like tomorrow or next friday) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, due, and next_line when one spawned. Writing needs --allow-write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -6909,7 +6913,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Turn a task line into a note of its own: an object of type Task that owns the task's status, dates, priority, repeat, dependencies and tags as frontmatter properties. The line becomes a wikilink to it (its indentation, list marker and block id stay), so nothing is kept twice. Both files are written as one batch, or neither. The note goes to the Task type's folder and template; a name in use gets a number. Returns path and revision of the new note, and note, note_revision and the link's byte range for the old one. Needs --allow-write and a batch journal.",
+        description = "Turn a task line into a note of its own: an object of type Task that owns the task's status, dates, priority, repeat, dependencies and tags as frontmatter properties. The line becomes a wikilink to it (its indentation, list marker and block id stay), so nothing is kept twice. Both files are written or neither, also through a crash; retry with the same batch_id. The note goes to the Task type's folder and template; a name in use gets a number. Returns path and revision of the new note, and note, note_revision and the link's byte range for the old one. Needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -6937,7 +6941,9 @@ impl Server {
         let result =
             tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
                 let receipt = vault.convert_task(
-                    &pkm_vault_fs::convert_batch_id(),
+                    &input
+                        .batch_id
+                        .unwrap_or_else(pkm_vault_fs::convert_batch_id),
                     &input.path,
                     Some(&input.expected_revision),
                     input.line,

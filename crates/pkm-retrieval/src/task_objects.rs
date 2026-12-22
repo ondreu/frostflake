@@ -118,6 +118,7 @@ pub fn object_task(source: &str, title: &str) -> Option<Task> {
         invalid_dates,
         indent: 0,
         object: true,
+        twin: false,
         tags,
     })
 }

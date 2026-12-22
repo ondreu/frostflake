@@ -254,6 +254,7 @@ pub fn query_task(path: &str, task: &Task, heading: Option<String>) -> QueryTask
         invalid_dates: task.invalid_dates.clone(),
         indent: task.indent,
         object: task.object,
+        twin: task.twin,
         tags: task.tags.clone(),
         heading,
     }

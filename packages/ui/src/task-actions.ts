@@ -1,6 +1,7 @@
 import { invertPatches } from "./history.ts";
-import type { NoteHost, Patch, TaskFields, TaskPatchWire, VaultTask } from "./host";
+import type { ConvertedTask, NoteHost, Patch, TaskFields, TaskPatchWire, VaultTask } from "./host";
 import { t } from "./i18n.ts";
+import { newId } from "./id.ts";
 import { addDays, findTask, foldCompletion, localDate, newTaskId, noteName, statusInfo, taskWords, type EditOutcome } from "./tasks-model.ts";
 
 // Everything the app can do to a task, once, for the notes, the overview,
@@ -9,7 +10,11 @@ import { addDays, findTask, foldCompletion, localDate, newTaskId, noteName, stat
 
 /** Plans patches against the note's text, for the task as it stands there now. */
 export type TaskPlan = (source: string, task: VaultTask) => Promise<Patch[] | null>;
-export type Written = { outcome: EditOutcome; undo?: () => Promise<boolean> };
+export type Written = {
+  outcome: EditOutcome; undo?: () => Promise<boolean>;
+  /** Reopening left the next occurrence in the note. */
+  nextKept?: boolean;
+};
 /** Writes one plan. The note editor has its own, so words being typed are saved first and Undo stays one list. */
 export type TaskWriter = {
   write(task: VaultTask, plan: TaskPlan): Promise<Written>;
@@ -31,11 +36,17 @@ function wording(task: Omit<VaultTask, "revision">): string {
   return JSON.stringify([path, status, text, due, scheduled, start, priority, repeat, created, completion, cancelled, id, depends_on, on_completion, !!object]);
 }
 
-/** The one task of a list that says exactly what `task` does; null when none or several do. */
+/**
+ * The task in a list read later (or now) that is `task` for certain, or null.
+ * In the version it was read from, its place says which one it is. After a
+ * change only its words do, so one of several that said the same is lost: the
+ * one still found may be the other.
+ */
 export function sameTask<T extends Omit<VaultTask, "revision"> & { revision?: string }>(tasks: T[], task: VaultTask): T | null {
   const wanted = wording(task);
   const found = tasks.filter((next) => wording(next) === wanted);
-  return found.length === 1 ? found[0] : found.find((next) => next.revision === task.revision && next.start_byte === task.start_byte) ?? null;
+  const same = found.find((next) => next.revision === task.revision && next.start_byte === task.start_byte);
+  return same ?? (found.length === 1 && !task.twin ? found[0] : null);
 }
 
 /** The writer for a task in any note, through the host. `filter` is the vault's task tag. */
@@ -92,6 +103,9 @@ export function taskNotice(notice: TaskNotice): void {
   window.dispatchEvent(new CustomEvent(NOTICE_EVENT, { detail: notice }));
 }
 
+/** What reopening a repeating task says when its next one was not taken back. */
+export const nextKeptText = () => t("tasks.reopenedNextKept", "Task reopened. The next one was changed or moved, so it stays if it is still in the note.");
+
 const CONFLICT = () => t("tasks.conflict", "The note changed in the meantime, so nothing was saved. Try again.");
 
 /** What a `[ ]` line starts with, up to its box: indentation, quote marks, the list marker. */
@@ -119,6 +133,8 @@ export class TaskActions {
   readonly host: NoteHost;
   readonly writer: TaskWriter;
   readonly filter: string;
+  /** Conversions that ended without an answer, to be asked about again. */
+  private unanswered = new Map<string, { id: string; task: VaultTask; line: string }>();
 
   constructor(host: NoteHost, writer: TaskWriter, filter: string) {
     this.host = host;
@@ -131,7 +147,7 @@ export class TaskActions {
     try {
       const done = await action();
       if (done.outcome === "conflict") taskNotice({ text: CONFLICT(), problem: true });
-      else if (done.outcome === "saved" && said) taskNotice({ text: said, undo: done.undo });
+      else if (done.outcome === "saved" && (said || done.nextKept)) taskNotice({ text: done.nextKept ? nextKeptText() : said!, undo: done.undo });
       return done.outcome;
     } catch (error) {
       const conflict = isConflict(error);
@@ -140,18 +156,25 @@ export class TaskActions {
     }
   }
 
-  private planChange(change: TaskChange): TaskPlan {
+  private async change(task: VaultTask, change: TaskChange): Promise<Written> {
+    let nextKept = false;
+    const done = await this.writer.write(task, this.planChange(change, () => { nextKept = true; }));
+    return { ...done, nextKept };
+  }
+
+  private planChange(change: TaskChange, onNextKept?: () => void): TaskPlan {
     return async (source, task) => {
       const wire: TaskPatchWire | null = await this.host.planTaskEdit!(source, task, {
         kind: "update", ...change, today: localDate(new Date()), filter: this.filter,
       });
+      if (wire?.nextKept) onNextKept?.();
       return wire && foldCompletion(wire, wire.nextLine, source);
     };
   }
 
   /** Saves a change. `quiet` leaves the message to the caller. */
   update(task: VaultTask, change: TaskChange, quiet = true): Promise<EditOutcome> {
-    return this.run(quiet ? null : t("tasks.saved", "Task saved."), () => this.writer.write(task, this.planChange(change)));
+    return this.run(quiet ? null : t("tasks.saved", "Task saved."), () => this.change(task, change));
   }
 
   setStatus(task: VaultTask, status: string): Promise<EditOutcome> {
@@ -159,7 +182,7 @@ export class TaskActions {
     const said = kind === "done" ? task.repeat ? t("tasks.doneRepeats", "Done. The next one is ready.") : t("tasks.saidDone", "Task done.")
       : kind === "cancelled" ? t("tasks.saidCancelled", "Task cancelled.")
         : kind === "open" ? t("tasks.saidReopened", "Task reopened.") : t("tasks.saidStatus", "Status: {status}.", { status: label });
-    return this.run(said, () => this.writer.write(task, this.planChange({ status })));
+    return this.run(said, () => this.change(task, { status }));
   }
 
   /** To tomorrow. */
@@ -207,18 +230,27 @@ export class TaskActions {
   /** A task line becomes an object with a page of its own, and a link stays in the line's place. */
   async convert(task: VaultTask): Promise<string | null> {
     let path: string | null = null;
+    const key = JSON.stringify([task.path, task.revision, task.start_byte]);
     await this.run(t("tasks.saidConverted", "The task has a page of its own now, in {folder}.", { folder: "Tasks" }), async () => {
-      const found = await this.writer.settle(task);
-      if (!found) return { outcome: "conflict" };
-      const { source } = await this.host.readNote(found.path);
-      const line = lineOf(source, found);
-      let made;
+      let attempt = this.unanswered.get(key);
+      if (!attempt) {
+        const found = await this.writer.settle(task);
+        if (!found) return { outcome: "conflict" };
+        const { source } = await this.host.readNote(found.path);
+        attempt = { id: newId(), task: found, line: lineOf(source, found) };
+        this.unanswered.set(key, attempt);
+      }
+      const { line } = attempt;
+      let made: ConvertedTask;
       try {
-        made = await this.host.convertTask!(found);
+        made = await this.host.convertTask!(attempt.task, attempt.id);
       } catch (error) {
-        if (isConflict(error)) return { outcome: "conflict" };
+        // Refused for certain: the next try starts anew. Anything else may
+        // have been written, so a retry asks about the same attempt.
+        if (isConflict(error)) { this.unanswered.delete(key); return { outcome: "conflict" }; }
         throw error;
       }
+      this.unanswered.delete(key);
       path = made.path;
       this.writer.changed(made.note);
       return { outcome: "saved", undo: async () => {
@@ -240,7 +272,9 @@ export class TaskActions {
   async refresh(task: VaultTask, text = task.text): Promise<VaultTask | null> {
     const note = await this.host.readNote(task.path);
     const found = (await this.host.noteTasks!(note.source, note.path, this.filter)).map((next) => ({ ...next, revision: note.revision }));
-    return task.object ? found.find((next) => next.object) ?? null : findTask(found, { ...task, text });
+    if (task.object) return found.find((next) => next.object) ?? null;
+    const near = findTask(found, { ...task, text });
+    return near && (near.line === task.line || found.filter((next) => next.text === text).length === 1) ? near : null;
   }
 
   /** Gives a task the id others wait for it by. */

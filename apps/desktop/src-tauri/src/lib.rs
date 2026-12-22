@@ -3501,13 +3501,14 @@ async fn convert_task(
     path: String,
     revision: String,
     line: usize,
+    id: String,
 ) -> Result<pkm_vault_fs::ConvertTaskReceipt, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault.convert_task(
-            &pkm_vault_fs::convert_batch_id(),
+            &id,
             &path,
             Some(&revision),
             Some(line),

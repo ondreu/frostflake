@@ -610,7 +610,7 @@ export const tauriHost: NoteHost = {
     invoke<TasksQueryResult>("query_tasks", { source, today: today ?? null, path: path ?? null }),
   addTask: (text, target, dailySettings, details) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
     "add_task", { request: { text, target: target ?? null, dailySettings: dailySettings ?? null, ...details } }),
-  convertTask: (task) => invoke<ConvertedTask>("convert_task", { path: task.path, revision: task.revision, line: task.line }),
+  convertTask: (task, id) => invoke<ConvertedTask>("convert_task", { path: task.path, revision: task.revision, line: task.line, id }),
   async listComments(source) {
     return JSON.parse(await invoke<string>("note_comments", { source })) as Comment[];
   },

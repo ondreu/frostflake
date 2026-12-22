@@ -16,7 +16,7 @@ change, both on the same three notes, desktop (1440 x 900) and phone
 
 ## Probe
 
-`scripts/web_tasks_probe.mjs` (in `web_checks.sh`, part `rest2`) runs 15 steps (16 on a desktop)
+`scripts/web_tasks_probe.mjs` (in `web_checks.sh`, part `rest2`) runs 16 steps (17 on a desktop)
 in each of the four settings. After every change it compares every file in the
 vault byte for byte with what should be there; the first note has a byte order
 mark, Windows line ends and an emoji. After every screen it looks for the task

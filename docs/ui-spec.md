@@ -274,7 +274,10 @@ task text itself. Bytes outside the task do not change. The types are in
   the edit window (`update`), and the change to and from an ordinary checkbox.
   The patch may carry `nextLine`, the next occurrence of a repeating task;
   the caller writes both in one revision-checked save.
-- `convertTask(task)` writes the new object and the link as one batch.
+- `convertTask(task, id)` writes the new object and the link, or neither, also
+  when the app dies in between. The new object is taken back only while the
+  task's own line is still in its note. A retry with the same `id` gets the
+  first attempt's answer.
 - `quickTask`, `taskDate`, `newTaskLine` turn words into fields.
 
 Every one of them is a request to `pkm_retrieval::task_api`, which the web app
