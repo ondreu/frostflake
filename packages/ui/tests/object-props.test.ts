@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BaseResult, ObjectType, SchemaChangePlan } from "../src/host.ts";
 import {
-  countOf, draftOf, incoming, lostValues, mentionQuery, propertyChanges, propertyKey, propertyLabel, relationsOf, typedChoices, typeNameOf,
+  changedObjects, countOf, draftOf, incoming, lostValues, mentionQuery, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, relationsOf, typedChoices, typeNameOf,
 } from "../src/object-props.ts";
 
 const type = (name: string, plural: string, properties: ObjectType["properties"] = [], extra: Partial<ObjectType> = {}): ObjectType => ({
@@ -31,7 +31,7 @@ test("a note's type is read from its own text only", () => {
 
 test("removing a property names every object that loses something, and no template", () => {
   const file = (path: string, former_value?: unknown) => ({ path, expected_revision: "r", splice: { start_byte: 0, end_byte: 1, replacement: "" }, former_value });
-  const plan = { id: "p", registry_revision: null, files: [file("Templates/Book.md", "To read"), file("Templates/Novel.md", "Read"),
+  const plan = { id: "p", registry_revision: null, base_revision: null, files: [file("Templates/Book.md", "To read"), file("Templates/Novel.md", "Read"),
     file("Books/Saturnin.md", "Read"), file("Books/Krakatit.md", ""), file("Books/Babička.md", ["[[People/Božena|B]]", "x"]), file("Books/Empty.md", null)] } as SchemaChangePlan;
   assert.deepEqual(lostValues(book, plan).map(({ name, value }) => [name, value]), [["Babička", "B, x"], ["Saturnin", "Read"]]);
 });
@@ -44,17 +44,56 @@ test("editing a property asks only for what changed", () => {
   assert.deepEqual(propertyChanges(null, { ...draftOf(null, [person]), label: "Pages", look: "number" }), [{ action: "add", key: "pages", kind: "number" }]);
 });
 
+/** What the changes make of values and of the default, the way the core carries them out. */
+function played(property: ObjectType["properties"][number], options: { from: string | null; name: string; starts?: true }[], extra: string[] = [], preset = property.default ?? null) {
+  const values = [...property.choices!, ...extra];
+  let held = [...values];
+  let start: unknown = property.default ?? null;
+  for (const change of propertyChanges(property, { ...draftOf(property, []), options, preset } as PropertyDraft)) {
+    if (change.action === "define" && "preset" in change) start = change.preset || null;
+    if (change.action !== "rename_choice") continue;
+    const next = (value: unknown) => value === change.from ? change.to : change.swap && value === change.to ? change.from : value;
+    held = held.map((value) => next(value) as string);
+    start = next(start);
+  }
+  return { held, start };
+}
+const status = book.properties[1];
+const called = (names: string[], choices = status.choices!) => names.map((name, index) => ({ from: choices[index], name }));
+
 test("options that trade names stay two options", () => {
-  const status = book.properties[1];
-  const renames = (names: string[]) => {
-    const held = new Map(status.choices!.map((name) => [name, name]));
-    for (const change of propertyChanges(status, { ...draftOf(status, []), preset: null, options: names.map((name, index) => ({ from: status.choices![index], name })) })) {
-      if (change.action === "rename_choice") for (const [first, now] of held) if (now === change.from) held.set(first, change.to);
-    }
-    return [...held.values()];
-  };
-  assert.deepEqual(renames(["To read", "Read", "Reading"]), ["To read", "Read", "Reading"]);
-  assert.deepEqual(renames(["Reading", "Read", "Done"]), ["Reading", "Read", "Done"]);
+  assert.deepEqual(played(status, called(["To read", "Read", "Reading"])).held, ["To read", "Read", "Reading"]);
+  assert.deepEqual(played(status, called(["Reading", "Read", "Done"])).held, ["Reading", "Read", "Done"]);
+  assert.deepEqual(played(status, called(["Reading", "Read", "To read"])).held, ["Reading", "Read", "To read"]);
+});
+
+test("options that trade names never meet an option or a value called like one in between", () => {
+  const letters = { ...status, choices: ["A", "B", "A (4)"], default: "A" };
+  assert.deepEqual(played(letters, called(["B", "A", "A (4)"], letters.choices), ["A (3)", "A (5)"]).held, ["B", "A", "A (4)", "A (3)", "A (5)"]);
+  for (const change of propertyChanges(letters, { ...draftOf(letters, []), options: called(["B", "A", "A (4)"], letters.choices) })) {
+    if (change.action === "rename_choice") assert.ok(["A", "B"].includes(change.to), change.to);
+  }
+});
+
+test("the starting value stays the same option when options are renamed", () => {
+  assert.equal(played(status, called(["Wanted", "Reading", "Read"])).start, "Wanted");
+  assert.equal(played(status, called(["Reading", "To read", "Read"])).start, "Reading");
+  assert.equal(played(status, called(["Reading", "Read", "To read"])).start, "Reading");
+  assert.equal(played(status, called(["To read", "Read", "Reading"])).start, "To read");
+  // Untouched, removed and picked by hand.
+  assert.deepEqual(propertyChanges(status, { ...draftOf(status, []), options: called(["Wanted", "Reading", "Read"]) }).map((change) => change.action), ["rename_choice"]);
+  assert.equal(played(status, called(["To read", "Reading", "Read"]).slice(1)).start, null);
+  const swapped = { ...draftOf(status, []), options: called(["Reading", "To read", "Read"]) };
+  const picked = withPreset(swapped, "To read");
+  assert.equal(presetValue(picked), "To read");
+  assert.equal(played(status, picked.options, [], null).start, "To read");
+  assert.equal(played(status, picked.options.map((option) => option.starts ? { ...option, name: "Now" } : option), [], null).start, "Now");
+  assert.equal(presetValue(withPreset(picked, null)), null);
+});
+
+test("the overview in a plan is not counted as an object", () => {
+  const file = (path: string) => ({ path, expected_revision: "r", splice: { start_byte: 0, end_byte: 1, replacement: "" } });
+  assert.equal(changedObjects(book, { id: "p", registry_revision: null, base_revision: "r", files: [file("Templates/Book.md"), file("Books/A.md"), file("Views/Books.base")] }), 1);
 });
 
 test("an overview shows a type's properties by name, with their own controls", () => {

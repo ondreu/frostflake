@@ -259,6 +259,131 @@ fn the_overview_follows_its_properties() {
     );
 }
 
+#[test]
+fn a_property_called_file_is_not_the_file() {
+    let base = "filters:\n  and:\n    - type == \"File\"\n    - 'file.ext != \"base\" && file != this.file' # file.ext\n    # file == note.file\n    - note.file != \"file\" && note[\"file\"]\n    - file.hasTag(\"file\") || file(\"file\") == 1\nviews:\n  - type: table\n    name: file\n    order:\n      - file.name\n      # file\n      - note.file\n      - file\n";
+    let renamed = plan_base_schema_edit(
+        base,
+        "File",
+        &change(json!({"action": "rename", "key": "file", "to": "attachment"})),
+    );
+    assert_eq!(
+        renamed,
+        base.replace(
+            "note.file != \"file\" && note[\"file\"]",
+            "note.attachment != \"file\" && note[\"attachment\"]"
+        )
+        .replace(
+            "- note.file\n      - file\n",
+            "- note.attachment\n      - attachment\n"
+        )
+    );
+}
+
+#[test]
+fn a_renamed_property_is_followed_where_its_value_is_read() {
+    let edit = |line: &str, to: &str| {
+        let base = format!("filters:\n  and:\n    - {line}\n");
+        plan_base_schema_edit(
+            &base,
+            "Book",
+            &change(json!({"action": "rename", "key": "genre", "to": to})),
+        )
+        .replacen("filters:\n  and:\n    - ", "", 1)
+    };
+    // A method reads the property; a call and a member of something else do not.
+    assert_eq!(
+        edit("genre.contains(\"genre\")", "kind"),
+        "kind.contains(\"genre\")\n"
+    );
+    assert_eq!(
+        edit("genre(1) == author.genre", "kind"),
+        "genre(1) == author.genre\n"
+    );
+    assert_eq!(
+        edit("\"genre == \\\"x\\\"\" # genre", "kind"),
+        "\"kind == \\\"x\\\"\" # genre\n"
+    );
+    assert_eq!(
+        edit("'genre == ''genre'''", "kind"),
+        "'kind == ''genre'''\n"
+    );
+    // A name an expression cannot spell, or reads as something else.
+    assert_eq!(edit("genre == 1", "my-kind"), "note[\"my-kind\"] == 1\n");
+    assert_eq!(edit("genre == 1", "file"), "note[\"file\"] == 1\n");
+    let formulas = "formulas:\r\n\r\n  genre: genre + 1\n  \"b\": 'genre'\nviews: []\n";
+    assert_eq!(
+        plan_base_schema_edit(
+            formulas,
+            "Book",
+            &change(json!({"action": "rename", "key": "genre", "to": "kind"}))
+        ),
+        "formulas:\r\n\r\n  genre: kind + 1\n  \"b\": 'kind'\nviews: []\n"
+    );
+    // A short name is not looked for inside `note.`.
+    assert_eq!(
+        plan_base_schema_edit(
+            "views:\n  - type: table\n    order:\n      - note.no\n",
+            "Book",
+            &change(json!({"action": "rename", "key": "no", "to": "number"}))
+        ),
+        "views:\n  - type: table\n    order:\n      - note.number\n"
+    );
+}
+
+#[test]
+fn a_renamed_type_changes_only_the_test_for_it() {
+    let base = "# type == \"Book\"\nfilters: 'type == \"Book\" && title != \"type == Book\" && subtype == \"Book\"' # type == \"Book\"\nviews:\n  - type: table\n    name: 'type == \"Book\"'\n    filters:\n      # type == \"Book\"\n      or:\n        - note.type == \"Book\"\n";
+    let renamed = plan_base_schema_edit(
+        base,
+        "Book",
+        &change(json!({"action": "rename_type", "to": "Novel", "plural": "Novels"})),
+    );
+    assert_eq!(
+        renamed,
+        base.replace("filters: 'type == \"Book\"", "filters: 'type == \"Novel\"")
+            .replace("- note.type == \"Book\"", "- note.type == \"Novel\"")
+    );
+}
+
+#[test]
+fn two_options_trade_names_in_one_step() {
+    let swap = json!({"action": "rename_choice", "key": "status", "from": "To read", "to": "Read", "swap": true});
+    let swapped = template(BOOK, swap.clone()).unwrap();
+    assert_eq!(
+        swapped,
+        BOOK.replace("[To read, Read]", "[Read, To read]")
+            .replace("status: To read # start", "status: Read # start")
+    );
+    let note = |value: &str| {
+        plan_schema_edit(
+            &format!("---\nstatus: {value}\n---\n"),
+            &change(swap.clone()),
+        )
+        .unwrap()
+        .splice
+        .map(|splice| splice.replacement)
+    };
+    assert_eq!(note("To read").unwrap(), "status: Read\n");
+    assert_eq!(note("Read").unwrap(), "status: To read\n");
+    assert_eq!(note("To read (3)"), None);
+    assert_eq!(
+        plan_base_schema_edit(
+            "filters: 'status == \"Read\" || status == \"To read\"'\n",
+            "Book",
+            &change(swap)
+        ),
+        "filters: 'status == \"To read\" || status == \"Read\"'\n"
+    );
+    assert_eq!(
+        template(
+            BOOK,
+            json!({"action": "rename_choice", "key": "status", "from": "Read", "to": "Lost", "swap": true})
+        ),
+        Err("unknown_choice")
+    );
+}
+
 /// Without the fix a seeded overview showed only the names.
 #[test]
 fn seeded_overviews_show_their_properties_and_a_board() {

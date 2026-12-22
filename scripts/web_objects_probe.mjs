@@ -102,6 +102,7 @@ async function walk(browser, view) {
     await objects();
     const section = (id) => nav.locator(`details[data-fold="${id}"]`);
     const ids = (within) => within.locator("[data-object-row]").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
+    await section("empty").locator('[data-object-row="files"]').waitFor({ state: "attached" });
     const inEmpty = await ids(section("empty"));
     assert.equal(await section("empty").locator("summary").textContent(), `Empty · ${inEmpty.length}`);
     for (const id of ["tables", "drawings", "canvases", "files"]) assert.ok(inEmpty.includes(id), `${label}: ${id} waits under Empty`);
@@ -202,6 +203,20 @@ async function walk(browser, view) {
     assert.match(await text("Books/Outside.md"), /\r\nstatus: Finished # mine\r\n/);
     await undoType("Book");
     assert.deepEqual(await snapshot(), all, `${label}: Undo of a renamed option`);
+
+    // Two options trade names in one step, and new books still start with the same option.
+    const startsWith = (/\nstatus: *([^#\r\n]*)/.exec(await text("Templates/Book.md"))?.[1] ?? "").trim();
+    assert.equal(startsWith, "To read", `${label}: a new book starts as To read`);
+    await panel("Book").locator('[data-property="status"] > button').last().click();
+    await popover().locator(".type-options input").nth(0).fill("Read");
+    await popover().locator(".type-options input").nth(2).fill("To read");
+    assert.match(await popover().locator(".type-preset").textContent(), /^Read$/, `${label}: the starting value follows its option`);
+    await popover().locator("[data-property-save]").click();
+    await panel("Book").locator("[data-schema-undo]").waitFor();
+    assert.match(await text("Templates/Book.md"), /\nstatus: *Read\b/, `${label}: new books start with the same option`);
+    assert.match(await text("Books/Outside.md"), /\r\nstatus: To read # mine\r\n/);
+    await undoType("Book");
+    assert.deepEqual(await snapshot(), all, `${label}: Undo of two options that traded names`);
 
     // The type gets another name: its objects, templates and overview follow.
     await panel("Book").locator("[data-type-name]").fill("Tome");

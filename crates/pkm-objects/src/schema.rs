@@ -53,6 +53,10 @@ pub enum SchemaChange {
         key: String,
         from: String,
         to: String,
+        /// The two options trade names, in one step: no name in between that
+        /// something else might already hold.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        swap: bool,
     },
     /// Puts a property before another one, or last, in the definition.
     Move {
@@ -287,15 +291,25 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
         | SchemaChange::RemoveType {}
         | SchemaChange::Move { .. }
         | SchemaChange::RenameType { .. } => unreachable!(),
-        SchemaChange::RenameChoice { key, from, to } => {
-            if !current.as_ref().is_some_and(|value| {
-                !value.is_null() && crate::json_text(&yaml_to_json(value)) == *from
-            }) {
-                return Ok(result);
-            }
-            result.former_value = Some(Value::String(from.clone()));
+        SchemaChange::RenameChoice {
+            key,
+            from,
+            to,
+            swap,
+        } => {
+            let held = current
+                .as_ref()
+                .filter(|value| !value.is_null())
+                .map(|value| crate::json_text(&yaml_to_json(value)));
+            let next = match held {
+                Some(held) if held == *from => to,
+                Some(held) if *swap && held == *to => from,
+                _ => return Ok(result),
+            };
+            let former = if next == to { from } else { to };
+            result.former_value = Some(Value::String(former.clone()));
             return Ok(SchemaEdit {
-                splice: Some(plan_value(source, key, &Value::String(to.clone()))?),
+                splice: Some(plan_value(source, key, &Value::String(next.clone()))?),
                 ..result
             });
         }
@@ -1002,16 +1016,26 @@ pub fn plan_template_schema_edit(
             property.stars = *stars;
         }
         SchemaChange::Rename { to, .. } => property.key.clone_from(to),
-        SchemaChange::RenameChoice { from, to, .. } => {
+        SchemaChange::RenameChoice { from, to, swap, .. } => {
             let choices = property.choices.as_mut().ok_or("unknown_choice")?;
-            if !choices.contains(from) {
+            if !choices.contains(from) || (*swap && !choices.contains(to)) {
                 return Err("unknown_choice");
             }
-            // Renaming onto another option joins the two.
-            let merged = choices.contains(to);
-            choices.retain(|choice| !merged || choice != from);
-            for choice in choices.iter_mut().filter(|choice| *choice == from) {
-                choice.clone_from(to);
+            if *swap {
+                for choice in choices.iter_mut() {
+                    if choice == from {
+                        choice.clone_from(to);
+                    } else if choice == to {
+                        choice.clone_from(from);
+                    }
+                }
+            } else {
+                // Renaming onto another option joins the two.
+                let merged = choices.contains(to);
+                choices.retain(|choice| !merged || choice != from);
+                for choice in choices.iter_mut().filter(|choice| *choice == from) {
+                    choice.clone_from(to);
+                }
             }
         }
         SchemaChange::Remove { .. }
@@ -1133,7 +1157,7 @@ pub fn plan_link_retarget(
 }
 
 /// The one splice that turns `source` into `updated`.
-fn difference(source: &str, updated: &str) -> ByteSplice {
+pub fn difference(source: &str, updated: &str) -> ByteSplice {
     let prefix = source
         .chars()
         .zip(updated.chars())
@@ -1161,11 +1185,7 @@ fn difference(source: &str, updated: &str) -> ByteSplice {
 pub fn plan_base_schema_edit(source: &str, type_name: &str, change: &SchemaChange) -> String {
     let next = match change {
         SchemaChange::Define { .. } | SchemaChange::RemoveType {} => return source.to_owned(),
-        SchemaChange::RenameType { to, .. } => source.replace(
-            &format!("type == \"{type_name}\""),
-            &format!("type == \"{to}\""),
-        ),
-        _ => edit_base_lines(source, change),
+        _ => edit_base_lines(source, type_name, change),
     };
     let reads = |text: &str| YamlLoader::load_from_str(text).is_ok_and(|docs| docs.len() == 1);
     if reads(source) && reads(&next) {
@@ -1175,7 +1195,7 @@ pub fn plan_base_schema_edit(source: &str, type_name: &str, change: &SchemaChang
     }
 }
 
-fn edit_base_lines(source: &str, change: &SchemaChange) -> String {
+fn edit_base_lines(source: &str, type_name: &str, change: &SchemaChange) -> String {
     let key = change.key();
     let eol = eol_of(source);
     let bare = |text: &str| {
@@ -1194,6 +1214,11 @@ fn edit_base_lines(source: &str, change: &SchemaChange) -> String {
         let text = line.trim_end();
         let indent = text.len() - text.trim_start_matches(' ').len();
         let content = text.trim_start();
+        if content.starts_with('#') {
+            // A comment is the person's own words, and ends no list.
+            out.push(line.to_owned());
+            continue;
+        }
         if indent == 0 && !content.is_empty() && !content.starts_with(['-', '#']) {
             content
                 .split(':')
@@ -1233,44 +1258,44 @@ fn edit_base_lines(source: &str, change: &SchemaChange) -> String {
                         continue;
                     }
                     SchemaChange::Rename { to, .. } => {
-                        out.push(line.replacen(key, to, 1));
+                        out.push(rename_id(line, key, to));
                         continue;
                     }
                     _ => {}
                 }
             }
         }
+        if expressions.is_some() {
+            out.push(edit_expression(line, |text| match change {
+                SchemaChange::Rename { to, .. } => rename_identifier(text, key, to),
+                SchemaChange::RenameChoice { from, to, swap, .. }
+                    if rename_identifier(text, key, "\u{0}") != text =>
+                {
+                    rename_text(text, from, to, *swap)
+                }
+                SchemaChange::RenameType { to, .. } => rename_type_test(text, type_name, to),
+                _ => text.to_owned(),
+            }));
+            continue;
+        }
         if let SchemaChange::Rename { to, .. } = change {
-            if expressions.is_some() {
-                out.push(rename_identifier(line, key, to));
-                continue;
-            }
-            let named = entry.strip_prefix("property:").is_some_and(bare)
-                || (matches!(root.as_str(), "properties" | "summaries")
-                    && indent > 0
-                    && entry.split_once(':').is_some_and(|(name, _)| bare(name)));
-            if named {
-                let at = line.len() - line.trim_start().len();
-                let from = if entry.starts_with("property:") {
-                    line.find("property:").map_or(at, |at| at + 9)
-                } else {
-                    at
-                };
+            if entry.strip_prefix("property:").is_some_and(bare) {
+                let at = line.find("property:").map_or(0, |at| at + 9);
                 out.push(format!(
                     "{}{}",
-                    &line[..from],
-                    line[from..].replacen(key, to, 1)
+                    &line[..at],
+                    rename_id(&line[at..], key, to)
                 ));
                 continue;
             }
-        }
-        if let SchemaChange::RenameChoice { from, to, .. } = change
-            && expressions.is_some()
-            && rename_identifier(line, key, "\u{0}") != line
-        {
-            let quoted = |text: &str| serde_json::to_string(text).expect("a string serializes");
-            out.push(line.replace(&quoted(from), &quoted(to)));
-            continue;
+            if matches!(root.as_str(), "properties" | "summaries")
+                && indent > 0
+                && let Some((name, rest)) = line.split_once(':')
+                && bare(name)
+            {
+                out.push(format!("{}:{rest}", rename_id(name, key, to)));
+                continue;
+            }
         }
         out.push(line.to_owned());
     }
@@ -1288,32 +1313,215 @@ fn edit_base_lines(source: &str, change: &SchemaChange) -> String {
     out.concat()
 }
 
-/// `key` as a name in a filter or formula, outside quoted text and never as a
-/// member of something else (`file.name`), except for `note.<key>`.
-fn rename_identifier(line: &str, key: &str, to: &str) -> String {
+/// A column id (`status`, `note.status`, quoted or not) with its new name.
+fn rename_id(text: &str, key: &str, to: &str) -> String {
+    let at = text.rfind(key).unwrap_or(text.len());
+    let end = (at + key.len()).min(text.len());
+    [&text[..at], to, &text[end..]].concat()
+}
+
+/// One line of a filter or formula with `edit` applied to the expression
+/// itself: not to the name before it, to YAML's own quotes or to a comment.
+fn edit_expression(line: &str, edit: impl Fn(&str) -> String) -> String {
+    let comment = inline_comment(line).map_or(line.len(), |comment| line.len() - comment.len());
+    let end = line[..comment].trim_end().len();
+    if end == 0 {
+        return line.to_owned();
+    }
+    let mut start = line.len() - line.trim_start().len();
+    while line[start..end].starts_with("- ") {
+        start += 2;
+        start += line[start..end].len() - line[start..end].trim_start().len();
+    }
+    // Past a `name:` in front, which may be quoted.
+    let quoted = quoted_end(&line[start..end]).unwrap_or(0);
+    if quoted == 0 || line[start + quoted..end].starts_with(':') {
+        let from = start + quoted;
+        let colon = line[from..end].find(": ").map(|at| from + at + 2);
+        // A colon inside an expression's text is not YAML's.
+        if let Some(at) = colon.filter(|at| !line[from..*at].contains(['"', '\'', '[', '{'])) {
+            start = at + line[at..end].len() - line[at..end].trim_start().len();
+        }
+    }
+    let scalar = &line[start..end];
+    let whole = quoted_end(scalar) == Some(scalar.len());
+    let next = if whole && scalar.starts_with('\'') {
+        let text = scalar[1..scalar.len() - 1].replace("''", "'");
+        let next = edit(&text);
+        if next == text {
+            return line.to_owned();
+        }
+        format!("'{}'", next.replace('\'', "''"))
+    } else if whole {
+        let text = YamlLoader::load_from_str(scalar)
+            .ok()
+            .and_then(|docs| docs.first()?.as_str().map(str::to_owned));
+        let Some(text) = text else {
+            return line.to_owned();
+        };
+        let next = edit(&text);
+        if next == text {
+            return line.to_owned();
+        }
+        serde_json::to_string(&next).expect("a string serializes")
+    } else {
+        edit(scalar)
+    };
+    [&line[..start], &next, &line[end..]].concat()
+}
+
+/// Where the quoted YAML scalar that `text` starts with ends.
+fn quoted_end(text: &str) -> Option<usize> {
+    let quote = text
+        .chars()
+        .next()
+        .filter(|open| matches!(open, '"' | '\''))?;
+    let mut characters = text.char_indices().skip(1).peekable();
+    while let Some((at, character)) = characters.next() {
+        if quote == '"' && character == '\\' {
+            characters.next();
+        } else if character == quote {
+            if quote == '\'' && characters.next_if(|(_, next)| *next == quote).is_some() {
+                continue;
+            }
+            return Some(at + 1);
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Piece {
+    Name,
+    Text,
+    Other,
+}
+
+/// An expression cut into names, texts and everything else, nothing left out.
+fn pieces(text: &str) -> Vec<(Piece, &str)> {
     let word = |character: char| character.is_alphanumeric() || character == '_';
-    let mut out = String::with_capacity(line.len());
-    let mut quoted = false;
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let (piece, length) = if matches!(first, '"' | '\'') {
+            let mut escaped = false;
+            let end = rest.char_indices().skip(1).find(|&(_, character)| {
+                let closes = character == first && !escaped;
+                escaped = character == '\\' && !escaped;
+                closes
+            });
+            (Piece::Text, end.map_or(rest.len(), |(at, _)| at + 1))
+        } else if word(first) {
+            let end = rest.find(|character| !word(character));
+            (Piece::Name, end.unwrap_or(rest.len()))
+        } else {
+            (Piece::Other, first.len_utf8())
+        };
+        out.push((piece, &rest[..length]));
+        rest = &rest[length..];
+    }
+    out
+}
+
+/// Names that never read a property of the note by themselves.
+const RESERVED: [&str; 11] = [
+    "true", "false", "null", "this", "file", "note", "formula", "value", "index", "acc", "values",
+];
+
+/// The property `key` under its new name in a filter or formula: as `key`,
+/// `note.key` or `note["key"]`. `file.ext` is about the file, `key(` calls a
+/// function and `other.key` is a member of something else.
+fn rename_identifier(text: &str, key: &str, to: &str) -> String {
+    let pieces = pieces(text);
+    let indexed = format!(
+        "note[{}]",
+        serde_json::to_string(to).expect("a string serializes")
+    );
+    let plain = !to.contains('-') && !RESERVED.contains(&to);
+    let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    while let Some(character) = line[at..].chars().next() {
-        if character == '"' {
-            quoted = !quoted;
+    let is = |at: usize, text: &str| pieces.get(at).is_some_and(|(_, piece)| *piece == text);
+    while let Some(&(piece, own)) = pieces.get(at) {
+        let member = at > 0 && is(at - 1, ".");
+        let after = pieces[at + 1..]
+            .iter()
+            .find(|(_, next)| !next.trim().is_empty());
+        let after = after.map_or("", |(_, next)| *next);
+        if piece == Piece::Name && own == "note" && !member {
+            let end = if is(at + 1, ".") && is(at + 2, key) && !is(at + 3, "(") {
+                Some(at + 3)
+            } else if is(at + 1, "[")
+                && is(at + 3, "]")
+                && pieces[at + 2].0 == Piece::Text
+                && pieces[at + 2].1[1..].strip_suffix(['"', '\'']) == Some(key)
+            {
+                Some(at + 4)
+            } else {
+                None
+            };
+            if let Some(end) = end {
+                if plain && is(at + 1, ".") {
+                    out.push_str("note.");
+                    out.push_str(to);
+                } else {
+                    out.push_str(&indexed);
+                }
+                at = end;
+                continue;
+            }
         }
-        let before = line[..at].chars().next_back();
-        let after = line[at..].strip_prefix(key).map(|rest| rest.chars().next());
-        if !quoted
-            && let Some(after) = after
-            && !before.is_some_and(word)
-            && !after.is_some_and(word)
-            && (before != Some('.') || line[..at].ends_with("note."))
-            && after != Some(':')
+        if piece == Piece::Name
+            && own == key
+            && !member
+            && !RESERVED.contains(&key)
+            && !matches!(after, "(" | ":")
         {
-            out.push_str(to);
-            at += key.len();
-            continue;
+            out.push_str(if plain { to } else { &indexed });
+        } else {
+            out.push_str(own);
         }
-        out.push(character);
-        at += character.len_utf8();
+        at += 1;
+    }
+    out
+}
+
+/// The text `from` as `to` in an expression, and the other way for a swap.
+fn rename_text(text: &str, from: &str, to: &str, swap: bool) -> String {
+    let quoted = |text: &str| serde_json::to_string(text).expect("a string serializes");
+    let (from, to) = (quoted(from), quoted(to));
+    pieces(text)
+        .into_iter()
+        .map(|(_, piece)| match piece {
+            _ if piece == from => to.as_str(),
+            _ if swap && piece == to => from.as_str(),
+            _ => piece,
+        })
+        .collect()
+}
+
+/// `type == "Book"` about the type's new name.
+fn rename_type_test(text: &str, name: &str, to: &str) -> String {
+    let quoted = |text: &str| serde_json::to_string(text).expect("a string serializes");
+    let (name, to) = (quoted(name), quoted(to));
+    let mut out = String::with_capacity(text.len());
+    let mut tested = false;
+    let pieces = pieces(text);
+    for (at, &(piece, own)) in pieces.iter().enumerate() {
+        match piece {
+            Piece::Name => {
+                let member = at > 0 && pieces[at - 1].1 == ".";
+                let of_note = at > 1 && pieces[at - 2].1 == "note";
+                tested = own == "type" && (!member || of_note);
+            }
+            Piece::Text if tested && own == name => {
+                out.push_str(&to);
+                tested = false;
+                continue;
+            }
+            Piece::Text => tested = false,
+            Piece::Other => tested &= matches!(own, "=" | "!") || own.trim().is_empty(),
+        }
+        out.push_str(own);
     }
     out
 }

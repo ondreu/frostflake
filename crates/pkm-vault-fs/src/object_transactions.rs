@@ -34,12 +34,18 @@ pub struct SchemaChangeFile {
     pub splice: Option<ByteSplice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub former_value: Option<Value>,
+    /// Where the file goes, when the change renames it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SchemaChangePlan {
     pub id: String,
+    /// The type's templates, its objects and its overview (`.base`).
     pub files: Vec<SchemaChangeFile>,
+    /// The overview's revision; none when the type has no overview.
+    pub base_revision: Option<String>,
     pub registry_revision: Option<String>,
 }
 
@@ -421,6 +427,7 @@ impl Vault {
                         expected_revision: note.revision().to_string(),
                         splice: Some(splice),
                         former_value: None,
+                        to: None,
                     });
                     changes.push(Change {
                         path,
@@ -465,6 +472,7 @@ impl Vault {
                 expected_revision: note.revision().to_string(),
                 splice: edit.splice,
                 former_value: edit.former_value,
+                to: None,
             });
             changes.push(Change {
                 path,
@@ -478,6 +486,7 @@ impl Vault {
                 "The type's template is unavailable.",
             ));
         }
+        let mut base_revision = None;
         if let Ok(mut kind) = definition.into_type(&template, &[]) {
             let path = NotebookKind::Objects.type_base(&kind);
             if let Some(before) = self.read_change(&path)? {
@@ -486,6 +495,18 @@ impl Vault {
                     kind.plural.clone_from(plural);
                 }
                 let to = NotebookKind::Objects.type_base(&kind);
+                // Reviewed like every other file: an edit after the preview
+                // makes the plan stale instead of being written over.
+                let revision = Revision::of(before.as_bytes()).to_string();
+                files.push(SchemaChangeFile {
+                    path: path.clone(),
+                    expected_revision: revision.clone(),
+                    splice: (after != before)
+                        .then(|| pkm_objects::schema::difference(&before, &after)),
+                    former_value: None,
+                    to: (to != path).then(|| to.clone()),
+                });
+                base_revision = Some(revision);
                 if to != path {
                     // The overview is named after the type, so its saved
                     // views move along.
@@ -519,7 +540,14 @@ impl Vault {
             before: registry_before,
             after: registry_after,
         });
-        let id = batch_fingerprint(&("schema", type_name, action, &files, &registry_revision))?;
+        let id = batch_fingerprint(&(
+            "schema",
+            type_name,
+            action,
+            &files,
+            &base_revision,
+            &registry_revision,
+        ))?;
         let transaction = Transaction {
             operation: Operation::Schema,
             relocation: None,
@@ -538,6 +566,7 @@ impl Vault {
             SchemaChangePlan {
                 id,
                 files,
+                base_revision,
                 registry_revision,
             },
             transaction,

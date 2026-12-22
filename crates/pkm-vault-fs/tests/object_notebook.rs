@@ -61,7 +61,7 @@ fn schema_change_preserves_bytes_and_checks_every_revision() {
     let kinds = vault.property_types().unwrap();
     let add = add();
     let preview = vault.preview_schema_change("Note", &add).unwrap();
-    assert_eq!(preview.files.len(), 4);
+    assert_eq!(preview.files.len(), 5);
     note(
         root,
         "Elsewhere/C.md",
@@ -109,6 +109,7 @@ fn schema_change_preserves_bytes_and_checks_every_revision() {
     assert!(
         plan.files
             .iter()
+            .filter(|file| file.path != "Views/Notes.base")
             .all(|file| file.former_value == Some(json!(3)))
     );
     let renamed = vault
@@ -164,7 +165,7 @@ fn time_two_thousand_objects() -> (f64, f64) {
     let start = Instant::now();
     let preview = vault.preview_schema_change("Note", &action).unwrap();
     let elapsed = start.elapsed();
-    assert_eq!(preview.files.len(), 2001);
+    assert_eq!(preview.files.len(), 2002);
     let apply_start = Instant::now();
     let receipt = vault
         .apply_schema_change("Note", &action, &preview.id)
@@ -572,4 +573,56 @@ fn a_renamed_type_leaves_no_empty_one_behind() {
     assert_eq!(types.get("Novel").unwrap().template, "Templates/Book.md");
     let moved = fs::read_to_string(dir.path().join("Novels/A.md")).unwrap();
     assert!(moved.contains("type: Novel"), "{moved}");
+}
+
+#[test]
+fn an_overview_changed_after_the_preview_is_not_written_over() {
+    let (dir, _state, vault) = fixture();
+    let base = "Views/Books.base";
+    let rename = json!({"action": "rename_type", "to": "Novel", "plural": "Novels"});
+    for (value, to) in [
+        (
+            json!({"action": "rename", "key": "status", "to": "state"}),
+            None,
+        ),
+        (json!({"action": "remove", "key": "status"}), None),
+        (rename, Some("Views/Novels.base")),
+    ] {
+        let action = change(value);
+        let plan = vault.preview_schema_change("Book", &action).unwrap();
+        let shown = plan.files.iter().find(|file| file.path == base).unwrap();
+        assert!(shown.splice.is_some());
+        assert_eq!(shown.to.as_deref(), to);
+        assert_eq!(plan.base_revision.as_ref(), Some(&shown.expected_revision));
+        // Changed after the preview.
+        let mut edited = fs::read(dir.path().join(base)).unwrap();
+        edited.extend_from_slice(b"# mine\n");
+        note(dir.path(), base, &edited);
+        let before = tree(dir.path());
+        let refused = vault.apply_schema_change("Book", &action, &plan.id);
+        assert_eq!(refused.unwrap_err().code(), "conflict");
+        assert_eq!(tree(dir.path()), before);
+        // Created after the preview.
+        fs::remove_file(dir.path().join(base)).unwrap();
+        let plan = vault.preview_schema_change("Book", &action).unwrap();
+        assert!(plan.base_revision.is_none());
+        note(dir.path(), base, &edited);
+        let refused = vault.apply_schema_change("Book", &action, &plan.id);
+        assert_eq!(refused.unwrap_err().code(), "conflict");
+        assert_eq!(tree(dir.path()), before);
+    }
+}
+
+#[test]
+fn a_further_template_stays_inside_the_write_scope() {
+    let (dir, state, _vault) = fixture();
+    let mut vault = Vault::open_with_batch_state(dir.path(), state.path()).unwrap();
+    let scope = |folder| Some(pkm_vault_fs::FolderScope::new(&[folder]).unwrap());
+    vault.set_scopes(None, scope("Books")).unwrap();
+    let before = tree(dir.path());
+    let refused = vault.create_type_template("Book", "Novel");
+    assert_eq!(refused.unwrap_err().code(), "out_of_scope");
+    assert_eq!(tree(dir.path()), before);
+    vault.set_scopes(None, scope("Templates")).unwrap();
+    vault.create_type_template("Book", "Novel").unwrap();
 }

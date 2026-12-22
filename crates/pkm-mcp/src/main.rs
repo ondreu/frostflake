@@ -1692,7 +1692,8 @@ struct PreviewSchemaChange {
     /// One of: add (key, kind, and optional preset, target for a link,
     /// choices for text, stars for a number), remove (key), rename (key,
     /// to), define (key, kind, and the same optional fields: restates the
-    /// property, values stay), rename_choice (key, from, to), move (key, and before: the
+    /// property, values stay), rename_choice (key, from, to; swap: true when the
+    /// two options trade names), move (key, and before: the
     /// property it goes in front of, or last without it), rename_type
     /// (to, plural; the objects keep their paths), or remove_type (the
     /// objects stay). The kind of change goes in `action`. Remove deletes
@@ -8611,7 +8612,16 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        assert_eq!(preview["files"].as_array().unwrap().len(), 2);
+        let listed: Vec<_> = preview["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            listed,
+            ["Notes/One.md", "Templates/Note.md", "Views/Notes.base"]
+        );
         let request = json!({"type_name": "Note", "change": change, "id": preview["id"]});
         let denied = structured(
             &reader

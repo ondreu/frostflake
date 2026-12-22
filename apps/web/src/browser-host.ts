@@ -325,6 +325,20 @@ function spliceBytes(core: Core, bytes: Uint8Array, patches: ByteSplice[]): Uint
   return result.bytes;
 }
 
+/** The one splice that turns `before` into `after`, on whole characters; null when nothing changes. */
+function byteDifference(before: Uint8Array, after: Uint8Array): ByteSplice | null {
+  if (sameValue(before, after)) return null;
+  const inside = (bytes: Uint8Array, at: number) => at < bytes.length && (bytes[at] & 0xc0) === 0x80;
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
+  while (inside(before, start) || inside(after, start)) start -= 1;
+  let end = before.length;
+  let to = after.length;
+  while (end > start && to > start && before[end - 1] === after[to - 1]) { end -= 1; to -= 1; }
+  while (inside(before, end) || inside(after, to)) { end += 1; to += 1; }
+  return { start_byte: start, end_byte: end, replacement: notebookDecoder.decode(after.subarray(start, to)) };
+}
+
 async function previewBrowserSchema(
   core: Core, view: LockedNotebook, typeName: string, change: SchemaChange,
 ): Promise<ObjectMutation<SchemaChangePlan>> {
@@ -385,9 +399,13 @@ async function previewBrowserSchema(
     changes.push({ path, before, after: removed ? null : after });
   }
   const overview = await view.readBytes(type.base);
+  let base_revision: string | null = null;
   if (overview !== null) {
     const next = notebookEncoder.encode(await core.notebook<string>({ op: "overview", source: notebookDecoder.decode(overview), type_name: typeName, change }));
     const to = change.action === "rename_type" ? await objectPlacement(core, `${change.plural}.base`) : type.base;
+    // Reviewed like every other file: an edit after the preview makes the plan stale instead of being written over.
+    base_revision = core.revision(overview);
+    files.push({ path: type.base, expected_revision: base_revision, splice: byteDifference(overview, next), ...(to === type.base ? {} : { to }) });
     if (to !== type.base) {
       // The overview is named after the type, so its saved views move along.
       if (await view.readBytes(to) !== null) throw failed("exists", "Another overview already has this name.");
@@ -422,8 +440,8 @@ async function previewBrowserSchema(
     }
   }
   changes.push({ path: PROPERTY_TYPES_PATH, before, after });
-  const digest = await sha256(notebookEncoder.encode(JSON.stringify([typeName, change, files, registry_revision])));
-  return { plan: { id: `schema-${digest}`, files, registry_revision }, changes };
+  const digest = await sha256(notebookEncoder.encode(JSON.stringify([typeName, change, files, base_revision, registry_revision])));
+  return { plan: { id: `schema-${digest}`, files, base_revision, registry_revision }, changes };
 }
 
 function planPinnedMove(core: Core, text: string | null, from: string, to: string | null) {

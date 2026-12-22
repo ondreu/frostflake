@@ -673,7 +673,7 @@ export type SchemaChange =
   | { action: "rename"; key: string; to: string }
   /** Restates what the property is; objects keep their values. An empty preset clears it. */
   | { action: "define"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number }
-  | { action: "rename_choice"; key: string; from: string; to: string }
+  | { action: "rename_choice"; key: string; from: string; to: string; /** The two options trade names in one step. */ swap?: true }
   /** Puts a property before another one, or last. */
   | { action: "move"; key: string; before?: string }
   /** Renames the type; its objects keep their places. */
@@ -683,7 +683,10 @@ export type SchemaChange =
 export type ByteSplice = { start_byte: number; end_byte: number; replacement: string };
 export type SchemaChangePlan = {
   id: string;
-  files: { path: string; expected_revision: string; splice: ByteSplice | null; former_value?: unknown }[];
+  /** The type's templates, its objects and its overview; `to` is where a renamed file goes. */
+  files: { path: string; expected_revision: string; splice: ByteSplice | null; former_value?: unknown; to?: string }[];
+  /** Null when the type has no overview. */
+  base_revision: string | null;
   registry_revision: string | null;
 };
 export type TypeChangeMode = { mode: "map"; mapping: Record<string, string | null> } | { mode: "template" };

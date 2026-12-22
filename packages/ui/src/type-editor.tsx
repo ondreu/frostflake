@@ -11,7 +11,7 @@ import { useIsMobile } from "./mobile";
 import { Toast, type Said } from "./said";
 import { operationProblem, propertyKeyProblem } from "./object-shell-model.ts";
 import {
-  changedObjects, changeSentence, countOf, draftOf, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, pluralWord, propertyChanges, propertyChoice, propertyDetail,
+  changedObjects, changeSentence, countOf, draftOf, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, pluralWord, presetValue, withPreset, propertyChanges, propertyChoice, propertyDetail,
   propertyKey, propertyLabel, typePlural, typeWord, type LostValue, type PropertyDraft, type PropertyLook,
 } from "./object-props.ts";
 import { DEFAULT_FILE_NAME, pluralOf } from "./objects-model";
@@ -110,6 +110,7 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
   const change = (next: Partial<PropertyDraft>) => { setProblem(""); setDraft({ ...draft, ...next }); };
   const options = useReorder(draft.options.length, (from, to) => change({ options: reordered(draft.options, from, to) }));
   const changes = propertyChanges(property, draft);
+  const starts = presetValue(draft);
   const total = usage?.total ?? 0;
   const used = (name: string | null) => name === null || !property ? 0 : usage?.options.get(property.key)?.get(name) ?? 0;
   const values = { count: countOf(total, type) };
@@ -165,7 +166,7 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
     </fieldset>}
     <div className="type-line"><span>{t("objects.presetFor", "A new {type} starts with", { type: typeWord(type) })}</span>
       <button type="button" className="ghost type-preset" disabled={busy} onClick={(event) => setPresetAt(boxOf(event.currentTarget))}>
-        {isBlank(draft.preset) ? t("objects.presetNone", "Nothing") : <Value value={draft.preset} kind={choice.kind} stars={choice.stars} relative={false} onOpen={() => {}} />}</button></div>
+        {isBlank(starts) ? t("objects.presetNone", "Nothing") : <Value value={starts} kind={choice.kind} stars={choice.stars} relative={false} onOpen={() => {}} />}</button></div>
     {effects.length > 0 && <p className="bv-faint" data-effect>{effects.join(" ")}</p>}
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
     <div className="type-foot">
@@ -179,7 +180,7 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
       <button type="submit" className="primary" data-property-save disabled={busy || !draft.label.trim() || changes.length === 0}>{property ? t("common.save", "Save") : t("common.add", "Add")}</button>
     </div>
     {presetAt && <Popover label={choice.name} title={choice.name} anchor={presetAt} sheet={mobile} onClose={() => { const keep = flush.current; flush.current = null; setPresetAt(null); keep?.(); }} onDismiss={() => setPresetAt(null)}>
-      <ValueEditor host={host} choice={choice} kind={choice.kind as ValueKind} value={draft.preset} flush={flush} onSave={(preset: Json) => { setPresetAt(null); change({ preset }); }} /></Popover>}
+      <ValueEditor host={host} choice={choice} kind={choice.kind as ValueKind} value={starts} flush={flush} onSave={(preset: Json) => { setPresetAt(null); change(withPreset(draft, preset)); }} /></Popover>}
   </form>;
 }
 

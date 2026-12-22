@@ -141,15 +141,16 @@ export function lostValues(type: ObjectType, plan: SchemaChangePlan): LostValue[
 /** The objects a plan writes to, without the type's templates. */
 export function changedObjects(type: ObjectType, plan: SchemaChangePlan): number {
   const templates = new Set([type.template, ...(type.templates ?? [])]);
-  return plan.files.filter((file) => file.splice !== null && !templates.has(file.path)).length;
+  return plan.files.filter((file) => file.splice !== null && file.path !== type.base && !templates.has(file.path)).length;
 }
 
 // ---------- Editing a property ----------
 
-export type OptionDraft = { from: string | null; name: string };
+/** `starts` marks the option picked for new objects: it stays that option whatever it is called next. */
+export type OptionDraft = { from: string | null; name: string; starts?: true };
 export type PropertyDraft = {
   label: string; look: PropertyLook; target: string; options: OptionDraft[]; stars: number;
-  /** The value a new object starts with. */
+  /** The value a new object starts with. Of an option, the name it had before this edit, unless one is marked `starts`. */
   preset: Json;
 };
 
@@ -162,10 +163,21 @@ export function draftOf(property: ObjectProperty | null, types: readonly ObjectT
   };
 }
 
-const presetValue = (draft: PropertyDraft): Json => {
-  if (draft.look === "choice" && !draft.options.some((option) => option.name.trim() === draft.preset)) return null;
-  return isBlank(draft.preset) ? null : draft.preset;
+/** The value a new object starts with, by the names the options have now. */
+export const presetValue = (draft: PropertyDraft): Json => {
+  if (isBlank(draft.preset) && draft.look !== "choice") return null;
+  if (draft.look !== "choice") return draft.preset;
+  const option = draft.options.find((item) => item.starts)
+    ?? (isBlank(draft.preset) ? undefined : draft.options.find((item) => item.from === draft.preset) ?? draft.options.find((item) => item.from === null && item.name.trim() === draft.preset));
+  return option?.name.trim() || null;
 };
+
+/** The draft with another starting value; an option is remembered itself, not by its name. */
+export function withPreset(draft: PropertyDraft, preset: Json): PropertyDraft {
+  if (draft.look !== "choice") return { ...draft, preset };
+  const at = draft.options.findIndex((option) => option.name.trim() !== "" && option.name.trim() === preset);
+  return { ...draft, preset: null, options: draft.options.map(({ from, name }, index) => index === at ? { from, name, starts: true } : { from, name }) };
+}
 
 function definition(draft: PropertyDraft) {
   const { look } = draft;
@@ -190,24 +202,27 @@ export function propertyChanges(property: ObjectProperty | null, draft: Property
   const changes: SchemaChange[] = [];
   const { key } = property;
   let options = property.choices ?? [];
+  // What new objects start with follows its option through every rename below.
+  let start = property.default ?? null;
   if (draft.look === "choice" && property.choices) {
-    const rename = (from: string, to: string) => {
-      changes.push({ action: "rename_choice", key, from, to });
-      options = options.includes(to) ? options.filter((item) => item !== from) : options.map((item) => item === from ? to : item);
+    const rename = (from: string, to: string, swap = false) => {
+      changes.push({ action: "rename_choice", key, from, to, ...(swap ? { swap: true as const } : {}) });
+      start = start === from ? to : swap && start === to ? from : start;
+      options = swap ? options.map((item) => item === from ? to : item === to ? from : item) : options.includes(to) ? options.filter((item) => item !== from) : options.map((item) => item === from ? to : item);
     };
     const waiting = draft.options.map((option) => ({ from: option.from ?? "", to: option.name.trim() })).filter(({ from, to }) => from && to && from !== to);
     while (waiting.length) {
       // A name another option is about to leave is free only after that one: else the two would become one.
       const free = waiting.findIndex((item) => !waiting.some((other) => other !== item && other.from === item.to));
       if (free >= 0) { const [{ from, to }] = waiting.splice(free, 1); rename(from, to); continue; }
-      const parked = `${waiting[0].from} (${options.length + 1})`;
-      rename(waiting[0].from, parked);
-      waiting[0].from = parked;
+      // Only rings are left: trade names pair by pair, in one step each, so no made-up name can meet a value someone has.
+      const [{ from, to }] = waiting.splice(0, 1);
+      rename(from, to, true);
+      for (const item of waiting) if (item.from === to) item.from = from;
+      for (let at = waiting.length - 1; at >= 0; at -= 1) if (waiting[at].from === waiting[at].to) waiting.splice(at, 1);
     }
   }
-  const before = property.default ?? null;
-  const renamedPreset = draft.options.find((option) => option.from !== null && option.from === before)?.name.trim() ?? before;
-  const presetChanged = JSON.stringify(preset) !== JSON.stringify(isBlank(before) ? null : changes.length ? renamedPreset : before);
+  const presetChanged = JSON.stringify(preset) !== JSON.stringify(isBlank(start) ? null : start);
   const same = lookOf(property) === draft.look && (next.target ?? null) === (property.target ?? null)
     && (next.stars ?? null) === (property.stars ?? null)
     && (draft.look !== "choice" || JSON.stringify(next.choices) === JSON.stringify(options));
@@ -223,7 +238,7 @@ export function changeSentence(type: ObjectType, change: SchemaChange, count: nu
     case "add": return t("objects.didAdd", "Added {name} to every {type}.", { name: propertyLabel(change.key), type: typeWord(type) });
     case "remove": return t("objects.didRemove", "Removed {name} from {type}.", { name: propertyLabel(change.key), ...values });
     case "rename": return t("objects.didRename", "{name} is now {to}.", { name: propertyLabel(change.key), to: propertyLabel(change.to) });
-    case "rename_choice": return t("objects.didRenameChoice", "“{from}” is now “{to}” in {count}.", { from: change.from, to: change.to, ...values });
+    case "rename_choice": return change.swap ? t("objects.didSwapChoice", "“{from}” and “{to}” changed places in {count}.", { from: change.from, to: change.to, ...values }) : t("objects.didRenameChoice", "“{from}” is now “{to}” in {count}.", { from: change.from, to: change.to, ...values });
     case "rename_type": return t("objects.didRenameType", "The type is now called {name}.", { name: change.to });
     case "remove_type": return t("objects.didRemoveType", "Removed the type {name}. Everything you wrote stays.", { name: type.name });
     case "move": return t("objects.didMove", "Moved {name}.", { name: propertyLabel(change.key) });

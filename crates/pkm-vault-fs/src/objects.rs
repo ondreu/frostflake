@@ -1282,6 +1282,7 @@ impl Vault {
         let file = pkm_objects::template_file_name(name)
             .ok_or_else(|| object_error("empty_title", "the template needs a name"))?;
         let path = self.conventional_template_path(file.trim_end_matches(".md"));
+        self.check_write(Path::new(&path))?;
         if let Some((_, code)) = self.case_collision(Path::new(&path), None)? {
             return Err(object_error(code, "a template with this name exists"));
         }

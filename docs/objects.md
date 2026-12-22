@@ -24,7 +24,8 @@ an `Inbox item` with `processed: false` and an empty `processed_to:`.
 
 Previewing a schema change lists the template and every matching typed note,
 with their revisions, exact frontmatter byte replacements and any values
-at a removed or renamed key. Apply checks the entire plan and writes a
+at a removed or renamed key. The type's overview is in the list too, with its
+revision, so a view edited or created after the preview refuses the change. Apply checks the entire plan and writes a
 private recovery record before the first vault write. The vault-wide property
 registry participates in the same transaction. Undo restores the previous
 bytes by receipt ID and refuses if a participating file was edited later.
@@ -32,7 +33,8 @@ Changing an object's type uses the same transaction with the note's move,
 its link edits and its type and property mapping.
 
 A schema change is one of `add`, `remove`, `rename`, `define` (kind, options,
-stars, link target and starting value), `rename_choice`, `move` (order in the
+stars, link target and starting value), `rename_choice` (with `swap`, the two
+options trade names in one step), `move` (order in the
 template), `rename_type` and `remove_type`. All of them reach every template of
 the type and every object of it: objects of a type always share its properties
 (user, December 22). Removing a property removes it everywhere, after a warning
