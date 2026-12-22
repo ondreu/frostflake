@@ -506,6 +506,9 @@ jobs:
   web-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Debug info made the shared build 1.6 GB, which every web job downloads.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -522,7 +525,7 @@ jobs:
         run: scripts/web_checks.sh --ci-part=build
       - name: Pack the shared build
         run: |
-          tar -cf web-build.tar \
+          tar --zstd -cf web-build.tar.zst \
             apps/web/dist \
             apps/web/public \
             apps/web/src/generated \
@@ -533,7 +536,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: web-build-output
-          path: web-build.tar
+          path: web-build.tar.zst
           retention-days: 1
           compression-level: 0
 
@@ -552,10 +555,12 @@ jobs:
           npm install --global playwright@1
           playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
+        # A download that hangs ends here, not with the whole job.
+        timeout-minutes: 6
         with:
           name: web-build-output
       - name: Restore the shared build
-        run: tar -xf web-build.tar
+        run: tar -xf web-build.tar.zst
       - name: Run the browser storage spike
         run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=spike
 
@@ -574,10 +579,12 @@ jobs:
           npm install --global playwright@1
           playwright install --with-deps firefox
       - uses: actions/download-artifact@v4
+        # A download that hangs ends here, not with the whole job.
+        timeout-minutes: 6
         with:
           name: web-build-output
       - name: Restore the shared build
-        run: tar -xf web-build.tar
+        run: tar -xf web-build.tar.zst
       - name: Run the object-notebook probe in Firefox
         run: NODE_PATH="$(npm root --global)" PKM_WASM_DIR="$PWD/apps/web/public" node apps/web/tests/object-notebook.browser.mjs --browser=firefox
       - name: Run the clear-site-data probe in Firefox
@@ -602,10 +609,12 @@ jobs:
           npm install --global playwright@1
           playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
+        # A download that hangs ends here, not with the whole job.
+        timeout-minutes: 6
         with:
           name: web-build-output
       - name: Restore the shared build
-        run: tar -xf web-build.tar
+        run: tar -xf web-build.tar.zst
       - name: Run the storage, draft, and sync checks
         run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=rest1
 
@@ -624,9 +633,11 @@ jobs:
           npm install --global playwright@1
           playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
+        # A download that hangs ends here, not with the whole job.
+        timeout-minutes: 6
         with:
           name: web-build-output
       - name: Restore the shared build
-        run: tar -xf web-build.tar
+        run: tar -xf web-build.tar.zst
       - name: Run the shell, search, attachment, and server checks
         run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=rest2
