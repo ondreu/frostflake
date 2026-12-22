@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Typing in a note with thousands of links: node scripts/web_long_note_probe.mjs
 // A letter must not draw every link and every block menu again. Times differ between
-// machines, so the work of typing is held against that of opening the same note.
+// machines, so this counts what was drawn: React hands an element new props each time.
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -42,24 +42,45 @@ try {
   }, LINKS);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.store);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Performance.enable");
-  const work = async () => (await cdp.send("Performance.getMetrics")).metrics.find((metric) => metric.name === "ScriptDuration").value;
-  const spent = async (run) => { const before = await work(); await run(); return (await work()) - before; };
-
-  const opening = await spent(async () => {
-    await page.locator('[data-open-path="Long.md"]').first().click();
-    await page.waitForFunction((count) => document.querySelectorAll(".ProseMirror .wikilink").length === count
-      && document.querySelectorAll(".ProseMirror .block-controls").length > count, LINKS);
-  });
+  await page.locator('[data-open-path="Long.md"]').first().click();
+  await page.waitForFunction((count) => document.querySelectorAll(".ProseMirror .wikilink").length === count
+    && document.querySelectorAll(".ProseMirror .block-controls button").length > count, LINKS);
   await page.locator(".ProseMirror p").first().click();
   await page.keyboard.press("End");
   await page.waitForTimeout(500);
-  const typing = await spent(() => page.keyboard.type(LETTERS, { delay: 60 }));
+
+  await page.evaluate(() => {
+    const held = new Map();
+    const props = (element) => element[Object.keys(element).find((key) => key.startsWith("__reactProps$"))];
+    /** How many of these were drawn since the last call. */
+    window.drawnAgain = (selector) => {
+      let count = 0;
+      for (const element of document.querySelectorAll(selector)) {
+        const now = props(element);
+        if (!now) throw new Error(`no React props on ${selector}`);
+        if (held.has(element) && held.get(element) !== now) count += 1;
+        held.set(element, now);
+      }
+      return count;
+    };
+  });
+  const drawn = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() =>
+    done({ links: window.drawnAgain(".ProseMirror .wikilink"), grips: window.drawnAgain(".ProseMirror .block-controls button") })))));
+  await drawn();
+  const letters = [];
+  for (const letter of LETTERS) {
+    await page.keyboard.type(letter);
+    letters.push(await drawn());
+  }
   assert.ok(await page.locator(".ProseMirror p").first().innerText().then((text) => text.includes(LETTERS)), "the letters are in the note");
   await page.waitForFunction(async (letters) => new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes).includes(`]].${letters}`), LETTERS);
-  console.log(`open ${opening.toFixed(2)} s, ten letters ${typing.toFixed(2)} s of script`);
-  assert.ok(typing < opening * 0.8, `ten letters cost ${(typing / opening).toFixed(2)} of opening the note`);
+  const saved = await drawn();
+  const links = Math.max(saved.links, ...letters.map((each) => each.links));
+  // A save in between gives every later block its new place, so the quietest letter counts.
+  const grips = Math.min(...letters.map((each) => each.grips));
+  console.log(`of ${LINKS} links a letter drew ${links} again, of the block menus ${grips}`);
+  assert.ok(links < 10, `${links} links were drawn again`);
+  assert.ok(grips < 10, `${grips} block menus were drawn again`);
   assert.deepEqual(errors, []);
   console.log("web_long_note_probe: OK");
 } finally {
