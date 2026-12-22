@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
@@ -28,6 +29,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -47,6 +49,8 @@ class CaptureActivity : Activity() {
     private var closed = false
     /** Saved and out of sight, only waiting to say how it went. */
     private var leaving = false
+    /** When this screen went out of sight, by the clock that never jumps; 0 while it is in sight. */
+    private var hiddenAt = 0L
     private val main = Handler(Looper.getMainLooper())
     private val leave = Runnable { super.finish() }
     private val writing = AtomicBoolean(false)
@@ -170,6 +174,17 @@ class CaptureActivity : Activity() {
         WindowCompat.getInsetsController(window, field).show(WindowInsetsCompat.Type.ime())
     }
 
+    override fun onStart() {
+        super.onStart()
+        hiddenAt = 0
+        current = WeakReference(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        hiddenAt = SystemClock.elapsedRealtime()
+    }
+
     private fun isShare(intent: Intent) = intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE
 
     private fun handle(intent: Intent) {
@@ -225,6 +240,8 @@ class CaptureActivity : Activity() {
             // Durable before the camera: Android may kill this app while the
             // camera is in front, and the entry must be there to come back to.
             entry.write(latest, ready = false, durable = true)
+            // Killed before it could save its state, this screen never comes back.
+            CaptureJob.schedule(this, CaptureJob.LATER)
             @Suppress("DEPRECATION")
             startActivityForResult(cameraIntent(this, file), REQUEST_PHOTO)
         } catch (error: ActivityNotFoundException) {
@@ -373,6 +390,15 @@ class CaptureActivity : Activity() {
     }
 
     companion object {
+        private var current = WeakReference<CaptureActivity>(null)
+
+        /** Saves a capture left behind another app for as long as the job waits. Not one whose camera is still open. */
+        fun saveForgotten() {
+            val screen = current.get() ?: return
+            val hidden = if (screen.hiddenAt == 0L) 0 else SystemClock.elapsedRealtime() - screen.hiddenAt
+            if (hidden >= CaptureJob.LATER - 60_000L && screen.photo == null) screen.finish()
+        }
+
         private const val UNSEEN = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         private const val LONGEST_LEAVE = 4_000L
         const val ACTION_CAPTURE = "cz.frostflake.desktop.CAPTURE"

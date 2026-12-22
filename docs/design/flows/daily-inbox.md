@@ -413,6 +413,7 @@ happens to it, and leaves its queue only once its note is in the vault.
    names the vault and the files already imported.
 4. An entry that nobody has on screen (the app was killed) is saved as it is:
    at the next capture, when the app opens, or by a job after 15 minutes.
+   The job also saves and closes a sheet left behind another app that long.
    An entry whose camera is still open is left alone.
 5. An entry that cannot be read is reported and kept, never treated as empty.
 

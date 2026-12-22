@@ -6,7 +6,7 @@
 #
 #   ANDROID_SERIAL=emulator-5554 scripts/android_capture_smoke.sh [case ...]
 #
-# Cases: typed killed left share offline nobook photo camerakill discard
+# Cases: typed killed left share offline nobook photo camerakill cameradied discard
 set -euo pipefail
 ADB=${ADB:-${ANDROID_HOME:-$HOME/pkm-android-build/sdk}/platform-tools/adb}
 PACKAGE=cz.frostflake.desktop
@@ -31,12 +31,12 @@ wait_for() {
 }
 start() { "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" "$@" >/dev/null; wait_for "the capture screen with the keyboard up" 60 typing; }
 # Ready to type with no further tap: our window has the focus and the keyboard is shown.
-typing() { "$ADB" shell dumpsys window | grep mCurrentFocus | grep -q CaptureActivity && "$ADB" shell dumpsys input_method | grep -q mInputShown=true; }
-focused() { "$ADB" shell dumpsys activity activities | grep -E "topResumedActivity|ResumedActivity:" | grep -q "$1"; }
+typing() { "$ADB" shell dumpsys window | grep mCurrentFocus | grep CaptureActivity >/dev/null && "$ADB" shell dumpsys input_method | grep mInputShown=true >/dev/null; }
+focused() { "$ADB" shell dumpsys activity activities | grep -E "topResumedActivity|ResumedActivity:" | grep "$1" >/dev/null; }
 entries() { app "ls files/captures 2>/dev/null" | grep -E '^[0-9a-f]{32}$' || true; }
-drafted() { app "sh -c 'cat files/captures/*/capture.json'" 2>/dev/null | grep -qF "$1"; }
+drafted() { app "sh -c 'cat files/captures/*/capture.json'" 2>/dev/null | grep -F "$1" >/dev/null; }
 inbox() { app "ls vaults/Test/Inbox 2>/dev/null"; }
-in_inbox() { inbox | grep -qxF "$1"; }
+in_inbox() { inbox | grep -xF "$1" >/dev/null; }
 queue_empty() { [ -z "$(entries)" ]; }
 running() { "$ADB" shell pidof "$PACKAGE" >/dev/null; }
 not() { ! "$@"; }
@@ -57,7 +57,7 @@ tap() {
   local at
   # A busy screen gives no tree at the first attempt.
   for _ in 1 2 3 4; do
-    "$ADB" shell "rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml" 2>&1 | grep -q "dumped to" && break
+    "$ADB" shell "rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml" 2>&1 | grep "dumped to" >/dev/null && break
   done
   at=$("$ADB" shell cat /data/local/tmp/ui.xml | python3 -c '
 import re, sys
@@ -83,7 +83,7 @@ fresh() { "$ADB" shell input keyevent KEYCODE_WAKEUP; "$ADB" shell wm dismiss-ke
 case_typed() { # the app has never been opened; Save puts the note in the Inbox
   fresh; start; type_text "Buy milk"; shot typed
   tap "$PACKAGE:id/capture_save"; wait_for "the note" 40 in_inbox "Buy milk.md"
-  app "cat 'vaults/Test/Inbox/Buy milk.md'" | grep -q '^inbox: mobile$' || die "not an Inbox note"
+  app "cat 'vaults/Test/Inbox/Buy milk.md'" | grep '^inbox: mobile$' >/dev/null || die "not an Inbox note"
   wait_for "an empty queue" 10 queue_empty
 }
 case_killed() { # killed in mid-sentence; the next capture brings it in
@@ -111,7 +111,7 @@ case_share() { # text from another app, then an image with bytes checked
   fresh
   start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.org/page' --es android.intent.extra.SUBJECT 'Example\ page'
   shot share; tap "$PACKAGE:id/capture_save"; wait_for "the shared note" 40 in_inbox "Example page.md"
-  app "cat 'vaults/Test/Inbox/Example page.md'" | grep -qx 'https://example.org/page' || die "the link is missing"
+  app "cat 'vaults/Test/Inbox/Example page.md'" | grep -x 'https://example.org/page' >/dev/null || die "the link is missing"
 }
 case_offline() { # no network at all
   "$ADB" shell cmd connectivity airplane-mode enable; sleep 1
@@ -123,34 +123,51 @@ case_nobook() { # no notebook yet: it waits, and lands when there is one
   wait_for "the waiting capture" 20 drafted '"ready":true'
   notebook; start; wait_for "the note" 40 in_inbox "Too early.md"; "$ADB" shell input keyevent KEYCODE_BACK
 }
-shutter() { "$ADB" shell input keyevent KEYCODE_CAMERA; }
-photo_done() { tap "com.android.camera2:id/done_button" || tap "Done"; }
-photo_taken() { [ -n "$(app "find files/captures -path '*camera*' -name '*.jpg' -size +1" 2>/dev/null)" ] || photo_done; }
+photo_done() { tap "com.android.camera2:id/done_button"; }
+take_photo() {
+  wait_for "the camera's shutter" 10 tap "com.android.camera2:id/shutter_button"
+  sleep 5; shot camera; wait_for "the camera's Done" 10 photo_done
+  wait_for "the capture screen again" 60 focused frostflake
+  wait_for "the photo in the capture" 30 photo_in_capture
+}
+photo_in_capture() { [ -n "$(app "find files/captures -path '*files*' -name '*.jpg' -size +1" 2>/dev/null)" ]; }
 photos() { app "find vaults/Test -name '*.jpg' -size +1"; }
 has_photo() { [ -n "$(photos)" ]; }
 case_photo() { # from the home screen shortcut's intent to a photo in the note
   fresh; start_photo
-  shutter; sleep 6; shot camera; wait_for "the camera's Done" 40 photo_done
-  wait_for "the capture screen again" 40 focused CaptureActivity
-  type_text "Meter"; sleep 2; shot photo; tap "$PACKAGE:id/capture_save"
+  take_photo
+  type_text "Meter"; shot photo; tap "$PACKAGE:id/capture_save"
   wait_for "the note" 40 in_inbox "Meter.md"; has_photo || die "the photo is not in the notebook"
-  app "cat vaults/Test/Inbox/Meter.md" | grep -qE '^!\[\[.*Photo .*\.jpg\]\]$' || die "the note does not show the photo"
+  app "cat vaults/Test/Inbox/Meter.md" | grep -E '^!\[\[.*Photo .*\.jpg\]\]$' >/dev/null || die "the note does not show the photo"
 }
 start_photo() { "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" -a "$PACKAGE.CAPTURE_PHOTO" >/dev/null; wait_for "the camera" 90 focused camera; sleep 5; }
 case_camerakill() { # Android kills the app while the camera is in front
-  fresh; start_photo; kill_app
-  shutter; sleep 6; wait_for "the camera's Done" 40 photo_done
-  wait_for "the capture screen again" 60 focused CaptureActivity
-  sleep 2; shot camerakill; tap "$PACKAGE:id/capture_save"; wait_for "the photo" 40 has_photo
+  fresh; start_photo; wait_for "the saved state" 60 state_saved; kill_app
+  take_photo; sleep 2; shot camerakill; tap "$PACKAGE:id/capture_save"; wait_for "the photo" 40 has_photo
   wait_for "an empty queue" 10 queue_empty
 }
+state_saved() {
+  [ -n "$("$ADB" shell dumpsys activity activities | awk -v us="$PACKAGE/.CaptureActivity" '/ Hist /{on=index($0, us)} on && /mHaveState=true/')" ]
+}
+case_cameradied() { # killed behind the camera, and again with the photo taken: only the job is left to save it
+  fresh; start_photo; kill_app
+  wait_for "the camera's shutter" 10 tap "com.android.camera2:id/shutter_button"
+  sleep 5; wait_for "the camera's Done" 10 photo_done
+  wait_for "the photo on disk" 60 photo_written; sleep 6
+  # Off the screen first, or Android starts the app again at once.
+  "$ADB" shell input keyevent KEYCODE_HOME; sleep 6; kill_app; sleep 5
+  if has_photo; then die "the photo was saved too early for this test"; fi
+  "$ADB" shell cmd jobscheduler run -f "$PACKAGE" 7201 >/dev/null
+  wait_for "the photo" 60 has_photo; wait_for "an empty queue" 10 queue_empty
+}
+photo_written() { [ -n "$(app "find files/captures -name '*.jpg' -size +1" 2>/dev/null)" ]; }
 case_discard() { # the cross asks, and only then throws away
   fresh; start; type_text "Not this"; tap "$PACKAGE:id/capture_discard"; sleep 2; shot discard
   drafted "Not this" || die "discarded without asking"
   tap "android:id/button1"; wait_for "an empty queue" 20 queue_empty; [ -z "$(inbox)" ] || die "a discarded capture was saved"
 }
 
-[ $# -gt 0 ] || set -- typed killed left share offline nobook photo camerakill discard
+[ $# -gt 0 ] || set -- typed killed left share offline nobook photo camerakill cameradied discard
 for name in "$@"; do
   "case_$name"
   echo "ok $name"

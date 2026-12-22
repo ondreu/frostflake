@@ -29,6 +29,7 @@ class PhotoActivity : Activity() {
             FrostflakeCore.setLive(entry.id, true)
             val file = entry.newPhoto()
             photo = file.name
+            CaptureJob.schedule(this, CaptureJob.LATER)
             @Suppress("DEPRECATION")
             startActivityForResult(CaptureActivity.cameraIntent(this, file), 1)
         } catch (error: Exception) {

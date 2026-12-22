@@ -41,6 +41,17 @@ impl Phone {
     }
 }
 
+/// As if the file had last been written this long ago.
+fn age(file: &Path, seconds: u64) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+    fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
 /// A pass that found one entry in use and nothing else.
 fn on_screen() -> Collected {
     Collected {
@@ -143,7 +154,11 @@ fn a_photo_whose_camera_never_reported_back_is_kept() {
     let vault = phone.vault("Notes");
     let entry = phone.entry(1, "Meter reading", false);
     fs::create_dir(entry.join(CAMERA)).unwrap();
-    fs::write(entry.join(CAMERA).join("01 Photo.jpg"), PHOTO).unwrap();
+    let photo = entry.join(CAMERA).join("01 Photo.jpg");
+    fs::write(&photo, PHOTO).unwrap();
+    // The camera may still be writing it.
+    assert_eq!(phone.collect(), on_screen());
+    age(&photo, 6);
     assert_eq!(phone.collect().saved, ["Inbox/Meter reading.md"]);
     let tree = tree(&vault);
     assert!(tree.values().any(|bytes| bytes == PHOTO));
@@ -164,7 +179,29 @@ fn an_entry_waits_while_the_camera_is_open() {
     assert_eq!(phone.collect(), on_screen());
     assert!(photo.is_file());
     fs::write(&photo, PHOTO).unwrap();
+    age(&photo, 6);
     assert_eq!(phone.collect().saved, ["Inbox/Look.md"]);
+}
+
+/// Somebody takes their time over a photo: words do not wait for it for long,
+/// but an entry with nothing else in it is not cleared away under the camera.
+#[test]
+fn only_words_give_up_on_a_camera_after_ten_minutes() {
+    let phone = Phone::new();
+    phone.vault("Notes");
+    for (n, text) in [(1, "Words"), (2, "")] {
+        let camera = phone.entry(n, text, false).join(CAMERA);
+        fs::create_dir(&camera).unwrap();
+        fs::write(camera.join("01 Photo.jpg"), b"").unwrap();
+        age(&camera.join("01 Photo.jpg"), 660);
+    }
+    let result = phone.collect();
+    assert_eq!(result.saved, ["Inbox/Words.md"]);
+    assert_eq!(result.on_screen, 1);
+    let empty = root(phone.data()).join(format!("{:032x}", 2));
+    age(&empty.join(CAMERA).join("01 Photo.jpg"), 25 * 60 * 60);
+    assert!(phone.collect().saved.is_empty());
+    assert!(phone.queue_is_empty());
 }
 
 #[test]

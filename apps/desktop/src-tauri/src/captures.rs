@@ -262,7 +262,7 @@ pub fn collect(config: &Path, data: &Path) -> Collected {
             result.on_screen += 1;
             continue;
         }
-        if !entry.ready && camera_is_open(&path) {
+        if !entry.ready && camera_is_open(&path, &entry) {
             result.on_screen += 1;
             continue;
         }
@@ -291,20 +291,24 @@ pub fn collect(config: &Path, data: &Path) -> Collected {
 }
 
 /// A camera app holds the entry although our own process died under it: its
-/// file is there and still empty. After ten minutes nobody is taking it.
-fn camera_is_open(entry: &Path) -> bool {
-    let Ok(folder) = fs::read_dir(entry.join(CAMERA)) else {
+/// photo is still empty, or was written this very moment. An empty one is given
+/// up after ten minutes when words wait with it, else after a day: until then
+/// the camera may still be open, and it needs the file.
+fn camera_is_open(path: &Path, entry: &Entry) -> bool {
+    let Ok(folder) = fs::read_dir(path.join(CAMERA)) else {
         return false;
     };
+    let patience = if entry.text.trim().is_empty() {
+        24 * 60 * 60
+    } else {
+        10 * 60
+    };
     folder.flatten().any(|item| {
-        item.metadata().is_ok_and(|file| {
-            file.len() == 0
-                && file
-                    .modified()
-                    .ok()
-                    .and_then(|at| at.elapsed().ok())
-                    .is_some_and(|age| age.as_secs() < 600)
-        })
+        let Ok(file) = item.metadata() else {
+            return false;
+        };
+        let age = file.modified().ok().and_then(|at| at.elapsed().ok());
+        age.is_some_and(|age| age.as_secs() < if file.len() == 0 { patience } else { 5 })
     })
 }
 

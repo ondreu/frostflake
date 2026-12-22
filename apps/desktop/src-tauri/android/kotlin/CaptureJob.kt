@@ -10,6 +10,7 @@ import android.content.Context
 /** Moves captures to the Inbox when nothing else does: the app was killed or swiped away mid-capture. */
 class CaptureJob : JobService() {
     override fun onStartJob(parameters: JobParameters): Boolean {
+        CaptureActivity.saveForgotten()
         CaptureEntry.work.execute {
             val result = try { FrostflakeCore.collect(applicationContext) } catch (error: Exception) { null }
             // Without a notebook, opening one saves them; trying again would not.
