@@ -2,10 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
-import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
+import { Fragment, type Node as PMNode, type Mark as PMMark, type ResolvedPos, type Schema } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
 import { typeWord } from "./object-props.ts";
@@ -19,7 +19,7 @@ import { mermaidFenceIndex, mermaidSourcePatch, sameText } from "./mermaid-edito
 import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { invertPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { TaskObjectBar, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
@@ -33,7 +33,6 @@ import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
 import { ObjectLinks, ObjectProperties } from "./object-page";
 import { PhoneNoteChips } from "./phone-note";
-import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
 import { Icon } from "./icons";
@@ -46,11 +45,18 @@ import { changedEmbed, type EmbedChange } from "./embed-edit";
 import { EmbedActionsContext, EmbedPlaceContext, type EmbedActions, type EmbedPlace } from "./embed-frame";
 import { cellEmbed, embedAddress, embedAt, exactEmbed, type EmbedSpot } from "./embed-spot";
 import {
-  ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
-  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pasteLines, pasteParts, pendingSeparator, planUnit, prependEdit, rebaseMap, shiftMap, tableStep, utf16At,
-  type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
+  ATOM, ATOM_KEY, BLOCK_ID, CLOSING_MARKS, buildPlain, dressed, buildUnit, cellStep, fenceBody, isEmptyDocumentUnits, markKey, shiftMap, tableStep,
+  type CharMap, type MarkSpec, type Piece, type Step, type TableOp,
 } from "./edit-map";
-import { UndoStack } from "./history";
+import { UNWRITTEN, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap, type BlockType, type DocumentPlan, type LiveBlock, type Placed } from "./block-writer";
+import {
+  PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, nextItem, pairRuns, pastedBlocks,
+  type BlockAttrs, type EnterRule, type PastedBlock, type TextTarget,
+} from "./block-model";
+import { BlockSelection, blockIndexAt } from "./block-selection";
+import { UndoStack, applyPatches } from "./history";
+import { contentNodes, inlineShortcut, markSpec, plainText, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
+import { CellEditor, type CellTools } from "./cell-editor";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
 import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
@@ -73,36 +79,28 @@ const AgentLines = lazy(() => import("./agent-lines"));
 
 /** One top-level node of the document, aligned with `entries[i]`. */
 type Entry = {
-  kind: "text" | "code" | "atom" | "pending";
+  kind: "text" | "code" | "atom";
+  /** The note's unit it shows; null for a block the note has not yet got (and for an empty paragraph, which has no bytes). */
   unit: Unit | null;
+  /** The Markdown in front of its text; null while the note's own stands. */
+  lead: string | null;
+  /** Where its text is in the note's bytes. */
   map: CharMap | null;
-  baseText: string;
-  baseMarks: string[];
-  /** Pending nodes only: the unit the new paragraph follows (null: the end of the note). */
-  after?: Unit | null;
-  /** Pending nodes above a unit (Enter at its start): the unit they precede. */
-  before?: Unit | null;
+  /** Its content when it last matched the note. */
+  base: Fragment | null;
+  /** A new atom's whole Markdown. */
+  raw?: string;
 };
 
-/** A cross-unit replacement to resolve against the base after its flush (slice 5). */
-type CrossSpec = {
-  headHash: string; headStart: number; headPrefix: string;
-  tailHash: string; tailStart: number; tailSuffix: string;
-  headIndex: number; tailIndex: number;
-  from: number; to: number; text: string;
-};
+type Item = { entry: Entry; node: PMNode };
 
-/** A node whose text the editor changed and the note has not yet got. */
-type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[];
-  /** Extra pending entries merged into this capture (same anchor, WEB-02). */
-  extraEntries?: Entry[];
-};
+/** The document at the moment a save read it. */
+type Captured = { entries: Entry[]; nodes: PMNode[]; blocks: LiveBlock[]; clean: boolean };
 
 /** The note the entries describe: the editor's base. */
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
 
-type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean; caret?: { entry: Entry; offset: number } | null };
-type SyncOptions = { restoreByte?: number; discard?: Set<Entry>; rebased?: Set<Entry> };
+type SaveOptions = { group?: boolean };
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
 type MenuState = SlashMenuState & { from: number; to: number };
@@ -157,7 +155,8 @@ const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item
 const BLOCK_KINDS = new Set([
   "fence", "indented_code", "html", "reference", "rule", "footnote_definition", "math_block",
 ]);
-const PENDING_ATTRS = { kind: "paragraph", level: 0, hash: "", checked: null, marker: "", ordered: false };
+/** Text copied inside a block, with its formatting. */
+const INLINE_CLIP = "application/x-frostflake-inline";
 const PROPERTY_ERRORS: Record<string, string> = {
   invalid_frontmatter: "The properties can't be read, so nothing was changed. Fix them in the Source view.",
   duplicate_key: "This property appears twice, so nothing was changed. Fix it in the Source view.",
@@ -170,6 +169,8 @@ const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is sh
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
 const MERGED_ELSEWHERE = "Merged with changes made elsewhere.";
 const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
+/** Words between hidden HTML tags, dressed as the tags say. */
+const dressKey = new PluginKey<DecorationSet>("html-dress");
 const commentsKey = new PluginKey<DecorationSet>("frostflakeComments");
 const CHANGED_ELSEWHERE = "This part of the note changed elsewhere. The latest version is shown; your text is below.";
 const RECOVERY = "Review the saved recovery versions before editing again.";
@@ -192,42 +193,79 @@ function isShown(unit: Unit): boolean {
   return unit.kind !== "bom" && unit.kind !== "blank" && unit.kind !== "frontmatter";
 }
 
-function sameList(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((value, i) => value === b[i]);
+const childrenOf = (doc: PMNode): PMNode[] => Array.from({ length: doc.childCount }, (_unused, i) => doc.child(i));
+
+const newEntry = (kind: Entry["kind"], lead: string | null): Entry => ({ kind, unit: null, lead, map: null, base: null });
+
+/** Code edited as text; diagrams, sheets and embeds are drawn. */
+const isPlainCode = (info: string): boolean => fenceKind(info) === "code" && !/^(csv|tsv)$/i.test(info.trim());
+
+/** The drawn block a new atom's Markdown stands for, until the core has read it. */
+const atomKind = (raw: string): string => raw.startsWith("$$") ? "math_block" : raw.startsWith(">") ? "callout" : raw.includes("|") ? "table" : "rule";
+
+/** The width of the space in front of a line; a tab counts up to the next multiple of four. */
+function columns(lead: string): number {
+  let width = 0;
+  for (const char of /^[ \t]*/.exec(lead)![0]) width = char === "\t" ? width + 4 - (width % 4) : width + 1;
+  return width;
 }
 
-/** The text and mark keys of a text or code node, one per UTF-16 unit (atoms are `ATOM`). */
-function textAndMarks(node: PMNode): { text: string; marks: string[] } {
-  let text = "";
-  const marks: string[] = [];
-  node.forEach((child) => {
-    if (child.isText) {
-      const key = markKey(child.marks.map(markSpec));
-      const value = child.text ?? "";
-      for (let i = 0; i < value.length; i += 1) marks.push(key);
-      text += value;
-    } else if (child.type.name === "inlineAtom") {
-      text += ATOM;
-      marks.push(ATOM_KEY);
-    }
-  });
-  return { text, marks };
+/** `lead` with `cut` columns of space taken from its front. */
+function cutColumns(lead: string, cut: number): string {
+  let at = 0;
+  while (/[ \t]/.test(lead[at] ?? "") && columns(lead.slice(0, at + 1)) <= cut) at += 1;
+  return lead.slice(at);
 }
 
-function markSpec(mark: PMMark): MarkSpec {
-  return { type: mark.type.name as MarkSpec["type"], href: mark.attrs.href as string | undefined };
+/** The note's byte at a position in a block's text. */
+function byteAt(map: CharMap, offset: number): number | undefined {
+  const at = Math.min(offset, map.text.length);
+  const byte = Number.isNaN(map.right[at]) ? map.left[at] : map.right[at];
+  return Number.isNaN(byte) ? undefined : byte;
 }
 
-/** An inline node JSON with its byte ranges removed, as the `inlineAtom` attribute stores it. */
-function stripRanges(node: Inline): Record<string, unknown> {
-  const { start: _start, end: _end, ...rest } = node as Inline & Record<string, unknown>;
-  void _start;
-  void _end;
-  if (Array.isArray(rest.children)) rest.children = (rest.children as Inline[]).map(stripRanges);
-  return rest;
+/** Where a byte of `before` is in `after`; inside what changed, the end of the change. */
+function movedByte(before: Uint8Array, after: Uint8Array, byte: number | undefined): number | undefined {
+  if (byte === undefined) return undefined;
+  const limit = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < limit && before[head] === after[head]) head += 1;
+  if (byte <= head) return byte;
+  let tail = 0;
+  while (tail < limit - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  return byte >= before.length - tail ? byte + after.length - before.length : after.length - tail;
 }
 
-/** The last index whose unit starts at or before `byte` (-1 when none). */
+/** Whether some of a block's text comes from the bytes of `unit`. */
+function holds(map: CharMap, unit: Unit): boolean {
+  const inside = (byte: number) => byte >= unit.start && byte < Math.max(unit.end, unit.start + 1);
+  return map.text.length ? map.right.slice(0, -1).some(inside) : inside(map.left[0]);
+}
+
+/** The editor's facts about a text node, without what is only drawn. */
+function attrsOf(node: PMNode): BlockAttrs {
+  const { kind, level, checked, marker, ordered } = node.attrs;
+  return { kind, level, checked, marker, ordered };
+}
+
+/** Whether the note's block reads as the one in the editor; `map` tells what was left out of the bytes. */
+function alike(read: PMNode, live: PMNode, map: CharMap | null): boolean {
+  if (read.type !== live.type) return false;
+  for (const key of ["kind", "level", "checked", "ordered", "info"]) if (read.attrs[key] !== live.attrs[key]) return false;
+  const a = textAndMarks(read);
+  const b = textAndMarks(live);
+  const shown = Array.from(b.text, (_char) => _char).length ? Array.from({ length: b.text.length }, (_unused, i) => i)
+    .filter((i) => map?.marks[i] !== UNWRITTEN) : [];
+  // An id or closing marks just typed stay in sight until the note is opened again.
+  const rest = b.text.slice(a.text.length);
+  const ending = rest && b.text.startsWith(a.text) && (BLOCK_ID.test(rest) || (live.attrs.kind === "heading" && CLOSING_MARKS.test(rest)));
+  if (ending) shown.length = a.text.length;
+  if (shown.length !== a.text.length) return false;
+  return shown.every((at, i) => a.text[i] === b.text[at]
+    && (a.marks[i] === b.marks[at] || /\s/.test(a.text[i]))
+    && (a.raws[i] === undefined || a.raws[i] === b.raws[at]));
+}
+
 /** The visible text of an inline atom, for copying (never written back). */
 function atomLabel(node: Record<string, unknown> | null): string {
   if (!node) return "";
@@ -235,30 +273,6 @@ function atomLabel(node: Record<string, unknown> | null): string {
   if (typeof node.tag === "string") return `#${node.tag}`;
   if (typeof node.key === "string") return `${node.key}:: ${String(node.value ?? "")}`;
   return node.t === "br" ? "\n" : "";
-}
-
-function lastAtOrBefore(units: Unit[], byte: number): number {
-  let found = -1;
-  units.forEach((unit, i) => {
-    if (unit.start <= byte) found = i;
-  });
-  return found;
-}
-
-/**
- * The shown units a dirty node covers: its first unit (holding the start of its
- * text) and its last (holding the end). Null when the text is in no unit.
- */
-function trackSpan(units: Unit[], map: CharMap): { first: number; last: number } | null {
-  const left = map.left[0];
-  const right = map.right[map.text.length];
-  let first = lastAtOrBefore(units, left);
-  if (first < 0) return null;
-  while (first < units.length && !isShown(units[first])) first += 1;
-  if (first >= units.length) return null;
-  let last = first;
-  for (let i = first + 1; i < units.length && units[i].start < right; i += 1) last = i;
-  return { first, last };
 }
 
 /** The document-level position of the node at `index`. */
@@ -393,11 +407,12 @@ class CodeUnitView implements NodeView {
     outer.dataset.unit = "fence";
     const figure = document.createElement("figure");
     figure.className = "u-code";
-    const info = String(node.attrs.info ?? "");
-    if (info) {
+    // The language only: what else stands on the opening line is Markdown of the block's own.
+    const language = /^[^\s{]+/.exec(String(node.attrs.info ?? ""))?.[0];
+    if (language) {
       const caption = document.createElement("figcaption");
       caption.contentEditable = "false";
-      caption.textContent = info;
+      caption.textContent = language;
       figure.append(caption);
     }
     const pre = document.createElement("pre");
@@ -447,9 +462,17 @@ class DisplayUnitView implements NodeView {
       definition.id = `fn-${id}`;
       const label = document.createElement("span");
       label.className = "footnote-label";
-      label.textContent = `[^${id}]:`;
+      label.textContent = id;
       const body = document.createElement("span");
-      body.textContent = ` ${String(node.attrs.content ?? "")} `;
+      body.append(" ");
+      for (const [text, ...marks] of node.attrs.body as string[][]) {
+        body.append(marks.reduceRight<globalThis.Node>((inner, mark) => {
+          const element = document.createElement(mark === "link" ? "span" : mark);
+          element.append(inner);
+          return element;
+        }, document.createTextNode(text)));
+      }
+      body.append(" ");
       const back = document.createElement("a");
       back.className = "footnote-backref";
       back.href = `#fnref-${id}`;
@@ -495,7 +518,7 @@ type ViewState = {
   parts: PartsContext;
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
-  editCells: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
+  cells: { schema: Schema; onTools: (tools: CellTools | null) => void; undo: () => void; redo: () => void };
   waitForTableWrites: () => Promise<void>;
   /** Task actions that write through this editor, so words being typed are saved first. */
   taskActions: TaskActions | null;
@@ -547,6 +570,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
+          cellEditor={(open) => <CellEditor {...open} {...view.cells} bytes={view.bytes} ctx={view.parts} />}
           onPlanEdit={view.canWrite ? view.planTable : undefined} embedPlace={embeds(0, cellEmbed)} />
       );
     } else if (kind === "callout") {
@@ -641,13 +665,11 @@ class NoteController {
   /** Vault notes for the @ menu; null until the first read. */
   private mentionPaths: string[] | null = null;
   private queue: Promise<unknown> = Promise.resolve();
-  /** Promises of saves queued or running right now; a flush joins them. */
-  private saveInFlight: Promise<unknown> | null = null;
+  /** A save queued that has not read the document yet; a flush joins it. */
+  private waiting: Promise<unknown> | null = null;
+  /** Changes of the entries since the running save read them; run again on the maps it leaves. */
+  private log: (() => void)[] | null = null;
   private timer: number | undefined;
-  private generation = 0;
-  private rejectedNotice = false;
-  /** True while Escape's own blur (after its flush) is in flight. */
-  private blurredByEscape = false;
   /** The task window is open for a line at the caret. A save now would drop the empty line it goes to. */
   private awaitingTask = false;
   /** Undo/redo of saved edits (slice 5); see history.ts. Forgetten on a note switch. */
@@ -669,8 +691,6 @@ class NoteController {
   private draftQueue = new DraftQueue();
   /** Whether the held draft has landed in the persistent store. */
   private draftStored = false;
-  /** Bumped by every sync(); a deferred focus may only act for the latest. */
-  private syncGeneration = 0;
 
   constructor(env: Env) {
     this.env = env;
@@ -690,8 +710,6 @@ class NoteController {
             this.scheduleSave();
             return false;
           },
-          pointerdown: () => { this.rejectedNotice = false; return false; },
-          keyup: () => { this.rejectedNotice = false; return false; },
           click: (_view, event) => {
             // Click below the last block: caret in a new empty paragraph at
             // the end (pending, saved when typed), per COMPONENTS.md.
@@ -722,10 +740,7 @@ class NoteController {
         // before its click handler picks the item.
         const next = event.relatedTarget;
         if (!(next instanceof Element) || !next.closest(".slash-menu")) this.closeMenu();
-        // Escape blurs only after its flush settles; a blur flush here would
-        // queue a second save that re-captures the still-unsaved pending
-        // node and reports it lost (WEB-02). The queued save covers this blur.
-        if (!this.blurredByEscape && !this.awaitingTask) void this.flush({ group: true });
+        if (!this.awaitingTask) void this.flush({ group: true });
         this.settleTasks();
       },
     });
@@ -744,7 +759,6 @@ class NoteController {
         return {
           kind: { default: "paragraph", rendered: false },
           level: { default: 0, rendered: false },
-          hash: { default: "", rendered: false },
           checked: { default: null, rendered: false },
           marker: { default: "", rendered: false },
           displayMarker: { default: "", rendered: false },
@@ -764,7 +778,7 @@ class NoteController {
       marks: "",
       code: true,
       addAttributes() {
-        return { hash: { default: "", rendered: false }, info: { default: "", rendered: false } };
+        return { info: { default: "", rendered: false } };
       },
       renderHTML: () => ["pre", ["code", 0]],
       addNodeView() {
@@ -778,7 +792,7 @@ class NoteController {
       atom: true,
       addAttributes() {
         return { kind: { default: "", rendered: false }, hash: { default: "", rendered: false },
-          content: { default: "", rendered: false }, id: { default: "", rendered: false } };
+          content: { default: "", rendered: false }, body: { default: [], rendered: false }, id: { default: "", rendered: false } };
       },
       renderHTML: ({ node }) => ["div", { "data-unit": node.attrs.kind }],
       addNodeView() {
@@ -793,7 +807,7 @@ class NoteController {
       inline: true,
       atom: true,
       addAttributes() {
-        return { node: { default: null, rendered: false } };
+        return { node: { default: null, rendered: false }, raw: { default: "", rendered: false } };
       },
       renderHTML: ({ node }) => ["span", {}, atomLabel(node.attrs.node)],
       renderText: ({ node }) => atomLabel(node.attrs.node),
@@ -808,8 +822,16 @@ class NoteController {
         return {
           Enter: () => (ctl.menu ? ctl.chooseFromMenu() : ctl.enter()),
           Backspace: () => (ctl.menu?.kind === "languages" ? ctl.removeLanguageChar() : ctl.backspace()),
-          ArrowUp: () => ctl.moveMenu(-1),
-          ArrowDown: () => ctl.moveMenu(1),
+          "Shift-Enter": () => ctl.softBreak(),
+          "Mod-a": () => ctl.selectAll(),
+          ArrowUp: () => ctl.arrow(-1, true),
+          ArrowDown: () => ctl.arrow(1, true),
+          ArrowLeft: () => ctl.arrow(-1, false),
+          ArrowRight: () => ctl.arrow(1, false),
+          "Shift-ArrowUp": () => ctl.extend(-1),
+          "Shift-ArrowDown": () => ctl.extend(1),
+          "Alt-Shift-ArrowUp": () => ctl.moveBlocks(-1),
+          "Alt-Shift-ArrowDown": () => ctl.moveBlocks(1),
           Delete: () => ctl.deleteForward(),
           Escape: () => (ctl.menu ? ctl.closeMenu() : ctl.escape()),
           "Mod-z": () => ctl.undo(),
@@ -840,6 +862,13 @@ class NoteController {
       name: "frostflakeHighlight",
       addProseMirrorPlugins() {
         return [new Plugin<DecorationSet>({
+          key: dressKey,
+          state: {
+            init: () => DecorationSet.empty,
+            apply: (tr, set) => (tr.getMeta(dressKey) as DecorationSet | undefined) ?? set.map(tr.mapping, tr.doc),
+          },
+          props: { decorations: (state) => dressKey.getState(state) ?? DecorationSet.empty },
+        }), new Plugin<DecorationSet>({
           key: highlightKey,
           state: {
             init: () => DecorationSet.empty,
@@ -888,60 +917,69 @@ class NoteController {
     return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, blanks];
   }
 
-  /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
+  /** Keys for whole blocks, typed Markdown, and a stop for any change that is not an inline edit in one block. */
   private guard(): Plugin {
     return new Plugin({
       props: {
+        // A selection that reaches a second block takes whole blocks.
+        createSelectionBetween: (view, $anchor, $head) => {
+          const a = blockIndexAt($anchor);
+          const h = blockIndexAt($head, $head.pos > $anchor.pos ? -1 : 1);
+          return a === h ? null : new BlockSelection(view.state.doc, a, h);
+        },
+        decorations: (state) => {
+          const { selection, doc } = state;
+          if (!(selection instanceof BlockSelection)) return null;
+          const chosen: Decoration[] = [];
+          doc.forEach((node, offset, index) => {
+            if (index >= selection.first && index <= selection.last) chosen.push(Decoration.node(offset, offset + node.nodeSize, { class: index < selection.last ? "block-selected joined" : "block-selected" }));
+          });
+          return DecorationSet.create(doc, chosen);
+        },
         handleDOMEvents: {
-          // Slice 5: a cross-unit delete/typing arrives as a beforeinput the
-          // guard transaction would reject; route range replacements (and
-          // plain deletes of a non-empty range) through the one atomic
-          // cross-unit edit instead. Caret-only inputs pass through.
+          // Before the editor's own keys: a held key must reach none of them.
+          keydown: (_view, event) => this.holdKey(event),
+          dragstart: (view, event) => {
+            // Selected blocks move by a handle, not as a copy of their text.
+            if (!(view.state.selection instanceof BlockSelection) || (event.target instanceof Element && event.target.closest(".block-grip"))) return false;
+            event.preventDefault();
+            return true;
+          },
+          copy: (_view, event) => this.copy(event as ClipboardEvent, false),
+          cut: (_view, event) => this.copy(event as ClipboardEvent, true),
           beforeinput: (view, event) => {
             const input = event as InputEvent;
-            if (!this.editor.isEditable) return false;
-            const cross = this.crossRange(view.state.selection);
-            if (!cross) return false;
-            if (input.inputType === "deleteContentBackward" || input.inputType === "deleteContentForward") {
-              event.preventDefault();
-              this.replaceCrossUnit(cross, "");
-              return true;
-            }
-            if (input.inputType === "insertText" && input.data) {
-              event.preventDefault();
-              this.replaceCrossUnit(cross, input.data);
-              return true;
-            }
-            if (input.inputType === "insertFromPaste") {
-              event.preventDefault();
-              const text = (input as InputEvent & { dataTransfer?: DataTransfer | null }).dataTransfer?.getData("text/plain") ?? "";
-              if (text) this.replaceCrossUnit(cross, text);
-              return true;
-            }
+            if (!this.editor.isEditable || !(view.state.selection instanceof BlockSelection) || input.isComposing) return false;
+            if (/^delete/.test(input.inputType)) this.deleteSelection();
+            else if (input.inputType === "insertText" && input.data) this.typeOver(input.data);
+            else if (input.inputType !== "insertCompositionText") return false;
+            else { this.deleteSelection(true); return false; }
+            event.preventDefault();
+            return true;
+          },
+          compositionstart: (view) => {
+            if (view.state.selection instanceof BlockSelection) this.deleteSelection(true);
             return false;
           },
         },
-        // While the language picker is open, typed letters filter it instead
-        // of entering the note, so "/code" stays until a language is chosen.
         handleTextInput: (view, from, to, text) => {
+          // While the language picker is open, typed letters filter it instead
+          // of entering the note, so "/code" stays until a language is chosen.
           if (this.menu?.kind === "languages" && from === to) {
             this.menu = { ...this.menu, query: this.menu.query + text, selected: 0 };
             this.env.changed();
             return true;
           }
-          // Typing over a selection that spans units replaces it as one edit
-          // (slice 5); a code unit or an atom stops it with a message.
-          const cross = this.crossRange(view.state.selection);
-          if (cross && from !== to) {
-            this.replaceCrossUnit(cross, text);
+          if (view.state.selection instanceof BlockSelection) {
+            this.typeOver(text);
             return true;
           }
-          return false;
+          return this.typed(view, from, to, text);
         },
       },
       filterTransaction: (tr) => {
         if (!tr.docChanged || tr.getMeta("frostflake")) return true;
-        const allowed = tr.steps.every((step, i) => {
+        return tr.steps.every((step, i) => {
           if (!(step instanceof ReplaceStep)) return false;
           const doc = tr.docs[i];
           const $from = doc.resolve(step.from);
@@ -954,86 +992,226 @@ class NoteController {
           step.slice.content.forEach((node) => { if (!node.isInline) inline = false; });
           return inline;
         });
-        if (!allowed) this.notifyRejected();
-        return allowed;
       },
     });
   }
 
-  private notifyRejected(): void {
-    if (this.rejectedNotice) return;
-    this.rejectedNotice = true;
-    this.env.onStatus("Edit one block at a time for now.");
+  // ---- Typed Markdown --------------------------------------------------------
+
+  /** The block a shortcut just changed; Backspace right after it gives the typed characters back. */
+  private converted: { entry: Entry; doc: PMNode; attrs: BlockAttrs; typed: string } | null = null;
+
+  /** Text typed at the caret: Markdown shortcuts become structure as they are completed. */
+  private typed(view: EditorView, from: number, to: number, text: string): boolean {
+    const $from = view.state.doc.resolve(from);
+    if (from !== to || $from.depth !== 1 || $from.parent.type.name !== "textUnit" || view.composing) return false;
+    if (!/[\s*_~=`)\]$]$/.test(text)) return false;
+    const inCode = (view.state.storedMarks ?? $from.marks()).some((mark) => mark.type.name === "code");
+    if (inCode) return false;
+    view.dispatch(view.state.tr.insertText(text, from, to));
+    if (text.endsWith("$")) this.closeFormula();
+    else if (!this.blockShortcut()) this.inlineShortcut();
+    return true;
   }
 
-  /** Paste inserts the plain text into one text or code unit; across units it is one edit (slice 5). */
+  /** The second $ of a closing line makes the formula, before any Enter. */
+  private closeFormula(): void {
+    const at = this.caretAt();
+    if (!at || at.node.textContent !== "$$" || at.entry.kind !== "text") return;
+    const { tr } = this.editor.state;
+    if (this.closeLines(tr, at.index, "$$", at.offset)) this.local(tr, true);
+  }
+
+  private blockShortcut(): boolean {
+    const { state } = this.editor;
+    const { $from } = state.selection;
+    const index = $from.index(0);
+    const entry = this.entries[index];
+    const before = $from.parent.textBetween(0, $from.parentOffset, "", ATOM);
+    const attrs = attrsOf($from.parent);
+    const rule = entry && blockRule(attrs, before);
+    if (!rule) return false;
+    const start = $from.start();
+    const tr = state.tr.delete(start, start + rule.cut);
+    if (rule.lead !== null) {
+      this.outdentChildren(tr, index, rule.attrs);
+      this.retype(tr, index, rule.attrs, rule.lead);
+    }
+    this.local(tr);
+    this.converted = rule.lead === null ? null : { entry, doc: this.editor.state.doc, attrs, typed: before };
+    return true;
+  }
+
+  private inlineShortcut(): void {
+    const tr = inlineShortcut(this.editor.state);
+    if (tr) this.local(tr, true);
+  }
+
+  private mark(spec: MarkSpec): PMMark {
+    return toMark(this.editor.schema, spec);
+  }
+
+  /** Text as inline nodes, its closed marks and links read as Markdown. */
+  private inlineNodes(text: string): PMNode[] {
+    const { schema } = this.editor;
+    let plain = "";
+    let cells: { char: string; marks: MarkSpec[]; atom?: PMNode }[] = [];
+    for (const char of text.replace(/\n/g, " ").split("")) {
+      plain += char;
+      cells.push({ char, marks: [] });
+      if (plain.length > 4000 || !/[*_~=`)\]]/.test(char)) continue;
+      const rule = inlineRule(plain);
+      if (!rule || cells.slice(rule.from).some((cell) => cell.marks.some((mark) => mark.type === "code"))) continue;
+      const inner = cells.slice(rule.from + rule.open, cells.length - rule.close);
+      const made = rule.atom ? [{ char: ATOM, marks: [], atom: schema.nodes.inlineAtom.create({ node: rule.atom.node, raw: rule.atom.raw }) }]
+        : inner.map((cell) => ({ ...cell, marks: [...cell.marks.filter((mark) => mark.type !== rule.spec!.type), rule.spec!] }));
+      cells = [...cells.slice(0, rule.from), ...made];
+      plain = cells.map((cell) => cell.char).join("");
+    }
+    return cells.map((cell) => cell.atom ?? schema.text(cell.char, cell.marks.map((mark) => this.mark(mark))));
+  }
+
+  // ---- Clipboard ---------------------------------------------------------------
+
+  /** Whole blocks copy as their Markdown; text inside a block as text, with its formatting for a paste here. */
+  private copy(event: ClipboardEvent, cut: boolean): boolean {
+    const { selection } = this.editor.state;
+    const data = event.clipboardData;
+    if (!data || selection.empty || !this.base) return false;
+    if (event.target instanceof Element && event.target.closest("input, textarea, .block-controls, [data-cell]")) return false;
+    if (selection instanceof BlockSelection) {
+      const { blocks } = this.capture();
+      const plan = planDocument(this.base.bytes, this.base.units, blocks);
+      const placed = plan.placed.slice(selection.first, selection.last + 1).filter((each) => each !== null);
+      const bytes = encoder.encode(applyPatches(this.base.source, plan.patches));
+      data.setData("text/plain", placed.length ? visible(decoder.decode(bytes.subarray(placed[0].start, placed[placed.length - 1].end))) : "");
+    } else if (this.inOneBlock(selection)) {
+      const slice = selection.$from.parent.slice(selection.$from.parentOffset, selection.$to.parentOffset).content;
+      data.setData("text/plain", selection.$from.parent.textBetween(selection.$from.parentOffset, selection.$to.parentOffset, "",
+        (node) => atomLabel(node.attrs.node)));
+      if (selection.$from.parent.type.name === "textUnit") data.setData(INLINE_CLIP, JSON.stringify(slice.toJSON()));
+    } else return false;
+    event.preventDefault();
+    if (cut && this.editor.isEditable) this.deleteSelection();
+    return true;
+  }
+
   private paste(view: EditorView, event: ClipboardEvent): boolean {
-    const { state } = view;
-    const sel = state.selection;
+    const { selection } = view.state;
     const files = Array.from(event.clipboardData?.files ?? []);
     // Any pasted file is imported into the vault and its embed inserted at
     // the cursor (WEB-04); plain text keeps the existing path.
     if (files.length && this.env.host.importAttachment && this.env.canWrite) {
       event.preventDefault();
-      void this.importFiles(view, files, sel.from, sel.to);
+      void this.importFiles(view, files, selection.from, selection.to);
       return true;
+    }
+    if (!this.editor.isEditable) return true;
+    const clip = event.clipboardData?.getData(INLINE_CLIP);
+    if (clip && this.inOneBlock(selection) && selection.$from.parent.type.name === "textUnit") {
+      try {
+        const nodes = Fragment.fromJSON(this.editor.schema, JSON.parse(clip));
+        this.local(view.state.tr.replaceWith(selection.from, selection.to, nodes), true);
+        return true;
+      } catch { /* Not this editor's: the plain text says the same. */ }
     }
     const text = event.clipboardData?.getData("text/plain") ?? "";
-    const cross = this.crossRange(sel);
-    if (cross) {
-      if (text) this.replaceCrossUnit(cross, text);
-      return true;
-    }
-    if (!this.inOneBlock(sel)) return true;
-    if (text) this.insertPastedText(view, sel, text);
+    if (text) this.insertText(text, selection.from, selection.to);
     return true;
   }
 
+  /** Puts text into the note at a place: a line into the block, more lines as blocks of their own. */
+  private insertText(text: string, from: number, to: number): void {
+    const { state } = this.editor;
+    if (state.selection instanceof BlockSelection && from === state.selection.from) {
+      this.deleteSelection(true);
+      from = this.editor.state.selection.from;
+      to = from;
+    }
+    const $from = this.editor.state.doc.resolve(from);
+    if ($from.depth !== 1) return;
+    if ($from.parent.type.name === "codeUnit") {
+      this.editor.view.dispatch(this.editor.state.tr.insertText(visible(text), from, to).scrollIntoView());
+      return;
+    }
+    const line = visible(text).replace(/\n+$/, "");
+    if (!line.includes("\n") && (from > $from.start() || !/^(?:#{1,6}|[-*+]|\d+[.)]|>)[ \t]/.test(line))) {
+      this.local(this.editor.state.tr.replaceWith(from, to, this.inlineNodes(line)), true);
+      return;
+    }
+    this.insertBlocks(pastedBlocks(text), from, to);
+  }
+
   /**
-   * Plain text is written as the lines the editor shows. A single newline
-   * inside a unit would parse back as a soft break (the words join with a
-   * space), so every pasted line becomes its own paragraph node: the DOM
-   * before the debounced save is then the same structure the bytes rebuild.
+   * Puts blocks at a place in a text block. What was typed before it stays
+   * above, what follows goes on after the last one; a plain first line joins
+   * the block it is put in, and plain lines put into a list become its items.
    */
-  private insertPastedText(view: EditorView, sel: Selection, text: string): void {
-    const lines = pasteLines(text);
-    // A non-empty selection inside one block goes through the same split: the
-    // raw insertText fallback would keep the clipboard newlines in one unit
-    // and the next reparse would render them as a space.
-    if (lines.length <= 1 || !(sel instanceof TextSelection) || sel.$from.depth !== 1) {
-      view.dispatch(view.state.tr.insertText(text, sel.from, sel.to));
-      return;
-    }
-    const index = sel.$from.index(0);
+  private insertBlocks(blocks: PastedBlock[], from: number, to: number, ending = "", apart = false): void {
+    const { state, schema } = this.editor;
+    const $from = state.doc.resolve(from);
+    const index = $from.index(0);
     const entry = this.entries[index];
-    const node = view.state.doc.child(index);
-    if (!entry || !node || (entry.kind !== "text" && entry.kind !== "pending")) {
-      view.dispatch(view.state.tr.insertText(text, sel.from, sel.to));
-      return;
+    const node = $from.parent;
+    if (!entry || !blocks.length || $from.depth !== 1 || node.type.name !== "textUnit") return;
+    const at = $from.parentOffset;
+    const end = Math.min(node.content.size, at + to - from);
+    const { text } = textAndMarks(node);
+    let list = node.attrs.kind === "list_item" ? { attrs: attrsOf(node), lead: this.leadOf(index) } : null;
+    const items: Item[] = [];
+    const [first] = blocks;
+    const joins = !apart && first.type === "text" && (first.attrs.kind === "paragraph" || first.attrs.kind === node.attrs.kind);
+    const content = (each: PastedBlock & { type: "text" }) => Fragment.fromArray(this.inlineNodes(each.text));
+    if (joins && first.type === "text" && (at > 0 || first.attrs.kind === "paragraph" || node.attrs.kind === "list_item")) {
+      items.push({ entry, node: node.copy(node.content.cut(0, at).append(content(first))) });
+      blocks = blocks.slice(1);
+    } else if (at > 0) items.push({ entry, node: node.copy(node.content.cut(0, at)) });
+    for (const each of blocks) {
+      if (each.type === "text") {
+        let { attrs, lead } = each;
+        if (list && attrs.kind === "paragraph") {
+          list = nextItem(list.attrs, list.lead);
+          ({ attrs, lead } = list);
+        }
+        items.push({ entry: newEntry("text", lead), node: schema.nodes.textUnit.create({ ...attrs }, content(each)) });
+      } else if (each.type === "code" && isPlainCode(each.info)) {
+        items.push({ entry: newEntry("code", null), node: schema.nodes.codeUnit.create({ info: each.info }, each.text ? [schema.text(each.text)] : []) });
+      } else {
+        const raw = each.type === "code" ? `\`\`\`${each.info}\n${each.text}\n\`\`\`` : each.raw;
+        items.push({ entry: { ...newEntry("atom", null), raw }, node: schema.nodes.atomUnit.create({ kind: each.type === "code" ? "fence" : atomKind(raw) }) });
+      }
     }
-    const start = offsetOf(view.state.doc, index) + 1;
-    const from = Math.min(sel.$from.parentOffset, node.content.size);
-    const to = Math.min(sel.to - start, node.content.size);
-    if (from > to) return;
-    const parts = pasteParts(textAndMarks(node).text, from, to, lines);
-    const anchor = entry.unit ?? entry.after ?? null;
-    let tr = view.state.tr;
-    // The old suffix moves to the last pasted line: remove it here, or the
-    // user's words appear twice in the saved note.
-    tr = tr.delete(start + parts.deleteFrom, Math.min(start + parts.deleteTo, start + node.content.size));
-    tr = tr.insertText(parts.first, start + parts.deleteFrom);
-    view.dispatch(tr.setMeta("frostflake", "local"));
-    for (let i = 1; i < lines.length; i += 1) {
-      this.insertPendingAt(index + i, anchor);
-      const at = view.state.selection.from;
-      const line = i === lines.length - 1 ? parts.last : lines[i];
-      view.dispatch(view.state.tr.insertText(line, at).setMeta("frostflake", "local"));
+    const last = items[items.length - 1];
+    const rest = node.content.cut(end);
+    let caret = { item: last, offset: last.node.content.size + ending.length };
+    if (last.node.type.name === "textUnit") {
+      last.node = last.node.copy(last.node.content.append(Fragment.fromArray(ending ? [schema.text(ending)] : [])).append(rest));
+    } else if (rest.size || last.node.type.name === "atomUnit") {
+      const next = { entry: newEntry("text", ""), node: schema.nodes.textUnit.create({ ...PARAGRAPH }, rest) };
+      items.push(next);
+      if (last.node.type.name === "atomUnit") caret = { item: next, offset: 0 };
     }
-    void this.flush();
+    const holder = rest.size ? items[items.length - 1].entry : null;
+    const head = items[0].entry === entry;
+    this.change(() => {
+      const { map } = entry;
+      if (!map) return;
+      const cut = [mapPosition(map, text, at), mapPosition(map, text, end)];
+      if (holder && holder !== entry) holder.map = sliceMap(map, cut[1], map.text.length);
+      if (head && holder !== entry) entry.map = sliceMap(map, 0, cut[0]);
+    });
+    const start = offsetOf(state.doc, index);
+    const tr = state.tr.replaceWith(start, start + node.nodeSize, items.map((item) => item.node));
+    this.entries.splice(index, 1, ...items.map((item) => item.entry));
+    const where = index + items.indexOf(caret.item);
+    tr.setSelection(TextSelection.create(tr.doc, offsetOf(tr.doc, where) + 1 + caret.offset));
+    this.local(tr, true);
   }
 
   /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
   private drop(view: EditorView, event: DragEvent): boolean {
+    // A block dragged by its handle: the note's own drop moves it.
+    if (event.dataTransfer?.types.includes("application/x-frostflake-block")) return true;
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length) {
       // A dropped link (from a browser or a file manager): insert its text,
@@ -1048,7 +1226,7 @@ class NoteController {
       event.preventDefault();
       const pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
       const at = pos?.pos ?? view.state.selection.from;
-      view.dispatch(view.state.tr.insertText(text, at, at));
+      this.insertText(text, at, at);
       view.focus();
       return true;
     }
@@ -1191,104 +1369,6 @@ class NoteController {
     view.focus();
   }
 
-  /**
-   * The endpoints of a selection spanning more than one top-level node, as
-   * entry indexes and offsets in the nodes' text; null when it sits inside
-   * one node. Blank units have no node, so indexes count shown nodes only;
-   * the caller maps them back to base units.
-   */
-  private crossRange(sel: Selection): { head: number; from: number; tail: number; to: number } | null {
-    if (sel.empty) return null;
-    const { $from, $to } = sel;
-    if ($from.depth !== 1 || $to.depth !== 1) return null;
-    const head = $from.index(0);
-    const tail = $to.index(0);
-    if (head === tail) return null;
-    return { head, from: $from.parentOffset, tail, to: $to.parentOffset };
-  }
-
-  /**
-   * Replaces a cross-unit selection with `text` as one atomic edit (slice 5):
-   * flushes the open edits first, then plans the steps over the saved base
-   * (per-unit steps, one planTransaction, one editNote). Endpoints are
-   * re-resolved against the flushed base by unit hash, else by the kept
-   * prefix/suffix text; when they cannot be found the edit is refused and
-   * nothing is written. A selection touching a non-text unit (table, fence,
-   * atom, pending) likewise refuses with a message.
-   */
-  private replaceCrossUnit(range: { head: number; from: number; tail: number; to: number }, text: string): void {
-    const base = this.base;
-    if (!base) return;
-    const shown = base.units.filter(isShown);
-    const headUnit = shown[range.head];
-    const tailUnit = shown[range.tail];
-    const headEntry = this.entries[range.head];
-    const tailEntry = this.entries[range.tail];
-    if (!headUnit || !tailUnit || !headEntry?.unit || !tailEntry?.unit) {
-      this.notifyRejected();
-      return;
-    }
-    if (headEntry.kind !== "text" || tailEntry.kind !== "text") {
-      this.notifyRejected();
-      return;
-    }
-    const spec: CrossSpec = {
-      headHash: headUnit.hash, headStart: headUnit.start,
-      headPrefix: textAndMarks(this.editor.state.doc.child(range.head)).text.slice(0, range.from),
-      tailHash: tailUnit.hash, tailStart: tailUnit.start,
-      tailSuffix: textAndMarks(this.editor.state.doc.child(range.tail)).text.slice(range.to),
-      headIndex: range.head, tailIndex: range.tail,
-      from: range.from, to: range.to, text,
-    };
-    void this.enqueue(async () => {
-      await this.save();
-      await this.applyCrossUnit(spec);
-    });
-  }
-
-  /** The resolved endpoints of a cross-unit replacement against a fresh base. */
-  private applyCrossUnit(spec: CrossSpec): Promise<void> {
-    const base = this.base;
-    if (!base) return Promise.resolve();
-    const resolve = (hash: string, start: number, kept: string, atStart: boolean) => {
-      const byHash = findUnit(base.units, hash, start);
-      if (byHash) return byHash;
-      // The unit was edited by the flush (its hash changed): find the text unit
-      // whose text still starts (head) or ends (tail) with the kept part.
-      return base.units.find((unit) => TEXT_KINDS.has(unit.kind)
-        && (atStart
-          ? visibleOf(base.bytes, unit.content_start, unit.content_end).startsWith(kept)
-          : visibleOf(base.bytes, unit.content_start, unit.content_end).endsWith(kept))) ?? null;
-    };
-    let head = resolve(spec.headHash, spec.headStart, spec.headPrefix, true);
-    let tail = resolve(spec.tailHash, spec.tailStart, spec.tailSuffix, false);
-    // Position fallback: the shown units in order (hash/text misses happen
-    // when the flush saved an edit inside an endpoint unit).
-    const shownNow = base.units.filter(isShown);
-    if (!head) head = shownNow[spec.headIndex] ?? null;
-    if (!tail) tail = shownNow[spec.tailIndex] ?? null;
-    const deny = () => {
-      this.notifyRejected();
-      return Promise.resolve();
-    };
-    if (!head || !tail) return deny();
-    const headIndex = base.units.indexOf(head);
-    const tailIndex = base.units.indexOf(tail);
-    if (headIndex < 0 || tailIndex <= headIndex) return deny();
-    const headBuilt = buildUnit(base.bytes, head);
-    const tailBuilt = buildUnit(base.bytes, tail);
-    const steps = crossUnitSteps(base.bytes, base.units, [
-      { text: headBuilt.map.text, marks: headBuilt.map.marks },
-      { text: tailBuilt.map.text, marks: tailBuilt.map.marks },
-    ], headIndex, spec.from, tailIndex, spec.to, spec.text, (unit) => TEXT_KINDS.has(unit.kind));
-    if (!steps || steps.length === 0) return deny();
-    // Caret byte: just after the junction in the kept head text.
-    const junction = headBuilt.map.right[spec.from] ?? head.content_start;
-    return this.commit(steps, CONFLICT_SAVE, junction).then(() => {
-      this.editor.view.focus();
-    });
-  }
-
   private inOneBlock(sel: Selection): boolean {
     const { $from } = sel;
     if ($from.depth !== 1 || !$from.sameParent(sel.$to)) return false;
@@ -1300,10 +1380,6 @@ class NoteController {
   setWritable(): void {
     this.editor.setEditable(this.env.canWrite);
     for (const box of this.boxes) box.disabled = !this.env.canWrite;
-  }
-
-  hasPending(): boolean {
-    return this.entries.some((entry) => entry.kind === "pending");
   }
 
   /** The entry index of the unit that holds `byte` (the last unit starting at or before it). */
@@ -1331,133 +1407,53 @@ class NoteController {
     return this.entries[index]?.unit ?? null;
   }
 
-  /** Plans structure from the current revision after queued text edits settle. */
-  editBlockStructure(plan: BlockPlan): void {
-    if (!this.env.canWrite) return;
-    void this.enqueue(async () => {
-      await this.save();
-      const base = this.base;
-      if (!base || !this.env.canWrite) return;
-      const id = ({ start, end, hash }: BlockId): BlockId => ({ start, end, hash });
-      const request: BlockPlan = plan.op === "transform" ? { ...plan, unit: id(plan.unit) }
-        : plan.op === "move" ? { ...plan, units: plan.units.map(id), before: plan.before && id(plan.before) }
-          : { ...plan, units: plan.units.map(id) };
-      const steps = await this.env.host.planBlock(base.source, request);
-      if (steps.length && await this.commit(steps, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."))) {
-        this.env.onStatus(t("editor.saved", "Saved."));
-      }
-    });
-  }
+  /** The table cell being edited; the tools work on it while it is open. */
+  cell: CellTools | null = null;
 
   formatMark(name: FormatMark) {
+    if (this.cell) { this.cell.mark(name); return; }
     const { state, view } = this.editor;
     const { selection, schema } = state;
-    if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    if (!this.env.canWrite) return;
     const mark = schema.marks[name];
-    // Finding 5: a code span is never split; marks wrap it whole, and code at
-    // a bare caret inside a span removes the span (Obsidian behaviour).
-    const parent = selection.$from.parent;
-    const start = selection.$from.start();
-    const plan = planMark(textAndMarks(parent).marks, name, selection.$from.parentOffset, selection.$to.parentOffset);
-    if (plan.kind === "none") return;
-    const tr = state.tr.setMeta("frostflake", "format");
-    if (plan.kind === "stored") {
-      const marked = Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()));
-      if (marked) tr.removeStoredMark(mark);
-      else tr.addStoredMark(mark.create());
-      view.dispatch(tr);
-      view.focus();
+    if (selection instanceof BlockSelection) {
+      const texts = this.textRanges(selection);
+      const off = texts.every(([from, to]) => wears(this.editor.state.doc, from, to, name));
+      const tr = state.tr;
+      for (const [from, to] of texts) { if (off) tr.removeMark(from, to, mark); else tr.addMark(from, to, mark.create()); }
+      this.local(tr, true);
       return;
     }
-    const from = start + plan.from;
-    const to = start + plan.to;
-    if (state.doc.rangeHasMark(from, to, mark)) tr.removeMark(from, to, mark);
-    else tr.addMark(from, to, mark.create());
-    view.dispatch(tr);
+    if (!this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const tr = toggleMark(state, name);
+    if (tr) this.local(tr, true);
     view.focus();
-    void this.flush();
+  }
+
+  /** The text of each selected block, as document positions. */
+  private textRanges({ first, last }: BlockSelection): [number, number][] {
+    const { doc } = this.editor.state;
+    return Array.from({ length: last - first + 1 }, (_unused, i) => first + i)
+      .filter((i) => doc.child(i).type.name === "textUnit" && doc.child(i).content.size)
+      .map((i) => [offsetOf(doc, i) + 1, offsetOf(doc, i) + 1 + doc.child(i).content.size]);
   }
 
   /** Removes every inline mark from the selection (or the code span at the caret), writing the plain text back. */
   clearMarks(): void {
+    if (this.cell) { this.cell.plain(); return; }
     const { state, view } = this.editor;
     const { selection, schema } = state;
-    if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
-    const keys = textAndMarks(selection.$from.parent).marks;
-    const range = selection.empty
-      ? codeSpanAt(keys, selection.$from.parentOffset)
-      : expandToCodeSpans(keys, selection.$from.parentOffset, selection.$to.parentOffset);
-    if (!range || range.from === range.to) return;
-    const start = selection.$from.start();
-    const tr = state.tr.setMeta("frostflake", "format");
-    for (const mark of Object.values(schema.marks)) tr.removeMark(start + range.from, start + range.to, mark);
-    view.dispatch(tr);
-    view.focus();
-    void this.flush();
-  }
-
-  /**
-   * Tab / Shift+Tab: a list item or task indents or outdents with its
-   * children (byte patches at the note's revision, like the outliner); in a
-   * code block Tab inserts the block's indentation. Elsewhere the key is kept
-   * in the editor so focus never jumps out while typing.
-   */
-  tab(dir: 1 | -1): boolean {
-    if (this.menu) return true;
-    const { state, view } = this.editor;
-    const sel = state.selection;
-    if (!this.editor.isEditable || !view.hasFocus()) return false;
-    const { $from } = sel;
-    if ($from.depth !== 1) return true;
-    const parent = $from.parent;
-    if (parent.type.name === "codeUnit") {
-      const code = parent.textContent;
-      const unit = codeIndentUnit(code);
-      const start = $from.start();
-      const fromOffset = $from.parentOffset;
-      const toOffset = sel.$to.sameParent($from) ? sel.$to.parentOffset : fromOffset;
-      // Every line the selection touches (or the caret's line).
-      const lineStarts: number[] = [];
-      let at = code.lastIndexOf("\n", fromOffset - 1) + 1;
-      while (at <= toOffset) {
-        lineStarts.push(at);
-        const next = code.indexOf("\n", at);
-        if (next < 0 || next >= toOffset) break;
-        at = next + 1;
-      }
-      let tr = state.tr;
-      if (dir === 1 && sel.empty) {
-        tr = tr.insertText(unit, sel.from, sel.to);
-      } else {
-        for (const line of [...lineStarts].reverse()) {
-          if (dir === 1) tr = tr.insertText(unit, start + line);
-          else {
-            const cut = codeOutdent(code, line, unit);
-            if (cut) tr = tr.delete(start + line, start + line + cut);
-          }
-        }
-      }
-      if (tr.docChanged) view.dispatch(tr);
-      return true;
+    if (!this.env.canWrite) return;
+    if (selection instanceof BlockSelection) {
+      const tr = state.tr;
+      for (const [from, to] of this.textRanges(selection)) for (const mark of Object.values(schema.marks)) tr.removeMark(from, to, mark);
+      this.local(tr, true);
+      return;
     }
-    if (parent.type.name !== "textUnit" || String(parent.attrs.kind) !== "list_item" || !this.env.canWrite) return true;
-    const index = $from.index(0);
-    const entry = this.entries[index];
-    const offset = $from.parentOffset;
-    if (!entry?.unit) return true;
-    void this.enqueue(async () => {
-      await this.save();
-      const base = this.base;
-      if (!base || !this.env.canWrite) return;
-      const current = findUnit(base.units, entry.unit!.hash, entry.unit!.start) ?? entry.unit!;
-      const result = listIndent(base.source, current.content_start, dir);
-      if (!result) return;
-      const caret = this.cursorByte(entry, offset, base.units);
-      await this.commitPatches(result.patches, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."),
-        caret === undefined ? undefined : caret + result.shift);
-      this.editor.view.focus();
-    });
-    return true;
+    if (!this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const tr = plainText(state);
+    if (tr) this.local(tr, true);
+    view.focus();
   }
 
   /** The handle's Clear formatting: every inline mark of one text block, written back as plain text. */
@@ -1476,9 +1472,8 @@ class NoteController {
 
   /** The block kind under the caret, for the toolbar's block menu. */
   currentBlockKind(): BlockKindTarget | null {
-    const { selection } = this.editor.state;
-    const node = selection.$from.parent;
-    if (node.type.name !== "textUnit") return null;
+    const node = this.editor.state.doc.maybeChild(this.range().first);
+    if (node?.type.name !== "textUnit") return null;
     const kind = String(node.attrs.kind);
     if (kind === "heading") return { heading: Number(node.attrs.level) || 1 };
     if (kind === "list_item") {
@@ -1495,12 +1490,13 @@ class NoteController {
 
   /** The inline marks active at the selection, for the toolbar's pressed states. */
   marksAtSelection(): FormatMark[] {
+    if (this.cell) return this.cell.active();
     const { state } = this.editor;
     const { selection, schema, storedMarks } = state;
-    const types: FormatMark[] = ["strong", "em", "del", "code"];
+    const types: FormatMark[] = ["strong", "em", "del", "mark", "code"];
     return types.filter((type) => selection.empty
       ? Boolean(schema.marks[type].isInSet(storedMarks ?? selection.$from.marks()))
-      : state.doc.rangeHasMark(selection.from, selection.to, schema.marks[type]));
+      : wears(this.editor.state.doc, selection.from, selection.to, type));
   }
 
   /** Opens the slash card at the caret without typing a slash. */
@@ -1520,8 +1516,10 @@ class NoteController {
     const selection = this.editor.state.selection;
     if (!base || selection.empty || !this.inOneBlock(selection)) return null;
     const map = this.entries[selection.$from.index(0)]?.map;
-    const start = map?.right[selection.$from.parentOffset];
-    const end = map?.left[selection.$to.parentOffset];
+    if (!map) return null;
+    const { text } = textAndMarks(selection.$from.parent);
+    const start = map.right[mapPosition(map, text, selection.$from.parentOffset)];
+    const end = map.left[mapPosition(map, text, selection.$to.parentOffset)];
     if (start === undefined || end === undefined || !Number.isInteger(start) || !Number.isInteger(end) || start >= end) return null;
     return { start, end, revision: base.revision };
   }
@@ -1575,35 +1573,49 @@ class NoteController {
   }
 
   formatBlock(kind: BlockKindTarget) {
-    const { selection, doc } = this.editor.state;
-    const unit = this.entries[selection.$from.index(0)]?.unit;
-    if (unit && selection.$from.pos <= doc.content.size) {
-      this.editBlockStructure({ op: "transform", unit, kind });
-      this.editor.view.focus();
-    }
+    if (!this.env.canWrite) return;
+    this.transform(this.range(), kind);
+    this.editor.view.focus();
   }
 
+  /** Puts Markdown at the caret: into the line, or as blocks of its own. */
   insertFormatted(source: string, block = false) {
-    const { view, state } = this.editor;
-    const { selection } = state;
-    if (!this.env.canWrite || !this.inOneBlock(selection)) return;
-    const next = block && selection.$from.parent.content.size > 0 ? `\n\n${source}\n\n` : source;
-    view.dispatch(state.tr.insertText(next, selection.from, selection.to));
-    view.focus();
-    void this.flush();
+    if (!this.env.canWrite) return;
+    let { selection } = this.editor.state;
+    if (selection instanceof BlockSelection) { this.collapse(1); ({ selection } = this.editor.state); }
+    if (!this.inOneBlock(selection)) return;
+    if (block && selection.$from.parent.type.name === "textUnit") {
+      // Beside text it goes under the block, not through the middle of a word.
+      const at = selection.$from.parentOffset > 0 ? selection.$from.end() : selection.from;
+      this.insertBlocks(pastedBlocks(source), at, at, "", selection.$from.parentOffset > 0);
+    } else this.insertText(source, selection.from, selection.to);
+    this.editor.view.focus();
   }
 
   insertLink(address: string, embed: boolean) {
-    const { doc, selection } = this.editor.state;
-    const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]\\]/g, "\\$&");
-    this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
+    if (this.cell) { if (embed) this.cell.insert(`![[${address}]]`); else this.cell.link(address); return; }
+    const { state, view } = this.editor;
+    const { selection } = state;
+    if (embed) { this.insertFormatted(`![[${address}]]`); return; }
+    if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const mark = this.mark({ type: "link", href: address.replace(/[\s()<>]/g, (char) => encodeURIComponent(char).replace("(", "%28").replace(")", "%29")) });
+    this.local(selection.empty ? state.tr.replaceSelectionWith(state.schema.text(address, [mark]), false)
+      : state.tr.removeMark(selection.from, selection.to, mark.type).addMark(selection.from, selection.to, mark), true);
+    view.focus();
   }
 
   /** Links the selection, or the caret, to a note; selected text stays as the link's text. */
   insertNoteLink(target: string) {
+    if (this.cell) { this.cell.insert(`[[${target}]]`); return; }
     const { doc, selection } = this.editor.state;
+    if (!this.env.canWrite || !this.inOneBlock(selection)) return;
     const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]|]/g, " ").trim();
-    this.insertFormatted(text && text !== target ? `[[${target}|${text}]]` : `[[${target}]]`);
+    this.noteLink(text && text !== target ? `[[${target}|${text}]]` : `[[${target}]]`, selection.from, selection.to);
+    this.editor.view.focus();
+  }
+
+  private noteLink(raw: string, from: number, to: number): void {
+    this.local(this.editor.state.tr.replaceWith(from, to, this.inlineNodes(raw)), true);
   }
 
   /**
@@ -1717,394 +1729,306 @@ class NoteController {
 
   // ---- Building nodes and syncing the document -----------------------------
 
-  /** `typing` keeps a task's line as text while the caret is still in it. */
-  private build(unit: Unit, bytes: Uint8Array, displayMarker = "", typing = false): { node: PMNode; entry: Entry } | null {
+  // ---- The document and the note ---------------------------------------------
+
+  /** `line` gives a task as its line of text, not as its panel. */
+  private build(unit: Unit, bytes: Uint8Array, line = false): Item | null {
     const schema = this.editor.schema;
-    if (unit.kind === "bom" || unit.kind === "blank" || unit.kind === "frontmatter") return null;
-    if (unit.vaultTask && !typing) {
-      return {
-        node: schema.nodes.atomUnit.create({ kind: "task", hash: unit.hash }),
-        entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
-      };
-    }
-    if (unit.kind === "quote" && calloutSource(visibleOf(bytes, unit.start, unit.end))) {
-      return {
-        node: schema.nodes.atomUnit.create({ kind: "callout", hash: unit.hash }),
-        entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
-      };
-    }
+    if (!isShown(unit)) return null;
+    const atom = (attrs: Record<string, unknown>): Item => ({
+      node: schema.nodes.atomUnit.create({ hash: unit.hash, ...attrs }),
+      entry: { kind: "atom", unit, lead: null, map: null, base: null },
+    });
+    if (unit.vaultTask && !line) return atom({ kind: "task" });
+    if (unit.kind === "quote" && calloutSource(visibleOf(bytes, unit.start, unit.end))) return atom({ kind: "callout" });
     // #26/#27: definitions and $$ blocks are read-only rendered atoms. Their
     // bytes stay in the note; only the view changes.
     if (unit.kind === "paragraph") {
       const shownText = visibleOf(bytes, unit.start, unit.end);
       const mathTex = mathBlockOf(shownText);
+      if (mathTex !== null) return atom({ kind: "math_block", content: mathTex });
       const definition = footnoteDefinition(shownText);
-      const kind = mathTex !== null ? "math_block" : definition ? "footnote_definition" : null;
-      if (kind) {
-        return {
-          node: schema.nodes.atomUnit.create({ kind, hash: unit.hash,
-            content: mathTex ?? definition?.body ?? "", id: definition?.id ?? "" }),
-          entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
-        };
+      if (definition) {
+        // Its text as it reads, without the label in front of it.
+        const { pieces } = buildUnit(bytes, unit);
+        const first = pieces[0];
+        const body = (first?.kind === "text" ? [{ ...first, text: first.text.replace(/^\s*\[\^[^\]]+\]:\s*/, "") }, ...pieces.slice(1)] : pieces)
+          .map((piece) => piece.kind === "text" ? [piece.text, ...piece.marks.map((mark) => mark.type)] : [atomLabel(piece.node), ...(piece.marks ?? []).map((mark) => mark.type)]);
+        return atom({ kind: "footnote_definition", content: definition.body, body, id: definition.id });
       }
     }
     if (TEXT_KINDS.has(unit.kind)) {
-      const built = buildUnit(bytes, unit);
+      const { pieces, map } = buildUnit(bytes, unit);
       const marker = unit.kind === "list_item"
         ? /^\s*(\d+[.)]|[-*+])/.exec(visibleOf(bytes, unit.start, unit.content_start))?.[1] ?? "-"
         : "";
       const node = schema.nodes.textUnit.create({
-        kind: unit.kind,
-        level: unit.level,
-        hash: unit.hash,
-        checked: unit.task?.checked ?? null,
-        marker,
-        displayMarker,
-        ordered: unit.ordered,
-      }, this.contentNodes(built.pieces));
-      return {
-        node,
-        entry: { kind: "text", unit, map: built.map, baseText: built.map.text, baseMarks: built.map.marks },
-      };
+        kind: unit.kind, level: unit.level, checked: unit.task?.checked ?? null, marker, ordered: unit.ordered,
+      }, contentNodes(schema, pieces, map, (start, end) => visibleRaw(bytes, start, end)));
+      return { node, entry: { kind: "text", unit, lead: null, map, base: node.content } };
     }
     if (unit.kind === "fence") {
       const body = fenceBody(bytes, unit);
-      const sheetInfo = body.info.trim().toLowerCase();
-      // CSV/TSV fences are live grids (atom units), not editable code blocks.
-      if (fenceKind(body.info) === "code" && sheetInfo !== "csv" && sheetInfo !== "tsv") {
-        const built = buildPlain(bytes, body.start, body.end);
-        const content = built.map.text ? [schema.text(built.map.text)] : [];
-        const node = schema.nodes.codeUnit.create({ hash: unit.hash, info: body.info }, content);
-        return {
-          node,
-          entry: { kind: "code", unit, map: built.map, baseText: built.map.text, baseMarks: built.map.marks },
-        };
+      if (isPlainCode(body.info)) {
+        const { map } = buildPlain(bytes, body.start, body.end);
+        const node = schema.nodes.codeUnit.create({ info: body.info }, map.text ? [schema.text(map.text)] : []);
+        return { node, entry: { kind: "code", unit, lead: null, map, base: node.content } };
       }
     }
-    return {
-      node: schema.nodes.atomUnit.create({ kind: unit.kind, hash: unit.hash }),
-      entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
-    };
+    return atom({ kind: unit.kind });
   }
 
-  /** Inline nodes for a text unit's pieces: text with marks, and atoms. */
-  private contentNodes(pieces: Piece[]): PMNode[] {
-    const schema = this.editor.schema;
-    return pieces.map((piece) => {
-      if (piece.kind === "atom") return schema.nodes.inlineAtom.create({ node: stripRanges(piece.node) });
-      const marks = piece.marks.map((mark) => schema.marks[mark.type].create(
-        mark.type === "link" ? { href: mark.href ?? "" } : null,
-      ));
-      return schema.text(piece.text, marks);
-    });
+  private live(entry: Entry, node: PMNode, base: Base): LiveBlock {
+    const { unit, map, lead } = entry;
+    if (entry.kind === "atom") {
+      const own = entry.raw === undefined ? { clean: true } : { raw: entry.raw };
+      // A task's panel is an item of its list to what stands next to it.
+      if (unit?.vaultTask) return { type: "list_item", unit, lead: null, map: null, text: visibleOf(base.bytes, unit.content_start, unit.content_end), marks: [], clean: true };
+      return { type: "atom", unit, lead: null, map: null, text: "", marks: [], ...own };
+    }
+    if (unit && lead === null && map && entry.base && (entry.base === node.content || entry.base.eq(node.content))) {
+      return { type: entry.kind === "code" ? "code" : node.attrs.kind as BlockType, unit, lead, map, clean: true, text: map.text, marks: [] };
+    }
+    const { text, marks, raws } = textAndMarks(node);
+    if (entry.kind === "code") {
+      return { type: "code", unit, lead: null, map, text, marks, info: String(node.attrs.info), ...(unit ? { body: fenceBody(base.bytes, unit) } : {}) };
+    }
+    return { type: node.attrs.kind as BlockType, unit, lead: unit && map ? lead : lead ?? leadFor(attrsOf(node)), map, text, marks, raws };
+  }
+
+  /** The document as the byte writer reads it. */
+  private capture(): Captured {
+    const base = this.base!;
+    const nodes = childrenOf(this.editor.state.doc);
+    const entries = this.entries.slice();
+    const blocks = nodes.map((node, i) => this.live(entries[i], node, base));
+    const units = new Set(entries.map((entry) => entry.unit));
+    const clean = blocks.every((block) => block.clean || isUnwritten(base.bytes, block) && !block.unit)
+      && base.units.every((unit) => !isShown(unit) || units.has(unit));
+    return { entries, nodes, blocks, clean };
+  }
+
+  /** Whether the editor holds anything the note has not got. */
+  private dirty(): boolean {
+    return this.base !== null && !this.capture().clean;
   }
 
   /**
-   * Dirty text and code nodes, and non-empty pending nodes, with their
-   * current text. Consecutive pending nodes that share one anchor (Enter
-   * at the end of a pending paragraph creates the next one after the same
-   * unit) are ONE pending block: their texts join with newlines into a
-   * single append, never two inserts at the same byte (WEB-02).
+   * Takes over the note a save just wrote. Every block keeps its place, its
+   * caret and what was typed in the meantime; only a block the core reads
+   * differently from what the editor shows is drawn again. A new task stays the
+   * line that was typed; settleTasks draws its panel.
    */
-  private capture(): Captured[] {
-    const out: Captured[] = [];
-    this.editor.state.doc.forEach((node, _offset, index) => {
-      const entry = this.entries[index];
-      if (!entry) return;
-      if (entry.kind === "pending") {
-        const { text, marks } = textAndMarks(node);
-        if (text.length === 0) return;
-        const prev = out[out.length - 1];
-        const sameAnchor = prev && prev.entry.kind === "pending"
-          && (prev.entry.after?.hash ?? "") === (entry.after?.hash ?? "")
-          && (prev.entry.after?.start ?? -1) === (entry.after?.start ?? -1);
-        if (sameAnchor) {
-          prev.text += pendingSeparator(entry.after?.kind ?? null, prev.text) + text;
-          prev.marks = [...prev.marks, ...(prev.marks.length ? [prev.marks[prev.marks.length - 1]] : []), ...marks];
-          (prev.extraEntries ??= []).push(entry);
-        } else {
-          out.push({ entry, text, marks, planned: [] });
-        }
+  private settle(captured: Captured, placed: (Placed | null)[], snapshot: Snapshot, units: Unit[], log: (() => void)[]): void {
+    const bytes = encoder.encode(snapshot.source);
+    this.base = { path: snapshot.path, source: snapshot.source, revision: snapshot.revision, bytes, units };
+    const now = new Map(childrenOf(this.editor.state.doc).map((node, i) => [this.entries[i], node]));
+    const instead = new Map<Entry, Item[]>();
+    const wrote: { start: number; end: number; entry: Entry; node: PMNode; same: string | null }[] = [];
+    captured.entries.forEach((entry, i) => {
+      const at = placed[i];
+      const node = captured.nodes[i];
+      const block = captured.blocks[i];
+      if (!at) {
+        Object.assign(entry, { unit: null, map: null, base: null, lead: leadFor(attrsOf(node)) });
         return;
       }
-      if (entry.kind !== "text" && entry.kind !== "code") return;
-      let { text, marks } = textAndMarks(node);
-      // Enter in a task already made the next checkbox. If the user typed the
-      // marker again, it is not prose: strip it from the captured edit so the
-      // saved bytes never read "- [ ] - [ ] Bread".
-      if (entry.unit?.task && this.base) {
-        const prefix = visibleRaw(this.base.bytes, entry.unit.start, entry.unit.content_start);
-        const stripped = stripDuplicateTaskMarker(prefix, text);
-        if (stripped !== text) {
-          marks = marks.slice(text.length - stripped.length);
-          text = stripped;
-        }
-      }
-      if (text !== entry.baseText || !sameList(marks, entry.baseMarks)) {
-        out.push({ entry, text, marks, planned: [] });
-      }
+      wrote.push({ start: at.start, end: Math.max(at.end, at.start + 1), entry, node, same: block.clean ? entry.unit!.hash : null });
+      entry.map = at.map ?? (entry.map && at.delta !== undefined ? shiftMap(entry.map, at.delta) : null);
+      entry.lead = null;
+      entry.raw = undefined;
+      entry.base = node.content;
     });
-    return out;
+    /** Still ours, but not a block of the note's on its own: written whole the next time. */
+    const detach = (entry: Entry, node: PMNode) => Object.assign(entry, { unit: null, lead: leadFor(attrsOf(node)), base: null });
+    const idle = (entry: Entry, node: PMNode) => now.get(entry)?.eq(node) ?? false;
+    let before: Entry | null = null;
+    for (const run of pairRuns(wrote, units.filter(isShown).map((unit) => ({ start: unit.start, end: unit.end, unit })))) {
+      const [one] = run.wrote;
+      if (!one) {
+        // Nothing in the editor stands for these: they are shown, never dropped.
+        const made = run.read.flatMap(({ unit }) => this.build(unit, bytes, true) ?? []);
+        if (before) instead.set(before, [...(instead.get(before) ?? [{ entry: before, node: now.get(before)! }]), ...made]);
+        continue;
+      }
+      before = run.wrote[run.wrote.length - 1].entry;
+      if (run.wrote.length === 1 && run.read.length === 1) {
+        const { unit } = run.read[0];
+        one.entry.unit = unit;
+        if (one.same === unit.hash) continue;
+        const made = this.build(unit, bytes, true);
+        if (made && one.entry.kind !== "atom" && alike(made.node, one.node, one.entry.map)) continue;
+        if (made && idle(one.entry, one.node)) instead.set(one.entry, [made]);
+        else detach(one.entry, one.node);
+        continue;
+      }
+      if (run.wrote.every(({ entry, node }) => idle(entry, node))) {
+        run.wrote.forEach(({ entry }) => instead.set(entry, []));
+        instead.set(one.entry, run.read.flatMap(({ unit }) => this.build(unit, bytes, true) ?? []));
+      } else for (const { entry, node } of run.wrote) detach(entry, node);
+    }
+    const caretBytes = (entry: Entry, offset: number) => entry.map ? byteAt(entry.map, offset) : undefined;
+    const selection = this.editor.state.selection;
+    const caret = selection.$from.depth === 1 ? { entry: this.entries[selection.$from.index(0)], offset: selection.$from.parentOffset } : null;
+    const caretByte = caret && instead.has(caret.entry) ? caretBytes(caret.entry, caret.offset) : undefined;
+    for (const op of log) op();
+    const items = this.entries.flatMap((entry) => instead.get(entry) ?? (now.has(entry) ? [{ entry, node: now.get(entry)! }] : []));
+    this.show(items, caretByte);
   }
 
   /**
-   * Moves the dirty entries (and pending nodes) onto a newer note: each one
-   * follows its unit by hash, shifted by how far the unit moved. A unit that
-   * changed or vanished takes its entry out (`discard`); its text is returned.
+   * Moves the document onto another version of the note: blocks follow their
+   * own bytes, what is typed and not yet saved stays in its block. Returns the
+   * text of edited blocks that version changed as well.
    */
-  private relocate(units: Unit[], discard: Set<Entry>, skip: Set<Entry> = new Set()): string[] {
+  private rebase(snapshot: Snapshot, units: Unit[], restoreByte?: number): string[] {
+    const old = this.base && this.base.path === snapshot.path ? this.base : null;
+    const bytes = encoder.encode(snapshot.source);
     const lost: string[] = [];
-    for (const captured of this.capture()) {
-      const { entry } = captured;
-      if (skip.has(entry) || discard.has(entry)) continue;
-      if (entry.kind === "pending") {
-        if (entry.after) entry.after = findUnit(units, entry.after.hash, entry.after.start);
-        if (entry.before) entry.before = findUnit(units, entry.before.hash, entry.before.start);
-        continue;
+    const nodes = childrenOf(this.editor.state.doc);
+    const captured = old && this.capture();
+    const shown = units.filter(isShown);
+    const was = old ? old.units.filter(isShown) : [];
+    const matched = matchUnits(was, shown);
+    const mine = new Set(this.entries.map((entry) => entry.unit));
+    // Blocks deleted here and not yet in the note stay deleted.
+    const gone = new Set(was.filter((unit) => !mine.has(unit)).map((unit) => matched.get(unit)));
+    const claimed = new Map<Unit, Item>();
+    const loose = new Map<Unit | null, Item[]>();
+    /** The place to type at the end of the note stays there, whatever moves. */
+    const end: Item[] = [];
+    let caret = restoreByte;
+    const { selection } = this.editor.state;
+    const caretIndex = selection.$from.depth === 1 ? selection.$from.index(0) : -1;
+    let above: Unit | null = null;
+    this.entries.forEach((entry, i) => {
+      if (!captured) return;
+      const { clean, text } = captured.blocks[i];
+      const to = entry.unit ? matched.get(entry.unit) : undefined;
+      if (i === caretIndex && caret === undefined && entry.map && old) caret = movedByte(old.bytes, bytes, byteAt(entry.map, selection.$from.parentOffset));
+      // Every old unit its text comes from, and how far each of them moved.
+      const from = clean ? [] : entry.map ? was.filter((unit) => holds(entry.map!, unit)) : [];
+      const moves = new Set(from.map((unit) => { const next = matched.get(unit); return next ? next.start - unit.start : NaN; }));
+      if ((entry.unit && !to) || moves.has(NaN)) {
+        if (!clean && text.trim()) lost.push(text);
+        return;
       }
-      const found = findUnit(units, entry.unit!.hash, entry.unit!.start);
-      if (found) {
-        entry.map = shiftMap(entry.map!, found.start - entry.unit!.start);
-        entry.unit = found;
-      } else {
-        lost.push(captured.text);
-        discard.add(entry);
+      if (entry.map) {
+        const by = clean ? to!.start - entry.unit!.start : [...moves][0] ?? 0;
+        if (moves.size > 1) { entry.map = null; entry.lead = this.leadOf(i); } else entry.map = by ? shiftMap(entry.map, by) : entry.map;
       }
+      const item = { entry, node: nodes[i] };
+      if (to) {
+        entry.unit = to;
+        // What a task is can change with the vault's settings: then the block is drawn anew.
+        if (entry.kind !== "atom" || (nodes[i].attrs.kind === "task") === !!to.vaultTask) claimed.set(to, item);
+        above = to;
+      } else if (i === this.entries.length - 1) end.push(item);
+      else loose.set(above, [...(loose.get(above) ?? []), item]);
+    });
+    if (this.base && !old && this.dirty()) lost.push(...this.unsavedText());
+    this.log = null;
+    this.base = { path: snapshot.path, source: snapshot.source, revision: snapshot.revision, bytes, units };
+    const items = [...(loose.get(null) ?? [])];
+    for (const unit of shown) {
+      if (!gone.has(unit)) items.push(...[claimed.get(unit) ?? this.build(unit, bytes)].filter((item) => item !== null));
+      items.push(...(loose.get(unit) ?? []));
     }
+    items.push(...end);
+    // A note opens with a paragraph to go on in, already there for the first
+    // keystroke; an outside change never moves the caret to one.
+    const fresh = !old;
+    if (this.env.canWrite && (fresh || !items.length)) {
+      items.push({ entry: newEntry("text", ""), node: this.editor.schema.nodes.textUnit.create({ ...PARAGRAPH }) });
+    }
+    this.show(items, caret, restoreByte !== undefined, fresh);
+    if (fresh) this.readyCaret();
+    this.settleTasks();
     return lost;
   }
 
-  /**
-   * Makes the document show `units` of `snapshot`: rebuilds only the nodes that
-   * changed (the common prefix and suffix of equal nodes stay), keeps dirty and
-   * non-empty pending nodes where they are tracked, and places the cursor.
-   */
-  private sync(snapshot: Snapshot, units: Unit[], options: SyncOptions = {}): void {
-    this.generation += 1;
-    this.syncGeneration += 1;
-    const { editor } = this;
-    const bytes = encoder.encode(snapshot.source);
-    // #12: numbering is display-only. Compute it over the whole note; the
-    // bytes keep the `1.` the user typed on every line.
-    const rawMarkers = units.map((unit) => unit.kind === "list_item"
-      ? /^\s*(\d+[.)]|[-*+])/.exec(visibleOf(bytes, unit.start, unit.content_start))?.[1] ?? "-"
-      : "");
-    const markers = displayMarkers(units, rawMarkers);
-    const oldDoc = editor.state.doc;
-    const oldNodes: PMNode[] = [];
-    oldDoc.forEach((node) => { oldNodes.push(node); });
-    const oldEntries = this.entries;
-    const discard = options.discard ?? new Set<Entry>();
-    // A line that has just become a task stays text until the caret leaves it.
-    const typed = this.base?.path === snapshot.path && editor.view.hasFocus() && editor.state.selection.$from.depth === 1
-      ? oldEntries[editor.state.selection.$from.index(0)] : undefined;
-    const typing = typed?.kind === "text" && typed.map ? trackSpan(units, typed.map)?.first ?? -1 : -1;
-    this.base = { path: snapshot.path, source: snapshot.source, revision: snapshot.revision, bytes, units };
+  /** The text of the blocks the note has not got yet. */
+  private unsavedText(): string[] {
+    const { blocks } = this.capture();
+    return blocks.filter((block) => !block.clean && block.text.trim()).map((block) => block.text);
+  }
 
-    // Dirty nodes and non-empty pending nodes are the editor's own text: they stay.
-    const kept = new Map<number, { node: PMNode; entry: Entry; last: number }>();
-    const pendings: { node: PMNode; entry: Entry }[] = [];
-    const beforePendings: { node: PMNode; entry: Entry }[] = [];
-    oldNodes.forEach((node, i) => {
-      const entry = oldEntries[i];
-      if (!entry || discard.has(entry)) return;
-      if (entry.kind === "pending") {
-        if (textAndMarks(node).text.length === 0) return;
-        // An unsaved paragraph above a unit must stay above it across a sync;
-        // an `after`-anchored one belongs below its anchor as before.
-        (entry.before ? beforePendings : pendings).push({ node, entry });
-        return;
+  /** Draws `items`, touching only the nodes that differ; the caret or the selected blocks stay where they are. */
+  private show(items: Item[], byte?: number, forced = false, fresh = false): void {
+    const { state, view } = this.editor;
+    const { selection } = state;
+    const old = this.entries;
+    const oldNodes = childrenOf(state.doc);
+    const numbers = this.numbers(items);
+    items = items.map((item, i) => item.node.attrs.kind === "list_item" && item.node.attrs.displayMarker !== numbers[i]
+      ? { ...item, node: item.node.type.create({ ...item.node.attrs, displayMarker: numbers[i] }, item.node.content) } : item);
+    const at = new Map(old.map((entry, i) => [entry, i]));
+    const starts = [0];
+    for (const node of oldNodes) starts.push(starts[starts.length - 1] + node.nodeSize);
+    const edits: { from: number; to: number; nodes: PMNode[]; attrs?: PMNode }[] = [];
+    let next = 0;
+    let fill: PMNode[] = [];
+    const close = (until: number) => {
+      if (until > next || fill.length) edits.push({ from: starts[next], to: starts[until], nodes: fill });
+      fill = [];
+    };
+    for (const { entry, node } of items) {
+      const index = at.get(entry) ?? -1;
+      if (index < next) { fill.push(node); continue; }
+      close(index);
+      next = index + 1;
+      const was = oldNodes[index];
+      if (was.eq(node)) continue;
+      if (was.type === node.type && was.content.eq(node.content)) edits.push({ from: starts[index], to: starts[index], nodes: [], attrs: node });
+      else edits.push({ from: starts[index], to: starts[index + 1], nodes: [node] });
+    }
+    close(oldNodes.length);
+    const tr = state.tr;
+    for (const edit of edits.reverse()) {
+      if (edit.attrs) tr.setNodeMarkup(edit.from, null, edit.attrs.attrs);
+      else tr.replaceWith(edit.from, edit.to, edit.nodes);
+    }
+    this.entries = items.map((item) => item.entry);
+    const place = (pos: ResolvedPos): number | null => {
+      const index = this.entries.indexOf(old[pos.index(0)]);
+      return index < 0 || pos.depth !== 1 || !tr.doc.child(index).isTextblock ? null : offsetOf(tr.doc, index) + 1 + Math.min(pos.parentOffset, tr.doc.child(index).content.size);
+    };
+    if (tr.docChanged || forced || fresh) {
+      const target = byte !== undefined ? positionAt(tr.doc, this.entries, byte, this.base!.bytes) : null;
+      const [anchor, head] = [place(selection.$anchor), place(selection.$head)];
+      if (fresh) tr.setSelection(Selection.atEnd(tr.doc));
+      else if (forced && target !== null) tr.setSelection(TextSelection.create(tr.doc, target));
+      else if (selection instanceof BlockSelection) {
+        const [first, last] = [this.entries.indexOf(old[selection.anchorBlock]), this.entries.indexOf(old[selection.headBlock])];
+        if (first >= 0 && last >= 0) tr.setSelection(new BlockSelection(tr.doc, first, last));
+      } else if (anchor !== null && head !== null) {
+        tr.setSelection(TextSelection.create(tr.doc, anchor, head));
+        tr.setStoredMarks(state.storedMarks);
+      } else if (target !== null) {
+        tr.setSelection(TextSelection.create(tr.doc, target));
+        tr.setStoredMarks(state.storedMarks);
       }
-      if (entry.kind !== "text" && entry.kind !== "code") return;
-      const { text, marks } = textAndMarks(node);
-      if (text === entry.baseText && sameList(marks, entry.baseMarks)) return;
-      // TYP-01: several Enter-separated pending paragraphs are captured as
-      // ONE append, and the save maps that merged text onto one paragraph
-      // unit. The head node itself still holds only its first line: keeping
-      // it as a dirty node would absorb the saved unit and roll the editor
-      // back to that first line while the file holds every line. Rebuild
-      // that node from the saved bytes. A node with text beyond the saved
-      // prefix is a real edit typed during the save and stays dirty.
-      if (options.rebased?.has(entry) && text.length > 0 && text !== entry.baseText
-        && entry.baseText.startsWith(text)) return;
-      const span = entry.map ? trackSpan(units, entry.map) : null;
-      if (!span) {
-        this.env.lost(text);
-        return;
-      }
-      const unit = units[span.first];
-      const prefix = unit ? visibleRaw(bytes, unit.start, unit.content_start) : "";
-      // The save's strip changed only the captured text, not the ProseMirror
-      // node. Rebuild from the clean bytes so the last checkbox shows "B",
-      // not "- [ ] B", before the next reload (R1).
-      if (rebuildFromBytes({
-        rebased: Boolean(options.rebased?.has(entry)), liveText: text, baseText: entry.baseText,
-        taskPrefix: taskMarkerOf(prefix),
-      })) return;
-      // The same applies when the saved bytes parse the typed Markdown into
-      // structure: a fast-typed "- [ ] A" is saved as a task item whose visible
-      // text is "A". Keeping the raw node would show the typed syntax beside
-      // the freshly built item, so rebuild it from the saved bytes (finding 1).
-      if (options.rebased?.has(entry) && text === entry.baseText
-        && buildUnit(bytes, unit).map.text !== text) return;
-      kept.set(span.first, { node, entry, last: span.last });
-    });
-    const absorbed = new Set<number>();
-    for (const [first, keep] of kept) {
-      for (let u = first + 1; u <= keep.last; u += 1) if (isShown(units[u])) absorbed.add(u);
+      if (tr.selection.$from.depth === 0 && !(tr.selection instanceof BlockSelection)) tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.selection.from, tr.doc.content.size))));
     }
-
-    type Slot = { node: PMNode; entry: Entry; first: number; last: number;
-      pendings: { node: PMNode; entry: Entry }[]; beforePendings: { node: PMNode; entry: Entry }[] };
-    const slots: Slot[] = [];
-    units.forEach((unit, u) => {
-      if (!isShown(unit) || absorbed.has(u)) return;
-      const keep = kept.get(u);
-      if (keep) {
-        keep.entry.unit = unit;
-        if (keep.node.type.name === "textUnit" && String(keep.node.attrs.displayMarker ?? "") !== markers[u]) {
-          keep.node = keep.node.type.create({ ...keep.node.attrs, displayMarker: markers[u] }, keep.node.content);
-        }
-        slots.push({ node: keep.node, entry: keep.entry, first: u, last: keep.last, pendings: [], beforePendings: [] });
-        return;
-      }
-      const made = this.build(unit, bytes, markers[u], u === typing);
-      if (made) slots.push({ node: made.node, entry: made.entry, first: u, last: u, pendings: [], beforePendings: [] });
-    });
-
-    // A pending node follows its unit; without one (or a vanished one) it goes last.
-    const tail: { node: PMNode; entry: Entry }[] = [];
-    for (const pending of beforePendings) {
-      const target = pending.entry.before;
-      const index = target ? units.findIndex((u) => u.hash === target.hash && u.start === target.start) : -1;
-      const slot = index >= 0 ? slots.find((s) => s.first <= index && index <= s.last) : undefined;
-      if (slot) slot.beforePendings.push(pending);
-      else tail.push(pending);
-    }
-    for (const pending of pendings) {
-      const after = pending.entry.after;
-      const index = after ? units.findIndex((u) => u.hash === after.hash && u.start === after.start) : -1;
-      const slot = index >= 0 ? slots.find((s) => s.first <= index && index <= s.last) : undefined;
-      if (slot) slot.pendings.push(pending);
-      else tail.push(pending);
-    }
-    const newNodes: PMNode[] = [];
-    const newEntries: Entry[] = [];
-    for (const slot of slots) {
-      for (const pending of slot.beforePendings) {
-        newNodes.push(pending.node);
-        newEntries.push(pending.entry);
-      }
-      newNodes.push(slot.node);
-      newEntries.push(slot.entry);
-      for (const p of slot.pendings) {
-        newNodes.push(p.node);
-        newEntries.push(p.entry);
-      }
-    }
-    for (const p of tail) {
-      newNodes.push(p.node);
-      newEntries.push(p.entry);
-    }
-
-    // Where the cursor was, in bytes, before the nodes change. Captured
-    // before the pending node below joins newNodes: on a note switch the
-    // old document's sizes must never be read against the new one.
-    const { state } = editor;
-    const sel = state.selection;
-    const oldIndex = sel.$from.depth >= 1 ? sel.$from.index(0) : -1;
-
-    // The trailing pending paragraph is part of THIS document, not a later
-    // insert. An empty (blank/BOM-only) note has no shown nodes, so it
-    // follows nothing; a note whose last shown unit is real content (a
-    // freshly created "# Title\n") follows that unit. Building it here
-    // means the first keystroke after opening already lands in a node that
-    // exists with the caret in it: there is no insert-then-focus window --
-    // and for the created note, no caret stranded in the heading -- to lose
-    // it in. Only a fresh load (a note switch) gets one: a sync that follows
-    // an outside change must not yank the caret to the end of the note.
-    const isFreshLoad = oldEntries.length === 0;
-    const oldChildCount = oldNodes.length;
-    const isEmptyDoc = isEmptyDocumentUnits(units);
-    if (this.env.canWrite && isFreshLoad && !newEntries.some((entry) => entry.kind === "pending")
-      && (isEmptyDoc || newNodes.length > 0)) {
-      const after = isEmptyDoc ? null : (newEntries[newEntries.length - 1]?.unit ?? null);
-      newNodes.push(editor.schema.nodes.textUnit.create(PENDING_ATTRS));
-      newEntries.push({ kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], after });
-    }
-    this.entries = newEntries;
-
-    // Replace only the changed middle, so later nodes keep their DOM.
-    // Computed here, against the final newNodes (pending included): the
-    // common prefix/suffix lengths must describe this document, or the
-    // replacement range walks off the end of it.
-    const limit = Math.min(oldNodes.length, newNodes.length);
-    let prefix = 0;
-    while (prefix < limit && oldNodes[prefix].eq(newNodes[prefix])) prefix += 1;
-    let suffix = 0;
-    while (suffix < limit - prefix && oldNodes[oldNodes.length - 1 - suffix].eq(newNodes[newNodes.length - 1 - suffix])) {
-      suffix += 1;
-    }
-    const starts: number[] = [];
-    let total = 0;
-    for (const node of oldNodes) {
-      starts.push(total);
-      total += node.nodeSize;
-    }
-    const startOf = (index: number) => (index < oldNodes.length ? starts[index] : total);
-    const from = startOf(prefix);
-    const to = startOf(oldNodes.length - suffix);
-    const middle = newNodes.slice(prefix, newNodes.length - suffix);
-    const replaced = oldIndex >= prefix && oldIndex < oldNodes.length - suffix;
-    let byte = options.restoreByte;
-    if (byte === undefined && replaced) byte = this.cursorByte(oldEntries[oldIndex], sel.$from.parentOffset, units);
-
-    let tr = state.tr;
-    if (from !== to || middle.length > 0) tr = tr.replaceWith(from, to, middle);
-    const at = byte !== undefined ? positionAt(tr.doc, newEntries, byte, bytes) : null;
-    if (at !== null) {
-      tr = tr.setSelection(TextSelection.create(tr.doc, at));
-    } else if (replaced || options.restoreByte !== undefined) {
-      const mapped = Math.min(tr.mapping.map(sel.from), tr.doc.content.size);
-      tr = tr.setSelection(Selection.near(tr.doc.resolve(mapped)));
-    }
-    if (tr.selection.$from.depth === 0) {
-      tr = tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.selection.from, tr.doc.content.size))));
-    }
-    // The pending node built above takes the caret in this same transaction:
-    // no selection anywhere else (the heading of a created note included)
-    // can steal the first keystroke's target. A restoreByte (an undo or a
-    // save rebase) still wins: it names where the caret belongs.
-    const pendingIndex = newEntries.findIndex((entry) => entry.kind === "pending");
-    if (pendingIndex >= 0 && pendingIndex === newEntries.length - 1 && middle.length > 0
-      && options.restoreByte === undefined && at === null && !this.editor.view.hasFocus()) {
-      const lastPos = tr.doc.content.size - 1;
-      // The caret sits at the END of the last paragraph (its content end),
-      // never past it -- and never for a note switch, where the old
-      // document's sizes do not describe this one.
-      const lastNode = tr.doc.lastChild;
-      const lastSize = lastNode ? lastNode.nodeSize : 0;
-      if (lastPos >= 0 && lastSize >= 2 && tr.doc.childCount === newEntries.length) {
-        tr = tr.setSelection(TextSelection.create(tr.doc, lastPos));
-      }
-    }
-    if (tr.docChanged || tr.selectionSet) {
-      editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
-    }
-    this.ensureEmptyCaret();
+    if (tr.docChanged) tr.setMeta(dressKey, this.dress(tr));
+    if (tr.docChanged || tr.selectionSet) view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
     this.env.changed();
     this.paintHighlight();
   }
 
-  /** The byte under the cursor of a node that is about to be replaced, moved with its unit. */
-  private cursorByte(entry: Entry | undefined, offset: number, units: Unit[]): number | undefined {
-    if (!entry?.map || !entry.unit) return undefined;
-    const q = Math.min(offset, entry.map.text.length);
-    let byte = entry.map.right[q];
-    if (Number.isNaN(byte)) byte = entry.map.left[q];
-    if (Number.isNaN(byte)) return undefined;
-    const found = findUnit(units, entry.unit.hash, entry.unit.start);
-    return found ? byte + (found.start - entry.unit.start) : undefined;
+  /** What the HTML tags in the note's text do to the words between them. */
+  private dress(tr: Transaction): DecorationSet {
+    const { bytes, source } = this.base!;
+    const old = dressKey.getState(this.editor.state) ?? DecorationSet.empty;
+    if (!/<[a-z]/i.test(source)) return DecorationSet.empty;
+    let set = old.map(tr.mapping, tr.doc);
+    tr.doc.forEach((node, offset, index) => {
+      const { map, base } = this.entries[index];
+      if (node.type.name !== "textUnit" || !map || !base || !(base === node.content || base.eq(node.content))) return;
+      set = set.remove(set.find(offset + 1, offset + node.nodeSize - 1)).add(tr.doc, dressed(bytes, map)
+        .map(({ from, to, tag }) => Decoration.inline(offset + 1 + from, offset + 1 + to, { nodeName: tag })));
+    });
+    return set;
   }
 
   /** The task this note itself is, when it is one. */
@@ -2133,7 +2057,7 @@ class NoteController {
       await this.save();
       const { base } = this;
       if (!base) return;
-      this.sync({ path: base.path, source: base.source, revision: base.revision }, await this.unitsOf(base));
+      this.rebase({ path: base.path, source: base.source, revision: base.revision }, await this.unitsOf(base));
     });
   }
 
@@ -2141,15 +2065,26 @@ class NoteController {
 
   /** Draws the panel of a task whose line was typed, once the caret has left it. */
   private settleTasks(): void {
-    const left = () => {
-      const at = this.editor.view.hasFocus() ? this.editor.state.selection.$from.index(0) : -1;
-      return this.entries.filter((entry, index) => entry.kind === "text" && entry.unit?.vaultTask && index !== at);
+    const typed = (index: number): boolean => {
+      const { selection } = this.editor.state;
+      return this.editor.view.hasFocus() && !(selection instanceof BlockSelection)
+        && index >= selection.$from.index(0) && index <= selection.$to.index(0);
     };
-    if (this.settling || left().length === 0) return;
+    const ready = (entry: Entry, index: number) => entry.kind === "text" && !!entry.unit?.vaultTask && !typed(index);
+    if (this.settling || this.editor.isDestroyed || !this.entries.some(ready)) return;
     this.settling = true;
     void this.enqueue(async () => {
       await this.save();
-      if (!this.composing) this.syncUnchanged(new Set(left()));
+      const { base } = this;
+      if (!base || this.composing || this.editor.view.composing) return;
+      const { blocks, nodes } = this.capture();
+      const items = this.entries.map((entry, i): Item => {
+        const made = ready(entry, i) && blocks[i].clean ? this.build(entry.unit!, base.bytes) : null;
+        if (!made) return { entry, node: nodes[i] };
+        Object.assign(entry, { kind: "atom", map: null, base: null });
+        return { entry, node: made.node };
+      });
+      this.show(items);
     }).finally(() => { this.settling = false; });
   }
 
@@ -2237,54 +2172,55 @@ class NoteController {
   /** Puts a finished task line where the caret is. */
   insertTask(line: string): void {
     this.awaitingTask = false;
-    if (this.editor.isDestroyed) return;
-    const { state, view } = this.editor;
+    if (this.editor.isDestroyed || !this.env.canWrite) return;
+    const { state } = this.editor;
     const { selection } = state;
-    const { attrs, content } = selection.$from.parent;
-    // Inside a list the line's own marker, and in a checkbox its box, is already there.
-    if (selection.$from.depth === 1 && attrs.kind === "list_item") {
-      this.insertFormatted(line.replace(attrs.checked === null ? /^- / : /^- \[.\] /, ""));
-    } else if (this.env.canWrite && this.inOneBlock(selection)) {
-      // A line of its own: an empty line apart from the text it was asked for in.
-      const before = selection.$from.parentOffset > 0 ? "\n\n" : "";
-      const after = selection.$to.parentOffset < content.size ? "\n\n" : "";
-      view.dispatch(state.tr.insertText(`${before}${line}${after}`, selection.from, selection.to));
-      void this.flush();
-    }
+    const written = /^- (\[.\] )(.*)$/.exec(line);
+    if (!written || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const { $from, from, to } = selection;
+    const index = $from.index(0);
+    const [, box, words] = written;
+    const own = attrsOf($from.parent);
+    const inList = own.kind === "list_item";
+    const attrs: BlockAttrs = { ...(inList ? own : { ...PARAGRAPH, kind: "list_item", marker: "-" }), checked: box === "[x] " };
+    if (inList || !$from.parent.content.size) {
+      // The line it was asked for in becomes the task; a list keeps its own marker.
+      const lead = `${inList ? this.leadOf(index).replace(/\[.\] $/, "") : "- "}${box}`;
+      const tr = state.tr.replaceWith(from, to, this.inlineNodes(words));
+      this.retype(tr, index, attrs, lead);
+      this.local(tr, true);
+    } else this.insertBlocks([{ type: "text", attrs, lead: `- ${box}`, text: words }], from, to, "", true);
     this.editor.commands.blur();
   }
 
-  /** Applies a newer note from outside: an edit that is open follows its unit, or its text is kept below. */
-  async follow(snapshot: Snapshot): Promise<void> {
-    if (this.base && snapshot.path !== this.base.path) this.history.clear();
-    const seen = this.generation;
-    let next: Unit[];
-    try {
-      next = await this.unitsOf(snapshot);
-    } catch (error) {
-      this.env.onStatus(errorMessage(error));
-      return;
-    }
-    if (seen !== this.generation) return;
-    const discard = new Set<Entry>();
-    const lost = this.base ? this.relocate(next, discard) : [];
-    this.sync(snapshot, next, { discard });
-    if (lost.length > 0) {
-      this.env.lost(lost.join("\n\n"));
-      this.env.onStatus(CHANGED_ELSEWHERE);
-    }
-    // No stored-draft decision here: follow() must settle (and its sync
-    // render land) before the anchor effect can jump. The draft check
-    // runs in its own effect in RichEditor, after the jump has had its
-    // chance (WEX-01/WEX-02 vs the main anchor ordering).
+  /** Revisions this editor wrote, and when: the shell hands them back a moment later. */
+  private readonly own = new Map<string, number>();
+
+  /** Applies a newer note from outside: an edit that is open follows its block, or its text is kept below. */
+  follow(snapshot: Snapshot): Promise<void> {
+    return this.enqueue(async () => {
+      const { base } = this;
+      const written = this.own.get(snapshot.revision);
+      if (base?.path === snapshot.path && (base.revision === snapshot.revision || (written && Date.now() - written < 5000))) return;
+      if (base && snapshot.path !== base.path) { this.history.clear(); this.own.clear(); }
+      const units = await this.unitsOf(snapshot);
+      const lost = this.rebase(snapshot, units);
+      if (lost.length > 0) {
+        this.env.lost(lost.join("\n\n"));
+        this.env.onStatus(CHANGED_ELSEWHERE);
+      }
+      // No stored-draft decision here: follow() must settle (and its sync
+      // render land) before the anchor effect can jump. The draft check
+      // runs in its own effect in RichEditor, after the jump has had its
+      // chance (WEX-01/WEX-02 vs the main anchor ordering).
+    });
   }
 
   /** Applies a note this editor just wrote (or re-read) and tells the parent. */
-  private async adopt(snapshot: Snapshot, options: SyncOptions = {}): Promise<void> {
-    const next = await this.unitsOf(snapshot);
-    const discard = options.discard ?? new Set<Entry>();
-    const lost = this.base ? this.relocate(next, discard) : [];
-    this.sync(snapshot, next, { ...options, discard });
+  private async adopt(snapshot: Snapshot, options: { restoreByte?: number } = {}): Promise<void> {
+    const units = await this.unitsOf(snapshot);
+    this.own.set(snapshot.revision, Date.now());
+    const lost = this.rebase(snapshot, units, options.restoreByte);
     this.env.onNote(snapshot);
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
     if (lost.length > 0) {
@@ -2311,47 +2247,24 @@ class NoteController {
     await this.flush();
   }
 
-  /** Where the caret is, as an entry plus offset, or null outside a text node. */
-  private caretSnapshot(): { entry: Entry; offset: number } | null {
-    const sel = this.editor.state.selection;
-    if (!(sel instanceof TextSelection) || !sel.empty) return null;
-    const { $from } = sel;
-    if ($from.depth !== 1) return null;
-    const entry = this.entries[$from.index(0)];
-    if (!entry || entry.kind === "atom") return null;
-    return { entry, offset: $from.parentOffset };
-  }
-
   /**
    * Saves the open edits now. During an IME composition nothing is saved
    * (slice 5): the flush is deferred until the composition ends, so no
    * intermediate composition text is ever planned or written.
    */
   flush(options: SaveOptions = {}): Promise<unknown> {
-    // Snapshot where the caret is NOW. The save's sync() rebuilds nodes and
-    // ProseMirror restores its own selection afterwards; without the
-    // snapshot the caret lands in whichever node the rebuild kept, and the
-    // next keystroke REPLACES the text typed so far (run 48921454478: the
-    // created note kept only the last character).
-    const caret = this.caretSnapshot();
     if (this.composing || this.editor.view.composing) {
       this.scheduleSave();
       return Promise.resolve(undefined);
     }
     window.clearTimeout(this.timer);
-    // A save that is already queued or running covers this flush: queueing a
-    // second one re-captures the same unsaved nodes against the pre-save
-    // base and then discards them as lost (WEB-02, the Escape+blur race).
-    if (this.saveInFlight) return this.saveInFlight;
-    const run = this.enqueue(async () => {
-      options.caret ??= caret;
-      try {
-        await this.save(options);
-      } finally {
-        if (this.saveInFlight === run) this.saveInFlight = null;
-      }
+    // A save that has not read the document yet covers this one too.
+    if (this.waiting) return this.waiting;
+    const run = this.enqueue(() => {
+      this.waiting = null;
+      return this.save(options).finally(() => this.settleTasks());
     });
-    this.saveInFlight = run;
+    this.waiting = run;
     return run;
   }
 
@@ -2393,53 +2306,16 @@ class NoteController {
   // revision and text. A reload, a crash, or a refused save in a stale
   // tab finds it on the next open; a saved draft is deleted.
 
-  /**
-   * The note text the editor now holds, built as patches over the base:
-   * a text/code edit replaces its unit's visible range, a pending append
-   * inserts exactly what `appendEdit` would write, at the byte its
-   * anchor ends. The draft is only a safety net, but a wrong
-   * reconstruction would restore text the editor never held, so nothing
-   * here is guessed. `appendEdit` returns a step for the in-unit form:
-   * `stepAt` inserts `text` at the anchor byte (`at..at`), which the
-   * step carries - reuse it verbatim instead of recomputing the lead/tail.
-   */
+  /** The note as it would be saved now: exactly what the next save writes, so a restored draft is what the editor held. */
   private heldText(): string | null {
     const base = this.base;
     if (!base) return null;
-    const captured = this.capture();
-    if (captured.length === 0) return base.source;
-    const patches: Patch[] = [];
-    for (const c of captured) {
-      if (c.entry.kind === "pending") {
-        const edit = c.entry.before && !c.entry.after
-          ? prependEdit(base.bytes, c.entry.before, c.text)
-          : appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
-        if ("patch" in edit) {
-          patches.push(edit.patch);
-          continue;
-        }
-        const at = c.entry.after ? c.entry.after.end : c.entry.before ? c.entry.before.start : base.bytes.length;
-        patches.push({ startByte: at, endByte: at, replacement: edit.step.text });
-        continue;
-      }
-      const unit = c.entry.unit!;
-      patches.push({ startByte: unit.content_start, endByte: unit.content_end, replacement: c.text });
+    try {
+      const { blocks, clean } = this.capture();
+      return clean ? base.source : applyPatches(base.source, planDocument(base.bytes, base.units, blocks).patches);
+    } catch {
+      return null;
     }
-    if (patches.length === 0) return base.source;
-    const bytes = encoder.encode(base.source);
-    // Byte offsets are the base source's own; a patch that overlaps
-    // another means the reconstruction cannot be trusted: keep no draft.
-    const sorted = [...patches].sort((a, b) => a.startByte - b.startByte);
-    let out = "";
-    let at = 0;
-    for (const patch of sorted) {
-      if (patch.startByte < at) return null;
-      out += decoder.decode(bytes.subarray(at, patch.startByte));
-      out += patch.replacement;
-      at = patch.endByte;
-    }
-    out += decoder.decode(bytes.subarray(at));
-    return out;
   }
 
   /** Writes the current held text to the draft store, unless it equals the saved base. */
@@ -2536,11 +2412,10 @@ class NoteController {
     // That text IS the draft - its own save path (reload/mergeHeld)
     // decides merge-vs-banner with the correct held text, and an
     // openDraft banner/restore over it would duplicate or clobber it.
-    // A fresh load captures nothing (capture() counts only changed
-    // text/code nodes and non-empty pendings; the trailing pending
-    // paragraph sync() builds is empty), so reopening after a crash or
-    // reload still restores/banners.
-    const live = base !== null && base.path === snapshot.path && this.capture().length > 0;
+    // A fresh load holds nothing of its own (the empty paragraph at its end
+    // has no bytes), so reopening after a crash or reload still
+    // restores/banners.
+    const live = base !== null && base.path === snapshot.path && this.dirty();
     if (live) return;
     // A draft already held in memory (the save path's conflict banner, or
     // a just-restored draft) owns the decision: re-deciding from the
@@ -2710,213 +2585,68 @@ class NoteController {
     const base = this.base;
     if (!base) return;
     const captured = this.capture();
-    if (captured.length === 0) return;
+    if (captured.clean) return;
     const { host } = this.env;
-    const steps: Step[] = [];
-    const direct: Patch[] = [];
-    const live: Captured[] = [];
-    const discard = new Set<Entry>();
-    const failed: string[] = [];
-    const unmatched: string[] = [];
-    for (const c of captured) {
-      if (c.entry.kind === "pending") {
-        // Enter at the start of a unit wrote no bytes yet: insert the typed
-        // line before that unit instead of appending after an anchor.
-        const edit = c.entry.before && !c.entry.after
-          ? prependEdit(base.bytes, c.entry.before, c.text)
-          : appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
-        if ("step" in edit) steps.push(edit.step);
-        else direct.push(edit.patch);
-        live.push(c);
-        continue;
-      }
-      try {
-        const planned = planUnit(base.bytes, c.entry.unit!.hash, c.entry.map!, c.text, c.marks);
-        steps.push(...planned.steps);
-        c.planned = planned.planned;
-        live.push(c);
-      } catch (error) {
-        if (!(error instanceof EditMapError)) throw error;
-        discard.add(c.entry);
-        failed.push(c.text);
-      }
-    }
-    if (failed.length > 0) {
-      this.env.lost(failed.join("\n\n"));
-      this.env.onStatus("This edit can't be mapped to the note; your text is below.");
-    }
-
-    let patches: Patch[] = [];
-    if (steps.length > 0) {
-      try {
-        patches = await host.planTransaction(base.source, steps);
-      } catch (error) {
-        if ((error as { code?: string } | null)?.code === "stale_unit" && attempt === 0) {
-          await this.reload(options, attempt, discard);
-          return;
-        }
-        this.env.onStatus(errorMessage(error));
-        this.env.lost(live.map((c) => c.text).join("\n\n"));
-        for (const c of live) discard.add(c.entry);
-        this.syncUnchanged(discard);
-        return;
-      }
-    }
-    patches = [...patches, ...direct].sort((a, b) => a.startByte - b.startByte);
-
-    let snapshot: Snapshot = { path: base.path, source: base.source, revision: base.revision };
-    let next = base.units;
-    const wrote = patches.length > 0;
-    if (wrote) {
-      try {
-        snapshot = await host.editNote({ path: base.path, revision: base.revision, patches });
-      } catch (error) {
-        const result = error as { kind?: string; recovery_id?: string } | null;
-        if (result?.kind === "recovery_required" && result.recovery_id) {
-          this.env.onRecovery(result.recovery_id);
-          this.env.onStatus(`${RECOVERY} Your text is kept below.`);
-          this.env.lost(live.map((c) => c.text).join("\n\n"));
-          this.syncUnchanged(discard);
-          return;
-        }
-        if (result?.kind === "conflict" && attempt === 0) {
-          await this.reload(options, attempt, discard);
-          return;
-        }
-        this.env.onStatus(errorMessage(error));
-        this.env.lost(live.map((c) => c.text).join("\n\n"));
-        this.syncUnchanged(discard);
-        return;
-      }
-      next = await this.unitsOf(snapshot);
-    }
-
-    // The saved text: dirty nodes now follow the new bytes exactly.
-    const bytesNow = encoder.encode(snapshot.source);
-    const rebased = new Set<Entry>();
-    let mergedCaretEnd: number | undefined;
-    const eolOf = (unit: Unit) => lineEnding(visibleRaw(base.bytes, unit.start, unit.end), lineEnding(base.source));
-    for (const c of live) {
-      const { entry } = c;
-      if (entry.kind === "pending") {
-        const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
-        // A paste can replace the unit the pendings were anchored to. The old
-        // anchor's end is then behind the written text; using it would refuse
-        // the match and leave a duplicate trailing node in the document.
-        const minByte = anchor ? anchor.end : 0;
-        // The merged capture spans several pending paragraphs joined by
-        // newlines; the live head alone is only its first line. Match the
-        // written (merged) text in the saved bytes, not the live head.
-        const match = matchSavedPending(bytesNow, next, c.text, c.text, minByte);
-        if (match) {
-          for (const extra of c.extraEntries ?? []) discard.add(extra);
-          entry.kind = "text";
-          // A pending paragraph typed as a list item plus its Enter
-          // continuation saved as two units; the synthetic map spans both,
-          // so keep the first unit as the entry's unit and let trackSpan
-          // (in sync) absorb the continuation instead of rebuilding it.
-          entry.unit = "units" in match ? match.units[0] : match.unit;
-          entry.map = match.map;
-          entry.baseText = match.baseText;
-          entry.baseMarks = match.map.marks;
-          entry.after = undefined;
-          rebased.add(entry);
-          // The caret was in one of the merged pending paragraphs: those
-          // entries are gone now, so put it at the end of the text just
-          // written instead of leaving it stranded in the rebuilt head.
-          if (options.caret && (options.caret.entry === entry
-            || (c.extraEntries ?? []).includes(options.caret.entry))) {
-            const last = "units" in match ? match.units[match.units.length - 1] : match.unit;
-            // The caret belongs at the end of the WRITTEN TEXT, not past its
-            // line ending: `unit.end` is outside `positionAt`'s content range
-            // and would drop the caret into the trailing empty paragraph.
-            mergedCaretEnd = Math.min(last.content_end, bytesNow.length);
-          }
-        } else {
-          discard.add(entry);
-          // The merged extras hold the later lines. Leaving them in the
-          // document duplicates those lines after sync() rebuilds from bytes.
-          for (const extra of c.extraEntries ?? []) discard.add(extra);
-          unmatched.push(c.text);
-        }
-        continue;
-      }
-      entry.map = rebaseMap(entry.map!, c.planned, c.marks, eolOf(entry.unit!));
-      entry.baseText = c.text;
-      entry.baseMarks = c.marks;
-      rebased.add(entry);
-      const found = trackSpan(next, entry.map);
-      if (found) entry.unit = next[found.first];
-      else discard.add(entry);
-    }
-    let restoreByte: number | undefined;
-    const restore = options.restore;
-    if (restore && rebased.has(restore.entry) && !discard.has(restore.entry)) {
-      const byte = restore.entry.map?.right[restore.position];
-      if (byte !== undefined && !Number.isNaN(byte)) restoreByte = byte;
-    }
-    if (mergedCaretEnd !== undefined) restoreByte = mergedCaretEnd;
-    const lost = this.relocate(next, discard, rebased);
-    lost.push(...unmatched);
-    this.sync(snapshot, next, { restoreByte, discard, rebased });
-    // The save rebuilt nodes; put the caret back where typing left it (the
-    // same entry object, rebased onto its new unit), clamped to its text,
-    // unless an explicit restore already placed it.
-    if (!restore && options.caret && !discard.has(options.caret.entry)) {
-      const caretEntry = options.caret.entry;
-      const caretIndex = this.entries.indexOf(caretEntry);
-      const caretNode = caretIndex >= 0 ? this.editor.state.doc.child(caretIndex) : null;
-      if (caretNode && caretNode.type.name === "textUnit") {
-        const at = offsetOf(this.editor.state.doc, caretIndex) + 1
-          + Math.min(options.caret.offset, caretNode.content.size);
-        this.editor.view.dispatch(this.editor.view.state.tr
-          .setSelection(TextSelection.create(this.editor.view.state.doc, at))
-          .setMeta("frostflake", "local"));
-      }
-    }
-    if (wrote) {
-      // One undo step per save (typing saves group in the stack; slice 5).
-      this.history.record(base.source, snapshot.source, Date.now(), options.group === true);
-      this.env.onNote(snapshot);
-      if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
-      this.env.onStatus("Saved.");
-      // The saved text is the vault's now: the persistent draft goes.
-      this.clearDraft();
-      this.env.clearConflict();
-    }
-    if (lost.length > 0) {
-      // A refused rebase is not lost text when the bytes just written already
-      // carry it (a typed list item plus its continuation). Only report what
-      // is genuinely absent from the file.
-      const saved = visible(snapshot.source);
-      const genuinelyLost = lost.filter((text) => !saved.includes(visible(text)));
-      if (genuinelyLost.length > 0) {
-        this.env.lost(genuinelyLost.join("\n\n"));
-        this.env.onStatus(CONFLICT_SAVE);
-      }
-    }
-  }
-
-  /**
-   * Re-reads the note after a conflict, relocates the open edits, and saves once more when they all followed.
-   * The held edits are captured before the relocate, because after it the
-   * discarded nodes no longer hold their text (WEX-01).
-   */
-  private async reload(options: SaveOptions, attempt: number, discard: Set<Entry>): Promise<void> {
-    const base = this.base;
-    if (!base) return;
-    const heldBefore = this.heldText();
-    let latest: Snapshot;
-    let next: Unit[];
+    let plan: DocumentPlan;
     try {
-      latest = await this.env.host.readNote(base.path);
-      next = await this.unitsOf(latest);
+      plan = planDocument(base.bytes, base.units, captured.blocks);
     } catch (error) {
+      this.env.lost(this.unsavedText().join("\n\n"));
       this.env.onStatus(errorMessage(error));
       return;
     }
-    const lost = this.relocate(next, discard);
-    this.sync(latest, next, { discard });
+    if (plan.patches.length === 0) return;
+    const log: (() => void)[] = [];
+    this.log = log;
+    let snapshot: Snapshot;
+    try {
+      snapshot = await host.editNote({ path: base.path, revision: base.revision, patches: plan.patches });
+    } catch (error) {
+      this.log = null;
+      const result = error as { kind?: string; recovery_id?: string } | null;
+      if (result?.kind === "conflict" && attempt === 0) {
+        await this.reload(options);
+        return;
+      }
+      if (result?.kind === "recovery_required" && result.recovery_id) {
+        this.env.onRecovery(result.recovery_id);
+        this.env.onStatus(`${RECOVERY} Your text is kept below.`);
+      } else this.env.onStatus(errorMessage(error));
+      this.env.lost(this.unsavedText().join("\n\n"));
+      return;
+    }
+    this.own.set(snapshot.revision, Date.now());
+    let lost: string[] = [];
+    try {
+      const next = await this.unitsOf(snapshot);
+      if (this.log === log && snapshot.source === applyPatches(base.source, plan.patches)) this.settle(captured, plan.placed, snapshot, next, log);
+      else lost = this.rebase(snapshot, next);
+    } finally {
+      this.log = null;
+    }
+    // One undo step per save (typing saves group in the stack; slice 5).
+    this.history.record(base.source, snapshot.source, Date.now(), options.group === true);
+    this.env.onNote(snapshot);
+    if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
+    this.env.onStatus("Saved.");
+    // The saved text is the vault's now: the persistent draft goes, unless more was typed since.
+    this.clearDraft();
+    if (this.dirty()) this.writeDraftSoon();
+    this.env.clearConflict();
+    if (lost.length > 0) {
+      this.env.lost(lost.join("\n\n"));
+      this.env.onStatus(CONFLICT_SAVE);
+    }
+  }
+
+  /** Re-reads the note after a conflict, moves the open edits onto it, and saves once more when they all followed. */
+  private async reload(options: SaveOptions): Promise<void> {
+    const base = this.base;
+    if (!base) return;
+    const latest = await this.env.host.readNote(base.path);
+    const next = await this.unitsOf(latest);
+    const heldBefore = this.heldText();
+    const lost = this.rebase(latest, next);
     this.env.onNote(latest);
     if (lost.length > 0) {
       // WEX-01: the open edits overlapped a change made elsewhere. Try
@@ -2928,11 +2658,10 @@ class NoteController {
       // duplicate it: show it only when no held draft could be kept.
       if (heldBefore !== null && await this.mergeHeldText(base, latest, heldBefore)) return;
       this.env.onStatus(CONFLICT_SAVE);
-      const kept = this.keepHeldDraftText(base, latest, heldBefore);
-      if (!kept) this.env.lost(lost.join("\n\n"));
+      if (!this.keepHeldDraftText(base, latest, heldBefore)) this.env.lost(lost.join("\n\n"));
       return;
     }
-    if (attempt === 0) await this.save(options, attempt + 1);
+    await this.save(options, 1);
   }
 
   /**
@@ -2983,13 +2712,6 @@ class NoteController {
     return true;
   }
 
-  /** Rebuilds the discarded nodes from the base without a write. */
-  private syncUnchanged(discard: Set<Entry>): void {
-    if (!this.base || discard.size === 0) return;
-    this.sync({ path: this.base.path, source: this.base.source, revision: this.base.revision }, this.base.units, { discard });
-  }
-
-  /** Writes one step list atomically and applies the note that results; false when it did not write. */
   /** Writes planned patches (already core-planned) through the shared tail. */
   private async commitPatches(patches: Patch[], conflict: string, restoreByte?: number): Promise<boolean> {
     const base = this.base;
@@ -3045,22 +2767,15 @@ class NoteController {
     }
   }
 
-  /** Writes steps already planned against this base (task completions). */
-  private async commitSteps(steps: Step[], conflict: string): Promise<boolean> {
-    return this.commit(steps, conflict);
-  }
-
   /** Ticks or unticks the task of the list item at a node position. */
   toggleTaskAt(pos: number | undefined): void {
     if (pos === undefined || !this.env.canWrite) return;
-    const unit = this.unitAt(pos);
-    if (!unit) return;
-    const { hash, start } = unit;
+    const entry = this.entries[this.editor.state.doc.resolve(pos).index(0)];
     void this.enqueue(async () => {
       await this.save();
       const base = this.base;
       if (!base) return;
-      const current = findUnit(base.units, hash, start);
+      const current = entry?.unit;
       if (!current?.task) return;
       const { checked } = current.task;
       const done = !checked;
@@ -3118,6 +2833,12 @@ class NoteController {
         this.env.onStatus(errorMessage(error));
       }
     });
+  }
+
+  openCell(tools: CellTools | null): void {
+    this.cell = tools;
+    if (tools) this.collapse(1);
+    this.env.changed();
   }
 
   /** Writes one table cell. */
@@ -3375,76 +3096,44 @@ class NoteController {
     }).then((result) => result ?? false);
   }
 
-  // ---- Local structure edits ------------------------------------------------
+  // ---- The caret at the end of the note --------------------------------------
 
-  /** Inserts a new, empty paragraph node at entry index `at`; it is not written until text is typed. */
-  private insertPendingAt(at: number, after: Unit | null): void {
-    const { state } = this.editor;
-    const index = Math.min(at, this.entries.length);
-    const pos = index < state.doc.childCount ? offsetOf(state.doc, index) : state.doc.content.size;
-    const node = this.editor.schema.nodes.textUnit.create(PENDING_ATTRS);
-    this.entries.splice(index, 0, { kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], after });
-    const tr = state.tr.insert(pos, node).setMeta("frostflake", "local");
-    tr.setSelection(TextSelection.create(tr.doc, pos + 1));
-    this.editor.view.dispatch(tr);
-    this.env.changed();
+  /** The empty paragraph at the end, when there is one; it is not written until text is typed. */
+  private emptyEnd(): number {
+    const index = this.entries.length - 1;
+    const last = this.editor.state.doc.lastChild;
+    return index >= 0 && this.entries[index].kind === "text" && last?.attrs.kind === "paragraph" && !last.content.size ? index : -1;
   }
 
-  /**
-   * Enter at the start of a unit: an empty paragraph ABOVE it. Writing the
-   * break as text inside the unit (the old path) reparses to a blank line, so
-   * the empty paragraph is dropped and the caret snaps back to the old line.
-   * A pending node is the editor's own representation of an empty paragraph;
-   * its bytes are written only when the user types into it.
-   */
-  private insertPendingBefore(index: number, before: Unit | null, after: Unit | null): void {
-    const { state } = this.editor;
-    const pos = index < state.doc.childCount ? offsetOf(state.doc, index) : state.doc.content.size;
-    const node = this.editor.schema.nodes.textUnit.create(PENDING_ATTRS);
-    this.entries.splice(index, 0, { kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], before, after });
-    const tr = state.tr.insert(pos, node).setMeta("frostflake", "local");
-    tr.setSelection(TextSelection.create(tr.doc, pos + 1));
-    this.editor.view.dispatch(tr);
-    this.env.changed();
+  hasPending(): boolean {
+    return this.emptyEnd() >= 0;
   }
 
-  /**
-   * A click below the last block: caret in a new empty paragraph at the end.
-   * ProseMirror's own click handling runs first and places the caret in the
-   * last node for clicks inside the editor box; this catches clicks in the
-   * preview area below every node (the .preview padding and the strip under
-   * the editor), where handleClick does not fire at all.
-   */
+  /** A click inside the editor's box, below its last block. */
   private clickBelowLast(event: MouseEvent): boolean {
     if (!this.env.canWrite) return false;
-    // handleClick only fires for clicks inside the editor box; a click there
-    // below the last node means "caret at the end".
     const last = this.editor.view.dom.lastElementChild;
-    if (!last) return false;
-    if (event.clientY <= last.getBoundingClientRect().bottom + 2) return false;
-    return this.placeCaretAtEnd();
-  }
-
-  /** Caret in a new empty paragraph at the end (pending, saved when typed). */
-  private placeCaretAtEnd(): boolean {
-    if (this.hasPending()) {
-      this.focusPendingAfterClick();
-      return true;
-    }
-    const last = this.entries[this.entries.length - 1];
-    this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
-    this.focusPendingAfterClick();
+    if (!last || event.clientY <= last.getBoundingClientRect().bottom + 2) return false;
+    this.placeCaretAtEnd();
     return true;
   }
 
-  /**
-   * Focuses the editor content DOM and puts the caret in the pending node.
-   * editor.commands.focus() must not be used here: Tiptap resolves a numeric
-   * position argument against the selection it captured when the command
-   * chain was built, which predates the pending node just inserted.
-   */
-  private focusEditorDom(): void {
-    this.focusPendingCaret();
+  /** The caret in an empty paragraph at the end of the note. */
+  private placeCaretAtEnd(): void {
+    if (this.emptyEnd() < 0) {
+      const { state } = this.editor;
+      const tr = state.tr;
+      this.insertAt(tr, this.entries.length, PARAGRAPH, "");
+      this.caret(tr, tr.doc.childCount - 1, 0);
+      this.local(tr);
+    }
+    // A click's own default action (mousedown focusing the scroll container)
+    // runs after this handler and would take the focus back, so the caret is
+    // placed after it and once more on the next frame.
+    queueMicrotask(() => this.focusEnd());
+    requestAnimationFrame(() => {
+      if (!this.editor.isDestroyed && !this.editor.view.hasFocus() && this.focusStillWanted()) this.focusEnd();
+    });
   }
 
   /**
@@ -3452,28 +3141,18 @@ class NoteController {
    * A click below the last node lands on the .ProseMirror element itself or
    * its padding, so targets inside the editor are NOT excluded here; only
    * clicks on buttons, links, task boxes or the lost banner keep their own
-   * behaviour. The pending node is inserted synchronously, but the focus
-   * and caret placement run in a microtask, after ProseMirror's own
-   * pointerdown bookkeeping has finished.
+   * behaviour.
    */
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof Element) || !this.env.canWrite) return;
     // Only a press on empty space below the text adds a paragraph: never one
     // on a control under the note (the properties fold, the phone format
     // bar, a comment), which would shift the control away mid-tap.
     if (target.closest("button, a[href], input, select, textarea, label, details, [role=button], [role=dialog], [role=toolbar], .banner, .block-controls, .block-source, .format-stack, .comment-rail, .comment-markers")) return;
     const last = this.editor.view.dom.lastElementChild;
-    if (!last) return;
-    if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
-    if (!this.env.canWrite) return;
-    if (this.hasPending()) {
-      this.focusPendingAfterClick();
-      return;
-    }
-    const lastEntry = this.entries[this.entries.length - 1];
-    this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
-    this.focusPendingAfterClick();
+    if (!last || event.clientY <= last.getBoundingClientRect().bottom + 2) return;
+    this.placeCaretAtEnd();
   }
 
   /**
@@ -3504,358 +3183,783 @@ class NoteController {
   }
 
   /**
-   * A click's own default action (mousedown focusing the scroll container)
-   * runs after the pointerdown handler and the microtask, and would take the
-   * focus back from a synchronous focus. So the caret is placed in a
-   * microtask and re-asserted on the next frame if the click stole the focus.
+   * The caret in the empty last paragraph and the focus in the editor, both
+   * at once. editor.commands.focus() must not be used here: Tiptap focuses
+   * inside requestAnimationFrame, and every key that arrives before that frame
+   * (a note typed into the moment it opens, on a busy machine) goes to no
+   * element and is lost.
    */
-  private focusPendingAfterClick(): void {
-    queueMicrotask(() => this.focusPendingCaret());
-    const generation = this.syncGeneration;
-    requestAnimationFrame(() => {
-      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus() || !this.focusStillWanted()) return;
-      this.focusPendingCaret();
-    });
-  }
-
-  /**
-   * Puts the caret in the pending node and focuses the editor view, both
-   * synchronously. editor.commands.focus() must not be used here: Tiptap
-   * focuses inside requestAnimationFrame, and every keystroke that arrives
-   * before that frame (a note typed into the moment it opens, on a busy
-   * machine) goes to no element and is lost -- CI's "created-empty" case saw
-   * "sh first line", "resh first line" and no text at all. A retry on the
-   * next frame (generation-guarded) covers a view that was not attached to
-   * the page yet.
-   */
-  private focusPendingCaret(): void {
-    const index = this.entries.findIndex((entry) => entry.kind === "pending");
-    if (index < 0) return;
-    const view = this.editor.view;
-    const place = () => {
-      const doc = view.state.doc;
-      const target = Math.min(offsetOf(doc, index) + 1, doc.content.size);
-      if (view.state.selection.from !== target || !view.state.selection.empty) {
-        view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, target))
-          .setMeta("frostflake", "local").scrollIntoView());
-      }
-      view.focus();
-    };
-    place();
-    if (view.hasFocus()) return;
-    const generation = this.syncGeneration;
-    requestAnimationFrame(() => {
-      if (generation !== this.syncGeneration || this.editor.isDestroyed || view.hasFocus() || !this.focusStillWanted()) return;
-      if (this.entries[index]?.kind === "pending") place();
-    });
+  private focusEnd(): void {
+    const index = this.emptyEnd();
+    if (index < 0 || this.editor.isDestroyed) return;
+    const { view } = this.editor;
+    const target = offsetOf(view.state.doc, index) + 1;
+    if (view.state.selection.from !== target || !view.state.selection.empty) {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, target)).setMeta("frostflake", "local").scrollIntoView());
+    }
+    view.focus();
   }
 
   focusReopenedNote(revision: string): void {
-    if (this.base?.revision === revision && isEmptyDocumentUnits(this.base.units)) this.ensureEmptyCaret();
+    if (this.base?.revision === revision && isEmptyDocumentUnits(this.base.units)) this.readyCaret();
   }
 
-  /**
-   * An empty document is one empty paragraph with the caret in it. sync()
-   * builds that pending node into the document itself on every load (see the
-   * empty-note case there), so by the time this runs the caret node already
-   * exists and this only re-asserts it: it must never insert a second node
-   * or defer the focus, or a keystroke typed in between is dropped (CI run
-   * 48896262800 lost the first character of an empty note this way).
-   */
-  private ensureEmptyCaret(): void {
+  /** A note just opened: its last, empty paragraph takes the first keystroke. */
+  private readyCaret(): void {
     if (!this.env.canWrite) return;
-    if (this.hasPending()) {
-      // The trailing pending sync() built for this load: focus is re-asserted
-      // here, synchronously, so an immediate keystroke lands in it. A pending
-      // paragraph the user was already editing (a non-trailing one, or one
-      // with text) is left alone. The single-node document (an empty note)
-      // focuses the VIEW directly and puts the caret at position 1: going
-      // through commands.focus() there raced a just-mounted editor -- its
-      // view was not yet in the layout, so the focus silently no-opped and
-      // the WHOLE typed line was lost (run 48910028232: "" expected
-      // "first line\n"). A deferred retry (generation-guarded, so a note
-      // switch cannot resurrect it) covers the mount that lands a frame
-      // later.
-      const last = this.entries[this.entries.length - 1];
-      if (last?.kind === "pending" && this.editor.state.doc.lastChild
-        && this.editor.state.doc.child(this.entries.length - 1).content.size === 0) {
-        if (this.entries.length === 1 && this.editor.state.doc.childCount === 1) {
-          const view = this.editor.view;
-          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
-            .setMeta("frostflake", "local"));
-          if (this.focusStillWanted() && !this.readsFirst()) view.focus();
-          const generation = this.syncGeneration;
-          requestAnimationFrame(() => {
-            if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted() || this.readsFirst()) return;
-            if (!view.hasFocus()) {
-              view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
-                .setMeta("frostflake", "local"));
-              view.focus();
-            }
-          });
-        } else if (!this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) {
-          this.focusPendingCaret();
-        }
-      }
-      return;
-    }
-    const onlyBlank = isEmptyDocumentUnits(this.entries.map((entry) => entry.unit).filter((unit) => unit !== null));
-    if (this.entries.length > 0 && !onlyBlank) return;
-    this.entries = [];
-    this.insertPendingAt(0, null);
-    if (this.focusStillWanted()) this.focusPendingCaret();
-  }
-
-  /** Kept for tests that drive the pending path directly. */
-  addAtEnd(): void {
-    if (!this.env.canWrite || this.hasPending()) return;
-    const last = this.entries[this.entries.length - 1];
-    this.insertPendingAt(this.entries.length, last?.unit ?? null);
-    this.editor.view.focus();
-  }
-
-  private removePending(index: number): void {
-    const { state } = this.editor;
-    const pos = offsetOf(state.doc, index);
-    const size = state.doc.child(index).nodeSize;
-    this.entries.splice(index, 1);
-    const tr = state.tr.delete(pos, pos + size).setMeta("frostflake", "local");
-    const at = Math.min(index > 0 ? pos - 1 : pos, tr.doc.content.size);
-    tr.setSelection(Selection.near(tr.doc.resolve(at)));
-    this.editor.view.dispatch(tr);
-    this.env.changed();
-  }
-
-  /** Enter on an empty list item: the item's prefix goes, and a paragraph follows the unit before it. */
-  private exitList(index: number): void {
-    const unit = this.entries[index]?.unit;
-    if (!unit) return;
-    const { hash, start } = unit;
-    void this.enqueue(async () => {
-      await this.save();
-      const base = this.base;
-      if (!base) return;
-      const current = findUnit(base.units, hash, start);
-      if (!current) return;
-      const step: Step = {
-        unitHash: current.hash,
-        startUtf16: utf16At(base.bytes, current.start),
-        endUtf16: utf16At(base.bytes, current.content_start),
-        text: "",
-      };
-      if (!(await this.commit([step], CONFLICT_SAVE))) return;
-      const previous = this.entries[index - 1]?.unit;
-      if (previous) this.insertPendingAt(index, previous);
-      this.editor.view.focus();
-    });
+    const ready = () => {
+      if (!this.editor.isDestroyed && this.emptyEnd() >= 0 && !this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) this.focusEnd();
+    };
+    ready();
+    // The view may not be on the page yet.
+    if (!this.editor.view.hasFocus()) requestAnimationFrame(ready);
   }
 
   // ---- Undo/redo (slice 5) ---------------------------------------------------
 
   /**
-   * Undoes the last saved edit (or redo stack top for redo), as one atomic
-   * byte-patch edit. The open edits are saved first. When an outside change
-   * altered the bytes the step would replace, the undo REFUSES with a status
-   * message and the step stays on the stack: nothing is overwritten. An
-   * outside change after every patch keeps the positions valid and applies.
+   * Undoes the last saved edit, or redoes the last undone one, as one atomic
+   * byte-patch edit; the open edits are saved first. When an outside change
+   * altered the bytes the step would replace, it REFUSES with a status message
+   * and the step stays on the stack: nothing is overwritten. The caret goes to
+   * the end of what changed; keys typed meanwhile wait for it.
    */
-  undo(): boolean {
+  private step(back: boolean): boolean {
     if (!this.editor.isEditable || this.composing || this.editor.view.composing) return false;
-    void this.enqueue(async () => {
+    const refused = back ? "The note changed elsewhere, so undo was refused. Your text is unchanged."
+      : "The note changed elsewhere, so redo was refused. Your text is unchanged.";
+    void this.holding(this.enqueue(async () => {
       await this.save();
       const base = this.base;
-      const entry = this.history.peekUndo();
+      const entry = back ? this.history.peekUndo() : this.history.peekRedo();
       if (!base || !entry) {
-        this.env.onStatus(this.history.canUndo() ? "Nothing to undo." : "Nothing to undo yet.");
+        this.env.onStatus(back ? "Nothing to undo yet." : "Nothing to redo yet.");
         return;
       }
-      if (!this.history.checkUndo(base.source).ok) {
-        this.env.onStatus("The note changed elsewhere, so undo was refused. Your text is unchanged.");
+      if (!(back ? this.history.checkUndo(base.source) : this.history.checkRedo(base.source)).ok) {
+        this.env.onStatus(refused);
         return;
       }
       try {
-        const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: entry.inverse });
-        this.history.popUndo();
-        this.history.pushRedo(entry);
-        await this.adopt(saved);
-        this.env.onStatus("Undone.");
+        const patches = back ? entry.inverse : entry.forward;
+        const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches });
+        if (back) { this.history.popUndo(); this.history.pushRedo(entry); } else { this.history.popRedo(); this.history.pushUndo(entry); }
+        const before = patches.slice(0, -1).reduce((sum, patch) => sum + encoder.encode(patch.replacement).length - (patch.endByte - patch.startByte), 0);
+        const last = patches[patches.length - 1];
+        await this.adopt(saved, { restoreByte: last && last.startByte + before + encoder.encode(last.replacement).length });
+        this.env.onStatus(back ? "Undone." : "Redone.");
       } catch (error) {
-        const result = error as { kind?: string } | null;
-        if (result?.kind === "conflict" || result?.kind === "recovery_required") {
-          this.env.onStatus("The note changed elsewhere, so undo was refused. Your text is unchanged.");
-          return;
-        }
-        this.env.onStatus(errorMessage(error));
+        const kind = (error as { kind?: string } | null)?.kind;
+        this.env.onStatus(kind === "conflict" || kind === "recovery_required" ? refused : errorMessage(error));
       }
-    });
+    }));
     return true;
   }
 
-  /** Redoes the last undone edit; same refusal rule as undo. */
-  redo(): boolean {
-    if (!this.editor.isEditable || this.composing || this.editor.view.composing) return false;
-    void this.enqueue(async () => {
+  undo(): boolean { return this.step(true); }
+  redo(): boolean { return this.step(false); }
+
+  // ---- Blocks ----------------------------------------------------------------
+
+  /** Runs a change of the entries now, and again on the saved maps when a save is under way. */
+  private change(op: () => void): void {
+    op();
+    this.log?.push(op);
+  }
+
+  /** Applies an edit of this module's own: numbers the lists, saves, and draws. `now` saves at once, as its own undo step. */
+  private local(tr: Transaction, now = false): void {
+    if (tr.docChanged) {
+      this.number(tr);
+      this.scheduleSave();
+    }
+    this.editor.view.dispatch(tr.setMeta("frostflake", "local").scrollIntoView());
+    if (tr.docChanged) {
+      this.writeDraftSoon();
+      this.paintHighlight();
+    }
+    this.updateMenu();
+    this.env.changed();
+    if (now && tr.docChanged) void this.flush();
+  }
+
+  /** #12: numbering is display-only; the bytes keep the numbers the user typed. */
+  private numbers(items: Item[]): string[] {
+    const units: Pick<Unit, "kind" | "level" | "ordered">[] = [];
+    const raw: string[] = [];
+    const at = items.map(({ entry, node }, i) => {
+      const before = items[i - 1]?.entry.unit;
+      // A blank line in the note starts the count anew.
+      if (before && entry.unit && before.end < entry.unit.start) raw[units.push({ kind: "blank", level: 0, ordered: false }) - 1] = "";
+      if (entry.kind === "atom" && entry.unit?.vaultTask && this.base) {
+        raw[units.length] = /^\s*(\d+[.)]|[-*+])/.exec(visibleOf(this.base.bytes, entry.unit.start, entry.unit.content_start))?.[1] ?? "-";
+        return units.push(entry.unit) - 1;
+      }
+      raw[units.length] = String(node.attrs.marker ?? "");
+      return units.push({ kind: node.attrs.kind, level: node.attrs.level ?? 0, ordered: !!node.attrs.ordered }) - 1;
+    });
+    const shown = displayMarkers(units as Unit[], raw);
+    return at.map((i) => shown[i]);
+  }
+
+  private number(tr: Transaction): void {
+    const nodes = childrenOf(tr.doc);
+    const shown = this.numbers(nodes.map((node, i) => ({ entry: this.entries[i], node })));
+    let pos = 0;
+    nodes.forEach((node, i) => {
+      if (node.attrs.kind === "list_item" && node.attrs.displayMarker !== shown[i]) tr.setNodeAttribute(pos, "displayMarker", shown[i]);
+      pos += node.nodeSize;
+    });
+  }
+
+  /** The Markdown in front of the text of the block at `index`. */
+  private leadOf(index: number): string {
+    const entry = this.entries[index];
+    if (entry.lead !== null) return entry.lead;
+    if (entry.unit && this.base) return visibleRaw(this.base.bytes, entry.unit.start, entry.unit.content_start);
+    return leadFor(attrsOf(this.editor.state.doc.child(index)));
+  }
+
+  private retype(tr: Transaction, index: number, attrs: BlockAttrs, lead: string): void {
+    const entry = this.entries[index];
+    tr.setNodeMarkup(offsetOf(tr.doc, index), null, { ...attrs, displayMarker: "" });
+    this.change(() => { entry.lead = lead; });
+  }
+
+  /** The items under the list item at `index` move out with it when it leaves the list. */
+  private outdentChildren(tr: Transaction, index: number, next: BlockAttrs): void {
+    const { doc } = tr;
+    const own = doc.child(index).attrs;
+    if (own.kind !== "list_item" || next.kind === "list_item") return;
+    let cut = -1;
+    for (let i = index + 1; i < doc.childCount; i += 1) {
+      const { kind, level } = doc.child(i).attrs;
+      if ((kind !== "list_item" && kind !== "list_paragraph") || level <= own.level) break;
+      if (cut < 0) cut = level - (kind === "list_item" ? own.level : level);
+      if (cut > 0) this.reindent(tr, i, (lead) => cutColumns(lead, cut));
+    }
+  }
+
+  /**
+   * The document with the task panels among `first..last`, and those under them,
+   * as the lines they are, for a change of those lines. Saved, they are panels again.
+   */
+  private lines(first: number, last: number): Transaction {
+    const { state } = this.editor;
+    const tr = state.tr;
+    const { base } = this;
+    if (!base) return tr;
+    const levels = this.entries.slice(first, last + 1).flatMap(({ unit }) => unit?.kind === "list_item" ? unit.level : []);
+    for (let i = first; i < this.entries.length; i += 1) {
+      const entry = this.entries[i];
+      if (i > last && !(entry.unit && /^list_/.test(entry.unit.kind) && entry.unit.level > Math.min(...levels))) break;
+      const made = entry.kind === "atom" && entry.unit?.vaultTask ? this.build(entry.unit, base.bytes, true) : null;
+      if (!made) continue;
+      const pos = offsetOf(tr.doc, i);
+      tr.replaceWith(pos, pos + tr.doc.child(i).nodeSize, made.node);
+      // The same entry goes on, so that a save under way still finds its block.
+      Object.assign(entry, { kind: "text", map: made.entry.map, base: made.entry.base });
+    }
+    if (tr.docChanged && state.selection instanceof BlockSelection) {
+      tr.setSelection(new BlockSelection(tr.doc, state.selection.anchorBlock, state.selection.headBlock));
+    }
+    return tr;
+  }
+
+  private reindent(tr: Transaction, index: number, by: (lead: string) => string): void {
+    const attrs = attrsOf(tr.doc.child(index));
+    const lead = by(this.leadOf(index));
+    this.retype(tr, index, { ...attrs, level: columns(lead) }, lead);
+  }
+
+  /** Removes the blocks `first..last`; what stands around them stays as it is. */
+  private take(tr: Transaction, first: number, last: number): void {
+    tr.delete(offsetOf(tr.doc, first), offsetOf(tr.doc, last + 1));
+    this.entries.splice(first, last - first + 1);
+  }
+
+  /** A new block in the document, in front of the one at `index`. */
+  private insertAt(tr: Transaction, index: number, attrs: BlockAttrs, lead: string, content?: Fragment): Entry {
+    const entry = newEntry("text", lead);
+    tr.insert(offsetOf(tr.doc, index), this.editor.schema.nodes.textUnit.create({ ...attrs }, content));
+    this.entries.splice(index, 0, entry);
+    return entry;
+  }
+
+  private caret(tr: Transaction, index: number, offset: number): void {
+    const node = tr.doc.maybeChild(index);
+    if (!node) return;
+    const pos = offsetOf(tr.doc, index);
+    tr.setSelection(node.isTextblock ? TextSelection.create(tr.doc, pos + 1 + Math.min(offset, node.content.size))
+      : new BlockSelection(tr.doc, index, index));
+  }
+
+  private selectBlocks(first: number, last: number): void {
+    const { state, view } = this.editor;
+    view.dispatch(state.tr.setSelection(new BlockSelection(state.doc, first, last)).setMeta("frostflake", "local").scrollIntoView());
+  }
+
+  /** Deletes what is selected; `typing` leaves an empty block to go on in. */
+  private deleteSelection(typing = false): void {
+    const { state } = this.editor;
+    const { selection } = state;
+    if (!(selection instanceof BlockSelection)) {
+      this.local(state.tr.deleteSelection());
+      return;
+    }
+    const { first, last } = selection;
+    const tr = state.tr;
+    this.take(tr, first, last);
+    const next = tr.doc.maybeChild(first);
+    if (typing || !next?.isTextblock) {
+      if (!typing && first > 0 && tr.doc.child(first - 1).isTextblock) {
+        this.caret(tr, first - 1, tr.doc.child(first - 1).content.size);
+      } else {
+        this.insertAt(tr, first, PARAGRAPH, "");
+        this.caret(tr, first, 0);
+      }
+    } else this.caret(tr, first, 0);
+    this.local(tr, !typing);
+  }
+
+  private typeOver(text: string): void {
+    this.deleteSelection(true);
+    const { state } = this.editor;
+    this.local(state.tr.insertText(text));
+  }
+
+  /** The selected blocks, or the one with the caret. */
+  private range(): { first: number; last: number } {
+    const { selection } = this.editor.state;
+    if (selection instanceof BlockSelection) return { first: selection.first, last: selection.last };
+    const index = selection.$from.index(0);
+    return { first: index, last: index };
+  }
+
+  /** The block numbers a command on `unit` means: all selected ones when it is among them. */
+  private rangeOf(unit: BlockId): { first: number; last: number } | null {
+    const index = this.entries.findIndex((entry) => entry.unit && entry.unit.start === unit.start && entry.unit.hash === unit.hash);
+    if (index < 0) return null;
+    const { selection } = this.editor.state;
+    if (selection instanceof BlockSelection && index >= selection.first && index <= selection.last) return { first: selection.first, last: selection.last };
+    return { first: index, last: index };
+  }
+
+  /** Whether the block of `unit` is one of several selected ones. */
+  selectedWith(unit: BlockId): boolean {
+    const range = this.rangeOf(unit);
+    return !!range && range.last > range.first;
+  }
+
+  /** A command from a block's menu, its handle, or the phone's bar. */
+  editBlockStructure(plan: BlockPlan): void {
+    if (!this.env.canWrite) return;
+    const range = this.rangeOf(plan.op === "transform" ? plan.unit : plan.units[0]);
+    if (!range) return;
+    if (plan.op === "transform") this.transform(range, plan.kind);
+    else if (plan.op === "delete") this.removeRange(range);
+    else if (plan.op === "duplicate") this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
+    else {
+      const before = plan.before && this.entries.find((entry) => entry.unit?.start === plan.before!.start && entry.unit.hash === plan.before!.hash);
+      const moved = this.entries.slice(range.first, range.last + 1);
+      // Between the selected blocks there is nowhere to go to.
+      const at = before ? this.entries.indexOf(before) : this.entries.length;
+      if (at >= range.first && at <= range.last + 1) return;
+      this.plan(() => ({ op: "move", units: moved.flatMap((entry) => entry.unit ?? []), before: before?.unit ?? null }));
+    }
+  }
+
+  private removeRange(range: { first: number; last: number }): void {
+    const { state } = this.editor;
+    const tr = state.tr;
+    this.take(tr, range.first, range.last);
+    if (!tr.doc.childCount) this.insertAt(tr, 0, PARAGRAPH, "");
+    const near = Math.min(range.first, tr.doc.childCount - 1);
+    if (state.selection instanceof BlockSelection) this.caret(tr, tr.doc.child(near).isTextblock ? near : Math.max(0, near - 1), 0);
+    this.local(tr, true);
+  }
+
+  /** Duplicates or deletes the selected blocks, or the one with the caret. */
+  actOnBlocks(action: "duplicate" | "delete"): void {
+    if (!this.env.canWrite) return;
+    const range = this.range();
+    if (action === "delete") this.removeRange(range);
+    else this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
+  }
+
+  /** How many whole blocks are selected. */
+  chosen(): number {
+    const { selection } = this.editor.state;
+    return selection instanceof BlockSelection ? selection.last - selection.first + 1 : 0;
+  }
+
+  canMove(): { up: boolean; down: boolean } {
+    const { first, last } = this.range();
+    return { up: this.entries.slice(0, first).some((entry) => entry.unit), down: this.entries.slice(last + 1).some((entry) => entry.unit) };
+  }
+
+  /** Selecting whole blocks without a keyboard or a mouse. */
+  choose(change: "start" | "more" | "less" | "end"): void {
+    const { first, last } = this.range();
+    if (change === "end") this.collapse(1);
+    else if (change === "start") this.selectBlocks(first, last);
+    else this.selectBlocks(first, Math.min(this.entries.length - 1, Math.max(first, last + (change === "more" ? 1 : -1))));
+    this.env.changed();
+  }
+
+  private unitsIn({ first, last }: { first: number; last: number }): Unit[] {
+    return this.entries.slice(first, last + 1).flatMap((entry) => entry.unit ?? []);
+  }
+
+  /** Moves the selected blocks, or the one with the caret, past their neighbour. */
+  moveBlocks(dir: 1 | -1): boolean {
+    if (!this.env.canWrite) return false;
+    const { first, last } = this.range();
+    const moved = this.entries.slice(first, last + 1);
+    const rest = (dir < 0 ? this.entries.slice(0, first).reverse() : this.entries.slice(last + 1)).filter((entry) => entry.unit);
+    if (!rest.length) return true;
+    this.plan(() => ({ op: "move", units: moved.flatMap((entry) => entry.unit ?? []), before: (dir < 0 ? rest[0] : rest[1])?.unit ?? null }));
+    return true;
+  }
+
+  /** Has the core plan a change of blocks once what is typed is saved. Keys wait for it. */
+  private plan(request: () => BlockPlan): void {
+    void this.holding(this.enqueue(async () => {
       await this.save();
       const base = this.base;
-      const entry = this.history.peekRedo();
-      if (!base || !entry) {
-        this.env.onStatus("Nothing to redo yet.");
-        return;
+      if (!base || !this.env.canWrite) return;
+      const id = ({ start, end, hash }: BlockId): BlockId => ({ start, end, hash });
+      const plan = request();
+      if (plan.op === "transform") plan.unit = id(plan.unit);
+      else {
+        if (!plan.units.length) return;
+        plan.units = plan.units.map(id);
+        if (plan.op === "move") plan.before = plan.before && id(plan.before);
       }
-      if (!this.history.checkRedo(base.source).ok) {
-        this.env.onStatus("The note changed elsewhere, so redo was refused. Your text is unchanged.");
-        return;
+      const steps = await this.env.host.planBlock(base.source, plan);
+      if (steps.length && await this.commit(steps, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."))) {
+        this.env.onStatus(t("editor.saved", "Saved."));
       }
-      try {
-        const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: entry.forward });
-        this.history.popRedo();
-        this.history.pushUndo(entry);
-        await this.adopt(saved);
-        this.env.onStatus("Redone.");
-      } catch (error) {
-        const result = error as { kind?: string } | null;
-        if (result?.kind === "conflict" || result?.kind === "recovery_required") {
-          this.env.onStatus("The note changed elsewhere, so redo was refused. Your text is unchanged.");
-          return;
-        }
-        this.env.onStatus(errorMessage(error));
+    }));
+  }
+
+  /** Turns blocks into another kind; each keeps its text and its formatting. */
+  private transform({ first, last }: { first: number; last: number }, kind: BlockKindTarget): void {
+    const tr = this.lines(first, last);
+    let number = 1;
+    for (let i = first; i <= last; i += 1) {
+      const entry = this.entries[i];
+      const node = tr.doc.child(i);
+      if (entry.kind === "atom") continue;
+      // Among several blocks, the empty place to type is none of them.
+      if (last > first && !entry.unit && !node.content.size && node.attrs.kind === "paragraph") continue;
+      if (entry.kind === "code" || kind === "codeFence") {
+        if (entry.kind === "code" && kind === "codeFence") continue;
+        this.plan(() => entry.unit ? { op: "transform", unit: entry.unit, kind } : { op: "delete", units: [] });
+        continue;
       }
-    });
-    return true;
+      const own = attrsOf(node);
+      let next = attrsFor(kind as TextTarget);
+      if (next.kind === "list_item" && own.kind === "list_item") next = { ...next, level: own.level };
+      if (next.ordered) next.marker = `${number}.`;
+      number += 1;
+      if (next.kind === own.kind && next.level === own.level && next.ordered === own.ordered && (next.checked === null) === (own.checked === null)) continue;
+      this.outdentChildren(tr, i, next);
+      this.retype(tr, i, next, leadFor(next));
+    }
+    if (tr.docChanged) this.local(tr, true);
   }
 
   // ---- Keys -----------------------------------------------------------------
 
-  private selectionAt(edge: "start" | "end" | "any"): { index: number; kind: string; unit: Unit | null } | null {
-    const sel = this.editor.state.selection;
-    if (!(sel instanceof TextSelection) || !sel.empty) return null;
-    const { $from } = sel;
-    if ($from.depth !== 1 || $from.parent.type.name !== "textUnit") return null;
-    const size = $from.parent.content.size;
-    if (edge === "start" && $from.parentOffset !== 0) return null;
-    if (edge === "end" && $from.parentOffset !== size) return null;
-    const index = $from.index(0);
-    return { index, kind: String($from.parent.attrs.kind), unit: this.entries[index]?.unit ?? null };
+  /** Keys typed while an undo or a move is on its way; they run on what it leaves. */
+  private held: KeyboardEvent[] | null = null;
+
+  private async holding<T>(job: Promise<T>): Promise<T> {
+    const mine = this.held ? null : (this.held = []);
+    if (mine) {
+      const release = () => {
+        if (this.held !== mine) return;
+        this.held = null;
+        window.clearTimeout(limit);
+        if (!this.editor.isDestroyed) for (const event of mine) this.replay(event);
+      };
+      const limit = window.setTimeout(release, 4000);
+      void job.then(release, release);
+    }
+    return job;
+  }
+
+  private holdKey(event: KeyboardEvent): boolean {
+    if (!this.held || event.isComposing || event.key === "Unidentified" || event.key === "Process" || event.key === "Dead") return false;
+    if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return false;
+    this.held.push(event);
+    event.preventDefault();
+    return true;
+  }
+
+  private replay(event: KeyboardEvent): void {
+    if (this.held) { this.held.push(event); return; }
+    const { view, state } = this.editor;
+    const { selection } = state;
+    const text = event.key.length === 1 && ((!event.ctrlKey && !event.metaKey) || event.getModifierState("AltGraph"));
+    if (text) {
+      if (!view.someProp("handleTextInput", (handle) => handle(view, selection.from, selection.to, event.key, () => state.tr))) {
+        view.dispatch(state.tr.insertText(event.key));
+      }
+      return;
+    }
+    if (view.someProp("handleKeyDown", (handle) => handle(view, event))) return;
+    const step = event.key === "ArrowLeft" || event.key === "Backspace" ? -1 : event.key === "ArrowRight" || event.key === "Delete" ? 1 : 0;
+    if (!step || !(selection instanceof TextSelection)) return;
+    const to = selection.empty ? Math.max(1, Math.min(state.doc.content.size - 1, selection.head + step)) : selection.head;
+    if (event.key.startsWith("Arrow")) view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(to), step)));
+    else view.dispatch(state.tr.delete(Math.min(selection.anchor, to), Math.max(selection.anchor, to)));
+  }
+
+  /** The caret's block when the caret is in text, with nothing selected. */
+  private caretAt(): { index: number; entry: Entry; node: PMNode; offset: number } | null {
+    const { selection } = this.editor.state;
+    if (!(selection instanceof TextSelection) || !selection.empty || selection.$from.depth !== 1) return null;
+    const index = selection.$from.index(0);
+    const entry = this.entries[index];
+    return entry ? { index, entry, node: selection.$from.parent, offset: selection.$from.parentOffset } : null;
   }
 
   enter(): boolean {
     if (!this.editor.isEditable) return false;
+    if (this.editor.state.selection instanceof BlockSelection) return this.collapse(1);
+    if (!this.editor.state.selection.empty) this.local(this.editor.state.tr.deleteSelection());
+    const at = this.caretAt();
+    if (!at) return false;
+    const { index, entry, node, offset } = at;
     const { state } = this.editor;
-    const sel = state.selection;
-    if (!(sel instanceof TextSelection) || !sel.empty) return false;
-    const { $from } = sel;
-    if ($from.depth !== 1) return false;
-    const type = $from.parent.type.name;
-    if (type === "codeUnit") {
-      this.editor.view.dispatch(state.tr.insert(sel.from, state.schema.text("\n")));
+    if (entry.kind === "code") {
+      this.editor.view.dispatch(state.tr.insertText("\n").scrollIntoView());
       return true;
     }
-    if (type !== "textUnit") return false;
-    const index = $from.index(0);
-    const entry = this.entries[index];
-    if (!entry) return false;
-    const kind = String($from.parent.attrs.kind);
-    const p = $from.parentOffset;
-    const n = $from.parent.content.size;
-    const unit = entry.unit;
-    if (kind === "list_item" && n === 0 && unit) {
-      this.exitList(index);
+    const attrs = attrsOf(node);
+    const { text } = textAndMarks(node);
+    const tr = state.tr;
+    const rule = enterRule(attrs, text.slice(0, offset));
+    if (rule || this.closeLines(tr, index, text, offset)) {
+      if (rule) this.fromLine(tr, index, rule, node.content.cut(offset));
+      this.local(tr, true);
       return true;
     }
-    if (p === n && kind !== "list_item") {
-      this.insertPendingAt(index + 1, unit ?? entry.after ?? null);
+    if (!node.content.size && attrs.kind === "list_item") {
+      if (attrs.level > 0 && this.indentItems(tr, index, index, -1)) this.local(tr, true);
+      else this.toParagraph(index);
       return true;
     }
-    if (p === 0) {
-      // The new line belongs above this one. Keep its text untouched: a
-      // leading Markdown break would be lost on the reparse and move the caret.
-      let after: Unit | null = null;
-      for (let i = index - 1; i >= 0; i -= 1) {
-        const previous = this.entries[i];
-        if (previous?.unit) { after = previous.unit; break; }
+    if (!node.content.size && attrs.kind === "quote") {
+      this.toParagraph(index);
+      return true;
+    }
+    if (offset === 0 && node.content.size) {
+      // The text keeps its block; the new one goes above it.
+      const above = attrs.kind === "list_item"
+        ? { attrs: { ...attrs, checked: attrs.checked === null ? null : false }, lead: this.leadOf(index).replace(/\[[xX]\]/, "[ ]") }
+        : { attrs: PARAGRAPH, lead: "" };
+      this.insertAt(tr, index, above.attrs, above.lead);
+      this.caret(tr, index + 1, 0);
+      this.local(tr, true);
+      return true;
+    }
+    const end = offset === node.content.size;
+    const next = attrs.kind === "list_item" ? nextItem(attrs, this.leadOf(index))
+      : attrs.kind === "list_paragraph" || (attrs.kind === "quote" && !end) ? { attrs, lead: attrs.kind === "quote" ? "> " : this.leadOf(index) }
+        : { attrs: PARAGRAPH, lead: "" };
+    const start = offsetOf(state.doc, index) + 1;
+    tr.delete(start + offset, start + node.content.size);
+    const made = this.insertAt(tr, index + 1, next.attrs, next.lead, node.content.cut(offset));
+    this.change(() => {
+      const { map } = entry;
+      if (!map) return;
+      const cut = mapPosition(map, text, offset);
+      if (!end) {
+        made.map = sliceMap(map, cut, map.text.length);
+        entry.map = sliceMap(map, 0, cut);
       }
-      this.insertPendingBefore(index, unit ?? entry.after ?? null, after);
-      return true;
-    }
-    // One Enter function for the editor's text and the bytes it writes; the
-    // break's mark delimiters are written by planUnit from the same map.
-    const { typed } = enterBreak(this.base?.bytes ?? new Uint8Array(0), unit, entry.map, p);
-    this.editor.view.dispatch(state.tr.insert(sel.from, state.schema.text(typed)));
-    void this.flush({ restore: { entry, position: p + typed.length } });
+    });
+    this.caret(tr, index + 1, 0);
+    if (state.storedMarks) tr.setStoredMarks(state.storedMarks);
+    this.local(tr, true);
     return true;
+  }
+
+  /** A line break inside the block. */
+  private softBreak(): boolean {
+    const at = this.caretAt();
+    if (!this.editor.isEditable) return false;
+    if (!at || at.entry.kind !== "text" || at.node.attrs.kind === "heading") return this.enter();
+    const { kind } = at.node.attrs;
+    const indent = kind === "quote" ? "> " : kind === "list_item" ? " ".repeat(this.leadOf(at.index).replace(/\[[ xX]\]\s*$/, "").length)
+      : kind === "list_paragraph" ? this.leadOf(at.index) : "";
+    const { state } = this.editor;
+    const br = this.editor.schema.nodes.inlineAtom.create({ node: { t: "br" }, raw: `  \n${indent}` });
+    this.local(state.tr.replaceSelectionWith(br, false));
+    return true;
+  }
+
+  /** ``` and --- typed on a line of their own become the block they stand for. */
+  private fromLine(tr: Transaction, index: number, rule: EnterRule, rest: Fragment): void {
+    const { schema } = this.editor;
+    const start = offsetOf(tr.doc, index);
+    const end = start + tr.doc.child(index).nodeSize;
+    if (rule.type === "code") {
+      const code = rest.textBetween(0, rest.size, "", "");
+      const node = schema.nodes.codeUnit.create({ info: rule.info }, code ? [schema.text(code)] : []);
+      tr.replaceWith(start, end, node);
+      this.entries.splice(index, 1, newEntry("code", null));
+      this.caret(tr, index, 0);
+      return;
+    }
+    tr.replaceWith(start, end, [schema.nodes.atomUnit.create({ kind: "rule" }), schema.nodes.textUnit.create({ ...PARAGRAPH }, rest)]);
+    this.entries.splice(index, 1, { ...newEntry("atom", null), raw: rule.raw }, newEntry("text", ""));
+    this.caret(tr, index + 1, 0);
+  }
+
+  /** The last line of a formula or a table typed line by line: the lines become that one block. */
+  private closeLines(tr: Transaction, index: number, text: string, offset: number): boolean {
+    if (offset !== text.length || !/^\$\$$|\|$/.test(text)) return false;
+    let first = index;
+    const isLine = (i: number) => this.entries[i]?.kind === "text" && tr.doc.child(i).attrs.kind === "paragraph";
+    while (first > 0 && index - first < 200 && isLine(first - 1)) first -= 1;
+    if (!isLine(index)) return false;
+    const lines = Array.from({ length: index - first + 1 }, (_unused, i) => textAndMarks(tr.doc.child(first + i)).text);
+    const rule = linesRule(lines);
+    if (!rule || lines.slice(rule.from).some((line) => line.includes(ATOM))) return false;
+    first += rule.from;
+    tr.replaceWith(offsetOf(tr.doc, first), offsetOf(tr.doc, index + 1), this.editor.schema.nodes.atomUnit.create({ kind: atomKind(rule.raw) }));
+    this.entries.splice(first, index - first + 1, { ...newEntry("atom", null), raw: rule.raw });
+    this.insertAt(tr, first + 1, PARAGRAPH, "");
+    this.caret(tr, first + 1, 0);
+    return true;
+  }
+
+  private toParagraph(index: number): void {
+    const { state } = this.editor;
+    const tr = this.lines(index, index);
+    const { selection } = state;
+    this.outdentChildren(tr, index, PARAGRAPH);
+    this.retype(tr, index, PARAGRAPH, "");
+    this.caret(tr, index, selection.$from.parentOffset);
+    this.local(tr, true);
   }
 
   backspace(): boolean {
     if (!this.editor.isEditable) return false;
-    const cross = this.crossRange(this.editor.state.selection);
-    if (cross) {
-      this.replaceCrossUnit(cross, "");
+    const { state } = this.editor;
+    if (state.selection instanceof BlockSelection) {
+      this.deleteSelection();
       return true;
     }
-    const found = this.selectionAt("start");
-    if (!found) return false;
-    const entry = this.entries[found.index];
-    if (entry?.kind === "pending" && this.editor.state.doc.child(found.index).content.size === 0) {
-      this.removePending(found.index);
+    const at = this.caretAt();
+    if (!at || at.offset > 0) return false;
+    const { index, entry, node } = at;
+    const undo = this.converted;
+    if (undo && undo.entry === entry && undo.doc.eq(state.doc)) {
+      // The shortcut was not meant: the characters stay as they were typed.
+      this.converted = null;
+      const tr = state.tr;
+      this.retype(tr, index, undo.attrs, leadFor(undo.attrs));
+      this.local(tr.insertText(undo.typed, tr.selection.from));
       return true;
     }
-    void this.flush().then(() => this.join("start"));
+    if (entry.kind === "code") {
+      if (node.content.size) return true;
+      const tr = state.tr;
+      this.take(tr, index, index);
+      this.insertAt(tr, index, PARAGRAPH, "");
+      this.caret(tr, index, 0);
+      this.local(tr, true);
+      return true;
+    }
+    const { kind, level } = node.attrs;
+    if (kind === "list_item" && level > 0) {
+      const tr = this.lines(index, index);
+      if (this.indentItems(tr, index, index, -1)) { this.local(tr, true); return true; }
+    }
+    if (kind !== "paragraph") {
+      this.toParagraph(index);
+      return true;
+    }
+    if (index === 0) return true;
+    this.join(index - 1, index, true);
     return true;
   }
 
   deleteForward(): boolean {
     if (!this.editor.isEditable) return false;
-    const cross = this.crossRange(this.editor.state.selection);
-    if (cross) {
-      this.replaceCrossUnit(cross, "");
+    if (this.editor.state.selection instanceof BlockSelection) {
+      this.deleteSelection();
       return true;
     }
-    const found = this.selectionAt("end");
-    if (!found) return false;
-    const entry = this.entries[found.index];
-    if (entry?.kind === "pending" && this.editor.state.doc.child(found.index).content.size === 0) return true;
-    void this.flush().then(() => this.join("end"));
+    const at = this.caretAt();
+    if (!at || at.offset < at.node.content.size) return false;
+    if (at.index + 1 < this.entries.length) this.join(at.index, at.index + 1, false);
     return true;
   }
 
-  /** Joins the unit under the cursor with its neighbour (or drops its prefix), once the open edit is saved. */
-  private join(edge: "start" | "end"): void {
-    const found = this.selectionAt(edge);
-    const unit = found?.unit;
-    if (!found || !unit) return;
-    const { hash, start } = unit;
-    void this.enqueue(async () => {
-      await this.save();
-      const base = this.base;
-      if (!base) return;
-      const current = findUnit(base.units, hash, start);
-      if (!current) return;
-      const index = base.units.indexOf(current);
-      const isText = (u: { kind: string }) => TEXT_KINDS.has(u.kind);
-      if (edge === "start") {
-        const steps = joinSteps(base.bytes, base.units, index, isText);
-        if (!steps || steps.length === 0) return;
-        let prev = index - 1;
-        while (prev >= 0 && base.units[prev].kind === "blank") prev -= 1;
-        const restoreByte = prev >= 0 && isText(base.units[prev]) ? base.units[prev].content_end : current.start;
-        await this.commit(steps, CONFLICT_SAVE, restoreByte);
-      } else {
-        const steps = joinNextSteps(base.bytes, base.units, index, isText);
-        if (!steps || steps.length === 0) return;
-        await this.commit(steps, CONFLICT_SAVE, current.content_end);
+  /** Joins two neighbours. Next to a block without text of its own, that block is selected first: the next key removes it. */
+  private join(first: number, second: number, back: boolean): void {
+    const { state } = this.editor;
+    const tr = state.tr;
+    const [a, b] = [this.entries[first], this.entries[second]];
+    const [one, two] = [state.doc.child(first), state.doc.child(second)];
+    const empty = (entry: Entry, node: PMNode) => entry.kind === "text" && node.attrs.kind === "paragraph" && !node.content.size;
+    if (empty(b, two) && back) {
+      this.take(tr, second, second);
+      this.caret(tr, first, one.content.size);
+    } else if (empty(a, one)) {
+      this.take(tr, first, first);
+      this.caret(tr, first, 0);
+    } else if (a.kind !== "text" || b.kind !== "text") {
+      const other = back ? first : second;
+      if (this.entries[other].kind === "code") this.caret(tr, other, back ? one.content.size : 0);
+      else tr.setSelection(new BlockSelection(tr.doc, other, other));
+    } else {
+      this.outdentChildren(tr, second, PARAGRAPH);
+      const texts = [textAndMarks(one).text, textAndMarks(two).text];
+      const at = offsetOf(tr.doc, first) + 1 + one.content.size;
+      this.take(tr, second, second);
+      tr.insert(at, two.content);
+      this.change(() => {
+        const cut = a.map && mapPosition(a.map, texts[0], texts[0].length);
+        a.map = joinMaps(a.map && sliceMap(a.map, 0, cut!), b.map);
+      });
+      this.caret(tr, first, one.content.size);
+    }
+    this.local(tr, true);
+  }
+
+  /**
+   * Tab / Shift+Tab: list items indent or outdent with their children; in a
+   * code block Tab inserts the block's indentation. Elsewhere the key is kept
+   * in the editor so focus never jumps out while typing.
+   */
+  tab(dir: 1 | -1): boolean {
+    if (this.menu) return true;
+    const { state, view } = this.editor;
+    if (!this.editor.isEditable || !view.hasFocus()) return false;
+    const { selection } = state;
+    const { first, last } = this.range();
+    if (!(selection instanceof BlockSelection) && selection.$from.parent.type.name === "codeUnit") {
+      this.indentCode(dir);
+      return true;
+    }
+    const tr = this.lines(first, last);
+    if (this.indentItems(tr, first, last, dir) || tr.docChanged) this.local(tr, true);
+    return true;
+  }
+
+  private indentCode(dir: 1 | -1): void {
+    const { state, view } = this.editor;
+    const { $from, $to, empty, from, to } = state.selection;
+    const code = $from.parent.textContent;
+    const unit = codeIndentUnit(code);
+    const start = $from.start();
+    const toOffset = $to.sameParent($from) ? $to.parentOffset : $from.parentOffset;
+    // Every line the selection touches (or the caret's line).
+    const lineStarts: number[] = [];
+    let at = code.lastIndexOf("\n", $from.parentOffset - 1) + 1;
+    while (at <= toOffset) {
+      lineStarts.push(at);
+      const next = code.indexOf("\n", at);
+      if (next < 0 || next >= toOffset) break;
+      at = next + 1;
+    }
+    const tr = state.tr;
+    if (dir === 1 && empty) tr.insertText(unit, from, to);
+    else for (const line of lineStarts.reverse()) {
+      if (dir === 1) tr.insertText(unit, start + line);
+      else {
+        const cut = codeOutdent(code, line, unit);
+        if (cut) tr.delete(start + line, start + line + cut);
       }
-    });
+    }
+    if (tr.docChanged) view.dispatch(tr);
+  }
+
+  /** Indents the list items among `first..last`, each with the items under it. */
+  private indentItems(tr: Transaction, first: number, last: number, dir: 1 | -1): boolean {
+    const inList = (i: number) => /^(?:list_|task$)/.test(String(tr.doc.maybeChild(i)?.attrs.kind ?? ""));
+    let done = -1;
+    let changed = false;
+    for (let i = first; i <= last; i += 1) {
+      if (tr.doc.child(i).attrs.kind !== "list_item" || i <= done) continue;
+      let from = i;
+      let to = i;
+      while (from > 0 && inList(from - 1)) from -= 1;
+      while (inList(to + 1)) to += 1;
+      // The list as its lines, one for each block.
+      const lines = Array.from({ length: to - from + 1 }, (_unused, k) => `${this.leadOf(from + k)}x`);
+      const starts: number[] = [];
+      lines.reduce((at, line) => { starts.push(at); return at + encoder.encode(line).length + 1; }, 0);
+      const result = listIndent(lines.join("\n"), starts[i - from], dir);
+      if (!result) continue;
+      for (const patch of result.patches) {
+        const index = from + starts.indexOf(patch.startByte);
+        this.reindent(tr, index, (lead) => patch.replacement + lead.slice(patch.endByte - patch.startByte));
+        done = Math.max(done, index);
+      }
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Ctrl+A: the text of the block first, then the whole note. */
+  private selectAll(): boolean {
+    const { state, view } = this.editor;
+    const { selection, doc } = state;
+    const { $from, $to } = selection;
+    const start = $from.depth === 1 ? $from.start() : 0;
+    if ($from.depth === 1 && $from.sameParent($to) && $from.parent.content.size
+      && (selection.from > start || selection.to < $from.end())) {
+      view.dispatch(state.tr.setSelection(TextSelection.create(doc, start, $from.end())).setMeta("frostflake", "local"));
+    } else this.selectBlocks(0, doc.childCount - 1);
+    return true;
+  }
+
+  /** From selected blocks back to a caret, at their start or end. */
+  private collapse(side: 1 | -1): boolean {
+    const { state, view } = this.editor;
+    const { selection } = state;
+    if (!(selection instanceof BlockSelection)) return false;
+    const index = side < 0 ? selection.first : selection.last;
+    const pos = offsetOf(state.doc, index);
+    const node = state.doc.child(index);
+    view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(side < 0 || !node.isTextblock ? pos : pos + node.nodeSize - 1), side))
+      .setMeta("frostflake", "local").scrollIntoView());
+    return true;
+  }
+
+  private extend(dir: 1 | -1): boolean {
+    const { state, view } = this.editor;
+    const { selection } = state;
+    if (!(selection instanceof BlockSelection)) return false;
+    view.dispatch(state.tr.setSelection(new BlockSelection(state.doc, selection.anchorBlock, selection.headBlock + dir))
+      .setMeta("frostflake", "local").scrollIntoView());
+    return true;
+  }
+
+  private arrow(dir: 1 | -1, vertical: boolean): boolean {
+    if (vertical && this.menu) return this.moveMenu(dir);
+    if (this.collapse(dir)) return true;
+    // Below a last block that is code or drawn, down makes room to go on.
+    const { state, view } = this.editor;
+    const last = this.entries.length - 1;
+    if (!vertical || dir < 0 || !this.editor.isEditable || !state.selection.empty || this.entries[last]?.kind === "text"
+      || state.selection.$from.index(0) !== last || !view.endOfTextblock("down")) return false;
+    this.placeCaretAtEnd();
+    return true;
   }
 
   escape(): boolean {
-    // Flush first, blur only after the save settles: blurring synchronously
-    // fires onBlur, which flushes again while the first save is queued, and
-    // the second save re-captures the still-unsaved pending node.
-    void this.flush({ group: true }).finally(() => {
-      this.blurredByEscape = true;
-      this.editor.view.dom.blur();
-      queueMicrotask(() => { this.blurredByEscape = false; });
-    });
+    if (this.collapse(1)) return true;
+    // Flush first, blur only after the save settles.
+    void this.flush({ group: true }).finally(() => { if (!this.editor.isDestroyed) this.editor.view.dom.blur(); });
     return true;
   }
 
@@ -4013,11 +4117,7 @@ class NoteController {
       this.menu = null;
       if (!path) { this.env.changed(); return true; }
       const label = path.replace(/\.md$/i, "");
-      let tr = state.tr.insertText(`[[${label}]]`, menu.from, menu.to);
-      const at = tr.mapping.map(menu.to);
-      tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
-      this.editor.view.dispatch(tr);
-      void this.flush();
+      this.noteLink(`[[${label}]]`, menu.from, menu.to);
       return true;
     }
     const item = filterItems(menu.query, !this.env.host.cardOnly)[menu.selected];
@@ -4116,19 +4216,15 @@ class NoteController {
 
   /** Inserts Markdown at captured document positions (used after an async asset creation). */
   private insertMarkdownAt(markdown: string, from: number, to: number): void {
-    const { doc, tr } = this.editor.state;
+    const { doc } = this.editor.state;
     if (from < 0 || to < from || to > doc.content.size) {
       this.env.changed();
       return;
     }
     this.menu = null;
-    let next = tr.insertText(markdown, from, to);
-    const at = next.mapping.map(to);
-    next = next.setSelection(Selection.near(next.doc.resolve(at)));
-    this.editor.view.dispatch(next);
+    // A task's tag ends with the space the next word goes after.
+    this.insertBlocks(pastedBlocks(markdown), from, to, /\S $/.test(markdown) && !/^(?:#+|[-*+]|\d+\.|>|- \[ \]) $/.test(markdown) ? " " : "");
     this.editor.view.focus();
-    this.env.changed();
-    void this.flush();
   }
 
   /** Creates the file behind an Insert block item; the caller embeds the returned path. */
@@ -4659,7 +4755,12 @@ export default function RichEditor(props: PreviewProps) {
     unitAt: (pos) => controller.unitAt(pos),
     onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
-    editCells: (unit, cells) => controller.editCells(unit, cells),
+    cells: {
+      schema: controller.editor.schema,
+      onTools: (tools) => controller.openCell(tools),
+      undo: () => { controller.undo(); },
+      redo: () => { controller.redo(); },
+    },
     waitForTableWrites: () => controller.waitForTableWrites(),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
@@ -4864,9 +4965,7 @@ export default function RichEditor(props: PreviewProps) {
     } : undefined,
   };
   const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
-  // The block the caret is in, for the phone's block actions.
-  const caretUnit = phone ? controller.entries[controller.editor.state.selection.$from.index(0)]?.unit : null;
-  const caretBlock = caretUnit ? blocks.findIndex(({ unit }) => unit.start === caretUnit.start && unit.hash === caretUnit.hash) : -1;
+  const chosen = controller.chosen();
 
   return (
     <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
@@ -4970,7 +5069,10 @@ export default function RichEditor(props: PreviewProps) {
           {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
             down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
             facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current}
-            onStep={(plan) => controller.editBlockStructure(plan)}
+            onStep={(plan) => {
+              if (plan.op === "move" && controller.selectedWith(unit)) controller.moveBlocks(plan.before && plan.before.start === blocks[index - 1]?.unit.start ? -1 : 1);
+              else controller.editBlockStructure(plan);
+            }}
             onClearFormatting={facts.marked ? () => controller.clearBlockMarks(unit) : undefined}
             onMakeTask={facts.canBeTask ? () => controller.makeTask(unit) : undefined}
             onCopyLink={facts.linkTarget ? () => {
@@ -5017,13 +5119,11 @@ export default function RichEditor(props: PreviewProps) {
       </div>}
       {phone && (host.cardOnly ? formatting : canWrite && base && <PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
         insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => controller.insertNoteLink(path.replace(/\.md$/i, ""))}
-        indent={(direction) => { controller.tab(direction); }} canMove={{ up: caretBlock > 0, down: caretBlock >= 0 && caretBlock + 1 < blocks.length }}
+        indent={(direction) => { controller.tab(direction); }} canMove={controller.canMove()} selected={chosen}
+        select={(change) => controller.choose(change)}
         blockAction={(action) => {
-          const unit = blocks[caretBlock]?.unit;
-          if (!unit) return;
-          if (action === "duplicate" || action === "delete") controller.editBlockStructure({ op: action, units: [unit] });
-          else if (action === "moveUp" && caretBlock > 0) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock - 1].unit });
-          else if (action === "moveDown" && caretBlock + 1 < blocks.length) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock + 2]?.unit ?? null });
+          if (action === "moveUp" || action === "moveDown") controller.moveBlocks(action === "moveUp" ? -1 : 1);
+          else controller.actOnBlocks(action);
         }} />)}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}

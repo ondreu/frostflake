@@ -136,7 +136,9 @@
 .note-table :is(td, th)[data-marked] { background: var(--color-accent-soft); }
 .note-table [data-drop="row"] { box-shadow: inset 0 2px var(--color-accent-ink); }
 .note-table [data-drop="column"] { box-shadow: inset 2px 0 var(--color-accent-ink); }
-.note-table :is(td, th)[contenteditable="true"] { outline: 2px solid var(--color-focus); outline-offset: -2px; white-space: pre-wrap; }
+.note-table :is(td, th) { white-space: pre-wrap; }
+.note-table :is(td, th)[data-editing] { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.cell-text { outline: none; white-space: pre-wrap; }
 .table-handle { position: absolute; z-index: 5; }
 .table-col-handle { inset: 0 0 auto; height: 10px; display: grid; place-items: start center; pointer-events: none; }
 .table-row-handle { inset: 0 auto 0 0; width: 11px; display: grid; place-items: center start; pointer-events: none; }
@@ -199,6 +201,8 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
     border-top: 1px solid var(--color-border); background: var(--color-surface); }
   .table-dock button { flex: 1; display: grid; justify-items: center; gap: 2px; min-height: 48px; padding: 4px; border: 0; border-radius: var(--radius-control); background: none; box-shadow: none; color: var(--color-text); font-size: var(--type-meta); }
   .table-dock .icon { width: 20px; height: 20px; }
+  /* The note's own bar gives way to the table's tools; it keeps its room, so that no line moves. */
+  body:has(> .table-dock) .phone-shell :is(.phone-bar, .phone-foot) { visibility: hidden; }
 }
 
 /* A page from the web: its address and the way out are always in sight, because some sites refuse to be shown here. */

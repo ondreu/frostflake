@@ -1145,3 +1145,5 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
 .new-object-menu [data-apart]::before { content: ""; position: absolute; inset: -4px 10px auto; border-top: 1px solid var(--line); }
 .new-object-menu button[data-new-entry="newType"]::before { top: 0; }
 .new-obj .down-icon { transform: rotate(90deg); width: 13px; height: 13px; }
+.u-reference { margin: 0; font-size: .92em; color: var(--color-text-muted); }
+.u-reference span { color: var(--color-text-secondary); }
