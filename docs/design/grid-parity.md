@@ -11,6 +11,61 @@ byte patch over the table's own byte range; nothing outside that range changes.
 A user coming from the Obsidian *Markdown Spreadsheets* plugin should recognise
 the keys and tools, without giving up our local-first, portable storage.
 
+## Note workbook (December 21 redesign)
+
+**Open grid** opens a document tab in the centre pane. The single-row toolbar
+groups history, Copy and Paste, formatting, row and column actions, and the
+Calculate, Export and More menus. On a narrow pane the toolbar keeps Undo,
+Redo, Copy, Paste and Insert as icons. More holds Delete, Format, Calculate and
+Export. The table header has a dropdown on each column for sorting and
+filtering. Filtering starts in the chosen column and can search all columns.
+The cell bar accepts plain Markdown values or CSV
+body formulas, and Enter and Tab move through the sheet. Closing the Grid
+or switching sheets waits for the current edit. Markdown headers stay
+visible when scrolling, and column edges support resizing and fitting. The
+unfiltered, unsorted grid measures the available viewport and displays enough
+rows and columns to fill it at their current sizes. Scrolling near its right or bottom
+edge adds columns or rows up to 128 columns and 2,000 rows. These empty cells
+are display space until edited.
+
+On a roomy pane, Clipboard formats, Freeze first column, Range, Cells and
+Import move onto the toolbar. On the widest panes, Edit and Conditional
+formatting have direct toolbar buttons. More exposes the commands on narrower panes.
+
+Selection works as in a spreadsheet. Shift+arrows, a mouse drag and Shift+click
+extend the range. Ctrl/Cmd+arrow goes to the end of the filled cells or to the next
+filled one, and never past the data; with Shift it selects. Home, End, Ctrl+Home,
+Ctrl+End, Page Up and Page Down move, Ctrl+A selects the data, and a column letter
+or row number (Ctrl+Space, Shift+Space) selects its line. In a sorted or filtered
+view the keys follow the shown order and a range stays in one row, so that no
+edit reaches rows that are out of sight.
+
+Copy uses TSV. **More → Clipboard formats** also copies the selected range
+as a GFM table or an HTML table with a TSV fallback. The first selected row
+becomes the header of a copied GFM table. Paste reads a clipboard HTML table
+when present, then recognises a standalone GFM table or reads TSV. HTML table
+cells carry bold, italic, strikethrough and code as Markdown markers. A pasted
+range writes through the same single undoable edit as a TSV paste.
+
+The workbook lists the note's Markdown tables and CSV fences in source order.
+A uniquely named nearest heading supplies the sheet name. Sheets that share
+a heading or have none use their numbered Table names. **+ Sheet** and file
+imports append CSV fences under new headings. An XLSX import gives each
+worksheet its own sheet and adjusts internal references when a heading
+needs a distinct name.
+
+CSV formulas can use a sheet qualifier, for example
+`=SUM('Costs'!B2:B3)`. The shared evaluator follows dependencies across the
+note and treats Markdown table cells as plain values. The cell contains the
+formula text and the Grid displays its computed value. Standalone CSV/TSV
+files, external embeds and inline TSV fences retain their formula behaviour.
+
+CSV export takes the current sheet. XLSX export takes every sheet and renders
+bold, italic, strikethrough and inline code as Excel rich text while preserving
+formulas in CSV sheets. XLSX import restores those styles as Markdown markers
+in CSV text. The workbook's Excel codec loads only when an XLSX action uses
+it, and the web service worker caches the codec after its first request. This section supersedes the older full-screen and workbook rows below.
+
 ## Source and licence (inspiration only)
 
 - Public README and manifest of `ondreu/markdown-spreadsheets`, version 0.16.0,

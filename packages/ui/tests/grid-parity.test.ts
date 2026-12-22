@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpFocus,
-  matches, moveFocus, normalizeRange, numeric, parseTsv, pasteCells, rangeCells, rangeValues,
-  toTsv, unescapeCell, usedBounds, type Bounds,
+  calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpEdge, jumpFocus,
+  matches, moveFocus, normalizeRange, numeric, onShownRows, parseTsv, pasteCells, rangeCells, rangeValues,
+  shownRow, toTsv, unescapeCell, usedBounds, type Bounds,
 } from "../src/grid-parity.ts";
 
 const table = [
@@ -28,27 +28,35 @@ test("a shift selection is a rectangle of real cells", () => {
 });
 
 test("arrows move and clamp to the table, never past the header or last cell", () => {
-  const mods = { shift: false, jump: false };
+  const mods = { shift: false };
   assert.deepEqual(moveFocus({ row: 0, column: 0 }, "ArrowLeft", mods, bounds), { row: 0, column: 0 });
   assert.deepEqual(moveFocus({ row: 0, column: 0 }, "ArrowUp", mods, bounds), { row: 0, column: 0 });
   assert.deepEqual(moveFocus({ row: 4, column: 2 }, "ArrowRight", mods, bounds), { row: 4, column: 2 });
   assert.deepEqual(moveFocus({ row: 1, column: 0 }, "ArrowDown", { ...mods, shift: true }, bounds), { row: 2, column: 0 });
 });
 
-test("Ctrl+arrows jump to the used edge; Home and End reach the whole grid", () => {
-  const jump = { shift: false, jump: true };
-  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "ArrowRight", jump, bounds), { row: 2, column: 2 });
-  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "ArrowDown", jump, bounds), { row: 4, column: 1 });
+test("Ctrl+arrows go by the filled cells, as in a spreadsheet, and never past the data", () => {
+  const sheet = [["a", "b", "c"], ["1", "", "3"], ["2", "", ""], ["", "", ""], ["4", "", "5"]];
+  const jump = (row: number, column: number, key: string) => { const to = jumpEdge(sheet, { row, column }, key)!; return [to.row, to.column]; };
+  assert.deepEqual(jump(0, 0, "ArrowDown"), [2, 0], "the end of the filled cells");
+  assert.deepEqual(jump(2, 0, "ArrowDown"), [4, 0], "over a gap to the next filled cell");
+  assert.deepEqual(jump(0, 1, "ArrowDown"), [4, 1], "nothing ahead: the edge of the data");
+  assert.deepEqual(jump(4, 0, "ArrowDown"), [4, 0], "already at the edge");
+  assert.deepEqual(jump(4, 2, "ArrowUp"), [1, 2]);
+  assert.deepEqual(jump(1, 0, "ArrowRight"), [1, 2]);
+  assert.deepEqual(jump(0, 2, "ArrowLeft"), [0, 0]);
+  assert.deepEqual(jump(30, 0, "ArrowDown"), [30, 0], "from an empty cell past the data it stays");
+  assert.deepEqual(jump(30, 0, "ArrowUp"), [4, 0], "and comes back to the data");
+  assert.equal(jumpEdge(sheet, { row: 0, column: 0 }, "Enter"), null);
   assert.deepEqual(jumpFocus("Home", bounds), { row: 0, column: 0 });
   assert.deepEqual(jumpFocus("End", bounds), { row: 4, column: 2 });
-  assert.deepEqual(usedBounds([["a", "b"], ["c"]]), { rows: 2, columns: 2 });
 });
 
 test("Tab, Shift+Tab, Enter and Shift+Enter step through cells", () => {
-  assert.deepEqual(moveFocus({ row: 1, column: 0 }, "Tab", { shift: false, jump: false }, bounds), { row: 1, column: 1 });
-  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Tab", { shift: true, jump: false }, bounds), { row: 1, column: 0 });
-  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Enter", { shift: false, jump: false }, bounds), { row: 2, column: 1 });
-  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "Enter", { shift: true, jump: false }, bounds), { row: 1, column: 1 });
+  assert.deepEqual(moveFocus({ row: 1, column: 0 }, "Tab", { shift: false }, bounds), { row: 1, column: 1 });
+  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Tab", { shift: true }, bounds), { row: 1, column: 0 });
+  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Enter", { shift: false }, bounds), { row: 2, column: 1 });
+  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "Enter", { shift: true }, bounds), { row: 1, column: 1 });
 });
 
 test("the grid claims undo and redo keys before the editor's keymap sees them", () => {
@@ -139,16 +147,29 @@ test("pasting a block past the right or bottom edge writes only cells that exist
   ]);
 });
 
-test("cell focus does not reset the shift-selection anchor", () => {
+test("keyboard range focus preserves its anchor while plain focus updates both endpoints", () => {
   const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
-  const focus = grid.match(/onFocus=\{\(\) => ([^}]+)\}/)?.[1] ?? "";
-  assert.ok(focus.includes("setAt(position)"), `focus must update the active cell: ${focus}`);
-  assert.ok(!focus.includes("setAnchor"), `focus must not reset the range anchor: ${focus}`);
+  assert.match(grid, /movingFocus.current = true;[\s\S]*?\.focus\(\);[\s\S]*?movingFocus.current = false;/);
+  assert.match(grid, /onFocus=\{\(event\) => \{\s*if \(event.target === event.currentTarget && !movingFocus.current\) updateSelection\(position, rangeMode\);/);
+  assert.match(grid, /setAt\(next\);[\s\S]*?if \(!extend\) setAnchor\(next\);/);
 });
 
 test("a range paste starts at the selection's top-left cell", () => {
   const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
-  assert.match(grid, /pasteCells\(bounds, \{ row: selection\.top, column: selection\.left \}/);
+  assert.match(grid, /pasteCells\(target, \{ row: top, column: selection\.left \}/);
+  assert.match(grid, /put\(bounds, selection\.top\)/);
+});
+
+test("in a sorted or filtered view changes go to the rows shown and to no other", () => {
+  const rows = [["Name", "Qty"], ["Seal", "2"], ["Desk", "10"], ["Book", "3"], ["Lamp", "20"]];
+  const paste = (shown: string[][], top: number) => pasteCells({ rows: shown.length, columns: 2 }, { row: top, column: 1 }, [["X"], ["Y"], ["Z"]]);
+  assert.deepEqual(onShownRows(rows, [0, 2, 4], 2, paste), [{ row: 2, column: 1 }, { row: 4, column: 1 }], "the hidden row 3 is left alone");
+  assert.deepEqual(onShownRows(rows, [0, 4, 2, 3, 1], 2, paste).map((cell) => cell.row), [2, 3, 1], "as they stand in the view");
+  assert.deepEqual(onShownRows(rows, [0, 2, 4], 3, paste), [], "nothing starts on a hidden row");
+  assert.equal(shownRow([0, 4, 2], 2), 2);
+  assert.equal(shownRow([0, 4, 2], 1), 2, "the next row shown");
+  assert.equal(shownRow([0, 2], 3), 2, "or the last");
+  assert.equal(shownRow([0], 3), 0);
 });
 
 test("sequential grid writes find the table at its position after its hash changes", () => {

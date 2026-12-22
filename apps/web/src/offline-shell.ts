@@ -10,12 +10,17 @@
  */
 export const NEVER_PRECACHE: readonly string[] = ["signed-out.html"];
 
+/** Large optional workbook assets enter the offline cache on first use. */
+export function isOnDemandWorkbookAsset(path: string): boolean {
+  return /^assets\/(?:exceljs\.min|grid-excel)-[\w-]+\.js$/.test(path);
+}
+
 const STATIC_FILE = /(\.html|\.m?js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.webmanifest)$/;
 
 /** Whether the build-relative `path` (forward slashes) belongs in sw-manifest.json. */
 export function inOfflineShell(path: string): boolean {
   if (path === "sw.js" || path === "sw-manifest.json" || path.endsWith(".map")) return false;
   const name = path.slice(path.lastIndexOf("/") + 1);
-  if (NEVER_PRECACHE.includes(name)) return false;
+  if (NEVER_PRECACHE.includes(name) || isOnDemandWorkbookAsset(path)) return false;
   return STATIC_FILE.test(name);
 }

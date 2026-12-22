@@ -405,21 +405,30 @@ pub fn recalculate_sheet_ex(
     delimiter: Option<char>,
 ) -> Result<Vec<Vec<Option<String>>>, SheetError> {
     let sheet = parse_ex(source, delimiter)?;
-    let header = sheet
-        .rows
-        .first()
-        .map(|row| row.cells.iter().map(|cell| cell.value.clone()).collect())
-        .unwrap_or_default();
-    let mut rows: Vec<Vec<FormulaCell>> = sheet
-        .rows
-        .iter()
-        .skip(1)
+    let table = formula_table(
+        sheet
+            .rows
+            .into_iter()
+            .map(|row| row.cells.into_iter().map(|cell| cell.value).collect())
+            .collect(),
+        true,
+    );
+    let values = pkm_formula::recalculate(&table);
+    Ok(formula_values(&table, values))
+}
+
+fn formula_table(rows: Vec<Vec<String>>, formulas: bool) -> pkm_formula::Table {
+    let mut rows = rows.into_iter();
+    let header = rows.next().unwrap_or_default();
+    let rows: Vec<Vec<FormulaCell>> = rows
         .map(|row| {
-            row.cells
-                .iter()
-                .map(|cell| match cell.value.strip_prefix('=') {
-                    Some(formula) => FormulaCell::Formula(formula.trim().to_owned()),
-                    None => FormulaCell::Plain(cell.value.clone()),
+            row.into_iter()
+                .map(|value| {
+                    if formulas && let Some(formula) = value.strip_prefix('=') {
+                        FormulaCell::Formula(formula.trim().to_owned())
+                    } else {
+                        FormulaCell::Plain(value)
+                    }
                 })
                 .collect()
         })
@@ -428,20 +437,52 @@ pub fn recalculate_sheet_ex(
         FormulaCell::Plain(text) => Some(text.as_str()),
         FormulaCell::Formula(_) => None,
     }));
-    let table = pkm_formula::Table {
+    pkm_formula::Table {
         header,
-        rows: std::mem::take(&mut rows),
+        rows,
         format,
-    };
-    // The header row has no values; keeping it makes row indices match the
-    // sheet the app shows.
-    let mut values: Vec<Vec<Option<String>>> = vec![vec![None; table.header.len()]];
-    values.extend(pkm_formula::recalculate(&table).into_iter().map(|row| {
+    }
+}
+
+fn formula_values(
+    table: &pkm_formula::Table,
+    results: Vec<Vec<Option<pkm_formula::Value>>>,
+) -> Vec<Vec<Option<String>>> {
+    // The header has no formula values. Keep its row index aligned with the grid.
+    let mut values = vec![vec![None; table.header.len()]];
+    values.extend(results.into_iter().map(|row| {
         row.into_iter()
-            .map(|value| value.map(|value| pkm_formula::render(&value, &format)))
+            .map(|value| value.map(|value| pkm_formula::render(&value, &table.format)))
             .collect()
     }));
-    Ok(values)
+    values
+}
+
+/// One named sheet as sent by the workbook view.
+#[derive(serde::Deserialize)]
+pub struct WorkbookSheet {
+    name: String,
+    rows: Vec<Vec<String>>,
+    formulas: bool,
+}
+
+/// Recalculates a whole note workbook using the same evaluator as standalone sheets.
+pub fn workbook_formulas_json(workbook: Vec<WorkbookSheet>) -> String {
+    let tables: Vec<_> = workbook
+        .into_iter()
+        .map(|sheet| (sheet.name, formula_table(sheet.rows, sheet.formulas)))
+        .collect();
+    let named: Vec<_> = tables
+        .iter()
+        .map(|(name, table)| (name.as_str(), table))
+        .collect();
+    let results = pkm_formula::recalculate_workbook(&named);
+    let values: Vec<_> = tables
+        .iter()
+        .zip(results)
+        .map(|((_, table), results)| formula_values(table, results))
+        .collect();
+    serde_json::json!({ "values": values }).to_string()
 }
 
 /// Sheet formula values as JSON: `{"values": [[null|"shown", ...], ...]}`

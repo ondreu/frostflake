@@ -365,10 +365,11 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
 }
 
 /** A CSV/TSV code block in a note: the same grid as a CSV attachment. */
-export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted }: {
+export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted, openWorkbook }: {
   host: NoteHost; notePath: string; unitStart: number; onStatus: (status: string) => void;
   /** Adopts the saved snapshot so the converted table shows without a reload. */
   onConverted?: (saved: Snapshot) => void;
+  openWorkbook?: () => void;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
   const [index, setIndex] = useState<number | undefined>(undefined);
@@ -400,13 +401,17 @@ export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted 
       onStatus(errorMessage(error));
     }
   };
-  return <SheetView host={host} note={note} canWrite blockIndex={index} onNote={setNote} onStatus={onStatus}
+  return <div className="csv-fence-sheet">
+    {openWorkbook && <button type="button" className="icobtn csv-workbook-open" onClick={openWorkbook}
+      aria-label={t("grid.open", "Open grid")} title={t("grid.open", "Open grid")}><Icon name="table" /></button>}
+    <SheetView host={host} note={note} canWrite blockIndex={index} onNote={setNote} onStatus={onStatus}
     onConvertBack={() => {
       void host.csvBlockToTable(note.source, index).then(
         (patch) => { void apply(patch).then(() => setConverted(true)); },
         (error) => onStatus(errorMessage(error)),
       );
-    }} />;
+    }} />
+  </div>;
 }
 
 

@@ -3802,6 +3802,11 @@ fn sheet_formulas(source: String) -> String {
     pkm_core::sheet::sheet_formulas_json(&source)
 }
 
+#[tauri::command]
+fn workbook_formulas(sheets: Vec<pkm_core::sheet::WorkbookSheet>) -> String {
+    pkm_core::sheet::workbook_formulas_json(sheets)
+}
+
 /// Exports an XLSX workbook (values plus formulas); the JSON request is
 /// `{"name", "rows"}`. It never writes a vault file. Test launchers can set
 /// `PKM_TEST_SAVE_FILE` to have the exact bytes written outside the vault,
@@ -5038,6 +5043,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_tasks,
         sheet_grid,
         sheet_formulas,
+        workbook_formulas,
         export_xlsx,
         plan_base_view_edit,
         create_base_file,

@@ -594,17 +594,18 @@ try {
   await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') !== null");
   await window.type(await window.find("xpath", "//dialog[@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
   await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') === null");
-  // A Markdown table's full screen: the grid exposes the same cells and an editable cell bar.
-  await window.click(await window.css('.table-tools button[aria-label="Full screen"]'));
-  await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
+  // The workbook tab exposes the same cells and an editable cell bar.
+  await window.click(await window.css('.table-tools button[aria-label="Open grid"]'));
+  await window.until("return document.querySelector('.workbook-view table[role=grid][aria-label=Table]') !== null");
   // Slice the populated cells: the flat grid shows empty cells past the table.
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody tr')].slice(0, 3).map((row) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent))"),
     [["Part", "Qty"], ["Valve", "2"], ["Pump", "1"]]);
-  assert.deepEqual(await window.run("return [...document.querySelectorAll('dialog[open] .sheet-letter')].slice(0, 2).map((cell) => cell.textContent)"),
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('.workbook-view .sheet-letter')].slice(0, 2).map((cell) => cell.textContent)"),
     ["A", "B"]);
-  await window.until("return document.querySelector('dialog[open] .cell-bar input[aria-label=\"Cell contents\"]')?.readOnly === false");
-  await window.click(await window.find("xpath", "//dialog[@aria-label='Table']//button[normalize-space()='Close']"));
-  await window.until("return document.querySelector('dialog[open][aria-label=Table]') === null");
+  await window.until("return document.querySelector('.workbook-view .cell-bar input[aria-label=\"Cell contents\"]')?.readOnly === false");
+  // WebKitWebDriver does not count a button in the scrolled tab strip as interactable.
+  await window.run(`document.querySelector('button[aria-label^="Close Grid:"]').click()`);
+  await window.until("return document.querySelector('.workbook-view') === null");
   await rm(join(vault, "Embeds"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 
@@ -1292,7 +1293,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const objectsWindow = new Window(session);
   await objectsWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
-  assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj[aria-label=\"New object\"]') === null"), true, "no types, no New object");
+  assert.equal(await objectsWindow.run("return document.querySelector('.side button.new-obj-arrow') === null"), true, "no types, nothing to choose from");
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
   const setValue = async (selector, value) => {
     const element = await objectsWindow.css(selector);
@@ -1348,8 +1349,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
 
   // New object: from the sidebar button, the note is made from the template
   // as soon as a type is picked; no title/frontmatter form appears first.
-  await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
-  await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
+  await objectsWindow.until("return document.querySelector('.side button.new-obj-arrow') !== null");
+  await objectsWindow.click(await objectsWindow.css('.side button.new-obj-arrow'));
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.run("document.querySelector('.new-object-menu button')?.focus()");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
@@ -1377,7 +1378,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, its base, and the property registry are the only changes");
   // A second pick of the same type gets a unique title instead of a refusal
   // form; the explorer's Objects list still opens the base.
-  await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
+  await objectsWindow.click(await objectsWindow.css('.side button.new-obj-arrow'));
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   const second = "People/New Person 2.md";

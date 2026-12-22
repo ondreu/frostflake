@@ -464,12 +464,15 @@ export type TableEdit =
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
 /** Computed display values for a sheet's cells; `null` for a plain cell. */
+export type WorkbookFormulaSheet = { name: string; rows: string[][]; formulas: boolean };
+export type WorkbookFormulas = { values: (string | null)[][][] };
 export type SheetFormulas = { values: (string | null)[][] } | { error: string };
 /** One cell or row edit of a CSV/TSV block in a note. */
 export type CsvBlockEdit =
   | { op: "set_cell"; row: number; column: number; value: string }
   | { op: "insert_row"; row: number; values: string[] }
-  | { op: "delete_row"; row: number };
+  | { op: "delete_row"; row: number }
+  | { op: "replace_rows"; rows: string[][] };
 /** A CSV/TSV fence: its grid, display values and byte range in the note. */
 export type CsvBlockData = {
   start_byte: number; end_byte: number; info: string; delimiter: string;
@@ -1079,6 +1082,7 @@ export interface NoteHost {
   sheet(source: string): Promise<SheetGrid>;
   /** Computed values of the sheet's formulas, shown without writing the CSV. */
   sheetFormulas(source: string): Promise<SheetFormulas>;
+  workbookFormulas?(sheets: WorkbookFormulaSheet[]): Promise<WorkbookFormulas>;
   /** A `csv`/`tsv` fence by index, with its grid and display values. */
   csvBlock(source: string, index: number): Promise<CsvBlockData>;
   /** One byte patch for a cell or row edit inside that block. */

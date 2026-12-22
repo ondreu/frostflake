@@ -517,3 +517,52 @@ fn lookup_matches_exactly_in_an_unsorted_column() {
     // give the last row); the text "20" is not the number 20.
     assert_eq!(results, ["Valve", "Hose", "#N/A", "#N/A", "#N/A"]);
 }
+
+#[test]
+fn workbook_references_resolve_ranges_plain_values_and_cross_sheet_cycles() {
+    use pkm_formula::{Cell, ErrorKind, NumberFormat, Table, Value, recalculate_workbook};
+
+    let table = |rows| Table {
+        header: vec!["Name".into(), "Amount".into(), "Extra".into()],
+        rows,
+        format: NumberFormat::default(),
+    };
+    let costs = table(vec![
+        vec![
+            Cell::Plain("Apples".into()),
+            Cell::Plain("2".into()),
+            Cell::Plain("=1+1".into()),
+        ],
+        vec![Cell::Plain("Pears".into()), Cell::Plain("3".into())],
+    ]);
+    let totals = table(vec![vec![
+        Cell::Formula("SUM('Costs'!B2:B3)".into()),
+        Cell::Formula("Costs!C2".into()),
+        Cell::Formula("'Owner''s Sheet'!A2".into()),
+    ]]);
+    let owner = table(vec![vec![Cell::Formula("Totals!C2".into())]]);
+    let result = recalculate_workbook(&[
+        ("Costs", &costs),
+        ("Totals", &totals),
+        ("Owner's Sheet", &owner),
+    ]);
+    assert_eq!(
+        result[1][0],
+        vec![
+            Some(Value::Number(5.0)),
+            Some(Value::Text("=1+1".into())),
+            Some(Value::Error(ErrorKind::Cycle)),
+        ]
+    );
+    assert_eq!(result[2][0][0], Some(Value::Error(ErrorKind::Cycle)));
+}
+
+#[test]
+fn local_reference_rewrites_leave_cross_sheet_references_intact() {
+    use pkm_formula::rewrite::{Axis, AxisEdit, rewrite_formula};
+
+    assert_eq!(
+        rewrite_formula("'My B2'!B2:B3+B2", AxisEdit::Insert(0), Axis::Row),
+        "'My B2'!B2:B3+B3"
+    );
+}

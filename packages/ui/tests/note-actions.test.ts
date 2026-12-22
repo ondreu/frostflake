@@ -62,3 +62,15 @@ test("other tabs are untouched by a retarget", () => {
   assert.deepEqual(moved[0], tabs[0]);
   assert.equal(moved[1].path, "Links/Renamed.md");
 });
+
+test("a rename keeps the note and its workbook as distinct tabs", () => {
+  const location = { start: 20, hash: "table" };
+  const tabs = [
+    { id: "file:Costs.md", path: "Costs.md", label: "Costs" },
+    { id: "grid:Costs.md", path: "Costs.md", label: "Grid: Costs", workbook: location },
+  ];
+  assert.deepEqual(retargetTabs(tabs, "Costs.md", "Actuals.md", "Actuals", "Grid: Actuals"), [
+    { id: "file:Actuals.md", path: "Actuals.md", label: "Actuals" },
+    { id: "grid:Actuals.md", path: "Actuals.md", label: "Grid: Actuals", workbook: location },
+  ]);
+});
