@@ -1413,8 +1413,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       return entries.length > 0 && <NewObjectButton entries={entries} types={[]} plain={false}
         disabled={busy || !canWrite} onEntry={newEntry} onPick={(type) => setCreating({ type })} onNote={() => {}} />;
     }
+    // Until the host has said which kind of notebook this is, a click would make an untyped note in an object notebook.
     return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
-      disabled={busy || !canWrite} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
+      disabled={busy || !canWrite || notebook === null} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
   }
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
