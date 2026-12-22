@@ -208,11 +208,12 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     let folder = match request.folder.as_deref() {
         Some(folder) => {
             let folder = folder.trim_matches('/');
-            if folder.is_empty()
-                || folder
+            // "" is the root, as in the native vault.
+            if !folder.is_empty()
+                && (folder
                     .split('/')
                     .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
-                || pkm_core::portable::check_relative_path(folder).is_err()
+                    || pkm_core::portable::check_relative_path(folder).is_err())
             {
                 return (
                     status::NOTE_ERROR,
@@ -398,5 +399,34 @@ mod tests {
         assert_eq!(patches.len(), 2, "{plan}");
         assert_eq!(patches[0]["replacement"], "company: Acme\n");
         assert_eq!(patches[1]["replacement"], "\nBody.\n");
+    }
+
+    #[test]
+    fn a_note_from_a_template_can_go_in_the_main_notebook() {
+        let plan = |folder: serde_json::Value| {
+            let (code, output) = plan_note(
+                serde_json::json!({
+                    "title": "Ada", "folder": folder, "body": "", "template": "# {{title}}\n",
+                    "now": {"year": 2026, "month": 12, "day": 22, "hour": 9, "minute": 5, "second": 0}
+                })
+                .to_string()
+                .as_bytes(),
+            );
+            let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+            (code, output)
+        };
+        for root in [
+            serde_json::json!(""),
+            serde_json::json!("/"),
+            serde_json::Value::Null,
+        ] {
+            let (code, output) = plan(root.clone());
+            assert_eq!(code, status::OK, "{root}: {output}");
+            assert_eq!(output["path"], "Ada.md", "{root}");
+        }
+        assert_eq!(plan("People".into()).1["path"], "People/Ada.md");
+        for bad in ["..", "People/../..", ".obsidian", "a//b"] {
+            assert_eq!(plan(bad.into()).1["code"], "unsafe_path", "{bad}");
+        }
     }
 }
