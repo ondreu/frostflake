@@ -13,7 +13,7 @@ import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
-import { listenForSharedText } from "./share";
+import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { WindowBar } from "./window-bar";
@@ -122,7 +122,7 @@ function App({ vault, mobile, joining, nativeChrome }: {
     searchExtras={(context) => <SearchPanel open={context.openPath} busy={context.busy} />}
     syncChanges={syncChanges} syncedVault={syncChanges !== undefined}
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
-    onShare={listenForSharedText}
+    onCaptures={mobile ? watchCaptures : undefined}
     onFileDrop={listenForFileDrop}
     settings={(context) => [{
       id: "vault", name: "Vault", icon: "folder",
@@ -160,6 +160,10 @@ if (joining || welcomeRequested) {
 }
 void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
   let vault = current;
+  if (platform.mobile) {
+    startPhoneNative();
+    if (!vault) void collectCaptures().catch(() => undefined);
+  }
   // Open the most recent vault at launch; the welcome screen is for none.
   if (!vault && !platform.mobile && !joining && !welcomeRequested) {
     try {

@@ -305,7 +305,7 @@ impl FileStateStore {
             .truncate(false)
             .write(true)
             .open(store.root.join("owner.lock"))?;
-        match lock.try_lock() {
+        match pkm_vault_fs::file_lock::try_lock(&lock) {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => {
                 return Err(io::Error::new(

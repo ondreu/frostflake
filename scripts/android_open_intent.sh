@@ -3,9 +3,9 @@
 # FileProvider, its cache-path, and the FrostflakeOpener JavaScript bridge that
 # the webview calls for an attachment (attachments.rs `open_external` returns
 # {"how":"android","path","mime"} on Android). Run it after
-# `tauri android init` and scripts/android_share_intent.sh (which declares
+# `tauri android init` and scripts/android_capture.sh (which may declare
 # onWebViewCreate; this script adds the bridge to it or declares it when the
-# share script has not run). It is idempotent.
+# capture script has not run). It is idempotent.
 #
 # Vaults live in the app's data folder (`Context.getDataDir()/vaults`), outside
 # the files folder a FileProvider can serve directly, so the bridge copies the
@@ -163,7 +163,7 @@ if "FrostflakeOpener(this)" not in source:
         raise SystemExit("MainActivity.kt has no android.os.Bundle import to anchor WebView")
     bridge_line = '        webView.addJavascriptInterface(FrostflakeOpener(this), "FrostflakeOpener")'
     if re.search(r"super\.onWebViewCreate\(webView\)", source):
-        # The share script declares onWebViewCreate: add the bridge after its super call.
+        # The capture script may have declared onWebViewCreate: add the bridge after its super call.
         source = re.sub(r"(super\.onWebViewCreate\(webView\)[^\n]*)", r"\1\n" + bridge_line, source, count=1)
     else:
         source = source.rstrip()

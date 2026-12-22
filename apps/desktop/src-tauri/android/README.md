@@ -1,0 +1,7 @@
+# Android sources
+
+Kotlin and resources for the parts of the Android app that run without the
+app's page: quick capture, the share target, the camera and the home screen
+widget. `tauri android init` generates the project under `gen/android` (not
+committed); `scripts/android_capture.sh` copies this folder into it and adds
+the manifest entries. The Rust half is `src/captures.rs`.

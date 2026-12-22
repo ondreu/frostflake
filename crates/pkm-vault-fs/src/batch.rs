@@ -510,7 +510,7 @@ impl BatchStore {
         if self.bounded_lock_wait {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             loop {
-                match lock.try_lock() {
+                match crate::file_lock::try_lock(&lock) {
                     Ok(()) => break,
                     Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
                         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -519,14 +519,14 @@ impl BatchStore {
                     // fall through to the blocking lock instead of failing
                     // the write (BUG-D2, desktop-explore).
                     Err(fs::TryLockError::WouldBlock) => {
-                        lock.lock()?;
+                        crate::file_lock::lock(&lock)?;
                         break;
                     }
                     Err(error) => return Err(error.into()),
                 }
             }
         } else {
-            lock.lock()?;
+            crate::file_lock::lock(&lock)?;
         }
         Ok(Some(lock))
     }

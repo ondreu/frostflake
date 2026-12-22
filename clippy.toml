@@ -1,0 +1,8 @@
+# Not implemented on Android, where they always fail: every batch write did.
+disallowed-methods = [
+  { path = "std::fs::File::lock", reason = "fails on Android; use pkm_vault_fs::file_lock::lock" },
+  { path = "std::fs::File::lock_shared", reason = "fails on Android; add it to pkm_vault_fs::file_lock" },
+  { path = "std::fs::File::try_lock", reason = "fails on Android; use pkm_vault_fs::file_lock::try_lock" },
+  { path = "std::fs::File::try_lock_shared", reason = "fails on Android; add it to pkm_vault_fs::file_lock" },
+  { path = "std::fs::File::unlock", reason = "fails on Android; use pkm_vault_fs::file_lock::unlock" },
+]

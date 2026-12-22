@@ -26,7 +26,7 @@ const today = () => {
 };
 
 /** The phone's formatting toolbar for the note itself: shown on the keyboard while the note has focus. */
-export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkNote, attach, comment, clearMarks, undo, redo,
+export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkNote, attach, photo, comment, clearMarks, undo, redo,
   canUndo, canRedo, openBlockMenu, current, active = [], suggest, indent, blockAction, canMove }: {
   root: RefObject<HTMLElement | null>;
   mark: (name: FormatMark) => void;
@@ -36,6 +36,8 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   applyLink: (url: string, embed: boolean) => void;
   linkNote: (path: string) => void;
   attach?: (files: File[]) => void;
+  /** Opens the camera; its photo goes to the caret. */
+  photo?: () => void;
   comment?: () => void;
   clearMarks: () => void;
   undo: () => void;
@@ -74,12 +76,14 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
       { id: "outdent", name: t("format.outdent", "Outdent"), label: <Icon name="chevron" className="back-icon" />, run: () => indent(-1) },
       { id: "indent", name: t("format.indent", "Indent"), label: icon("chevron"), run: () => indent(1) },
       ...(attach ? [{ id: "image", name: t("format.attachment", "Insert image or file"), label: icon("image"), run: () => file.current?.click() }] : []),
+      ...(photo ? [{ id: "photo", name: t("format.photo", "Take a photo"), label: icon("camera"), run: photo }] : []),
       ...(comment ? [{ id: "comment", name: t("comments.onSelection", "Comment on selection"), label: icon("comment"), run: comment }] : []),
       { id: "redo", name: t("format.redo", "Redo"), label: icon("redo"), disabled: !canRedo, run: redo },
     ],
   ];
   const close = () => setSheet(null);
   const inserts: SheetItem[] = [
+    ...(photo ? [{ id: "photo", label: t("format.photo", "Take a photo"), icon: "camera" as const, onSelect: photo }] : []),
     ...(attach ? [{ id: "image", label: t("format.imageOrFile", "Image or file"), icon: "image" as const, onSelect: () => file.current?.click() }] : []),
     { id: "embed", label: t("format.embed", "Insert embed"), icon: "panel", onSelect: () => window.setTimeout(() => setSheet("embed"), 0) },
     ...INSERTS.flatMap((id): SheetItem[] => {

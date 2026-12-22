@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Checks what scripts/android_capture.sh does to a generated project: twice in
+# any order with the other helpers gives one of each part, and every class and
+# resource the manifest names is there.
+set -euo pipefail
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+code="$root/app/src/main/java/cz/frostflake/desktop"
+manifest="$root/app/src/main/AndroidManifest.xml"
+mkdir -p "$code"
+cat > "$manifest" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+        </activity>
+    </application>
+</manifest>
+XML
+cat > "$code/MainActivity.kt" <<'KT'
+package cz.frostflake.desktop
+
+import android.os.Bundle
+
+class MainActivity : TauriActivity() {
+}
+KT
+scripts/android_capture.sh "$root" >/dev/null
+scripts/android_open_intent.sh "$root" >/dev/null
+scripts/android_capture.sh "$root" >/dev/null
+python3 - "$manifest" "$code" "$root/app/src/main/res" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+manifest, code, res = map(Path, sys.argv[1:])
+android = "{http://schemas.android.com/apk/res/android}"
+app = ET.parse(manifest).getroot().find("application")
+names = [part.get(android + "name") for part in app]
+for name in (".CaptureActivity", ".PhotoActivity", ".CaptureWidget", ".CaptureJob", ".CaptureFiles", ".FrostflakeOpenProvider"):
+    assert names.count(name) == 1, (name, names)
+sources = "\n".join(path.read_text() for path in code.glob("*.kt"))
+for name in names:
+    assert re.search(rf"class {name[1:]}\b", sources), name
+capture = next(part for part in app if part.get(android + "name") == ".CaptureActivity")
+actions = {action.get(android + "name") for action in capture.iter("action")}
+assert actions == {"android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"}, actions
+exported = {part.get(android + "name") for part in app if part.get(android + "exported") == "true"}
+assert exported == {".MainActivity", ".CaptureActivity"}, exported
+# The camera app does the photographing: declaring the permission would make Android ask for it.
+assert "android.permission.CAMERA" not in manifest.read_text()
+main = (code / "MainActivity.kt").read_text()
+assert main.count("CaptureBridge.attach(") == 1 and main.count("override fun onWebViewCreate") == 1, main
+
+text = manifest.read_text() + sources + "".join(path.read_text() for path in res.rglob("frostflake*.xml"))
+values = (res / "values/frostflake_capture.xml").read_text()
+for kind, name in set(re.findall(r"(?:@|R\.)(string|color|drawable|layout|xml)[/.](frostflake\w+)", text)):
+    if name in ("frostflake_paths",):
+        continue
+    found = f'name="{name}"' in values if kind in ("string", "color") else (res / kind / f"{name}.xml").is_file()
+    assert found, f"{kind}/{name} is missing"
+night = set(re.findall(r'<color name="(\w+)"', (res / "values-night/frostflake_capture.xml").read_text()))
+assert night == set(re.findall(r'<color name="(\w+)"', values)), "a colour lacks its dark or light value"
+PY
+echo "Android capture project check passed"

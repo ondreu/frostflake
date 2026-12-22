@@ -1,6 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { phoneNative } from "./phone-native.ts";
 import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
@@ -699,6 +700,20 @@ function FilesPage() {
   );
 }
 
+/** On the phone app: puts quick capture on the home screen, so writing is one tap away. */
+function CaptureWidgetRow() {
+  const [manual, setManual] = useState(false);
+  const native = phoneNative();
+  if (!native) return null;
+  const label = t("settings.inbox.widget", "Quick capture on the home screen");
+  return <Row title={label} hint={manual
+    ? t("settings.inbox.widgetManual", "This home screen cannot be asked. Touch and hold an empty place on it, choose Widgets, then Frostflake.")
+    : t("settings.inbox.widgetHint", "One tap to write or photograph something into the Inbox, also with the app closed.")}>
+    <button type="button" className="secondary" aria-label={`${t("common.add", "Add")}: ${label}`}
+      onClick={() => void native.addWidget().then((asked) => setManual(!asked), () => setManual(true))}>{t("common.add", "Add")}</button>
+  </Row>;
+}
+
 function InboxPage() {
   const { settings, update } = useSettings();
   const inbox = t("settings.inbox.show", "Show the inbox"), processing = t("settings.inbox.processing", "Processing a capture");
@@ -721,6 +736,7 @@ function InboxPage() {
       <input aria-label={folder} value={settings.inboxFolder} disabled={settings.inboxProcessing !== "move"}
         onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
     </Row>
+    <CaptureWidgetRow />
   </SetCard>;
 }
 

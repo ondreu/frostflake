@@ -33,6 +33,7 @@ mod conventions;
 mod daily;
 mod digest;
 mod durable;
+pub mod file_lock;
 pub mod folders;
 mod inbox;
 mod link_update;

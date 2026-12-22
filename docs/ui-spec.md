@@ -397,6 +397,18 @@ thing at a time. Android and the mobile web share it. Styles: `phone.css`.
 - **Add**: with an Inbox, quick capture in one field; unsent text stays on the
   device until it is saved. Below it, the other things to create. Without an
   Inbox the button opens that list.
+- **Quick capture outside the app** (Android): one tap on the home screen
+  widget, or a long press on the app's icon, opens a small native sheet with
+  the keyboard up; the page does not start. It names the notebook it saves to.
+  Save, Back and a tap outside all save; only the cross throws away, after
+  asking. Text and files shared from other apps open the same sheet. Until a
+  capture is in the Inbox it stays on the phone, and the message after closing
+  says which of the two happened. Settings → Inbox puts the widget on the home
+  screen.
+- **Photo** (Android): in the capture sheet the camera button takes a photo
+  into the capture. In a note, Insert → Take a photo puts it at the caret, in
+  Preview and in Source (second toolbar row). If the note cannot take it, it goes to the
+  Inbox and the status says so.
 - **Back**: keyboard, then sheet, then the previous note, then the screen the
   note was opened from, then Home, then out of the app.
 - **Graph, Canvas**: full screen. **Settings**: full screen, search and the

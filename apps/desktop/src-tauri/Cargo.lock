@@ -4900,6 +4900,7 @@ dependencies = [
  "pkm-excalidraw",
  "pkm-image",
  "pkm-import",
+ "pkm-inbox",
  "pkm-mermaid",
  "pkm-mesh",
  "pkm-mesh-iroh",

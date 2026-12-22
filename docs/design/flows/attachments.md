@@ -58,11 +58,10 @@ Getting content in today:
   limit in the message). Reads cap at 64 MiB; text at 2 MiB. An over-limit
   import in a multi-file paste stops at the first failure and earlier files
   stay imported with their embeds already inserted.
-- **Share to app (Android)**: `ACTION_SEND` text/* only; the Kotlin bridge
-  (`scripts/android_share_intent.sh`) forwards the text as a `pkm-share`
-  event and `save_shared_text` creates `Shared <time>.md` at the vault root.
-  Binary streams (`ACTION_SEND` with `EXTRA_STREAM`, `ACTION_SEND_MULTIPLE`)
-  are not handled; nothing tells the sender why.
+- **Share to app (Android)**: text and files open the native capture sheet and
+  land in the Inbox, also with the app closed
+  (`docs/design/flows/daily-inbox.md`, "Quick capture on Android"). A file over
+  64 MiB or one that cannot be read is named in the capture.
 - **Importing a folder of Markdown**: no flow. The welcome screen opens a
   folder in place (desktop) or creates an empty vault (web); there is no way
   to copy a folder from another app into the current vault. On the web there

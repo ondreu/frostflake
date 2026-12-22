@@ -8,6 +8,7 @@ import { AttachmentSections, CustomiseSections, InfoSection, NoteSections, PeekM
 import { jumpInSource, OutlineSection } from "./outline-section";
 import { BacklinkChip, BacklinkCount, linksAndInfo, NoteSheet } from "./note-sheet";
 import { PhoneAdd } from "./phone-capture";
+import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { PhoneQuick, type HomeParts } from "./phone-home";
 import type { SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
@@ -116,8 +117,8 @@ export type EditorProps = {
   settings?: (context: PanelContext) => SettingsSection[];
   /** Advances only when a sync round writes notes; idle rounds leave it alone. */
   syncChanges?: number;
-  /** Listen for text shared from another app; the callback opens the saved note. */
-  onShare?: (open: (path: string) => void) => () => void;
+  /** Listen for captures saved outside the page (phone app); the problem says why one still waits. */
+  onCaptures?: (changed: (problem: string | null) => void) => () => void;
   /** Listen for system file drops (desktop); the callback receives imported paths and a refresh. */
   onFileDrop?: (onImported: (path: string) => void) => () => void;
 };
@@ -316,7 +317,7 @@ function LineWidthControl() {
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
-  sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
+  sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onFileDrop, syncChanges }: EditorProps) {
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
@@ -1160,9 +1161,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     };
   }, [hasNote]);
 
-  const openPathRef = useRef(openPath);
-  openPathRef.current = openPath;
-  useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
+  // Captures made outside the page (the phone's capture screen, a share) landed in the Inbox.
+  useEffect(() => onCaptures?.((problem) => { refreshFiles(); if (problem) setStatus(problem); }), [onCaptures, refreshFiles]);
   // System file drops (desktop): imports already landed natively; refresh
   // the tree and say where each file went.
   useEffect(() => onFileDrop?.((path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }), [onFileDrop, refreshFiles]);
@@ -1325,6 +1325,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
   const objectEntries = () => newMenuEntries(canCreateObject ? objects.types : [], lastObjectType(),
     { drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
+  async function sourcePhoto(insert: (text: string) => Promise<boolean>) {
+    const native = phoneNative();
+    if (!native || !note) return;
+    try {
+      const where = await photoIntoNote(native, note.path, insert);
+      if (where) refreshFiles();
+      if (where === "inbox") setStatus(t("capture.photoInbox", "The photo is in your Inbox."));
+    } catch (problem) { setStatus(errorMessage(problem)); }
+  }
   /** What the phone's add button can create. */
   const phoneItems = (): SheetItem[] => !canWrite ? [] : objectShell
     ? objectEntries().map((entry) => ({ id: entry.kind === "type" ? `type:${entry.type}` : entry.kind, label: entry.label,
@@ -1343,6 +1352,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ownTitle: phoneNote && !isSheet(note.path) && !isCanvas(note.path) && !drawing,
     links: phoneNote ? { open: () => setNoteSheet(true), count: <BacklinkCount host={host} path={note.path} revision={note.revision} refresh={filesVersion} /> }
       : shownAttachment ? { open: () => setNoteSheet(true), count: null } : undefined,
+    sourcePhoto: phoneNote && canWrite && phoneNative() ? (insert) => void sourcePhoto(insert) : undefined,
     explorerMenu: canWrite && !objectShell ? ([
       ["newNote", t("explorer.newNote", "New note"), "file", true], ["newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file", true],
       ["newBase", t("bases.newBase", "New base"), "table", !!host.createBaseFile], ["newFolder", t("files.newFolder", "New folder"), "folder", true],

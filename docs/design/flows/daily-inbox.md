@@ -396,6 +396,38 @@ existing template surfaces.
    Daily notes) still wins in the UI; `appliedDailySettings` value
    equality keeps the conventions panel's preview honest.
 
+### Quick capture on Android
+
+Added December 22, 2026. The rule: a capture is on disk before anything else
+happens to it, and leaves its queue only once its note is in the vault.
+
+1. `CaptureActivity` (`apps/desktop/src-tauri/android`) is a native screen of
+   its own, so it does not wait for the page. Every change goes to
+   `files/captures/<id>/`: the text as it is typed, a photo written there by
+   the camera app itself, a shared file copied there.
+2. Closing the screen marks the entry ready. `captures.rs`, called through JNI
+   without the page, writes it to the Inbox of the writable vault opened last,
+   through the same `capture_note` as every other surface, then removes it.
+3. A save that is cut short runs again. The capture's own time makes the batch
+   id the same, so the note is replayed and not written twice; `state.json`
+   names the vault and the files already imported.
+4. An entry that nobody has on screen (the app was killed) is saved as it is:
+   at the next capture, when the app opens, or by a job after 15 minutes.
+   An entry whose camera is still open is left alone.
+5. An entry that cannot be read is reported and kept, never treated as empty.
+
+A photo for an open note takes the same road: `PhotoActivity` puts it in the
+queue, the page inserts the embed, and the entry is removed when the note with
+it is saved. Otherwise it becomes an Inbox capture.
+
+The camera is the phone's own app, so Frostflake asks for no camera
+permission. The page reaches the native side through a message listener bound
+to the app's own origin and main frame; pages embedded in notes cannot call it.
+
+Limits: the attachment folder setting is copied for these saves whenever the
+app is opened; the notes sync when the app next runs; captures go to the
+`Inbox` folder also when "Show the inbox" is off.
+
 ### Parity table
 
 | Journey step | Desktop (Tauri) | Web (browser) | Phone (web/PWA + Android shell) | MCP |

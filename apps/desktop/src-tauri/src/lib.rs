@@ -13,6 +13,7 @@ macro_rules! log_line {
 
 mod attachments;
 mod backup_settings;
+mod captures;
 mod drafts;
 mod durable_file;
 mod imports;
@@ -680,135 +681,84 @@ async fn resolve_citation(
     vault_task(move || vault.resolve_citation(&citation)).await
 }
 
-/// Saves text shared by another Android app as a note at the vault root.
-/// The share target names the note from the current time; the editor opens it
-/// through the `pkm-share` event once the command returns the path.
+/// Moves the captures waiting on this device into the Inbox (see
+/// `captures.rs`) and reports what was saved since the page last asked,
+/// including what the capture screen saved while the page was away. The page
+/// calls it at start and whenever it comes back to the front, with the device
+/// settings a save needs later without it.
 #[tauri::command]
-async fn save_shared_text(
+async fn collect_captures(
     session: tauri::State<'_, Session>,
-    text: String,
-) -> Result<String, CommandError> {
-    let session = session.current()?;
-    require_writable(&session)?;
-    let text = text.trim();
-    if text.is_empty() {
-        return Err(CommandError::Failed {
-            code: "empty_share",
-            message: "There is no text to save.".into(),
-        });
+    config: tauri::State<'_, AppConfig>,
+    settings: captures::CaptureSettings,
+) -> Result<captures::Collected, CommandError> {
+    let (dir, data) = (config.dir.clone(), config.data.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = captures::write_settings(&data, &settings) {
+            log_line!("pkm-desktop: capture settings were not saved: {error}");
+        }
+        captures::collect_for_page(&dir, &data)
+    })
+    .await
+    .map_err(|error| worker_failed("collect_captures", &error))?;
+    if !result.saved.is_empty()
+        && let Some(open) = session.get()
+    {
+        open.wrote();
     }
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|time| time.as_millis())
-        .unwrap_or(0);
-    let path = format!("Shared {stamp}.md");
-    let request = BatchRequest {
-        batch_id: format!("share-{stamp}"),
-        items: vec![BatchItem {
-            item_id: "share".into(),
-            path: path.clone(),
-            operation: BatchOperation::Create {
-                source: format!("{text}\n"),
-                create_folders: false,
-            },
-        }],
-        reason: Some("Shared into the app".into()),
-        now: None,
-        time_zone: None,
-    };
-    let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.apply_batch(request)).await?;
-    session.wrote();
-    result
-        .items
-        .first()
-        .map(|item| item.path.clone())
-        .ok_or_else(|| CommandError::Failed {
-            code: "share_failed",
-            message: "The shared note was not created.".into(),
-        })
+    Ok(result)
 }
 
-/// Saves files shared by another Android app (ACTION_SEND / SEND_MULTIPLE
-/// with a stream) as attachments, then opens a note that links them — the
-/// same landing a paste gives. Each file is base64 from the bridge; the
-/// vault write path plans the folder and unique names and never overwrites.
+/// Imports the photo just taken for the open note and returns its embed. The
+/// photo stays in the capture queue until `release_photo`, so if the note
+/// never gets it, the Inbox does.
 #[tauri::command]
-async fn save_shared_files(
+async fn import_photo(
     session: tauri::State<'_, Session>,
-    files: Vec<ImportFolderFile>,
+    config: tauri::State<'_, AppConfig>,
+    id: String,
+    note_path: Option<String>,
 ) -> Result<String, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
-    if files.is_empty() {
-        return Err(CommandError::Failed {
-            code: "empty_share",
-            message: "There is no file to save.".into(),
-        });
-    }
-    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
-    for file in files {
-        let bytes = decode_base64(&file.bytes_base64)?;
-        // The bridge hands over a display name; the vault planner refuses
-        // anything that is not one plain name, like every other import.
-        let name = file
-            .path
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(&file.path)
-            .to_owned();
-        decoded.push((name, bytes));
-    }
     let vault = Arc::clone(&session.vault);
-    let receipts = vault_task(move || {
-        let mut receipts = Vec::with_capacity(decoded.len());
-        for (name, bytes) in &decoded {
-            receipts.push(vault.import_attachment_limited(
-                bytes,
-                name,
-                None,
-                None,
-                64 * 1024 * 1024,
-            )?);
-        }
-        Ok::<_, VaultError>(receipts)
+    let vault_id = session.info().id.unwrap_or_default();
+    let data = config.data.clone();
+    let embed = tauri::async_runtime::spawn_blocking(move || {
+        captures::import_photo(&vault, &vault_id, &data, &id, note_path.as_deref())
     })
-    .await?;
+    .await
+    .map_err(|error| worker_failed("import_photo", &error))?
+    .map_err(|message| failed("photo_failed", message))?;
     session.wrote();
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|time| time.as_millis())
-        .unwrap_or(0);
-    let path = format!("Shared {stamp}.md");
-    let body: Vec<String> = receipts
-        .iter()
-        .map(|receipt| receipt.embed.clone())
-        .collect();
-    let request = BatchRequest {
-        batch_id: format!("share-files-{stamp}"),
-        items: vec![BatchItem {
-            item_id: "share".into(),
-            path: path.clone(),
-            operation: BatchOperation::Create {
-                source: format!("{}\n", body.join("\n\n")),
-                create_folders: false,
-            },
-        }],
-        reason: Some("Shared into the app".into()),
-        now: None,
-        time_zone: None,
-    };
-    let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.apply_batch(request)).await?;
-    session.wrote();
-    result
-        .items
-        .first()
-        .map(|item| item.path.clone())
-        .ok_or_else(|| CommandError::Failed {
-            code: "share_failed",
-            message: "The shared note was not created.".into(),
-        })
+    Ok(embed)
+}
+
+/// The note holding the photo's embed is saved: the queue's copy can go.
+#[tauri::command]
+fn release_photo(config: tauri::State<'_, AppConfig>, id: String) -> Result<(), CommandError> {
+    captures::release_photo(&config.data, &id)
+        .map_err(|error| failed("photo_failed", error.to_string()))
+}
+
+/// The note could not take the photo: it becomes an Inbox capture.
+#[tauri::command]
+async fn photo_to_inbox(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    id: String,
+) -> Result<captures::Collected, CommandError> {
+    let (dir, data) = (config.dir.clone(), config.data.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        captures::set_live(&id, false);
+        captures::collect(&dir, &data)
+    })
+    .await
+    .map_err(|error| worker_failed("photo_to_inbox", &error))?;
+    if let Some(open) = session.get() {
+        open.wrote();
+    }
+    Ok(result)
 }
 
 /// The daily note of `date` (YYYY-MM-DD), opened or created through the shared
@@ -4972,8 +4922,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         search,
         resolve_citation,
         preview_batch,
-        save_shared_text,
-        save_shared_files,
+        collect_captures,
+        import_photo,
+        release_photo,
+        photo_to_inbox,
         apply_batch,
         plan_folder,
         apply_folder,
@@ -5491,6 +5443,7 @@ mod closed_stderr_tests {
             ("main.rs", include_str!("main.rs")),
             ("panic_log.rs", include_str!("panic_log.rs")),
             ("attachments.rs", include_str!("attachments.rs")),
+            ("captures.rs", include_str!("captures.rs")),
             ("drafts.rs", include_str!("drafts.rs")),
             ("durable_file.rs", include_str!("durable_file.rs")),
             ("secret_store.rs", include_str!("secret_store.rs")),
