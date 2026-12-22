@@ -5,7 +5,7 @@ import type { HomeParts } from "./phone-home";
 import { usePhoneLayer } from "./phone-sheet";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { useDarkMode, useSettings } from "./settings";
+import { themeFor, useDarkMode, useSettings } from "./settings";
 import { QuickSwitcher, type SwitcherCommand } from "./switcher";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { clearHearthRecovery, loadHearthRecovery, planDefaultRestore, saveHearthRecovery, type HearthRecovery } from "./hearth-recovery";
@@ -616,7 +616,7 @@ export function Hearth(props: Props) {
     else if (event === "restart") { wd.restart(id); setCardStates((previous) => new Map(previous).set(id, "running")); setCardStopReasons((previous) => { const next = new Map(previous); next.delete(id); return next; }); }
   }, []);
   const cards = phone ? phoneCards(layout.cards) : layout.cards;
-  return <section className="hearth" data-dark={dark} data-glacier={settings.theme === "default"}
+  return <section className="hearth" data-dark={dark} data-glacier={!themeFor(settings, dark)}
     data-phone={phone} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
     aria-label={hearthLabel}>
     <div className="hearth-light" aria-hidden="true">{EMBERS.map((style, index) => <i key={index} style={style} />)}</div>

@@ -159,12 +159,12 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-swatch[aria-pressed="true"] { border-color: var(--ink); }
 .canvas-swatch.none { background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%), var(--panel); border-color: var(--line-2, var(--line)); }
 .canvas-swatch.none[aria-pressed="true"] { border-color: var(--ink); }
-.canvas-swatch.c1 { background: #E5484D; }
-.canvas-swatch.c2 { background: #E8833A; }
-.canvas-swatch.c3 { background: #D6A11F; }
-.canvas-swatch.c4 { background: #3E9B4F; }
-.canvas-swatch.c5 { background: #2A9DB0; }
-.canvas-swatch.c6 { background: #8E5BD9; }
+.canvas-swatch.c1 { background: var(--hue-red, #E5484D); }
+.canvas-swatch.c2 { background: var(--hue-orange, #E8833A); }
+.canvas-swatch.c3 { background: var(--hue-yellow, #D6A11F); }
+.canvas-swatch.c4 { background: var(--hue-green, #3E9B4F); }
+.canvas-swatch.c5 { background: var(--hue-cyan, #2A9DB0); }
+.canvas-swatch.c6 { background: var(--hue-purple, #8E5BD9); }
 .canvas-label-field { width: 12em; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line-2, var(--line)); background: var(--panel); color: var(--ink); }
 
 .canvas-popover { position: absolute; z-index: 6; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);

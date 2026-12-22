@@ -383,9 +383,11 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   card where they differ, says whether it applies to this device or this vault.
 - **Search** above the pages finds a setting by its name or a related word,
   opens its page, marks the row and focuses its control.
-- **Color scheme** is one row of small pictures that scrolls sideways, so more
-  schemes add no height. It opens at the chosen scheme. A scheme is one entry
-  in `THEMES` (`theme.ts`); the picker and search read it from there.
+- **Color scheme** is a grid of small pictures in its own scrolling box, with a
+  search. Light and Dark keep a scheme each, and a list offers only schemes that
+  have that mode. A choice applies at once; a note says so when it is for the
+  mode not shown now. A scheme is one entry in `THEMES` (`theme.ts`), data only:
+  notes, code, Hearth, graph, canvas, tasks, tables, diagrams and AI follow it.
 - **Saved settings** keep their keys when a setting moves to another page.
 - **Sync** (`sync-page.tsx`, `sync-view.ts`) opens with one card that says how
   sync is doing: synced, waiting, offline with the next try, or stopped with

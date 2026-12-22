@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { THEMES } from "../src/theme.ts";
 
 // Dana run 8 new #3 and run 9 new #1. The assertions read the shipped CSS and
 // component source so the contract is pinned on the files the app actually
@@ -88,8 +89,7 @@ test("the copies of Glacier Dark that cannot read tokens match the theme", () =>
   for (const [name, role] of [["canvas", "canvas"], ["text", "text"], ["muted", "text-muted"], ["line", "border"], ["accent", "accent-strong"]]) {
     assert.equal(new RegExp(`--ff-${name}: (#[0-9A-F]{6})`).exec(boot)?.[1], token("glacier-dark", `color-${role}`));
   }
-  const picture = /const GLACIER = [\s\S]*?dark: (\{.*\})/.exec(source("settings.tsx"))![1];
-  for (const [name, role] of [["accent", "accent"], ["canvas", "canvas"], ["panel", "surface"], ["ink", "text"]]) {
-    assert.equal(new RegExp(`${name}: "(#[0-9A-F]{6})"`).exec(picture)?.[1], token("glacier-dark", `color-${role}`));
+  for (const [side, theme] of [[THEMES[0].light!, "glacier-light"], [THEMES[0].dark!, "glacier-dark"]] as const) {
+    assert.deepEqual([side.canvas, side.panel, side.ink, side.accent], ["canvas", "surface", "text", "accent"].map((role) => token(theme, `color-${role}`)));
   }
 });

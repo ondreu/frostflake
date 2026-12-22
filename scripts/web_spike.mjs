@@ -1165,7 +1165,7 @@ async function scenario(kind, url, workspace) {
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--color-accent")), "#9BC184");
   // A color scheme sets canvas, panels, and text for the mode; a swatch then changes only the accent.
   const cssVar = (name) => page.evaluate((name) => document.documentElement.style.getPropertyValue(name), name);
-  await settings.getByRole("group", { name: "Color scheme" }).getByRole("button", { name: "Catppuccin" }).click();
+  await settings.getByRole("group", { name: "Color scheme", exact: true }).getByRole("button", { name: "Catppuccin Mocha", exact: true }).click();
   assert.deepEqual([await cssVar("--color-canvas"), await cssVar("--color-surface"), await cssVar("--color-text"), await cssVar("--color-accent")],
     ["#11111B", "#1E1E2E", "#CDD6F4", "#CBA6F7"]);
   await settings.getByRole("radio", { name: "Moss" }).click();

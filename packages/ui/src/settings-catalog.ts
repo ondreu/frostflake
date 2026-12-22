@@ -50,7 +50,7 @@ export type SettingEntry = { page: string; label: string; words?: string };
 
 export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "appearance", label: t("settings.theme", "Theme"), words: "dark light mode night system" },
-  { page: "appearance", label: t("settings.scheme", "Color scheme"), words: `palette colours ${THEMES.map((theme) => theme.name).join(" ")}` },
+  { page: "appearance", label: t("settings.scheme", "Color scheme"), words: `palette colours ${THEMES.flatMap(({ light, dark }) => [light?.name, dark?.name]).join(" ").replace(/\b(Light|Dark)\b/g, "")}` },
   { page: "appearance", label: t("settings.accent", "Accent"), words: "color colour highlight links buttons" },
   { page: "appearance", label: t("settings.background", "Background"), words: "color colour canvas" },
   { page: "appearance", label: t("settings.shadows", "Panel shadows"), words: "elevation depth" },
@@ -112,7 +112,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
 
 export type SearchHit = { page: string; pageName: string; label: string; row: boolean };
 
-const fold = (text: string) => text.normalize("NFD").replace(/\p{Mn}/gu, "").toLowerCase();
+export const fold = (text: string) => text.normalize("NFD").replace(/\p{Mn}/gu, "").toLowerCase();
 
 /** Pages and settings matching every typed word; names that match come before other words. */
 export function searchSettings(query: string, pages: readonly { id: string; name: string }[]): SearchHit[] {
