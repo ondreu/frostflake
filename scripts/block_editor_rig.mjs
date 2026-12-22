@@ -90,7 +90,7 @@ export class Rig {
     return this.page.evaluate((units) => {
       const clean = (node) => {
         const copy = node.cloneNode(true);
-        copy.querySelectorAll(".block-controls, .u-marker, .props-fold, .ProseMirror-trailingBreak, .phone-note-chips").forEach((each) => each.remove());
+        copy.querySelectorAll(".block-controls, .u-marker, figcaption, .props-fold, .ProseMirror-trailingBreak, .phone-note-chips").forEach((each) => each.remove());
         return copy;
       };
       const blocks = Array.from(document.querySelectorAll(units)).map((node) => {

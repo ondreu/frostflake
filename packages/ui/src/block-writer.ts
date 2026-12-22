@@ -19,6 +19,8 @@ export type LiveBlock = {
   /** Where the text came from: positions in the note's bytes, or in `bytes` for a pasted block. */
   map: CharMap | null;
   bytes?: Uint8Array;
+  /** Nothing in it changed since the note was read: its bytes stay and its text is not looked at. */
+  clean?: boolean;
   text: string;
   marks: string[];
   /** The Markdown of the atoms, by position in `text`. */
@@ -31,7 +33,9 @@ export type LiveBlock = {
 };
 
 /** Where a block went in the new bytes; null when it is an empty paragraph, which has no bytes. */
-export type Placed = { start: number; contentStart: number; contentEnd: number; end: number; map: CharMap | null };
+export type Placed = { start: number; contentStart: number; contentEnd: number; end: number; map: CharMap | null;
+  /** A clean block: how far its bytes moved (its map is not built again). */
+  delta?: number };
 
 export type DocumentPlan = { patches: Patch[]; placed: (Placed | null)[] };
 
@@ -504,7 +508,8 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
     else w.keep(start, end);
   };
   const guards = fresh || live.text.slice(0, 12) !== map.text.slice(0, 12) ? startEscapes(block.type, live.text) : new Set<number>();
-  const lead = /^\s*/.exec(live.text)![0].length;
+  const shape = edgeText(block);
+  const lead = /^\s*/.exec(shape)![0].length;
   const skipLead = fresh || map.marks.slice(0, lead).includes(UNWRITTEN) || live.text.slice(0, lead + 1) !== map.text.slice(0, lead + 1) ? lead : 0;
   const again = (old: number): void => { if (old >= 0) map.marks = map.marks.map((key, i) => i === old ? AGAIN : key); };
   const raw = (start: number, end: number): string => end > start ? decoder.decode(source!.bytes.subarray(start, end)) : "";
@@ -512,16 +517,26 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
   const softBreak = (old: number): boolean => old >= 0 && !isAtomKey(map.marks[old]) && raw(map.right[old], map.left[old + 1]).includes("\n");
   // A line break inside a paragraph is not one once it is the text's last character.
   let skipTail = live.text.length;
-  const trail = live.text.length - /\s*$/.exec(live.text)![0].length;
-  if (source && (guards.size > 0 || skipLead > 0 || trail < live.text.length)) {
+  const trail = live.text.length - /\s*$/.exec(shape)![0].length;
+  if (guards.size > 0 || skipLead > 0 || trail < live.text.length) {
     for (let i = trail; i < skipTail; i += 1) {
       const old = position[i];
-      if (old >= 0 && (map.marks[old] === UNWRITTEN || raw(map.right[old], map.left[old + 1]).includes("\n"))) skipTail = i;
+      if (live.text[i] === ATOM) skipTail = i;
+      else if (old >= 0 && (map.marks[old] === UNWRITTEN || raw(map.right[old], map.left[old + 1]).includes("\n"))) skipTail = i;
     }
     for (let i = skipTail; i < live.text.length; i += 1) again(position[i]);
     // The first characters are written again even when only what is before them changed.
     for (let i = 0; i < skipLead; i += 1) again(position[i]);
     for (const at of guards) again(position[at]);
+  }
+  // Turned into another kind of block, a later line may start with what only its old kind let stand.
+  if (fresh && (block.type === "paragraph" || block.type === "list_paragraph" || block.type === "list_item")) {
+    for (let i = 1; i < live.text.length; i += 1) {
+      if (!softBreak(position[i])) continue;
+      let end = i + 1;
+      while (end < live.text.length && !softBreak(position[end])) end += 1;
+      for (const at of startEscapes(block.type, live.text.slice(i + 1, end))) { guards.add(i + 1 + at); again(position[i + 1 + at]); }
+    }
   }
   // A heading is one line, unless it is still the note's own with a line under it.
   const flat = block.type === "heading" && (fresh || !block.unit || block.unit.content_end >= endOf(w.base, block.unit));
@@ -621,6 +636,7 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
       const item = items[i];
       const at = span.newFrom + i;
       if (/^[\udc00-\udfff]/.test(newText[i]) && i > 0) return "";
+      if (unwritten(at)) return "";
       if (item.atom) {
         if (item.old >= 0) {
           const kept = raw(map.right[item.old], map.left[item.old + 1]);
@@ -630,7 +646,6 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
         if (given === undefined) throw new Error("atom_inserted");
         return fits(given);
       }
-      if (unwritten(at)) return "";
       const visible = item.char;
       let written = visible;
       if (item.old >= 0) {
@@ -721,7 +736,7 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
         else w.put(text);
       } else w.put(text);
       out.left.push(/^[\ud800-\udbff]/.test(newText[i]) && item.char.length === 2 ? NaN : w.at);
-      out.marks.push(!item.atom && unwritten(base + i) ? UNWRITTEN : live.marks[base + i]);
+      out.marks.push(unwritten(base + i) ? UNWRITTEN : live.marks[base + i]);
     }
     flushGap(items.length);
     for (const ranges of gapsAt.values()) for (const [s, e] of ranges) copy(s, e);
@@ -752,10 +767,15 @@ function leavesNothing(bytes: Uint8Array, map: CharMap): boolean {
   return true;
 }
 
+/** The text with its line breaks as spaces: at an edge a break is no more than a space. */
+function edgeText(block: { text: string; raws?: Record<number, string> }): string {
+  return block.text.replace(/\uFFFC/g, (atom, at: number) => block.raws?.[at]?.includes("\n") ? " " : atom);
+}
+
 /** Whether the block has no bytes: an empty paragraph is only a place to type. */
 export function isUnwritten(bytes: Uint8Array, block: LiveBlock): boolean {
-  if (block.type !== "paragraph" && block.type !== "list_paragraph") return false;
-  if (block.text.trim() !== "") return false;
+  if (block.clean || (block.type !== "paragraph" && block.type !== "list_paragraph")) return false;
+  if (edgeText(block).trim() !== "") return false;
   if (block.unit && block.lead === null && block.map && block.text === block.map.text
     && block.map.right[block.map.text.length] === block.unit.content_end) return false;
   return !block.map || leavesNothing(block.bytes ?? bytes, block.map);
@@ -816,7 +836,11 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
       w.drop(unit.start);
     }
     const start = w.at;
-    if (block.type === "atom") {
+    if (block.clean) {
+      const delta = w.at - unit!.start;
+      w.keep(unit!.start, endOf(bytes, unit!));
+      placed.push({ start, contentStart: unit!.content_start + delta, contentEnd: unit!.content_end + delta, end: w.at, map: null, delta });
+    } else if (block.type === "atom") {
       if (block.raw !== undefined) w.put(block.raw.replace(/\r?\n$/, ""));
       else w.keep(unit!.start, endOf(bytes, unit!));
       placed.push({ start, contentStart: start, contentEnd: w.at, end: w.at, map: null });
@@ -826,7 +850,7 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
       let own = kept && block.lead === null;
       let lead = block.lead;
       if (own && endOf(bytes, unit!) > unit!.content_end
-        && (!block.text.trim() || block.map!.right[block.map!.text.length] !== unit!.content_end)) {
+        && (!edgeText(block).trim() || block.map!.right[block.map!.text.length] !== unit!.content_end)) {
         // A heading underlined with === was split or joined: the line under it no longer fits.
         own = false;
         lead = unit!.kind === "heading" ? `${"#".repeat((unit as { level?: number }).level ?? 1)} ` : "";
