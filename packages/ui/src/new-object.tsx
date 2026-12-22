@@ -22,7 +22,14 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
   const hasTypes = types.length > 0 || (entries?.length ?? 0) > 0;
-  const label = entries ? t("objects.new", "New") : hasTypes ? t("workspace.newObject", "New object") : t("note.new", "New note");
+  // The button makes one thing at once and says which; the arrow offers the rest.
+  // On the phone there is no arrow, so its button opens the menu.
+  const direct = entries?.length ? { label: entries[0].label, run: () => onEntry?.(entries[0]) }
+    : plain || !types.length ? { label: t("note.new", "New note"), run: onNote }
+      : { label: t("objects.newType", "New {type}", { type: types[0].name }), run: () => onPick(types[0].name) };
+  const asMenu = floating && hasTypes;
+  const label = !asMenu ? direct.label : entries ? t("objects.new", "New") : t("workspace.newObject", "New object");
+  const more = (entries?.length ?? types.length + (plain ? 1 : 0)) > 1;
 
   function close(restore = false) {
     setOpen(false);
@@ -42,16 +49,16 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
     <div className={`new-object-row${floating ? " object-picker-floating" : ""}`} ref={box}>
       <div className="new-object-split">
         <button type="button" className={floating ? "fab" : "new-obj"} disabled={disabled} aria-label={label}
-          aria-haspopup={hasTypes ? "menu" : undefined} aria-expanded={hasTypes ? open : undefined}
-          aria-controls={open ? id : undefined} onClick={(event) => {
+          aria-haspopup={asMenu ? "menu" : undefined} aria-expanded={asMenu ? open : undefined}
+          aria-controls={asMenu && open ? id : undefined} onClick={(event) => {
+            if (!asMenu) { close(); direct.run(); return; }
             trigger.current = event.currentTarget;
-            if (hasTypes) setOpen(!open);
-            else onNote();
+            setOpen(!open);
           }}>
           <Icon name="plus" />{!floating && <span>{label}</span>}
         </button>
-        {hasTypes && !floating && <button type="button" className="new-obj-arrow" disabled={disabled}
-          aria-label={t("objects.chooseType", "Choose an object type")} aria-haspopup="menu" aria-expanded={open}
+        {more && !floating && <button type="button" className="new-obj-arrow" disabled={disabled}
+          aria-label={t("objects.chooseNew", "Choose what to create")} title={t("objects.chooseNew", "Choose what to create")} aria-haspopup="menu" aria-expanded={open}
           aria-controls={open ? id : undefined} onClick={(event) => { trigger.current = event.currentTarget; setOpen(!open); }}>
           <Icon name="chevron" className="down-icon" />
         </button>}

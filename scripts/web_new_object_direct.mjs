@@ -72,7 +72,7 @@ async function storedText(page, path) {
 
 async function openType(page, name, target) {
   const nav = page.getByRole("navigation", { name: "Vault", exact: true });
-  await nav.getByRole("button", { name: "New object", exact: true }).click();
+  await nav.getByRole("button", { name: "Choose what to create", exact: true }).click();
   await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name, exact: true }).click();
   await page.locator(`.note-header[data-path="${target}"]`).waitFor({ state: "attached", timeout: 15_000 });
   assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0,

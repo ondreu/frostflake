@@ -1293,7 +1293,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const objectsWindow = new Window(session);
   await objectsWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
-  assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj[aria-label=\"New object\"]') === null"), true, "no types, no New object");
+  assert.equal(await objectsWindow.run("return document.querySelector('.side button.new-obj-arrow') === null"), true, "no types, nothing to choose from");
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
   const setValue = async (selector, value) => {
     const element = await objectsWindow.css(selector);
@@ -1349,8 +1349,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
 
   // New object: from the sidebar button, the note is made from the template
   // as soon as a type is picked; no title/frontmatter form appears first.
-  await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
-  await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
+  await objectsWindow.until("return document.querySelector('.side button.new-obj-arrow') !== null");
+  await objectsWindow.click(await objectsWindow.css('.side button.new-obj-arrow'));
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.run("document.querySelector('.new-object-menu button')?.focus()");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
@@ -1378,7 +1378,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, its base, and the property registry are the only changes");
   // A second pick of the same type gets a unique title instead of a refusal
   // form; the explorer's Objects list still opens the base.
-  await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
+  await objectsWindow.click(await objectsWindow.css('.side button.new-obj-arrow'));
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   const second = "People/New Person 2.md";
