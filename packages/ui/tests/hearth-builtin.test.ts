@@ -7,7 +7,7 @@ import { createArtifactBridge } from "../src/artifact-bridge.ts";
 import { plainNotePreview } from "../src/artifact-note-preview.ts";
 import { parseVaultManifest } from "../src/artifact-vault-api.ts";
 import { builtInAccess, builtInMay } from "../src/hearth-builtin-access.ts";
-import { habitKeys, habitSource, readHabitSetup, type HabitSetup } from "../src/hearth-habit-template.ts";
+import { FIRST_HABITS, habitKeys, habitSource, readHabitSetup, type HabitSetup } from "../src/hearth-habit-template.ts";
 
 register(new URL("./fixtures/raw-loader.mjs", import.meta.url), import.meta.url);
 const { HEARTH_TEMPLATES, getHearthTemplate, isTrustedHearthTemplate, normalizeHearthTemplateSource } = await import("../src/hearth-templates.ts");
@@ -68,9 +68,36 @@ test("a Habits card is trusted only for a setup the app could have made", () => 
   assert.equal(isTrustedHearthTemplate("habit-csv", source), false);
   assert.equal(readHabitSetup(source.replace("await load();\n  } catch", "await load(); frostflake.action.openTasks({});\n  } catch")), null);
   assert.equal(readHabitSetup(source.replace('"keys":["read', '"keys":["title","read')), null, "a wider scope is not the built-in card");
-  const csv = habitSource({ target: "csv", path: "Attachments/habits-2.csv", habits: setup.habits });
+  const csv = habitSource({ target: "csv", path: "Attachments/habits 1.csv", habits: setup.habits });
   assert.ok(isTrustedHearthTemplate("habit-csv", csv));
   assert.equal(parseVaultManifest(csv)?.capabilities[0].scope.type, "csv-file");
+});
+
+test("a Habits setup is accepted only when the setup form or the shipped default could make it", () => {
+  const made = habitKeys(["Read", "Drink water", "date", "Read"]);
+  for (const setup of [
+    { target: "daily", habits: made },
+    { target: "csv", path: "Attachments/habits.csv", habits: made },
+    { target: "csv", path: "Attachments/habits 1.csv", habits: made },
+    { target: "csv", path: "Attachments/habits 12.csv", habits: made },
+    { target: "daily", habits: FIRST_HABITS },
+    { target: "csv", path: "Attachments/habits.csv", habits: FIRST_HABITS },
+  ] as HabitSetup[]) {
+    const source = habitSource(setup);
+    assert.deepEqual(readHabitSetup(source), setup, JSON.stringify(setup));
+    assert.equal(isTrustedHearthTemplate(setup.target === "daily" ? "habit" : "habit-csv", source), true, JSON.stringify(setup));
+  }
+  for (const setup of [
+    { target: "daily", habits: [{ key: "tags", label: "Tags" }] },
+    { target: "daily", habits: [{ key: "secret", label: "Read" }] },
+    { target: "daily", habits: [{ key: "read", label: "Read" }, { key: "read", label: "Run" }] },
+    { target: "csv", path: "Attachments/budget.csv", habits: habitKeys(["Read"]) },
+    { target: "csv", path: "Attachments/habits-2.csv", habits: habitKeys(["Read"]) },
+  ] as HabitSetup[]) {
+    const source = habitSource(setup);
+    assert.equal(readHabitSetup(source), null, JSON.stringify(setup));
+    assert.equal(isTrustedHearthTemplate(setup.target === "daily" ? "habit" : "habit-csv", source), false, JSON.stringify(setup));
+  }
 });
 
 test("Habits asks for at most 90 days, so a long-kept vault still fits the query", () => {
