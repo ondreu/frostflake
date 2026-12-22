@@ -138,7 +138,7 @@ pub fn resolve_wikilink(
     source: &str,
     raw: &str,
 ) -> Option<Target> {
-    let raw = raw.split('|').next().unwrap_or(raw).trim();
+    let raw = pkm_syntax::query::split_alias(raw).0.trim();
     let (name, anchor) = raw
         .split_once('#')
         .map_or((raw, None), |(name, anchor)| (name, Some(anchor)));
@@ -189,6 +189,12 @@ mod wikilink_tests {
         ]
         .map(str::to_owned)
         .to_vec()
+    }
+
+    #[test]
+    fn an_escaped_pipe_of_a_table_is_not_part_of_the_name() {
+        let found = resolve_wikilink(paths(), "Notes/Note.md", "photo.png\\|200").unwrap();
+        assert_eq!(found.path, "Attachments/photo.png");
     }
 
     #[test]

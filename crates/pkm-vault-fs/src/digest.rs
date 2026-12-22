@@ -2075,7 +2075,8 @@ fn target_span_of(
         LinkKind::Wikilink | LinkKind::Embed => {
             let open = if link.kind == LinkKind::Embed { 3 } else { 2 };
             let inner = &text[open..text.len().saturating_sub(2)];
-            let stop = inner.find(['#', '|']).unwrap_or(inner.len());
+            let target = pkm_syntax::query::split_alias(inner).0;
+            let stop = target.find('#').unwrap_or(target.len());
             (open, open + stop, false)
         }
         LinkKind::Markdown => {

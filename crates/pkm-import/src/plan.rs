@@ -179,7 +179,7 @@ fn rewrite_links(
             && let Some(end) = text[at + 2..].find("]]")
         {
             let raw = &text[at + 2..at + 2 + end];
-            let (target, tail) = raw.split_once('|').unwrap_or((raw, ""));
+            let (target, tail) = source::split_alias(raw);
             let plain = target.split('#').next().unwrap_or(target).trim();
             let replaced = rename.get(&key(plain)).cloned();
             out.push_str("[[");
@@ -195,10 +195,7 @@ fn rewrite_links(
             } else {
                 out.push_str(target);
             }
-            if !tail.is_empty() {
-                out.push('|');
-                out.push_str(tail);
-            }
+            out.push_str(tail);
             out.push_str("]]");
             at += end + 4;
             continue;
