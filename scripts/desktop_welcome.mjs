@@ -164,7 +164,7 @@ try {
   {
     const seeded = await files(target);
     const expectedPaths = [
-      ".frostflake/notebook.json", ".frostflake/tasks.json",
+      ".frostflake/notebook.json", ".frostflake/tasks.json", ".obsidian/types.json",
       ".frostflake/home/layout.json",
       ".frostflake/home/cards/tasks.html", ".frostflake/home/cards/notes.html",
       ".frostflake/home/cards/quick-capture.html", ".frostflake/home/cards/daily-note.html",

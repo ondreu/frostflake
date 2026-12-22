@@ -6,7 +6,8 @@
 // Nothing here reads or writes the vault: the views gather paths and
 // properties through the host and apply the plans through its methods.
 
-import type { Json, NotebookKind, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan, TypeChangeMode } from "./host";
+import type { Json, NotebookKind, ObjectProperty, ObjectType, TypeChangeMode } from "./host";
+import { objectListName, typeHint } from "./object-props.ts";
 
 type Translate = (key: string, fallback: string, values?: Record<string, string | number>) => string;
 const plain: Translate = (_key, fallback, values) =>
@@ -38,11 +39,15 @@ export function resolvePanelMode(stored: string | null, modes: PanelMode[]): Pan
 export type FileKind = "tables" | "drawings" | "canvases" | "views" | "files";
 
 export type ObjectRow =
+  /** `label` names several of them, as a person says it: Books, People. */
   | { kind: "type"; id: string; label: string; icon: string; count: number; type: ObjectType }
   | { kind: "files"; id: FileKind; label: string; icon: string; count: number; paths: string[]; type?: ObjectType };
 
 const TEMPLATES = /^Templates\//;
 const HIDDEN = /(^|\/)\./;
+
+/** Types with their own place in the app: Tasks, Daily and the Inbox. */
+export const APP_TYPES = ["Task", "Daily", "Inbox item"];
 
 /** The file kind of a vault path in an object notebook, or null for a typed note or a template. */
 export function fileKindOf(path: string): Exclude<FileKind, "files"> | "attachment" | null {
@@ -72,8 +77,11 @@ export function objectsOfType(type: ObjectType, paths: readonly string[]): strin
 export function objectRows(types: readonly ObjectType[], paths: readonly string[], t: Translate = plain): ObjectRow[] {
   const visible = paths.filter((path) => !TEMPLATES.test(path) && !HIDDEN.test(path));
   const fileType = types.find((type) => type.name === "File");
-  const rows: ObjectRow[] = types.filter((type) => type !== fileType).map((type) => ({
-    kind: "type", id: `type:${type.name}`, label: type.name, icon: type.icon,
+  const own = types.filter((type) => type !== fileType);
+  // What the app fills by itself comes after what a person makes.
+  const last = (type: ObjectType) => APP_TYPES.indexOf(type.name);
+  const rows: ObjectRow[] = [...own].sort((a, b) => last(a) - last(b)).map((type) => ({
+    kind: "type", id: `type:${type.name}`, label: objectListName(type, t), icon: type.icon,
     count: objectsOfType(type, visible).length, type,
   }));
   const of = (kind: Exclude<FileKind, "files">) => visible.filter((path) => fileKindOf(path) === kind).sort(byName);
@@ -114,7 +122,7 @@ export function objectTypeLabel(path: string, types: readonly ObjectType[], t: T
   if (kind === "tables") return t("objects.table", "Table");
   if (kind === "drawings") return t("objects.drawing", "Drawing");
   if (kind === "canvases") return t("objects.canvas", "Canvas");
-  if (kind === "views") return t("objects.view", "View");
+  if (kind === "views") return types.some((type) => type.base === path) ? t("objects.allOfType", "All of a type") : t("objects.view", "View");
   if (kind === "attachment") return t("objects.file", "File");
   const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   return types.find((type) => type.folder === folder)?.name ?? t("objects.untyped", "Note");
@@ -123,25 +131,31 @@ export function objectTypeLabel(path: string, types: readonly ObjectType[], t: T
 // ---------- New menu ----------
 
 export type NewEntry =
-  | { kind: "type"; type: string; icon: string; label: string }
-  | { kind: "table" | "drawing" | "canvas"; label: string; icon: string };
+  | { kind: "type"; type: string; icon: string; label: string; hint: string;
+      /** Starts from another template of the type. */
+      template?: string }
+  | { kind: "table" | "drawing" | "canvas" | "newType"; label: string; icon: string; hint?: string };
 
 /**
- * The New menu of an object notebook: "New <type>" for every type, the last
- * used type first (else Note), then a table, a drawing and a canvas. There is
- * no untyped note and no folder; File objects come from importing a file.
+ * The New menu of an object notebook: every type with a line about what it
+ * holds, the last used first (else Note), each followed by its further
+ * templates; then a table, a drawing, a canvas and a new type. The types the
+ * app has its own place for come last. File objects come from importing one.
  */
-export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | null, extras: { drawing: boolean; files: boolean },
+export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | null, extras: { drawing: boolean; files: boolean; types?: boolean },
   t: Translate = plain): NewEntry[] {
-  const usable = types.filter((type) => type.name !== "File");
+  const usable = types.filter((type) => type.name !== "File" && type.name !== "Inbox item");
   const first = usable.find((type) => type.name === lastUsed) ?? usable.find((type) => type.name === "Note");
-  const ordered = first ? [first, ...usable.filter((type) => type !== first)] : usable;
-  const entries: NewEntry[] = ordered.map((type) => ({
-    kind: "type", type: type.name, icon: type.icon, label: t("objects.newType", "New {type}", { type: type.name }),
-  }));
-  if (extras.files) entries.push({ kind: "table", label: t("objects.newTable", "New table"), icon: "table" });
-  if (extras.drawing) entries.push({ kind: "drawing", label: t("objects.newDrawing", "New drawing"), icon: "drawing" });
-  if (extras.files) entries.push({ kind: "canvas", label: t("objects.newCanvas", "New canvas"), icon: "canvas" });
+  const rank = (type: ObjectType) => type === first ? -2 : APP_TYPES.indexOf(type.name);
+  const entries: NewEntry[] = [...usable].sort((a, b) => rank(a) - rank(b)).flatMap((type): NewEntry[] => [
+    { kind: "type", type: type.name, icon: type.icon, label: type.name, hint: typeHint(type) },
+    ...(type.templates ?? []).map((template): NewEntry => ({ kind: "type", type: type.name, icon: type.icon, template,
+      label: objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: type.name }) })),
+  ]);
+  if (extras.files) entries.push({ kind: "table", label: t("objects.table", "Table"), icon: "table" });
+  if (extras.drawing) entries.push({ kind: "drawing", label: t("objects.drawing", "Drawing"), icon: "drawing" });
+  if (extras.files) entries.push({ kind: "canvas", label: t("objects.canvas", "Canvas"), icon: "canvas" });
+  if (extras.types) entries.push({ kind: "newType", label: t("objects.newTypeTitle", "New type"), icon: "plus", hint: t("objects.newTypeHint", "Your own, for example Recipe") });
   return entries;
 }
 
@@ -175,53 +189,7 @@ export function databaseRows(paths: readonly string[]): DatabaseRow[] {
   });
 }
 
-// ---------- Schema change confirmation ----------
-
-export type SchemaSummary = { title: string; sentence: string; valueNote: string; count: number; withValues: number };
-
-function countNoun(count: number, type: ObjectType): string {
-  return count === 1 ? type.name : (type.plural ?? type.name);
-}
-
-/**
- * The exact words of a schema change confirmation, from the preview: how
- * many objects of the type change, whether the template changes, and for a
- * remove or rename how many of them hold a value that leaves the key.
- */
-export function schemaChangeSummary(type: ObjectType, change: SchemaChange, plan: SchemaChangePlan, t: Translate = plain): SchemaSummary {
-  const template = type.template_path ?? type.template;
-  const changed = plan.files.filter((file) => file.splice !== null);
-  const templateChanged = changed.some((file) => file.path === template);
-  const objects = changed.filter((file) => file.path !== template);
-  const count = objects.length;
-  const withValues = objects.filter((file) => hasValue(file.former_value)).length;
-  const values = { count, type: type.name, noun: countNoun(count, type), key: change.key,
-    to: change.action === "rename" ? change.to : "" };
-  const target = templateChanged
-    ? (count ? t("objects.schemaTargetBoth", "{count} {noun} and the {type} template", values)
-      : t("objects.schemaTargetTemplate", "the {type} template", values))
-    : t("objects.schemaTargetObjects", "{count} {noun}", values);
-  const sentence = change.action === "add"
-    ? t("objects.schemaAdds", "Adds {key} to {target}.", { ...values, target })
-    : change.action === "remove"
-      ? t("objects.schemaRemoves", "Removes {key} from {target}.", { ...values, target })
-      : t("objects.schemaRenames", "Renames {key} to {to} in {target}.", { ...values, target });
-  const valueNote = change.action === "add" ? ""
-    : withValues === 0 ? t("objects.schemaNoValues", "None of them has a value for {key}.", values)
-      : change.action === "remove"
-        ? t("objects.schemaRemoveValues", "{withValues} of them have a value for {key}; after this it is kept only in version history.", { ...values, withValues })
-        : t("objects.schemaRenameValues", "{withValues} of them have a value for {key}; it moves to {to}.", { ...values, withValues });
-  const title = change.action === "add" ? t("objects.schemaAddTitle", "Add a property to {type}", values)
-    : change.action === "remove" ? t("objects.schemaRemoveTitle", "Remove a property from {type}", values)
-      : t("objects.schemaRenameTitle", "Rename a property of {type}", values);
-  return { title, sentence, valueNote, count, withValues };
-}
-
-function hasValue(value: unknown): boolean {
-  if (value === undefined || value === null || value === "") return false;
-  if (Array.isArray(value)) return value.length > 0;
-  return true;
-}
+// ---------- Refusals ----------
 
 /** A plain sentence for a refused schema or type operation; never the internal error code. */
 export function operationProblem(error: unknown, t: Translate = plain): string {
@@ -233,9 +201,14 @@ export function operationProblem(error: unknown, t: Translate = plain): string {
   if (code === "invalid_receipt") return t("objects.opUndoGone", "This change can no longer be undone here. Nothing was changed.");
   if (code === "property_kind_mismatch") return t("objects.opKind", "A value does not fit the property it would move to. Nothing was changed.");
   if (code === "duplicate_destination_property") return t("objects.opDuplicate", "Two properties would go to the same place. Choose one of them. Nothing was changed.");
-  if (code === "exists" || code === "equivalent_exists") return t("objects.opExists", "An object with this name already exists there. Nothing was changed.");
+  if (code === "exists" || code === "equivalent_exists") return t("objects.opExists", "This name is already taken. Nothing was changed.");
   if (code === "read_only") return t("objects.readOnly", "This vault is open read-only.");
   if (code === "property_exists" || code === "duplicate_property") return t("objects.opPropertyExists", "This type already has that property. Nothing was changed.");
+  if (code === "property_kind_conflict") return t("objects.opKindConflict", "Another type has a property of this name and another kind. Choose another name. Nothing was changed.");
+  if (code === "type_in_use") return t("objects.opInUse", "Another type links to this one. Remove or change that property first. Nothing was changed.");
+  if (code === "invalid_type" || code === "invalid_name") return t("objects.opName", "This name cannot be used. Leave out signs such as / or [. Nothing was changed.");
+  if (code === "invalid_choices") return t("objects.opChoices", "Two options have the same name, or one is too long. Nothing was changed.");
+  if (code === "unsupported_frontmatter_layout" || code === "invalid_frontmatter") return t("objects.opLayout", "The properties of one note are written in a way that cannot be changed safely, so nothing was changed.");
   if (code === "unknown_property") return t("objects.opUnknownProperty", "This type has no such property. Nothing was changed.");
   return t("objects.opFailed", "This could not be done, so nothing was changed.");
 }

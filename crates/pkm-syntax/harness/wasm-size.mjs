@@ -92,8 +92,11 @@ const TASKS_BROTLI_CAP = 420_000;
 // December 22, 2026: Bases now evaluates every function in Obsidian's
 // reference (dates, durations, lists, regular expressions, custom
 // summaries) and edits every view setting in place, measured at 1,970,856
-// raw / 470,578 Brotli bytes. The cap is that plus 2%.
-const WORKFLOWS_BROTLI_CAP = 480_000;
+// raw / 470,578 Brotli bytes. Raised from 480,000 the same day: a type of
+// object now carries options, stars and own templates, and renaming, moving
+// or removing one follows through every object with Undo, measured at
+// 2,080,861 raw / 490,377 Brotli bytes. The cap is that plus 2%.
+const WORKFLOWS_BROTLI_CAP = 500_000;
 // The lazy template module is fetched on first create or template use. It
 // now carries the typed-create planners, the note-template renderer (Knap),
 // the insert planner and the profile/menu surface. Measured on the Bazzite

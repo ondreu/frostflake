@@ -2769,7 +2769,7 @@ async function seeded(kind, url) {
       return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     });
     const plan = await page.evaluate((day) => window.pkmSpike.core.seedPlan(day, true), today);
-    assert.equal(plan.length, 33, "object notebook starter plan");
+    assert.equal(plan.length, 34, "object notebook starter plan");
     const byPath = new Map(Object.entries(await exportStore(page)));
     assert.equal(byPath.size, plan.length, `store holds the ${plan.length} seeded files`);
     for (const file of plan) {
@@ -2792,7 +2792,7 @@ async function seeded(kind, url) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "6bcd03f8da0e6262c9f66f49d5d9178ab7a3d8757229e4bcd8caabf8f086f1ad");
+    assert.equal(folderHash.digest("hex"), "b8a052869bf7219bee02600f473e67482ea4c34df314678a4b7b952dd9515e1c");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {

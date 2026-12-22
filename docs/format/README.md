@@ -193,11 +193,21 @@ lead:
 ```
 
 *Enforced by*: `crates/pkm-objects/src/lib.rs` (`definition_of`,
-`generated_template`, `definition_yaml`, `plural_of`),
+`generated_template`, `definition_yaml`, `plural_of`), `crates/pkm-objects/src/block.rs`,
 `crates/pkm-vault-fs/src/objects.rs` (`object_types`), MCP `list_object_types`
 in `crates/pkm-mcp/src/main.rs`; tests `crates/pkm-objects/tests/templates.rs`,
 `crates/pkm-objects/tests/objects.rs`, `crates/pkm-vault-fs/tests/objects.rs`,
 `scripts/web_welcome.mjs` (a fresh vault has no `.frostflake/types.json`).
+
+**Rule O1a — options, stars and further templates.** The block may also hold
+`choices:` (a text property's options, in order) and `stars:` (a number
+property's scale, 2 to 10). A value outside them is never rewritten. A note in
+the templates folder with `type: <Name>` and `frostflake: {template: true}` is a
+further template of that type; it defines nothing.
+
+*Enforced by*: `crates/pkm-objects/src/block.rs`,
+`crates/pkm-objects/src/lib.rs` (`definition_of`); tests
+`crates/pkm-objects/tests/schema.rs`, `crates/pkm-vault-fs/tests/object_notebook.rs`.
 
 **Rule O2 — applying a template strips the namespace block.** Creating an
 object renders `{{title}}`, `type` and date/time variables, keeps the

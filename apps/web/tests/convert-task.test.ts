@@ -85,6 +85,8 @@ test("when the line cannot be written the new note goes, unless the line went to
 
 test("a picked folder is put right after a tab that died between the two writes", async () => {
   const at = folder();
+  // A dead tab gives its lock back; the one played here cannot, so Node must not lend it one.
+  Object.defineProperty(globalThis, "navigator", { value: undefined, configurable: true });
   // The tab dies here: nothing after the first write runs.
   at.store.edit = () => new Promise(() => {});
   void convertLine(core, at.store, request());

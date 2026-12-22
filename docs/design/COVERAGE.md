@@ -88,6 +88,7 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 | preview-parts.tsx, embed-frame.tsx, pop-menu.tsx, media-viewer.tsx, pdf-embed.tsx, sound-embed.tsx, csv-table.tsx | Tables, images, files and embeds in a note: one bar, one menu, large view, own PDF pages, calm CSV table (`note-embeds.md`). Evidence: `docs/testing/note-embeds/`, `scripts/web_embeds_look_probe.mjs`. |
 | mermaid-view.tsx | SVG renderer and error handling; visual editor remains planned. Invalid source must stay editable. |
 | explorer.tsx | Files/Objects; Tags disabled. Preserve tree expansion, drawing creation and object navigation. |
+| object-page.tsx, object-chip.tsx, type-editor.tsx, type-change.tsx | Objects (December 22): properties under the title, relations, type panel, warning before a property goes, type change of many. Both themes at 1440x900, 1280x720, 412x915 and 360x800 in `scripts/web_objects_probe.mjs`. |
 | new-object.tsx | Typed property form, type picker, Create/Cancel, disabled/busy states; single-column picker must not discard form. |
 | context-panel.tsx | Context link rows and related notes; preserve link navigation and excerpts. |
 | switcher.tsx | Quick access workspace plus Ctrl/⌘ K command palette with files, body hits and commands. Deep search has a dedicated workspace. |

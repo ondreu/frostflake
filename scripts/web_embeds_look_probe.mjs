@@ -196,6 +196,8 @@ async function run(phone, dark) {
     await page.keyboard.press("ArrowRight");
     assert.equal(await viewer.locator("[data-viewer-count]").innerText(), "3 of 3");
     assert.equal(await viewer.getAttribute("aria-label"), "valve.png");
+    // Until the new picture is loaded the box still has the size of the one before.
+    await viewer.locator("img").evaluate((image) => image.decode());
     const before = (await viewer.locator("img").boundingBox()).width;
     await shot("viewer");
     await viewer.getByRole("button", { name: "Zoom in" }).click();

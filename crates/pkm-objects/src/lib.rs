@@ -9,6 +9,7 @@
 //! the vault layer reads the files and writes through its batch path, so the
 //! same rules serve desktop, web, Android, and MCP.
 
+mod block;
 pub mod notebook;
 pub mod schema;
 pub mod seed;
@@ -33,7 +34,7 @@ pub struct TypeSet {
 }
 
 /// One object type.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectType {
     pub name: String,
@@ -55,13 +56,18 @@ pub struct ObjectType {
     pub properties: Vec<Property>,
     #[serde(default)]
     pub view: BaseView,
+    /// Further templates a new object can start from: notes beside the
+    /// definition that carry `frostflake: {template: true}`. They share the
+    /// type's properties and only differ in their values and text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<String>,
     /// The template body a definition was read from; never serialized.
     #[serde(default, skip)]
     pub template_body: Option<String>,
 }
 
 /// One declared property.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Property {
     pub key: String,
@@ -71,6 +77,53 @@ pub struct Property {
     pub target: Option<String>,
     #[serde(default, alias = "preset", skip_serializing_if = "Option::is_none")]
     pub default: Option<Json>,
+    /// The options a text property offers. Notes hold plain text, so a value
+    /// outside the options stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+    /// The highest rating a number property shows as stars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stars: Option<u8>,
+}
+
+impl Property {
+    /// Forgets options or stars that do not fit the property's kind. Kinds
+    /// are vault-wide and can change elsewhere (Obsidian included); that must
+    /// not make the whole type unreadable.
+    pub fn drop_unfit_hints(&mut self) {
+        if !valid_hints(self.kind, self.choices.as_deref(), None) {
+            self.choices = None;
+        }
+        if !valid_hints(self.kind, None, self.stars) {
+            self.stars = None;
+        }
+    }
+}
+
+/// The most options one property offers.
+const MAX_CHOICES: usize = 100;
+
+/// Whether the options and stars fit the property's kind: options are
+/// distinct one-line texts of a text property, stars count 2 to 10 on a number.
+pub(crate) fn valid_hints(
+    kind: PropertyKind,
+    choices: Option<&[String]>,
+    stars: Option<u8>,
+) -> bool {
+    let choices_fit = choices.is_none_or(|choices| {
+        let mut seen = BTreeSet::new();
+        kind == PropertyKind::Text
+            && choices.len() <= MAX_CHOICES
+            && choices.iter().all(|choice| {
+                !choice.trim().is_empty()
+                    && choice.trim() == choice
+                    && choice.chars().count() <= 200
+                    && !choice.chars().any(char::is_control)
+                    && seen.insert(choice)
+            })
+    });
+    choices_fit
+        && stars.is_none_or(|stars| kind == PropertyKind::Number && (2..=10).contains(&stars))
 }
 
 fn is_default_plural(plural: &str) -> bool {
@@ -105,9 +158,10 @@ pub fn plural_of(name: &str) -> String {
     format!("{name}s")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PropertyKind {
+    #[default]
     Text,
     Number,
     Date,
@@ -511,6 +565,9 @@ impl TypeSet {
                 ));
             }
             let mut keys = BTreeSet::new();
+            for property in &mut kind.properties {
+                property.drop_unfit_hints();
+            }
             for property in &kind.properties {
                 if !valid_property_key(&property.key) {
                     return Err(invalid(
@@ -1118,34 +1175,83 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
     out.push_str(&filter.replace('\'', "''"));
     out.push_str("'\n");
     out.push_str("views:\n");
-    out.push_str("  - type: ");
-    out.push_str(kind.view.kind.as_str());
-    out.push('\n');
-    out.push_str("    name: ");
-    out.push_str(&yaml_scalar(
-        kind.view.name.as_deref().unwrap_or(&kind.name),
+    // Seeded and freshly built types have no resolved columns yet: they show
+    // every declared property, as a parsed type does.
+    let columns: Vec<&str> = if kind.view.columns.is_empty() {
+        kind.properties
+            .iter()
+            .map(|property| property.key.as_str())
+            .collect()
+    } else {
+        kind.view.columns.iter().map(String::as_str).collect()
+    };
+    let choice = kind.properties.iter().find(|property| {
+        property
+            .choices
+            .as_ref()
+            .is_some_and(|choices| !choices.is_empty())
+    });
+    let all = format!("All {}", kind.plural.to_lowercase());
+    let name = match (&kind.view.name, choice) {
+        (Some(name), _) => name.as_str(),
+        (None, Some(_)) => all.as_str(),
+        (None, None) if kind.plural.is_empty() => kind.name.as_str(),
+        (None, None) => all.as_str(),
+    };
+    base_view(
+        &mut out,
+        kind,
+        kind.view.kind.as_str(),
+        name,
+        &columns,
+        None,
+    );
+    if let Some(choice) = choice {
+        let rest: Vec<&str> = columns
+            .iter()
+            .copied()
+            .filter(|column| *column != choice.key)
+            .collect();
+        let name = format!("By {}", choice.key.replace(['_', '-'], " "));
+        base_view(&mut out, kind, "board", &name, &rest, Some(&choice.key));
+    }
+    out
+}
+
+fn base_view(
+    out: &mut String,
+    kind: &ObjectType,
+    layout: &str,
+    name: &str,
+    columns: &[&str],
+    group: Option<&str>,
+) {
+    out.push_str(&format!(
+        "  - type: {layout}\n    name: {}\n",
+        yaml_scalar(name)
     ));
-    out.push('\n');
+    if let Some(group) = group {
+        out.push_str(&format!(
+            "    groupBy:\n      property: {}\n      direction: ASC\n",
+            yaml_scalar(group)
+        ));
+    }
     out.push_str("    order:\n      - file.name\n");
-    for column in &kind.view.columns {
-        out.push_str("      - ");
-        out.push_str(&yaml_scalar(column));
-        out.push('\n');
+    for column in columns {
+        out.push_str(&format!("      - {}\n", yaml_scalar(column)));
     }
     if kind.view.sort.is_empty() {
         out.push_str("    sort: []\n");
-    } else {
-        out.push_str("    sort:\n");
-        for sort in &kind.view.sort {
-            out.push_str("      - property: ");
-            out.push_str(&yaml_scalar(&sort.property));
-            out.push('\n');
-            out.push_str("        direction: ");
-            out.push_str(if sort.descending { "DESC" } else { "ASC" });
-            out.push('\n');
-        }
+        return;
     }
-    out
+    out.push_str("    sort:\n");
+    for sort in &kind.view.sort {
+        out.push_str(&format!(
+            "      - property: {}\n        direction: {}\n",
+            yaml_scalar(&sort.property),
+            if sort.descending { "DESC" } else { "ASC" }
+        ));
+    }
 }
 
 /// The seven default object types a new vault starts with, in menu order:
@@ -1159,6 +1265,7 @@ pub fn default_types() -> TypeSet {
             kind,
             target: None,
             default: None,
+            ..Default::default()
         }
     }
     fn link(key: &str, target: &str) -> Property {
@@ -1167,6 +1274,7 @@ pub fn default_types() -> TypeSet {
             kind: PropertyKind::Link,
             target: Some(target.to_owned()),
             default: None,
+            ..Default::default()
         }
     }
     fn checkbox(key: &str, default: bool) -> Property {
@@ -1175,6 +1283,7 @@ pub fn default_types() -> TypeSet {
             kind: PropertyKind::Checkbox,
             target: None,
             default: Some(Json::Bool(default)),
+            ..Default::default()
         }
     }
     fn text(key: &str, default: &str) -> Property {
@@ -1183,6 +1292,13 @@ pub fn default_types() -> TypeSet {
             kind: PropertyKind::Text,
             target: None,
             default: Some(Json::String(default.to_owned())),
+            ..Default::default()
+        }
+    }
+    fn choice(key: &str, default: &str, choices: &[&str]) -> Property {
+        Property {
+            choices: Some(choices.iter().map(|choice| (*choice).to_owned()).collect()),
+            ..text(key, default)
         }
     }
     let types = vec![
@@ -1201,10 +1317,12 @@ pub fn default_types() -> TypeSet {
                     kind: PropertyKind::List,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
             ],
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         },
         ObjectType {
             name: "Person".into(),
@@ -1221,17 +1339,20 @@ pub fn default_types() -> TypeSet {
                     kind: PropertyKind::List,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
                 Property {
                     key: "met".into(),
                     kind: PropertyKind::Date,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
                 checkbox("active", true),
             ],
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         },
         ObjectType {
             name: "Project".into(),
@@ -1242,18 +1363,20 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Project.md".into(),
             base: "Projects.base".into(),
             properties: vec![
-                text("status", "Todo"),
+                choice("status", "Todo", &["Todo", "In progress", "Done"]),
                 Property {
                     key: "due".into(),
                     kind: PropertyKind::Date,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
                 checkbox("completed", false),
                 link("lead", "Person"),
             ],
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         },
         ObjectType {
             name: "Meeting".into(),
@@ -1269,17 +1392,20 @@ pub fn default_types() -> TypeSet {
                     kind: PropertyKind::Date,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
                 Property {
                     key: "attendees".into(),
                     kind: PropertyKind::List,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
                 text("location", ""),
             ],
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         },
         ObjectType {
             name: "Book".into(),
@@ -1290,23 +1416,27 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Book.md".into(),
             base: "Books.base".into(),
             properties: vec![
-                text("author", ""),
-                text("status", "to-read"),
+                link("author", "Person"),
+                choice("status", "To read", &["To read", "Reading", "Read"]),
                 Property {
                     key: "rating".into(),
                     kind: PropertyKind::Number,
                     target: None,
                     default: None,
+                    stars: Some(5),
+                    ..Default::default()
                 },
                 Property {
                     key: "finished".into(),
                     kind: PropertyKind::Date,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
             ],
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         },
         ObjectType {
             name: "Idea".into(),
@@ -1317,16 +1447,18 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Idea.md".into(),
             base: "Ideas.base".into(),
             properties: vec![
-                text("status", "new"),
+                choice("status", "new", &["new", "exploring", "done"]),
                 Property {
                     key: "tags".into(),
                     kind: PropertyKind::List,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
             ],
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         },
         ObjectType {
             name: "Task".into(),
@@ -1343,12 +1475,14 @@ pub fn default_types() -> TypeSet {
                     kind: PropertyKind::Date,
                     target: None,
                     default: None,
+                    ..Default::default()
                 },
                 text("priority", ""),
                 link("project", "Project"),
             ],
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         },
     ];
     let _ = property;
@@ -1366,6 +1500,7 @@ pub fn object_notebook_types() -> TypeSet {
         kind,
         default,
         target: None,
+        ..Default::default()
     };
     for (name, plural, icon, properties) in [
         (
@@ -1396,6 +1531,7 @@ pub fn object_notebook_types() -> TypeSet {
             base: String::new(),
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         });
     }
     for kind in &mut set.types {
@@ -1484,23 +1620,50 @@ pub fn definition_yaml(kind: &ObjectType) -> String {
     let mut out = String::from("frostflake:\n");
     out.push_str(&format!("  plural: {}\n", yaml_scalar(&kind.plural)));
     out.push_str(&format!("  icon: {}\n", yaml_scalar(&kind.icon)));
-    let links: Vec<&Property> = kind
-        .properties
-        .iter()
-        .filter(|property| property.kind == PropertyKind::Link)
-        .collect();
-    if !links.is_empty() {
-        out.push_str("  links:\n");
-        for property in links {
-            let target = property.target.as_deref().unwrap_or(&kind.name);
-            out.push_str(&format!(
-                "    {}: {}\n",
-                yaml_key(&property.key),
-                yaml_scalar(target)
-            ));
+    for section in SECTIONS {
+        let entries: Vec<(&str, String)> = kind
+            .properties
+            .iter()
+            .filter_map(|property| {
+                section_value(section, property, &kind.name)
+                    .map(|value| (property.key.as_str(), value))
+            })
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("  {section}:\n"));
+        for (key, value) in entries {
+            out.push_str(&format!("    {}: {value}\n", yaml_key(key)));
         }
     }
     out
+}
+
+/// The maps of the `frostflake:` block that describe single properties.
+pub(crate) const SECTIONS: [&str; 3] = ["links", "choices", "stars"];
+
+/// What `property` says in one of the [`SECTIONS`], as inline YAML.
+pub(crate) fn section_value(section: &str, property: &Property, own_type: &str) -> Option<String> {
+    match section {
+        "links" if property.kind == PropertyKind::Link => {
+            Some(yaml_scalar(property.target.as_deref().unwrap_or(own_type)))
+        }
+        "choices" => property.choices.as_ref().map(|choices| {
+            let items: Vec<String> = choices.iter().map(|choice| flow_scalar(choice)).collect();
+            format!("[{}]", items.join(", "))
+        }),
+        "stars" => property.stars.map(|stars| stars.to_string()),
+        _ => None,
+    }
+}
+
+/// A scalar inside `[...]`, where a comma would end it.
+fn flow_scalar(text: &str) -> String {
+    if text.contains([',', ':', '\'']) {
+        return serde_json::to_string(text).expect("a string serializes");
+    }
+    yaml_scalar(text)
 }
 
 /// The base path a type gets when it declares none: beside its folder.
@@ -1560,13 +1723,47 @@ pub fn definition_of(source: &str) -> Option<Definition> {
         .and_then(yaml_rust2::Yaml::as_str)
         .unwrap_or_default()
         .to_owned();
-    if type_name.is_empty() {
+    if type_name.is_empty() || is_extra_template(root) {
         return None;
     }
     let block = root
         .get(&yaml_rust2::Yaml::String("frostflake".into()))
         .and_then(yaml_rust2::Yaml::as_hash);
     Some(compact_definition(root, block, type_name))
+}
+
+fn is_extra_template(root: &yaml_rust2::yaml::Hash) -> bool {
+    root.get(&yaml_rust2::Yaml::String("frostflake".into()))
+        .is_some_and(|block| block["template"].as_bool() == Some(true))
+}
+
+/// The type a further template belongs to: a note in the templates folder
+/// with `type: <name>` and `frostflake: {template: true}`.
+pub fn template_of(source: &str) -> Option<String> {
+    let (_, _, inner) = split_frontmatter(source)?;
+    let documents = yaml_rust2::YamlLoader::load_from_str(&inner).ok()?;
+    let root = documents.first()?.as_hash()?;
+    let name = root
+        .get(&yaml_rust2::Yaml::String("type".into()))?
+        .as_str()?;
+    (is_extra_template(root) && !name.is_empty()).then(|| name.to_owned())
+}
+
+/// The file name of a further template, or `None` when nothing usable is left.
+pub fn template_file_name(name: &str) -> Option<String> {
+    let name = file_name_part(name.trim());
+    name.chars()
+        .any(char::is_alphanumeric)
+        .then(|| format!("{name}.md"))
+}
+
+/// A further template made from the type's own: the same properties, prefilled
+/// values and text, marked so it is never read as a second definition.
+pub fn extra_template(definition: &str) -> Result<String, &'static str> {
+    let bare = block::without(definition)?;
+    let marked = block::set(&bare, None, "template", Some("true"))?;
+    template_of(&marked).ok_or("invalid_frontmatter")?;
+    Ok(marked)
 }
 
 /// The properties of a compact definition come from plain frontmatter. A
@@ -1596,6 +1793,8 @@ fn compact_definition(
             kind,
             target: None,
             preset,
+            choices: None,
+            stars: None,
         });
     }
     if let Some(links) = get("links").and_then(|value| value.as_hash()) {
@@ -1615,8 +1814,42 @@ fn compact_definition(
                     kind: PropertyKind::Link,
                     target: Some(target.to_owned()),
                     preset: None,
+                    choices: None,
+                    stars: None,
                 });
             }
+        }
+    }
+    let hints = |section: &str| {
+        get(section)
+            .and_then(|value| value.as_hash())
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value)))
+    };
+    for (key, value) in hints("choices") {
+        let (Some(property), Some(items)) = (
+            properties.iter_mut().find(|property| property.key == key),
+            value.as_vec(),
+        ) else {
+            continue;
+        };
+        let choices: Vec<String> = items
+            .iter()
+            .map(|item| json_text(&yaml_to_json(item)))
+            .collect();
+        if valid_hints(PropertyKind::Text, Some(&choices), None) && property.target.is_none() {
+            property.choices = Some(choices);
+        }
+    }
+    for (key, value) in hints("stars") {
+        let stars = value.as_i64().and_then(|stars| u8::try_from(stars).ok());
+        if let Some(property) = properties.iter_mut().find(|property| property.key == key)
+            && property.target.is_none()
+            && valid_hints(PropertyKind::Number, None, stars)
+        {
+            property.stars = stars;
+            property.kind = PropertyKind::Number;
         }
     }
     Definition {
@@ -1670,6 +1903,8 @@ pub struct DefinitionProperty {
     pub kind: PropertyKind,
     pub target: Option<String>,
     pub preset: Option<yaml_rust2::Yaml>,
+    pub choices: Option<Vec<String>>,
+    pub stars: Option<u8>,
 }
 
 impl Definition {
@@ -1707,10 +1942,13 @@ impl Definition {
                     kind: property.kind,
                     target: property.target.clone(),
                     default: property.preset.as_ref().map(yaml_to_json),
+                    choices: property.choices.clone(),
+                    stars: property.stars,
                 })
                 .collect(),
             view: BaseView::default(),
             template_body: None,
+            ..Default::default()
         };
         kind.base = match self.base.filter(|value| !value.is_empty()) {
             Some(base) => base,
@@ -1793,9 +2031,17 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
     out.push_str("type: ");
     out.push_str(&yaml_scalar(&next.name));
     out.push_str(eol);
-    for line in definition_yaml(next).lines() {
-        out.push_str(line);
-        out.push_str(eol);
+    // The block keeps its own lines, comments and unknown fields; only what
+    // the change says is set below.
+    let mut in_block = false;
+    for (start, end) in line_spans(&inner) {
+        let content = inner[start..end].trim_end_matches(['\r', '\n']);
+        in_block =
+            is_key_line(content, "frostflake") || (in_block && content.starts_with([' ', '\t']));
+        if in_block {
+            out.push_str(content);
+            out.push_str(eol);
+        }
     }
     let mut kept_keys: BTreeSet<String> = BTreeSet::new();
     kept_keys.insert("type".into());
@@ -1846,7 +2092,30 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
     out.push_str("---");
     out.push_str(eol);
     out.push_str(&body);
-    out
+    sync_block(&out, next, before).unwrap_or(out)
+}
+
+/// The template with its `frostflake:` block saying what `next` says. A
+/// layout that cannot be edited line by line is left as it is.
+fn sync_block(
+    source: &str,
+    next: &ObjectType,
+    before: &ObjectType,
+) -> Result<String, &'static str> {
+    let mut text = block::set(source, None, "plural", Some(&yaml_scalar(&next.plural)))?;
+    text = block::set(&text, None, "icon", Some(&yaml_scalar(&next.icon)))?;
+    for section in SECTIONS {
+        for property in &before.properties {
+            if !next.properties.iter().any(|kept| kept.key == property.key) {
+                text = block::set(&text, Some(section), &property.key, None)?;
+            }
+        }
+        for property in &next.properties {
+            let value = section_value(section, property, &next.name);
+            text = block::set(&text, Some(section), &property.key, value.as_deref())?;
+        }
+    }
+    Ok(text)
 }
 
 fn top_level_key(content: &str) -> Option<(String, String)> {
@@ -1901,6 +2170,8 @@ frostflake:
   icon: folder
   links:
     lead: Person
+  choices:
+    status: [Todo, In progress, Done]
 status: Todo
 due:
 completed: false
@@ -1941,8 +2212,14 @@ type: Book
 frostflake:
   plural: Books
   icon: book
+  links:
+    author: Person
+  choices:
+    status: [To read, Reading, Read]
+  stars:
+    rating: 5
 author:
-status: to-read
+status: To read
 rating:
 finished:
 ---
@@ -1960,6 +2237,8 @@ type: Idea
 frostflake:
   plural: Ideas
   icon: lightbulb
+  choices:
+    status: [new, exploring, done]
 status: new
 tags: []
 ---

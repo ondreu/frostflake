@@ -523,8 +523,9 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
     use pkm_objects::{
         notebook::{NotebookKind, file_wrapper, object_capture},
         schema::{
-            SchemaChange, TypeChangeMode, plan_schema_edit, plan_template_schema_edit,
-            plan_type_frontmatter, property_kind_registry_word, set_property_type_text,
+            SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
+            plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
+            property_kind_registry_word, set_property_type_text,
         },
     };
     use serde::Deserialize;
@@ -546,6 +547,23 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
             change: SchemaChange,
             #[serde(default)]
             template: bool,
+        },
+        Overview {
+            source: String,
+            type_name: String,
+            change: SchemaChange,
+        },
+        Retarget {
+            source: String,
+            from: String,
+            to: String,
+        },
+        TemplateOf {
+            source: String,
+        },
+        NewTemplate {
+            source: String,
+            name: String,
         },
         Type {
             source: String,
@@ -583,6 +601,19 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
                 plan_template_schema_edit(&source, &change)?
             } else {
                 plan_schema_edit(&source, &change)?
+            }),
+            Request::Overview {
+                source,
+                type_name,
+                change,
+            } => json!(plan_base_schema_edit(&source, &type_name, &change)),
+            Request::Retarget { source, from, to } => {
+                json!(plan_link_retarget(&source, &from, &to)?)
+            }
+            Request::TemplateOf { source } => json!(pkm_objects::template_of(&source)),
+            Request::NewTemplate { source, name } => json!({
+                "file": pkm_objects::template_file_name(&name).ok_or("empty_title")?,
+                "source": pkm_objects::extra_template(&source)?,
             }),
             Request::Type {
                 source,

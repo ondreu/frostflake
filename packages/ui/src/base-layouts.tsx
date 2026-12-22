@@ -10,7 +10,7 @@ import { cardTitle, plainSnippet } from "./display-copy.ts";
 import type { BaseResult, Json, NoteHost } from "./host";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
-import { Icon } from "./icons";
+import { Icon, iconFor } from "./icons";
 
 // The seven layouts. They draw rows and say what was clicked; saving,
 // menus and settings belong to BaseView.
@@ -42,6 +42,11 @@ export type LayoutProps = {
 const NAME_COLUMNS = new Set(["file.name", "file.basename", "file.file"]);
 const isName = (id: string) => NAME_COLUMNS.has(id);
 export const rowTitle = (row: Row): string => cardTitle(row.path);
+const starsOf = (choices: PropertyChoice[], id: string): number | undefined => choices.find((choice) => sameColumn(choice.id, id))?.stars;
+const iconOf = (choices: PropertyChoice[], id: string, kind: ValueKind) => {
+  const icon = choices.find((choice) => sameColumn(choice.id, id))?.icon;
+  return icon ? iconFor(icon) : KIND_ICONS[kind];
+};
 const kindOf = (choices: PropertyChoice[], id: string): ValueKind => choices.find((choice) => sameColumn(choice.id, id))?.kind ?? "text";
 export const canEdit = (row: Row, column: string, value: Json | undefined): boolean =>
   /\.md$/i.test(row.path) && columnProperty(column) !== null && editable(value);
@@ -68,9 +73,10 @@ function Prop({ row, index, named = false, props }: { row: Row; index: number; n
   if (kind === "checkbox" && (value === null || typeof value === "boolean")) {
     return <label className="bv-prop bv-check"><Checkbox row={row} column={column.id} name={column.name} value={value} disabled={!edits} onSet={props.onSet} /><span>{column.name}</span></label>;
   }
-  const shown = <Value value={value} kind={kind} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />;
+  const stars = starsOf(props.choices, column.id);
+  const shown = <Value value={value} kind={kind} stars={stars} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />;
   return <span className="bv-prop" title={column.name}>
-    {(named || kind === "number") && <span className="bv-prop-name">{column.name}</span>}
+    {(named || (kind === "number" && !stars)) && <span className="bv-prop-name">{column.name}</span>}
     {edits ? <span role="button" tabIndex={0} className="bv-edit" aria-label={t("bases.editCell", "Edit {column} of {row}", { column: column.name, row: rowTitle(row) })}
       onClick={(event) => props.onEdit(row, column.id, event.currentTarget)}
       onKeyDown={(event) => { if (event.key === "Enter" && event.target === event.currentTarget) { event.preventDefault(); props.onEdit(row, column.id, event.currentTarget); } }}>{shown}</span> : shown}
@@ -146,9 +152,9 @@ export function TableLayout(props: LayoutProps) {
       <table className="bv-table" style={{ minWidth: widths.reduce((sum, item) => sum + item, 0) }}>
         <colgroup>{result.columns.map((column, index) => <col key={column.id} style={{ width: widths[index] }} />)}<col /></colgroup>
         <thead><tr>{result.columns.map((column, index) => (
-          <th key={column.id} scope="col" data-column={column.id} className={kinds[index] === "number" ? "bv-right" : undefined}>
+          <th key={column.id} scope="col" data-column={column.id} className={kinds[index] === "number" && !starsOf(choices, column.id) ? "bv-right" : undefined}>
             <button type="button" className="bv-head" disabled={!canArrange} title={column.name} onClick={(event) => props.onColumn(column.id, event)}>
-              <Icon name={isName(column.id) ? "file" : KIND_ICONS[kinds[index]]} /><span>{column.name}</span></button>
+              <Icon name={isName(column.id) ? "file" : iconOf(choices, column.id, kinds[index])} /><span>{column.name}</span></button>
             {canArrange && !mobile && <span className="bv-resize" aria-hidden="true"
               onPointerDown={(event) => {
                 event.preventDefault();
@@ -179,14 +185,14 @@ export function TableLayout(props: LayoutProps) {
                 if (columnProperty(column.id) !== null && (typeof value === "boolean" || (kind === "checkbox" && value === null))) {
                   return <td key={column.id}><Checkbox row={row} column={column.id} name={column.name} value={value} disabled={!edits} onSet={props.onSet} /></td>;
                 }
-                return <td key={column.id} className={typeof value === "number" ? "bv-right" : undefined} data-edit={edits || undefined}
+                return <td key={column.id} className={typeof value === "number" && !starsOf(choices, column.id) ? "bv-right" : undefined} data-edit={edits || undefined}
                   tabIndex={edits ? 0 : undefined} aria-label={edits ? isBlank(value) ? label : `${label}: ${cellText(value)}` : undefined}
                   onClick={edits ? (event) => props.onEdit(row, column.id, event.currentTarget) : undefined}
                   onKeyDown={edits ? (event) => {
                     if (event.target === event.currentTarget && (event.key === "Enter" || event.key === "F2")) { event.preventDefault(); props.onEdit(row, column.id, event.currentTarget); }
                   } : undefined}>
                   <div className="bv-cell">{isBlank(value) ? edits && <span className="bv-add">{t("bases.addValue", "Add")}</span>
-                    : <Value value={value} kind={kind} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />}</div></td>;
+                    : <Value value={value} kind={kind} stars={starsOf(choices, column.id)} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />}</div></td>;
               })}<td className="bv-fill" />
             </tr>)}
           </tbody>))}
