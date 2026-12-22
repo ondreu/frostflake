@@ -95,11 +95,34 @@ impl LinkResolver {
         }
         let candidates = self.by_stem.get(&stem(&target))?;
         let source_folder = folder(source);
-        candidates
-            .iter()
-            .find(|candidate| folder(candidate) == source_folder)
-            .or_else(|| candidates.first())
-            .cloned()
+        let pick = |fits: &dyn Fn(&str) -> bool| {
+            let mut fitting = candidates.iter().filter(|candidate| fits(candidate));
+            let first = fitting.next()?;
+            if folder(first) == source_folder {
+                return Some(first.clone());
+            }
+            fitting
+                .find(|candidate| folder(candidate) == source_folder)
+                .or(Some(first))
+                .cloned()
+        };
+        // `photo.png` is that very file before it is the note `photo.png.md`
+        // (a File object is named after its attachment).
+        if link.target.contains('.') {
+            let name = link.target.to_lowercase();
+            let exact = pick(&|candidate: &str| {
+                candidate
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(candidate)
+                    .to_lowercase()
+                    == name
+            });
+            if exact.is_some() {
+                return exact;
+            }
+        }
+        pick(&|_| true)
     }
 
     /// An exact path or a path suffix such as `folder/doc.docx`, choosing the
@@ -109,12 +132,13 @@ impl LinkResolver {
         if let Some(path) = self.by_path.get(&lower) {
             return Some(path.clone());
         }
+        // A path that ends in the target has its file name, and the notes of
+        // one name are already in the order wanted.
         let suffix = format!("/{lower}");
-        self.by_path
+        self.by_stem
+            .get(&stem(&lower))?
             .iter()
-            .filter(|(candidate, _)| candidate.ends_with(&suffix))
-            .map(|(_, path)| path)
-            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+            .find(|candidate| candidate.to_lowercase().ends_with(&suffix))
             .cloned()
     }
 }
@@ -248,6 +272,18 @@ mod wikilink_tests {
             "Maps/Plant.canvas"
         );
         assert_eq!(target("Daily/2026-12-07.md", "Missing"), None);
+    }
+
+    #[test]
+    fn a_file_name_is_the_file_before_the_note_named_after_it() {
+        let paths = ["Files/photo.png.md", "Attachments/photo.png"].map(str::to_owned);
+        let target = |raw: &str| {
+            resolve_wikilink(paths.clone(), "Notes/Note.md", raw)
+                .unwrap()
+                .path
+        };
+        assert_eq!(target("photo.png"), "Attachments/photo.png");
+        assert_eq!(target("photo.png.md"), "Files/photo.png.md");
     }
 
     #[test]

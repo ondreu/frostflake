@@ -20,3 +20,9 @@
 .choice-card-title b { font-weight: 600; }
 .choice-card-badge { padding: 1px var(--space-3); border-radius: var(--pill); background: var(--color-accent-ink); color: var(--color-surface); font-size: 11px; font-weight: 550; }
 .choice-card-detail { font-size: var(--type-ui); font-weight: 400; line-height: 1.45; color: var(--color-text-secondary); }
+/* The other answers step back: smaller, still a full touch target. */
+.choice-cards label.choice-card[data-recommended="false"] { gap: var(--space-3); padding: var(--space-3) var(--pad-card); min-height: 44px; }
+.choice-card[data-recommended="false"] > .icon { width: var(--icon-default); height: var(--icon-default); margin-inline: 2px; }
+.choice-card[data-recommended="false"] .choice-card-text { gap: 0; }
+.choice-card[data-recommended="false"] .choice-card-title { font-size: var(--type-ui); }
+.choice-card[data-recommended="false"] .choice-card-detail { font-size: var(--type-meta); color: var(--color-text-muted); }

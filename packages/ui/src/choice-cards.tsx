@@ -5,6 +5,7 @@ import "./choice-cards.css";
 
 export type ChoiceCard<Value extends string> = {
   value: Value; icon: IconName; label: string; detail: string;
+  /** The answer most people want; the others are drawn smaller. */
   recommended?: boolean;
 };
 
@@ -19,7 +20,8 @@ export function ChoiceCards<Value extends string>({ legend, name, value, options
       <legend>{legend}</legend>
       <div className="choice-cards-list">
         {options.map((option) => (
-          <label key={option.value} className="choice-card" data-chosen={value === option.value}>
+          <label key={option.value} className="choice-card" data-chosen={value === option.value}
+            data-recommended={option.recommended === true}>
             <input type="radio" name={`${name}-${id}`} value={option.value} checked={value === option.value}
               aria-labelledby={`${id}-${option.value}`} aria-describedby={`${id}-${option.value}-detail`}
               onChange={() => onChange(option.value)} />
