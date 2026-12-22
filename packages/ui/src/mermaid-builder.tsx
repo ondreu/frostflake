@@ -210,7 +210,8 @@ export function MermaidBuilder({ api, onClose, leave, start }: {
     if (event.key === "Escape" && joining !== null) { event.preventDefault(); event.stopPropagation(); setJoining(null); }
   }}>
     <div className="mermaid-toolbar mb-row mb-wrap">
-      <button type="button" className="btn" data-mermaid-gallery onClick={() => { void back(() => setGallery(true)); }}>
+      {/* Until the diagram is read there is nothing to come back to: Back would close the editor. */}
+      <button type="button" className="btn" data-mermaid-gallery disabled={body === null} onClick={() => { void back(() => setGallery(true)); }}>
         <Icon name="drawing" /> {kind ? word(kind.name) : t("mermaid.chooseKind", "Choose a diagram")}
       </button>
       <button type="button" className="icobtn" data-mermaid-undo disabled={!canWrite} aria-label={t("mermaid.undo", "Undo")} title={t("mermaid.undo", "Undo")}

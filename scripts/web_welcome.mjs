@@ -257,8 +257,16 @@ try {
     || path.startsWith("Templates/") || path.startsWith("Views/")));
   await page.evaluate(() => window.pkmSpike.store.put("Templates/Entry.md",
     new TextEncoder().encode("# {{title}}\r\n\r\nTemplate body.\r\n")));
+  // A click before the app knows which kind of notebook this is must not make
+  // an untyped note: that answer comes late here.
+  await page.addInitScript(() => {
+    const read = FileSystemDirectoryHandle.prototype.getFileHandle;
+    FileSystemDirectoryHandle.prototype.getFileHandle = async function (name, options) {
+      if (name === "notebook.json" && !options?.create) await new Promise((done) => setTimeout(done, 400));
+      return read.call(this, name, options);
+    };
+  });
   await page.reload();
-  await page.waitForFunction(() => window.pkmSpike?.store);
   const sidebar = page.getByRole("navigation", { name: "Vault", exact: true });
   const newMenu = page.getByRole("menu", { name: "Object types" });
   const newButton = sidebar.locator("button.new-obj");
