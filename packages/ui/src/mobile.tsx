@@ -236,7 +236,9 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   const current = items.find((item) => item.id === tab) ?? items[0];
   const activePanel = panels.find((item) => item.id === nav.panel);
   const closeSheet = () => setSheet(null);
-  const settingsItem: SheetItem = { id: "settings", label: t("settings.title", "Settings"), icon: "gear", onSelect: () => openSettings() };
+  const settingsItem: SheetItem = { id: "settings", label: t("settings.title", "Settings"), icon: "gear",
+    // After the sheet has closed, so closing Settings gives focus back to the More button.
+    onSelect: () => { window.setTimeout(() => openSettings(), 0); } };
   const homeSheet: SheetItem[] = [
     settingsItem,
     ...(phone.hearthAvailable ? [{ id: "home-page", label: t("hearth.settings.home", "Home page"), icon: "home" as const,

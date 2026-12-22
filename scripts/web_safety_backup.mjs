@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { openPhoneSettings } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -76,14 +77,11 @@ try {
     });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
-    // The phone shell mounts after the spike; Settings is on its list view,
-    // as in scripts/web_mobile.mjs. The desktop workspace has a direct button.
+    // The phone shell mounts after the spike; Settings is in Home's menu. The desktop workspace has a direct button.
     if (label === "phone") {
       await page.locator(".phone-shell").waitFor();
-      await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
-      await page.locator(".phone-list").waitFor();
-    }
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await openPhoneSettings(page);
+    } else await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = label === "phone"
       ? page.getByRole("dialog", { name: "Settings" })
       : page.getByRole("region", { name: "Settings" });

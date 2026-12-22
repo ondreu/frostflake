@@ -6,6 +6,7 @@ import { mkdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, resolve, sep } from "node:path";
+import { choosePhoneHome } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -252,6 +253,7 @@ try {
   await page.setViewportSize({ width: 360, height: 800 });
   await chooseTheme("light", "compact");
   await page.reload();
+  await choosePhoneHome(page, "Hearth");
   await hearth.getByRole("article", { name: "Tasks", exact: true }).waitFor();
   await noOverflow();
   await capture("phone-home-light-360");

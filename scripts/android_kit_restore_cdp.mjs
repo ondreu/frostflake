@@ -164,8 +164,7 @@ async function createVault(name) {
     "shell after create", 120000);
 }
 
-// Phone shell: Explorer (files) list -> header gear (aria-label
-// "Settings") -> dialog categories -> Sync section button. At the
+// Phone shell: Home tab -> More -> Settings -> dialog categories -> Sync section button. At the
 // emulator's 1080 px width the app may render the desktop shell instead
 // (.vault-panel, labelled Settings button in the toolbar,
 // .settings-workspace); handle both, since neither layout is guaranteed.
@@ -188,41 +187,30 @@ async function openSyncSettings() {
       })()`, "desktop sync section", 30000);
     }
   }
-  const gear = await evaluate(`(() => {
-    const home = document.querySelector(".phone-dock");
-    const g = document.querySelector('button[aria-label="Settings"]');
-    return { dock: !!home, gear: !!g };
-  })()`);
-  if (!gear?.gear) {
-    // The gear lives in the Explorer (files) list header; the app starts
-    // on the Home tab, which has no gear. Click Explorer, not Home.
-    await evaluate(`(() => {
-      const b = [...document.querySelectorAll(".phone-dock button")]
-        .find((x) => x.textContent.includes("Explorer") || x.textContent.includes("Files"));
-      b?.click();
-      return !!b;
-    })()`);
-    // If still no gear (panel/note open), go Back to the list, then Explorer.
-    await waitFor(`document.querySelector('button[aria-label="Settings"]') !== null
-      || document.querySelector(".phone-dock") !== null`, "explorer list", 15000).catch(() => false);
-    await evaluate(`(() => {
-      if (document.querySelector('button[aria-label="Settings"]')) return true;
-      const b = [...document.querySelectorAll(".phone-dock button")]
-        .find((x) => x.textContent.includes("Explorer") || x.textContent.includes("Files"));
-      b?.click();
-      return !!b;
-    })()`);
-  }
   // Boolean probe only (which shell rendered); never field values.
   const shellProbe = await evaluate(`(() => ({
     phone_shell: !!document.querySelector(".phone-shell"),
     vault_panel: !!document.querySelector(".vault-panel"),
-    gear: !!document.querySelector('button[aria-label="Settings"]'),
+    dock: !!document.querySelector(".phone-dock"),
     width: window.innerWidth,
   }))()`).catch(() => null);
-  if (!shellProbe?.gear) verdict("a_shell_probe", false, { probe: shellProbe ?? {} });
-  if (!(await waitFor(`document.querySelector('button[aria-label="Settings"]') !== null`, "settings gear"))) return false;
-  await evaluate(`document.querySelector('button[aria-label="Settings"]').click()`);
+  if (!shellProbe?.dock) verdict("a_shell_probe", false, { probe: shellProbe ?? {} });
+  // Settings is in the More menu of the Home tab.
+  if (!(await waitFor(`(() => {
+    const b = [...document.querySelectorAll(".phone-dock button")].find((x) => x.textContent.includes("Home"));
+    b?.click();
+    return !!b;
+  })()`, "home tab"))) return false;
+  if (!(await waitFor(`(() => {
+    const b = document.querySelector('.phone-tab button[aria-label="More"]');
+    b?.click();
+    return !!b;
+  })()`, "home menu"))) return false;
+  if (!(await waitFor(`(() => {
+    const b = document.querySelector('[data-sheet-item="settings"]');
+    b?.click();
+    return !!b;
+  })()`, "settings entry"))) return false;
   if (!(await waitFor(`document.querySelector("dialog.phone-settings") !== null`, "settings dialog"))) return false;
   const nav = await waitFor(`(() => {
     const b = [...document.querySelectorAll("dialog.phone-settings .set-nav button")]

@@ -11,6 +11,12 @@ const HANDLE_LABEL: Record<SheetState, string> = {
   full: t("tools.fewer", "Show fewer tools"),
 };
 
+/** How far a finger may wander, in pixels, and still tap. */
+const TAP_SLOP = 8;
+
+/** Taller than any browser bar that slides in or out, lower than any keyboard. */
+const KEYBOARD_MIN = 150;
+
 /**
  * Follows the on-screen keyboard: `--keyboard-inset` is its height where the
  * browser lays it over the page (Chrome), and 0 where the window shrinks
@@ -19,7 +25,13 @@ const HANDLE_LABEL: Record<SheetState, string> = {
 export function useKeyboardInset() {
   useEffect(() => {
     const viewport = window.visualViewport;
+    let last = { width: window.innerWidth, height: viewport?.height ?? window.innerHeight };
     const update = () => {
+      // Android's back puts the keyboard away but leaves the caret in the field.
+      // Writing is over then: the toolbar goes and the note's bar returns.
+      const now = { width: window.innerWidth, height: viewport?.height ?? window.innerHeight };
+      if (now.width === last.width && (viewport?.scale ?? 1) === 1 && now.height - last.height > KEYBOARD_MIN) hideKeyboard();
+      last = now;
       const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
       document.documentElement.style.setProperty("--keyboard-inset", `${inset}px`);
     };
@@ -85,14 +97,14 @@ export function PhoneTools({ label, rows: all, source = false }: { label: string
     };
   }, [state]);
 
-  // A vertical drag of at least the threshold moves one state; the click
-  // that follows such a drag on a button is swallowed.
+  // A vertical drag of at least the threshold moves one state. The click that
+  // follows any drag is swallowed, so a swipe given up halfway formats nothing.
   function move(event: PointerEvent) {
     if (!drag.current) return;
     const delta = event.clientY - drag.current.y;
+    if (Math.abs(delta) >= TAP_SLOP) swiped.current = true;
     if (Math.abs(delta) < SWIPE_THRESHOLD) return;
     drag.current = null;
-    swiped.current = true;
     setState((now) => stepSheet(now, delta));
   }
   const end = () => { drag.current = null; };

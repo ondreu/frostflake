@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "packages/ui/src");
 const css = ["tokens.css", "themes/glacier-light.css", "themes/glacier-dark.css",
-  "ui.css", "workspace.css", "hearth.css", "hearth-library.css"]
+  "ui.css", "workspace.css", "phone.css", "hearth.css", "hearth-library.css"]
   .map((file) => readFileSync(join(src, file), "utf8")).join("\n");
 const evidence = join(root, "evidence", "phone-layout-1218");
 mkdirSync(evidence, { recursive: true });
@@ -42,23 +42,22 @@ const vault = [
 const excerpt = "New objects start from the templates in Templates: Note, Person, Project, Task, Meeting, Book and Idea, each with a longer description than the row can show.";
 
 function dock() {
-  return `<nav class="phone-dock" aria-label="Main">${["Home", "Inbox", "Capture", "Tasks", "Daily", "Graph", "AI", "Explorer"]
-    .map((label) => `<button type="button"><svg class="icon"></svg><span>${label}</span></button>`).join("")}</nav>`;
+  return `<div class="phone-foot"><nav class="phone-dock" aria-label="Main">${["Home", "Explorer", "", "Tasks", "Daily"]
+    .map((label) => label ? `<button type="button"><svg class="icon"></svg><span>${label}</span></button>`
+      : '<span class="phone-add-slot"><button type="button" class="phone-add"><svg class="icon"></svg></button></span>').join("")}</nav></div>`;
 }
 function phone(inner, withDock = true) {
   return `<div class="app phone-shell"><div class="phone-main">${inner}</div>${withDock ? dock() : ""}</div>`;
 }
 function searchFixture(withDock = true) {
-  const hits = vault.map((path) => `<li><button type="button" class="row mobile-search-hit">
-    <svg class="icon"></svg>
+  const hits = vault.map((path) => `<li><button type="button" class="mobile-search-hit">
     <span class="mobile-search-title">Start here</span>
     <small title="${path}">${path}</small>
     <span class="mobile-search-excerpt">${excerpt}</span>
   </button></li>`).join("");
-  return phone(`<section class="phone-panel" aria-label="Search"><div class="mobile-search">
-    <h2>Search</h2>
-    <label>Search notes<input value="Start" placeholder="Text or note name"></label>
-    <ul class="mobile-search-hits">${hits}</ul>
+  return phone(`<section class="phone-panel phone-search" aria-label="Search"><div class="mobile-search">
+    <div class="phone-hits"><div class="phone-hits-list"><ul class="mobile-search-hits">${hits}</ul></div></div>
+    <form class="phone-find-field"><input value="Start" aria-label="Search notes"></form>
   </div></section>`, withDock);
 }
 function hearthFixture() {

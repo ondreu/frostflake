@@ -8,6 +8,7 @@ import { mkdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, resolve, sep } from "node:path";
+import { choosePhoneHome } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -178,14 +179,15 @@ try {
     const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
     try {
       const page = await openApp(phone);
-      await page.locator(".hearth").waitFor();
-      assert.equal(await page.locator(".quick-access").count(), 0, "phone home defaults to Hearth");
+      // The phone's own choice (user, December 22, 2026): Quick access first, Hearth when chosen.
+      await page.locator(".phone-quick").waitFor();
+      assert.equal(await page.locator(".hearth").count(), 0, "phone home defaults to Quick access");
       await capture(page, "phone-home-default-icon");
-      await setSettings(page, { home: "quick" });
+      await choosePhoneHome(page, "Hearth");
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
-      await page.locator(".quick-access").waitFor();
-      assert.equal(await page.locator(".hearth").count(), 0, "the Quick access choice replaces Hearth on the phone");
+      await page.locator(".hearth").waitFor();
+      assert.equal(await page.locator(".phone-quick").count(), 0, "the Hearth choice replaces Quick access on the phone");
     } finally { await phone.close(); }
   });
 
@@ -266,7 +268,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
     try {
       const page = await openApp(context);
-      await page.locator(".hearth").waitFor();
+      await choosePhoneHome(page, "Hearth");
       await defaults(page);
       // Bring the last card fully into the scroll viewport before measuring;
       // the card list grows with the saved layout, so a fixed scrollTop is

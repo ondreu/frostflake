@@ -402,7 +402,8 @@ try {
       const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
       row.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [] }));
     });
-    try { await mobile.locator(".app-context-menu").waitFor({ timeout: 3000 }); }
+    const rowMenu = mobile.getByRole("menu", { name: "Context menu" });
+    try { await rowMenu.waitFor({ timeout: 3000 }); }
     catch (error) {
       const diag = await mobile.evaluate(() => {
         const row = document.querySelector('[data-explorer-note="Inbox/Target.md"]');
@@ -410,13 +411,15 @@ try {
         return { rows: document.querySelectorAll("[data-explorer-note]").length,
           tail: document.body.innerText.slice(-200) };
       });
-      const direct = await mobile.locator(".app-context-menu").count();
+      const direct = await rowMenu.count();
       throw new Error(`long press did not open the menu (direct right-click opened ${direct}): ${JSON.stringify(diag)}`, { cause: error });
     }
-    const ids = await mobile.locator(".app-context-menu [data-explorer-command]").evaluateAll((nodes) => nodes.map((node) => node.dataset.explorerCommand));
-    assert.deepEqual(ids.slice(0, 3), ["open", "openBeside", "rename"]);
+    const ids = await rowMenu.locator("[data-sheet-item]").evaluateAll((nodes) => nodes.map((node) => node.dataset.sheetItem));
+    // A phone shows one note at a time, so there is no "Open beside".
+    assert.deepEqual(ids.slice(0, 2), ["open", "rename"]);
+    assert.ok(ids.includes("copyPath") && ids.includes("delete"), ids.join(", "));
   });
-  await check("R11 finding 7: the phone menu fits above the dock", async () => {
+  await check("R11 finding 7: every entry of the phone menu is on screen", async () => {
     await mobile.keyboard.press("Escape");
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
     await mobile.locator('[data-explorer-note="Inbox/Target.md"]').waitFor();
@@ -426,20 +429,14 @@ try {
         bubbles: true, cancelable: true, clientX: 320, clientY: window.innerHeight - 20,
       }));
     });
-    const menu = mobile.locator(".app-context-menu");
+    const menu = mobile.getByRole("menu", { name: "Context menu" });
     await menu.waitFor();
+    await mobile.waitForTimeout(400);
     const box = await menu.boundingBox();
-    const dock = await mobile.locator(".phone-dock").boundingBox();
-    assert.ok(box && dock && box.y >= 8 && box.y + box.height <= dock.y - 4,
-      `menu covers the phone dock or leaves the viewport: ${JSON.stringify({ box, dock })}`);
     const last = await menu.getByRole("menuitem").last().boundingBox();
-    await menu.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-    const reached = await menu.getByRole("menuitem").last().boundingBox();
-    assert.ok(reached && reached.y + reached.height <= dock.y - 4,
-      `last item cannot be reached above the dock: ${JSON.stringify({ last, reached, dock,
-        css: await menu.evaluate((element) => ({ maxHeight: getComputedStyle(element).maxHeight,
-          overflow: getComputedStyle(element).overflowY, scrollTop: element.scrollTop,
-          scrollHeight: element.scrollHeight, clientHeight: element.clientHeight })) })}`);
+    assert.ok(box && last && box.y >= 8 && last.y + last.height <= mobile.viewportSize().height,
+      `the menu leaves the screen: ${JSON.stringify({ box, last })}`);
+    assert.ok(last.height >= 44, `a row is ${last.height}px tall`);
     await mobile.keyboard.press("Escape");
   });
   for (const theme of ["light", "dark"]) {
@@ -450,7 +447,7 @@ try {
     await mobile.reload();
     await mobile.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
-    await mobile.locator("[data-explorer-new]").waitFor();
+    await mobile.locator('nav[aria-label="Files"]').waitFor();
     await mobile.screenshot({ path: join(evidence, `phone-explorer-${theme}.png`), animations: "disabled" });
   }
   await phone.close();

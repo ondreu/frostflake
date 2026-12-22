@@ -344,10 +344,13 @@ async function run(browser, config) {
       await settings.getByRole("group", { name: "Properties placement" }).getByRole("button", { name: "Below title" }).click();
       await settings.getByRole("button", { name: "Close settings" }).click();
     }
-    const fold = page.locator(".props-fold").first();
-    await fold.waitFor();
-    assert.equal(await fold.evaluate((node) => node.open), false, "collapsed by default");
-    assert.match(await fold.locator("summary").innerText(), /Properties\s*·\s*2/);
+    // On the phone one chip under the title opens them in a bottom sheet.
+    const fold = phone ? page.getByRole("dialog", { name: "Properties", exact: true }) : page.locator(".props-fold").first();
+    const opener = phone ? page.locator("[data-phone-properties]") : fold.locator("summary");
+    await opener.waitFor();
+    if (phone) assert.equal(await fold.count(), 0, "closed by default");
+    else assert.equal(await fold.evaluate((node) => node.open), false, "collapsed by default");
+    assert.match(await opener.innerText(), /Properties\s*·\s*2/);
     if (!phone) {
       const order = await page.evaluate(() => {
         const title = document.querySelector('.preview .unit[data-unit="heading"]').getBoundingClientRect();
@@ -356,11 +359,12 @@ async function run(browser, config) {
       });
       assert.ok(order.fold > order.title, `the title sits above the properties: ${JSON.stringify(order)}`);
     }
-    await fold.locator("summary").click();
+    await opener.click();
     await fold.locator(".prop-type").first().waitFor();
     assert.ok(await fold.locator(".prop-key").count() >= 2, "one row per key");
     await shot(page, `${name}-properties`);
-    await fold.locator("summary").click();
+    if (phone) { await page.goBack(); await fold.waitFor({ state: "detached" }); }
+    else await opener.click();
     assert.equal(await read(page, "Tour.md"), tour, "opening the properties writes nothing");
     done("10 properties fold");
 

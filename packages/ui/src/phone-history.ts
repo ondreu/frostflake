@@ -68,6 +68,8 @@ export class PhoneHistory {
   open(close: CloseLayer): () => void {
     const layer = { close };
     this.layers.push(layer);
+    // Its entry is there at once: a quick back must close the sheet, not the note.
+    this.enter();
     this.settle();
     return () => {
       this.layers = this.layers.filter((each) => each !== layer);
@@ -105,14 +107,18 @@ export class PhoneHistory {
     this.history.back();
   }
 
+  private enter(): void {
+    if (!this.attached || this.stepping || !this.layers.length || this.layerEntry) return;
+    this.layerEntry = true;
+    this.history.pushState(this.state, "");
+  }
+
   /** Later, so a sheet replaced by another sheet or a screen costs no step. */
   private settle(): void {
     this.defer(() => {
       if (!this.attached || this.stepping) return;
-      if (this.layers.length && !this.layerEntry) {
-        this.layerEntry = true;
-        this.history.pushState(this.state, "");
-      } else if (!this.layers.length && this.layerEntry) {
+      this.enter();
+      if (!this.layers.length && this.layerEntry) {
         this.layerEntry = false;
         this.step();
       }

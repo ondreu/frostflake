@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
@@ -8,7 +8,7 @@ import { phoneHistory, type CloseLayer } from "./phone-history.ts";
 export function usePhoneLayer(open: boolean, close: CloseLayer) {
   const latest = useRef(close);
   latest.current = close;
-  useEffect(() => open ? phoneHistory().open(() => latest.current()) : undefined, [open]);
+  useLayoutEffect(() => open ? phoneHistory().open(() => latest.current()) : undefined, [open]);
 }
 
 /** The drag, in pixels, that closes a sheet or opens it fully. */
@@ -88,8 +88,13 @@ export function PhoneSheet({ title, label = title, onClose, expandable = false, 
   // React sends a portal's events to the component that rendered it: a tap in
   // the sheet must not reach the note under it.
   const inside = (event: SyntheticEvent) => event.stopPropagation();
+  // The finger that opened the sheet (a long press) may still send its click;
+  // it lands on whatever row or backdrop is now under it and must do nothing.
+  const pressed = useRef(false);
   return createPortal(
-    <div className="phone-sheet-layer" onPointerDown={inside} onPointerUp={inside} onClick={inside} onKeyDown={inside} onFocus={inside} onBlur={inside}>
+    <div className="phone-sheet-layer" onPointerDownCapture={() => { pressed.current = true; }}
+      onClickCapture={(event) => { if (event.detail && !pressed.current) { event.preventDefault(); event.stopPropagation(); } }}
+      onPointerDown={inside} onPointerUp={inside} onClick={inside} onKeyDown={inside} onFocus={inside} onBlur={inside}>
       <div className="note-sheet-backdrop" aria-hidden="true" onClick={() => onClose()} />
       <div ref={sheet} className={`note-sheet phone-sheet ${className}`.trim()} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
         data-size={full ? "full" : "half"} data-expandable={expandable || undefined}

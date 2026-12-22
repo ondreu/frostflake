@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import { openPhoneSettings } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/web");
@@ -40,10 +41,8 @@ try {
       await page.waitForFunction(() => window.pkmSpike);
       if (shell === "phone") {
         await page.locator(".phone-shell").waitFor();
-        await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
-        await page.locator(".phone-list").waitFor();
-      }
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+        await openPhoneSettings(page);
+      } else await page.getByRole("button", { name: "Settings", exact: true }).click();
       const settings = shell === "phone"
         ? page.getByRole("dialog", { name: "Settings" })
         : page.getByRole("region", { name: "Settings" });

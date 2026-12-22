@@ -11,6 +11,7 @@ import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
+import { openCreate, openScreen } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -139,18 +140,12 @@ async function run(kind, browser) {
   await page.setViewportSize({ width: 412, height: 915 });
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  // The FAB lives in the Explorer list, not in the note screen that reopens.
-  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+  // The dock's add button; the note screen may have reopened.
+  await openScreen(page, "Explorer");
   await page.locator('nav[aria-label="Files"]').waitFor();
-  const fab = page.locator(".object-picker-floating button.fab");
-  await fab.waitFor({ state: "visible", timeout: 15_000 });
-  // The FAB is present before the vault's types load. Until then it is a
-  // plain New note button; wait for the type-picker contract (menu popup)
-  // and then for the opened menu to settle before picking a type.
-  await page.locator('.object-picker-floating button.fab[aria-haspopup="menu"]').waitFor({ state: "visible", timeout: 15_000 });
-  await fab.click();
-  await page.getByRole("menu", { name: "Object types" }).waitFor({ state: "visible", timeout: 15_000 });
-  await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Meeting", exact: true }).click();
+  const menu = await openCreate(page);
+  // The types load a moment after the shell.
+  await menu.getByRole("menuitem", { name: "Meeting", exact: true }).click({ timeout: 15_000 });
   await page.locator('.note-header[data-path="Meetings/New Meeting 2.md"]').waitFor({ state: "attached", timeout: 15_000 });
   assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0, "the phone path has no form either");
   await page.waitForFunction(() => window.getSelection()?.toString() === "New Meeting 2", null, { timeout: 15_000 });

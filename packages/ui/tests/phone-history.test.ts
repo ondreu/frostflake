@@ -109,3 +109,14 @@ test("replacing the screen under a sheet drops the sheet's entry", () => {
   b.back();
   assert.deepEqual(b.seen, ["home"]);
 });
+
+test("a back that comes at once after a sheet opens closes the sheet", () => {
+  const b = browser();
+  b.phone.push("note");
+  let closed = 0;
+  b.phone.open(() => { closed += 1; });
+  b.back();
+  assert.equal(closed, 1);
+  assert.deepEqual(b.seen, [], "the note stays open");
+  assert.equal(b.at(), "note");
+});

@@ -4,7 +4,7 @@ The supplied Hearth mockups and interaction specification establish the visual a
 
 ## Workspace and visual direction
 
-Hearth warms only the workspace inside the existing Glacier shell. Keep existing panel chrome, commands, shortcuts and responsive collapse. The home preference offers Hearth or Quick access, with separate desktop and phone choices. New Frostflake vaults default to Hearth. Preserve existing workspace restoration and user choices. Quick access remains available and does not mount Hearth cards. Keep the existing new-tab and no-tab Quick access behavior.
+Hearth warms only the workspace inside the existing Glacier shell. Keep existing panel chrome, commands, shortcuts and responsive collapse. The home preference offers Hearth or Quick access, with separate desktop and phone choices. New Frostflake vaults default to Hearth in a window; the phone starts on Quick access until Hearth is chosen there (user, December 22, 2026). Preserve existing workspace restoration and user choices. Quick access remains available and does not mount Hearth cards. Keep the existing new-tab and no-tab Quick access behavior.
 
 Use the supplied [Flamefold master](../../assets/brand/flamefold.svg) and [symbolic mark](../../assets/brand/flamefold-symbolic.svg). Flamefold identifies the feature. Hexafold remains the application mark. Use Inter, a 24 px / 650 populated heading and a 28 px / 650 empty heading. The marks are 32 px and roughly 88 px respectively. Check the mark at 16, 24 and 32 px.
 
@@ -24,7 +24,7 @@ Use shared semantic fallbacks for other themes and for focus, interaction and st
 
 ## Layout and interactions
 
-- With cards, keep the mark, Hearth title, compact search and trailing settings control in a fixed header. Use 32 px top, 24 px horizontal and 28 px bottom padding on desktop. The search caps at 320 px and uses 32 px compact or 36 px comfortable height. Phone puts title and settings on the first row and full-width search on the next, with 16 px horizontal padding and 44–48 px targets.
+- With cards, keep the mark, Hearth title, compact search and trailing settings control in a fixed header. Use 32 px top, 24 px horizontal and 28 px bottom padding on desktop. The search caps at 320 px and uses 32 px compact or 36 px comfortable height. Phone puts title, settings and More on one row and the tiles (Inbox, AI, Graph) above the cards; its search is the "Find a note" field above the dock, and the settings open as a bottom sheet. 16 px horizontal padding and 44–48 px targets.
 - At zero cards, center the large mark, title and search, preserving the top-right settings anchor. Settings remains the way to add or restore cards. Preserve focus when the first card is added or the last is removed.
 - Use Quick access search, recents and commands, including the actual configured shortcut and the existing Deep search destination. Anchor bounded results to the field without changing dashboard geometry. Handle empty, loading, no matches and failure, plus pointer, keyboard, touch and IME behavior.
 - Project the saved layout into a 12-column wide or 8-column medium grid using the workspace's actual width. Phone is one independently ordered scrolling column. Cards use 8 px gaps, 12 px radius and about 16 px padding. Default desktop geometry is a two-by-two grid.
@@ -76,7 +76,7 @@ one behaviour from the contract; Missing means not implemented.
 | Item | Status | Note |
 | --- | --- | --- |
 | Hearth warms only the workspace inside the Glacier shell | Done | Scoped `.hearth` canvas/surface/border/ink/ember roles; panel chrome unchanged. |
-| Home preference Hearth/Quick access, separate desktop/phone | Done | `desktopHome`/`phoneHome` in shared settings with Vault default; restored workspace wins. |
+| Home preference Hearth/Quick access, separate desktop/phone | Done | `home` in the shared settings for a window, `pkm-phone-home` on the device for the phone (`home-choice.ts`); restored workspace wins. |
 | New Frostflake vaults default to Hearth | Done | Device flag set at create (`initializeHearthOnDevice`); editor starts in Hearth. |
 | Quick access remains available, does not mount cards | Done | Quick tab/panel renders the switcher only; Hearth screens unmount with the tab. |
 | Flamefold master + symbolic marks at 32/~88 px | Partial | Marks wired (32 px header, 88 px empty); 16 px check not exercised. |
@@ -91,7 +91,7 @@ one behaviour from the contract; Missing means not implemented.
 | Item | Status | Note |
 | --- | --- | --- |
 | Fixed header: mark, title, compact search, settings | Done | 32/24/28 px desktop padding; search caps at 320 px, 32 px compact / 36 px comfortable. |
-| Phone header rows and 44-48 px targets | Done | Title+settings row, full-width search row, 44 px minimum targets. |
+| Phone header rows and 44-48 px targets | Done | Title, settings and More on one row; search above the dock; 44 px minimum targets. |
 | Empty state: centered mark/title/search, settings anchor | Done | Centered 88 px mark and 28 px heading; focus preserved on add/remove via React. |
 | Quick access search/recents/commands in header | Done | Anchored switcher reuses recents, commands and body search without reflowing the grid. |
 | Actual configured shortcut shown | Done | One definition (`switcher-search.ts`) read by the editor listener and the label; Hearth header shows the same text. |
