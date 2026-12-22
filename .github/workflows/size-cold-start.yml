@@ -22,29 +22,24 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb x11-apps imagemagick fuse3 libfuse2t64 libwebkit2gtk-4.1-0 zstd
+          sudo apt-get install -y xvfb x11-apps imagemagick fuse3 libfuse2t64 libwebkit2gtk-4.1-0 squashfs-tools
           mkdir -p shots b
           for v in base thin fat; do gh run download "$BUILDS" -n "linux-$v" -D "b/$v"; chmod +x "b/$v/app.AppImage" "b/$v/pkm-desktop"; done
           ls -l b/*
-      - name: Recompress the AppImage payload
+      - name: Repack
         run: |
-          cp b/fat/app.AppImage "$RUNNER_TEMP/a"; cd "$RUNNER_TEMP"; chmod +x a
-          off=$(./a --appimage-offset); head -c "$off" a > runtime; ./a --appimage-extract >/dev/null
-          unsquashfs -s -o "$off" a
-          for c in 'zstd -Xcompression-level 22 -b 131072' 'zstd -Xcompression-level 22 -b 1M'; do
-            rm -f fs; start=$SECONDS; mksquashfs squashfs-root fs -root-owned -noappend -no-progress -comp $c >/dev/null
-            echo "RESULT squashfs $c: $(( $(stat -c %s fs) + off )) bytes in $((SECONDS - start))s"
-          done
-          cat runtime fs > "$GITHUB_WORKSPACE/b/fat/app-1M.AppImage"; chmod +x "$GITHUB_WORKSPACE/b/fat/app-1M.AppImage"
+          unsquashfs -s -o "$(b/fat/app.AppImage --appimage-offset)" b/fat/app.AppImage
+          for s in 128K 1M; do cp b/fat/app.AppImage b/fat/app-$s.AppImage; time PKM_SQUASHFS_BLOCK=$s scripts/appimage_repack.sh b/fat/app-$s.AppImage; done
       - run: |
           Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 & sleep 2
           export DISPLAY=:97
-          python3 .github/size-measure/linux.py 12 appimage-base=$PWD/b/base/app.AppImage appimage-thin=$PWD/b/thin/app.AppImage appimage-fat=$PWD/b/fat/app.AppImage appimage-fat-1M=$PWD/b/fat/app-1M.AppImage deb-base=$PWD/b/base/pkm-desktop deb-thin=$PWD/b/thin/pkm-desktop deb-fat=$PWD/b/fat/pkm-desktop
+          python3 .github/size-measure/linux.py 12 appimage-base=$PWD/b/base/app.AppImage appimage-thin=$PWD/b/thin/app.AppImage appimage-fat=$PWD/b/fat/app.AppImage appimage-repack-128K=$PWD/b/fat/app-128K.AppImage appimage-repack-1M=$PWD/b/fat/app-1M.AppImage deb-base=$PWD/b/base/pkm-desktop deb-thin=$PWD/b/thin/pkm-desktop deb-fat=$PWD/b/fat/pkm-desktop
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots-linux, path: shots }
 
   windows:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -59,6 +54,7 @@ jobs:
         with: { name: shots-windows, path: shots }
 
   android:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

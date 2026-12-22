@@ -55,3 +55,12 @@ tempfile = "3"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+# Smaller downloads (December 22, 2026, docs/perf/2026-12-22-download-size.md):
+# whole-program optimization at the same opt-level. Panics keep unwinding; the
+# desktop app turns a worker's panic into an error message. The nightly
+# overrides `strip` and keeps the symbols as a workflow artifact.
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

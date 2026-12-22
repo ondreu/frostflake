@@ -3,13 +3,21 @@ members = ["crates/pkm-core", "crates/pkm-daily", "crates/pkm-knap", "crates/pkm
 exclude = ["third_party/comrak"]
 resolver = "3"
 
+[profile.release]
+# Smaller downloads (December 22, 2026, docs/perf/2026-12-22-download-size.md):
+# whole-program optimization at the same opt-level. Panics keep unwinding; the
+# desktop app turns a worker's panic into an error message. The nightly
+# overrides `strip` and keeps the symbols as a workflow artifact.
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
 # Inference is unusably slow without optimization; keep debug builds of the
 # MCP server and tests responsive.
 # The shipped browser modules (pkm_web, pkm_sync_web) are size-capped
 # (crates/pkm-syntax/harness/wasm-size.mjs). The wasm profile uses opt-level
 # "z" with whole-program optimization ("z" cut pkm_web by 12% against "s" on
-# December 11: 576,256 -> 505,578 Brotli bytes); the native release profile
-# is unchanged.
+# December 11: 576,256 -> 505,578 Brotli bytes).
 [profile.wasm]
 inherits = "release"
 opt-level = "z"
