@@ -508,9 +508,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         const choice = choices.find((item) => sameColumn(item.id, open.id)) ?? { id: open.id, name: columnProperty(open.id) ?? open.id, kind: "text" as ValueKind, values: [] };
         const value = cellOf(fresh!, open.row, open.id) ?? (definition.groupBy && sameColumn(definition.groupBy, open.id) ? fresh!.groups.find((group) => group.rows.some((row) => row.path === open.row.path))?.key ?? null : null);
         if (!canEdit(open.row, open.id, value)) return null;
-        return pop(choice.name, <ValueEditor host={host} choice={choice} kind={editorKind(choice.kind, value)} value={value} flush={flush} onSave={(next) => {
+        return pop(choice.name, <ValueEditor host={host} choice={choice} kind={editorKind(choice.kind, value)} value={value} flush={flush} onSave={(next, opened) => {
           close();
-          if (JSON.stringify(next) !== JSON.stringify(value)) void setValues([open.row.path], open.id, next);
+          const [was, wanted] = [JSON.stringify(opened ?? null), JSON.stringify(next)];
+          if (wanted === was) return;
+          // The rows may have been read again while the editor was open.
+          const row = fresh!.groups.flatMap((group) => group.rows).find((item) => item.path === open.row.path);
+          const now = row ? JSON.stringify(cellOf(fresh!, row, open.id) ?? null) : "gone";
+          if (now !== wanted && now !== JSON.stringify(cellOf(fresh!, open.row, open.id) ?? null)) {
+            setNotice({ text: t("bases.changedElsewhere", "“{name}” of {note} changed elsewhere, so “{value}” was not saved.",
+              { name: choice.name, note: rowTitle(open.row), value: Array.isArray(next) ? next.join(", ") : String(next ?? "") }), problem: true });
+            return;
+          }
+          void setValues([open.row.path], open.id, next);
         }} />);
       }
       default: return null;

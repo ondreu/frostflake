@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { drawCurve, type Rect } from "./canvas";
+import { curvePoint, drawCurve, type EdgeEnd, type Rect } from "./canvas";
 import { CanvasGlide, viewBetween, type GlideEdge, type View } from "./canvas-glide";
 import { stillness } from "./motion";
 
@@ -23,6 +23,12 @@ export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iter
       const label = edge.querySelector("text");
       label?.setAttribute("x", `${middle.x}`);
       label?.setAttribute("y", `${middle.y}`);
+    }
+    for (const grip of Array.from(root.querySelectorAll<SVGElement>("[data-glide-grip]"))) {
+      const curve = state.curve(grip.dataset.glideGrip!);
+      if (!curve) continue;
+      const { x, y } = curvePoint(curve, grip.dataset.end as EdgeEnd, Number(grip.dataset.out));
+      grip.setAttribute("transform", `translate(${x} ${y})`);
     }
   };
   // After every render: React has just drawn the targets, and nobody has seen them yet.

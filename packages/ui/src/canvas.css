@@ -55,7 +55,9 @@
 .canvas-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .88em; padding: .1em .3em;
   border-radius: 4px; background: color-mix(in oklab, var(--ink) 7%, transparent); }
 .canvas-md pre { padding: 8px 10px; border-radius: 8px; background: color-mix(in oklab, var(--ink) 6%, transparent); overflow: hidden; }
-.canvas-md pre code { padding: 0; background: none; }
+.canvas-md :is(ul, ol):has(+ :is(ul, ol)) { margin-bottom: 0; }
+.canvas-md pre { font: inherit; }
+.canvas-md pre code { padding: 0; background: none; line-height: 1.5; }
 .canvas-md a, .canvas-md .wikilink { color: var(--color-accent-ink); }
 .canvas-md .wikilink { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .canvas-md img { max-width: 100%; height: auto; border-radius: 6px; }
@@ -67,7 +69,45 @@
 /* File and note cards. */
 .canvas-node.file .canvas-card { display: flex; flex-direction: column; padding: 0; }
 .canvas-file-head { flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); }
-.canvas-file-body { flex: 1; min-height: 0; overflow: hidden; padding: 12px 16px; }
+.canvas-file-body { position: relative; flex: 1; min-height: 0; overflow: hidden; padding: 12px 16px; }
+/* The selected card's own content scrolls; a finger on it scrolls it, and its name moves the card. */
+.canvas-node.live .canvas-file-body { overflow: auto; scrollbar-width: none; }
+.canvas-node.live .canvas-file-body[data-scrolls], .canvas-live:not([inert]) { touch-action: pan-x pan-y; }
+.canvas-live:not([inert]) { user-select: text; -webkit-user-select: text; }
+
+/* What a file shows of itself fills its card; its name is above it already. */
+.canvas-file-body > :is(.canvas-live, .canvas-picture) { min-height: 100%; }
+.canvas-file-body > .canvas-picture { display: grid; height: 100%; }
+.canvas-md .canvas-live, .canvas-md .canvas-picture { margin: 0 0 .6em; }
+.canvas-file-body > .canvas-live > :is(.base-embed, .csv-table, .pdf-room, .artifact-view, .task-query), .canvas-sole .base-embed[data-base-embed] { margin: 0; }
+.canvas-node.file .canvas-live > .base-embed > .embed-base-head, .canvas-sole .embed-base-head,
+.canvas-node.file .csv-table > .embed-head > :not(small),
+.canvas-node.file .canvas-live .pdf-head > .file-name, .canvas-node.file .canvas-media .file-name { display: none; }
+.canvas-node.text .canvas-card:has(> .canvas-sole) { display: flex; flex-direction: column; padding: 0; }
+.canvas-node.file .canvas-media .sound-row { width: 100%; padding: 0; border: 0; background: none; }
+/* A card is narrow whatever the window is: a task's words come first, its details under them. */
+.canvas-plane .task-query .trow-in { flex-wrap: wrap; }
+.canvas-plane .task-query .ttl { flex: 1 1 calc(100% - 96px); }
+.canvas-plane .task-query .tmore { order: 1; }
+.canvas-plane .task-query .trow-in > .tchips { order: 2; flex: 0 1 auto; justify-content: flex-start; padding-inline-start: 32px; }
+.canvas-plane .task-query .trow .tsrc { order: 3; }
+.canvas-sole .task-query { padding: 0; border: 0; background: none; }
+.canvas-sole .task-query > header b { display: none; }
+.canvas-node.file .pdf-embed { border: 0; border-radius: 0; background: none; }
+.canvas-node.file .pdf-head { justify-content: flex-end; }
+.canvas-node.file .pdf-stage { height: auto; }
+.canvas-picture .drawing-embed { display: grid; min-height: 0; }
+.canvas-picture .drawing-picture { min-height: 0; height: 100%; }
+.canvas-picture .drawing-picture > svg { width: 100%; height: 100%; max-height: none; }
+.canvas-picture .drawing-edit { display: none; }
+.canvas-text pre { margin: 0; }
+.canvas-mini { display: block; width: 100%; height: 100%; }
+.canvas-mini rect { fill: var(--panel); stroke: var(--card, var(--line-2, var(--line))); stroke-width: 3; }
+.canvas-mini .group rect { fill: color-mix(in oklab, var(--card, var(--ink)) 6%, transparent); }
+.canvas-mini text { fill: var(--ink); font-size: 24px; }
+.canvas-mini path { fill: none; stroke: color-mix(in oklab, var(--ink) 45%, transparent); stroke-width: 4; }
+/* A window opened from a card stays in the window, not in the zoomed board. */
+.canvas-plane .bv-toast { position: static; }
 .canvas-file-only { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; text-align: center; }
 .canvas-file { font: inherit; font-weight: 600; color: var(--color-accent-ink); background: none; border: 0;
   padding: 0; cursor: pointer; overflow-wrap: anywhere; text-align: inherit; }
@@ -115,25 +155,60 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-corner.ne { left: 100%; top: 0; cursor: nesw-resize; }
 .canvas-corner.sw { left: 0; top: 100%; cursor: nesw-resize; }
 
-/* A card edited with the note editor: the card's own look, the editor's text. */
-.canvas-card-editor { overflow: auto; font-family: inherit; font-size: 15px; padding: 10px 14px; cursor: text; }
-/* In a card the bar is part of the small editor, not a sticky cover over its
-   first line; it takes its own space so the text under it stays readable. */
-.canvas-card-editor .format-stack { position: static; margin-block: 0 var(--space-2); padding-block: 0; background: transparent; }
-.canvas-card-editor .preview { padding-bottom: 0; font-size: 15px; color: var(--ink); }
-.canvas-card-editor .preview .props-fold { display: none; }
-.canvas-text-editor { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none;
-  padding: 12px 16px; border: 0; border-radius: 9px; outline: none; font: inherit; line-height: 1.5;
-  font-family: var(--font-mono, ui-monospace, monospace); font-size: 14px; background: var(--panel); color: var(--ink); user-select: text; }
+/* A card edited with the note editor: the card's own look, the editor's text,
+   each line where it was. The toolbar is not in here: it floats beside the card. */
+.canvas-text-editor { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 12px 16px;
+  border: 0; border-radius: 9px; outline: none; line-height: 1.5; background: var(--panel); color: var(--ink); user-select: text; -webkit-user-select: text; }
+.canvas-node.colored .canvas-text-editor { background: color-mix(in oklab, var(--card) 9%, var(--panel)); }
+.canvas-card-editor { overflow: auto; font-family: inherit; font-size: 15px; cursor: text; touch-action: pan-x pan-y; }
+.canvas-card-editor .preview { padding: 0; font-size: 15px; color: var(--ink); }
+.canvas-card-editor .preview .block-controls.props-after-title { display: none; }
+/* Every block stands where .canvas-md draws it, so a card opens for writing without a jump. */
+.canvas-card-editor .preview .ProseMirror { line-height: 1.5; }
+.canvas-card-editor .preview .unit { margin: 0 0 .6em; line-height: inherit; }
+.canvas-card-editor .preview .unit.k-list_item:has(+ .unit.k-list_item) { margin-bottom: 0; }
+.canvas-card-editor .preview .unit.k-heading { margin: .4em 0 .35em; }
+.canvas-card-editor .preview .unit.k-heading:first-child { margin-top: 0; }
+.canvas-card-editor .preview .u-heading { margin: 0; font-size: 1em; line-height: 1.25; font-weight: 650; letter-spacing: normal; }
+.canvas-card-editor .preview .unit:has(> h1) { font-size: 1.6em; }
+.canvas-card-editor .preview .unit:has(> h2) { font-size: 1.35em; }
+.canvas-card-editor .preview .unit:has(> h3) { font-size: 1.15em; }
+.canvas-card-editor .preview .u-item { gap: 5.5px; margin-inline-start: -10px; line-height: 1.5; }
+.canvas-card-editor .preview .u-item:has(> * > input) { gap: 14px; margin-inline-start: 0; }
+.canvas-card-editor .preview .u-item input[type="checkbox"] { width: 14px; height: 14px; margin-top: 4px; }
+.canvas-card-editor .preview .u-item input[type="checkbox"]:checked::after { left: 3px; top: 0; }
+.canvas-card-editor .preview .unit blockquote { padding: 0 0 0 .8em; border-left: 3px solid var(--line-2, var(--line)); border-radius: 0; color: var(--ink-2, var(--ink)); }
+.canvas-card-editor .preview .unit :not(pre) > code { font: .88em/1.5 var(--font-mono, ui-monospace, monospace); padding: .1em .3em; border-radius: 4px; }
+.canvas-card-editor .preview .u-code { border-radius: 8px; background: color-mix(in oklab, var(--ink) 6%, transparent); }
+.canvas-card-editor .preview .u-code figcaption { position: absolute; inset: 0 0 auto auto; padding: 4px 8px; }
+.canvas-card-editor .preview .u-code pre { padding: 8px 10px; font: inherit; }
+.canvas-card-editor .preview .u-code code { font: .88em/1.5 var(--font-mono, ui-monospace, monospace); }
+.canvas-card-editor .preview .unit hr { margin: .8em 0; }
+.canvas-card-editor .preview .unit.k-rule { margin: 0; }
+
+/* The formatting toolbar of the card being edited, beside it on the board. */
+.canvas-formatbar { position: absolute; z-index: 6; box-sizing: border-box; width: min(480px, 100% - 16px); visibility: hidden;
+  padding: 4px 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-lg, var(--shadow)); }
+.canvas-formatbar:empty { padding: 0; border: 0; }
+.canvas-formatbar .format-stack { position: static; margin: 0; padding: 0; background: none; }
 
 /* Edges. */
 .canvas-edges { position: absolute; overflow: visible; pointer-events: none; }
 .canvas-edge { color: var(--canvas-edge); outline: none; }
 .canvas-edge-line { fill: none; stroke: currentColor; stroke-width: 2.5; }
-.canvas-edge-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+.canvas-edge-hit { fill: none; stroke: transparent; pointer-events: stroke; cursor: pointer; }
 .canvas-edge text { fill: var(--ink-2, var(--ink)); font-size: 14px; paint-order: stroke; stroke: var(--color-canvas, var(--panel-2)); stroke-width: 6px; pointer-events: none; }
 .canvas-edge.selected .canvas-edge-line { stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: 3.5; }
 .canvas-edge:focus-visible .canvas-edge-line { stroke-width: 4; }
+/* The ends of an edge, to take to another card. */
+.canvas-edge-hit { stroke-width: calc(16px * max(1, var(--inv, 1))); }
+.canvas-edge.held .canvas-edge-line { stroke: var(--color-accent, var(--color-accent-ink)); }
+.canvas-grip { pointer-events: all; cursor: grab; color: var(--color-accent, var(--color-accent-ink)); }
+.canvas-grip-hit { r: calc(10px * var(--inv, 1)); fill: transparent; }
+.canvas-grip-dot { r: calc(5px * var(--inv, 1)); fill: var(--panel); stroke: currentColor; stroke-width: calc(2px * var(--inv, 1)); }
+.canvas-grip:hover .canvas-grip-dot { fill: currentColor; }
+.canvas-grip.held { pointer-events: none; }
+.canvas-grip.held .canvas-grip-dot { fill: currentColor; }
 .canvas-edge-pending { fill: none; stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: 2.5; stroke-dasharray: 6 5; }
 .canvas-guide { stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: calc(1px * var(--inv, 1)); stroke-dasharray: 4 3; }
 .canvas-marquee { position: absolute; box-sizing: border-box; pointer-events: none;
@@ -146,7 +221,7 @@ span.canvas-file { color: var(--muted); cursor: default; }
   background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-lg, var(--shadow)); }
 .canvas-toolbar { left: 50%; bottom: 16px; transform: translateX(-50%); align-items: center; }
 .canvas-zoombar { right: 16px; top: 16px; flex-direction: column; }
-.canvas-selbar { transform: translate(-50%, calc(-100% - 12px)); align-items: center; flex-wrap: nowrap; }
+.canvas-selbar { visibility: hidden; align-items: center; flex-wrap: nowrap; }
 .canvas-tool { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px;
   background: transparent; color: var(--ink-2, var(--ink)); cursor: pointer; }
 .canvas-tool:hover:not(:disabled) { background: color-mix(in oklab, var(--ink) 8%, transparent); color: var(--ink); }
@@ -168,7 +243,8 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-swatch.c6 { background: var(--hue-purple, #8E5BD9); }
 .canvas-label-field { width: 12em; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line-2, var(--line)); background: var(--panel); color: var(--ink); }
 
-.canvas-popover { position: absolute; z-index: 6; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
+.canvas-pickers { position: absolute; z-index: 6; left: 50%; bottom: 68px; }
+.canvas-popover { position: absolute; left: 0; bottom: 0; transform: translateX(-50%);
   width: min(360px, calc(100vw - 32px)); padding: 8px; border-radius: 12px; background: var(--panel);
   border: 1px solid var(--line); box-shadow: var(--shadow-lg, var(--shadow)); }
 .canvas-picker input { width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border-radius: 8px;
@@ -178,6 +254,11 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-picker li { display: flex; flex-direction: column; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
 .canvas-picker li small { color: var(--muted); font-size: 12px; }
 .canvas-picker li[aria-selected="true"] { background: color-mix(in oklab, var(--color-accent-ink) 12%, transparent); }
+.canvas-picker .canvas-live-list { margin: 0; }
+.canvas-picker .canvas-live-list li { padding: 0; }
+.canvas-live-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px;
+  border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--ink); font: inherit; text-align: start; cursor: pointer; }
+.canvas-live-list button:is(:hover, :focus-visible) { background: color-mix(in oklab, var(--color-accent-ink) 12%, transparent); outline: none; }
 .canvas-picker-empty { color: var(--muted); cursor: default; }
 
 .canvas-problems { position: absolute; z-index: 4; left: 16px; top: 16px; max-width: min(480px, calc(100% - 96px)); margin: 0;
@@ -190,6 +271,15 @@ span.canvas-file { color: var(--muted); cursor: default; }
   .canvas-view { min-height: 0; }
   .canvas-tool { width: 44px; height: 44px; }
   .canvas-toolbar { bottom: calc(16px + var(--phone-dock-height, 0px)); max-width: calc(100% - 24px); overflow-x: auto; }
+  .canvas-pickers { bottom: calc(76px + var(--phone-dock-height, 0px)); }
+  .canvas-live-list button { min-height: 44px; }
+  /* The formatting tools stand on the keyboard, as in a note. */
+  .canvas-formatbar { display: contents; visibility: visible !important; }
   .canvas-zoombar { right: 12px; top: 12px; }
   .canvas-dot, .canvas-corner { width: calc(18px * var(--inv, 1)); height: calc(18px * var(--inv, 1)); margin: calc(-9px * var(--inv, 1)); }
+}
+@media (pointer: coarse) {
+  .canvas-edge-hit { stroke-width: calc(26px * max(1, var(--inv, 1))); }
+  .canvas-grip-hit { r: calc(16px * var(--inv, 1)); }
+  .canvas-grip-dot { r: calc(8px * var(--inv, 1)); }
 }

@@ -4989,6 +4989,7 @@ export default function RichEditor(props: PreviewProps) {
     } : undefined,
   };
   const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
+  const atToolbar = (bar: ReactNode) => props.toolbarTarget === undefined ? bar : props.toolbarTarget && createPortal(bar, props.toolbarTarget);
   const chosen = controller.chosen();
 
   return (
@@ -5058,7 +5059,7 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
-      {!phone && formatting}
+      {!phone && atToolbar(formatting)}
       {propertiesInSide ? (props.propertiesTarget && base !== null ? createPortal(<>
         {properties?.properties?.length === 0 && <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>}
         {propertyCard}
@@ -5141,7 +5142,7 @@ export default function RichEditor(props: PreviewProps) {
           onClick={() => { setCommentSheet(null); setCommentSelection(null); }}><Icon name="x" /></button>
         {commentPanel}
       </div>}
-      {phone && (host.cardOnly ? formatting : canWrite && base && <PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
+      {phone && canWrite && base && atToolbar(<PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
         insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => controller.insertNoteLink(path.replace(/\.md$/i, ""))}
         indent={(direction) => { controller.tab(direction); }} canMove={controller.canMove()} selected={chosen}
         select={(change) => controller.choose(change)}

@@ -90,7 +90,7 @@ export function ObjectProperties({ host, type, types, properties, propertyTypes,
     {open?.kind === "value" && row && <Popover key={row.key} label={row.choice.name} title={phone ? row.choice.name : undefined} anchor={open.at} sheet={phone}
       onClose={() => { const keep = flush.current; close(); keep?.(); }} onDismiss={close}>
       <ValueEditor host={host} choice={row.choice} kind={editorKind(row.choice.kind, row.value)} value={row.value} flush={flush}
-        onSave={(value) => { close(); if (JSON.stringify(value) !== JSON.stringify(row.value)) save(row.key, value); }} /></Popover>}
+        onSave={(value, opened) => { close(); if (JSON.stringify(value) !== JSON.stringify(opened)) save(row.key, value); }} /></Popover>}
     {open?.kind === "menu" && row && <Popover label={row.choice.name} title={phone ? row.choice.name : undefined} anchor={open.at} sheet={phone} onClose={close}><div className="bv-menu">
       {row.declared && canShape && <MenuItem icon="gear" label={t("objects.editProperty", "Edit the property…")} detail={t("objects.inAll", "In all {types}", { types: pluralWord(type) })} onClick={() => setOpen({ kind: "property", key: row.key, at: open.at })} />}
       {editable(row.value) && <MenuItem icon="type" label={t("objects.changeValue", "Change what is here")} onClick={() => setOpen({ kind: "value", id: row.key, at: open.at })} />}

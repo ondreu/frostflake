@@ -86,3 +86,23 @@ export function cardHost(real: NoteHost, path: string, canvasPath: string, text:
   });
   return { host, snapshot: current };
 }
+
+/** What writes a file; a card that does shows the others what changed. */
+const WRITES = new Set<string | symbol>(["editNote", "createNote", "createObject", "renameNote", "moveNote", "deleteNote"]);
+
+/** The host for what stands in the cards: the same one, that tells of every write that went through. */
+export function watchedHost(real: NoteHost, onWrite: () => void): NoteHost {
+  // Each method stays one function, as on the host itself: effects depend on them.
+  const methods = new Map<string | symbol, unknown>();
+  return new Proxy(real, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target);
+      if (typeof value !== "function") return value;
+      if (!methods.has(key)) {
+        methods.set(key, !WRITES.has(key) ? value.bind(target)
+          : async (...args: unknown[]) => { const done = await value.apply(target, args); onWrite(); return done; });
+      }
+      return methods.get(key);
+    },
+  });
+}

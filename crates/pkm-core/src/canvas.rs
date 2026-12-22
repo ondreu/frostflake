@@ -141,6 +141,15 @@ impl EdgeEnd {
     }
 }
 
+/// One of an edge's two ends: where it starts or where it arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeTip {
+    From,
+    To,
+}
+
 /// What a new node shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeKind {
@@ -220,6 +229,15 @@ pub enum CanvasOp {
     Connect { edge: NewEdge },
     /// Removes an edge.
     Disconnect { id: String },
+    /// Moves one end of an edge to `node`: only that end's node and side
+    /// change, and everything else the edge holds stays. A `side` of `None`
+    /// removes the stored side, so the apps choose one for drawing.
+    Reconnect {
+        id: String,
+        end: EdgeTip,
+        node: String,
+        side: Option<Side>,
+    },
     /// Sets or removes the label and color of an edge, as [`CardEdit`]
     /// does for a card: `Some(Some(_))` sets, `Some(None)` removes, `None`
     /// leaves it.
@@ -306,6 +324,19 @@ pub enum Change {
         /// The id of the edge to remove.
         id: String,
     },
+    /// Move one end of an edge to another node or side. Its label, color,
+    /// arrows, other end and unknown fields stay as they are.
+    Reconnect {
+        /// The id of the edge to change.
+        id: String,
+        /// The end to move: "from" (its start) or "to" (its end).
+        end: EdgeTip,
+        /// The id of the node this end attaches to.
+        node: String,
+        /// The side of that node; leave it out to let the app choose.
+        #[serde(default)]
+        side: Option<Side>,
+    },
     /// Set or remove the label and color of one edge. A string sets the
     /// value, `null` removes it, and a missing field leaves it as it is.
     #[serde(rename = "edit_edge")]
@@ -362,6 +393,17 @@ impl Change {
             Self::Remove { id } => CanvasOp::Remove { id },
             Self::Connect { edge } => CanvasOp::Connect { edge },
             Self::Disconnect { id } => CanvasOp::Disconnect { id },
+            Self::Reconnect {
+                id,
+                end,
+                node,
+                side,
+            } => CanvasOp::Reconnect {
+                id,
+                end,
+                node,
+                side,
+            },
             Self::EdgeEdit { id, label, color } => CanvasOp::EdgeEdit { id, label, color },
         })
     }
@@ -1495,6 +1537,28 @@ fn apply(source: &str, op: &CanvasOp) -> Result<String, CanvasError> {
             let index = index_of(edges, id).ok_or_else(not_found)?;
             removal(edges, &[index])
         }
+        CanvasOp::Reconnect {
+            id,
+            end,
+            node,
+            side,
+        } => {
+            let not_found = || CanvasError::EdgeNotFound(id.clone());
+            let edges = canvas.edges()?.ok_or_else(not_found)?;
+            let index = index_of(edges, id).ok_or_else(not_found)?;
+            canvas.node(node)?;
+            let (node_name, side_name) = match end {
+                EdgeTip::From => ("fromNode", "fromSide"),
+                EdgeTip::To => ("toNode", "toSide"),
+            };
+            let mut changes = vec![(node_name, json_string(node))];
+            let mut removes = Vec::new();
+            match side {
+                Some(side) => changes.push((side_name, json_string(side.name()))),
+                None => removes.push(side_name),
+            }
+            object_pieces(source, &edges.items()[index], changes, &removes)
+        }
         CanvasOp::EdgeEdit { id, label, color } => {
             let not_found = || CanvasError::EdgeNotFound(id.clone());
             let edges = canvas.edges()?.ok_or_else(not_found)?;
@@ -2378,6 +2442,80 @@ mod tests {
     }
 
     #[test]
+    fn a_reconnected_edge_keeps_everything_but_the_moved_end() {
+        const FULL: &str = r##"{"x-first":[1, 2],"id":"e9","fromNode":"a","fromSide":"right","fromEnd":"arrow","toNode":"b","toSide":"left","toEnd":"none","color":"#A0B1C2","label":"why \u00e9","x-last":{"k":null}}"##;
+        let reconnect =
+            |id: &str, end: EdgeTip, node: &str, side: Option<Side>| CanvasOp::Reconnect {
+                id: id.into(),
+                end,
+                node: node.into(),
+                side,
+            };
+        for layout in [compact, indented] {
+            let source = layout(&[N_A, N_B, N_C], &[FULL, E_1]);
+            // Each end moves alone; the edge keeps its place, its other
+            // members (known or not) and every byte of theirs.
+            assert_eq!(
+                after(
+                    &source,
+                    &[reconnect("e9", EdgeTip::To, "c", Some(Side::Top))]
+                ),
+                source.replacen(
+                    r#""toNode":"b","toSide":"left""#,
+                    r#""toNode":"c","toSide":"top""#,
+                    1
+                )
+            );
+            assert_eq!(
+                after(
+                    &source,
+                    &[reconnect("e9", EdgeTip::From, "c", Some(Side::Bottom))]
+                ),
+                source.replacen(
+                    r#""fromNode":"a","fromSide":"right""#,
+                    r#""fromNode":"c","fromSide":"bottom""#,
+                    1
+                )
+            );
+            // Another side of the same card changes the side alone.
+            assert_eq!(
+                after(
+                    &source,
+                    &[reconnect("e9", EdgeTip::To, "b", Some(Side::Bottom))]
+                ),
+                source.replacen(r#""toSide":"left""#, r#""toSide":"bottom""#, 1)
+            );
+            // Without a side, the stored one goes; the other end's stays.
+            assert_eq!(
+                after(&source, &[reconnect("e9", EdgeTip::To, "c", None)]),
+                source.replacen(r#""toNode":"b","toSide":"left""#, r#""toNode":"c""#, 1)
+            );
+            // The same place again changes nothing.
+            assert_eq!(
+                plan_changes(
+                    &source,
+                    &[reconnect("e9", EdgeTip::To, "b", Some(Side::Left))]
+                )
+                .unwrap(),
+                None
+            );
+            assert_eq!(
+                failure(&source, &[reconnect("nope", EdgeTip::To, "c", None)]),
+                CanvasError::EdgeNotFound("nope".into())
+            );
+            assert_eq!(
+                failure(&source, &[reconnect("e9", EdgeTip::To, "nope", None)]),
+                CanvasError::NodeNotFound("nope".into())
+            );
+        }
+        // As the apps and MCP send it.
+        let source = compact(&[N_A, N_B, N_C], &[E_1]);
+        let request =
+            r#"{"ops":[{"op":"reconnect","id":"e1","end":"to","node":"c","side":"top"}]}"#;
+        assert!(canvas_changes_json(&source, request).contains("\"replacement\""));
+    }
+
+    #[test]
     fn bytes_outside_the_changes_stay() {
         // BOM, CRLF, unknown fields, unusual key order, escapes.
         let source = "\u{feff}{\r\n\t\"x-app\":{\"v\":[1,2,{\"k\":null}]},\r\n\t\"nodes\":[\r\n\t\t{\"x\":0,\"id\":\"a\",\"y\":0,\"type\":\"text\",\"text\":\"\\u00e9\\/\",\"width\":10,\"height\":10,\"x-z\":true},\r\n\t\t{\"type\":\"group\",\"id\":\"g\",\"x\":-100,\"y\":-100,\"width\":400,\"height\":400,\"styleAttributes\":{}},\r\n\t\t{\"id\":\"b\",\"type\":\"file\",\"file\":\"B.md\",\"x\":500,\"y\":0,\"width\":10,\"height\":10}\r\n\t],\r\n\t\"edges\":[\r\n\t\t{\"toNode\":\"b\",\"id\":\"e\",\"fromNode\":\"a\",\"x-w\":1.5e3}\r\n\t]\r\n}\r\n";
@@ -3009,9 +3147,9 @@ mod tests {
             let fresh = format!("new{serial}");
             // Mostly operations that can apply: an add when there is no
             // node, a connect when there is no edge.
-            let kind = match rng.below(7) {
+            let kind = match rng.below(8) {
                 0 | 1 | 3 | 4 if nodes.is_empty() => 2,
-                5 | 6 if edges.is_empty() => 4,
+                5..=7 if edges.is_empty() => 4,
                 kind => kind,
             };
             match kind {
@@ -3117,6 +3255,16 @@ mod tests {
                         .then(|| rng.chance(70).then(|| rng.pick(&TEXTS).to_string())),
                     color: rng.chance(15).then(|| color_change(rng)),
                 },
+                7 => CanvasOp::Reconnect {
+                    id: an_id(rng, &edges, &fresh),
+                    end: if rng.chance(50) {
+                        EdgeTip::From
+                    } else {
+                        EdgeTip::To
+                    },
+                    node: an_id(rng, &nodes, &fresh),
+                    side: rng.chance(70).then_some(Side::Top),
+                },
                 _ => CanvasOp::Disconnect {
                     id: an_id(rng, &edges, &fresh),
                 },
@@ -3212,6 +3360,36 @@ mod tests {
                                 edge.remove(name);
                             }
                             None => {}
+                        }
+                    }
+                }
+                CanvasOp::Reconnect {
+                    id,
+                    end,
+                    node,
+                    side,
+                } => {
+                    let known = position(doc["nodes"].as_array().unwrap(), node).is_some();
+                    let edges = doc
+                        .get_mut("edges")
+                        .and_then(Json::as_array_mut)
+                        .ok_or("edge_not_found")?;
+                    let index = position(edges, id).ok_or("edge_not_found")?;
+                    if !known {
+                        return Err("node_not_found");
+                    }
+                    let edge = edges[index].as_object_mut().unwrap();
+                    let (node_name, side_name) = match end {
+                        EdgeTip::From => ("fromNode", "fromSide"),
+                        EdgeTip::To => ("toNode", "toSide"),
+                    };
+                    edge.insert(node_name.into(), json!(node));
+                    match side {
+                        Some(side) => {
+                            edge.insert(side_name.into(), json!(side.name()));
+                        }
+                        None => {
+                            edge.remove(side_name);
                         }
                     }
                 }

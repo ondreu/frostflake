@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
+import { hearthText, TASKS_TEXT } from "./canvas-embed";
 
 // The canvas's floating controls: icon buttons with tooltips, the color
 // swatches of the selection bar, and the pickers for note, file and link
@@ -12,6 +13,7 @@ const PATHS = {
   note: "M7 3h7l5 5v13H7z M14 3v5h5 M10 13h6 M10 17h4",
   media: "M4 5h16v14H4z M4 16l5-5 4 4 3-2 4 4 M15.5 9h.01",
   group: "M4 7V4h3 M17 4h3v3 M20 17v3h-3 M7 20H4v-3 M10 4h4 M10 20h4 M4 10v4 M20 10v4",
+  live: "M4 5h7v7H4z M14 5h6v4h-6z M14 12h6v7h-6z M4 15h7v4H4z",
   link: "M10 13.5l4-4 M8.7 15l-1 1a3 3 0 0 1-4.2-4.2l3-3a3 3 0 0 1 4.2 0 M15.3 9l1-1a3 3 0 0 1 4.2 4.2l-3 3a3 3 0 0 1-4.2 0",
   zoomIn: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4 M8 11h6 M11 8v6",
   zoomOut: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4 M8 11h6",
@@ -120,7 +122,7 @@ export function PathPicker({ host, kind, onPick, onClose }: {
     let live = true;
     const load = kind === "note"
       ? host.listPaths().then((all) => all.filter((path) => /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path)))
-      : vaultFiles(host).then((all) => all.filter((path) => !/\.md$/i.test(path)));
+      : vaultFiles(host).then((all) => all.filter((path) => !/\.md$/i.test(path) || /\.excalidraw\.md$/i.test(path)));
     load.then((list) => { if (live) setPaths(list.sort((a, b) => a.localeCompare(b))); }, () => { if (live) setPaths([]); });
     return () => { live = false; };
   }, [host, kind]);
@@ -151,6 +153,33 @@ export function PathPicker({ host, kind, onPick, onClose }: {
       </ul>
     </Popover>
   );
+}
+
+/** What a card can show of the app itself: the vault's tasks, or a card of the user's Hearth. */
+export function LivePicker({ host, onPick, onClose }: { host: NoteHost; onPick: (text: string) => void; onClose: () => void }) {
+  const [cards, setCards] = useState<{ id: string; title: string }[]>([]);
+  useEffect(() => {
+    let live = true;
+    void host.hearthRead?.().then((found) => { if (live) setCards(found?.layout.cards ?? []); }, () => {});
+    return () => { live = false; };
+  }, [host]);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => { list.current?.querySelector("button")?.focus(); }, []);
+  const step = (event: KeyboardEvent) => {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    const buttons = Array.from(list.current!.querySelectorAll("button"));
+    buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + by + buttons.length) % buttons.length].focus();
+  };
+  const label = t("canvas.addLive", "Add tasks or a Hearth card");
+  return <Popover onClose={onClose} className="canvas-picker" label={label}>
+    <ul ref={list} className="canvas-live-list" onKeyDown={step}>
+      <li><button type="button" onClick={() => onPick(TASKS_TEXT)}>{t("canvas.openTasks", "Open tasks")}</button></li>
+      {cards.map((card) => <li key={card.id}><button type="button" onClick={() => onPick(hearthText(card))}>
+        <span>{card.title}</span><small>{t("hearth.title", "Hearth")}</small></button></li>)}
+    </ul>
+  </Popover>;
 }
 
 /** A web address field for a link card; Enter adds it when it is an http(s) address. */

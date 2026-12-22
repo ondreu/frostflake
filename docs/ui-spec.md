@@ -326,9 +326,25 @@ Obsidian `%%…%%` comments stay out of the note text, with a dotted anchor. On 
 ### Canvas
 
 JSON Canvas files (`.canvas`), as Obsidian reads them: file, text, link, and
-group nodes, labelled edges between side ports. Tools: select, pan, connect,
-add file, add group, add text. Clicking a card edits its note in the context
-panel.
+group nodes, labelled edges between side ports. Fields Frostflake does not
+know are kept.
+
+- **Editing.** Double-click, Enter or the pencil edits a text card or a note
+  card in place; a note card saves in the note's own file. The formatting
+  toolbar floats outside the card (above it, below it without room, never
+  under the zoom buttons) and on phones sits at the foot of the screen. The
+  card and every line in it keep their place when editing starts.
+- **Edges.** Either end of a selected edge has a handle; near an end the edge
+  itself can be taken too. Dropped on another card or side it moves there as
+  one change with one Undo. Dropped on nothing, or on Escape, it glides back
+  and nothing is written.
+- **Live cards.** A file card shows the same view of its file as an embed in a
+  note: base, note, CSV table, drawing, PDF, picture, sound, video, web page,
+  another canvas (as a picture). A text card that holds only a `tasks`,
+  `base` or `hearth` fence is that view; a `hearth` fence holds the card's id
+  and its name, and other apps show it as code. Contents take the pointer only
+  while their card is the one selected, so the board still pans and zooms over
+  them. Contents load when their card comes near the frame at a readable size.
 
 ### Objects
 

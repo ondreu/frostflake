@@ -156,7 +156,7 @@ for (const phone of [false, true]) {
     });
     await check(`${name}: an icon toolbar and zoom controls, no labels (2)`, async () => {
       const toolbar = page.getByRole("toolbar", { name: "Canvas tools" });
-      for (const label of ["Add text card", "Add note card", "Add media or file card", "Add group", "Add link card", "Undo", "Redo"]) {
+      for (const label of ["Add text card", "Add note card", "Add media or file card", "Add tasks or a Hearth card", "Add group", "Add link card", "Undo", "Redo"]) {
         const button = toolbar.getByRole("button", { name: label, exact: true });
         assert.equal(await button.count(), 1, label);
         assert.equal((await button.textContent()).trim(), "", `${label} has no text`);
@@ -426,11 +426,11 @@ for (const phone of [false, true]) {
     await page.keyboard.type(" More words so the card is full of text to read");
     await page.waitForTimeout(500);
     const overlap = await page.evaluate(() => {
-      const bar = document.querySelector(".canvas-card-editor .format-bar")?.getBoundingClientRect();
-      const unit = document.querySelector(".canvas-card-editor .ProseMirror .unit")?.getBoundingClientRect();
+      const bar = document.querySelector(".canvas-formatbar .format-bar")?.getBoundingClientRect();
+      const unit = document.querySelector(".canvas-card-editor")?.getBoundingClientRect();
       return bar && unit ? Math.max(0, Math.min(bar.bottom, unit.bottom) - Math.max(bar.top, unit.top)) : null;
     });
-    assert.equal(overlap, 0, `the format bar covers ${overlap}px of the first line`);
+    assert.equal(overlap, 0, `the format bar covers ${overlap}px of the card`);
   });
   await check("the card editor's slash menu stays on screen (12)", async () => {
     const editor = cardEditor(page.getByRole("region", { name: "Canvas" }));

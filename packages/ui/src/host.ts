@@ -1623,6 +1623,8 @@ export type CanvasChange =
   | { op: "remove"; id: string }
   | { op: "connect"; edge: CanvasNewEdge }
   | { op: "disconnect"; id: string }
+  /** Moves one end of an edge to another node or side; without `side` the stored side goes. */
+  | { op: "reconnect"; id: string; end: "from" | "to"; node: string; side?: "top" | "right" | "bottom" | "left" }
   /** Sets a label or color; `null` removes it, and a missing field stays as it is. */
   | { op: "edit_edge"; id: string; label?: string | null; color?: CanvasColor | null };
 

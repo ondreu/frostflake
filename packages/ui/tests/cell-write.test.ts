@@ -199,6 +199,39 @@ test("an older version of the note that comes late does not take the table back"
   assert.deepEqual(seen.unsaved, []);
 });
 
+test("a cell still being saved is checked against the version it was typed over", async () => {
+  const { file, elsewhere, seen, writer, load } = table(CSV);
+  load(ROWS);
+  // A row put above: the same place now holds another cell with the same words.
+  elsewhere("seal,2", "gasket,2\nseal,2");
+  const saving = writer.write({ row: 1, column: 1 }, "2", "6");
+  writer.adopt({ note: { path: "Sheets.md", source: file.source, revision: "r2" } });
+  await saving;
+  await writer.settled();
+  assert.ok(file.source.includes("gasket,2"), file.source);
+  assert.ok(file.source.includes("seal,6") || seen.unsaved.length === 1, file.source);
+});
+
+test("the next cell, opened before the first write met a change, does not land in a row put between", async () => {
+  const { file, elsewhere, seen, writer, load } = table("part,count\nseal,2\nbolt,2\n");
+  load([["part", "count"], ["seal", "2"], ["bolt", "2"]]);
+  const [first, second] = [writer.mark(), writer.mark()];
+  file.before = () => elsewhere("seal,2\n", "seal,2\nhose,2\n");
+  void writer.write({ row: 1, column: 1 }, "2", "6", first);
+  await writer.write({ row: 2, column: 1 }, "2", "7", second);
+  assert.equal(file.source, "part,count\nseal,6\nhose,2\nbolt,2\n");
+  assert.deepEqual(seen.unsaved.map(({ value }) => value), ["7"]);
+});
+
+test("cells typed one after another are all saved, also in rows alike", async () => {
+  const { file, seen, writer, load } = table("part,count\nseal,2\nseal,2\nseal,2\n");
+  load([["part", "count"], ["seal", "2"], ["seal", "2"], ["seal", "2"]]);
+  const marks = [writer.mark(), writer.mark(), writer.mark()];
+  await Promise.all(marks.map((mark, i) => writer.write({ row: i + 1, column: 1 }, "2", `${i + 5}`, mark)));
+  assert.equal(file.source, "part,count\nseal,5\nseal,6\nseal,7\n");
+  assert.deepEqual(seen.unsaved, []);
+});
+
 test("which block and which cell are the same", () => {
   const block = (row: string) => `\`\`\`csv\na,b\n${row}\n\`\`\`\n`;
   assert.equal(sameBlock(block("1,2") + block("3,4"), 1, block("3,4")), 0);

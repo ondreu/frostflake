@@ -6,7 +6,7 @@ import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./gr
 import { Icon } from "./icons";
 import { csvFenceIndex } from "./csv-fence";
 import { CsvTable } from "./csv-table";
-import { CellConflict, writeCell, type Position } from "./cell-write";
+import { CellConflict, writeCell, type CellPlace, type Position } from "./cell-write";
 import { useFileItems } from "./embed-frame";
 import { t } from "./i18n";
 
@@ -44,7 +44,15 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   }, [host]);
   /** The open edit, read by blur handlers that run after it closed. */
   const open = useRef(false);
+  /** What the open cell held, and the version it was read from: the edit is checked against these. */
+  const opened = useRef<{ place: CellPlace; before: string } | null>(null);
+  /** The version the rows on screen were read from. */
+  const loaded = useRef<CellPlace>({ note, blockIndex });
+  /** Versions this grid wrote itself; any other waits while a cell is open. */
+  const own = useRef(new Set<string>());
   const setEditing = (next: { at: Position; draft: string } | null) => {
+    if (!next) opened.current = null;
+    else if (!open.current) opened.current = { place: loaded.current, before: value(next.at) };
     open.current = next !== null;
     setEditingState(next);
   };
@@ -53,13 +61,16 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
    * only while no other write has changed the note since that edit. */
   const [undo, setUndo] = useState<{ source: string; previous: string } | null>(null);
 
+  const waits = editing !== null && !own.current.has(note.revision);
   useEffect(() => {
+    if (waits) return;
     let live = true;
     if (blockIndex !== undefined) {
       host.csvBlock(note.source, blockIndex).then(
         (next) => {
           if (!live) return;
           setBlock(next);
+          loaded.current = { note, blockIndex };
           setGrid(next.grid);
           setFormulas({ values: next.values });
         },
@@ -67,7 +78,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
       );
     } else {
       host.sheet(note.source).then(
-        (next) => { if (live) setGrid(next); },
+        (next) => { if (live) { loaded.current = { note }; setGrid(next); } },
         (error) => { if (live) setGrid({ error: errorMessage(error) }); },
       );
       // Values are display-only: the CSV is never rewritten with them.
@@ -77,7 +88,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
       );
     }
     return () => { live = false; };
-  }, [host, note.source, blockIndex]);
+  }, [host, note, blockIndex, waits]);
 
   // Keep the focus on the active cell after moves and edits.
   useEffect(() => {
@@ -112,11 +123,17 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
     });
 
   async function commit(at: Position, next: string) {
+    const { place, before } = opened.current ?? { place: loaded.current, before: value(at) };
     setEditing(null);
-    if (next === value(at)) return;
+    if (next === before) return;
     onStatus("Saving…");
     try {
-      const saved = await writeCell(host, { note, blockIndex }, at, value(at), next);
+      const saved = await writeCell(host, place, at, before, next);
+      if (saved.previous === place.note.source) {
+        own.current.add(saved.note.revision);
+        // The next cell may be open already: this write is not a change from elsewhere.
+        if (opened.current?.place.note.revision === place.note.revision) opened.current.place = { note: saved.note, blockIndex: saved.blockIndex };
+      }
       setUndo({ source: saved.note.source, previous: saved.previous });
       onNote(saved.note, saved.blockIndex);
       onStatus("Saved.");
@@ -405,8 +422,10 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
 }
 
 /** A `![[name.csv]]` embed: its table, with the grid one click away. */
-export function CsvFileEmbed({ host, path, canWrite, open }: {
+export function CsvFileEmbed({ host, path, canWrite, open, refresh = 0 }: {
   host: NoteHost; path: string; canWrite: boolean; open: (path: string) => void;
+  /** Changes when files changed elsewhere, to read the table again. */
+  refresh?: number;
 }) {
   const { items } = useFileItems(host, path, open);
   const [note, setNote] = useState<Snapshot | null>(null);
@@ -421,7 +440,7 @@ export function CsvFileEmbed({ host, path, canWrite, open }: {
       (cause) => { if (live) setError(errorMessage(cause)); },
     );
     return () => { live = false; };
-  }, [host, path]);
+  }, [host, path, refresh]);
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!note) return <p className="instruction">Loading…</p>;
   return <CsvTable host={host} note={note} canWrite={canWrite} onNote={follow} name={path.split("/").pop() ?? path} menu={items}

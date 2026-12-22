@@ -1,46 +1,41 @@
 import {
   lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent,
+  type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import {
   GRID, NOTHING, anchor, bounds, canvasColor, clickSelect, connectChange, deleteChanges, edgeCurve, edgeGeometry, edgeSides, fit,
-  gridSpacing, isSelected, movedWith, nearestSide, newCanvasId, nodeAt, parseCanvas, pendingEdgeCurve, pendingEdgePath, rectBetween,
-  rectSelect, snapMove, snapResize, type Canvas, type CanvasNode, type Corner, type Guide, type Point, type Rect,
+  gridSpacing, isSelected, movedWith, nearestSide, newCanvasId, nodeAt, parseCanvas, looseEdgeCurve, pendingEdgeCurve, pendingEdgePath, rectBetween,
+  reconnectChange, reconnected, rectSelect, snapMove, snapResize, curvePoint, drawCurve,
+  type Canvas, type CanvasNode, type Corner, type EdgeEnd, type Guide, type Point, type Rect,
   type Selection, type Side,
 } from "./canvas";
 import { errorMessage, type CanvasChange, type CanvasNewNode, type NoteHost, type Snapshot } from "./host";
 import { UndoStack } from "./history";
 import { t } from "./i18n";
-import type { PartsContext } from "./preview-parts";
+import { writeProperty } from "./base-write";
 import { useSettings } from "./settings";
 import { embedForUrl } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
 import { viewShowing, type GlideEdge, type View } from "./canvas-glide";
 import { useCanvasGlide, useViewGlide } from "./use-canvas-glide";
-import { CardMarkdown, FileCard, GroupBackground, fileName } from "./canvas-card";
+import { TextCard, FileCard, GroupBackground, fileName, type CardContext } from "./canvas-card";
+import { inSight, onScreen, toolbarPlace } from "./canvas-place";
+import { fileCardSize } from "./canvas-embed";
+import { isDrawingPath } from "./drawing-model";
 import {
-  ColorSwatches, EdgeLabelField, LinkPicker, PathPicker, ToolButton,
+  ColorSwatches, EdgeLabelField, LinkPicker, LivePicker, PathPicker, ToolButton,
 } from "./canvas-tools";
-import { cardHost } from "./canvas-card-host";
+import { cardHost, watchedHost } from "./canvas-card-host";
 import { writeCardText, type CardBase, type CardOutcome } from "./canvas-card-save";
 import "./canvas.css";
 
 /** The note editor, loaded only when a card is edited. */
 const RichEditor = lazy(() => import("./rich-editor"));
 
-/**
- * A text card edited with the note editor (what you see is what you get):
- * the card's text is a small in-memory note; every save of it reaches
- * `onText`, which writes it into the canvas.
- */
-function CardEditor({ host, canvasPath, id, text, onText, onDone }: {
-  host: NoteHost; canvasPath: string; id: string; text: string;
-  onText: (text: string) => void; onDone: () => void;
+/** The editor of a card: its text takes focus once it is there, and it is done when focus leaves on Escape. */
+function EditorShell({ label, toolbar, onDone, children }: {
+  label: string; toolbar: HTMLElement | null; onDone: () => void; children: ReactNode;
 }) {
-  const onTextRef = useRef(onText);
-  onTextRef.current = onText;
-  const [card] = useState(() => cardHost(host, `${canvasPath}#card-${id}.md`, canvasPath, text,
-    (next) => onTextRef.current(next)));
   const wrap = useRef<HTMLDivElement>(null);
   // The editor loads lazily: focus its text once it is drawn.
   useEffect(() => {
@@ -48,26 +43,94 @@ function CardEditor({ host, canvasPath, id, text, onText, onDone }: {
     let tries = 0;
     const focus = () => {
       const editable = wrap.current?.querySelector<HTMLElement>(".ProseMirror");
-      if (editable) { editable.focus(); return; }
+      if (editable) { editable.focus({ preventScroll: true }); return; }
       if ((tries += 1) < 120) frame = requestAnimationFrame(focus);
     };
     frame = requestAnimationFrame(focus);
     return () => cancelAnimationFrame(frame);
   }, []);
-  return <div className="canvas-text-editor canvas-card-editor" ref={wrap} aria-label={t("canvas.cardText", "Card text")}
+  return <div className="canvas-text-editor canvas-card-editor" ref={wrap} aria-label={label}
     onKeyDown={(event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); onDone(); return; }
       // The editor's own Escape closes its menus first, then blurs the text:
-      // the card closes once focus has left it.
+      // the card closes once focus has left it and its toolbar.
       if (event.key === "Escape") {
-        window.setTimeout(() => { if (!wrap.current?.contains(document.activeElement)) onDone(); }, 250);
+        window.setTimeout(() => {
+          const at = document.activeElement;
+          if (!wrap.current?.contains(at) && !toolbar?.contains(at)) onDone();
+        }, 250);
       }
     }}>
-    <Suspense fallback={null}>
-      <RichEditor host={card.host} note={card.snapshot} canWrite onNote={() => {}} onStatus={() => {}}
-        onRecovery={() => {}} openPath={() => {}} />
-    </Suspense>
+    <Suspense fallback={null}>{children}</Suspense>
   </div>;
+}
+
+/**
+ * A text card edited with the note editor (what you see is what you get):
+ * the card's text is a small in-memory note; every save of it reaches
+ * `onText`, which writes it into the canvas.
+ */
+function CardEditor({ host, canvasPath, id, text, toolbar, onText, onDone }: {
+  host: NoteHost; canvasPath: string; id: string; text: string; toolbar: HTMLElement | null;
+  onText: (text: string) => void; onDone: () => void;
+}) {
+  const onTextRef = useRef(onText);
+  onTextRef.current = onText;
+  const [card] = useState(() => cardHost(host, `${canvasPath}#card-${id}.md`, canvasPath, text,
+    (next) => onTextRef.current(next)));
+  return <EditorShell label={t("canvas.cardText", "Card text")} toolbar={toolbar} onDone={onDone}>
+    <RichEditor host={card.host} note={card.snapshot} canWrite toolbarTarget={toolbar} onNote={() => {}} onStatus={() => {}}
+      onRecovery={() => {}} openPath={() => {}} />
+  </EditorShell>;
+}
+
+/** A note card edited in place: the note itself, saved as in its own tab. */
+function NoteEditor({ host, path, vaultKey, toolbar, onSaved, onDone, onStatus, openPath, onDraft }: {
+  host: NoteHost; path: string; vaultKey?: string; toolbar: HTMLElement | null; onSaved: (note: Snapshot) => void; onDone: () => void;
+  onStatus: (status: string) => void; openPath: (path: string) => void; onDraft?: (path: string, text: string) => void;
+}) {
+  const [note, setNote] = useState<Snapshot | null>(null);
+  useEffect(() => {
+    let live = true;
+    host.readNote(path).then((found) => { if (live) setNote(found); }, (error) => { if (live) { onStatus(errorMessage(error)); onDone(); } });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, path]);
+  if (!note) return null;
+  return <EditorShell label={t("canvas.noteText", "Note text")} toolbar={toolbar} onDone={onDone}>
+    <RichEditor host={host} note={note} vaultKey={vaultKey} canWrite toolbarTarget={toolbar} onStatus={onStatus} onRecovery={() => {}} openPath={openPath}
+      onNote={(saved) => { setNote(saved); onSaved(saved); }} onAbandonedBlockDraft={onDraft} />
+  </EditorShell>;
+}
+
+/** The selection's own bar, beside what is selected and never off the board. */
+function SelectionBar({ frame, around, view, children }: { frame: RefObject<HTMLElement | null>; around: Rect; view: View; children: ReactNode }) {
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  useBarPlace(bar, frame, around, view);
+  return <div ref={setBar} className="canvas-selbar" role="toolbar" aria-label={t("canvas.selectionTools", "Selection")}>{children}</div>;
+}
+
+/** Keeps a bar beside a card, whatever moves. */
+function useBarPlace(bar: HTMLElement | null, frame: RefObject<HTMLElement | null>, card: Rect | undefined, view: View) {
+  const place = () => {
+    const board = frame.current;
+    if (!bar || !board || !card) return;
+    const zoom = board.querySelector<HTMLElement>(".canvas-zoombar");
+    const size = { width: bar.offsetWidth, height: bar.offsetHeight };
+    const { x, y } = toolbarPlace(onScreen(card, view), size, { width: board.clientWidth, height: board.clientHeight },
+      zoom ? { x: zoom.offsetLeft, y: zoom.offsetTop, width: zoom.offsetWidth, height: zoom.offsetHeight } : undefined);
+    Object.assign(bar.style, { left: `${x}px`, top: `${y}px`, visibility: size.height ? "visible" : "hidden" });
+  };
+  const latest = useRef(place);
+  latest.current = place;
+  useLayoutEffect(() => { latest.current(); });
+  // The bar itself changes size: it loads, and it opens a field for a link.
+  useEffect(() => {
+    if (!bar) return;
+    const watch = new ResizeObserver(() => latest.current());
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [bar]);
 }
 
 // A JSON Canvas editor (jsoncanvas.org/spec/1.0) in the manner of Obsidian's:
@@ -79,6 +142,10 @@ function CardEditor({ host, canvasPath, id, text, onText, onDone }: {
 // list planned by the shared core, which touches only the values it changes,
 // so a file made elsewhere keeps its bytes. Undo and redo restore the bytes
 // of one write and refuse when the file changed elsewhere.
+//
+// While a card is edited its formatting toolbar floats beside it, outside the
+// zoomed plane, so it takes no room in the card. Either end of an edge can be
+// taken to another card or side; dropped on nothing it goes back.
 //
 // A link card to a page that embeds shows the page in a frame (web-embed.tsx)
 // that ignores the pointer until its card is selected, so dragging, panning
@@ -93,9 +160,21 @@ const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
 const DRAG = 3;
 /** How close an edge must come to snap, in screen pixels. */
 const SNAP = 6;
+/** How near an end of an edge a press takes hold of that end, in screen pixels. */
+const GRIP = { mouse: 28, touch: 40 };
+/** The canvas's own controls and what is being edited: a press or key there is not for the board. */
+const CONTROLS = ".canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, .canvas-formatbar, .canvas-text-editor, dialog";
 /** The paints of an edge: the default, and the selection's accent. */
 const EDGE = "var(--canvas-edge)";
 const ACCENT = "var(--color-accent, var(--color-accent-ink))";
+
+/** Room the phone's formatting tools take on the keyboard. */
+const PHONE_TOOLS = 64;
+
+/** A note is edited in its card, a part of one in its own tab. */
+const isNote = (node: CanvasNode): node is CanvasNode & { type: "file" } =>
+  node.type === "file" && /\.md$/i.test(node.file) && !isDrawingPath(node.file) && !node.subpath;
+const editable = (node: CanvasNode) => node.type === "text" || isNote(node);
 
 const boxOf = (node: Rect): Rect => ({ x: node.x, y: node.y, width: node.width, height: node.height });
 
@@ -103,6 +182,17 @@ const boxOf = (node: Rect): Rect => ({ x: node.x, y: node.y, width: node.width, 
 function nodeLabel(node: CanvasNode): string {
   return node.type === "text" ? node.text.split("\n")[0].replace(/^#+\s*/, "") || t("canvas.textCard", "Text card")
     : node.type === "file" ? fileName(node.file) : node.type === "link" ? node.url : node.label ?? t("canvas.group", "Group");
+}
+
+/** Whether something under the pointer, in a card in use, scrolls. */
+function scrolls(target: Element): boolean {
+  const card = target.closest(".canvas-node.live");
+  for (let at: Element | null = target; card && at && at !== card; at = at.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(at);
+    if ((/auto|scroll/.test(overflowY) && at.scrollHeight > at.clientHeight + 1)
+      || (/auto|scroll/.test(overflowX) && at.scrollWidth > at.clientWidth + 1)) return true;
+  }
+  return false;
 }
 
 /** Writes one change list, planning it again on a newer version of the file. */
@@ -128,15 +218,24 @@ type Gesture =
       lead: Rect; dx: number; dy: number; narrowTo?: string }
   | { kind: "resize"; x: number; y: number; moved: boolean; id: string; corner: Corner; box: Rect; last?: Rect }
   | { kind: "link"; from: string; fromSide: Side }
+  | { kind: "rewire"; x: number; y: number; moved: boolean; id: string; end: EdgeEnd }
   | { kind: "marquee"; start: Point; base: Selection };
 
-export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
+export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, refresh = 0, onVaultChanged, onOpenTasks, onDraft, vaultKey }: {
   host: NoteHost;
+  vaultKey?: string;
   note: Snapshot;
   canWrite: boolean;
   onNote: (note: Snapshot) => void;
   onStatus: (status: string) => void;
   onOpen: (path: string) => void;
+  /** Changes when files changed elsewhere: the cards read theirs again. */
+  refresh?: number;
+  /** A card wrote a file of the vault. */
+  onVaultChanged?: () => void;
+  onOpenTasks?: () => void;
+  /** Words an editor could not save, to keep with their note. */
+  onDraft?: (path: string, text: string) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   /** Marker ids stay unique when two canvases are open. */
@@ -174,8 +273,22 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const [selection, setSelection] = useState<Selection>(NOTHING);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [pending, setPending] = useState<{ from: string; fromSide: Side; point: Point; target?: { id: string; side: Side } } | null>(null);
+  /** An end of an edge in the hand, or on its way into the file. */
+  const [rewire, setRewire] = useState<{ id: string; end: EdgeEnd; point: Point; target?: { id: string; side: Side } } | null>(null);
+  /** The edge under the pointer, whose ends show. */
+  const [overEdge, setOverEdge] = useState<string | null>(null);
+  const leaving = useRef(0);
+  const hoverEdge = (id: string | null) => {
+    window.clearTimeout(leaving.current);
+    if (id) setOverEdge(id);
+    else leaving.current = window.setTimeout(() => setOverEdge(null), 180);
+  };
+  /** The note card being edited in place, and what its editor last wrote. */
+  const [noteEdit, setNoteEdit] = useState<string | null>(null);
+  const [written, setWritten] = useState<Snapshot | null>(null);
+  const [formatBar, setFormatBar] = useState<HTMLDivElement | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
-  const [panel, setPanel] = useState<"note" | "file" | "link" | "color" | null>(null);
+  const [panel, setPanel] = useState<"note" | "file" | "live" | "link" | "color" | null>(null);
   /** The link card whose web embed was clicked, so it takes pointer input. */
   const [activeLink, setActiveLink] = useState<string | null>(null);
   const { settings } = useSettings();
@@ -213,18 +326,33 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     });
   }, [saved, edges]);
 
-  const ctx = useMemo<PartsContext>(() => ({
-    host,
+  // The cards are drawn again only when what they show changes, not with every
+  // move of the view: what they call stays the same.
+  const calls = useRef({ onOpen, onStatus, onVaultChanged, onOpenTasks });
+  calls.current = { onOpen, onStatus, onVaultChanged, onOpenTasks };
+  const cardFiles = useMemo(() => {
+    let timer = 0;
+    return watchedHost(host, () => { window.clearTimeout(timer); timer = window.setTimeout(() => calls.current.onVaultChanged?.(), 300); });
+  }, [host]);
+  const ctx = useMemo<CardContext>(() => ({
+    host: cardFiles,
     notePath: note.path,
+    canWrite,
+    refresh,
+    taskRefresh: refresh,
     settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
     follow: (target: string) => {
+      const { onOpen, onStatus } = calls.current;
       void host.resolveLink(latest.current.path, target).then((found) => {
         if (found) onOpen(found.path + (found.heading ? `#${found.heading}` : ""));
         else onStatus(t("canvas.noLinkTarget", "No file named {target} yet.", { target }));
       }, (error) => onStatus(errorMessage(error)));
     },
-    openPath: (path: string) => onOpen(path),
-  }), [host, note.path, settings.relativeDates, settings.loadRemote, onOpen, onStatus]);
+    openPath: (path: string) => calls.current.onOpen(path),
+    editBaseProperty: canWrite ? async (path, edit) => { await writeProperty(cardFiles, path, edit); } : undefined,
+    openTasks: () => calls.current.onOpenTasks?.(),
+    onVaultChanged: () => calls.current.onVaultChanged?.(),
+  }), [host, cardFiles, note.path, canWrite, refresh, settings.relativeDates, settings.loadRemote]);
 
   const fitTo = (target: Rect | null, at: "glide" | "jump" = "glide") => {
     const element = frame.current;
@@ -278,6 +406,28 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     zoom(1 / viewRef.current.scale, { x: (element?.clientWidth ?? 0) / 2, y: (element?.clientHeight ?? 0) / 2 });
   };
 
+  // What is in a card loads once the card is in sight and large enough to be
+  // read, when the view has come to rest; it then stays.
+  const [near, setNear] = useState<Set<string>>(() => new Set());
+  const [seen, setSeen] = useState<Set<string>>(() => new Set());
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setSize({ width: element.clientWidth, height: element.clientHeight }));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!size.width) return;
+    const timer = window.setTimeout(() => {
+      const now = inSight(nodes, view, size);
+      setNear((before) => (before.size === now.size && [...now].every((id) => before.has(id)) ? before : now));
+      setSeen((before) => ([...now].every((id) => before.has(id)) ? before : new Set([...before, ...now])));
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [nodes, view, size]);
+
   // The wheel pans, and zooms with Ctrl or Cmd (a trackpad pinch sends
   // Ctrl). A native listener, so the page and the browser do not scroll or
   // zoom instead.
@@ -285,7 +435,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     const element = frame.current;
     if (!element) return;
     const onWheel = (event: globalThis.WheelEvent) => {
-      if ((event.target as HTMLElement).closest(".canvas-popover, .canvas-text-editor")) return;
+      const target = event.target as HTMLElement;
+      if (target.closest(CONTROLS)) return;
+      // Over the selected card's own content the wheel scrolls that.
+      if (!event.ctrlKey && !event.metaKey && scrolls(target)) return;
       event.preventDefault();
       const rect = element.getBoundingClientRect();
       // A trackpad sends many small steps and is followed at once; a mouse
@@ -373,7 +526,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
    * Saves one change list after any earlier one, as one undo step; the
    * drafts of `drafted` go once it is saved (or refused).
    */
-  function save(changes: CanvasChange[], drafted: string[] = []) {
+  function save(changes: CanvasChange[], drafted: string[] = [], done?: () => void) {
     if (!changes.length) return;
     onStatus(t("canvas.saving", "Saving…"));
     queue.current = queue.current.then(async () => {
@@ -393,6 +546,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         if (drafted.length) {
           setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !drafted.includes(id))));
         }
+        done?.();
       }
     });
   }
@@ -460,6 +614,49 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     return id;
   }
 
+  /** Writes a text card's words from a part of it that was used, not edited; false when they changed meanwhile. */
+  async function writeCard(id: string, text: string, was: string): Promise<boolean> {
+    const node = saved.get(id);
+    if (editingRef.current?.id === id || cardWrites.current.has(id) || node?.type !== "text" || node.text !== was) return false;
+    // Like the card editor, this compares with the file itself: a card that
+    // changed there since keeps the text it has.
+    let done = false;
+    onStatus(t("canvas.saving", "Saving…"));
+    queue.current = queue.current.then(async () => {
+      try {
+        const outcome = await writeCardText(host, note.path, id, text, { text: was }, false);
+        if (outcome.kind === "blocked") {
+          const now = await host.readNote(note.path);
+          latest.current = now;
+          onNote(now);
+          onStatus(t("canvas.cardChangedElsewhere", "This card changed elsewhere, so nothing was saved. Try again."));
+          return;
+        }
+        const { before, written } = outcome;
+        if (written.source !== before.source) {
+          history.current.record(before.source, written.source, Date.now(), false);
+          setHistoryTick((tick) => tick + 1);
+        }
+        latest.current = written;
+        onNote(written);
+        onStatus(t("canvas.saved", "Saved."));
+        done = true;
+      } catch (error) {
+        onStatus(errorMessage(error));
+      }
+    });
+    await queue.current;
+    return done;
+  }
+  const writeCardRef = useRef(writeCard);
+  writeCardRef.current = writeCard;
+  /** One function per card, the same from one drawing to the next. */
+  const writers = useRef(new Map<string, (text: string, was: string) => Promise<boolean>>());
+  const writerOf = (id: string) => {
+    if (!writers.current.has(id)) writers.current.set(id, (text, was) => writeCardRef.current(id, text, was));
+    return writers.current.get(id);
+  };
+
   function addText(at?: Point) {
     const id = addNode({ type: "text", text: "", width: 260, height: 140 }, at);
     openCard(id, "");
@@ -514,9 +711,13 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    if (target.closest(".canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, .canvas-text-editor, textarea, input")) return;
+    // A menu or window of a card is drawn elsewhere on the page.
+    if (!event.currentTarget.contains(target)) return;
+    // What is live in the selected card takes its own presses (in any other it is inert).
+    if (target.closest(`${CONTROLS}, .canvas-live, textarea, input`)) return;
     // A press anywhere else on the canvas closes the card being edited.
     if (editingRef.current) finishText(true);
+    if (noteEdit) setNoteEdit(null);
     // A label typed in the selection bar saves before the bar goes away.
     const active = document.activeElement;
     if (active instanceof HTMLInputElement && active.closest(".canvas-selbar")) active.blur();
@@ -534,6 +735,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         gesture.current = null;
         setGuides([]);
         setPending(null);
+        setRewire(null);
         setMarquee(null);
         pinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, view: viewRef.current };
         return;
@@ -549,8 +751,17 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     const node = card ? byId.get(card.dataset.id ?? "") : undefined;
     const edgeElement = (event.target as Element).closest?.(".canvas-edge");
     const edgeId = edgeElement instanceof SVGElement ? edgeElement.dataset.id : undefined;
+    const grip = (event.target as Element).closest<SVGElement>("[data-glide-grip]");
     if (!card) setActiveLink(null);
     pressing.current = true;
+
+    if (canWrite && grip) {
+      const id = grip.dataset.glideGrip!;
+      if (!selection.edges.includes(id)) select({ nodes: [], edges: [id] });
+      gesture.current = { kind: "rewire", x: event.clientX, y: event.clientY, moved: false, id, end: grip.dataset.end as EdgeEnd };
+      event.preventDefault();
+      return;
+    }
 
     if (canWrite && dot && node) {
       const side = dot.dataset.side as Side;
@@ -587,7 +798,11 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     if (edgeId) {
       select(clickSelect(selection, { kind: "edge", id: edgeId }, additive));
       (edgeElement as SVGElement).focus();
-      gesture.current = null;
+      const curve = curveOf(edgeId);
+      const ends = curve && [Math.hypot(curve[0] - point.x, curve[1] - point.y), Math.hypot(curve[6] - point.x, curve[7] - point.y)];
+      const reach = GRIP[event.pointerType === "touch" ? "touch" : "mouse"] / viewRef.current.scale;
+      gesture.current = canWrite && !additive && ends && Math.min(...ends) <= reach
+        ? { kind: "rewire", x: event.clientX, y: event.clientY, moved: false, id: edgeId, end: ends[0] < ends[1] ? "from" : "to" } : null;
       return;
     }
     // The background: Shift drags a selection rectangle; otherwise a drag pans
@@ -640,6 +855,14 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     if (!held.moved && Math.hypot(event.clientX - held.x, event.clientY - held.y) < DRAG) return;
     if (!held.moved) event.currentTarget.setPointerCapture(event.pointerId);
     held.moved = true;
+    if (held.kind === "rewire") {
+      const edge = edges.find((item) => item.id === held.id);
+      if (!edge) return;
+      const point = toCanvas(event.clientX, event.clientY);
+      const over = nodeAt(nodes, point, held.end === "from" ? edge.toNode : edge.fromNode);
+      setRewire({ id: held.id, end: held.end, point, target: over ? { id: over.id, side: nearestSide(over, point) } : undefined });
+      return;
+    }
     const options = { enabled: !event.altKey, threshold: SNAP / scale, grid: GRID };
     if (held.kind === "pan") {
       jump({ ...held.view, x: held.view.x + event.clientX - held.x, y: held.view.y + event.clientY - held.y });
@@ -685,6 +908,14 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       setMarquee(null);
       return;
     }
+    if (held.kind === "rewire") {
+      const [edge, target] = [edges.find((item) => item.id === held.id), rewire?.target];
+      const change = !cancelled && edge && target ? reconnectChange(edge, held.end, target.id, target.side) : null;
+      // Let go over nothing, the end goes back. Else it stays where it is until the file has it.
+      if (change) save([change], [], () => setRewire((now) => (now === rewire ? null : now)));
+      else setRewire(null);
+      return;
+    }
     if (held.kind === "move" && !held.moved && held.narrowTo) {
       select({ nodes: [held.narrowTo], edges: [] });
       return;
@@ -712,18 +943,29 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
 
   const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    if (!canWrite || target.closest(".canvas-node, .canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popover, .canvas-edge")) return;
+    if (!canWrite || !event.currentTarget.contains(target)
+      || target.closest(`.canvas-node, .canvas-edge, [data-glide-grip], ${CONTROLS}`)) return;
     addText(toCanvas(event.clientX, event.clientY));
   };
 
   // ---- Keyboard ------------------------------------------------------------
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("textarea, input, .canvas-popover, .canvas-text-editor, [contenteditable]")) return;
+    const target = event.target as HTMLElement;
+    if (!event.currentTarget.contains(target) || target.closest(`${CONTROLS}, textarea, input, select, [contenteditable]`)) {
+      // The bars keep the board's own keys; only what is written in does not.
+      if (!event.currentTarget.contains(target) || !target.closest("button.canvas-tool, .canvas-swatch")) return;
+    }
+    // What is live in a card has its own keys; Escape comes back to the card.
+    if (target.closest(".canvas-live")) {
+      if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); target.closest<HTMLElement>(".canvas-node")?.focus(); }
+      return;
+    }
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key;
     if (key === "Escape") {
       if (gesture.current?.kind === "link") { gesture.current = null; setPending(null); }
+      if (gesture.current?.kind === "rewire") { gesture.current = null; setRewire(null); event.preventDefault(); return; }
       setActiveLink(null);
       setPanel(null);
       select(NOTHING);
@@ -761,8 +1003,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       const offset = nudge.current ?? { dx: 0, dy: 0 };
       nudge.current = { dx: offset.dx + dx * stepSize, dy: offset.dy + dy * stepSize };
       draftMove(alongWith(selection.nodes), nudge.current.dx, nudge.current.dy);
-    } else if (canWrite && only?.type === "text" && key === "Enter") {
-      openCard(only.id, only.text);
+    } else if (canWrite && only && key === "Enter" && target.closest(".canvas-node") === target && editable(only)) {
+      edit(only);
     } else if (arrows[key]) {
       const [dx, dy] = arrows[key];
       glide((current) => ({ ...current, x: current.x - dx * 60, y: current.y - dy * 60 }), 140);
@@ -781,14 +1023,24 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     save([{ op: "move", ids, dx, dy }], alongWith(ids).map((item) => item.id));
   };
 
-  const gliding: GlideEdge[] = edges.map((edge) => {
+  /** The edges as they are drawn: one whose end is over a card is on that card already. */
+  const shownEdges = edges.map((edge) => (rewire?.id === edge.id && rewire.target
+    ? reconnected(edge, rewire.end, rewire.target.id, rewire.target.side) : edge));
+  const loose = rewire && !rewire.target ? rewire : null;
+  const glides = (edge: (typeof edges)[number]): GlideEdge => {
     const [from, to] = [byId.get(edge.fromNode), byId.get(edge.toNode)];
     const sides = from && to ? edgeSides(edge, from, to) : undefined;
-    return { id: edge.id, key: `${sides?.fromSide} ${sides?.toSide}`, curve: (box) => {
+    const free = loose?.id === edge.id ? loose : null;
+    return { id: edge.id, key: free ? "free" : `${edge.fromNode} ${sides?.fromSide} ${edge.toNode} ${sides?.toSide}`, curve: (box) => {
       const [a, b] = [box(edge.fromNode), box(edge.toNode)];
-      return a && b && sides ? edgeCurve(a, b, sides.fromSide, sides.toSide) : null;
+      if (!a || !b || !sides) return null;
+      if (free) return looseEdgeCurve(free.end === "to" ? a : b, free.end === "to" ? sides.fromSide : sides.toSide, free.end, free.point);
+      return edgeCurve(a, b, sides.fromSide, sides.toSide);
     } };
-  });
+  };
+  const gliding: GlideEdge[] = shownEdges.map(glides);
+  /** Where an edge belongs now. */
+  const curveOf = (id: string) => gliding.find((edge) => edge.id === id)?.curve((node) => byId.get(node));
   if (pending) {
     const { from, fromSide, point, target } = pending;
     gliding.push({ id: "pending", key: target ? `${target.id} ${target.side}` : "", curve: (box) => {
@@ -797,6 +1049,33 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     } });
   }
   useCanvasGlide(frame, nodes.map((node) => [node.id, boxOf(node)]), gliding);
+  const editedId = editing?.id ?? noteEdit;
+  useBarPlace(formatBar, frame, editedId ? byId.get(editedId) : undefined, view);
+  // A finger scrolls what the selected card holds only when there is more of it than fits.
+  useEffect(() => {
+    const body = frame.current?.querySelector<HTMLElement>(".canvas-node.live .canvas-file-body");
+    if (!body) return;
+    const look = () => body.toggleAttribute("data-scrolls", body.scrollHeight > body.clientHeight + 1);
+    const watch = new ResizeObserver(look);
+    for (const part of [body, ...Array.from(body.children)]) watch.observe(part);
+    return () => { watch.disconnect(); body.removeAttribute("data-scrolls"); };
+  }, [selection, seen, editedId]);
+  // The keyboard on a phone covers half the board: the card being written stays above it.
+  const showEdited = useRef(() => {});
+  showEdited.current = () => {
+    const [board, shown, node] = [frame.current, window.visualViewport, editedId ? byId.get(editedId) : undefined];
+    if (!board || !shown || !node) return;
+    const top = board.getBoundingClientRect().top;
+    const room = Math.min(board.clientHeight, shown.offsetTop + shown.height - top - PHONE_TOOLS);
+    if (room < board.clientHeight - PHONE_TOOLS && room > 80) glide((current) => viewShowing(current, node, board.clientWidth, room, 16), 200);
+  };
+  useEffect(() => {
+    if (!editedId) return;
+    const shown = window.visualViewport;
+    const moved = () => showEdited.current();
+    shown?.addEventListener("resize", moved);
+    return () => shown?.removeEventListener("resize", moved);
+  }, [editedId]);
 
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
   const { problems } = parsed.canvas;
@@ -818,6 +1097,18 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     frame.current?.querySelector<HTMLElement>(`.canvas-node[data-id="${CSS.escape(current.id)}"]`)?.focus();
   }
 
+  function edit(node: CanvasNode) {
+    if (node.type === "text") openCard(node.id, node.text);
+    else if (isNote(node) && noteEdit !== node.id) { setWritten(null); setNoteEdit(node.id); }
+  }
+  function finishNote() {
+    const id = noteEdit;
+    setNoteEdit(null);
+    // Other cards may show the same note, or count it.
+    window.setTimeout(() => calls.current.onVaultChanged?.(), 300);
+    if (id) frame.current?.querySelector<HTMLElement>(`.canvas-node[data-id="${CSS.escape(id)}"]`)?.focus();
+  }
+
   const selectedNodes = selection.nodes.map((id) => byId.get(id)).filter((node): node is CanvasNode => !!node);
   const selectedEdges = selection.edges.map((id) => edges.find((edge) => edge.id === id)).filter((edge) => !!edge);
   const single = selectedNodes.length + selectedEdges.length === 1;
@@ -829,25 +1120,35 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       left: node.x, top: node.y, width: node.width, height: node.height,
       ...(color ? { "--card": color } : {}),
     } as CSSProperties;
-    const target = pending?.target?.id === node.id;
+    const aim = (pending ?? (gesture.current?.kind === "rewire" ? rewire : null))?.target;
+    const target = aim?.id === node.id;
+    const isEdited = editedId === node.id;
+    // The one selected card is in use: what is live in it takes the pointer.
+    const active = selected && single && !isEdited;
+    const [ready, visible] = [seen.has(node.id), near.has(node.id)];
     const className = `canvas-node ${node.type}${color ? " colored" : ""}${drafts[node.id] ? " moving" : ""}` +
-      `${selected ? " selected" : ""}${target ? " link-target" : ""}${editing?.id === node.id ? " editing" : ""}`;
+      `${selected ? " selected" : ""}${target ? " link-target" : ""}${isEdited ? " editing" : ""}${active ? " live" : ""}`;
     const label = nodeLabel(node);
     const common = {
       className, style, "data-id": node.id, tabIndex: 0,
       "aria-label": `${node.type === "group" ? t("canvas.groupNamed", "Group") : t("canvas.cardNamed", "Card")}: ${label}`,
       "aria-selected": selected,
-      onFocus: () => {
+      onFocus: (event: FocusEvent) => {
+        // Focus on something inside the card is not on the card.
+        if (event.target !== event.currentTarget) return;
         const board = frame.current;
         // Reached with the keyboard: the board brings the card into view, never the browser.
         if (!pressing.current && board) glide((current) => viewShowing(current, node, board.clientWidth, board.clientHeight), 160);
         if (!pressing.current && !selection.nodes.includes(node.id)) select({ nodes: [node.id], edges: [] });
       },
     };
+    const editOn = (which: CanvasNode) => (event: MouseEvent) => {
+      if (event.currentTarget.contains(event.target as HTMLElement) && !(event.target as HTMLElement).closest(`.canvas-live, button, a, ${CONTROLS}`)) edit(which);
+    };
     const handles = canWrite && (
       <>
         {SIDES.map((side) => (
-          <span key={side} className={`canvas-dot ${side}${target && pending?.target?.side === side ? " hot" : ""}`}
+          <span key={side} className={`canvas-dot ${side}${target && aim?.side === side ? " hot" : ""}`}
             data-side={side} aria-hidden="true" />
         ))}
         {selected && single && CORNERS.map((corner) => (
@@ -866,12 +1167,13 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         );
       case "text":
         return (
-          <div key={node.id} {...common} onDoubleClick={canWrite ? () => openCard(node.id, node.text) : undefined}>
+          <div key={node.id} {...common} onDoubleClick={canWrite ? editOn(node) : undefined}>
             <div className="canvas-card">
               {editing?.id === node.id ? (
-                <CardEditor host={host} canvasPath={note.path} id={node.id} text={editing.text}
+                <CardEditor host={host} canvasPath={note.path} id={node.id} text={editing.text} toolbar={formatBar}
                   onText={(text) => cardText(node.id, text)} onDone={() => finishText(true)} />
-              ) : <CardMarkdown text={pendingCardText(node)} ctx={ctx} />}
+              ) : <TextCard id={node.id} text={pendingCardText(node)} ctx={ctx} ready={ready} active={active} visible={visible}
+                onText={canWrite ? writerOf(node.id) : undefined} />}
             </div>
             {handles}
           </div>
@@ -882,7 +1184,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         return (
           <div key={node.id} {...common} onClick={() => setActiveLink(node.id)}>
             <div className="canvas-card">
-              {embed ? (
+              {embed ? ready && (
                 <WebEmbed embed={embed} load={settings.loadRemote} openUrl={(url) => void host.openUrl(url)}
                   interactive={interactive} className="canvas-web" />
               ) : (
@@ -896,8 +1198,11 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       }
       case "file":
         return (
-          <div key={node.id} {...common}>
-            <div className="canvas-card"><FileCard path={node.file} subpath={node.subpath} ctx={ctx} /></div>
+          <div key={node.id} {...common} onDoubleClick={canWrite && isNote(node) ? editOn(node) : undefined}>
+            <div className="canvas-card"><FileCard path={node.file} subpath={node.subpath} ctx={ctx} ready={ready} active={active} visible={visible}
+              saved={written?.path === node.file ? written : undefined}
+              editor={noteEdit === node.id && <NoteEditor host={host} path={node.file} vaultKey={vaultKey} toolbar={formatBar} onSaved={setWritten} onDone={finishNote}
+                onStatus={onStatus} openPath={onOpen} onDraft={onDraft} />} /></div>
             {handles}
           </div>
         );
@@ -915,6 +1220,12 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     return { x: left, y: top, width: right - left, height: bottom - top };
   })();
 
+  // The ends of the selected edge and of the one under the pointer can be taken.
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const gripped = [...new Set([
+    ...(rewire ? [rewire.id] : !gesture.current && !editedId ? [...(single ? selection.edges : []), ...(overEdge ? [overEdge] : [])] : []),
+  ])].filter((id) => edges.some((edge) => edge.id === id));
+
   // Where the selection bar floats: above the selection, on the screen.
   const selectionBox = (() => {
     if (!selectedNodes.length && !selectedEdges.length) return null;
@@ -925,13 +1236,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       const { middle } = edgeGeometry(from, to, edge.fromSide, edge.toSide);
       boxes.push({ x: middle.x, y: middle.y, width: 0, height: 0 });
     }
-    const around = bounds(boxes);
-    if (!around) return null;
-    return {
-      left: view.x + (around.x + around.width / 2) * view.scale,
-      top: view.y + around.y * view.scale,
-      around,
-    };
+    return bounds(boxes);
   })();
   const selectionColor = selectedNodes.length ? selectedNodes[0].color : selectedEdges[0]?.color;
   const applyColor = (color: string | null) => {
@@ -968,15 +1273,16 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
             <svg className="canvas-edges" style={{ left: layer.x, top: layer.y }}
               width={layer.width} height={layer.height}
               viewBox={`${layer.x} ${layer.y} ${layer.width} ${layer.height}`}>
-              {edges.map((edge) => {
+              {shownEdges.map((edge) => {
                 const [from, to] = [byId.get(edge.fromNode)!, byId.get(edge.toNode)!];
                 const sides = edgeSides(edge, from, to);
-                const { path, middle } = edgeGeometry(from, to, sides.fromSide, sides.toSide);
+                const { path, middle } = drawCurve(curveOf(edge.id)!);
                 const color = canvasColor(edge.color);
                 const selected = selection.edges.includes(edge.id);
                 const arrow = arrowFor(selected ? ACCENT : color ?? EDGE);
                 return (
-                  <g key={edge.id} className={`canvas-edge${selected ? " selected" : ""}`} data-id={edge.id} data-glide={edge.id}
+                  <g key={edge.id} className={`canvas-edge${selected ? " selected" : ""}${rewire?.id === edge.id ? " held" : ""}`}
+                    onPointerEnter={(event) => { if (event.pointerType !== "touch") hoverEdge(edge.id); }} onPointerLeave={() => hoverEdge(null)} data-id={edge.id} data-glide={edge.id}
                     style={color ? { color } : undefined} tabIndex={0} role="img" aria-selected={selected}
                     aria-label={`${t("canvas.connection", "Connection")}: ${nodeLabel(from)} → ${nodeLabel(to)}${edge.label ? ` (${edge.label})` : ""}`}
                     onFocus={() => { if (!pressing.current && !selected) select({ nodes: [], edges: [edge.id] }); }}>
@@ -1007,6 +1313,22 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
             </svg>
           )}
           {nodes.filter((node) => node.type !== "group").map(card)}
+          {canWrite && gripped.length > 0 && (
+            <svg className="canvas-edges canvas-grips" style={{ left: layer.x, top: layer.y }} width={layer.width} height={layer.height}
+              viewBox={`${layer.x} ${layer.y} ${layer.width} ${layer.height}`} aria-hidden="true">
+              {gripped.flatMap((id) => (["from", "to"] as const).map((end) => {
+                const curve = curveOf(id);
+                if (!curve) return null;
+                const held = rewire?.id === id && rewire.end === end;
+                const out = held ? 0 : (touch ? 26 : 16) / view.scale;
+                const { x, y } = curvePoint(curve, end, out);
+                return <g key={`${id} ${end}`} className={`canvas-grip${held ? " held" : ""}`} data-glide-grip={id} data-end={end} data-out={out}
+                  transform={`translate(${x} ${y})`} onPointerEnter={() => hoverEdge(id)} onPointerLeave={() => hoverEdge(null)}>
+                  <circle className="canvas-grip-hit" /><circle className="canvas-grip-dot" />
+                </g>;
+              }))}
+            </svg>
+          )}
           {marquee && <div className="canvas-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
         </div>
 
@@ -1019,25 +1341,25 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
           </details>
         )}
 
-        {canWrite && selectionBox && !editing && !gesture.current && (
-          <div className="canvas-selbar" role="toolbar" aria-label={t("canvas.selectionTools", "Selection")}
-            style={{ left: selectionBox.left, top: selectionBox.top }}>
+        {canWrite && selectionBox && !editedId && !gesture.current && (
+          <SelectionBar frame={frame} around={selectionBox} view={view}>
             <ToolButton icon="trash" label={t("canvas.delete", "Delete")} onClick={removeSelection} />
             <ToolButton icon="palette" label={t("canvas.color", "Color")} pressed={panel === "color"}
               onClick={() => setPanel(panel === "color" ? null : "color")} />
             <ToolButton icon="focus" label={t("canvas.zoomToSelection", "Zoom to selection")}
-              onClick={() => fitTo(selectionBox.around)} />
-            {single && selectedNodes[0]?.type === "text" && (
-              <ToolButton icon="edit" label={t("canvas.editText", "Edit text")}
-                onClick={() => { const node = selectedNodes[0]; if (node.type === "text") openCard(node.id, node.text); }} />
+              onClick={() => fitTo(selectionBox)} />
+            {single && selectedNodes[0] && editable(selectedNodes[0]) && (
+              <ToolButton icon="edit" label={t("canvas.editText", "Edit text")} onClick={() => edit(selectedNodes[0])} />
             )}
             {single && selectedEdges[0] && (
               <EdgeLabelField key={selectedEdges[0].id} label={selectedEdges[0].label ?? ""}
                 onSave={(label) => save([{ op: "edit_edge", id: selectedEdges[0]!.id, label: label === "" ? null : label }])} />
             )}
             {panel === "color" && <ColorSwatches color={selectionColor} onChange={applyColor} />}
-          </div>
+          </SelectionBar>
         )}
+
+        {editedId && <div ref={setFormatBar} className="canvas-formatbar" />}
 
         <div className="canvas-zoombar" role="group" aria-label={t("canvas.zoom", "Zoom")}>
           <ToolButton icon="zoomIn" label={t("canvas.zoomIn", "Zoom in")} onClick={() => zoom(1.25)} />
@@ -1055,17 +1377,28 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
               onClick={() => setPanel(panel === "note" ? null : "note")} />
             <ToolButton icon="media" label={t("canvas.addMedia", "Add media or file card")} pressed={panel === "file"}
               onClick={() => setPanel(panel === "file" ? null : "file")} />
+            <ToolButton icon="live" label={t("canvas.addLive", "Add tasks or a Hearth card")} pressed={panel === "live"}
+              onClick={() => setPanel(panel === "live" ? null : "live")} />
             <ToolButton icon="group" label={t("canvas.addGroup", "Add group")} onClick={addGroup} />
             <ToolButton icon="link" label={t("canvas.addLink", "Add link card")} pressed={panel === "link"}
               onClick={() => setPanel(panel === "link" ? null : "link")} />
             <span className="canvas-tool-sep" aria-hidden="true" />
             <ToolButton icon="undo" label={t("canvas.undo", "Undo")} disabled={!stack.canUndo()} onClick={() => step("undo")} />
             <ToolButton icon="redo" label={t("canvas.redo", "Redo")} disabled={!stack.canRedo()} onClick={() => step("redo")} />
+          </div>
+        )}
+        {canWrite && panel && panel !== "color" && (
+          <div className="canvas-pickers">
             {(panel === "note" || panel === "file") && (
               <PathPicker host={host} kind={panel} onClose={() => setPanel(null)} onPick={(path) => {
                 setPanel(null);
-                const image = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(path);
-                addNode({ type: "file", file: path, width: 400, height: image ? 300 : 400 });
+                addNode({ type: "file", file: path, ...fileCardSize(path) });
+              }} />
+            )}
+            {panel === "live" && (
+              <LivePicker host={host} onClose={() => setPanel(null)} onPick={(text) => {
+                setPanel(null);
+                addNode({ type: "text", text, width: 400, height: 360 });
               }} />
             )}
             {panel === "link" && (
