@@ -51,9 +51,17 @@ class Window {
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
   async fill(selector, text) {
-    const element = await this.css(selector);
-    await this.clear(element);
-    await this.type(element, text);
+    // A field with a suggested value can get it back after the clear, and the
+    // text then lands behind it ("NotesFirst notes"). Look before going on.
+    for (let attempt = 1; ; attempt += 1) {
+      const element = await this.css(selector);
+      await this.clear(element);
+      await this.type(element, text);
+      if (await this.run("return document.querySelector(arguments[0])?.value === arguments[1]", selector, text)) return;
+      // Never the value itself: the field may hold a link or recovery words.
+      if (attempt === 5) throw new Error(`${selector} does not hold what was typed`);
+      await new Promise((done) => setTimeout(done, 200));
+    }
   }
   until(script, ...args) { return this.untilWithin(400, script, ...args); }
   async untilWithin(tries, script, ...args) {
@@ -280,7 +288,18 @@ try {
   for (const window of [first, second]) {
     assert.equal(await window.run("return document.querySelectorAll('.outside-network input[type=radio]')[0].checked"), true, "off by default");
     await window.run("document.querySelectorAll('.outside-network input[type=radio]')[1].click()");
-    await window.click(await window.button("I already have a link"));
+    // The device list above may grow just then and move the button away from
+    // the click. Clicking again is harmless: the button goes with its step.
+    for (let attempt = 1; ; attempt += 1) {
+      await window.click(await window.button("I already have a link"));
+      try {
+        await window.untilWithin(20, "return document.querySelector('.outside-network input[type=password]') !== null");
+        break;
+      } catch (error) {
+        if (attempt === 3) throw error;
+        console.log(`two-app: the link step did not open, click ${attempt}: ${error.message}`);
+      }
+    }
     if (window === first) {
       await window.fill(".outside-network input[type=password]", link.slice(0, -1));
       await window.click(await window.button("Test and turn on"));

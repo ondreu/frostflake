@@ -63,6 +63,13 @@ async function run({ name, width, height, dark = false }) {
   ok(await icon("Projects/Garden.md") > folder + 8, `${name}: a file inside a folder is set in`);
   ok(await icon("Projects/2026/Plan.md") > await icon("Projects/Garden.md") + 8, `${name}: and further in a folder in it`);
   ok(await tree.evaluate((node) => node.scrollWidth <= node.clientWidth), `${name}: a long name does not widen the tree`);
+  if (phone) {
+    ok(await row("Projects/2026").evaluate((node) => getComputedStyle(node).boxShadow === "none"), `${name}: a folder just opened is not marked like an open note`);
+  } else {
+    const gap = await page.evaluate(() => document.querySelector(".explorer-title").getBoundingClientRect().top - document.querySelector(".sidebar-shortcuts").getBoundingClientRect().bottom);
+    ok(gap < 20, `${name}: Explorer starts right below the shortcuts (${gap}px)`);
+    ok(await page.locator(".side-scroll").evaluate((node) => getComputedStyle(node).maskImage !== "none"), `${name}: the list fades out above Graph`);
+  }
   await shot("files");
 
   ok(await page.getByRole("button", { name: "Import a folder", exact: true }).count() === 0, `${name}: importing has no row of its own`);

@@ -1950,8 +1950,17 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   for (const title of ["habit", "habit-csv"]) {
     for (const day of [days.today, days.yesterday]) {
       await inHabitCard(title, async () => {
-        await habits.click(await habits.find("xpath",
-          `//article[@data-card='${title}']//button[@aria-label='Tick Read, ${day}']`));
+        // The card draws itself again after a tick; a button found just before
+        // that is gone, and nothing was clicked.
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            await habits.click(await habits.find("xpath",
+              `//article[@data-card='${title}']//button[@aria-label='Tick Read, ${day}']`));
+            break;
+          } catch (error) {
+            if (attempt === 5 || !/stale element/.test(String(error))) throw error;
+          }
+        }
         await habits.until(`return !!document.querySelector("article.hearth-card[data-card='${title}'] button[aria-label='Untick Read, ${day}']")`);
       });
     }
