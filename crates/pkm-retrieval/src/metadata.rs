@@ -1610,31 +1610,52 @@ pub(crate) fn key_comment<'a>(source: &'a str, span: &Range<usize>) -> Option<&'
     let line = front::content(source, &front::line_ranges(source, span.clone()).next()?);
     let mut quote = None;
     let mut before = ' ';
+    // A quote opens only where a key or a value starts, so "it's" and
+    // `Smith, "Bob` are plain text. In `[...]` and `{...}` a value also
+    // starts after a comma, a bracket or a key.
+    let mut starts = true;
+    let mut in_value = false;
+    let mut in_flow = false;
+    // `!tag` and `&anchor` stand before the value they belong to.
+    let mut in_tag = false;
     let mut chars = line.char_indices();
     while let Some((at, char)) = chars.next() {
-        match quote {
-            Some('"') if char == '\\' => {
+        let rest = &line[at + char.len_utf8()..];
+        let space = matches!(char, ' ' | '\t');
+        if let Some(open) = quote {
+            if (open == '"' && char == '\\')
+                || (open == '\'' && char == '\'' && rest.starts_with('\''))
+            {
                 chars.next();
+            } else if char == open {
+                quote = None;
             }
-            Some(open) if char == open => quote = None,
-            Some(_) => {}
-            // A quote opens a value only at its start: "it's" is plain text.
-            None if matches!(char, '"' | '\'') && matches!(before, ' ' | '[' | '{' | ',') => {
-                quote = Some(char);
-            }
-            None if char == '#' && matches!(before, ' ' | '\t') => {
-                return Some(&line[line[..at].trim_end().len()..]);
-            }
-            None => {}
+        } else if char == '#' && matches!(before, ' ' | '\t') {
+            return Some(&line[line[..at].trim_end().len()..]);
+        } else if starts && matches!(char, '"' | '\'') {
+            quote = Some(char);
+            starts = false;
+        } else if char == ':'
+            && (!in_value || in_flow)
+            && (rest.is_empty()
+                || rest.starts_with([' ', '\t'])
+                || (in_flow && matches!(before, '"' | '\'')))
+        {
+            in_value = true;
+            starts = true;
+        } else if (in_flow && char == ',') || ((starts || in_flow) && matches!(char, '[' | '{')) {
+            in_flow = true;
+            starts = true;
+        } else if starts && matches!(char, '!' | '&') {
+            in_tag = true;
+            starts = false;
+        } else if space && in_tag {
+            in_tag = false;
+            starts = true;
+        } else if !(space || (char == '-' && !in_value && rest.starts_with(' '))) {
+            starts = false;
         }
-        // Inside plain text a space does not start a new value.
-        let plain =
-            quote.is_none() && char == ' ' && !matches!(before, ' ' | ':' | ',' | '[' | '{');
-        before = if plain && line[at + 1..].starts_with(['"', '\'']) {
-            'x'
-        } else {
-            char
-        };
+        before = char;
     }
     None
 }
@@ -2384,6 +2405,12 @@ mod tests {
             ("a: the 'old one # note", "a: 2 # note"),
             ("a: [x, 'b # c'] # list", "a: 2 # list"),
             ("a: x#y", "a: 2"),
+            ("a: Smith, \"Bob # note", "a: 2 # note"),
+            ("a: 'it''s # 1'", "a: 2"),
+            ("a: 'it''s # 1' # real", "a: 2 # real"),
+            ("a: {\"b\":\"c # d\", e: 'f # g'} # map", "a: 2 # map"),
+            ("a: [it's, \"b # c\"] # list", "a: 2 # list"),
+            ("a: !!str \"b # c\" # tag", "a: 2 # tag"),
             ("a: # empty", "a: 2 # empty"),
             ("a: # items\r\n  - x", "a: 2 # items"),
         ] {
