@@ -133,11 +133,13 @@ async function evidenceJourney(page, name, device, excelRequests) {
       }, openColumns);
       assert.equal(await source(page, workbookPath), sheetSource, "viewport columns do not change the stored sheet");
       assert.ok(await toolbar.evaluate((element) => element.scrollWidth <= element.clientWidth), "the expanded toolbar fits");
+      // The panels glide away, and the last tools come once they are gone.
+      const shown = (tool) => tool.waitFor({ timeout: 5000 }).then(() => true, () => false);
       for (const label of ["Clipboard formats", "Cells"]) {
-        assert.ok(await toolbar.locator(`summary[aria-label="${label}"]`).isVisible(), `${label} moves onto the wider toolbar`);
+        assert.ok(await shown(toolbar.locator(`summary[aria-label="${label}"]`)), `${label} moves onto the wider toolbar`);
       }
       for (const label of ["Freeze first column", "Range", "Edit", "Conditional formatting…", "Import CSV or XLSX…"]) {
-        assert.ok(await toolbar.getByRole("button", { name: label, exact: true }).isVisible(), `${label} is a direct toolbar action`);
+        assert.ok(await shown(toolbar.getByRole("button", { name: label, exact: true })), `${label} is a direct toolbar action`);
       }
       const freeze = toolbar.getByRole("button", { name: "Freeze first column", exact: true });
       await freeze.click();
