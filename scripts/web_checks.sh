@@ -82,6 +82,7 @@ rest1() {
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_tasks_probe.mjs
   node scripts/web_long_note_probe.mjs
+  node scripts/web_large_search_probe.mjs
   node scripts/web_large_graph_probe.mjs --notes 1200
   node scripts/web_large_graph_probe.mjs --notes 1200 --phone
 }
