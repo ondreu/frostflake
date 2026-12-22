@@ -309,7 +309,7 @@ and `token <token>` to stdout, so avoid it except in a terminal you control.
 
 ## 6. Removing a device
 
-Removing a device (Settings → Sync, Devices on this server → Remove) revokes
+Removing a device (Settings → Sync, Devices → Remove) revokes
 its server access at once. Every later request with its token gets `HTTP 404`,
 the same as an unknown token, and the device leaves the device list. The
 other devices keep syncing.
@@ -514,60 +514,73 @@ Not checked in this run: a desktop-app pairing against the internal CA, a
 public Let's Encrypt certificate, and a native CLI join without the CA patch
 on that December 9 revision (covered since by the TLS test above).
 
-## Appendix: relay for serverless sync
+## Appendix: a relay for sync between devices
 
-The relay below is not part of the sync server. It is for the serverless mesh
-(`pkm-mesh`, `pkm-mesh-net`), which needs no server at all.
-Serverless sync (`pkm-mesh`, `pkm-mesh-net`) needs no server: devices on one
-network find each other, and devices that can reach each other's address
-connect directly. Between two home or mobile networks, devices usually need
-a relay to find each other and punch through their routers. The apps never
-use a public relay; you can run your own (for example on a NAS). It stores
-nothing: it forwards end-to-end encrypted traffic between your devices and
-sees only their keys, IP addresses, timing, and sizes.
+This is not the sync server. Sync between devices ("directly between your
+devices") needs no server while they are on the same network. A relay lets
+them also sync from anywhere. It is a small program (`pkm-relay`, on the
+`iroh-relay` library) that forwards encrypted data between devices that are
+on at the same time. It stores no notes. Whoever runs it can see the devices'
+keys and IP addresses, which of them sync, when, and how much; never notes,
+or file and device names.
 
-The relay is n0's open-source `iroh-relay` (the version that matches the
-`iroh` crate the mesh uses, 1.6). Install it with
-`cargo install iroh-relay --version 1.6.0 --features server`, then write
-`relay.toml`:
+The app has the same steps with your domain filled in: Settings → Sync →
+Outside your home network → Own relay.
 
-```toml
-enable_relay = true
-http_bind_addr = "[::]:3340"
-# Helps devices learn their public address for hole punching.
-enable_quic_addr_discovery = true
-enable_metrics = false
+You need a server that is always on with Docker, a domain name that points
+to it, and TCP ports 80 and 443 open to it from the internet (on a home
+network, forwarded on the router). Caddy gets the certificate from Let's
+Encrypt by itself.
 
-[tls]
-cert_mode = "Manual"
-manual_cert_path = "/etc/iroh-relay/relay.crt"
-manual_key_path = "/etc/iroh-relay/relay.key"
-https_bind_addr = "[::]:3443"
+1. Put [`deploy/relay/compose.yaml`](../deploy/relay/compose.yaml) in a new
+   folder on the server and replace `relay.example.com` (two places) with
+   your domain.
+2. `docker compose up -d`. The first start builds the program from this
+   repository, which takes minutes, longer on a small NAS.
+3. `docker compose exec relay pkm-relay /data link` prints the link.
+4. Paste the link on **each** of your devices. The app tests it before it
+   turns the relay on.
 
-# Only your devices: the keys `pkm-mesh-net` prints as `device ...`.
-[access]
-allowlist = [
-  "<desktop device key>",
-  "<laptop device key>",
-]
+The link holds the relay's token. Whoever has it can use your relay (its
+bandwidth) but cannot read notes or join your devices. To change it, for
+example after a device is stolen:
+
+```sh
+docker compose exec relay pkm-relay /data new-token
+docker compose restart relay
+docker compose exec relay pkm-relay /data link
 ```
 
-Start it with `iroh-relay --config-path relay.toml`. Open TCP 3443 and the
-QUIC port (UDP, 7842 by default) on the router to the relay's machine. A
-certificate from a private CA (such as Caddy's internal CA) works: give the
-devices the CA's certificate with `--relay-ca`. Each device then runs:
+Then paste the new link on your devices; the old one no longer works. Also
+remove the stolen device in Settings → Sync → Devices.
+
+**Beside the sync server.** Its Caddy already uses ports 80 and 443. Use
+[`beside-sync-server.yaml`](../deploy/relay/beside-sync-server.yaml) as the
+`compose.yaml` instead, add the site shown at its top to the sync server's
+`Caddyfile`, and run `docker compose restart caddy` there. The sync server
+must have a public certificate (`SYNC_TLS` set to an email address): the app
+does not accept a relay with a certificate from a private CA.
+
+**Updating.** `docker compose build --pull relay && docker compose up -d`.
+
+**Limits.** The relay does not open iroh's UDP port 7842, with which devices
+learn their public address. Devices behind two home routers therefore
+usually stay on the relay instead of connecting directly, and their traffic
+passes through your server twice.
+
+For the command line, keep the link in a private file:
 
 ```sh
 pkm-mesh-net run --state STATE --vault VAULT --bind 0.0.0.0:0 \
-  --relay https://relay.example.home:3443 --relay-ca ca.pem --allow-write
+  --relay-link FILE --allow-write
 ```
 
-and dials every other device of the vault by its key through the relay.
-Without `--relay`, give addresses instead with
-`--peer KEY@HOST:PORT`. Verified on December 6 with the relay on a NAS and
-two devices on the same network (the configuration above worked as written,
-with a self-made CA; a key not on the allowlist and a device without the CA
-could not use the relay). Not yet verified across two networks.
+`--relay-ca ca.pem` accepts a private CA there. `--relay URL` still works
+with a relay that asks for no token, and `--peer KEY@HOST:PORT` without any.
+
+`scripts/docker_relay.py` checks both Compose files with Caddy's own
+certificate. Not verified yet: a public domain with Let's Encrypt, and
+devices on two real networks.
 
 ## Hosting the web app
 

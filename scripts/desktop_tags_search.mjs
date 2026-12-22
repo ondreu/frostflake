@@ -114,7 +114,7 @@ try {
   assert.ok(await window.run("return document.querySelectorAll('[data-rename-tag]').length === 0"),
     "the Tags view has no Rename button");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.until("return !!document.querySelector('.tag-rename.tool button[aria-label=\"Rename tag…\"]')");
   await window.click(await window.css('.tag-rename.tool button[aria-label="Rename tag…"]'));
   await window.run(`

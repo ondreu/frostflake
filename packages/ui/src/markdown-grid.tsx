@@ -6,9 +6,9 @@ import { CellBar, closeMenu, csvText, GridMenu, GridMenuItem, downloadGrid, grid
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
-  gridCommand, inRange, joinCellComments, jumpEdge, jumpFocus, moveFocus, normalizeRange, pasteCells,
-  rangeCells, rangeValues, splitCellComments, toTsv, unescapeCell, usedBounds,
-  type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Position, type Stat,
+  gridCommand, inRange, joinCellComments, jumpEdge, jumpFocus, moveFocus, normalizeRange, onShownRows, pasteCells,
+  rangeCells, rangeValues, shownRow, splitCellComments, toTsv, unescapeCell, usedBounds,
+  type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Position, type Stat,
 } from "./grid-parity";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
@@ -117,17 +117,21 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const bounds = viewActive ? { ...usedBounds(rows), columns: shape.columns } : shape;
   const displayedWidths = Array.from({ length: shape.columns }, (_, column) => columnWidths[column] ?? GRID_COLUMN_WIDTH);
   const columnTotal = displayedWidths.reduce((total, width) => total + width, 0);
-  const active = { row: Math.min(at.row, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
-  const raw = rows[active.row]?.[active.column] ?? "";
-  const input = fromStored(raw);
-  // A sorted or filtered view shows rows out of order or not at all, so a range
-  // over several rows could change rows nobody sees selected: it stays in one row.
-  const selection = normalizeRange(viewActive && anchor.row !== active.row ? active : anchor, active);
   const view = useMemo(() => ({
     sort,
     filter: query.trim() ? { column: filterColumn, mode: filterMode, query } : null,
   }), [sort, filterColumn, filterMode, query]);
   const shownRows = useMemo(() => displayedOrder(rows, view), [rows, view]);
+  const shownNow = useRef<number[] | null>(null);
+  shownNow.current = viewActive ? shownRows : null;
+  // The view may hide the row that was active; nothing may be written to a row nobody sees.
+  const activeRow = viewActive ? shownRow(shownRows, at.row) : at.row;
+  const active = { row: Math.min(activeRow, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
+  const raw = rows[active.row]?.[active.column] ?? "";
+  const input = fromStored(raw);
+  // A sorted or filtered view shows rows out of order or not at all, so a range
+  // over several rows could change rows nobody sees selected: it stays in one row.
+  const selection = normalizeRange(viewActive && anchor.row !== active.row ? active : anchor, active);
   const multi = selection.bottom !== selection.top || selection.right !== selection.left;
   const values = multi ? rangeValues(rows, selection) : columnValues(rows, shownRows, active.column);
   const selectedValues = rangeValues(rows, selection);
@@ -135,6 +139,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   function restoreDraft(edits: typeof lastEdits.current) {
     if (edits.length !== 1 || lastEdits.current !== edits) return;
     const [cell] = edits;
+    // The draft belongs to that cell alone: a view that hides it ends.
+    if (shownNow.current && !shownNow.current.includes(cell.at.row)) { setSort(null); setQuery(""); }
     setAt(cell.at);
     setAnchor(cell.at);
     setTyping({ value: cell.draft, id: ++typingId.current });
@@ -287,14 +293,24 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     }, { once: true });
   }
   function pasteSelection(pasted: string[][]) {
-    const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
-    const batch = cells.map((at) => {
-      const value = pasted[at.row - selection.top]?.[at.column - selection.left] ?? "";
-      return { at, value: toStored(csv ? value : flattenCellText(value)) };
+    const put = (target: Bounds, top: number) => pasteCells(target, { row: top, column: selection.left }, pasted).map((at) => {
+      const value = pasted[at.row - top]?.[at.column - selection.left] ?? "";
+      return { ...at, value: toStored(csv ? value : flattenCellText(value)) };
     });
+    // In a sorted or filtered view the lines go to the rows shown one under another, never to a hidden one.
+    const cells = viewActive ? onShownRows(rows, shownRows, selection.top, (shown, top) => put({ rows: shown.length, columns: bounds.columns }, top))
+      : put(bounds, selection.top);
+    const batch = cells.map(({ row, column, value }) => ({ at: { row, column }, value }));
     if (!canWrite || !batch.length) return;
     commitCells(conditionalCells(batch));
     setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));
+  }
+  /** Fills from the row above, as it is shown. */
+  function fillDown() {
+    if (!viewActive) { writeCells(fillDownCells(rows, selection)); return; }
+    const cells = onShownRows(rows, shownRows, selection.top, (shown, top) => fillDownCells(shown, { ...selection, top, bottom: top })
+      .map(({ at, value }) => ({ ...at, value })));
+    writeCells(cells.map(({ row, column, value }) => ({ at: { row, column }, value })));
   }
   async function clipboard(mode: "copy" | "cut" | "paste", format: "tsv" | "markdown" | "html" = "tsv") {
     if (!canWrite && mode !== "copy") return;
@@ -347,7 +363,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     }
     if (canWrite && ctrl && event.key.toLowerCase() === "d") {
       event.preventDefault();
-      writeCells(fillDownCells(rows, selection));
+      fillDown();
       return;
     }
     if (event.key === "Escape") {
@@ -420,7 +436,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     { icon: "arrowLeft", edit: { op: "move_column", from: column, to: column - 1 }, label: t("grid.moveColumnLeft", "Move column left"), disabled: column < 1 },
     { icon: "arrowRight", edit: { op: "move_column", from: column, to: column + 1 }, label: t("grid.moveColumnRight", "Move column right"), disabled: column + 1 >= width },
     { icon: "arrowDown", edit: { op: "fill_down", column, from_row: row, to_row: rows.length - 1 }, label: t("grid.fillDown", "Fill to last row"),
-      disabled: row === 0 || row + 1 >= rows.length },
+      // Its last row and those on the way may be hidden in a sorted or filtered view.
+      disabled: viewActive || row === 0 || row + 1 >= rows.length },
   ];
   function structureActions(entries: typeof items) {
     return entries.map((item) => <GridMenuItem key={item.label} icon={item.icon} disabled={item.disabled}
@@ -559,7 +576,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       <div className="grid-menu-items">
         {structureActions(items.slice(6))}
         <GridMenuItem icon="arrowDown" type="button" onClick={(event) => {
-          writeCells(fillDownCells(rows, selection)); closeMenu(event.currentTarget);
+          fillDown(); closeMenu(event.currentTarget);
         }}>{t("grid.touchFillDown", "Fill down")}</GridMenuItem>
         {([[-24, "grid.narrowColumn", "Narrow column"], [24, "grid.widenColumn", "Widen column"]] as const).map(([step, key, label]) =>
           <GridMenuItem key={key} icon="resize" onClick={(event) => {

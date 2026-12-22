@@ -46,7 +46,7 @@ test("the editable title commits on Enter or blur and cancels on Escape", () => 
   assert.match(editor, /data-document-title/);
   assert.match(editor, /onBlur=\{commit\}/);
   assert.match(editor, /event.key === "Escape"/);
-  assert.match(editor, /host.moveNote\(path, revision, target\)/);
+  assert.match(editor, /withDrawingSaved\(path,[\s\S]*?host\.moveNote!\(path, [^\n]*\.revision, target\)/);
 });
 
 test("welcome presents two choices without button hints", () => {

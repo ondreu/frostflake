@@ -80,7 +80,7 @@ fn two_devices_sync_over_iroh_dialed_by_their_device_keys() {
 
 #[test]
 fn dialing_a_key_that_is_not_at_the_address_fails() {
-    let (mut desktop, mut laptop) = vault();
+    let (desktop, laptop) = vault();
     let (node_d, node_l) = (node(&desktop), node(&laptop));
     let mut to = node_l.address();
     // The address is the laptop's, the key someone else's.
@@ -90,8 +90,7 @@ fn dialing_a_key_that_is_not_at_the_address_fails() {
         .address()
         .key;
     let started = std::time::Instant::now();
-    let (first, _) = session((&mut desktop, &node_d), (&mut laptop, &node_l), &to);
-    assert!(first.is_err(), "{first:?}");
+    assert!(node_d.connect(&to).is_err());
     assert!(started.elapsed().as_secs() < 30);
 }
 

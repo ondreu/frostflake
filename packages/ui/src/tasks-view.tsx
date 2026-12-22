@@ -4,7 +4,8 @@ import { TASKS_CHANGED_EVENT, openTaskDialog } from "./task-dialog.tsx";
 import { Icon } from "./icons";
 import { useIsMobile } from "./mobile";
 import { t } from "./i18n";
-import { useSettings } from "./settings";
+import { Row as SettingRow, SetCard, Toggle, useSettings } from "./settings";
+import { SCOPE } from "./settings-catalog";
 import {
   FILTER_CHIPS, GLOBAL_FILTER, boardColumns, completeTask, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
   editTask, listGroups, localDate, matrixQuadrants, openCount, parseNaturalDate, queryGroups, taskKey, toggledStatus,
@@ -166,44 +167,47 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
       return write(JSON.stringify(merged, null, 2) + "\n");
     })().then(finish, (error) => setStatus(errorMessage(error))).finally(() => setBusy(false));
   };
-  return <form className="settings-task-filter" onSubmit={(event) => {
-    event.preventDefault();
-    if (!canWrite || draft === null || busy) return;
-    save(draft.trim(), true);
-  }}>
-    <label>{t("tasks.globalFilter", "Task tag")}
-      <input value={draft ?? ""} readOnly={!canWrite || draft === null || busy} onChange={(event) => setDraft(event.currentTarget.value)} />
-    </label>
-    <p className="instruction">{t("tasks.globalFilterHint", "Leave this empty to include every checkbox.")}</p>
-    {broken && <>
-      <p role="alert">{t("tasks.filterBroken", "The task settings file could not be read, so the tag above may be stale. Reset it to the default to fix the file.")}</p>
-      {canWrite && <button type="button" className="secondary" disabled={busy}
-        onClick={() => save(GLOBAL_FILTER, false)}>{t("tasks.filterReset", "Reset task filter")}</button>}
-    </>}
-    {canWrite && <button type="submit" className="secondary" disabled={draft === null || busy}>{t("tasks.saveFilter", "Save task filter")}</button>}
-    {status && <p role="status">{status}</p>}
-    <fieldset className="task-workspace-settings">
-      <legend>{t("tasks.workspacePreferences", "Workspace")}</legend>
-      {!phone && <label>{t("tasks.defaultView", "Default task view")}
-        <select aria-label={t("tasks.defaultView", "Default task view")} value={settings.tasksView} onChange={(event) => {
+  const tag = t("tasks.globalFilter", "Task tag"), defaultView = t("tasks.defaultView", "Default task view");
+  const completed = t("tasks.showCompletedInList", "Show completed tasks in List"), urgent = t("tasks.urgentWithin", "Matrix urgency in days");
+  return <>
+    <SetCard title={t("tasks.which", "What counts as a task")} scope={SCOPE.vault}>
+      <form className="settings-task-filter" onSubmit={(event) => {
+        event.preventDefault();
+        if (!canWrite || draft === null || busy) return;
+        save(draft.trim(), true);
+      }}>
+        <SettingRow title={tag} hint={t("tasks.globalFilterHint", "Leave this empty to include every checkbox.")}>
+          <input aria-label={tag} value={draft ?? ""} readOnly={!canWrite || draft === null || busy} onChange={(event) => setDraft(event.currentTarget.value)} />
+          {canWrite && <button type="submit" className="secondary" disabled={draft === null || busy}>{t("tasks.saveFilter", "Save task filter")}</button>}
+        </SettingRow>
+        {broken && <div className="set-note">
+          <p role="alert">{t("tasks.filterBroken", "The task settings file could not be read, so the tag above may be stale. Reset it to the default to fix the file.")}</p>
+          {canWrite && <button type="button" className="secondary" disabled={busy}
+            onClick={() => save(GLOBAL_FILTER, false)}>{t("tasks.filterReset", "Reset task filter")}</button>}
+        </div>}
+        {status && <p role="status" className="set-note">{status}</p>}
+      </form>
+    </SetCard>
+    <SetCard title={t("tasks.workspacePreferences", "Workspace")} scope={SCOPE.device}>
+      {!phone && <SettingRow title={defaultView}>
+        <select aria-label={defaultView} value={settings.tasksView} onChange={(event) => {
           const mode = MODES.find(({ id }) => id === event.currentTarget.value);
           if (mode) update({ tasksView: mode.id });
         }}>
           {MODES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
         </select>
-      </label>}
-      <label className="task-completed-setting"><input type="checkbox" checked={settings.tasksCompletedInList}
-        onChange={(event) => update({ tasksCompletedInList: event.currentTarget.checked })} />
-        {t("tasks.showCompletedInList", "Show completed tasks in List")}
-      </label>
-      {!phone && <label>{t("tasks.urgentWithin", "Matrix urgency in days")}
-        <select aria-label={t("tasks.urgentWithin", "Matrix urgency in days")} value={settings.tasksUrgencyDays}
+      </SettingRow>}
+      <SettingRow title={completed}>
+        <Toggle label={completed} on={settings.tasksCompletedInList} onChange={(tasksCompletedInList) => update({ tasksCompletedInList })} />
+      </SettingRow>
+      {!phone && <SettingRow title={urgent} hint={t("tasks.urgentHint", "A task due within this many days counts as urgent in the matrix.")}>
+        <select aria-label={urgent} value={settings.tasksUrgencyDays}
           onChange={(event) => update({ tasksUrgencyDays: Number(event.currentTarget.value) })}>
           {[0, 1, 2, 3, 7, 14, 30].map((days) => <option key={days} value={days}>{days}</option>)}
         </select>
-      </label>}
-    </fieldset>
-  </form>;
+      </SettingRow>}
+    </SetCard>
+  </>;
 }
 
 /** The status mark: a box, half-filled while in progress, ticked when done, struck when cancelled. */

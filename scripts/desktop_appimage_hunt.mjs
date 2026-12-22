@@ -241,16 +241,17 @@ async function mermaidUndo(space) {
   await window.until("return document.querySelector('[data-mermaid-visual]') !== null");
   await window.click(await window.css("[data-mermaid-visual]"));
   await window.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
+  await window.click(await window.css(".mermaid-editor [data-mermaid-panel]"));
   await window.until("return document.querySelectorAll('.mermaid-editor [data-mermaid-node]').length > 0");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((n) => n.dataset.mermaidNode)"), ["A", "B"]);
   await window.click(await window.css(".mermaid-editor [data-mermaid-add]"));
   const deadline = Date.now() + 10_000;
-  while (!(await readFile(note, "utf8")).includes("New node")) {
+  while (!(await readFile(note, "utf8")).includes("New box")) {
     if (Date.now() >= deadline) throw new Error("visual edit did not save a node");
     await new Promise((done) => setTimeout(done, 100));
   }
   const added = await readFile(note, "utf8");
-  const inserted = added.match(/^[ \t]*n\d+\[New node\][^\n]*\n/m);
+  const inserted = added.match(/^[ \t]*n\d+\[New box\][^\n]*\n/m);
   assert.ok(inserted, "a node line was inserted");
   assert.equal(added.replace(inserted[0], ""), source, "only the inserted line changed");
   await window.click(await window.css(".mermaid-editor [data-mermaid-undo]"));
@@ -262,7 +263,7 @@ async function mermaidUndo(space) {
   const outside = source.replace("A[Order]", "A[Captured]");
   await writeFile(note, outside);
   await window.click(await window.css(".mermaid-editor [data-mermaid-reload]"));
-  await window.until("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node] title')].some((t) => t.textContent === 'Captured')");
+  await window.until("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].some((t) => t.textContent.trim() === 'Captured')");
   assert.equal(await readFile(note, "utf8"), outside, "reload adopted the external bytes without overwriting them");
 }
 
@@ -328,7 +329,7 @@ async function conventionsScenario(space) {
   assert.equal(detected.ok.daily.date_format, "DD.MM.YYYY", JSON.stringify(detected.ok.daily));
   assert.deepEqual(await files(vault), before, "detection is read-only");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.until("return !!document.querySelector('.vault-conventions')");
   assert.match(await window.run("return document.querySelector('.vault-conventions').textContent"), /Confirm editing to apply these conventions/);
   await window.click(await window.button("Allow editing"));
@@ -337,7 +338,7 @@ async function conventionsScenario(space) {
   await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   // The confirmation closes the settings panel; reopen it before applying.
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.until("return !!document.querySelector('.vault-conventions button')");
   await window.click(await window.button("Apply detected conventions"));
   await window.until("return document.querySelector('dialog.vault-permission[open]') !== null");

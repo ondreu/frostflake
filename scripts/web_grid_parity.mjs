@@ -211,6 +211,18 @@ try {
       await cell("B2").click();
       await cell("C4").click({ modifiers: ["Shift"] });
       assert.equal(await selected(), "C4", "a sorted view selects no range over rows");
+
+      // A filter that hides the active row moves on to a row that is shown; Paste and Fill leave hidden rows alone.
+      await page.evaluate(() => navigator.clipboard.writeText("71\r\n72\r\n73"));
+      await cell("B2").click();
+      await grid.getByRole("button", { name: "Sort and filter column B", exact: true }).click();
+      const filter = dialog.getByRole("dialog", { name: "Sort and filter column B" });
+      await filter.getByRole("searchbox").or(filter.getByRole("textbox")).first().fill("0");
+      await filter.getByRole("button", { name: "Apply filter", exact: true }).click();
+      await cell("B2").waitFor({ state: "detached" });
+      assert.equal(await selected(), "B3", "the only row left is active");
+      await dialog.getByRole("button", { name: "Paste from clipboard" }).click();
+      await waitSource(page, notePath, (text) => text === note.replace("| Desk | 10 |", "| Desk | 71 |"));
     } finally { await context.close(); }
   });
 

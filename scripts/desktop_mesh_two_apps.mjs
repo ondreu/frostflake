@@ -9,15 +9,15 @@
 //   npm --prefix apps/desktop run build
 //   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
 //   tauri-driver &   # listens on 127.0.0.1:4444
-//   node scripts/desktop_mesh_two_apps.mjs apps/desktop/src-tauri/target/debug/pkm-desktop
+//   node scripts/desktop_mesh_two_apps.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/examples/local_relay
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const [desktopBinary] = process.argv.slice(2).map((path) => resolve(path));
-assert.ok(desktopBinary, "usage: desktop_mesh_two_apps.mjs PKM_DESKTOP");
+const [desktopBinary, relayBinary] = process.argv.slice(2).map((path) => resolve(path));
+assert.ok(desktopBinary && relayBinary, "usage: desktop_mesh_two_apps.mjs PKM_DESKTOP LOCAL_RELAY");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 // tauri-driver serves one session at a time. Two windows need two drivers.
 const secondDriver = process.env.TAURI_DRIVER_URL_2 ?? "http://127.0.0.1:4555";
@@ -81,6 +81,7 @@ const workspace = await mkdtemp(join(tmpdir(), "pkm-two-apps-"));
 const sessions = [];
 let secondDriverProcess;
 let secondDriverError = "";
+let relay;
 
 async function startSecondDriver() {
   // The first driver owns 4444 and its native WebDriver on 4445; use a
@@ -109,6 +110,8 @@ async function launch(config, places, url = driver) {
     + `export PKM_TEST_PICK_FOLDER='${places}'\n`
     + "export PKM_TEST_MESH_HOST=127.0.0.1\n"
     + "export PKM_TEST_MESH_DISCOVERY=off\n"
+    + `export PKM_TEST_RELAY_CA='${join(workspace, "relay", "ca.pem")}'\n`
+    + "export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1\n"
     + `exec '${desktopBinary}' 2>>'${join(workspace, config + ".log")}'\n`);
   await chmod(wrapper, 0o755);
   const session = (await webdriver(url, "POST", "/session", {
@@ -160,6 +163,7 @@ try {
 
   console.log("two-app: opening first device setup");
   await openSync(first);
+  await first.click(await first.button("Set up sync on this device"));
   await first.click(await first.button("Set up local network sync"));
   await first.fill("form[aria-label='Set up the first device'] input", "Desk");
   await first.click(await first.button("Continue"));
@@ -217,6 +221,7 @@ try {
 
   console.log("two-app: opening join on the second device");
   await openSync(second);
+  await second.click(await second.button("Join my other device"));
   await second.click(await second.button("Join over the local network"));
   await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'No device is waiting on this network yet.'");
   await second.click(await second.button("Type its address"));
@@ -259,8 +264,56 @@ try {
     assert.doesNotMatch(text, /[0-9a-f]{64}/, "no full key is shown");
   }
 
-  console.log("Two desktop apps paired over loopback and synced a note byte for byte.");
+  // Discovery is off, so the two do not find each other again on this
+  // "local network": what comes now can only come through the relay.
+  console.log("two-app: turning on the own relay in both apps");
+  const relayFolder = join(workspace, "relay");
+  await mkdir(relayFolder, { mode: 0o700 });
+  relay = spawn(relayBinary, [relayFolder], { stdio: "ignore" });
+  await waitFor(async () => { try { return (await readFile(join(relayFolder, "link"))).length > 0; } catch { return false; } }, "the relay");
+  const link = await readFile(join(relayFolder, "link"), "utf8");
+  const later = Buffer.from("# Valve\r\n\r\nThrough the relay.\r\n", "utf8");
+  await writeFile(join(firstVault, "Projects", "Valve.md"), later);
+  const relayLine = "return document.querySelector('.relay-state p')?.textContent ?? ''";
+  for (const window of [first, second]) {
+    assert.equal(await window.run("return document.querySelectorAll('.outside-network input[type=radio]')[0].checked"), true, "off by default");
+    await window.run("document.querySelectorAll('.outside-network input[type=radio]')[1].click()");
+    await window.click(await window.button("I already have a link"));
+    if (window === first) {
+      await window.fill(".outside-network input[type=password]", link.slice(0, -1));
+      await window.click(await window.button("Test and turn on"));
+      await window.until("return document.querySelector('.outside-network [role=alert]')?.textContent.includes('not a whole relay link')");
+      await window.fill(".outside-network input[type=password]", link.slice(0, -4) + (link.endsWith("0000") ? "1111" : "0000"));
+      await window.click(await window.button("Test and turn on"));
+      await window.until("return document.querySelector('.outside-network [role=alert]')?.textContent.includes('did not accept the link')");
+    }
+    await window.fill(".outside-network input[type=password]", link);
+    await window.click(await window.button("Test and turn on"));
+    await window.until(`${relayLine}.startsWith('Connected to 127.0.0.1')`.replace("return ", "return (").replace("?? ''", "?? '')"));
+  }
+  const laterTarget = join(secondVault, "Projects", "Valve.md");
+  await waitFor(async () => {
+    try { return (await readFile(laterTarget)).equals(later); } catch { return false; }
+  }, "the second note through the relay", 900);
+  const token = link.split("#token=")[1];
+  for (const [window, config] of [[first, "first-config"], [second, "second-config"]]) {
+    assert.ok(!(await window.run("return document.documentElement.outerHTML")).includes(token), "the relay's token is not in the page");
+    assert.ok(!(await readFile(join(workspace, `${config}.log`), "utf8")).includes(token), "the relay's token is not logged");
+  }
+
+  console.log("two-app: removing the second device from the first");
+  await first.click(await first.css(".device-list button[aria-label='Remove Laptop']"));
+  await first.click(await first.button("Remove device"));
+  await first.until(`return [...document.querySelectorAll('.device-list li[data-status=removed] .device-name')]
+    .some((item) => item.textContent === 'Laptop')`);
+  assert.equal(await first.run("return document.querySelectorAll('.device-list button').length"), 0, "a removed device has nothing to remove");
+  assert.deepEqual(await readFile(target), note, "the removed device keeps the notes it already had");
+  // The removed device hears of it through the relay.
+  await second.until("return document.querySelector('.sync-glance h3')?.textContent === 'This device was removed'");
+
+  console.log("Two desktop apps paired over loopback, synced a note byte for byte, synced another through an own relay, and one removed the other.");
 } finally {
+  relay?.kill();
   for (const { url, id } of sessions) await webdriver(url, "DELETE", `/session/${id}`).catch(() => {});
   if (secondDriverProcess) {
     try { process.kill(-secondDriverProcess.pid, "SIGKILL"); } catch { /* already gone */ }

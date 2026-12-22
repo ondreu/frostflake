@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpEdge, jumpFocus,
-  matches, moveFocus, normalizeRange, numeric, parseTsv, pasteCells, rangeCells, rangeValues,
-  toTsv, unescapeCell, usedBounds, type Bounds,
+  matches, moveFocus, normalizeRange, numeric, onShownRows, parseTsv, pasteCells, rangeCells, rangeValues,
+  shownRow, toTsv, unescapeCell, usedBounds, type Bounds,
 } from "../src/grid-parity.ts";
 
 const table = [
@@ -156,7 +156,20 @@ test("keyboard range focus preserves its anchor while plain focus updates both e
 
 test("a range paste starts at the selection's top-left cell", () => {
   const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
-  assert.match(grid, /pasteCells\(bounds, \{ row: selection\.top, column: selection\.left \}/);
+  assert.match(grid, /pasteCells\(target, \{ row: top, column: selection\.left \}/);
+  assert.match(grid, /put\(bounds, selection\.top\)/);
+});
+
+test("in a sorted or filtered view changes go to the rows shown and to no other", () => {
+  const rows = [["Name", "Qty"], ["Seal", "2"], ["Desk", "10"], ["Book", "3"], ["Lamp", "20"]];
+  const paste = (shown: string[][], top: number) => pasteCells({ rows: shown.length, columns: 2 }, { row: top, column: 1 }, [["X"], ["Y"], ["Z"]]);
+  assert.deepEqual(onShownRows(rows, [0, 2, 4], 2, paste), [{ row: 2, column: 1 }, { row: 4, column: 1 }], "the hidden row 3 is left alone");
+  assert.deepEqual(onShownRows(rows, [0, 4, 2, 3, 1], 2, paste).map((cell) => cell.row), [2, 3, 1], "as they stand in the view");
+  assert.deepEqual(onShownRows(rows, [0, 2, 4], 3, paste), [], "nothing starts on a hidden row");
+  assert.equal(shownRow([0, 4, 2], 2), 2);
+  assert.equal(shownRow([0, 4, 2], 1), 2, "the next row shown");
+  assert.equal(shownRow([0, 2], 3), 2, "or the last");
+  assert.equal(shownRow([0], 3), 0);
 });
 
 test("sequential grid writes find the table at its position after its hash changes", () => {

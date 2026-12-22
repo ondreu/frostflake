@@ -106,8 +106,14 @@ function light(background: string | undefined) {
   return 0.299 * r + 0.587 * g + 0.114 * b > 140;
 }
 
+/** What a screen reader says of a drawing's picture. */
+export function drawingLabel(elements: DrawingElement[]): string {
+  const texts = elements.flatMap((element) => element.type === "text" ? [element.text] : []);
+  return `Drawing of ${elements.length} elements${texts.length ? `: ${texts.join(", ").slice(0, 300)}` : ""}`;
+}
+
 /** A drawing's static SVG from its scene JSON text (the shared core unpacks the file). */
-export function DrawingView({ scene }: { scene: string }) {
+export function DrawingView({ scene, simplified = false }: { scene: string; /** Say what is left out: nothing better is coming. */ simplified?: boolean }) {
   const parsed = useMemo((): { drawing: Drawing } | { error: string } => {
     try { return { drawing: parseDrawing(scene) }; } catch (error) { return { error: (error as Error).message }; }
   }, [scene]);
@@ -115,17 +121,16 @@ export function DrawingView({ scene }: { scene: string }) {
   const { elements, background, problems } = parsed.drawing;
   const box = drawingBounds(elements);
   const pad = 24;
-  const texts = elements.filter((element) => element.type === "text").map((element) => element.type === "text" ? element.text : "");
   return (
     <section className="drawing-view" aria-label="Drawing">
-      {problems.length > 0 && <p className="notice">Shown simplified: {problems.join(" ")}</p>}
+      {simplified && problems.length > 0 && <p className="notice">Shown simplified: {problems.join(" ")}</p>}
       {!box && <p className="instruction">This drawing is empty.</p>}
       {box && (
         <div className={light(background) ? "drawing-frame light" : "drawing-frame"}
           style={background && background !== "transparent" ? { background } : undefined}>
           <svg className="drawing" viewBox={`${box.x - pad} ${box.y - pad} ${box.width + 2 * pad} ${box.height + 2 * pad}`}
             width={box.width + 2 * pad} role="img"
-            aria-label={`Drawing of ${elements.length} elements${texts.length ? `: ${texts.join(", ").slice(0, 300)}` : ""}`}>
+            aria-label={drawingLabel(elements)}>
             {elements.map((element) => {
               const cx = element.x + element.width / 2, cy = element.y + element.height / 2;
               return (

@@ -5,7 +5,9 @@
 //! Each vault in the app's list keeps its sync files in app configuration,
 //! outside the vault: `vaults/<vault id>/mesh.json` (where to listen,
 //! discovery) and `vaults/<vault id>/mesh/` (the device's private state).
-//! The mesh starts when such a vault opens and both exist. The recovery
+//! The mesh starts when such a vault opens and both exist. The link to the
+//! user's own relay, when set, is in the state folder too, because it holds
+//! the relay's token. The recovery
 //! kit's words live only in memory until the group exists, and go only to
 //! the screen or a private file the user picks: never to logs, status, or
 //! app configuration.
@@ -18,9 +20,12 @@ use std::{
     time::Duration,
 };
 
+use pkm_mesh_iroh::{Node, Relay, check_relay};
 use pkm_mesh_native::{
     config::MeshConfig,
-    service::MeshService,
+    internet::{Internet, RelayState},
+    relay::RelayLink,
+    service::{MeshService, RemoveError},
     setup::{self, JoinError, KitDraft, PairingHost, PairingStatus},
     state::MeshState,
 };
@@ -57,6 +62,12 @@ pub struct MeshRun {
     listen_host: String,
     announce: Option<SocketAddr>,
     pairing: Mutex<Option<Arc<PairingHost>>>,
+    /// The device's private folder, where the relay's link is kept.
+    state: PathBuf,
+    /// The relay in use; `Some(None)` when its saved link is unreadable.
+    relay: Mutex<Option<Option<String>>>,
+    /// Held while the relay is tested and changed.
+    changing_relay: Mutex<()>,
 }
 
 impl MeshRun {
@@ -68,6 +79,70 @@ impl MeshRun {
         }
         self.service.stop();
     }
+
+    /// Opens the path beyond the local network through the saved relay, if
+    /// one is set. Sync on the local network runs either way.
+    fn open_saved_relay(&self) {
+        let opened = match RelayLink::load(&self.state) {
+            Ok(None) => return,
+            Ok(Some(link)) => {
+                *lock(&self.relay) = Some(Some(link.host().to_owned()));
+                self.open_relay(&link)
+            }
+            Err(error) => {
+                *lock(&self.relay) = Some(None);
+                Err(error.to_string())
+            }
+        };
+        if let Err(error) = opened {
+            log_line!("pkm-desktop: mesh: the relay could not be used: {error}");
+        }
+    }
+
+    fn open_relay(&self, link: &RelayLink) -> Result<(), String> {
+        let relay = relay(link)?;
+        self.service.set_internet(Some(&|key| {
+            let node = Node::bind(
+                key,
+                SocketAddr::from(([0, 0, 0, 0], 0)),
+                Some(relay.clone()),
+            )
+            .map_err(|error| format!("{error:?}"))?;
+            Ok(Arc::new(node) as Arc<dyn Internet>)
+        }))
+    }
+
+    fn relay_view(&self) -> Option<RelayView> {
+        let host = lock(&self.relay).clone()?;
+        let state = match self.service.relay_state() {
+            Some(RelayState::Connecting) => "connecting",
+            Some(RelayState::Connected) => "connected",
+            Some(RelayState::Refused) => "refused",
+            Some(RelayState::Unreachable) => "unreachable",
+            None => "failed",
+        };
+        Some(RelayView { host, state })
+    }
+}
+
+/// The user's own relay, for Settings → Sync: never its token.
+#[derive(Serialize)]
+pub struct RelayView {
+    /// `None` when the saved link cannot be read.
+    host: Option<String>,
+    /// `connecting`, `connected`, `refused` (the token), `unreachable`, or
+    /// `failed` when this device could not start using it.
+    state: &'static str,
+}
+
+/// The relay a link names. Tests give the certificate of a relay on this
+/// machine in `PKM_TEST_RELAY_CA`; otherwise it must be publicly trusted.
+fn relay(link: &RelayLink) -> Result<Relay, String> {
+    let ca = match env::var_os("PKM_TEST_RELAY_CA") {
+        Some(file) => pkm_mesh_iroh::certificates(Path::new(&file))?,
+        None => Vec::new(),
+    };
+    Relay::from_link(link, ca).map_err(|error| format!("{error:?}"))
 }
 
 /// Setup in progress for the open vault.
@@ -933,13 +1008,18 @@ pub fn start_mesh(
             .announce
             .unwrap_or_else(|| SocketAddr::from(([255, 255, 255, 255], port)))
     });
-    Ok(Arc::new(MeshRun {
+    let run = Arc::new(MeshRun {
         service,
         interval: config.interval,
         listen_host: listen_host(&config.listen),
         announce,
         pairing: Mutex::new(None),
-    }))
+        state: config.state.clone(),
+        relay: Mutex::new(None),
+        changing_relay: Mutex::new(()),
+    });
+    run.open_saved_relay();
+    Ok(run)
 }
 
 /// Starts the vault's mesh when it has one (called when a listed vault
@@ -1369,6 +1449,118 @@ pub async fn mesh_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(
             .map_err(|error| worker_failed("mesh_cancel_pairing", &error))?;
     }
     Ok(())
+}
+
+/// Removes devices from the group by the fingerprints the device map shows.
+#[tauri::command]
+pub async fn mesh_remove_devices(
+    session: tauri::State<'_, Session>,
+    fingerprints: Vec<String>,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        running(&open)?
+            .service
+            .remove_devices(&fingerprints)
+            .map_err(|error| match error {
+                RemoveError::Unknown => failed(
+                    "unknown_device",
+                    "The device list has changed. Check it and try again.",
+                ),
+                RemoveError::NotAMember => failed(
+                    "not_a_member",
+                    "This device was removed from the group, so it cannot remove others.",
+                ),
+                RemoveError::ThisDevice => failed(
+                    "this_device",
+                    "This device cannot remove itself. Remove it from another device.",
+                ),
+                RemoveError::Busy => failed(
+                    "sync_busy",
+                    "Another device is being added right now. Finish that, then try again.",
+                ),
+                RemoveError::Save(error) => {
+                    log_line!("pkm-desktop: mesh: removal not saved: {error}");
+                    failed(
+                        "remove_not_saved",
+                        "The device is removed, but this could not be saved yet. Keep the app open and check that this computer has free space.",
+                    )
+                }
+            })
+    })
+    .await
+}
+
+/// The relay this device uses, or `None` when syncing stays on the local
+/// network (or is off).
+#[tauri::command]
+pub async fn mesh_relay(
+    session: tauri::State<'_, Session>,
+) -> Result<Option<RelayView>, CommandError> {
+    let run = session.get().and_then(|open| open.mesh());
+    // Waits while a relay is being replaced, so not on the window's thread.
+    run_blocking(move || Ok(run.and_then(|run| run.relay_view()))).await
+}
+
+/// Tests the relay a link names, then keeps the link and uses it; `None`
+/// goes back to the local network alone and forgets the link. When the test
+/// fails nothing changes.
+#[tauri::command]
+pub async fn mesh_set_relay(
+    session: tauri::State<'_, Session>,
+    link: Option<String>,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        let run = running(&open)?;
+        let _changing = lock(&run.changing_relay);
+        let not_saved = |error: std::io::Error| {
+            log_line!("pkm-desktop: mesh: relay setting: {error}");
+            failed(
+                "relay_not_saved",
+                "This could not be saved. Check that the app's storage is writable, then try again.",
+            )
+        };
+        let not_started = |error: String| {
+            log_line!("pkm-desktop: mesh: relay: {error}");
+            failed("relay_failed", "The relay could not be used. Try again.")
+        };
+        let Some(link) = link else {
+            RelayLink::forget(&run.state).map_err(not_saved)?;
+            *lock(&run.relay) = None;
+            return run.service.set_internet(None).map_err(not_started);
+        };
+        let link = RelayLink::parse(&link).ok_or_else(|| {
+            failed(
+                "relay_link_invalid",
+                "This is not a whole relay link. Copy the full line the relay printed, from https:// to the end.",
+            )
+        })?;
+        match check_relay(relay(&link).map_err(not_started)?)
+            .map_err(|error| not_started(format!("{error:?}")))?
+        {
+            RelayState::Connected => {}
+            RelayState::Refused => {
+                return Err(failed(
+                    "relay_refused",
+                    "The relay answered but did not accept the link. Print a new one on the server and paste it here.",
+                ));
+            }
+            RelayState::Connecting | RelayState::Unreachable => {
+                return Err(failed(
+                    "relay_unreachable",
+                    format!(
+                        "No relay answered at {}. Check that it is running, that the domain points to your server, and that ports 80 and 443 reach it.",
+                        link.host()
+                    ),
+                ));
+            }
+        }
+        link.save(&run.state).map_err(not_saved)?;
+        *lock(&run.relay) = Some(Some(link.host().to_owned()));
+        run.open_relay(&link).map_err(not_started)
+    })
+    .await
 }
 
 /// Devices on the local network waiting to add this one, as addresses.

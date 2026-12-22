@@ -1,4 +1,9 @@
-import { addedLine, contactLine, mapLayout, seenAgo, viaLabel, type DeviceMap, type MapDevice, type Placed } from "./devices";
+import { useState } from "react";
+import { errorMessage } from "./host";
+import { Icon } from "./icons";
+import { t } from "./i18n";
+import { SyncFold } from "./sync-page";
+import { addedDevices, addedLine, contactLine, mapLayout, seenAgo, viaLabel, type DeviceMap, type MapDevice, type Placed } from "./devices";
 
 export { meshSummary, type DeviceMap } from "./devices";
 
@@ -6,9 +11,10 @@ export { meshSummary, type DeviceMap } from "./devices";
 // This device sits in the middle and the others around it; a line in the
 // accent color is a device seen recently (a session within the last two
 // rounds; not a promise it is reachable now), grey one seen before, dashed
-// one never seen from here. The list below says the same in words, with who
-// added each device (a stolen device's additions stand out) and the
-// removed ones. Shared by every app.
+// one never seen from here. The list comes first and says the same in words,
+// with who added each device (a stolen device's additions stand out) and the
+// removed ones; the picture and the key fingerprints are folded under it.
+// Shared by every app.
 
 const SIZE = 400;
 
@@ -40,7 +46,53 @@ function Node({ placed, now, from }: { placed: Placed; now: number; from?: { x: 
   );
 }
 
-export function DeviceMapView({ map }: { map: DeviceMap }) {
+/** Asks before a device is removed, and which of the devices it added go with it. */
+function RemoveDevice({ map, device, onRemove, onClose }: {
+  map: DeviceMap; device: MapDevice; onRemove: (fingerprints: string[]) => Promise<void>; onClose: () => void;
+}) {
+  const [kept, setKept] = useState<string[]>([]);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const added = addedDevices(map, device);
+  const remove = async () => {
+    setWorking(true);
+    setMessage("");
+    try {
+      await onRemove([device.fingerprint, ...added.map((one) => one.fingerprint).filter((one) => !kept.includes(one))]);
+      onClose();
+    } catch (error) {
+      setMessage(errorMessage(error));
+      setWorking(false);
+    }
+  };
+  return (
+    <div className="device-confirm" role="group" aria-label={t("sync.mesh.remove.question", "Remove {name}?", { name: device.name })}>
+      <p>{t("sync.mesh.remove.effect", "{name} keeps the notes it already has. Changes made on it that have not synced yet may stay only there.", { name: device.name })}</p>
+      <p>{t("sync.mesh.remove.spread", "This device stops syncing with it now, your other devices once they hear of the removal. Until then, a device that has not heard can still send it new changes. This cannot be undone here.")}</p>
+      {added.length > 0 && (
+        <fieldset disabled={working}>
+          <legend>{t("sync.mesh.remove.added", "{name} also added these devices. If it was lost or stolen, remove the ones you do not recognize too.", { name: device.name })}</legend>
+          {added.map((one) => (
+            <label key={one.fingerprint} className="sync-setup-choice">
+              <input type="checkbox" checked={!kept.includes(one.fingerprint)}
+                onChange={(event) => setKept(event.target.checked ? kept.filter((other) => other !== one.fingerprint) : [...kept, one.fingerprint])} />
+              {t("sync.mesh.remove.too", "Remove {name} too", { name: one.name })}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {message && <p role="alert">{message}</p>}
+      <div className="sync-setup-actions">
+        <button type="button" className="danger" disabled={working} onClick={() => void remove()}>{t("sync.mesh.remove.confirm", "Remove device")}</button>
+        <button type="button" className="ghost" disabled={working} onClick={onClose}>{t("sync.mesh.remove.keep", "Keep")}</button>
+      </div>
+    </div>
+  );
+}
+
+/** `onRemove` takes fingerprints; without it the list only shows. */
+export function DeviceMapView({ map, onRemove }: { map: DeviceMap; onRemove?: (fingerprints: string[]) => Promise<void> }) {
+  const [removing, setRemoving] = useState<string | null>(null);
   const now = map.as_of;
   const { center, members } = mapLayout(map.devices, SIZE);
   const removed = map.devices.filter((device) => device.status === "removed");
@@ -48,39 +100,50 @@ export function DeviceMapView({ map }: { map: DeviceMap }) {
   const label = center
     ? `Device map: ${center.device.name} (this device) and ${members.length === 1 ? "1 other device" : `${members.length} other devices`}, ${syncing} seen recently`
     : "Device map";
+  const listed = [...(center ? [center.device] : []), ...members.map((placed) => placed.device), ...removed];
   return (
-    <section className="device-map" aria-labelledby="device-map-heading">
-      <h3 id="device-map-heading">Your devices</h3>
-      <svg viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={label} className="map-picture">
-        {center && members.map((placed) => (
-          <line key={placed.device.fingerprint} className="map-edge" x1={center.x} y1={center.y} x2={placed.x} y2={placed.y}
-            data-kind={placed.device.active ? "active" : placed.device.last_session_at === null ? "never" : "past"} />
-        ))}
-        {members.map((placed) => <Node key={placed.device.fingerprint} placed={placed} now={now} from={center ?? undefined} />)}
-        {center && <Node placed={center} now={now} />}
-      </svg>
-      {members.length === 0 ? (
-        <p className="instruction">No other device has joined this vault yet.</p>
-      ) : (
-        <p className="map-legend">
-          A colored line is a device this one synced with in the last two rounds, a grey line one it synced with
-          earlier, and a dashed line one it has not met yet; they still sync through the others.
-        </p>
-      )}
-      <ul className="device-list" aria-label="Devices">
-        {[...(center ? [center.device] : []), ...members.map((placed) => placed.device), ...removed].map((device) => (
+    <div className="device-map">
+      <ul className="device-list" aria-label={t("sync.devices", "Devices")}>
+        {listed.map((device) => (
           <li key={device.fingerprint} data-status={device.status} data-active={device.active || undefined}>
-            <span className="device-name">{device.name}{device.status === "this" && " (this device)"}</span>
-            {device.status !== "this" && (
-              <span className="device-contact">{device.status === "removed" ? addedLine(device) : contactLine(device, now)}</span>
-            )}
-            {device.status !== "removed" && <span className="device-added">{addedLine(device)}</span>}
-            <small className="device-fingerprint" title="Key fingerprint, to tell devices with the same name apart">
-              {device.fingerprint.match(/.{4}/g)?.join(" ")}
-            </small>
+            <Icon name="devices" />
+            <div>
+              <span className="device-name">{device.name}{device.status === "this" && " (this device)"}</span>
+              {device.status !== "this" && (
+                <span className="device-contact">{device.status === "removed" ? addedLine(device) : contactLine(device, now)}</span>
+              )}
+              {device.status !== "removed" && <span className="device-added">{addedLine(device)}</span>}
+            </div>
+            {onRemove && device.status === "member" && !map.this_removed && (removing === device.fingerprint
+              ? <RemoveDevice map={map} device={device} onRemove={onRemove} onClose={() => setRemoving(null)} />
+              : <button type="button" className="ghost" aria-label={t("sync.mesh.remove", "Remove {name}", { name: device.name })}
+                  onClick={() => setRemoving(device.fingerprint)}>{t("sync.mesh.remove.short", "Remove")}</button>)}
           </li>
         ))}
       </ul>
-    </section>
+      <SyncFold title={t("sync.map", "Device map and key fingerprints")}>
+        <svg viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={label} className="map-picture">
+          {center && members.map((placed) => (
+            <line key={placed.device.fingerprint} className="map-edge" x1={center.x} y1={center.y} x2={placed.x} y2={placed.y}
+              data-kind={placed.device.active ? "active" : placed.device.last_session_at === null ? "never" : "past"} />
+          ))}
+          {members.map((placed) => <Node key={placed.device.fingerprint} placed={placed} now={now} from={center ?? undefined} />)}
+          {center && <Node placed={center} now={now} />}
+        </svg>
+        {members.length > 0 && (
+          <p className="map-legend">
+            {t("sync.mapLegend", "A colored line is a device this one synced with in the last two rounds, a grey line one it synced with earlier, and a dashed line one it has not met yet; they still sync through the others.")}
+          </p>
+        )}
+        <dl className="device-keys">
+          {listed.map((device) => (
+            <div key={device.fingerprint}>
+              <dt>{device.name}</dt>
+              <dd className="device-fingerprint">{device.fingerprint.match(/.{4}/g)?.join(" ")}</dd>
+            </div>
+          ))}
+        </dl>
+      </SyncFold>
+    </div>
   );
 }

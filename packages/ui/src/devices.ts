@@ -1,3 +1,5 @@
+import { t } from "./i18n.ts";
+
 // The device map's data and layout, apart from React so it can be tested
 // alone. Mirrors `pkm_mesh_native::map::DeviceMap`.
 
@@ -6,6 +8,8 @@ export type MapDevice = {
   fingerprint: string;
   status: "this" | "member" | "removed";
   added_by: string | null;
+  /** Fingerprints of the members it admitted, directly or through another; never this device. */
+  added: string[];
   last_session_at: number | null;
   sessions: number;
   via: "lan" | "internet" | "relay" | null;
@@ -15,6 +19,10 @@ export type MapDevice = {
 export type DeviceMap = {
   as_of: number;
   state: "starting" | "running" | "error";
+  /** This device itself was removed from the group. */
+  this_removed: boolean;
+  /** A removal made on this device could not be saved yet. */
+  removal_unsaved: boolean;
   devices: MapDevice[];
   last_round_at: number | null;
   next_round_at: number | null;
@@ -48,7 +56,7 @@ export function contactLine(device: MapDevice, now: number): string {
 
 /** Who admitted a device, for the list (a thief's additions stand out). */
 export function addedLine(device: MapDevice): string {
-  if (device.status === "removed") return "Removed; it gets nothing new";
+  if (device.status === "removed") return t("sync.mesh.removed", "Removed; this device no longer syncs with it");
   if (device.added_by) return `Added by ${device.added_by}`;
   return "First device, set up with the recovery kit";
 }
@@ -58,12 +66,18 @@ export function addedLine(device: MapDevice): string {
  * another device synced recently (or there is no other device yet).
  */
 export function meshSummary(map: DeviceMap): { tone: "ok" | "busy" | "trouble"; label: string } {
-  if (map.state === "error") return { tone: "trouble", label: "Sync problem" };
+  if (map.this_removed) return { tone: "trouble", label: t("sync.glance.removed", "This device was removed") };
+  if (map.removal_unsaved || map.state === "error") return { tone: "trouble", label: "Sync problem" };
   if (map.state === "starting") return { tone: "busy", label: "Connecting" };
   const members = map.devices.filter((device) => device.status === "member");
   if (!members.length) return { tone: "ok", label: "Only this device" };
   if (members.some((device) => device.active)) return { tone: "ok", label: "Synced" };
   return { tone: "busy", label: "Waiting for your other devices" };
+}
+
+/** The members that came in through `device`, for the removal question. */
+export function addedDevices(map: DeviceMap, device: MapDevice): MapDevice[] {
+  return map.devices.filter((other) => other.status === "member" && device.added.includes(other.fingerprint));
 }
 
 export type Placed = { device: MapDevice; x: number; y: number };

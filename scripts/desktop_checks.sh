@@ -58,6 +58,7 @@ build() {
   # unit tests (December 12: the closed-stderr regression test lives there).
   cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
   cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
+  cargo build --locked -p pkm-relay --example local_relay
 }
 
 window_scripts() {
@@ -112,7 +113,7 @@ rest3_scripts() {
   step "desktop mesh setup"
   node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
   step "desktop mesh, two app instances"
-  node scripts/desktop_mesh_two_apps.mjs "$desktop"
+  node scripts/desktop_mesh_two_apps.mjs "$desktop" target/debug/examples/local_relay
   step "desktop server setup"
   node scripts/desktop_server_setup.mjs "$desktop" target/debug
 }

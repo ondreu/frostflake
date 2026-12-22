@@ -15,7 +15,7 @@ export type ThemePreset = { id: string; name: string; light: BaseColors; dark: B
 /** "default" keeps the built-in look; the rest are open color schemes. */
 export const THEMES: ThemePreset[] = [
   {
-    id: "default", name: "Default",
+    id: "default", name: "Glacier",
     light: { accent: "#3F739F", canvas: "#EAE8E3" },
     dark: { accent: "#6FA5DC", canvas: "#080A0D" },
   },

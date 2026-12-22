@@ -71,6 +71,7 @@ try {
       }
       await settings.getByRole("navigation", { name: "Settings sections" })
         .getByRole("button", { name: "Sync", exact: true }).click();
+      await settings.getByText("Enter the values by hand (advanced)").click();
       const start = settings.getByRole("button", { name: "Start sync", exact: true });
       await start.waitFor();
       const size = await start.evaluate((el) => ({ w: el.getBoundingClientRect().width, parent: el.parentElement.getBoundingClientRect().width }));

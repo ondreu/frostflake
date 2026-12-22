@@ -78,6 +78,21 @@ export function displayedOrder(rows: string[][], view: View): number[] {
   return [0, ...sorted];
 }
 
+/** The row a sorted or filtered view keeps active: a hidden one gives way to the next one shown, or to the last. */
+export function shownRow(shown: readonly number[], row: number): number {
+  if (shown.includes(row)) return row;
+  const below = shown.filter((index) => index > row);
+  return below.length ? Math.min(...below) : Math.max(0, ...shown);
+}
+
+/** Does a change on the rows as they are shown, from the row `top` of the table, and gives its cells back in table rows. */
+export function onShownRows<T extends Position>(rows: string[][], shown: readonly number[], top: number,
+  change: (rows: string[][], top: number) => T[]): T[] {
+  const at = shown.indexOf(top);
+  if (at < 0) return [];
+  return change(shown.map((index) => rows[index] ?? []), at).map((cell) => ({ ...cell, row: shown[cell.row] }));
+}
+
 export function matches(value: string, filter: { mode: FilterMode; query: string }): boolean {
   const query = filter.query.trim().toLocaleLowerCase();
   if (!query) return true;

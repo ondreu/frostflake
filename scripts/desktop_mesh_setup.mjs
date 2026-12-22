@@ -204,6 +204,7 @@ async function openSync(window) {
 /** Settings → Sync → Set up local network sync, named `name`; returns the kit's words and asked positions. */
 async function beginGroup(window, name) {
   await openSync(window);
+  await window.click(await window.button("Set up sync on this device"));
   await window.click(await window.button("Set up local network sync"));
   await window.fill("form[aria-label='Set up the first device'] input", name);
   await window.click(await window.button("Continue"));
@@ -320,6 +321,7 @@ try {
   const pairCode = pairing.lines.find((line) => line.startsWith("pairing code: ")).slice("pairing code: ".length);
   const pairAddress = pairing.lines.find((line) => line.startsWith("listening on ")).slice("listening on ".length);
   await openSync(window);
+  await window.click(await window.button("Join my other device"));
   await window.click(await window.button("Join over the local network"));
   await window.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'No device is waiting on this network yet.'");
   await window.click(await window.button("Type its address"));

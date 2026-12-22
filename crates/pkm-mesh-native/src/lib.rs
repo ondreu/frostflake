@@ -5,8 +5,10 @@
 pub mod config;
 pub mod contacts;
 pub mod discovery;
+pub mod internet;
 pub mod map;
 pub mod noise;
+pub mod relay;
 pub mod running;
 pub mod service;
 pub mod setup;

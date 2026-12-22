@@ -962,7 +962,7 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
         return <MermaidDiagram code={code} id={String(unit.start)} autoOpen={Boolean(parts.visualRequest)}
           onAutoOpened={parts.clearVisualRequest} editor={{ ...parts, index,
           apply: (operations) => parts.apply(index, operations),
-          applySource: (body) => parts.applySource(index, body),
+          applySource: (body, from) => parts.applySource(index, body, from),
           openSource: () => parts.openSource(unit.start),
         }} />;
       }

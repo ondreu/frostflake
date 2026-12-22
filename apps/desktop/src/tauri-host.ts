@@ -288,7 +288,7 @@ export const tauriHost: NoteHost = {
     for (let at = 0; at < request.bytes.length; at += chunk) {
       binary += String.fromCharCode(...request.bytes.subarray(at, at + chunk));
     }
-    // The device's attachment-folder setting (Settings → Editor), read
+    // The device's attachment-folder setting (Settings → Files), read
     // fresh so a change applies at once. The vault layer uses it only in
     // our own vaults; an external vault's own setting still wins.
     let deviceSetting: string | null = null;
