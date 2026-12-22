@@ -24,22 +24,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb x11-apps imagemagick fuse3 libfuse2t64 libwebkit2gtk-4.1-0 squashfs-tools
           mkdir -p shots b
-          for v in base thin fat; do gh run download "$BUILDS" -n "linux-$v" -D "b/$v"; chmod +x "b/$v/app.AppImage" "b/$v/pkm-desktop"; done
+          for v in base fat; do gh run download "$BUILDS" -n "linux-$v" -D "b/$v"; chmod +x "b/$v/app.AppImage" "b/$v/pkm-desktop"; done
           ls -l b/*
       - name: Repack
         run: |
           unsquashfs -s -o "$(b/fat/app.AppImage --appimage-offset)" b/fat/app.AppImage
-          for s in 128K 1M; do cp b/fat/app.AppImage b/fat/app-$s.AppImage; time PKM_SQUASHFS_BLOCK=$s scripts/appimage_repack.sh b/fat/app-$s.AppImage; done
+          for s in 128K 256K 1M; do cp b/fat/app.AppImage b/fat/app-$s.AppImage; time PKM_SQUASHFS_BLOCK=$s scripts/appimage_repack.sh b/fat/app-$s.AppImage; done
       - run: |
           Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 & sleep 2
           export DISPLAY=:97
-          python3 .github/size-measure/linux.py 12 appimage-base=$PWD/b/base/app.AppImage appimage-thin=$PWD/b/thin/app.AppImage appimage-fat=$PWD/b/fat/app.AppImage appimage-repack-128K=$PWD/b/fat/app-128K.AppImage appimage-repack-1M=$PWD/b/fat/app-1M.AppImage deb-base=$PWD/b/base/pkm-desktop deb-thin=$PWD/b/thin/pkm-desktop deb-fat=$PWD/b/fat/pkm-desktop
+          # A bus that starts no services: on the runner's own bus the desktop
+          # portal never answers, and every start waits 25 s for it.
+          printf '%s' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>' > bus.conf
+          export PROBE_BUS=$(dbus-daemon --config-file=bus.conf --fork --print-address)
+          python3 .github/size-measure/linux.py 12 appimage-base=$PWD/b/base/app.AppImage appimage-fat=$PWD/b/fat/app.AppImage appimage-repack-128K=$PWD/b/fat/app-128K.AppImage appimage-repack-256K=$PWD/b/fat/app-256K.AppImage appimage-repack-1M=$PWD/b/fat/app-1M.AppImage deb-base=$PWD/b/base/pkm-desktop deb-fat=$PWD/b/fat/pkm-desktop
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots-linux, path: shots }
 
   windows:
-    if: false
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

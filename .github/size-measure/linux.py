@@ -9,7 +9,7 @@ def colours():
     return len(set(px[::61]))
 def start(label, program, home, shot=None):
     subprocess.run("sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null", shell=True, check=True)
-    env = {**os.environ, "HOME": home, "XDG_DATA_HOME": home + "/data", "XDG_CONFIG_HOME": home + "/config", "XDG_CACHE_HOME": home + "/cache", "GDK_BACKEND": "x11"}
+    env = {**os.environ, "HOME": home, "XDG_DATA_HOME": home + "/data", "XDG_CONFIG_HOME": home + "/config", "XDG_CACHE_HOME": home + "/cache", "GDK_BACKEND": "x11", "DBUS_SESSION_BUS_ADDRESS": os.environ["PROBE_BUS"]}
     t = time.monotonic(); p = subprocess.Popen([program], env=env, stdout=subprocess.DEVNULL, stderr=open(f"/tmp/{label}.err", "w"), start_new_session=True)
     window = ready = None; seen = []
     while time.monotonic() - t < 60:
