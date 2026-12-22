@@ -5,7 +5,7 @@
 // parses Markdown: the core reads the result back.
 //
 // Imports only edit-map.ts, so `node --experimental-strip-types` runs it.
-import { ATOM, ATOM_KEY, BLOCK_ID, changes, closesFence, HTML, isAtomKey, markKey, marksOf, type CharMap, type Container, type MarkSpec, type Patch, type UnitLike } from "./edit-map.ts";
+import { ATOM, ATOM_KEY, BLOCK_ID, changes, closesFence, fenceAfter, HTML, isAtomKey, markKey, marksOf, quoteLine, type CharMap, type Container, type MarkSpec, type Patch, type UnitLike } from "./edit-map.ts";
 
 export type BlockType = "paragraph" | "heading" | "list_item" | "list_paragraph" | "quote" | "code" | "atom";
 
@@ -172,41 +172,86 @@ function partsOf(bytes: Uint8Array, [start, end]: [number, number], last: boolea
 }
 
 /** Hidden bytes with the index of the new character they stand in front of. */
-type Gap = Part & { g: number; at: number };
+type Gap = Part & { g: number; at: number;
+  /** Its text is not all of its bytes. */
+  cut?: true };
 
-const FENCE = /^[ \t]*(?:`{3,}[^`]*|~{3,}.*)$/;
-const bare = (line: string): string => line.replace(/^[ \t]*>[ \t]?/, "").replace(/\r$/, "");
-/** The fence in force after `line` of a quote. */
-const fenceAfter = (fence: string | null, line: string): string | null =>
-  fence !== null ? closesFence(fence, line) ? null : fence : FENCE.test(line) ? line : null;
+/** The line that closes the code block `fence` opened. */
+const closing = (fence: string): string => `${quoteLine(fence).prefix}${/`{3,}|~{3,}/.exec(quoteLine(fence).words)![0]}`;
 
-/** The fence that closes one. */
-const fenceOf = (fence: string): string => /`{3,}|~{3,}/.exec(fence)![0];
+/** `fence`, unless a line that starts with `line` is outside the quote that holds it. */
+const within = (fence: string | null, line: string): string | null => fence !== null && quoteLine(line).depth < quoteLine(fence).depth ? null : fence;
 
-/** The fence in force after the quote's lines from its first to `at`; the line `at` is in goes on. */
-function fenceAt(bytes: Uint8Array, at: number): string | null {
-  const above: string[] = [];
-  let start = bytes.lastIndexOf(10, at - 1) + 1;
-  while (at > 0 && start > 0) {
-    const from = start > 1 ? bytes.lastIndexOf(10, start - 2) + 1 : 0;
-    const line = decoder.decode(bytes.subarray(from, start - 1));
-    if (!/^[ \t]*>/.test(line)) break;
-    above.unshift(bare(line));
-    start = from;
-  }
-  return above.reduce(fenceAfter, null);
+/** The fence in force after a break: past its whole lines, and on the one that starts at its end. */
+function fenceOver(fence: string | null, raw: string): string | null {
+  const lines = raw.split("\n");
+  return lines.length < 2 ? fence : within(lines.slice(1, -1).reduce(fenceAfter, fence), lines[lines.length - 1]);
 }
 
-/** Whether the code block of the quote at `at` is closed in the note. */
-function closedLater(bytes: Uint8Array, at: number, fence: string): boolean {
+const lineStart = (bytes: Uint8Array, at: number): number => at > 0 ? bytes.lastIndexOf(10, at - 1) + 1 : 0;
+
+/** The fence in force at `at` in a quote. */
+function fenceAt(bytes: Uint8Array, at: number): string | null {
+  const above: string[] = [];
+  let start = lineStart(bytes, at);
+  const line = decoder.decode(bytes.subarray(start, at));
+  while (start > 0) {
+    const from = lineStart(bytes, start - 1);
+    const before = decoder.decode(bytes.subarray(from, start - 1));
+    if (!/^[ \t]*>/.test(before)) break;
+    above.unshift(before);
+    start = from;
+  }
+  return within(above.reduce(fenceAfter, null), line);
+}
+
+/** Whether the code block that `at` is in has a closing fence in the note. */
+function closedAfter(bytes: Uint8Array, at: number): boolean {
+  const fence = fenceAt(bytes, at);
+  if (fence === null) return true;
+  const { depth, words } = quoteLine(fence);
   for (let end = bytes.indexOf(10, at); end >= 0;) {
     const next = bytes.indexOf(10, end + 1);
-    const line = decoder.decode(bytes.subarray(end + 1, next < 0 ? bytes.length : next));
-    if (!/^[ \t]*>/.test(line)) return false;
-    if (closesFence(fence, bare(line))) return true;
+    const line = quoteLine(decoder.decode(bytes.subarray(end + 1, next < 0 ? bytes.length : next)), depth);
+    if (line.depth < depth) return false;
+    if (closesFence(words, line.words)) return true;
     end = next;
   }
   return false;
+}
+
+/** The `>` a new line needs to stand in the same quotes as the line that starts with `prefix`. */
+const sameQuotes = (prefix: string): string => /^>(?: ?>)* $/.test(prefix) ? prefix : "> ".repeat(Math.max(1, quoteLine(prefix).depth));
+
+/** The `>` that a quote's first shown line has in the note. */
+function firstPrefix(bytes: Uint8Array, map: CharMap): string {
+  let k = 0;
+  while (map.text[k] === ATOM && bytes.subarray(map.right[k], map.left[k + 1]).includes(10)) k += 1;
+  const at = k > 0 ? map.right[k] : map.left[0];
+  const line = decoder.decode(bytes.subarray(lineStart(bytes, at), Math.max(at, map.right[k])));
+  return quoteLine(line.split("\n")[0]).prefix;
+}
+
+/**
+ * Where text goes in a quote that is only an empty code block: what is written
+ * before it and after it. Its bytes from the first `>` on are `gap`.
+ */
+function emptyCode(head: string, gap: string, eol: string): { before: string; after: string; fence: string } | null {
+  const lines = (head + gap).split("\n");
+  const at = lines.findIndex((line) => fenceAfter(null, line) !== null);
+  if (at < 0) return null;
+  const fence = fenceAfter(null, lines[at])!;
+  const { depth, prefix, words } = quoteLine(fence);
+  const below = lines.slice(at + 1);
+  const end = below.findIndex((line) => closesFence(words, quoteLine(line, depth).words));
+  if (below.slice(0, end < 0 ? undefined : end).some((line) => quoteLine(line, depth).words.trim())) return null;
+  const blank = end !== 0 && below.length > 0;
+  const own = /\r$/.test(lines[at]) ? "\r\n" : below.length ? "\n" : eol;
+  // An empty line in the code is the one that is typed on.
+  const line = blank ? quoteLine(below[0], depth).prefix : "";
+  const before = `${[...lines.slice(0, at), fence].join("\n")}${own}${/[ \t]$/.test(line) ? line : prefix}`;
+  const rest = blank ? below.slice(1) : below;
+  return { before: before.slice(head.length), after: rest.length ? own + rest.join("\n") : "", fence };
 }
 
 /** Which characters of a quote stand on the lines of a code block in it, and the fence in force before each and at its end. */
@@ -217,7 +262,7 @@ function codeIn(text: string, start: string | null, raw: (at: number) => string)
   for (let i = 0; i < text.length; i += 1) {
     inCode.push(fence !== null);
     fences.push(fence);
-    if (raw(i).includes("\n")) fence = raw(i).split("\n").slice(1, -1).map(bare).reduce(fenceAfter, fence);
+    fence = fenceOver(fence, raw(i));
   }
   return { inCode, fences, end: fence };
 }
@@ -589,13 +634,35 @@ function oldPositions(old: string, text: string, oldRaw: (at: number) => string,
 }
 
 /** Writes one block's text at the writer's place and returns the map of what it wrote. */
-function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
+function writeText(w: Writer, block: LiveBlock, fresh: boolean, start = "> "): CharMap {
   const quote = block.type === "quote";
   const from = block.bytes ?? w.base;
   const rawAt = (m: CharMap, at: number): string => m.left[at + 1] > m.right[at] ? decoder.decode(from.subarray(m.right[at], m.left[at + 1])) : "";
-  const began = quote && block.map ? decoder.decode(from.subarray(block.map.left[0], Math.max(block.map.left[0], block.map.right[0]))).split("\n").slice(0, -1).map(bare).reduce(fenceAfter, null) : null;
+  const eol = w.eol;
+  let gap = "";
+  let head = "";
+  if (quote && block.map) {
+    const [first, end] = [block.map.left[0], Math.max(block.map.left[0], block.map.right[0])];
+    gap = decoder.decode(from.subarray(first, end));
+    head = decoder.decode(from.subarray(lineStart(from, first), first));
+    if (!/^[ \t]*>[ \t]?$/.test(head)) head = "";
+  }
+  const hollow = quote && block.map?.text === "" && block.text.trim() ? emptyCode(head, gap, eol) : null;
+  const began = hollow ? hollow.fence : quote ? fenceOver(null, `\n${head}${gap}`) : null;
   const was = quote && block.map ? codeIn(block.map.text, fenceAt(from, Math.max(block.map.left[0], block.map.right[0])), (at) => rawAt(block.map!, at)) : null;
   const position = oldPositions(block.map?.text ?? "", block.text, (at) => rawAt(block.map!, at), (at) => block.raws?.[at] ?? "");
+  if (quote && block.raws) {
+    // A break typed in a quote's quote stays in it.
+    const raws = { ...block.raws };
+    let line = fresh ? start : `${head}${gap}`.split("\n").pop()!;
+    for (let i = 0; i < block.text.length; i += 1) {
+      if (block.text[i] !== ATOM) { if (position[i] >= 0 && rawAt(block.map!, position[i]).includes("\n")) line = rawAt(block.map!, position[i]).split("\n").pop()!; continue; }
+      if (position[i] < 0 && raws[i] === "  \n> " && quoteLine(line).depth > 1) raws[i] = `  \n${sameQuotes(quoteLine(line).prefix)}`;
+      const own = position[i] >= 0 ? rawAt(block.map!, position[i]) : raws[i] ?? "";
+      if (own.includes("\n")) line = own.split("\n").pop()!;
+    }
+    block = { ...block, raws };
+  }
   const shape = edgeText(block);
   const lead = /^\s*/.exec(shape)![0].length;
   const skipLead = fresh || (block.map?.marks ?? []).slice(0, lead).includes(UNWRITTEN) || block.text.slice(0, lead + 1) !== (block.map?.text ?? "").slice(0, lead + 1) ? lead : 0;
@@ -621,25 +688,25 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
       const old = oldFence(i, fence);
       if (i < skipLead) {
         let at = lines.length - 2;
-        while (at > 0 && !FENCE.test(bare(lines[at]))) at -= 1;
-        const then = at > 0 ? lines.slice(1, -1).map(bare).reduce(fenceAfter, old) : null;
+        while (at > 0 && fenceAfter(null, lines[at]) === null) at -= 1;
+        const then = at > 0 ? fenceOver(old, own) : null;
         if (then !== null) {
           opener = i;
           fence = then;
-          fenced.set(i, [bare(lines[at]), ...lines.slice(at + 1)].join("\n"));
+          fenced.set(i, [lines[at].slice(quoteLine(lines[at], quoteLine(start).depth).prefix.length), ...lines.slice(at + 1)].join("\n"));
         }
         continue;
       }
       if (old !== fence && (fence !== null || lines.length > 2)) {
         let then = old;
         const kept = [lines[0]];
-        const lead = /^[ \t]*>[ \t]?/.exec(lines[1])?.[0] ?? "> ";
-        const eol = lines[0].endsWith("\r") ? "\r" : "";
-        const end = () => { if (fence !== null) kept.push(`${lead}${fenceOf(fence)}${eol}`); fence = null; };
-        // Code that ran on into this line ends above it.
+        const cr = lines[0].endsWith("\r") ? "\r" : "";
+        const end = () => { if (fence !== null) kept.push(`${closing(fence)}${cr}`); fence = null; };
+        // Code that ran on into this line ends above it, unless its quote ends there.
+        fence = within(fence, lines[1]);
         if (old === null) end();
         for (const line of lines.slice(1, -1)) {
-          const next = fenceAfter(then, bare(line));
+          const next = fenceAfter(then, line);
           if (next === then) kept.push(line);
           else {
             end();
@@ -649,15 +716,16 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
           then = next;
         }
         const text = [...kept, lines[lines.length - 1]].join("\n");
-        if (text !== own) fenced.set(i, text);
-      } else fence = lines.slice(1, -1).map(bare).reduce(fenceAfter, fence);
+        fence = within(fence, lines[lines.length - 1]);
+        if (text !== own || block.text[i] !== ATOM) fenced.set(i, text);
+      } else fence = fenceOver(fence, own);
     }
   }
   // Two breaks with nothing left between them leave an empty line: without a `>` the quote would end there.
   if (quote) for (let i = 1; i < block.text.length; i += 1) {
     if (!fenced.has(i) && !fenced.has(i - 1) && /^\r?\n$/.test(ownRaw(i)) && block.text[i - 1] === ATOM && ownRaw(i - 1).endsWith("\n")) fenced.set(i, `> ${ownRaw(i)}> `);
   }
-  const code = quote ? codeIn(block.text, began, (at) => at < skipLead ? at === opener ? `\n${fenced.get(at)}` : "" : fenced.get(at) ?? ownRaw(at)) : null;
+  const code = quote ? codeIn(block.text, began, (at) => at < skipLead ? at === opener ? `\n${start}${fenced.get(at)}` : "" : fenced.get(at) ?? ownRaw(at)) : null;
   // Marks end at a line of a quote's own list: over it they would be read as plain characters. So they would in its code.
   const marks = !code ? block.marks : block.marks.map((key, i) =>
     isAtomKey(key) ? /^(?:\r?\n|[ \t]*[-*+] (?:\[[ xX]\] )?$)/.test(block.raws?.[i] ?? "") ? ATOM_KEY : key : code.inCode[i] ? "" : key);
@@ -671,9 +739,23 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
     if (source.foreign) w.put(decoder.decode(source.bytes.subarray(start, end)));
     else w.keep(start, end);
   };
+  if (fresh && head) {
+    // A new quote has the `>` of its first line already.
+    const own = quoteLine(`${head}${gap}`.split("\n")[0], quoteLine(start).depth).prefix.length - head.length;
+    map.left = [map.left[0] + Math.max(0, own), ...map.left.slice(1)];
+  }
+  if (hollow) {
+    map.left = [map.right[0]];
+    w.put(fresh ? `${head}${hollow.before}`.slice(quoteLine(`${head}${hollow.before}`.split("\n")[0], quoteLine(start).depth).prefix.length) : hollow.before);
+  }
   // A heading is one line, unless it is still the note's own with a line under it.
   const flat = block.type === "heading" && (fresh || !block.unit || block.unit.content_end >= endOf(w.base, block.unit));
   const guards = fresh || live.text.slice(0, 12) !== map.text.slice(0, 12) ? startEscapes(block.type === "heading" && !flat ? "paragraph" : block.type, live.text) : new Set<number>();
+  // What the note has at a quote's start already reads as it does.
+  if (quote && !fresh) {
+    const before = startEscapes("quote", map.text);
+    for (const at of guards) if (before.has(position[at])) guards.delete(at);
+  }
   const again = (old: number): void => { if (old >= 0) map.marks = map.marks.map((key, i) => i === old ? AGAIN : key); };
   const raw = (start: number, end: number): string => end > start ? decoder.decode(source!.bytes.subarray(start, end)) : "";
   const wasIn = was?.inCode ?? [];
@@ -765,10 +847,10 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
 
   /** The fence still open where a quote's text ends. */
   const left = !code ? null : skipTail < live.text.length ? code.fences[skipTail] : code.end;
-  const fenceLine = (text: string): boolean => quote && text.split("\n").some((line) => FENCE.test(bare(line)));
+  const fenceLine = (text: string): boolean => quote && text.split("\n").some((line) => fenceAfter(null, line) !== null);
   /** Whether hidden lines at a quote's end hold a fence that has nothing left to open or close there. */
-  const stale = (rest: string): boolean => fenceLine(rest)
-    && (left === null ? was!.end !== null : was!.end === null || rest.split("\n").map(bare).reduce(fenceAfter, left) !== null);
+  const stale = (rest: string): boolean => n > 0 && fenceLine(rest)
+    && (left === null ? was!.end !== null : was!.end === null || left !== was!.end && rest.split("\n").slice(1).reduce(fenceAfter, left) !== null);
   /** A block's id that stood where two blocks were joined. */
   let moved = "";
   let p = 0;
@@ -807,10 +889,12 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
   // The id of the first of two joined blocks is the id of both, when the second has none.
   if (moved && live.text.trim() && !gapRanges(map, n).some((range) => partsOf(source!.bytes, range, true).some((part) => part.kind === "id"))) w.put(moved);
   // The rest of a quote's code went elsewhere, with the fence that closed it.
-  if (left && source && live.text.trim()) {
+  if (left && !hollow && source && live.text.trim()) {
     const rest = gapRanges(map, n).map(([start, end]) => raw(start, end)).find((text) => fenceLine(text));
-    if (rest ? stale(rest) : was!.end === null || closedLater(from, map.right[0], left)) w.put(`${w.eol}> ${fenceOf(left)}`);
+    const last = Math.max(-1, ...position);
+    if (rest ? stale(rest) : was!.end === null || closedAfter(from, last < 0 ? map.right[0] : map.right[last])) w.put(`${eol}${closing(left)}`);
   }
+  if (hollow) w.put(hollow.after);
   out.right.push(w.at);
   return out;
 
@@ -915,7 +999,7 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
       }
     };
     for (const [k, token] of tokens.entries()) {
-      if (token.gap) { copy(token.gap.s, token.gap.e); continue; }
+      if (token.gap) { if (token.gap.cut) w.put(token.gap.text); else copy(token.gap.s, token.gap.e); continue; }
       if (token.close) { mark(token.close, "close"); continue; }
       if (token.open) { mark(token.open, "open"); continue; }
       const i = token.index!;
@@ -972,6 +1056,14 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
           // The fences of a code block at a quote's edges.
           if (!quote || !part.text.trim() || (g === n && g > 0 && stale(part.text))) continue;
           at = g === 0 ? 0 : length;
+          if (g === 0 && opener >= 0) {
+            // An opening fence brings the rest of its own `>`.
+            const lines = part.text.split("\n");
+            const last = lines.length - 1;
+            lines[last] = last ? quoteLine(lines[last], quoteLine(start).depth).prefix : "";
+            out.push({ ...part, text: lines.join("\n"), cut: true, g, at: 0 });
+            continue;
+          }
         } else {
           if (g !== span.from && g !== span.to && !(prevKept >= 0 && nextKept === prevKept + 1
             && /\n/.test(decoder.decode(source.bytes.subarray(map.right[g - 1], map.left[g]))))) continue;
@@ -1114,13 +1206,14 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
         own = false;
         lead = unit!.kind === "heading" ? `${"#".repeat((unit as { level?: number }).level ?? 1)} ` : "";
       }
+      if (!own && lead === "> " && block.type === "quote" && block.map) lead = sameQuotes(firstPrefix(block.bytes ?? bytes, block.map));
       if (own) w.keep(unit!.start, Math.max(unit!.content_start, block.map!.left[0]));
       else {
         if (kept) w.drop(unit!.content_start);
         w.put(lead ?? "");
       }
       const contentStart = w.at;
-      const map = writeText(w, block, !own);
+      const map = writeText(w, block, !own, lead ?? undefined);
       const contentEnd = w.at;
       // A heading keeps the closing marks after its text.
       const after = unit?.content_end ?? 0;

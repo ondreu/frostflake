@@ -37,6 +37,10 @@ const NOTES = [
   "p\n\n```js\nlet a\nb\n```\n\nq\n", "T *x*\n===\n\nz\n", "a %%c%% b **c%%d%%e** f\r\n\r\ng\r\n", "__under__ _em_ x\n", "(**\"q\"**) \"**foo**\", x\n",
   "x H<sub>2</sub>O &amp; **a <u>b</u>** \\&amp; x ^id\n", "## head *x* ##\n", "> a\n> - b **c**\n> - [ ] d\n> ### e\n",
   "> - x\n>   - y *z*\n> - w\n", "> a\n> ```js\n> let b\n> c\n> ```\n> d **e**\n", "> ~~~\n> a\n> ```\n> b\n> ~~~\n", "> - x\n>   - y\n> \n> ```\n> b\n> ```\n",
+  "> > - a\n> >   - b *c*\n", "> > - a\n> > - b\n> p\n", "> > > - [ ] a\n> > > - [x] **b**\n", ">> # h\n>> a *b*\n>> c\n", "> x\n> > ```js\n> > a\n> > ```\n> > b\n> y\n",
+  "> - x\n>   > q\n>   > - r\n", "> > a\r\n> > ~~~\r\n> > b\r\n> > ~~~\r\n> > c\r\n",
+  "> a\n> ```\n> b\n", "> a\r\n> ~~~~\r\n> b\r\n> ~~~\r\n", "> > a\n> > ```\n> > b\n> c\n", "> ```\n> b\n> c\n",
+  "> ```\n> ```\n", "> ~~~js\r\n> ~~~\r\n", "> > ````\n> > ````\n", "> ```\n>\n> ```\n", "> ```\n", "> a\n> ```\n> ```\n> b\n",
   "words ^my-id\n", "- it **b** ^id\n- two\n", "## h ^id\n", "words <u>x</u>\n", "a <u>**b** c</u> d <sub>2</sub>\n", "- H<sub>2</sub>O\n",
   "[te **xt** a](u) z\n", "[a [b] c](u) z\n", "**abc** d *e*\n", "~~~\ncode\n```\n~~~\n", "````\na\n```\n````\n",
 ];
@@ -143,7 +147,7 @@ function seen(blocks, bytes, loose) {
   return JSON.stringify(blocks.filter((block) => !(bytes && isUnwritten(bytes, block))).map((block) => {
     let { text } = block;
     // Typed in front of a quote's own bullet, or at the end of an id, the characters are read anew.
-    if (loose) text = text.replace(/\uFFFC|- |\[ \] ?|(^|\s)\^[\w-]+\s*$/g, " ");
+    if (loose) text = text.replace(/\uFFFC|- |\[[ x]\] ?|(^|\s)\^[\w-]+\s*$/g, " ").replace(/\[ *x? *\] ?/g, " ");
     return [block.type === "list_paragraph" ? "paragraph" : block.type, text.replace(/\s+/g, " ").trim()];
   }));
 }
@@ -151,10 +155,16 @@ function seen(blocks, bytes, loose) {
 function check(note, loose) {
   const wanted = seen(note.blocks, note.bytes, loose);
   const { out, placed } = write(note);
+  // A heading's marks with the space after them taken out are a tag.
+  if (/^>.*#\w/m.test(out)) return false;
+  // A line of code edited into a fence closes it.
+  if (note.blocks.some((block) => block.type === "quote" && block.text.split("\uFFFC").some((line) => /^\s*(`{3,}|~{3,})/.test(line)))) return false;
+  // The core leaves an escaped `>` out of its text.
+  if (/^>.*\\>/m.test(out)) return false;
   // A line that now opens with an HTML tag is a block of HTML, and a mark over a heading in a quote is none: the core's reading, not a loss.
   if (/(^|\n) *<\/?(sub|u)>/.test(out) || /> #.*[=*`~]/.test(out)) return false;
   // Text pulled into a quote's code shows its links, tags and comments as they are written.
-  if ([...out.matchAll(/^> (```|~~~)[^\n]*\n([\s\S]*?)^> \1/gm)].some(([, , body]) => /\[\[|%%|&amp;|<\/?(sub|u)>/.test(body))) return false;
+  if ([...out.matchAll(/^(?:> ?)+(```|~~~)[^\n]*\n([\s\S]*?)(?:^(?:> ?)+\1|$(?![\s\S]))/gm)].some(([, , body]) => /\[\[|\]\(|%%|&amp;|<\/?(sub|u)>/.test(body))) return false;
   const next = open(out);
   const got = seen(next.blocks, null, loose);
   if (wanted !== got) throw new Error(`reads differently\n  want ${wanted}\n  got  ${got}\n  note ${JSON.stringify(out)}`);
@@ -214,6 +224,9 @@ function checkLine() {
   block.raws.splice(at, 0, "");
   const { out } = write(note);
   const [before, after] = [source.split("\n"), out.split("\n")];
+  // In an empty code block the letter gets a line of its own.
+  const added = after.findIndex((line) => line.includes("X"));
+  if (block.text === "X" && after.length > before.length) before.splice(added, 0, "");
   const other = after.findIndex((line, i) => line !== before[i]);
   if (after.length !== before.length || other < 0 || after.some((line, i) => i !== other && line !== before[i]) || !after[other].includes("X")) {
     throw new Error(`more than its line changed\n  from ${JSON.stringify(source)}\n  to   ${JSON.stringify(out)}`);
@@ -227,7 +240,7 @@ for (const seed of SEEDS) {
   for (let run = 0; run < RUNS && failed < 5; run += 1) {
     let source = pick(NOTES) + (random() < 0.5 ? (random() < 0.5 ? "\n" : "") + pick(NOTES) : "");
     if (source.includes("\r")) source = source.replace(/\r?\n/g, "\r\n");
-    const lists = /> (- |```|~~~)/.test(source);
+    const lists = />\s*(- |```|~~~|>|#)/.test(source);
     try {
       const note = open(source);
       if (write(note).patches.length) throw new Error("an unedited note is changed");

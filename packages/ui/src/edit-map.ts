@@ -515,9 +515,6 @@ const ENTITY = /&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/g;
 /** The end of a block that is not text: a block's own id, or a heading's closing marks. */
 export const BLOCK_ID = /(?:^|\s+)\^[A-Za-z\d-]+\s*$/;
 export const CLOSING_MARKS = /(?:^|\s+)#+\s*$/;
-/** Markdown that opens a line inside a quote, after its `>`. */
-const QUOTED = /^(?:[ \t]*[-*+] \[([ xX])\] |[ \t]*([-*+]) |#{1,6} |(?:> ?)+)/;
-
 let entities: HTMLTextAreaElement | null = null;
 function entityText(entity: string): string {
   if (typeof document === "undefined") return ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&nbsp;": "\u00a0" } as Record<string, string>)[entity] ?? entity;
@@ -527,9 +524,7 @@ function entityText(entity: string): string {
 }
 
 /** What a stretch of text stands for instead of itself: nothing (hidden), or a few characters or a break shown in its place. */
-export type Reading = { from: number; to: number; tag?: string; node: Inline | null;
-  /** The bytes it stands for, when they reach over the line breaks beside it. */
-  bytes?: [number, number] };
+export type Reading = { from: number; to: number; tag?: string; node: Inline | null };
 
 /** The HTML tags and entities in a text, as they read. */
 export function readings(text: string): Reading[] {
@@ -545,78 +540,163 @@ export function readings(text: string): Reading[] {
   return found.sort((a, b) => a.from - b.from);
 }
 
+const FENCE = /^[ \t]*(?:`{3,}[^`]*|~{3,}.*)$/;
+
+/** A quote's line: its `>` markers, at most `limit` of them, and the words after them. */
+export function quoteLine(line: string, limit = Infinity): { prefix: string; depth: number; words: string } {
+  let words = line.replace(/\r$/, "");
+  let depth = 0;
+  let size = 0;
+  for (let found; depth < limit && (found = (depth ? /^ {0,3}>[ \t]?/ : /^[ \t]*>[ \t]?/).exec(words)); depth += 1) {
+    size += found[0].length;
+    words = words.slice(found[0].length);
+  }
+  return { prefix: line.slice(0, size), depth, words };
+}
+
+/** The code block in force after `line` of a quote, as the line that opened it. It ends with the quote that holds it, too. */
+export function fenceAfter(fence: string | null, line: string): string | null {
+  if (fence !== null) {
+    const open = quoteLine(fence);
+    const own = quoteLine(line, open.depth);
+    if (own.depth === open.depth) return closesFence(open.words, own.words) ? null : fence;
+  }
+  return FENCE.test(quoteLine(line).words) ? line.replace(/\r$/, "") : null;
+}
+
+/** One line of a quote in the note's bytes. */
+type QuotedLine = { start: number; end: number; next: number; depth: number; words: string;
+  /** Where its `>` markers end, and where its text starts: after a list's or a heading's marker. */
+  marker: number; text: number; sign: string; heading: boolean; code: boolean; fence: boolean };
+
+function quotedLines(bytes: Uint8Array, unit: UnitLike): QuotedLine[] {
+  const lines: QuotedLine[] = [];
+  let fence: string | null = null;
+  let start = unit.content_start > 0 ? bytes.lastIndexOf(LF, unit.content_start - 1) + 1 : 0;
+  while (start < unit.content_end || !lines.length) {
+    const lf = bytes.indexOf(LF, start);
+    const next = lf < 0 || lf >= unit.content_end ? unit.content_end : lf;
+    const line = decode(bytes, start, next).replace(/\r$/, "");
+    const after = fenceAfter(fence, line);
+    const code = fence !== null && after === fence;
+    const { prefix, depth, words } = quoteLine(line, code ? quoteLine(fence!).depth : Infinity);
+    const own = { start, end: start + encoder.encode(line).length, next: next + 1, depth, words, marker: start + prefix.length, text: start + prefix.length,
+      sign: "", heading: false, code, fence: !code && after !== fence };
+    // A fence that ends with its quote leaves a line of text.
+    if (own.fence && after === null && !closesFence(quoteLine(fence!).words, words)) own.fence = false;
+    if (!code && !own.fence) {
+      let rest = words;
+      for (let list; (list = /^([ \t]*)[-*+] (?:\[([ xX])\] )?/.exec(rest));) {
+        own.sign += "\u00a0".repeat(list[1].length) + (list[2] === undefined ? "• " : list[2] === " " ? "☐ " : "☑ ");
+        const inner = quoteLine(` ${rest.slice(list[0].length)}`);
+        own.text += list[0].length + Math.max(0, inner.prefix.length - 1);
+        rest = inner.depth ? inner.words : "";
+      }
+      const heading = own.sign ? null : /^#{1,6} /.exec(words);
+      if (heading) { own.heading = true; own.text += heading[0].length; }
+    }
+    lines.push(own);
+    fence = after;
+    start = next + 1;
+  }
+  return lines;
+}
+
+/**
+ * A quote's text by its lines: the markers of quotes, lists, tasks, headings
+ * and code at every depth are not text. The parser leaves them in what it
+ * reports, or some of them, so each line starts where its bytes say. `code`
+ * tells the characters of a code block.
+ */
+function quoteLayout(bytes: Uint8Array, unit: UnitLike, built: { pieces: Piece[]; map: CharMap }): { pieces: Piece[]; map: CharMap; code: boolean[] } {
+  type Item = { char: string; piece: Piece; key: string; from: number; to: number; old: number; code: boolean };
+  const { map } = built;
+  const lines = quotedLines(bytes, unit);
+  const chars = charsOf(built.pieces);
+  const own: Item[][] = lines.map(() => []);
+  const soft = new Map<number, number>();
+  let at = 0;
+  let kept = false;
+  for (let i = 0; i < chars.length; i += 1) {
+    const from = map.right[i];
+    const item: Item = { ...chars[i], key: map.marks[i], from, to: map.left[i + 1], old: i, code: false };
+    if (Number.isNaN(from)) { if (kept) own[at].push(item); continue; }
+    kept = false;
+    at = lines.findIndex((line) => from < line.next);
+    if (at < 0) { at = lines.length - 1; continue; }
+    const line = lines[at];
+    if (line.code || line.fence || from < line.text) continue;
+    if (item.char !== ATOM && item.to > line.end) { soft.set(at, i); continue; }
+    if (from >= line.end) continue;
+    kept = true;
+    own[at].push(item);
+  }
+  const items: Item[] = [];
+  const mark = (node: Inline, from: number, to: number) => items.push({ char: ATOM, piece: { kind: "atom", node, marks: [] }, key: ATOM_KEY, from, to, old: -1, code: false });
+  let above = -1;
+  lines.forEach((line, k) => {
+    if (line.code) {
+      let from = line.marker;
+      for (const char of line.words) {
+        const to = from + encoder.encode(char).length;
+        for (let half = 0; half < char.length; half += 1) {
+          own[k].push({ char: char[half], piece: { kind: "text", text: char[half], marks: [] }, key: "", from: half ? NaN : from, to: half + 1 < char.length ? NaN : to, old: -1, code: true });
+        }
+        from = to;
+      }
+    }
+    if (!line.sign && (!own[k].length || !line.words.trim())) return;
+    if (above >= 0) {
+      // Blank lines and fences above it belong to the break before it.
+      let first = k;
+      while (first - 1 > above && (lines[first - 1].fence || !lines[first - 1].words.trim())) first -= 1;
+      const from = lines[first - 1].end;
+      const to = line.sign ? line.marker : line.text;
+      const last = items[items.length - 1];
+      const run = lines[above];
+      const space = soft.get(above);
+      if (last.char === ATOM && last.to > from) last.to = to;
+      else if (space !== undefined && above === k - 1 && !line.sign && !line.heading && !run.heading && !line.code && !run.code && line.depth <= run.depth) {
+        items.push({ ...chars[space], key: map.marks[space], from: Math.min(map.right[space], from), to, old: space, code: false });
+      } else mark({ t: "br", start: 0, end: 0 }, from, to);
+    }
+    if (line.sign) mark({ t: "glyph", text: line.sign, start: 0, end: 0 }, line.marker, line.text);
+    items.push(...own[k]);
+    above = k;
+  });
+  const first = lines[0].start + quoteLine(decode(bytes, lines[0].start, lines[0].end), 1).prefix.length;
+  const place = new Map(items.flatMap((item, i): [number, number][] => item.old < 0 ? [] : [[item.old, i]]));
+  const next: CharMap = { ...map, text: items.map(({ char }) => char).join(""), marks: items.map(({ key }) => key),
+    left: [first, ...items.map(({ to }) => to)], right: [...items.map(({ from }) => from), Math.max(map.right[chars.length], unit.content_end)],
+    containers: map.containers.flatMap((each) => {
+      let [from, to] = [each.from, each.to];
+      while (from < to && !place.has(from)) from += 1;
+      while (to > from && !place.has(to - 1)) to -= 1;
+      return from < to ? [{ ...each, from: place.get(from)!, to: place.get(to - 1)! + 1 }] : [];
+    }) };
+  const pieces: Piece[] = [];
+  for (const { char, piece } of items) addChar(pieces, char, piece);
+  return { pieces, map: next, code: items.map(({ code }) => code) };
+}
+
+const charsOf = (pieces: Piece[]): { char: string; piece: Piece }[] => pieces.flatMap((piece): { char: string; piece: Piece }[] => piece.kind === "atom" ? [{ char: ATOM, piece }]
+  : piece.text.split("").map((char) => ({ char, piece })));
+
+function addChar(pieces: Piece[], char: string, piece: Piece): void {
+  const last = pieces[pieces.length - 1];
+  if (piece.kind === "text" && last?.kind === "text" && markKey(last.marks) === markKey(piece.marks)) last.text += char;
+  else pieces.push(piece.kind === "text" ? { ...piece, text: char } : piece);
+}
+
 /** Takes the Markdown and HTML the parser leaves in a block's text out of what is shown; the bytes stay, as a comment's do. */
-function readable(bytes: Uint8Array, unit: UnitLike, built: { pieces: Piece[]; map: CharMap }): { pieces: Piece[]; map: CharMap } {
+function readable(bytes: Uint8Array, unit: UnitLike, parsed: { pieces: Piece[]; map: CharMap }): { pieces: Piece[]; map: CharMap } {
+  const laid = unit.kind === "quote" ? quoteLayout(bytes, unit, parsed) : null;
+  const built = laid ? { pieces: laid.pieces, map: laid.map } : parsed;
   const { map } = built;
   const { text } = map;
-  const plain = (from: number, to: number) => map.marks.slice(from, to).every((key) => !isAtomKey(key) && !marksOf(key)?.some((mark) => mark.type === "code"));
+  // Code shows its tags and entities as they are written.
+  const plain = (from: number, to: number) => map.marks.slice(from, to).every((key, k) => !laid?.code[from + k] && !isAtomKey(key) && !marksOf(key)?.some((mark) => mark.type === "code"));
   const found = readings(text).filter(({ from, to }) => plain(from, to) && decode(bytes, map.right[from], map.left[to]) === text.slice(from, to));
-  if (unit.kind === "quote") {
-    let byte = unit.content_start;
-    let fence: string | null = null;
-    const breaks = (p: number) => decode(bytes, map.right[p], map.left[p + 1]).includes("\n");
-    for (const line of decode(bytes, unit.content_start, unit.content_end).split("\n")) {
-      const own = /^[ \t]*>[ \t]?/.exec(line)?.[0].length ?? 0;
-      const words = line.slice(own).replace(/\r$/, "");
-      const inCode: boolean = fence !== null;
-      if (fence !== null ? closesFence(fence, words) : /^[ \t]*(?:`{3,}[^`]*|~{3,}.*)$/.test(words)) {
-        fence = fence === null ? words : null;
-        const start = byte + own + /^[ \t]*/.exec(words)![0].length;
-        let from = map.right.findIndex((at) => at >= start);
-        let to = map.left.indexOf(byte + own + encoder.encode(words).length, from + 1);
-        if (from >= 0 && to > from) {
-          // The line of a fence is never a place to type: it goes with the breaks beside it.
-          if (from > 0 && text[from - 1] === " " && breaks(from - 1)) from -= 1;
-          if (to < text.length && text[to] === " " && breaks(to)) to += 1;
-          const last = found[found.length - 1];
-          const joined = last?.bytes && last.to === from ? found.pop()! : null;
-          if (joined) from = joined.from;
-          // The breaks only: marks that end above it or start below it are not its own.
-          const above = decode(bytes, map.left[from], byte);
-          const below = byte + encoder.encode(line).length + 1;
-          const lead = /^(?:[ \t]*>[ \t]*\r?\n)*[ \t]*>[ \t]?/.exec(decode(bytes, below, to < text.length ? map.right[to] : below))?.[0].length ?? 0;
-          found.push({ from, to, node: from === 0 || to === text.length ? null : { t: "br", start: 0, end: 0 },
-            bytes: [joined ? joined.bytes![0] : from === 0 ? map.right[0] : byte - /(?:[ \t]*\r?\n(?:[ \t]*>[ \t]?)?)*$/.exec(above)![0].length,
-              to < text.length ? Math.min(map.right[to], below + lead) : map.left[to]] });
-        }
-        byte += encoder.encode(line).length + 1;
-        continue;
-      }
-      // Code shows its tags and entities as they are written.
-      if (inCode) for (let k = found.length - 1; k >= 0; k -= 1) {
-        if (!found[k].bytes && map.right[found[k].from] >= byte && map.right[found[k].from] < byte + encoder.encode(line).length) found.splice(k, 1);
-      }
-      const open = inCode ? null : QUOTED.exec(words);
-      // The marker's indent can be part of the break before it.
-      const from = open ? map.right.findIndex((at) => at >= byte + own && at <= byte + own + encoder.encode(open[0]).length - 1) : -1;
-      const to = open && from >= 0 ? map.left.indexOf(byte + own + encoder.encode(open[0]).length, from + 1) : -1;
-      // A line with a marker of its own stands on its own; the core runs it into the one above.
-      if (open && to > from && from > 0 && !found.some((each) => each.bytes && each.to === from)) {
-        if (map.right[from] !== map.left[from]) found.push({ from, to: from, node: { t: "br", start: 0, end: 0 } });
-        else if (text[from - 1] === " " && map.right[from - 1] < byte) found.push({ from: from - 1, to: from, node: { t: "br", start: 0, end: 0 } });
-      }
-      if (open && to > from && plain(from, to)) {
-        const sign = open[1] !== undefined ? (open[1] === " " ? "☐ " : "☑ ") : open[2] ? "• " : "";
-        const shown = sign && "\u00a0".repeat(/^[ \t]*/.exec(open[0])![0].length) + sign;
-        found.push({ from, to, node: shown ? { t: "glyph", text: shown, start: 0, end: 0 } : null });
-      }
-      const nested = from < 0 && !inCode ? map.right.indexOf(byte) : -1;
-      const deep = nested >= 0 ? /^(?:> ?)+/.exec(text.slice(nested))?.[0].length ?? 0 : 0;
-      // A quote in the quote: the core leaves its `>` in the text.
-      if (deep && plain(nested, nested + deep)) {
-        if (nested > 0) found.push({ from: nested, to: nested, node: { t: "br", start: 0, end: 0 } });
-        found.push({ from: nested, to: nested + deep, node: null });
-      }
-      byte += encoder.encode(line).length + 1;
-    }
-  }
-  if (unit.kind === "quote") for (let p = 1; p < text.length; p += 1) {
-    // The same for a line after such a one: at least a space.
-    if (map.right[p] > map.left[p] && decode(bytes, map.left[p], map.right[p]).includes("\n") && !found.some(({ from, to, bytes: own }) => from === p || (own && p >= from && p <= to))) {
-      const spaced = text[p] === " " && decode(bytes, map.right[p], map.left[p + 1]).includes("\n");
-      found.push({ from: p, to: spaced ? p + 1 : p, node: { t: "br", start: 0, end: 0 } });
-    }
-  }
   const atx = unit.kind === "heading" && /^\s*#/.test(decode(bytes, unit.start, unit.content_start));
   for (const end of [BLOCK_ID.exec(text), atx ? CLOSING_MARKS.exec(text) : null]) {
     if (end && end.index + end[0].length === text.length && plain(end.index, text.length)
@@ -628,12 +708,9 @@ function readable(bytes: Uint8Array, unit: UnitLike, built: { pieces: Piece[]; m
   const pieces: Piece[] = [];
   /** Every old position's place in the shown text. */
   const at: number[] = [];
-  const chars = built.pieces.flatMap((piece): { char: string; piece: Piece }[] => piece.kind === "atom" ? [{ char: ATOM, piece }]
-    : piece.text.split("").map((char) => ({ char, piece })));
+  const chars = charsOf(built.pieces);
   const put = (char: string, piece: Piece, key: string, end: number) => {
-    const last = pieces[pieces.length - 1];
-    if (piece.kind === "text" && last?.kind === "text" && markKey(last.marks) === markKey(piece.marks)) last.text += char;
-    else pieces.push(piece.kind === "text" ? { ...piece, text: char } : piece);
+    addChar(pieces, char, piece);
     next.text += char;
     next.marks.push(key);
     next.left.push(map.left[end]);
@@ -649,36 +726,11 @@ function readable(bytes: Uint8Array, unit: UnitLike, built: { pieces: Piece[]; m
       i += 1;
     }
     if (!reading || reading.from < i) continue;
-    // Bold does not reach over the lines of a list in a quote.
-    const layout = unit.kind === "quote" && (reading.node?.t === "br" || (reading.node?.t === "glyph" && /^\u00a0*[☐☑•]/.test(reading.node.text)));
-    const marks = layout ? [] : chars[i].piece.marks ?? [];
-    if (reading.from === reading.to) {
-      // Between two characters: the bytes there become the break.
-      const left = map.left[i];
-      const line = /(?:[ \t]*\r?\n[ \t]*>[ \t]?)+/.exec(decode(bytes, left, map.right[i]));
-      const start = left + (line?.index ?? 0);
-      next.right[next.text.length] = start;
-      put(ATOM, { kind: "atom", node: reading.node!, marks }, atomKey(marks), i);
-      next.left[next.text.length] = line ? start + line[0].length : map.right[i];
-      continue;
-    }
+    // A break in a quote is never bold: the mark would reach over its `>`.
+    const marks = unit.kind === "quote" && reading.node?.t === "br" ? [] : chars[i].piece.marks ?? [];
     for (; i < reading.to; i += 1) at[i] = next.text.length;
-    if (reading.node) {
-      const place = next.text.length;
-      put(ATOM, { kind: "atom", node: reading.node, marks }, atomKey(marks), i);
-      if (reading.bytes) [next.right[place], next.left[place + 1]] = reading.bytes;
-    } else if (reading.bytes) {
-      if (i < text.length) next.right[next.text.length] = reading.bytes[1];
-      else next.right[next.text.length] = map.right[i];
-    } else {
-      next.right[next.text.length] = map.right[i];
-      // A marker that opens a quote's line belongs to the break before it: what is typed there goes after it.
-      if (unit.kind === "quote" && (next.text === "" || next.text.endsWith(ATOM) && pieces[pieces.length - 1].kind === "atom"
-        && (pieces[pieces.length - 1] as { node: Inline }).node.t === "br") && !reading.tag) {
-        // The line's own bytes only: the break after it is the next one's.
-        next.left[next.text.length] = decode(bytes, map.left[i], map.right[i]).includes("\n") ? map.left[i] : map.right[i];
-      }
-    }
+    if (reading.node) put(ATOM, { kind: "atom", node: reading.node, marks }, atomKey(marks), i);
+    else next.right[next.text.length] = map.right[i];
     if (atx && i === text.length && !reading.node && CLOSING_MARKS.test(text.slice(reading.from))) hashes = map.right[reading.from];
   }
   // Closing marks belong to the heading, not to its text: they never go where the text goes.

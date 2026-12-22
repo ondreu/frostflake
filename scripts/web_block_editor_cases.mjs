@@ -428,6 +428,26 @@ c("typed at the end of a quote's inner list", "> - x\n>   - y\n", typeAt("Z"), "
 const fenced = "> a\n> ```js\n> b\n> ```\n";
 c("typed above a quote's code", fenced, typeAt("Z", 0, 1), "> aZ\n> ```js\n> b\n> ```\n", ["quote:aZb"]);
 c("typed in a quote's code", fenced, typeAt("Z"), "> a\n> ```js\n> bZ\n> ```\n", ["quote:abZ"]);
+for (const [name, open, eol] of [["```", "```", "\n"], ["~~~", "~~~", "\n"], ["a longer fence", "`````", "\n"], ["CRLF", "```", "\r\n"]]) {
+  const lines = (...all) => all.map((line) => `${line}${eol}`).join("");
+  c(`typed in a quote's code that nothing closes: ${name}`, lines("> a", `> ${open}`, "> b"), typeAt("Z"), lines("> a", `> ${open}`, "> bZ"), ["quote:abZ"]);
+  c(`typed in a quote's empty code: ${name}`, lines(`> ${open}`, `> ${open}`), typeAt("Q"), lines(`> ${open}`, "> Q", `> ${open}`), ["quote:Q"]);
+}
+c("typed in a quote's code with an empty line", "> ```\n> \n> ```\n", typeAt("Q"), "> ```\n> Q\n> ```\n", ["quote:Q"]);
+c("typed in a quote that is only an opening fence", "> ```\n", typeAt("Q"), "> ```\n> Q\n", ["quote:Q"]);
+c("typed in a nested quote's first item", "> > - a\n> >   - b\n", typeAt("Z", 0, 3), "> > - aZ\n> >   - b\n", ["quote:• aZ\u00a0\u00a0• b"]);
+c("typed in a nested quote's inner item", "> > - a\n> >   - b\n", typeAt("Z"), "> > - a\n> >   - bZ\n", ["quote:• a\u00a0\u00a0• bZ"]);
+c("typed in a nested quote's last item", "> > - a\n> > - b\n", typeAt("Z"), "> > - a\n> > - bZ\n", ["quote:• a• bZ"]);
+c("typed in a list three quotes deep, without spaces", ">>> - a\n>>> - b\n", typeAt("Z"), ">>> - a\n>>> - bZ\n", ["quote:• a• bZ"]);
+c("typed in a nested quote's task", "> > - [ ] a\n> > - [x] b\n", typeAt("Z", 0, 3), "> > - [ ] aZ\n> > - [x] b\n", ["quote:☐ aZ☑ b"]);
+c("typed in a nested quote's heading", "> > # a\n> > b\n", typeAt("Z", 0, 1), "> > # aZ\n> > b\n", ["quote:aZb"]);
+c("typed in a nested quote's code", "> > ```js\n> > a\n> > ```\n> > b\n", typeAt("Z", 0, 1), "> > ```js\n> > aZ\n> > ```\n> > b\n", ["quote:aZb"]);
+c("typed in a nested quote's code that nothing closes", "> > a\n> > ```\n> > b\n", typeAt("Z"), "> > a\n> > ```\n> > bZ\n", ["quote:abZ"]);
+c("typed in a nested quote's empty code", "> > ```\n> > ```\n", typeAt("Q"), "> > ```\n> > Q\n> > ```\n", ["quote:Q"]);
+c("typed in a quote inside a quote's list", "> - x\n>   > - r\n", typeAt("Z"), "> - x\n>   > - rZ\n", ["quote:• x• rZ"]);
+c("a line break in a nested quote's code stays in it", "> > ```\n> > ab\n> > ```\n", async (r) => { await r.click(0, 1); await r.press("Shift+Enter"); },
+  "> > ```\n> > a  \n> > b\n> > ```\n");
+c("Enter in a nested quote leaves two of its depth", "> > ab\n", async (r) => { await r.click(0, 1); await r.press("Enter"); }, "> > a\n\n> > b\n", ["quote:a", "quote:b"]);
 c("typed backslash and star", "abc\n", typeAt("\\*"), "abc\\\\\\*\n", ["paragraph:abc\\*"]);
 c("typed backslash at the end of bold", "x **abc** d\n", typeAt("\\", 0, 5), "x **abc\\\\** d\n", ["paragraph:x abc\\ d"]);
 c("typed closing bracket in a link", "[text](u) z\n", typeAt("]", 0, 2), "[te\\]xt](u) z\n", ["paragraph:te]xt z"]);
