@@ -467,6 +467,20 @@ export function withSnapshots(
       return original.edit(request);
     },
   };
+  if (store.withFolders) {
+    // A task turned into a note changes a note's text like any edit does.
+    overrides.withFolders = (run) => store.withFolders!((session) => run({
+      ...session,
+      commit: async (transaction) => {
+        if (transaction.receipt.id.startsWith("task-")) {
+          for (const { path, before: bytes } of transaction.changes) {
+            if (bytes instanceof Uint8Array) await snapshot(path, bytes, "edit", false);
+          }
+        }
+        return session.commit(transaction);
+      },
+    }));
+  }
   // Harnesses and callers may install their own method on the store after
   // wrapping it (for example to gate an edit). Once that happens the installed
   // method wins, and the hook's override delegates through it exactly once.

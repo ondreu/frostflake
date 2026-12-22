@@ -21,7 +21,7 @@ const blocks: { kind: BlockKindTarget; label: string; icon: IconName }[] = [
   { kind: { heading: 3 }, label: t("block.heading3", "Heading 3"), icon: "type" },
   { kind: "bulletList", label: t("block.bullets", "Bulleted list"), icon: "list" },
   { kind: "numberedList", label: t("block.numbers", "Numbered list"), icon: "list" },
-  { kind: "task", label: t("block.task", "Task"), icon: "check" },
+  { kind: "task", label: t("block.checkbox", "Checkbox"), icon: "tasks" },
   { kind: "quote", label: t("block.quote", "Quote"), icon: "panel" },
 ];
 

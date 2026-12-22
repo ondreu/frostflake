@@ -1,142 +1,239 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { boxOf } from "./base-popover";
 import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model.ts";
-import { errorMessage, type NoteHost, type VaultTask } from "./host.ts";
+import type { VaultTask } from "./host.ts";
 import { t } from "./i18n.ts";
+import { Icon } from "./icons";
+import type { Box } from "./menu-anchor";
+import { useIsMobile } from "./mobile";
+import { PhoneSheet, usePhoneLayer } from "./phone-sheet";
 import { useSettings } from "./settings.tsx";
-import {
-  EMPTY_TASK_DIALOG, TASK_DIALOG_STATUSES, composeDialogTask, taskLineRange, type TaskDialogValue,
-} from "./task-dialog-model.ts";
-import { localDate, setTaskStatus } from "./tasks-model.ts";
+import { addedTo, messageOf, taskNotice, type TaskActions } from "./task-actions.ts";
+import { EMPTY_DRAFT, draftChange, draftDetails, draftOf, draftWith, type TaskDraft } from "./task-dialog-model.ts";
+import { FieldPopover, StatusMark, fieldInfo, useTaskStore, type TaskField } from "./task-parts";
+import { PRIORITIES, dateLabel, localDate, noteName, plainTitle, statusChoices, statusInfo, taskKey } from "./tasks-model.ts";
 
-// One dialog for every "New task" entry point: the Tasks view, the command
-// palette and the Daily note all dispatch the same event, so there is exactly
-// one component and one save path.
+// The one window for a task, new or old. Every way in (the overview, a panel
+// in a note, a query result, the slash menu, the command palette, the daily
+// note) sends the same event, so there is one component and one save path.
 
 export const NEW_TASK_EVENT = "frostflake:new-task";
 export const TASKS_CHANGED_EVENT = "frostflake:tasks-changed";
 
-export function openTaskDialog(detail?: { target?: string }): void {
-  window.dispatchEvent(new CustomEvent(NEW_TASK_EVENT, { detail: detail ?? {} }));
+export type TaskDialogRequest = {
+  /** The task to edit; without one the window makes a new task. */
+  task?: VaultTask;
+  /** How its note is written; the shared way when left out. */
+  actions?: TaskActions;
+  /** What a new task starts with. */
+  draft?: Partial<TaskDraft>;
+  /** Puts the finished line somewhere else than at the end of a note (the slash menu: at the caret). */
+  insert?: (line: string) => void;
+  /** The window is gone, with or without a task. */
+  closed?: () => void;
+};
+
+export function openTaskDialog(detail: TaskDialogRequest = {}): void {
+  window.dispatchEvent(new CustomEvent(NEW_TASK_EVENT, { detail }));
 }
 
-export function TaskDialog({ host, canWrite }: { host: NoteHost; canWrite: boolean }) {
+export function TaskDialog({ quick }: {
+  /** The small form a phone opens first. */
+  quick?: (done: () => void) => ReactNode;
+}) {
+  const phone = useIsMobile();
+  const small = useRef(false);
+  small.current = phone && !!quick;
+  const [quickly, setQuickly] = useState(false);
+  const store = useTaskStore();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [value, setValue] = useState<TaskDialogValue>(EMPTY_TASK_DIALOG);
+  const [request, setRequest] = useState<TaskDialogRequest | null>(null);
+  const [draft, setDraft] = useState<TaskDraft>(EMPTY_DRAFT);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [field, setField] = useState<{ id: TaskField; at: Box } | null>(null);
+  const [paths, setPaths] = useState<string[]>([]);
   const { settings } = useSettings();
+  usePhoneLayer(request !== null, () => close());
 
   useEffect(() => {
     const open = (event: Event) => {
-      const detail = (event as CustomEvent<{ target?: string }>).detail;
-      setValue({ ...EMPTY_TASK_DIALOG, target: detail?.target ?? "" });
+      const detail = (event as CustomEvent<TaskDialogRequest>).detail ?? {};
+      if (small.current && !detail.task && !detail.draft && !detail.insert) { setQuickly(true); return; }
+      setRequest(detail);
+      setDraft(detail.task ? draftOf(detail.task) : { ...EMPTY_DRAFT, ...detail.draft });
       setError("");
-      dialog.current?.showModal();
+      setField(null);
+      if (!dialog.current?.open) dialog.current?.showModal();
     };
     window.addEventListener(NEW_TASK_EVENT, open);
     return () => window.removeEventListener(NEW_TASK_EVENT, open);
   }, []);
+  useEffect(() => () => request?.closed?.(), [request]);
+  const choosesNote = request !== null && !request.task && !request.insert;
+  const { host } = store ?? {};
+  useEffect(() => {
+    if (!choosesNote || !host) return;
+    let live = true;
+    void host.listPaths().then((all) => { if (live) setPaths(all.filter((path) => /\.md$/i.test(path))); }, () => {});
+    return () => { live = false; };
+  }, [choosesNote, host]);
 
-  function change<K extends keyof TaskDialogValue>(key: K, next: TaskDialogValue[K]) {
-    setValue((current) => ({ ...current, [key]: next }));
+  function close() {
+    dialog.current?.close();
+    setRequest(null);
+    setField(null);
   }
+  if (!store) return null;
+  const { task } = request ?? {};
+  const actions = request?.actions ?? store.actions;
+  const { canWrite } = store;
+  const change = (part: Partial<TaskDraft>) => setDraft((current) => ({ ...current, ...part }));
 
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (saving || !canWrite || !host.addTask || !value.text.trim()) return;
+  async function save() {
+    if (saving || !canWrite || !draft.text.trim()) return;
     setSaving(true);
     setError("");
     try {
-      const composed = composeDialogTask(value, localDate(new Date()));
-      if ("error" in composed) { setError(composed.error); return; }
-      const today = localDate(new Date());
-      const receipt = await host.addTask(composed.text, value.target.trim() || undefined,
-        dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings }));
-      if (composed.status !== "open") {
-        // The append receipt points at the insertion, not at the checkbox
-        // line: find the written line's byte range in the note we just saved.
-        const latest = await host.readNote(receipt.path);
-        const written = composed.text.split(/\s+/).filter(Boolean).join(" ");
-        const range = taskLineRange(latest.source, written);
-        if (!range) { setError(t("tasks.dialogNotFound", "The task was added, but its status could not be set. Set it in the task view.")); return; }
-        const created: VaultTask = {
-          path: receipt.path, revision: latest.revision, line: 0,
-          start_byte: range.start, end_byte: range.end,
-          status: "open", text: written, tags: [],
-        };
-        const outcome = await setTaskStatus(host, created, composed.status, today);
-        if (outcome === "conflict") { setError(t("tasks.dialogConflict", "The note changed while saving; nothing was changed. Try again.")); return; }
-      }
-      dialog.current?.close();
-      window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT));
+      if (task) await saveOld(task);
+      else await saveNew();
     } catch (problem) {
-      setError(errorMessage(problem));
+      setError(messageOf(problem));
     } finally {
       setSaving(false);
     }
   }
 
-  const label = t("tasks.newDialog", "New task");
-  return (
-    <dialog ref={dialog} className="new-object task-dialog" aria-label={label}
-      onClose={() => setError("")} onCancel={(event) => { if (saving) event.preventDefault(); }}>
-      <form className="new-object-box" onSubmit={(event) => void save(event)}>
-        <h2>{label}</h2>
-        <label>{t("tasks.newText", "Task text")}
-          <textarea autoFocus rows={3} required value={value.text} disabled={saving}
-            onChange={(event) => change("text", event.currentTarget.value)} />
-        </label>
-        <div className="task-dialog-grid">
-          <label>{t("tasks.newStatus", "Status")}
-            <select aria-label={t("tasks.newStatus", "Status")} value={value.status} disabled={saving}
-              onChange={(event) => change("status", event.currentTarget.value)}>
-              {TASK_DIALOG_STATUSES.map((status) => (
-                <option key={status.id} value={status.id}>{t(`tasks.status.${status.id}`, status.label)}</option>
-              ))}
-            </select>
-          </label>
-          <label>{t("tasks.newPriority", "Priority")}
-            <select aria-label={t("tasks.newPriority", "Priority")} value={value.priority} disabled={saving}
-              onChange={(event) => change("priority", event.currentTarget.value)}>
-              <option value="">{t("tasks.noPriority", "No priority")}</option>
-              <option value="highest">{t("tasks.priority.highest", "Highest")}</option>
-              <option value="high">{t("tasks.priority.high", "High")}</option>
-              <option value="medium">{t("tasks.priority.medium", "Medium")}</option>
-              <option value="low">{t("tasks.priority.low", "Low")}</option>
-              <option value="lowest">{t("tasks.priority.lowest", "Lowest")}</option>
-            </select>
-          </label>
-          <label>{t("tasks.newDue", "Due date")}
-            <input value={value.due} disabled={saving} placeholder={t("tasks.dateHint", "tomorrow, fri, next week…")}
-              onChange={(event) => change("due", event.currentTarget.value)} />
-          </label>
-          <label>{t("tasks.newScheduled", "Scheduled")}
-            <input value={value.scheduled} disabled={saving} placeholder={t("tasks.dateHint", "tomorrow, fri, next week…")}
-              onChange={(event) => change("scheduled", event.currentTarget.value)} />
-          </label>
-          <label>{t("tasks.newStart", "Start")}
-            <input value={value.start} disabled={saving} placeholder={t("tasks.dateHint", "tomorrow, fri, next week…")}
-              onChange={(event) => change("start", event.currentTarget.value)} />
-          </label>
-          <label>{t("tasks.newRepeat", "Repeat")}
-            <input value={value.repeat} disabled={saving} placeholder={t("tasks.repeatHint", "every week")}
-              onChange={(event) => change("repeat", event.currentTarget.value)} />
-          </label>
-          <label>{t("tasks.newTarget", "Note")}
-            <input value={value.target} disabled={saving} placeholder={t("tasks.newTargetHint", "Today’s daily note")}
-              onChange={(event) => change("target", event.currentTarget.value)} />
-          </label>
+  async function saveOld(old: VaultTask) {
+    const edit = draftChange(old, draft);
+    let current: VaultTask | null = old;
+    if (edit) {
+      const outcome = await actions.save(old, edit);
+      if (outcome !== "saved") { if (outcome === "conflict") setError(t("tasks.conflictOpen", "The note changed in the meantime. Close this window and open the task again.")); return; }
+    }
+    for (const other of draft.waits) {
+      if (edit || other !== draft.waits[0]) current = current && await actions.refresh(current, edit?.text ?? undefined);
+      if (!current || await actions.waitFor(current, other, store!.tasks) === "conflict") break;
+    }
+    close();
+  }
+
+  async function saveNew() {
+    const ids: string[] = [];
+    for (const other of draft.waits) {
+      const id = await store!.actions.idOf(other, store!.tasks);
+      if (id) ids.push(id);
+    }
+    const { text, details } = draftDetails(draft, ids);
+    const today = localDate(new Date());
+    if (request?.insert) {
+      request.insert(await store!.host.newTaskLine!(text, details, store!.filter, today));
+      close();
+      return;
+    }
+    const target = draft.target.trim();
+    const receipt = await store!.host.addTask!(text, target ? notePath(target) : undefined,
+      dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings }), details);
+    close();
+    window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path: receipt.path } }));
+    taskNotice({ text: addedTo(receipt.path, !target) });
+  }
+
+  const text = (id: TaskField): string | null => {
+    const day = (value?: string) => (value ? dateLabel(value, store.today) : null);
+    switch (id) {
+      case "due": return day(draft.due);
+      case "scheduled": return day(draft.scheduled);
+      case "start": return day(draft.start);
+      case "repeat": return draft.repeat ?? null;
+      case "onCompletion": return draft.on_completion === "delete" ? t("tasks.deleteDone", "Delete it from the note") : null;
+      case "dependsOn": {
+        const names = [...draft.depends_on.map((own) => store.tasks.find((other) => other.id === own))
+          .map((other) => (other ? plainTitle(other) : t("tasks.missingTask", "A task that is gone"))), ...draft.waits.map(plainTitle)];
+        return names.length ? names.join(", ") : null;
+      }
+      default: return null;
+    }
+  };
+  const empty: Partial<Record<TaskField, string>> = {
+    due: t("tasks.pickDay", "Pick a day"), scheduled: t("tasks.pickDay", "Pick a day"), start: t("tasks.pickDay", "Pick a day"),
+    repeat: t("tasks.noRepeat", "Does not repeat"), dependsOn: t("tasks.waitsNothing", "Nothing"), onCompletion: t("tasks.keepDone", "Keep it in the note"),
+  };
+  const openField = (id: TaskField) => (event: MouseEvent<HTMLElement>) => setField({ id, at: boxOf(event.currentTarget) });
+  const label = task ? t("tasks.editTask", "Edit task") : t("tasks.newDialog", "New task");
+  const rows: TaskField[] = ["due", "scheduled", "start", "repeat", "dependsOn", ...(task?.object ? [] : ["onCompletion" as const])];
+  return <>
+    {quickly && <PhoneSheet title={t("tasks.newDialog", "New task")} className="task-quick-sheet" onClose={() => setQuickly(false)}>{quick?.(() => setQuickly(false))}</PhoneSheet>}
+    <dialog ref={dialog} className="task-dialog" aria-label={label} onClose={() => { setRequest(null); setField(null); }}
+      onCancel={(event) => { if (saving) event.preventDefault(); }}
+      onPointerDown={(event) => { if (event.target === event.currentTarget && !saving && !(task ? draftChange(task, draft) : draft.text.trim())) close(); }}>
+      {request && <form className="task-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <span className="sheet-grip" aria-hidden="true" />
+        <header>
+          <StatusMark status={draft.status} />
+          <textarea className="task-form-title" autoFocus={!task} rows={1} required aria-label={t("tasks.name", "Task name")} disabled={saving || !canWrite}
+            placeholder={t("tasks.nameHint", "What needs doing?")} value={draft.text}
+            onChange={(event) => change({ text: event.currentTarget.value.replace(/\n/g, " ") })}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void save(); } }} />
+          <button type="button" className="icobtn" aria-label={t("common.close", "Close")} disabled={saving} onClick={close}><Icon name="x" /></button>
+        </header>
+        <fieldset disabled={saving || !canWrite}>
+          <legend>{t("tasks.field.status", "Status")}</legend>
+          <div className="seg" role="radiogroup" aria-label={t("tasks.field.status", "Status")}>
+            {statusChoices(draft.status).map((status) => <button key={status.id} type="button" role="radio" aria-checked={statusInfo(draft.status).id === status.id}
+              aria-pressed={statusInfo(draft.status).id === status.id} onClick={() => change({ status: status.id })}>{status.label}</button>)}
+          </div>
+        </fieldset>
+        <fieldset disabled={saving || !canWrite}>
+          <legend>{t("tasks.field.priority", "Priority")}</legend>
+          <div className="seg" role="radiogroup" aria-label={t("tasks.field.priority", "Priority")}>
+            {[{ id: undefined, label: t("tasks.priority.none", "None") }, ...[...PRIORITIES].reverse()].map(({ id, label: name }) =>
+              <button key={name} type="button" role="radio" aria-checked={draft.priority === id} aria-pressed={draft.priority === id} onClick={() => change({ priority: id })}>{name}</button>)}
+          </div>
+        </fieldset>
+        <div className="task-form-grid">
+          {rows.map((id) => <div className="task-form-field" key={id}>
+            <span id={`task-field-${id}`}>{fieldInfo(id).label}</span>
+            <button type="button" data-field={id} aria-labelledby={`task-field-${id} task-value-${id}`} disabled={saving || !canWrite} onClick={openField(id)}>
+              <Icon name={fieldInfo(id).icon} /><span id={`task-value-${id}`} className={text(id) === null ? "none" : undefined}>{text(id) ?? empty[id]}</span><Icon name="down" />
+            </button>
+          </div>)}
         </div>
-        {error && <p role="alert" className="task-dialog-error">{error}</p>}
-        <div className="actions">
-          <button type="submit" disabled={!canWrite || !value.text.trim() || saving}>
-            {saving ? t("common.saving", "Saving…") : t("tasks.add", "Add task")}
-          </button>
-          <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>
-            {t("common.cancel", "Cancel")}
+        <div className="task-form-field">
+          <span id="task-field-tags">{t("tasks.field.tags", "Tags")}</span>
+          <button type="button" data-field="tags" aria-labelledby="task-field-tags task-value-tags" disabled={saving || !canWrite} onClick={openField("tags")}>
+            <span id="task-value-tags" className="tchips">{draft.tags.map((tag) => <span key={tag} className="tchip tag"><Icon name="hash" />{tag}</span>)}
+              <span className="none">{t("tasks.addTag", "Add a tag")}</span></span>
           </button>
         </div>
-      </form>
+        {choosesNote && <label className="task-form-field"><span>{t("tasks.newTarget", "Note")}</span>
+          <input list="task-notes" value={draft.target} disabled={saving} placeholder={t("tasks.newTargetHint", "Today’s daily note")}
+            onChange={(event) => change({ target: event.currentTarget.value })} />
+          <datalist id="task-notes">{paths.slice(0, 2000).map((path) => <option key={path} value={path} />)}</datalist></label>}
+        {task && <div className="task-form-object"><Icon name="objects" />
+          <span>{task.object ? t("tasks.isObject", "This task is an object with a page of its own.") : t("tasks.isLine", "This task is a line in {note}.", { note: noteName(task.path) })}</span>
+          {task.object ? <button type="button" className="secondary" onClick={() => { close(); store.open(task); }}>{t("tasks.openPage", "Open")}</button>
+            : canWrite && host?.convertTask && <button type="button" className="secondary" disabled={saving || draftChange(task, draft) !== null}
+              title={draftChange(task, draft) ? t("tasks.saveFirst", "Save your changes first.") : undefined}
+              onClick={() => { close(); void actions.convert(task); }}>{t("tasks.convert", "Turn into an object")}</button>}
+        </div>}
+        {error && <p role="alert" className="tproblem">{error}</p>}
+        <footer>
+          {task && canWrite && <button type="button" className="ghost danger" disabled={saving} onClick={() => { close(); void actions.remove(task); }}><Icon name="trash" />{t("tasks.delete", "Delete")}</button>}
+          <span className="grow" />
+          {task && !task.object && <button type="button" className="ghost" disabled={saving} onClick={() => { close(); store.open(task); }}>{t("tasks.openIn", "Open in {note}", { note: noteName(task.path) })}</button>}
+          <button type="submit" disabled={!canWrite || !draft.text.trim() || saving}>
+            {saving ? t("common.saving", "Saving…") : task ? t("common.save", "Save") : t("tasks.add", "Add task")}</button>
+        </footer>
+        {field && <FieldPopover field={field.id} at={field.at} task={task} object={!!task?.object} value={draft} onField={(id) => setField({ ...field, id })}
+          onClose={() => setField(null)} onChange={(edit) => setDraft((current) => draftWith(current, edit))}
+          onWait={(other) => setDraft((current) => (other.id ? { ...current, depends_on: [...current.depends_on, other.id] }
+            : current.waits.some((own) => taskKey(own) === taskKey(other)) ? current : { ...current, waits: [...current.waits, other] }))} />}
+      </form>}
     </dialog>
-  );
+  </>;
+}
+
+function notePath(typed: string): string {
+  return /\.md$/i.test(typed) ? typed : `${typed}.md`;
 }

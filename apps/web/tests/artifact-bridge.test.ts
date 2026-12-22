@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createArtifactBridge } from "../../../packages/ui/src/artifact-bridge.ts";
 
-/** The Hearth Tasks card sends `sort by due asc`; the core parser accepts the
- *  direction before the field. The bridge must adapt the query and surface the
- *  host's shaped failure instead of the generic "Bridge request failed.". */
+/** The core reads a query as the card wrote it; the bridge must not reword it,
+ *  and it surfaces the host's shaped failure instead of the generic
+ *  "Bridge request failed.". */
 function bridge(queryTasks: (source: string) => Promise<unknown>) {
   return createArtifactBridge({
     host: {
@@ -24,11 +24,11 @@ function bridge(queryTasks: (source: string) => Promise<unknown>) {
 const request = { type: "query" as const, name: "tasks" as const, args: { query: "not done\nsort by due asc" } };
 const context = { trustedGesture: true };
 
-test("task queries accept the Hearth template's trailing sort direction", async () => {
+test("a card's task query reaches the core word for word", async () => {
   const seen: string[] = [];
   const result = await bridge(async (source) => { seen.push(source); return { tasks: [] }; }).dispatch(request, context);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(seen[0], "not done\nsort by asc due", JSON.stringify(seen));
+  assert.equal(seen[0], "not done\nsort by due asc", JSON.stringify(seen));
 });
 
 test("a shaped host failure reaches the card with its own message", async () => {

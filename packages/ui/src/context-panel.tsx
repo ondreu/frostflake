@@ -11,6 +11,7 @@ import { storeSections, usePanelSections } from "./panel-sections";
 import { attachmentKind, fileBacklinkRows, fileSize, modifiedTime, type FileBacklinkRow } from "./attachment-info";
 export { CustomiseSections } from "./panel-sections";
 import { useSettings } from "./settings";
+import { useNoteWords } from "./task-parts";
 
 type Similar = { path: string; score: number }[];
 
@@ -25,9 +26,10 @@ function Snippet({ context }: { context: BacklinkContext }) {
   const text = context.context;
   const start = Math.max(0, Math.min(context.highlight.utf16_start, text.length));
   const end = Math.max(start, Math.min(context.highlight.utf16_end, text.length));
+  const words = useNoteWords();
   if (!text.trim()) return null;
   return <p className="ctx-snippet">
-    {text.slice(0, start)}<mark>{text.slice(start, end)}</mark>{text.slice(end)}
+    {words(text.slice(0, start))}<mark>{text.slice(start, end)}</mark>{words(text.slice(end))}
   </p>;
 }
 

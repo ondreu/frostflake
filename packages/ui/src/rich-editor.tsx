@@ -9,7 +9,7 @@ import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
 import { typeWord } from "./object-props.ts";
-import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 
 /** One-time table calculations stay with their table, not in Comments. */
 const isTableFormula = (text: string): boolean => /^\s*=[A-Za-z]+\([^)]*\)\s*$/.test(text);
@@ -20,7 +20,10 @@ import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
-import { foldCompletion, localDate } from "./tasks-model";
+import { invertPatches } from "./history";
+import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
+import { TaskObjectBar, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
+import { attachTasks, continuation, foldCompletion, localDate, soleLink } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
@@ -37,7 +40,7 @@ import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, InlineView, SoleLinkContext, TableGrid, type PartsContext } from "./preview-parts";
 import { CsvFenceView } from "./sheet";
 import { changedEmbed, type EmbedChange } from "./embed-edit";
 import { EmbedActionsContext, EmbedPlaceContext, type EmbedActions, type EmbedPlace } from "./embed-frame";
@@ -119,6 +122,8 @@ type Env = {
   /** The note is a template: the words shown for {{title}} and {{date}}. */
   blanks?: Record<string, string>;
   host: NoteHost;
+  /** The vault's tasks; null where a note's checkboxes are only checkboxes. */
+  tasks: TaskStore | null;
   canWrite: boolean;
   /** Stable vault identity from the host; scopes unload-safe device storage. */
   vaultKey?: string;
@@ -492,6 +497,8 @@ type ViewState = {
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   editCells: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
   waitForTableWrites: () => Promise<void>;
+  /** Task actions that write through this editor, so words being typed are saved first. */
+  taskActions: TaskActions | null;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
   /** Table→CSV writes go through the controller so the open note follows the file. */
@@ -521,7 +528,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   const synthetic = kind === "footnote_definition" || kind === "math_block";
   const unit = synthetic
     ? view.units.find((u) => u.hash === node.attrs.hash) ?? view.unitAt(getPos())
-    : view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && u.kind === kind) ?? null;
+    : view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && (u.kind === kind || kind === "task")) ?? null;
   const text = (start: number, end: number) => visibleOf(view.bytes, start, end);
   let body: ReactNode = null;
   /** An embed drawn in this block, by its bytes from `from` on. */
@@ -531,7 +538,12 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       return spot && embedActions(embed, (change) => view.changeEmbed(getPos, spot, change, unit), () => view.openSource(unit));
     } : null;
   if (unit) {
-    if (kind === "table") {
+    if (kind === "task") {
+      const rest = unit.vaultTask ? continuation(unit) : [];
+      body = unit.vaultTask && view.taskActions && <TaskPanel task={unit.vaultTask} actions={view.taskActions} canWrite={view.canWrite}
+        title={unit.titleInline && <InlineView nodes={unit.titleInline} ctx={view.parts} />}
+        extra={rest.length > 0 && <InlineView nodes={rest} ctx={view.parts} />} />;
+    } else if (kind === "table") {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
@@ -553,7 +565,8 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
     }
   }
   return (
-    <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind}>
+    <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind}
+      style={kind === "task" && unit?.level ? { paddingLeft: indentFor("list_item", unit.level) } : undefined}>
       {body}
     </NodeViewWrapper>
   );
@@ -575,7 +588,9 @@ function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   }, [embed, canWrite, getPos, inline]);
   const content: ReactNode = inline.t === "text" ? inline.text : inline.t === "code" ? <code>{inline.text}</code>
     : view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
-  return <NodeViewWrapper as="span"><EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></NodeViewWrapper>;
+  const alone = inline.t === "wikilink" && soleLink(view?.unitAt(getPos())?.inline ?? []);
+  return <NodeViewWrapper as="span"><SoleLinkContext.Provider value={alone}>
+    <EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></SoleLinkContext.Provider></NodeViewWrapper>;
 }
 
 /** What an embed's bar may do, given how its text is changed. */
@@ -633,6 +648,8 @@ class NoteController {
   private rejectedNotice = false;
   /** True while Escape's own blur (after its flush) is in flight. */
   private blurredByEscape = false;
+  /** The task window is open for a line at the caret. A save now would drop the empty line it goes to. */
+  private awaitingTask = false;
   /** Undo/redo of saved edits (slice 5); see history.ts. Forgetten on a note switch. */
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
@@ -699,7 +716,7 @@ class NoteController {
         }
         this.updateMenu();
       },
-      onSelectionUpdate: () => { this.updateMenu(); this.env.changed(); },
+      onSelectionUpdate: () => { this.updateMenu(); this.env.changed(); this.settleTasks(); },
       onBlur: ({ event }) => {
         // A touch tap may focus a menu button; that must not dismiss the card
         // before its click handler picks the item.
@@ -708,7 +725,8 @@ class NoteController {
         // Escape blurs only after its flush settles; a blur flush here would
         // queue a second save that re-captures the still-unsaved pending
         // node and reports it lost (WEB-02). The queued save covers this blur.
-        if (!this.blurredByEscape) void this.flush({ group: true });
+        if (!this.blurredByEscape && !this.awaitingTask) void this.flush({ group: true });
+        this.settleTasks();
       },
     });
   }
@@ -1699,9 +1717,16 @@ class NoteController {
 
   // ---- Building nodes and syncing the document -----------------------------
 
-  private build(unit: Unit, bytes: Uint8Array, displayMarker = ""): { node: PMNode; entry: Entry } | null {
+  /** `typing` keeps a task's line as text while the caret is still in it. */
+  private build(unit: Unit, bytes: Uint8Array, displayMarker = "", typing = false): { node: PMNode; entry: Entry } | null {
     const schema = this.editor.schema;
     if (unit.kind === "bom" || unit.kind === "blank" || unit.kind === "frontmatter") return null;
+    if (unit.vaultTask && !typing) {
+      return {
+        node: schema.nodes.atomUnit.create({ kind: "task", hash: unit.hash }),
+        entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
+      };
+    }
     if (unit.kind === "quote" && calloutSource(visibleOf(bytes, unit.start, unit.end))) {
       return {
         node: schema.nodes.atomUnit.create({ kind: "callout", hash: unit.hash }),
@@ -1870,6 +1895,10 @@ class NoteController {
     oldDoc.forEach((node) => { oldNodes.push(node); });
     const oldEntries = this.entries;
     const discard = options.discard ?? new Set<Entry>();
+    // A line that has just become a task stays text until the caret leaves it.
+    const typed = this.base?.path === snapshot.path && editor.view.hasFocus() && editor.state.selection.$from.depth === 1
+      ? oldEntries[editor.state.selection.$from.index(0)] : undefined;
+    const typing = typed?.kind === "text" && typed.map ? trackSpan(units, typed.map)?.first ?? -1 : -1;
     this.base = { path: snapshot.path, source: snapshot.source, revision: snapshot.revision, bytes, units };
 
     // Dirty nodes and non-empty pending nodes are the editor's own text: they stay.
@@ -1939,7 +1968,7 @@ class NoteController {
         slots.push({ node: keep.node, entry: keep.entry, first: u, last: keep.last, pendings: [], beforePendings: [] });
         return;
       }
-      const made = this.build(unit, bytes, markers[u]);
+      const made = this.build(unit, bytes, markers[u], u === typing);
       if (made) slots.push({ node: made.node, entry: made.entry, first: u, last: u, pendings: [], beforePendings: [] });
     });
 
@@ -2078,13 +2107,160 @@ class NoteController {
     return found ? byte + (found.start - entry.unit.start) : undefined;
   }
 
+  /** The task this note itself is, when it is one. */
+  objectTask: VaultTask | null = null;
+
+  /** The note's units, its tasks marked. */
+  private async unitsOf({ source, path, revision }: Snapshot): Promise<Unit[]> {
+    const { host, tasks } = this.env;
+    const units = await host.blocks(source);
+    if (!tasks || host.cardOnly || !host.noteTasks) { this.objectTask = null; return units; }
+    try {
+      const object = /^\ufeff?---/.test(source)
+        ? (await host.noteTasks(source, path, tasks.filter)).find((task) => task.object) : undefined;
+      this.objectTask = object ? { ...object, revision } : null;
+      return await attachTasks(host, units, source, path, revision, tasks.filter);
+    } catch (error) {
+      // The note itself must open even when its tasks cannot be read.
+      this.env.onStatus(errorMessage(error));
+      return units;
+    }
+  }
+
+  /** Reads the tasks again, once the vault's settings say what a task is. */
+  refreshTasks(): void {
+    void this.enqueue(async () => {
+      await this.save();
+      const { base } = this;
+      if (!base) return;
+      this.sync({ path: base.path, source: base.source, revision: base.revision }, await this.unitsOf(base));
+    });
+  }
+
+  private settling = false;
+
+  /** Draws the panel of a task whose line was typed, once the caret has left it. */
+  private settleTasks(): void {
+    const left = () => {
+      const at = this.editor.view.hasFocus() ? this.editor.state.selection.$from.index(0) : -1;
+      return this.entries.filter((entry, index) => entry.kind === "text" && entry.unit?.vaultTask && index !== at);
+    };
+    if (this.settling || left().length === 0) return;
+    this.settling = true;
+    void this.enqueue(async () => {
+      await this.save();
+      if (!this.composing) this.syncUnchanged(new Set(left()));
+    }).finally(() => { this.settling = false; });
+  }
+
+  /** Runs a task's write after what is being typed; its refusal goes to the caller. */
+  private async taskJob<T>(job: (base: Base) => Promise<T>): Promise<T> {
+    const done = await this.enqueue(async () => {
+      try {
+        await this.save();
+        if (!this.base) throw new Error(t("tasks.noNote", "The note is not open."));
+        return { value: await job(this.base) };
+      } catch (error) {
+        return { error };
+      }
+    });
+    if (!done || "error" in done) throw done?.error;
+    return done.value;
+  }
+
+  private taskIn(base: Base, task: VaultTask): VaultTask | null {
+    const own = base.units.flatMap((unit) => unit.vaultTask ?? []);
+    return sameTask(this.objectTask ? [...own, this.objectTask] : own, task);
+  }
+
+  /** Writes tasks of the open note; tasks of other notes go to the shared writer. */
+  readonly taskWriter: TaskWriter = {
+    changed: (path) => {
+      if (path === this.base?.path) {
+        void this.enqueue(async () => {
+          const latest = await this.env.host.readNote(path);
+          if (latest.revision !== this.base?.revision) await this.adopt(latest);
+        });
+      }
+      this.env.tasks?.actions.writer.changed(path);
+    },
+    moved: (from, to) => this.env.tasks?.actions.writer.moved?.(from, to),
+    settle: (task) => task.path !== this.base?.path ? this.env.tasks!.actions.writer.settle(task)
+      : this.taskJob(async (base) => this.taskIn(base, task)),
+    write: (task, plan) => task.path !== this.base?.path ? this.env.tasks!.actions.writer.write(task, plan)
+      : this.taskJob((base) => this.writeTask(base, task, plan)),
+  };
+
+  private async writeTask(base: Base, task: VaultTask, plan: TaskPlan): Promise<Written> {
+    const found = this.taskIn(base, task);
+    if (!found) return { outcome: "conflict" };
+    const patches = await plan(base.source, found);
+    if (!patches) return { outcome: "unchanged" };
+    const saved = await this.writePlanned(base, patches);
+    if (!saved) return { outcome: "conflict" };
+    const inverse = invertPatches(base.bytes, patches);
+    return { outcome: "saved", undo: () => this.taskJob(async (now) =>
+      now.revision === saved.revision && await this.writePlanned(now, inverse) !== null) };
+  }
+
+  /** One write at the base revision, kept as one undo step; null when the note changed elsewhere. */
+  private async writePlanned(base: Base, patches: Patch[]): Promise<Snapshot | null> {
+    const { host } = this.env;
+    let saved: Snapshot;
+    try {
+      saved = await host.editNote({ path: base.path, revision: base.revision, patches });
+    } catch (error) {
+      const problem = error as { kind?: string; recovery_id?: string } | null;
+      if (problem?.recovery_id) this.env.onRecovery(problem.recovery_id);
+      if (problem?.kind !== "conflict") throw error;
+      await this.adopt(await host.readNote(base.path));
+      return null;
+    }
+    this.history.record(base.source, saved.source, Date.now(), false);
+    await this.adopt(saved);
+    this.env.tasks?.actions.writer.changed(base.path);
+    return saved;
+  }
+
+  /** An ordinary checkbox becomes a task: the core adds what marks it as one. */
+  makeTask(unit: Unit): void {
+    const { host, tasks } = this.env;
+    if (!tasks || !host.planTaskEdit) return;
+    void this.taskJob(async (base) => {
+      const current = findUnit(base.units, unit.hash, unit.start);
+      if (!current?.task) return;
+      const patch = await host.planTaskEdit!(base.source, firstLine(base.bytes, current), { kind: "make_task", filter: tasks.filter });
+      if (patch) await this.writePlanned(base, [patch]);
+    }).catch((error) => this.env.onStatus(errorMessage(error)));
+  }
+
+  /** Puts a finished task line where the caret is. */
+  insertTask(line: string): void {
+    this.awaitingTask = false;
+    if (this.editor.isDestroyed) return;
+    const { state, view } = this.editor;
+    const { selection } = state;
+    const { attrs, content } = selection.$from.parent;
+    // Inside a list the line's own marker, and in a checkbox its box, is already there.
+    if (selection.$from.depth === 1 && attrs.kind === "list_item") {
+      this.insertFormatted(line.replace(attrs.checked === null ? /^- / : /^- \[.\] /, ""));
+    } else if (this.env.canWrite && this.inOneBlock(selection)) {
+      // A line of its own: an empty line apart from the text it was asked for in.
+      const before = selection.$from.parentOffset > 0 ? "\n\n" : "";
+      const after = selection.$to.parentOffset < content.size ? "\n\n" : "";
+      view.dispatch(state.tr.insertText(`${before}${line}${after}`, selection.from, selection.to));
+      void this.flush();
+    }
+    this.editor.commands.blur();
+  }
+
   /** Applies a newer note from outside: an edit that is open follows its unit, or its text is kept below. */
   async follow(snapshot: Snapshot): Promise<void> {
     if (this.base && snapshot.path !== this.base.path) this.history.clear();
     const seen = this.generation;
     let next: Unit[];
     try {
-      next = await this.env.host.blocks(snapshot.source);
+      next = await this.unitsOf(snapshot);
     } catch (error) {
       this.env.onStatus(errorMessage(error));
       return;
@@ -2105,7 +2281,7 @@ class NoteController {
 
   /** Applies a note this editor just wrote (or re-read) and tells the parent. */
   private async adopt(snapshot: Snapshot, options: SyncOptions = {}): Promise<void> {
-    const next = await this.env.host.blocks(snapshot.source);
+    const next = await this.unitsOf(snapshot);
     const discard = options.discard ?? new Set<Entry>();
     const lost = this.base ? this.relocate(next, discard) : [];
     this.sync(snapshot, next, { ...options, discard });
@@ -2182,7 +2358,7 @@ class NoteController {
   private scheduleSave(): void {
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
-      if (this.composing || this.editor.view.composing) {
+      if (this.composing || this.editor.view.composing || this.awaitingTask) {
         this.scheduleSave();
         return;
       }
@@ -2612,7 +2788,7 @@ class NoteController {
         this.syncUnchanged(discard);
         return;
       }
-      next = await host.blocks(snapshot.source);
+      next = await this.unitsOf(snapshot);
     }
 
     // The saved text: dirty nodes now follow the new bytes exactly.
@@ -2734,7 +2910,7 @@ class NoteController {
     let next: Unit[];
     try {
       latest = await this.env.host.readNote(base.path);
-      next = await this.env.host.blocks(latest.source);
+      next = await this.unitsOf(latest);
     } catch (error) {
       this.env.onStatus(errorMessage(error));
       return;
@@ -2893,13 +3069,7 @@ class NoteController {
       // continuation lines, so plan against its first line only. Ranges
       // here are UTF-8 bytes (units, patches, the core), never string
       // indices - find the line end in the raw bytes.
-      const itemStart = current.start;
-      let lineEnd = base.bytes.length;
-      for (let i = itemStart; i < base.bytes.length; i++) {
-        if (base.bytes[i] === 10) { lineEnd = i; break; }
-      }
-      if (lineEnd > itemStart && base.bytes[lineEnd - 1] === 13) lineEnd -= 1;
-      const itemRange = { start_byte: itemStart, end_byte: lineEnd };
+      const itemRange = firstLine(base.bytes, current);
       try {
         // The one completion semantics: mark + completion stamp, and the
         // next occurrence after a recurring line - planned by the core
@@ -2907,6 +3077,13 @@ class NoteController {
         const host = this.env.host;
         let patches: Patch[] | null = null;
         let spawned = false;
+        let kept = false;
+        if (!current.vaultTask && this.env.tasks && host.planTaskEdit) {
+          // An ordinary checkbox: its mark, and nothing written after it.
+          const patch = await host.planTaskEdit(base.source, itemRange, { kind: "check", done });
+          if (patch) await this.commitPatches(foldCompletion(patch, null, base.source), CONFLICT_TASK);
+          return;
+        }
         if (host.planTaskCompletion) {
           const wire = await host.planTaskCompletion(base.source, itemRange, done, today);
           if (!wire) return;
@@ -2914,11 +3091,12 @@ class NoteController {
             { startByte: wire.startByte, endByte: wire.endByte, replacement: wire.replacement },
             wire.nextLine ?? null, base.source);
           spawned = !!wire.nextLine;
+          kept = !!wire.nextKept;
         } else if (host.planTaskEdit) {
           const patch = await host.planTaskEdit(base.source, itemRange,
             { kind: "status", status: done ? "done" : "open", today });
           if (!patch) return;
-          patches = [patch];
+          patches = foldCompletion(patch, patch.nextLine, base.source);
         } else {
           return;
         }
@@ -2933,7 +3111,7 @@ class NoteController {
           } else if (done && !checked) {
             this.env.onStatus(t("tasks.donePlain", "Task done."));
           } else {
-            this.env.onStatus(t("tasks.reopened", "Task reopened."));
+            this.env.onStatus(kept ? nextKeptText() : t("tasks.reopened", "Task reopened."));
           }
         }
       } catch (error) {
@@ -3848,10 +4026,16 @@ class NoteController {
       this.closeMenu();
       return true;
     }
-    if (item.id === "new-task") {
+    if (item.id === "task") {
       this.menu = null;
-      openTaskDialog();
+      this.awaitingTask = true;
+      this.editor.view.dispatch(state.tr.delete(menu.from, menu.to));
       this.env.changed();
+      openTaskDialog({ insert: (line) => this.insertTask(line), closed: () => {
+        if (!this.awaitingTask) return;
+        this.awaitingTask = false;
+        if (!this.editor.isDestroyed) void this.flush();
+      } });
       return true;
     }
     if (item.id === ADD_AGENT) {
@@ -3871,15 +4055,6 @@ class NoteController {
     if (item.id === "code") {
       this.menu = { ...menu, kind: "languages", query: "", selected: 0 };
       this.env.changed();
-      return true;
-    }
-    // A slash Task carries the vault's filter tag, so editor capture
-    // lands in the Tasks view like an Add-task line does.
-    if (item.id === "task" && this.env.host.taskFilter) {
-      void this.env.host.taskFilter().then(
-        (filter) => this.insertMarkdown(insertFor(item, undefined, filter || undefined)),
-        () => this.insertMarkdown(insertFor(item)),
-      );
       return true;
     }
     if (item.id === "drawing" || item.id === "canvas") {
@@ -4024,6 +4199,14 @@ function positionAt(doc: PMNode, entries: Entry[], byte: number, bytes: Uint8Arr
     offset += node.nodeSize;
   }
   return null;
+}
+
+/** The line a list item starts on: tasks are planned on lines, and an item can go on below its own. */
+function firstLine(bytes: Uint8Array, unit: Unit): { start_byte: number; end_byte: number } {
+  let end = bytes.indexOf(10, unit.start);
+  if (end < 0) end = bytes.length;
+  if (end > unit.start && bytes[end - 1] === 13) end -= 1;
+  return { start_byte: unit.start, end_byte: end };
 }
 
 /** The document range that shows the bytes `start..end`: text to the character, other blocks whole. */
@@ -4175,13 +4358,14 @@ export default function RichEditor(props: PreviewProps) {
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
 
+  const store = useTaskStore();
   const templateType = props.objects?.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
   const env: Env = {
     blanks: templateType && {
       title: t("objects.blankTitle", "The name of the new {type} goes here", { type: typeWord(templateType) }),
       date: t("objects.blankDate", "the day it is made"),
     },
-    host, canWrite, vaultKey, onNote, onStatus, onRecovery, onFilesImported,
+    host, tasks: store, canWrite, vaultKey, onNote, onStatus, onRecovery, onFilesImported,
     onMermaidInserted: (index) => {
       // The save is async; wait for the fence to land before opening the
       // editor, so it reads the diagram the user just inserted.
@@ -4226,6 +4410,15 @@ export default function RichEditor(props: PreviewProps) {
   };
   const [controller] = useState(() => new NoteController(env));
   controller.env = env;
+  // The vault's settings are read after the first note opens; what a task is may then change.
+  const taskTag = store?.filter;
+  const drawnTag = useRef(taskTag);
+  useEffect(() => {
+    if (drawnTag.current === taskTag) return;
+    drawnTag.current = taskTag;
+    controller.refreshTasks();
+  }, [controller, taskTag]);
+  const taskActions = useMemo(() => (taskTag === undefined ? null : new TaskActions(host, controller.taskWriter, taskTag)), [host, controller, taskTag]);
   // The types can arrive after the text: draw the template's words then.
   const isTemplate = !!templateType;
   useEffect(() => {
@@ -4431,6 +4624,13 @@ export default function RichEditor(props: PreviewProps) {
       /** Block conversions plan their own patches; record them so Ctrl+Z works. */
       applyPatches: canWrite ? (patches) => controller.applyExternalPatches(patches) : undefined,
       onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
+      editBlock: canWrite ? (unit, value) => {
+        const now = controller.base;
+        if (!now) return Promise.resolve(false);
+        const raw = visibleRaw(now.bytes, unit.start, unit.end);
+        // A unit ends after the empty lines under it, and those stay.
+        return controller.editBlockSource(unit, raw, value + /(?:\n[ \t]*)*$/.exec(visible(raw))![0]);
+      } : undefined,
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
           if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));
@@ -4455,6 +4655,7 @@ export default function RichEditor(props: PreviewProps) {
         },
       } : undefined,
     },
+    taskActions,
     unitAt: (pos) => controller.unitAt(pos),
     onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
@@ -4469,7 +4670,7 @@ export default function RichEditor(props: PreviewProps) {
     changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
     openSource: openBlockSource,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook]);
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook, taskActions, store]);
 
   useEffect(() => {
     if (!mermaidVisual?.pending) return;
@@ -4524,6 +4725,7 @@ export default function RichEditor(props: PreviewProps) {
   const phoneType = phone ? declaredObjectType : null;
   const phoneChips = phone && !objectPage && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
     type={phoneType} onType={props.onChangeType} /> : null;
+  const taskBar = taskActions && controller.objectTask && <TaskObjectBar task={controller.objectTask} actions={taskActions} canWrite={canWrite} />;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
   // Finding 9: comments float beside the text, level with their anchors (a
   // rail in the doc's right margin); on a phone a marker in the margin opens
@@ -4601,6 +4803,7 @@ export default function RichEditor(props: PreviewProps) {
       hasUp: index > 0, hasDown: index + 1 < controller.entries.length,
       marked: pm?.type.name === "textUnit" && textAndMarks(pm).marks.some((key) => key !== "" && key !== ATOM_KEY),
       linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
+      task: nodeKind === "task", canBeTask: !!store && !entry.unit.vaultTask && !!entry.unit.task && !host.cardOnly,
     };
     let current: string | undefined;
     if (pm?.type.name === "textUnit") {
@@ -4739,6 +4942,7 @@ export default function RichEditor(props: PreviewProps) {
       </>, props.propertiesTarget) : null)
         : (phone && !objectPage) || !propertyCard || titleBlock ? null : objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       {!titleBlock && phoneChips}
+      {!titleBlock && taskBar}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
@@ -4755,6 +4959,7 @@ export default function RichEditor(props: PreviewProps) {
           {objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
         </div>, titleBlock)}
       {titleBlock && phoneChips && createPortal(phoneChips, titleBlock)}
+      {titleBlock && taskBar && createPortal(taskBar, titleBlock)}
       {canWrite && base && agentBlocks.length > 0 && <Suspense fallback={null}>
         <AgentLines host={host} path={note.path} blocks={agentBlocks} flush={() => controller.flush()} onStatus={onStatus} />
       </Suspense>}
@@ -4767,6 +4972,7 @@ export default function RichEditor(props: PreviewProps) {
             facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current}
             onStep={(plan) => controller.editBlockStructure(plan)}
             onClearFormatting={facts.marked ? () => controller.clearBlockMarks(unit) : undefined}
+            onMakeTask={facts.canBeTask ? () => controller.makeTask(unit) : undefined}
             onCopyLink={facts.linkTarget ? () => {
               void navigator.clipboard?.writeText(`[[${facts.linkTarget}]]`)
                 .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));

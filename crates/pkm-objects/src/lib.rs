@@ -16,7 +16,8 @@ pub mod seed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pkm_template::{LocalTime, VARIABLES, Vars, file_name_part, render, yaml_key, yaml_scalar};
+pub use pkm_template::LocalTime;
+use pkm_template::{VARIABLES, Vars, file_name_part, render, yaml_key, yaml_scalar};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -1476,8 +1477,7 @@ pub fn default_types() -> TypeSet {
                     default: None,
                     ..Default::default()
                 },
-                text("priority", "medium"),
-                checkbox("done", false),
+                text("priority", ""),
                 link("project", "Project"),
             ],
             view: BaseView::default(),
@@ -2183,7 +2183,6 @@ lead:
 
 ## Tasks
 
-- [ ] 
 ";
 
 const MEETING_TEMPLATE: &str = "\
@@ -2261,13 +2260,9 @@ frostflake:
     project: Project
 status: Todo
 due:
-priority: medium
-done: false
+priority:
 project:
 ---
 # {{title}}
 
-## Details
-
-- [ ] 
 ";

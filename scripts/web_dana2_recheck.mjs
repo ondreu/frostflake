@@ -291,17 +291,11 @@ try {
     } finally { await context.close(); }
   });
 
-  await check("Verify: Add task and slash New task open the same modal", async () => {
+  await check("Verify: the slash Task opens the one edit window", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
       const page = await openApp(context);
       await createNotebook(page);
-      await page.locator("button.tasks-open").click();
-      await page.getByRole("button", { name: "Add task", exact: true }).click();
-      const first = page.locator("dialog.new-object.task-dialog");
-      await first.waitFor();
-      const firstTitle = await first.locator("h2, h3").first().innerText();
-      await first.getByRole("button", { name: "Cancel", exact: true }).click();
       const paths = await page.evaluate(async () => await window.pkmSpike.host.listPaths());
       const start = paths.find((path) => /Start here\.md$/i.test(path));
       await openNote(page, start);
@@ -309,11 +303,10 @@ try {
       await para.click();
       await page.keyboard.press("End");
       await page.keyboard.press("Enter");
-      await page.keyboard.type("/new-task");
+      await page.keyboard.type("/task");
       await page.keyboard.press("Enter");
-      const second = page.locator("dialog.new-object.task-dialog");
-      await second.waitFor();
-      assert.equal(await second.locator("h2, h3").first().innerText(), firstTitle);
+      const dialog = page.locator("dialog.task-dialog[open]");
+      await dialog.waitFor();
       await capture(page, "verify_shared_task_modal");
     } finally { await context.close(); }
   });

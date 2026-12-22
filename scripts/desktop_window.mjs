@@ -1238,7 +1238,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await calendar.until("return document.querySelector('.task-query') !== null");
     let rows = 0;
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      rows = await calendar.run("return document.querySelectorAll('.task-query .task-query-row').length");
+      rows = await calendar.run("return document.querySelectorAll('.task-query .trow').length");
       if (rows) break;
       await new Promise((done) => setTimeout(done, 100));
     }
@@ -1247,7 +1247,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       await calendar.run("return [...document.querySelectorAll('.task-query .ttl')].map((node) => node.textContent)"),
       ["Desktop query task", "Other desktop task"]);
     assert.equal(await calendar.run("return document.querySelector('.task-query [role=checkbox]')?.getAttribute('aria-label')"),
-      "Desktop query task: Open");
+      "Desktop query task: To do");
     const todayIso = await calendar.run(`
       const now = new Date();
       return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
