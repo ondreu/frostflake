@@ -4,6 +4,7 @@
 // undoes one Keep this order edit. No vault data, no machine changes.
 //
 //   node scripts/desktop_grid_parity.mjs apps/desktop/src-tauri/target/debug/pkm-desktop
+import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,7 +41,7 @@ class Window {
   }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async click(element) {
-    await this.run("arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });", { [ELEMENT]: element });
+    await this.run(`${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`, { [ELEMENT]: element });
     await this.call("POST", `/element/${element}/click`, {});
   }
   async until(script, ...args) {

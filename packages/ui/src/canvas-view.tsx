@@ -3,8 +3,8 @@ import {
   type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent,
 } from "react";
 import {
-  GRID, NOTHING, anchor, bounds, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, fit,
-  gridSpacing, isSelected, movedWith, nearestSide, newCanvasId, nodeAt, parseCanvas, pendingEdgePath, rectBetween,
+  GRID, NOTHING, anchor, bounds, canvasColor, clickSelect, connectChange, deleteChanges, edgeCurve, edgeGeometry, edgeSides, fit,
+  gridSpacing, isSelected, movedWith, nearestSide, newCanvasId, nodeAt, parseCanvas, pendingEdgeCurve, pendingEdgePath, rectBetween,
   rectSelect, snapMove, snapResize, type Canvas, type CanvasNode, type Corner, type Guide, type Point, type Rect,
   type Selection, type Side,
 } from "./canvas";
@@ -15,6 +15,8 @@ import type { PartsContext } from "./preview-parts";
 import { useSettings } from "./settings";
 import { embedForUrl } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
+import { viewShowing, type GlideEdge, type View } from "./canvas-glide";
+import { useCanvasGlide, useViewGlide } from "./use-canvas-glide";
 import { CardMarkdown, FileCard, GroupBackground, fileName } from "./canvas-card";
 import {
   ColorSwatches, EdgeLabelField, LinkPicker, PathPicker, ToolButton,
@@ -82,7 +84,6 @@ function CardEditor({ host, canvasPath, id, text, onText, onDone }: {
 // that ignores the pointer until its card is selected, so dragging, panning
 // and zooming work over it.
 
-type View = { scale: number; x: number; y: number };
 /** A new node without its id and position, which addNode chooses. */
 type NodeKind = CanvasNewNode extends infer N ? N extends unknown ? Omit<N, "id" | "x" | "y"> : never : never;
 
@@ -147,6 +148,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
   const viewRef = useRef(view);
   viewRef.current = view;
+  const { jump, glide } = useViewGlide(viewRef, setView);
   /** Positions and sizes shown before the file has them. */
   const [drafts, setDrafts] = useState<Record<string, Rect>>({});
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
@@ -224,23 +226,26 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     openPath: (path: string) => onOpen(path),
   }), [host, note.path, settings.relativeDates, settings.loadRemote, onOpen, onStatus]);
 
-  const fitTo = (target: Rect | null) => {
+  const fitTo = (target: Rect | null, at: "glide" | "jump" = "glide") => {
     const element = frame.current;
-    if (element) setView(fit(target, element.clientWidth, element.clientHeight, 48));
+    if (!element) return;
+    const next = fit(target, element.clientWidth, element.clientHeight, 48);
+    if (at === "jump") jump(next);
+    else glide(() => next, 280);
   };
-  const fitView = () => fitTo(bounds(nodes));
+  const fitView = (at?: "jump") => fitTo(bounds(nodes), at);
   // Fit when the canvas opens and when the frame first gets its size; not
   // after each edit, so the view stays where the user put it.
   const fitted = useRef(false);
   useLayoutEffect(() => {
-    if (!fitted.current && nodes.length) { fitted.current = true; fitView(); }
+    if (!fitted.current && nodes.length) { fitted.current = true; fitView("jump"); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodes.length]);
   useEffect(() => {
     const element = frame.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     let first = true;
-    const observer = new ResizeObserver(() => { if (first) { first = false; fitView(); } });
+    const observer = new ResizeObserver(() => { if (first) { first = false; fitView("jump"); } });
     observer.observe(element);
     return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -256,15 +261,17 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     };
   }, []);
 
-  const zoom = useCallback((factor: number, at?: Point) => {
+  const zoom = useCallback((factor: number, at?: Point, by: "glide" | "jump" = "glide") => {
     const element = frame.current;
     const point = at ?? { x: (element?.clientWidth ?? 0) / 2, y: (element?.clientHeight ?? 0) / 2 };
-    setView((current) => {
+    const next = (current: View) => {
       const scale = Math.min(4, Math.max(0.05, current.scale * factor));
       const ratio = scale / current.scale;
       return { scale, x: point.x - (point.x - current.x) * ratio, y: point.y - (point.y - current.y) * ratio };
-    });
-  }, []);
+    };
+    if (by === "jump") jump(next);
+    else glide(next, 160);
+  }, [jump, glide]);
 
   const resetZoom = () => {
     const element = frame.current;
@@ -281,16 +288,21 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       if ((event.target as HTMLElement).closest(".canvas-popover, .canvas-text-editor")) return;
       event.preventDefault();
       const rect = element.getBoundingClientRect();
+      // A trackpad sends many small steps and is followed at once; a mouse
+      // wheel sends few large ones, and the view glides between them.
+      const notch = event.deltaMode !== 0 || Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) >= 50;
       if (event.ctrlKey || event.metaKey) {
-        zoom(Math.exp(-event.deltaY * 0.01), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+        zoom(Math.exp(-event.deltaY * 0.01), { x: event.clientX - rect.left, y: event.clientY - rect.top }, notch ? "glide" : "jump");
       } else {
         const [dx, dy] = event.shiftKey && event.deltaX === 0 ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
-        setView((current) => ({ ...current, x: current.x - dx, y: current.y - dy }));
+        const next = (current: View) => ({ ...current, x: current.x - dx, y: current.y - dy });
+        if (notch) glide(next, 140);
+        else jump(next);
       }
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
-  }, [zoom]);
+  }, [zoom, jump, glide]);
 
   const mounted = useRef(true);
   /** Every save of the card editor lands here; the canvas write follows a short pause. */
@@ -601,7 +613,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         const scale = Math.min(4, Math.max(0.05, start.view.scale * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, start.distance)));
         const origin = { x: start.center.x - rect.left, y: start.center.y - rect.top };
         const ratio = scale / start.view.scale;
-        setView({
+        jump({
           scale,
           x: origin.x - (origin.x - start.view.x) * ratio + (center.x - start.center.x),
           y: origin.y - (origin.y - start.view.y) * ratio + (center.y - start.center.y),
@@ -630,7 +642,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     held.moved = true;
     const options = { enabled: !event.altKey, threshold: SNAP / scale, grid: GRID };
     if (held.kind === "pan") {
-      setView({ ...held.view, x: held.view.x + event.clientX - held.x, y: held.view.y + event.clientY - held.y });
+      jump({ ...held.view, x: held.view.x + event.clientX - held.x, y: held.view.y + event.clientY - held.y });
       return;
     }
     const dx = (event.clientX - held.x) / scale;
@@ -753,7 +765,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       openCard(only.id, only.text);
     } else if (arrows[key]) {
       const [dx, dy] = arrows[key];
-      setView((current) => ({ ...current, x: current.x - dx * 60, y: current.y - dy * 60 }));
+      glide((current) => ({ ...current, x: current.x - dx * 60, y: current.y - dy * 60 }), 140);
     } else if (key === "+" || key === "=") zoom(1.25);
     else if (key === "-") zoom(0.8);
     else if (key === "0") fitView();
@@ -768,6 +780,23 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     if (!ids.length || (dx === 0 && dy === 0)) return;
     save([{ op: "move", ids, dx, dy }], alongWith(ids).map((item) => item.id));
   };
+
+  const gliding: GlideEdge[] = edges.map((edge) => {
+    const [from, to] = [byId.get(edge.fromNode), byId.get(edge.toNode)];
+    const sides = from && to ? edgeSides(edge, from, to) : undefined;
+    return { id: edge.id, key: `${sides?.fromSide} ${sides?.toSide}`, curve: (box) => {
+      const [a, b] = [box(edge.fromNode), box(edge.toNode)];
+      return a && b && sides ? edgeCurve(a, b, sides.fromSide, sides.toSide) : null;
+    } };
+  });
+  if (pending) {
+    const { from, fromSide, point, target } = pending;
+    gliding.push({ id: "pending", key: target ? `${target.id} ${target.side}` : "", curve: (box) => {
+      const [a, b] = [box(from), target && box(target.id)];
+      return a ? pendingEdgeCurve(a, fromSide, b && target ? anchor(b, target.side) : point, target?.side) : null;
+    } });
+  }
+  useCanvasGlide(frame, nodes.map((node) => [node.id, boxOf(node)]), gliding);
 
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
   const { problems } = parsed.canvas;
@@ -809,6 +838,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       "aria-label": `${node.type === "group" ? t("canvas.groupNamed", "Group") : t("canvas.cardNamed", "Card")}: ${label}`,
       "aria-selected": selected,
       onFocus: () => {
+        const board = frame.current;
+        // Reached with the keyboard: the board brings the card into view, never the browser.
+        if (!pressing.current && board) glide((current) => viewShowing(current, node, board.clientWidth, board.clientHeight), 160);
         if (!pressing.current && !selection.nodes.includes(node.id)) select({ nodes: [node.id], edges: [] });
       },
     };
@@ -944,7 +976,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
                 const selected = selection.edges.includes(edge.id);
                 const arrow = arrowFor(selected ? ACCENT : color ?? EDGE);
                 return (
-                  <g key={edge.id} className={`canvas-edge${selected ? " selected" : ""}`} data-id={edge.id}
+                  <g key={edge.id} className={`canvas-edge${selected ? " selected" : ""}`} data-id={edge.id} data-glide={edge.id}
                     style={color ? { color } : undefined} tabIndex={0} role="img" aria-selected={selected}
                     aria-label={`${t("canvas.connection", "Connection")}: ${nodeLabel(from)} → ${nodeLabel(to)}${edge.label ? ` (${edge.label})` : ""}`}
                     onFocus={() => { if (!pressing.current && !selected) select({ nodes: [], edges: [edge.id] }); }}>
@@ -958,7 +990,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
                 );
               })}
               {pending && pendingFrom && (
-                <path className="canvas-edge-pending" markerEnd={arrowFor(ACCENT)}
+                <path className="canvas-edge-pending" data-glide="pending" markerEnd={arrowFor(ACCENT)}
                   d={pendingEdgePath(pendingFrom, pending.fromSide, pending.target
                     ? anchor(byId.get(pending.target.id)!, pending.target.side) : pending.point, pending.target?.side)} />
               )}
@@ -1011,7 +1043,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
           <ToolButton icon="zoomIn" label={t("canvas.zoomIn", "Zoom in")} onClick={() => zoom(1.25)} />
           <ToolButton icon="zoomOut" label={t("canvas.zoomOut", "Zoom out")} onClick={() => zoom(0.8)} />
           <ToolButton icon="fit" label={t("canvas.zoomFit", "Zoom to fit")}
-            title={`${t("canvas.zoomFit", "Zoom to fit")} · ${counts}`} onClick={fitView} />
+            title={`${t("canvas.zoomFit", "Zoom to fit")} · ${counts}`} onClick={() => fitView()} />
           <ToolButton icon="reset" label={t("canvas.zoomReset", "Reset zoom")}
             title={`${t("canvas.zoomReset", "Reset zoom")} · ${Math.round(view.scale * 100)}%`} onClick={resetZoom} />
         </div>

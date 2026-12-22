@@ -6,6 +6,7 @@ import { onHearthCard } from "./hearth-pending";
 import { AppContextMenu } from "./context-menu";
 import { activeDock, splitDock } from "./dock";
 import { writePhoneHome, type HomeView } from "./home-choice";
+import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { noteBackTarget, type MobileScreen } from "./mobile-back-target.ts";
@@ -120,6 +121,7 @@ type OpenSheet = "home" | "homePage" | "explorer" | "note" | "ai" | null;
  */
 export function MobileShell({ title, docPath, sidebar, children, topRight, home, phone, onDocumentBack, onDocumentForward,
   panels = [], dock = [], menu = [], status, explorerLabel, agent }: MobileShellProps) {
+  const glide = useGlideList(SIDE_ITEMS);
   const { open: openSettings } = useSettings();
   const aiReady = useAiAnswers(agent?.host);
   const aiVisible = useAiVisible(agent?.host);
@@ -298,7 +300,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
       )}
       <div className="phone-main">
         {nav.view === "list" && tab === "files" && (
-          <nav className="phone-list" aria-label={t("phone.notes", "Notes")}
+          <nav className="phone-list" ref={glide} aria-label={t("phone.notes", "Notes")}
             onClick={(event) => {
               const opened = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-open-path]");
               if (opened?.dataset.openPath === docPath) toNote();
@@ -317,7 +319,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
           </nav>
         )}
         {nav.view === "list" && tab !== "files" && (
-          <section className="phone-tab" data-tab={tab} aria-label={current.label}>
+          <section className="phone-tab" ref={glide} data-tab={tab} aria-label={current.label}>
             {tab === "home" ? home(parts) : current.render({ showNote: toNote })}
           </section>
         )}

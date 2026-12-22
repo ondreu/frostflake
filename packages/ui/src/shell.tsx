@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { AgentDock, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
 import { onOpenAiBeside } from "./ai-open";
 import { AppContextMenu } from "./context-menu";
@@ -6,6 +6,7 @@ import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
+import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
 import { LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
 const LIMITS = { side: [180, 380], ai: [20, 80] } as const;
@@ -118,6 +119,14 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const [dragging, setDragging] = useState<Size | null>(null);
   const drag = useRef<{ pointer: number; position: number; initial: number; height: number } | null>(null);
   const side = useRef<HTMLElement>(null);
+  // Rows, folds and sections of both side panels glide when something above them comes or goes.
+  const glideSide = useGlideList(SIDE_ITEMS);
+  const glideContext = useGlideList(".panel-section, .ctx-card");
+  const sidePanel = useCallback((node: HTMLElement | null) => {
+    side.current = node;
+    const stop = glideSide(node);
+    return () => { side.current = null; stop?.(); };
+  }, [glideSide]);
   const right = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const offsets = useRef(new Map<string, number>());
@@ -246,7 +255,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const style = { "--side-w": `${sideWidth}px`, "--ctx-w": `${rightWidth}px`, "--ai-height": `${layout.ai}%` } as CSSProperties;
   return (
     <div className="app glacier-shell" data-resizing={dragging ?? undefined} style={style}>
-      <nav ref={side} className={`side panel${showSide ? "" : " rail"}`} aria-label={t("workspace.vaultNavigation", "Vault")}>
+      <nav ref={sidePanel} className={`side panel${showSide ? "" : " rail"}`} aria-label={t("workspace.vaultNavigation", "Vault")}>
         <header className="vault-row">
           {top}
           <button type="button" className="icobtn side-control" aria-expanded={showSide}
@@ -312,7 +321,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
               </div>
               {contextCustomise}
             </div>}
-            <div className="ctx-scroll">{context}</div>
+            <div className="ctx-scroll" ref={glideContext}>{context}</div>
           </aside>
           {column === "inspector" ? aiAvailable && <>
             {grip("ai", t("workspace.resizeAi", "Resize AI panel"), layout.ai)}

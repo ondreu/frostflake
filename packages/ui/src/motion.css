@@ -1,0 +1,42 @@
+/* What opens comes in: a short fade and a small step, the same everywhere.
+   :where() keeps these below every rule of a component's own. The state a
+   thing is in is right from the first frame; only its look catches up. */
+@keyframes come-in { from { opacity: 0; translate: 0 -4px; } }
+@keyframes come-up { from { opacity: 0; translate: 0 8px; } }
+@keyframes come-beside { from { opacity: 0; translate: 16px 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+
+:where(.app-context-menu, .block-menu, .explorer-new-menu, .new-object-menu, .format-menu, .slash-menu, .bv-pop,
+  .editor-options[open] > :not(summary), .grid-actions[open] > :not(summary), .diagram-options[open] > :not(summary),
+  .hearth-settings[open] > :not(summary), .hearth-card-actions[open] > :not(summary)) {
+  animation: come-in var(--motion-fast) var(--ease-ui);
+}
+:where(.canvas-popover, .canvas-selbar) { animation: fade-in var(--motion-fast) var(--ease-ui); }
+:where(dialog[open]) { animation: come-up var(--motion-normal) var(--ease-ui); }
+:where(dialog[open])::backdrop { animation: fade-in var(--motion-normal) var(--ease-ui); }
+/* Another screen on the phone. */
+:where(.phone-tab, .phone-list, .phone-doc) { animation: fade-in var(--motion-normal) var(--ease-ui); }
+:where(.graph-panel) { animation: come-beside var(--motion-slow) var(--ease-ui); }
+
+/* A fold opens and closes to its content's height where the engine can. */
+@supports (interpolate-size: allow-keywords) {
+  :where(.props-fold, .sync-fold, .objects-empty, .inbox-processed, .glacier-callout, .graph-panel details, .search-extra) {
+    interpolate-size: allow-keywords;
+  }
+  :where(.props-fold, .sync-fold, .objects-empty, .inbox-processed, .glacier-callout, .graph-panel details, .search-extra)::details-content {
+    height: 0;
+    transition: height var(--motion-normal) var(--ease-ui), content-visibility var(--motion-normal) allow-discrete;
+  }
+  :where(.props-fold, .sync-fold, .objects-empty, .inbox-processed, .glacier-callout, .graph-panel details, .search-extra)[open]::details-content { height: auto; }
+  :where(.props-fold, .sync-fold, .objects-empty, .inbox-processed, .glacier-callout, .graph-panel details, .search-extra):not([open])::details-content { overflow: clip; }
+}
+
+/* `*` does not reach these; each stands alone, for an engine that lacks one. */
+@media (prefers-reduced-motion: reduce) {
+  *::before, *::after { transition: none !important; animation: none !important; }
+  *::backdrop { animation: none !important; }
+  *::details-content { transition: none !important; }
+}
+:root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after { transition: none !important; animation: none !important; }
+:root[data-motion="reduce"] *::backdrop { animation: none !important; }
+:root[data-motion="reduce"] *::details-content { transition: none !important; }
