@@ -51,9 +51,17 @@ class Window {
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
   async fill(selector, text) {
-    const element = await this.css(selector);
-    await this.clear(element);
-    await this.type(element, text);
+    // A field with a suggested value can get it back after the clear, and the
+    // text then lands behind it ("NotesFirst notes"). Look before going on.
+    for (let attempt = 1; ; attempt += 1) {
+      const element = await this.css(selector);
+      await this.clear(element);
+      await this.type(element, text);
+      if (await this.run("return document.querySelector(arguments[0])?.value === arguments[1]", selector, text)) return;
+      // Never the value itself: the field may hold a link or recovery words.
+      if (attempt === 5) throw new Error(`${selector} does not hold what was typed`);
+      await new Promise((done) => setTimeout(done, 200));
+    }
   }
   until(script, ...args) { return this.untilWithin(400, script, ...args); }
   async untilWithin(tries, script, ...args) {
