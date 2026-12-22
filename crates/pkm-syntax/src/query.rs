@@ -23,8 +23,8 @@ pub enum LinkKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LinkQuery {
     pub kind: LinkKind,
-    /// The target without the alias or subpath, exactly as written (Markdown
-    /// targets keep their escapes).
+    /// The target without the alias or subpath, as written (Markdown targets
+    /// keep their escapes; the `\` of a table's `\|` is not part of it).
     pub target: String,
     /// The `|alias` of a wikilink/embed, or the label of a Markdown link.
     pub alias: Option<String>,

@@ -244,6 +244,15 @@ pub fn count_note(
     usize::from(frontmatter)
 }
 
+/// Cuts a wiki link before its alias. In a table the bar is written `\|`; that
+/// backslash belongs to the table, not to the name of the note.
+pub(crate) fn split_alias(raw: &str) -> (&str, &str) {
+    let Some(bar) = raw.find('|') else {
+        return (raw, "");
+    };
+    raw.split_at(raw[..bar].strip_suffix('\\').map_or(bar, str::len))
+}
+
 /// Wiki links and relative Markdown links to a note, without their `.md`.
 pub fn links(source: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -255,14 +264,8 @@ pub fn links(source: &str) -> Vec<String> {
             && let Some(end) = source[at + 2..].find("]]")
         {
             let raw = &source[at + 2..at + 2 + end];
-            let target = raw
-                .split('|')
-                .next()
-                .unwrap_or(raw)
-                .split('#')
-                .next()
-                .unwrap_or(raw)
-                .trim();
+            let (target, _) = split_alias(raw);
+            let target = target.split('#').next().unwrap_or(target).trim();
             if !target.is_empty() && !target.starts_with("http") {
                 out.push(stem_of(target));
             }
