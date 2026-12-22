@@ -19,7 +19,7 @@
 
 use std::collections::BTreeSet;
 
-pub use pkm_pairing::{AUTH_CAP, Conn, PRE_AUTH_CAP};
+pub use pkm_pairing::{AUTH_CAP, Conn, PRE_AUTH_CAP, ROSTER_CAP};
 
 use crate::{
     Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError, VersionId,
@@ -463,10 +463,9 @@ pub fn run_gated(
         &ed25519_dalek::Signature::from_bytes(&signature),
     )
     .map_err(|_| SessionError::BadProof)?;
-    // The peer proved its device key on this connection: raise the
-    // announce cap from the pre-auth bound to the history bound for
-    // every message after this point (OPS, VERDICT, HISTORY rounds).
-    conn.authenticate();
+    // The peer proved a device key on this connection, though maybe not a
+    // member's: only OPS and VERDICT come next, so only they get room.
+    conn.proved();
 
     // 3. Membership: the initiator sends what it has, the responder
     // answers with what the initiator lacks and what it has, and the
@@ -501,6 +500,8 @@ pub fn run_gated(
     if !their_verdict {
         return Err(SessionError::NotMember(me));
     }
+    // A member: whole history rounds may come now.
+    conn.authenticate();
 
     // 4. History, in bounded chunks applied as they arrive, with each side
     // saving after it receives. One atomic message per direction (the old

@@ -28,7 +28,7 @@ use iroh::{
 };
 use pkm_mesh::{
     MemberKey,
-    session::{AUTH_CAP, Conn, PRE_AUTH_CAP},
+    session::{AUTH_CAP, Conn, PRE_AUTH_CAP, ROSTER_CAP},
 };
 use pkm_mesh_native::{
     internet::{Internet, InternetConn, RelayState},
@@ -50,7 +50,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a session waits for the other side's next bytes, as on the
 /// local network.
+#[cfg(not(test))]
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections from other devices at the same time, counted from the first
 /// packet to the end of the session; more are turned away. A key that is
@@ -226,15 +229,23 @@ impl Node {
         }
         let addr = EndpointAddr::from_parts(key, addrs);
         self.runtime.block_on(async {
-            // A member that is offline must not hold up the others.
-            let connection = timeout(CONNECT_TIMEOUT, self.endpoint.connect(addr, ALPN))
+            // A member that is offline, or that lets no stream open, must
+            // not hold up the others.
+            let opened = async {
+                let connection = self
+                    .endpoint
+                    .connect(addr, ALPN)
+                    .await
+                    .map_err(|error| IrohError::Connect(error.to_string()))?;
+                let (send, recv) = connection
+                    .open_bi()
+                    .await
+                    .map_err(|error| IrohError::Connect(error.to_string()))?;
+                Ok((connection, send, recv))
+            };
+            let (connection, send, recv) = timeout(CONNECT_TIMEOUT, opened)
                 .await
-                .map_err(|_| IrohError::Connect("timed out".into()))?
-                .map_err(|error| IrohError::Connect(error.to_string()))?;
-            let (send, recv) = connection
-                .open_bi()
-                .await
-                .map_err(|error| IrohError::Connect(error.to_string()))?;
+                .map_err(|_| IrohError::Connect("timed out".into()))??;
             IrohConn::new(&self.runtime, connection, send, recv, None)
                 .map_err(|error| IrohError::Connect(error.to_string()))
         })
@@ -383,7 +394,8 @@ pub struct IrohConn {
     binding: [u8; 32],
     /// The largest message this end will buffer, before the header is
     /// trusted. Starts at [`PRE_AUTH_CAP`]; the session raises it to
-    /// [`AUTH_CAP`] only after the peer's proof verifies. The buffer
+    /// [`ROSTER_CAP`] once the peer's proof verifies and to [`AUTH_CAP`]
+    /// once it is known to be a member. The buffer
     /// itself grows only as bytes arrive (see `recv`), never in
     /// proportion to the announced length.
     cap: u64,
@@ -444,13 +456,12 @@ impl Conn for IrohConn {
     fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
         let Self { runtime, send, .. } = self;
         runtime.block_on(async {
-            send.write_all(&(message.len() as u64).to_be_bytes())
-                .await
-                .map_err(io)?;
+            let header = (message.len() as u64).to_be_bytes();
+            within(async { send.write_all(&header).await.map_err(io) }).await?;
             for part in message.chunks(64 * 1024) {
                 within(async { send.write_all(part).await.map_err(io) }).await?;
             }
-            send.flush().await.map_err(io)
+            within(async { send.flush().await.map_err(io) }).await
         })
     }
 
@@ -485,6 +496,10 @@ impl Conn for IrohConn {
             }
             Ok(message)
         })
+    }
+
+    fn proved(&mut self) {
+        self.cap = ROSTER_CAP;
     }
 
     fn authenticate(&mut self) {
@@ -587,6 +602,75 @@ mod tests {
         let received = server.join().unwrap().unwrap();
         assert_eq!(received, expected);
         client_node.close();
+    }
+
+    /// A device that connects but lets no stream open is given up on.
+    #[test]
+    fn a_peer_that_lets_no_stream_open_is_given_up_on() {
+        let node = test_node();
+        let peer = node.runtime.block_on(async {
+            let none = iroh::endpoint::QuicTransportConfig::builder()
+                .max_concurrent_bidi_streams(0u32.into())
+                .build();
+            Endpoint::builder(presets::Minimal)
+                .alpns(vec![ALPN.to_vec()])
+                .relay_mode(RelayMode::Disabled)
+                .transport_config(none)
+                .bind_addr("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+                .unwrap()
+                .bind()
+                .await
+                .unwrap()
+        });
+        let address = Address {
+            key: *peer.addr().id.as_bytes(),
+            relay: None,
+            direct: peer.addr().ip_addrs().copied().collect(),
+        };
+        let accepting = peer.clone();
+        node.runtime.spawn(async move {
+            let held = accepting.accept().await.unwrap().await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            drop(held);
+        });
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(node.connect(&address).map(|_| ()));
+        });
+        let result = rx
+            .recv_timeout(CONNECT_TIMEOUT * 2)
+            .expect("connect must not wait for ever");
+        assert!(matches!(result, Err(IrohError::Connect(error)) if error == "timed out"));
+    }
+
+    /// The peer reads nothing and its window is full: even the header of
+    /// the next message gives up in time.
+    #[test]
+    fn a_header_to_a_peer_that_reads_nothing_gives_up() {
+        let server = test_node();
+        let address = server.address();
+        let client = test_node();
+        let mut conn = client.connect(&address).unwrap();
+        conn.send(b"first").unwrap();
+        let (held, _) = server.accept().unwrap();
+        let IrohConn { runtime, send, .. } = &mut conn;
+        runtime.block_on(async {
+            let block = [0u8; 1024];
+            while timeout(Duration::from_millis(500), send.write(&block))
+                .await
+                .is_ok()
+            {}
+        });
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(conn.send(b"").map_err(|error| error.kind()));
+        });
+        let sent = rx
+            .recv_timeout(IDLE_TIMEOUT * 4)
+            .expect("the header must not wait for ever");
+        assert_eq!(sent, Err(std::io::ErrorKind::TimedOut));
+        drop(held);
+        client.close();
     }
 
     /// One client that connects and then says nothing must not keep the

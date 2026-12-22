@@ -60,6 +60,19 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, std::time::Duration) {
     (v, t.elapsed())
 }
 
+/// The best of up to six repeats, stopping at the first under a quarter of
+/// `cold`: a busy machine slows some calls down, a missing cache all of them.
+fn best_repeat(cold: std::time::Duration, mut call: impl FnMut()) -> std::time::Duration {
+    let mut best = timed(&mut call).1;
+    for _ in 0..5 {
+        if best * 4 <= cold {
+            break;
+        }
+        best = best.min(timed(&mut call).1);
+    }
+    best
+}
+
 fn bump(path: &std::path::Path) {
     // Force a new stamp: append + truncate back, then bump mtime.
     let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
@@ -85,16 +98,17 @@ fn repeat_calls_are_fast_and_fresh() {
     };
 
     // Each scan's cold call runs on a fresh vault (own parse cache), so an
-    // earlier scan cannot warm it. The repeat is the best of two: one
-    // warm-up call absorbs first-touch effects (page cache, allocator)
+    // earlier scan cannot warm it. The repeat is the best of a few: the
+    // extra calls absorb first-touch effects (page cache, allocator)
     // that are not the cache's doing.
 
     // Backlinks: cold vs repeat (ratio guard) + freshness.
     let back_vault = Vault::open(root.path()).unwrap();
     let (cold_back, cold_t) = timed(|| back_vault.backlinks("Hub.md", usize::MAX).unwrap());
     let (rep_back, rep_t1) = timed(|| back_vault.backlinks("Hub.md", usize::MAX).unwrap());
-    let (_, rep_t2) = timed(|| back_vault.backlinks("Hub.md", usize::MAX).unwrap());
-    let rep_t = rep_t1.min(rep_t2);
+    let rep_t = rep_t1.min(best_repeat(cold_t, || {
+        back_vault.backlinks("Hub.md", usize::MAX).unwrap();
+    }));
     assert_eq!(cold_back.len(), NOTES);
     assert_eq!(
         rep_back
@@ -118,8 +132,9 @@ fn repeat_calls_are_fast_and_fresh() {
     let (cold_tasks, cold_t2) =
         timed(|| task_vault.list_tasks(&tq, None, 100).unwrap().tasks.len());
     let (rep_tasks, rep_t2a) = timed(|| task_vault.list_tasks(&tq, None, 100).unwrap().tasks.len());
-    let (_, rep_t2b) = timed(|| task_vault.list_tasks(&tq, None, 100).unwrap().tasks.len());
-    let rep_t2 = rep_t2a.min(rep_t2b);
+    let rep_t2 = rep_t2a.min(best_repeat(cold_t2, || {
+        task_vault.list_tasks(&tq, None, 100).unwrap();
+    }));
     assert_eq!(cold_tasks, 100);
     assert_eq!(rep_tasks, cold_tasks);
     assert!(
@@ -142,8 +157,9 @@ fn repeat_calls_are_fast_and_fresh() {
     let base_vault = Vault::open(root.path()).unwrap();
     let (cold_base, cold_t3) = timed(|| run_base(&base_vault));
     let (rep_base, rep_t3a) = timed(|| run_base(&base_vault));
-    let (_, rep_t3b) = timed(|| run_base(&base_vault));
-    let rep_t3 = rep_t3a.min(rep_t3b);
+    let rep_t3 = rep_t3a.min(best_repeat(cold_t3, || {
+        run_base(&base_vault);
+    }));
     assert_eq!(rep_base, cold_base);
     assert!(
         rep_t3 * 4 <= cold_t3,

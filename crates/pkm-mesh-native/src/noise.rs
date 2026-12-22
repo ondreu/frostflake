@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use pkm_mesh::session::{AUTH_CAP, Conn, PRE_AUTH_CAP};
+use pkm_mesh::session::{AUTH_CAP, Conn, PRE_AUTH_CAP, ROSTER_CAP};
 
 const PATTERN: &str = "Noise_NN_25519_ChaChaPoly_BLAKE2s";
 const MAX_NOISE: usize = 65_535;
@@ -27,13 +27,19 @@ pub struct NoiseConn {
     binding: [u8; 32],
     /// The largest message this end will buffer, before the header is
     /// trusted. Starts at [`PRE_AUTH_CAP`]; the session raises it to
-    /// [`AUTH_CAP`] only after the peer's proof verifies.
+    /// [`ROSTER_CAP`] once the peer's proof verifies and to [`AUTH_CAP`]
+    /// once it is known to be a member.
     cap: u64,
 }
 
 fn other(error: snow::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
+
+#[cfg(not(test))]
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn send_frame(stream: &mut TcpStream, bytes: &[u8]) -> io::Result<()> {
     let length = u16::try_from(bytes.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -59,8 +65,10 @@ impl NoiseConn {
         // instead of turning EAGAIN into a failed session.
         stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
-        // A peer that stops answering does not hold the device forever.
-        stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+        // A peer that stops answering, or stops reading, does not hold the
+        // device forever.
+        stream.set_read_timeout(Some(IDLE_TIMEOUT))?;
+        stream.set_write_timeout(Some(IDLE_TIMEOUT))?;
         let builder = snow::Builder::new(PATTERN.parse().map_err(other)?);
         let mut state = if initiator {
             builder.build_initiator()
@@ -143,6 +151,10 @@ impl Conn for NoiseConn {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(data.split_off(8))
+    }
+
+    fn proved(&mut self) {
+        self.cap = ROSTER_CAP;
     }
 
     fn authenticate(&mut self) {
@@ -282,5 +294,50 @@ mod tests {
         client.send(&message).unwrap();
         let received = server_thread.join().unwrap().unwrap();
         assert_eq!(received, message);
+    }
+
+    /// A peer that keeps the connection open but reads nothing: sending
+    /// gives up instead of holding the device.
+    #[test]
+    fn sending_to_a_peer_that_reads_nothing_gives_up() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            NoiseConn::handshake(stream, false).unwrap()
+        });
+        let mut client = NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
+        let held = server.join().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(client.send(&vec![1u8; 64 * 1024 * 1024]));
+        });
+        let sent = rx
+            .recv_timeout(IDLE_TIMEOUT * 5)
+            .expect("send must not wait for ever");
+        assert!(sent.is_err());
+        drop(held);
+    }
+
+    /// A stranger can prove a key of its own; that alone does not let it
+    /// announce a history round.
+    #[test]
+    fn a_proof_alone_leaves_room_for_the_roster_only() {
+        for (announced, accepted) in [(ROSTER_CAP, true), (ROSTER_CAP + 1, false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut server = NoiseConn::handshake(stream, false).unwrap();
+                server.proved();
+                server.recv().map(|message| message.len() as u64)
+            });
+            let mut client =
+                NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
+            // Refused at the header, so the rest may not get through.
+            let _ = client.send(&vec![0u8; announced as usize]);
+            let received = server.join().unwrap();
+            assert_eq!(received.is_ok(), accepted, "{announced}: {received:?}");
+        }
     }
 }

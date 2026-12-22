@@ -209,8 +209,10 @@ async function reloadWithoutEscape(page) {
   // restored-then-saved when the user opens it again).
   await openNote(page, path);
   await waitForBytes(page, path, encode("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"), "reload keeps the draft");
-  const shown = await page.locator(".preview").textContent();
-  assert.ok(shown?.includes("UNSAVED_MARKER_XYZ"), "the reloaded editor shows the restored draft");
+  // The editor saves the restored text first and shows it right after, so
+  // the bytes can be there a moment before the text is.
+  const shown = await page.locator(".preview", { hasText: "UNSAVED_MARKER_XYZ" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+  assert.ok(shown, "the reloaded editor shows the restored draft");
   report.checks.push({ case: "reload-without-escape", stored: "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n" });
 }
 
