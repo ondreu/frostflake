@@ -1,46 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_TASK_DIALOG, TASK_DIALOG_STATUSES, composeDialogTask, taskLineRange, taskStatusMarker } from "../src/task-dialog-model.ts";
+import { EMPTY_DRAFT, draftChange, draftDetails, draftOf, draftWith } from "../src/task-dialog-model.ts";
+import type { VaultTask } from "../src/host";
 
-const TODAY = "2026-12-14";
+const task = { path: "A.md", revision: "r1", line: 1, start_byte: 0, end_byte: 30, status: "open", text: "Call Ada #work", tags: ["#work"],
+  due: "2026-12-10", id: "abc123", depends_on: ["x1"] } as VaultTask;
 
-test("the dialog offers the four Tasks plugin statuses with their checkbox marks", () => {
-  assert.deepEqual(TASK_DIALOG_STATUSES.map((s) => s.id), ["open", "in_progress", "done", "cancelled"]);
-  assert.equal(taskStatusMarker("open"), " ");
-  assert.equal(taskStatusMarker("in_progress"), "/");
-  assert.equal(taskStatusMarker("done"), "x");
-  assert.equal(taskStatusMarker("cancelled"), "-");
+test("opening and saving a task without a change sends nothing", () => {
+  assert.equal(draftChange(task, draftOf(task)), null);
+  assert.equal(draftChange(task, { ...draftOf(task), text: "  Call   Ada " }), null);
 });
 
-test("the dialog composes every field in Tasks emoji syntax and keeps the chosen status", () => {
-  const composed = composeDialogTask({
-    ...EMPTY_TASK_DIALOG,
-    text: "Call Ada", due: "tomorrow", scheduled: "fri", start: "next week",
-    repeat: "every week", priority: "high", tags: "work, #team", status: "in_progress", target: "",
-  }, TODAY);
-  assert.equal(typeof composed, "object");
-  if ("error" in composed) assert.fail(composed.error);
-  assert.equal(composed.status, "in_progress");
-  assert.ok(composed.text.startsWith("Call Ada"), composed.text);
-  for (const emoji of ["📅 2026-12-15", "⏳ 2026-12-18", "🛫 2026-12-21", "⏫", "🔁 every week", "#work", "#team"]) {
-    assert.ok(composed.text.includes(emoji), `missing ${emoji} in ${composed.text}`);
-  }
+test("only what was touched is sent, and an emptied field is removed", () => {
+  assert.deepEqual(draftChange(task, { ...draftOf(task), text: "Call Bob" }), { text: "Call Bob" });
+  assert.deepEqual(draftChange(task, { ...draftOf(task), due: undefined, priority: "high" }), { fields: { due: null, priority: "high" } });
+  assert.deepEqual(draftChange(task, { ...draftOf(task), tags: [], depends_on: [] }), { tags: [], fields: { dependsOn: null } });
+  assert.deepEqual(draftChange(task, { ...draftOf(task), status: "cancelled" }), { status: "cancelled" });
+  // An emptied name is not saved over the old one.
+  assert.equal(draftChange(task, { ...draftOf(task), text: " " }), null);
 });
 
-test("a field already in the description is not written twice", () => {
-  const composed = composeDialogTask({ ...EMPTY_TASK_DIALOG, text: "Pay 📅 2026-12-20 bill", due: "tomorrow" }, TODAY);
-  if ("error" in composed) assert.fail(composed.error);
-  assert.equal(composed.text.split("📅").length - 1, 1);
+test("a picker's answer lands in the draft", () => {
+  const draft = draftWith(EMPTY_DRAFT, { status: "done", tags: ["a"], fields: { due: "2026-12-11", dependsOn: "a1,b2", onCompletion: "delete" } });
+  assert.deepEqual([draft.status, draft.tags, draft.due, draft.depends_on, draft.on_completion], ["done", ["a"], "2026-12-11", ["a1", "b2"], "delete"]);
+  assert.equal(draftWith(draft, { fields: { due: null } }).due, undefined);
 });
 
-test("the dialog reports an unparseable date instead of writing it", () => {
-  const composed = composeDialogTask({ ...EMPTY_TASK_DIALOG, text: "Call Ada", due: "someday" }, TODAY);
-  assert.ok("error" in composed);
-});
-
-test("the appended task's checkbox range is found at its UTF-8 bytes, not the append receipt", () => {
-  const source = "\uFEFF# Day\r\n- [ ] First 📅 2026-12-15 #task\r\n- [ ] Åtask ⏫ #task\r\n";
-  const range = taskLineRange(source, "Åtask ⏫");
-  assert.deepEqual(range, { start: 45, end: 67 });
-  assert.equal(taskLineRange(source, "not there"), null);
+test("a new task's details carry what was chosen and nothing else", () => {
+  assert.deepEqual(draftDetails({ ...EMPTY_DRAFT, text: "Two\nwords" }), { text: "Two words", details: { fields: {}, tags: [] } });
+  assert.deepEqual(draftDetails({ ...EMPTY_DRAFT, text: "Pay", due: "2026-12-11", repeat: "every week", status: "in_progress", depends_on: ["a1"] }, ["b2"]),
+    { text: "Pay", details: { fields: { due: "2026-12-11", repeat: "every week", dependsOn: "a1,b2" }, tags: [], status: "in_progress" } });
 });

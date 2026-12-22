@@ -116,7 +116,8 @@ async function walk(browser, view) {
     await overview("Task");
     assert.match(await nav.locator('[data-object-row="type:Task"]').textContent().catch(() => "Task pages"), /^Task pages/);
     assert.equal(await page.locator("button:visible", { hasText: /^New task$/i }).count(), 1, `${label}: one New task`);
-    assert.match(await page.locator(".bv-total").textContent(), /^1 page · 2 open tasks in all notes$/);
+    // Two checkboxes and the task page; the template of the type is no task.
+    assert.match(await page.locator(".bv-total").textContent(), /^1 page · 3 open tasks in all notes$/);
     const overlap = await page.evaluate(() => {
       const words = document.querySelector(".bv-total").getBoundingClientRect();
       return [...document.querySelectorAll(".bv-top button:not([data-elsewhere])")].some((button) => {

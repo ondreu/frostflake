@@ -23,7 +23,7 @@ test("F2: the task dialog drops the long hint but keeps field labels and placeho
   const dialog = source("task-dialog.tsx");
   assert.doesNotMatch(dialog, /Leave the note empty for today/, "the unwanted long hint must be gone");
   assert.doesNotMatch(dialog, /tasks\.newHint/, "the unwanted hint key must be gone");
-  assert.match(dialog, /tasks\.dateHint/, "date placeholders must stay");
+  assert.match(source("task-parts.tsx"), /tasks\.dateWordsHint/, "date placeholders must stay");
   assert.match(dialog, /tasks\.newTargetHint/, "the daily-note placeholder must stay");
 });
 

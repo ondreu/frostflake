@@ -8,6 +8,7 @@ import { KIND_ICONS, Value, editable } from "./base-values";
 import { canDragRow } from "./base-write.ts";
 import { cardTitle, plainSnippet } from "./display-copy.ts";
 import type { BaseResult, Json, NoteHost } from "./host";
+import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 
@@ -288,6 +289,7 @@ function Cover({ host, from, name, fit, loadRemote }: { host: NoteHost; from: st
 function Card({ row, gallery, props, drag, tools }: {
   row: Row; gallery: boolean; props: LayoutProps; drag?: (event: DragEvent) => void; tools?: ReactNode;
 }) {
+  const words = useNoteWords();
   const { result } = props;
   const cover = result.definition.coverImage;
   const board = result.views[result.view]?.layout === "board";
@@ -302,7 +304,7 @@ function Card({ row, gallery, props, drag, tools }: {
         {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}
           aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
         <Title row={row} onOpen={props.onOpen} />{tools}</span>
-      {!gallery && !board && preview?.text && <p className="bv-snippet">{preview.text}</p>}
+      {!gallery && !board && preview?.text && <p className="bv-snippet">{words(preview.text)}</p>}
       <div className="bv-props">{shownProps(result, board ? result.groupBy : cover).map((item) => <Prop key={item.index} row={row} index={item.index} props={props} />)}</div>
     </div>
   </article>;

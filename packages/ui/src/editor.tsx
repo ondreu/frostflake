@@ -69,7 +69,9 @@ import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
-import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
+import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
+import { TaskStoreContext, TaskToast } from "./task-parts";
+import { tagsOf } from "./note-tags.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
@@ -224,30 +226,6 @@ function retargetWorkspace(workspace: Workspace, from: string, to: string): Work
 }
 
 /** The folder crumbs and the name above a note or an attachment. */
-/** Tags from a leading YAML block: inline, flow, or block lists. */
-function tagsOf(source: string): string[] {
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);
-  if (!front) return [];
-  const body = front[1];
-  const raw: string[] = [];
-  const inline = /^tags?\s*:\s*(.+)$/m.exec(body);
-  if (inline) {
-    const value = inline[1].trim();
-    const flow = /^\[(.*)]$/.exec(value);
-    if (flow) raw.push(...flow[1].split(","));
-    else raw.push(...value.split(","));
-  } else {
-    const block = /^tags?\s*:\s*\r?\n((?:[ \t]+-[ \t]+.*(?:\r?\n|$))+)/m.exec(body);
-    if (block) for (const line of block[1].split(/\r?\n/)) {
-      const item = /^[ \t]+-[ \t]+(.*)$/.exec(line);
-      if (item) raw.push(item[1]);
-    }
-  }
-  const tags = raw.map((tag) => tag.trim().replace(/^["']|["']$/g, "").replace(/^#/, ""))
-    .filter((tag) => tag.length > 0 && !tag.includes(":"));
-  return [...new Set(tags)].slice(0, 6);
-}
-
 function DocumentTitle({ name, onRename }: {
   name: string;
   onRename?: (name: string) => Promise<void>;
@@ -438,8 +416,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ? { base: activeTab.path ?? null, view: activeTab.baseView } : null;
   /** Where in the opened note to go: a heading or block a link named. */
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
-  /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
-  const tasks = useTasks(host, filesVersion, (saved) => { if (note?.path === saved) void loadNote(saved); });
+  /** The vault's tasks, shared by the sidebar count, the Tasks view, notes and queries. */
+  const tasks = useTasks(host, filesVersion);
+  const openNow = useRef<string[]>([]);
+  openNow.current = [note?.path, beside?.path].filter((path) => path !== undefined);
+  const taskRefresh = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(taskRefresh.current), []);
+  /** A task action wrote `path`: an open note shows it, and lists follow once a burst of writes is over. */
+  function taskFileChanged(path: string) {
+    if (openNow.current.includes(path)) void host.readNote(path).then(acceptNote, () => {});
+    window.clearTimeout(taskRefresh.current);
+    taskRefresh.current = window.setTimeout(refreshFiles, 60);
+  }
   useEffect(() => {
     const changed = () => { refreshFiles(); void tasks.reload(); };
     window.addEventListener(TASKS_CHANGED_EVENT, changed);
@@ -548,6 +536,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return () => { live = false; };
   }, [host]);
   const canWrite = capabilities.write;
+  const taskStore = useTaskStoreValue({ host, canWrite, state: tasks, onChanged: taskFileChanged,
+    onOpen: (task) => void openPath(task.path, task.object ? undefined : { byte: task.start_byte }),
+    onMoved: (from, to) => {
+      setWorkspace((current) => retargetWorkspace(current, from, to));
+      setRecent((paths) => [...new Set(paths.map((entry) => (entry === from ? to : entry)))]);
+      if (note?.path === from) void host.readNote(to).then(setNote, () => {});
+    } });
   const canPin = canWrite && !!host.pin && !!host.unpin;
 
   useEffect(() => {
@@ -1328,8 +1323,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
       onSelect: () => void tasks.reload(),
       render: ({ showNote }) => (
-        <TasksView state={tasks} host={host} canWrite={canWrite} onCreated={refreshFiles}
-          onOpen={(task) => { void openPath(task.path, { byte: task.start_byte }); showNote(); }} />
+        <TaskStoreContext.Provider value={taskStore && { ...taskStore, open: (task) => { taskStore.open(task); showNote(); } }}>
+          <TasksView state={tasks} />
+        </TaskStoreContext.Provider>
       ),
     },
     {
@@ -1423,6 +1419,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <NotebookKindContext.Provider value={notebook}>
+    <TaskStoreContext.Provider value={taskStore}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -1689,12 +1686,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             // Under a peek the main note's sections stay reachable, folded.
             return beside ? <PeekMain name={noteName(note.path)}>{sections}</PeekMain> : sections;
           })()}
-          {tasksOn && tasks.selected && (
-            <TaskDetails task={tasks.selected} today={tasks.today} canWrite={canWrite}
-              busy={tasks.pending !== null} onStatus={(status) => void tasks.setStatus(tasks.selected!, status)}
-              onField={(edit) => void tasks.setField(tasks.selected!, edit)}
-              onOpen={() => void openPath(tasks.selected!.path, { byte: tasks.selected!.start_byte })} />
-          )}
           {inboxOn && inboxSelected && (
             <InboxDetails host={host} note={inboxSelected} canWrite={canWrite}
               onOpen={(path) => void openPath(path)}
@@ -1702,10 +1693,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {inboxOn && !inboxSelected && !objectShell && <InboxSummary />}
           {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
-          {tasksOn && !tasks.selected && <p className="context-empty">
-            <Icon name="tasks" />{t("panel.pickTask", "Select a task to see its details.")}
-          </p>}
-          {!noteShown && !shownAttachment && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
+          {!noteShown && !shownAttachment && !beside && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
             <Icon name="file" />{activeTab.path || overlay
               ? t("panel.nothing", "Nothing to inspect in this view.")
               : t("workspace.context.empty", "No note selected")}
@@ -1751,7 +1739,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <>
           {switching && <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
-          <TaskDialog host={host} canWrite={canWrite} />
+          <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
+          <TaskToast />
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
@@ -1838,8 +1827,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
       {tasksOn && !graphOn && (
-        <TasksView state={tasks} host={host} canWrite={canWrite} onCreated={refreshFiles}
-          onOpen={(task) => void openPath(task.path, { byte: task.start_byte })} />
+        <TasksView state={tasks} />
       )}
       {inboxOn && !graphOn && (
         <InboxView host={host} canWrite={canWrite} refresh={filesVersion} objectTypes={objectShell ? objects.types : null}
@@ -2043,6 +2031,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
+    </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>
   );

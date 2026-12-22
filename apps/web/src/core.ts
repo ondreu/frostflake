@@ -1,5 +1,6 @@
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
 import type { HearthLayout } from "../../../packages/ui/src/hearth-types.ts";
+import { taskFailure, type TaskCall } from "../../../packages/ui/src/task-api.ts";
 // Loads the pkm-web WebAssembly module and wraps its linear-memory ABI.
 
 type Exports = {
@@ -28,11 +29,6 @@ type Exports = {
   pkm_syntax_range(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_tasks(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_tasks_query(ptr: number, len: number): number;
-  pkm_task_filter(ptr: number, len: number): number;
-  pkm_add_task(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_task_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comments(ptr: number, len: number): number;
   pkm_comment_add(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comment_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -128,7 +124,7 @@ export type TemplateInsertRequest = {
 /** The insert plan: byte patches for the target and the final caret byte. */
 export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, Unit, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Content hashes of the built `public/*.wasm` files, injected by vite.config.ts. */
 declare const __FF_WASM_VERSIONS__: Record<string, string> | undefined;
@@ -161,9 +157,6 @@ export type { FileKind };
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
-
-/** A task of one note, before the host attaches its path and revision. */
-export type NoteTask = Omit<VaultTask, "path" | "revision">;
 
 export type Core = {
   revision(bytes: Uint8Array): string;
@@ -211,32 +204,8 @@ export type Core = {
    * `{kind: "failed", code, message}`.
    */
   planPropertyEdit(source: string, edit: PropertyEdit, typesJson?: string | null): Patch | null;
-  /**
-   * The tasks of one note under a global filter tag (matched exactly; null
-   * for every checkbox). Throws `{code}`.
-   */
-  listTasks(source: string, globalFilter: string | null): NoteTask[];
-  /**
-   * Runs one `tasks` query block over the host-supplied note index with the
-   * pure core. Throws `{kind: "failed", code: "invalid_task_query", message}`.
-   */
-  queryTasks(request: {
-    source: string;
-    today: string;
-    globalFilter?: string | null;
-    notes: { path: string; revision: string; tasks: (NoteTask & { path?: string; heading?: string })[] }[];
-  }): { tasks: VaultTask[]; groups?: { key: string; tasks: VaultTask[] }[]; hide?: string[]; show?: string[] };
-  /** The vault's global filter from `.frostflake/tasks.json` text (empty for a missing file). */
-  taskFilter(config: string): string;
-  /** The byte patch that appends one task line to a note's source. Throws `{code}`. */
-  addTask(source: string, text: string, filter: string): Patch;
-  /**
-   * One byte patch on the task line at `task.start_byte..end_byte` for a
-   * status or field edit, or null when nothing changes; throws `{code}`.
-   */
-  planTaskEdit(source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit): Patch | null;
-  /** The completion patch (with `nextLine` on a recurrence spawn), or null. Throws `{code}`. Loads the tasks module on first use. */
-  planTaskCompletion(source: string, task: { start_byte: number; end_byte: number }, done: boolean, today: string): Promise<(Patch & { nextLine?: string | null }) | null>;
+  /** Asks the core about tasks (`pkm_retrieval::task_api`); loads the tasks module on first use. */
+  tasks: TaskCall;
   /** The note's Obsidian comments, with their anchors. Throws `{code}`. */
   comments(source: string): Comment[];
   /** The byte patch that adds a comment on `start..end`; throws `{error, message}`. */
@@ -555,33 +524,31 @@ export function loadSheets(url = wasmUrl("pkm_sheets.wasm")): Promise<{
   }));
 }
 
-/** The lazily loaded tasks module: task completion planning and natural dates only. */
+/** The lazily loaded tasks module: everything about tasks, through one export. */
 type TasksExports = {
   memory: WebAssembly.Memory;
   pkm_alloc(len: number): number;
   pkm_free(ptr: number, len: number): void;
   pkm_result_ptr(): number;
   pkm_result_len(): number;
-  pkm_task_completion(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_natural_date(ptr: number, len: number): number;
+  pkm_task_api(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
 };
 
 let tasksModule: Promise<TasksExports> | null = null;
 
 /**
- * Loads `pkm_tasks.wasm` on first use, keeping the task completion
- * planner and the natural-date/recurrence rules out of the size-capped
- * main module. The ABI matches `loadMermaid` (JSON results as text).
+ * Loads `pkm_tasks.wasm` on first use, keeping task reading, planning,
+ * queries and dates out of the size-capped main module. The ABI matches `loadMermaid` (JSON results as text).
  */
 export function loadTasks(url = wasmUrl("pkm_tasks.wasm")): Promise<{
-  call(name: "pkm_task_completion" | "pkm_natural_date", inputs: Uint8Array[]): [number, string];
+  call(inputs: [Uint8Array, Uint8Array]): [number, string];
 }> {
   tasksModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
     return instance.exports as unknown as TasksExports;
   })();
   return tasksModule.then((twasm) => ({
-    call(name, inputs) {
+    call(inputs) {
       const allocations = inputs.map((bytes) => {
         const ptr = twasm.pkm_alloc(bytes.length);
         new Uint8Array(twasm.memory.buffer, ptr, bytes.length).set(bytes);
@@ -590,9 +557,7 @@ export function loadTasks(url = wasmUrl("pkm_tasks.wasm")): Promise<{
       let status: number;
       const args = allocations.flat();
       try {
-        status = name === "pkm_task_completion"
-          ? twasm.pkm_task_completion(args[0], args[1], args[2], args[3])
-          : twasm.pkm_natural_date(args[0], args[1]);
+        status = twasm.pkm_task_api(args[0], args[1], args[2], args[3]);
       } finally {
         for (const [ptr, len] of allocations) twasm.pkm_free(ptr, len);
       }
@@ -1094,118 +1059,12 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
-    listTasks(source, globalFilter) {
-      const inputs = [
-        new TextEncoder().encode(source),
-        new TextEncoder().encode(JSON.stringify({ global_filter: globalFilter })),
-      ];
-      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_tasks(sp, sl, rp, rl));
-      if (status !== 0) throw { code: "invalid_request" };
-      const raw = JSON.parse(new TextDecoder().decode(result())) as Record<string, string | number | string[] | null>[];
-      return raw.map((task) => {
-        const note: Record<string, unknown> = {
-          line: task.line,
-          start_byte: task.start_byte,
-          end_byte: task.end_byte,
-          status: task.status,
-          text: task.text,
-          tags: task.tags,
-        };
-        for (const key of ["due", "scheduled", "start", "created", "completion", "priority", "repeat"]) {
-          if (task[key] != null) note[key] = task[key];
-        }
-        return note as unknown as NoteTask;
-      });
-    },
-    queryTasks(request) {
-      const shaped = {
-        source: request.source,
-        today: request.today,
-        global_filter: request.globalFilter ?? null,
-        notes: request.notes.map((note) => ({
-          path: note.path,
-          revision: note.revision,
-          tasks: note.tasks.map((task) => ({
-            path: task.path ?? note.path,
-            line: task.line,
-            start_byte: task.start_byte,
-            end_byte: task.end_byte,
-            status: task.status,
-            text: task.text,
-            due: task.due ?? null,
-            scheduled: task.scheduled ?? null,
-            start: task.start ?? null,
-            created: task.created ?? null,
-            completion: task.completion ?? null,
-            priority: task.priority ?? null,
-            repeat: task.repeat ?? null,
-            tags: task.tags ?? [],
-            heading: task.heading ?? null,
-          })),
-        })),
-      };
-      const bytes = new TextEncoder().encode(JSON.stringify(shaped));
-      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_tasks_query(ptr, len));
-      const text = new TextDecoder().decode(result());
-      const output = text ? JSON.parse(text) : null;
-      if (status !== 0) {
-        throw {
-          kind: "failed",
-          code: output?.code ?? "invalid_task_query",
-          message: output?.message ?? "The tasks query could not be run.",
-        };
-      }
-      const fix = (task: Record<string, unknown> & { path?: string }) => {
-        const note = request.notes.find((entry) => entry.path === task.path);
-        const { path: _path, ...rest } = task;
-        void _path;
-        return { ...rest, path: task.path ?? "", revision: note?.revision ?? "" } as unknown as VaultTask;
-      };
-      return {
-        tasks: (output.tasks ?? []).map(fix),
-        groups: (output.groups ?? []).map((group: { key: string; tasks: Record<string, unknown>[] }) => ({
-          key: group.key,
-          tasks: group.tasks.map(fix),
-        })),
-        hide: output.hide ?? [],
-        show: output.show ?? [],
-      };
-    },
-    taskFilter(config) {
-      const bytes = new TextEncoder().encode(config);
-      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_task_filter(ptr, len));
-      const text = new TextDecoder().decode(result());
-      const output = text ? JSON.parse(text) : null;
-      if (status !== 0) throw { code: output?.code ?? "invalid_request", message: output?.message };
-      return output as string;
-    },
-    addTask(source, text, filter) {
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ text, filter }))];
-      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_add_task(sp, sl, rp, rl));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      if (status !== 0) throw { code: output?.code ?? "invalid_request", message: output?.message };
-      return { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } as Patch;
-    },
-    planTaskEdit(source, task, edit) {
-      const request = { start_byte: task.start_byte, end_byte: task.end_byte, edit };
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
-      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_task_edit(sp, sl, rp, rl));
-      const text = new TextDecoder().decode(result());
-      const output = text ? JSON.parse(text) : null;
-      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
-      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
-    },
-    async planTaskCompletion(source, task, done, today) {
-      const request = { start_byte: task.start_byte, end_byte: task.end_byte, done, today };
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+    async tasks(source, request) {
       const { call } = await loadTasks();
-      const [status, text] = call("pkm_task_completion", inputs);
-      const output = text ? JSON.parse(text) : null;
-      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
-      return output ? {
-        startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement,
-        nextLine: output.next_line ?? null,
-      } : null;
+      const [status, text] = call([new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))]);
+      const answer = text ? JSON.parse(text) as unknown : null;
+      if (status !== 0) throw taskFailure(answer);
+      return answer;
     },
     comments(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_comments(ptr, len));

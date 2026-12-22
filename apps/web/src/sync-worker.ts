@@ -139,23 +139,8 @@ const noCore: Core = {
   planPropertyEdit() {
     throw new Error("the sync worker does not edit notes");
   },
-  listTasks() {
-    throw new Error("the sync worker does not read tasks");
-  },
-  queryTasks() {
-    throw new Error("the sync worker does not run task queries");
-  },
-  taskFilter() {
-    throw new Error("the sync worker does not read tasks");
-  },
-  addTask() {
-    throw new Error("the sync worker does not edit notes");
-  },
-  planTaskEdit() {
-    throw new Error("the sync worker does not edit notes");
-  },
-  planTaskCompletion() {
-    throw new Error("the sync worker does not edit notes");
+  async tasks() {
+    throw new Error("the sync worker does not read or edit tasks");
   },
   async graph() {
     throw new Error("the sync worker does not build graphs");

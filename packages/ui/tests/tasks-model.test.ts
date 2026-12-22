@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addDays, applyChip, boardColumns, completeTask, compareTasks, composeTaskText, dateLabel, daysFrom, findTask, foldCompletion,
-  groupOf, isUrgent, listGroups, localDate, matrixQuadrants, openCount, parseNaturalDate, queryGroups, setTaskStatus,
-  sortTasks, toggledStatus,
+  NO_FILTERS, addDays, applyChip, applyFilters, attachTasks, boardColumns, compareTasks, continuation, dateLabel, daysFrom, findTask, foldCompletion,
+  groupOf, groupTasks, groupTitle, isUrgent, linkedObject, listGroups, localDate, matrixQuadrants, monthDays, nextSaturday, openCount, plainTitle,
+  quadrantDrop, setVaultStatuses, soleLink, sortTasks, statusChoices, statusInfo, taskWords, toggledStatus, urgency, withoutTaskTag, withoutTaskWords,
 } from "../src/tasks-model.ts";
 
 // Synthetic tasks; today is Wednesday 2026-12-09.
@@ -114,7 +114,7 @@ test("board columns by status; cancelled only on request", () => {
     task("dropped", { status: "cancelled" }),
   ];
   const plain = boardColumns(tasks, false);
-  assert.deepEqual(plain.map((column) => column.title), ["Todo", "In progress", "Done"]);
+  assert.deepEqual(plain.map((column) => column.title), ["To do", "In progress", "Done"]);
   assert.deepEqual(plain[0].tasks.map((item) => item.text), ["todo a", "todo b", "custom"]);
   assert.deepEqual(plain[1].tasks.map((item) => item.text), ["working"]);
   assert.deepEqual(plain[2].tasks.map((item) => item.text), ["done new", "done old"]);
@@ -139,7 +139,7 @@ test("matrix: important is high or highest, urgent is due within 2 days or overd
     task("hidden", { priority: "high", due: "2026-12-10", status: "done" }),
   ];
   const quadrants = matrixQuadrants(tasks, TODAY);
-  assert.deepEqual(quadrants.map((quadrant) => quadrant.title), ["Do first", "Schedule", "Delegate", "Eliminate"]);
+  assert.deepEqual(quadrants.map((quadrant) => quadrant.title), ["Do now", "Schedule", "Get it done", "When there is time"]);
   assert.deepEqual(quadrants.map((quadrant) => quadrant.tasks.map((item) => item.text)), [
     ["do 1", "do 2"], ["schedule 1", "schedule 2"], ["delegate"], ["eliminate 2", "eliminate 1"],
   ]);
@@ -156,117 +156,114 @@ test("findTask follows a task across a reload by text, nearest line", () => {
   assert.equal(findTask([task("other")], old), null);
 });
 
-// A fake host over one note: setTaskStatus reads, plans, and writes against the task's revision.
-function fakeHost(options: { revision?: string; patch?: object | null; editError?: unknown } = {}) {
-  const calls: { edit?: unknown; plan?: unknown } = {};
-  return {
-    calls,
-    host: {
-      readNote: async (path: string) => ({ path, source: "- [ ] x #task", revision: options.revision ?? "r1" }),
-      planTaskEdit: async (_source: string, _task: unknown, edit: unknown) => {
-        calls.plan = edit;
-        return options.patch === undefined ? { startByte: 3, endByte: 4, replacement: "x" } : options.patch;
-      },
-      editNote: async (request: unknown) => {
-        if (options.editError) throw options.editError;
-        calls.edit = request;
-        return { path: "Notes/Alpha.md", source: "", revision: "r2" };
-      },
-    } as unknown as Parameters<typeof setTaskStatus>[0],
-  };
-}
-
-test("setTaskStatus writes the core's patch against the note's revision", async () => {
-  const item = task("write me");
-  const { host, calls } = fakeHost();
-  assert.equal(await setTaskStatus(host, item, "done", TODAY), "saved");
-  assert.deepEqual(calls.plan, { kind: "status", status: "done", today: TODAY });
-  assert.deepEqual(calls.edit, {
-    path: item.path, revision: "r1", patches: [{ startByte: 3, endByte: 4, replacement: "x" }],
-  });
+test("foldCompletion puts the next occurrence under the finished line, with the note's line ending", () => {
+  const patch = { startByte: 1, endByte: 2, replacement: "x" };
+  assert.deepEqual(foldCompletion(patch, null, "a\r\nb"), [patch]);
+  // The core's answer also carries `nextLine`; a write with it is refused.
+  assert.deepEqual(foldCompletion({ ...patch, nextLine: null } as typeof patch, null, ""), [patch]);
+  assert.deepEqual(foldCompletion(patch, "next", "a\r\nb"), [{ ...patch, replacement: "x\r\nnext" }]);
+  assert.deepEqual(foldCompletion(patch, "next", "a\nb"), [{ ...patch, replacement: "x\nnext" }]);
 });
 
-test("setTaskStatus writes nothing when the note changed since the list, or the core plans nothing", async () => {
-  const item = task("stale");
-  const stale = fakeHost({ revision: "r9" });
-  assert.equal(await setTaskStatus(stale.host, item, "done", TODAY), "conflict");
-  assert.equal(stale.calls.plan, undefined);
-  assert.equal(stale.calls.edit, undefined);
-  const same = fakeHost({ patch: null });
-  assert.equal(await setTaskStatus(same.host, item, "open", TODAY), "unchanged");
-  assert.equal(same.calls.edit, undefined);
-  const raced = fakeHost({ editError: { kind: "conflict", current_revision: "r5" } });
-  assert.equal(await setTaskStatus(raced.host, item, "done", TODAY), "conflict");
-  const failing = fakeHost({ editError: { kind: "failed", code: "read_only", message: "no" } });
-  await assert.rejects(setTaskStatus(failing.host, item, "done", TODAY));
+test("a task's words stand apart from its closing tags and block id", () => {
+  assert.deepEqual(taskWords(task("Call #work Ada #family/home #x ^call1")), { title: "Call #work Ada", tags: ["family/home", "x"] });
+  assert.deepEqual(taskWords(task("Whole #page", { object: true, tags: ["#web"] })), { title: "Whole #page", tags: ["web"] });
+  assert.equal(plainTitle(task("Read **[[Notes/Plan|the plan]]** and [[Ideas/Blog]] #x")), "Read the plan and Blog");
 });
 
-test("queryGroups shows an ungrouped list when the core returns no groups", () => {
-  const first = task("first");
-  const second = task("second");
-  assert.deepEqual(queryGroups(null), []);
-  assert.deepEqual(queryGroups({ tasks: [first, second], groups: [] }), [{ key: "", tasks: [first, second] }]);
-  assert.deepEqual(queryGroups({ tasks: [first, second] }), [{ key: "", tasks: [first, second] }]);
-  assert.deepEqual(queryGroups({ tasks: [first, second], groups: [{ key: "Ops", tasks: [second] }] }),
-    [{ key: "Ops", tasks: [second] }]);
+test("statuses: the four, a pause, and only the marks a vault uses", () => {
+  assert.deepEqual(statusChoices().map(({ id }) => id), ["open", "in_progress", "done", "cancelled"]);
+  assert.deepEqual(statusChoices("!").map(({ id }) => id), ["open", "in_progress", "done", "cancelled", "!"]);
+  setVaultStatuses([{ symbol: "f", name: "Shipped", nextSymbol: " ", type: "DONE" }, { symbol: "h", name: "Paused", nextSymbol: " ", type: "ON_HOLD" }] as never);
+  assert.deepEqual([statusInfo("f").kind, statusInfo("f").label, statusInfo("h").kind], ["done", "Shipped", "hold"]);
+  assert.equal(openCount([task("a", { status: "f" }), task("b", { status: "h" })]), 1);
+  setVaultStatuses([]);
 });
 
-test("parseNaturalDate mirrors the core parser", () => {
-  assert.equal(parseNaturalDate("2026-12-20", TODAY), "2026-12-20");
-  assert.equal(parseNaturalDate("2026-12-20 14:00", TODAY), "2026-12-20");
-  assert.equal(parseNaturalDate("today", TODAY), TODAY);
-  assert.equal(parseNaturalDate("tomorrow", TODAY), "2026-12-10");
-  assert.equal(parseNaturalDate("yesterday", TODAY), "2026-12-08");
-  assert.equal(parseNaturalDate("wed", TODAY), TODAY); // Wed 2026-12-09
-  assert.equal(parseNaturalDate("fri", TODAY), "2026-12-11");
-  assert.equal(parseNaturalDate("next friday", TODAY), "2026-12-11"); // Wed 9th -> Fri 11th
-  assert.equal(parseNaturalDate("last friday", TODAY), "2026-12-04");
-  assert.equal(parseNaturalDate("next week", TODAY), "2026-12-16");
-  assert.equal(parseNaturalDate("last week", TODAY), "2026-12-02");
-  assert.equal(parseNaturalDate("in 3 days", TODAY), "2026-12-12");
-  assert.equal(parseNaturalDate("in 2 weeks", TODAY), "2026-12-23");
-  assert.equal(parseNaturalDate("next month", TODAY), "2027-01-09");
-  assert.equal(parseNaturalDate("soon", TODAY), null);
-  assert.equal(parseNaturalDate("2026-02-30", TODAY), null);
-  assert.equal(parseNaturalDate("", TODAY), null);
+test("urgency adds up as in the Tasks plugin", () => {
+  assert.equal(urgency(task("x"), TODAY), 1.95);
+  assert.equal(urgency(task("x", { due: "2026-12-01", priority: "highest" }), TODAY), 21);
+  assert.ok(Math.abs(urgency(task("x", { due: TODAY }), TODAY) - (8.8 + 1.95)) < 1e-9);
+  assert.equal(urgency(task("x", { start: "2027-01-01", scheduled: "2026-12-01" }), TODAY), 3.95);
 });
 
-test("composeTaskText writes due and priority in Obsidian Tasks syntax", () => {
-  assert.equal(composeTaskText("Wire the review", "2026-12-20", "high", undefined, TODAY), "Wire the review 📅 2026-12-20 ⏫");
-  assert.equal(composeTaskText("  Wire   the review ", "", "", undefined, TODAY), "Wire the review");
-  assert.deepEqual(composeTaskText("Wire the review", "not-a-date", "lowest", undefined, TODAY), { error: "Not a date: not-a-date" });
-  assert.equal(composeTaskText("Pay 📅 2026-12-01", "2026-12-20", "", undefined, TODAY), "Pay 📅 2026-12-01");
-  // Natural words and the extra fields compose in plugin syntax.
-  assert.equal(
-    composeTaskText("Call Ada", "tomorrow", "high", { scheduled: "fri", repeat: "every week" }, "2026-12-09"),
-    "Call Ada 📅 2026-12-10 ⏳ 2026-12-11 ⏫ 🔁 every week");
+test("filters narrow by words, tag, priority and folder; a task with two tags is in both groups", () => {
+  const web = task("Pick photos", { tags: ["#web", "#home/art"], path: "Projects/Web.md", priority: "high" });
+  const bill = task("Pay the bill", { path: "Home.md" });
+  const names = (part: Partial<typeof NO_FILTERS>) => applyFilters([web, bill], { ...NO_FILTERS, ...part }).map((item) => item.text);
+  assert.deepEqual(names({ words: "PHOTO" }), ["Pick photos"]);
+  assert.deepEqual(names({ words: "home" }), ["Pay the bill"]);
+  assert.deepEqual(names({ tag: "home" }), ["Pick photos"]);
+  assert.deepEqual(names({ priority: "none" }), ["Pay the bill"]);
+  assert.deepEqual(names({ folder: "Projects" }), ["Pick photos"]);
+  assert.deepEqual(groupTasks([web, bill], "tag", "due", TODAY).map(({ key }) => key), ["home/art", "web", "none"]);
+  assert.equal(groupTitle("%%1%%High"), "High");
 });
 
-test("completeTask folds a recurrence spawn into one write", async () => {
-  const item = task("Sweep floors", { repeat: "every week", due: "2026-12-09" });
-  const calls: { edit?: unknown } = {};
+test("a card dropped on a quadrant sets the priority; a date is only asked for", () => {
+  assert.deepEqual(quadrantDrop(task("x"), "do", TODAY), { priority: "high", date: true });
+  assert.deepEqual(quadrantDrop(task("x", { priority: "highest", due: TODAY }), "delegate", TODAY), { priority: null, date: false });
+  assert.deepEqual(quadrantDrop(task("x", { priority: "high" }), "schedule", TODAY), { date: false });
+});
+
+test("the month starts on Monday, and Saturday is the next one", () => {
+  const days = monthDays(2026, 12);
+  assert.deepEqual([days[0], days[1], days.length], ["2026-11-30", "2026-12-01", 42]);
+  assert.equal(nextSaturday(TODAY), "2026-12-12");
+  assert.equal(nextSaturday("2026-12-12"), "2026-12-19");
+});
+
+test("a link names an object by path, or by a name only one of them has", () => {
+  const web = task("Web", { object: true, path: "Tasks/Web.md" });
+  const twin = task("Twin", { object: true, path: "Tasks/Twin.md" });
+  const other = task("Twin", { object: true, path: "Old/Twin.md" });
+  const line = task("Line", { path: "Tasks/Line.md" });
+  const find = (target: string) => linkedObject(target, [web, twin, other, line].filter((item) => item.object))?.path ?? null;
+  assert.equal(find("tasks/web"), "Tasks/Web.md");
+  assert.equal(find("Web"), "Tasks/Web.md");
+  assert.equal(find("Twin"), null);
+  assert.equal(find("Old/Twin.md"), "Old/Twin.md");
+  assert.equal(find("Web#Part"), null);
+  assert.equal(find("Line"), null);
+});
+
+test("the tag that marks tasks and the fields are left out of tag lists and note excerpts", () => {
+  const tree = { tagged_notes: 3, tags: [
+    { name: "task", notes: 2, total_notes: 2, children: [] }, { name: "web", notes: 1, total_notes: 1, children: [] }] } as never;
+  assert.deepEqual(withoutTaskTag(tree, "#task").tags.map(({ name }) => name), ["web"]);
+  assert.equal(withoutTaskTag(tree, "").tags.length, 2);
+  assert.equal(withoutTaskWords("- [ ] Call Ada #task [due:: 2026-12-10] (priority:: high) today", "#task"), "- [ ] Call Ada today");
+  assert.equal(withoutTaskWords("cut off #tasks #task/sub #task [due:: 2026-", "#task"), "cut off #tasks #task/sub");
+  assert.equal(withoutTaskWords("a [note:: kept] [[link]]", "#task"), "a [note:: kept] [[link]]");
+});
+
+test("a line that is one link stands as the task itself", () => {
+  const link = { t: "wikilink", target: "Web", label: "Web", start: 2, end: 9 };
+  const text = (value: string) => ({ t: "text", text: value, start: 0, end: 0 });
+  assert.equal(soleLink([link] as never), true);
+  assert.equal(soleLink([text(" "), link, text(" ^web1")] as never), true);
+  assert.equal(soleLink([text("see "), link] as never), false);
+  assert.equal(soleLink([link, link] as never), false);
+});
+
+test("units learn which of them are tasks, and only names with markup are parsed again", async () => {
+  const source = "- [ ] One #task\n- [ ] Milk\n- [x] Read [[Plan]] #task\n  and more\n";
+  const asked: string[] = [];
+  const unit = (start: number, end: number) => ({ kind: "list_item", start, end, content_start: start + 6, content_end: end, inline: [] });
+  const units = [unit(0, 15), unit(16, 26), unit(27, 62)] as never;
   const host = {
-    readNote: async (path: string) => ({ path, source: "- [ ] Sweep floors 🔁 every week 📅 2026-12-09 #task\n", revision: "r1" }),
-    planTaskCompletion: async () => ({
-      startByte: 0, endByte: 40, replacement: "- [x] Sweep floors 🔁 every week 📅 2026-12-09 #task [completion:: 2026-12-09]",
-      nextLine: "- [ ] Sweep floors 🔁 every week 📅 2026-12-16 #task",
-    }),
-    editNote: async (request: unknown) => { calls.edit = request; return { path: "Notes/Alpha.md", source: "", revision: "r2" }; },
-  } as unknown as Parameters<typeof completeTask>[0];
-  const result = await completeTask(host, item, true, TODAY);
-  assert.equal(result.outcome, "saved");
-  assert.equal(result.nextLine, "- [ ] Sweep floors 🔁 every week 📅 2026-12-16 #task");
-  assert.deepEqual(calls.edit, {
-    path: item.path, revision: "r1",
-    patches: [{
-      startByte: 0, endByte: 40,
-      replacement: "- [x] Sweep floors 🔁 every week 📅 2026-12-09 #task [completion:: 2026-12-09]\n- [ ] Sweep floors 🔁 every week 📅 2026-12-16 #task",
-    }],
-  });
-  // No spawn: one patch, unchanged.
-  assert.deepEqual(foldCompletion({ startByte: 1, endByte: 2, replacement: "x" }, null, "a\r\nb"),
-    [{ startByte: 1, endByte: 2, replacement: "x" }]);
-  assert.deepEqual(foldCompletion({ startByte: 1, endByte: 2, replacement: "x" }, "next", "a\r\nb"),
-    [{ startByte: 1, endByte: 2, replacement: "x\r\nnext" }]);
+    noteTasks: async () => [
+      { path: "A.md", start_byte: 0, end_byte: 15, line: 1, status: "open", text: "One", tags: [] },
+      { path: "A.md", start_byte: 27, end_byte: 52, line: 3, status: "done", text: "Read [[Plan]]", tags: [] },
+    ],
+    blocks: async (text: string) => { asked.push(text); return [{ kind: "paragraph", inline: [{ t: "text", text: "drawn", start: 0, end: 5 }] }]; },
+  } as never;
+  const marked = await attachTasks(host, units, source, "A.md", "r1", "#task");
+  assert.deepEqual(marked.map((item) => item.vaultTask?.text), ["One", undefined, "Read [[Plan]]"]);
+  assert.equal(marked[2].vaultTask?.revision, "r1");
+  assert.deepEqual(asked, ["Read [[Plan]]"]);
+  assert.equal(marked[2].titleInline?.length, 1);
+  assert.equal(await attachTasks(host, units, source, "A.md", "r1", null), units);
+  const more = { ...marked[2], inline: [{ t: "text", text: "x", start: 33, end: 40 }, { t: "br", start: 52, end: 53 }, { t: "text", text: "and more", start: 54, end: 62 }] } as never;
+  assert.deepEqual(continuation(more).map((node) => (node as { text?: string }).text), ["and more"]);
 });
-

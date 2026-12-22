@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "r
 import { captureDraft } from "./capture-draft";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
+import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import { byDay, capturedWhen, type DayGroup } from "./inbox-model";
 
@@ -75,13 +76,14 @@ export function InboxRow({ path, title, excerpt, source, when, created, selected
   extra?: ReactNode; actions?: ReactNode;
 }) {
   const from = sourceName(source);
+  const words = useNoteWords();
   return <li data-path={path} className="inbox-row" aria-current={selected || undefined} data-done={done || undefined} data-leaving={leaving || undefined}
     onClick={onSelect && ((event) => { if (!(event.target instanceof Element && event.target.closest("button, a, input, select, label"))) onSelect(); })}>
     {onDone ? <button type="button" className="inbox-done inbox-process" aria-label={doneLabel} title={doneHint} disabled={busy} data-inbox-processed onClick={onDone}><Icon name="check" /></button>
       : <span className="inbox-done" aria-hidden="true">{done && <Icon name="check" />}</span>}
     <div className="inbox-row-main">
       <button type="button" className="link inbox-title" title={t("inbox.open", "Open {title}", { title })} onClick={onOpen}>{title}</button>
-      {excerpt && <p className="inbox-preview">{excerpt}</p>}
+      {excerpt && <p className="inbox-preview">{words(excerpt)}</p>}
       {(when || from || extra) && <p className="inbox-meta">{when && <time dateTime={created} title={created}>{when}</time>}{from && <span className="inbox-chip">{from}</span>}{extra}</p>}
     </div>
     {actions && <div className="inbox-actions">{actions}</div>}

@@ -2,33 +2,109 @@
 //! filter and the one-line append that adds a task without rewriting any
 //! other byte of the note.
 
-use serde::Deserialize;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 /// The vault's task-filter setting file.
 pub const TASKS_SETTINGS_PATH: &str = ".frostflake/tasks.json";
 /// The filter of a vault without that setting.
 pub const DEFAULT_GLOBAL_FILTER: &str = "#task";
 
-#[derive(Debug, Deserialize)]
-struct Settings {
+/// The vault's task settings: the internal mark that makes a checkbox a
+/// task, and what a vault coming from the Tasks plugin may bring along.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct TaskSettings {
     #[serde(default = "default_filter")]
-    filter: String,
+    pub filter: String,
+    /// Statuses besides the four every vault has.
+    #[serde(default)]
+    pub statuses: Vec<CustomStatus>,
+    /// Named query instructions for `preset <name>`.
+    #[serde(default)]
+    pub presets: BTreeMap<String, String>,
+    /// Instructions every tasks query starts with.
+    #[serde(default, rename = "globalQuery")]
+    pub global_query: String,
+}
+
+/// One status of the vault's own.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct CustomStatus {
+    /// The one character between the brackets.
+    pub symbol: String,
+    pub name: String,
+    /// `TODO`, `IN_PROGRESS`, `ON_HOLD`, `DONE`, `CANCELLED`, `NON_TASK`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The character a click moves to.
+    #[serde(default)]
+    pub next: String,
 }
 
 fn default_filter() -> String {
     DEFAULT_GLOBAL_FILTER.to_owned()
 }
 
+/// Reads the setting file's text. A missing file gives the defaults.
+pub fn task_settings(config: Option<&str>) -> Result<TaskSettings, String> {
+    let Some(config) = config else {
+        return Ok(TaskSettings {
+            filter: default_filter(),
+            ..TaskSettings::default()
+        });
+    };
+    serde_json::from_str(config).map_err(|error| {
+        format!("{TASKS_SETTINGS_PATH} must be an object with a filter string: {error}")
+    })
+}
+
 /// Reads the filter from the setting file's text. A missing file uses the
 /// default; an empty `filter` makes every checkbox a task.
 pub fn task_filter(config: Option<&str>) -> Result<String, String> {
-    let Some(config) = config else {
-        return Ok(DEFAULT_GLOBAL_FILTER.to_owned());
+    task_settings(config).map(|settings| settings.filter)
+}
+
+/// A status as `(name, type, symbol, next symbol)`: the vault's own
+/// definition wins, then the four built-in ones, then an unknown mark,
+/// which is still to do.
+pub fn status_info(
+    status: &str,
+    settings: Option<&TaskSettings>,
+) -> (String, String, String, String) {
+    let symbol = match status {
+        "open" => " ",
+        "in_progress" => "/",
+        "done" => "x",
+        "cancelled" => "-",
+        other => other,
     };
-    let settings: Settings = serde_json::from_str(config).map_err(|error| {
-        format!("{TASKS_SETTINGS_PATH} must be an object with a filter string: {error}")
-    })?;
-    Ok(settings.filter)
+    if let Some(own) = settings.and_then(|settings| {
+        settings
+            .statuses
+            .iter()
+            .find(|own| own.symbol == symbol || own.name == status)
+    }) {
+        return (
+            own.name.clone(),
+            own.kind.clone(),
+            own.symbol.clone(),
+            if own.next.is_empty() {
+                "x".into()
+            } else {
+                own.next.clone()
+            },
+        );
+    }
+    let (name, kind, next) = match symbol {
+        " " => ("Todo", "TODO", "x"),
+        "/" => ("In Progress", "IN_PROGRESS", "x"),
+        "x" | "X" => ("Done", "DONE", " "),
+        "-" => ("Cancelled", "CANCELLED", " "),
+        "h" => ("On hold", "ON_HOLD", "x"),
+        _ => ("Unknown", "TODO", "x"),
+    };
+    (name.into(), kind.into(), symbol.into(), next.into())
 }
 
 /// The insertion point and replacement that append one task line to `source`.

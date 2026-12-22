@@ -585,22 +585,71 @@ export type VaultTask = {
   path: string; revision: string;
   line: number; start_byte: number; end_byte: number;
   status: TaskStatus;
-  /** Display text: fields, the global filter, and the checkbox removed. */
+  /** Display text: fields, the filter tag, and the checkbox removed. An object's text is its note's name. */
   text: string;
   /** Normalized, the global filter excluded. */
   tags: string[];
   /** YYYY-MM-DD. */
   due?: string; scheduled?: string; start?: string;
-  created?: string; completion?: string;
+  created?: string; completion?: string; cancelled?: string;
   priority?: TaskPriority;
   repeat?: string;
+  /** Its name for tasks that wait for it, and the ids it waits for. */
+  id?: string; depends_on?: string[];
+  /** `keep` or `delete`: what happens to the line when it is done. */
+  on_completion?: string;
+  /** Date fields whose written value is not a real date, by name. */
+  invalid_dates?: string[];
+  indent?: number;
+  /** The note itself is the task (an object of type Task); the byte range is empty. */
+  object?: boolean;
+  /** Another task of the note says exactly the same; only its place in this revision tells them apart. */
+  twin?: boolean;
+  /** The nearest heading above it. */
+  heading?: string;
+};
+
+/** Where a task stands in its note, for the core's planners. */
+export type TaskPlace = { start_byte: number; end_byte: number; object?: boolean };
+
+/** A field of a task, by the name it has in the note. */
+export type TaskFieldName = "due" | "scheduled" | "start" | "created" | "completion" | "cancelled"
+  | "priority" | "repeat" | "id" | "dependsOn" | "onCompletion";
+
+/** Values by field; null removes the field. */
+export type TaskFields = Partial<Record<TaskFieldName, string | null>>;
+
+/** A status besides the four every vault has, from the vault's task settings. */
+export type CustomTaskStatus = { symbol: string; name: string; type: string; next?: string };
+
+/** The vault's task settings (`.frostflake/tasks.json`, or the defaults). */
+export type VaultTaskSettings = {
+  /** The tag that makes a checkbox a task. Never shown. */
+  filter: string;
+  statuses: CustomTaskStatus[];
+  presets: Record<string, string>;
+  globalQuery: string;
+};
+
+/** What quickly typed words say. */
+export type QuickTask = { text: string; fields: TaskFields; tags: string[] };
+
+/** What a new task has besides its words. Dates may be words (`tomorrow`). */
+export type NewTaskDetails = { fields?: TaskFields; tags?: string[]; status?: string };
+
+/** What turning a task into an object wrote: the object, and the note that now links to it. */
+export type ConvertedTask = {
+  path: string; revision: string;
+  note: string; note_revision: string;
+  /** The link's place in the note. */
+  start_byte: number; end_byte: number;
 };
 
 /** `globalFilter: null` lists every checkbox. */
 export type TaskFilter = { globalFilter: string | null };
 
 /** One `group by` bucket of a tasks query result. */
-export type TasksQueryGroup = { key: string; tasks: VaultTask[] };
+export type TasksQueryGroup = { key: string; keys?: string[]; tasks: VaultTask[] };
 
 /** The outcome of one `tasks` query block, from the shared core. */
 export type TasksQueryResult = {
@@ -610,6 +659,14 @@ export type TasksQueryResult = {
   hide?: string[];
   /** `show` line arguments, in block order. */
   show?: string[];
+  /** The names of the levels in each group's `keys`. */
+  group_by?: string[];
+  /** The block asks for a one-line layout. */
+  short?: boolean;
+  /** How many tasks matched before a limit. */
+  total?: number;
+  /** The query in words, when it says `explain`. */
+  explain?: string[];
 };
 
 /**
@@ -617,12 +674,22 @@ export type TasksQueryResult = {
  * `nextLine` - the next occurrence's line, when a recurring task spawns
  * one after the completed line.
  */
-export type TaskPatchWire = Patch & { nextLine?: string | null };
+export type TaskPatchWire = Patch & {
+  nextLine?: string | null;
+  /** Reopening found the next occurrence changed or moved, so it was left where it is. */
+  nextKept?: boolean;
+};
 
 /** What to change on one task; the core plans it as a byte patch. */
 export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
-  | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null };
+  | { kind: "field"; field: TaskFieldName; value: string | null }
+  /** One save of the edit window; `text` without its closing tags. Done on a repeating task adds the next one. */
+  | { kind: "update"; status?: TaskStatus; text?: string; tags?: string[]; fields?: TaskFields; today: string; filter: string }
+  /** A task back to an ordinary checkbox, and the other way. */
+  | { kind: "check"; done: boolean }
+  | { kind: "make_plain"; filter: string }
+  | { kind: "make_task"; filter: string };
 
 /**
  * One Obsidian comment (`%%…%%`) of a note, as the shared core reports it:
@@ -884,9 +951,25 @@ export interface NoteHost {
    * source is never modified. Optional: a host without query blocks
    * leaves it out.
    */
-  queryTasks?(source: string, today?: string): Promise<TasksQueryResult>;
-  /** The vault's global task filter, from `.frostflake/tasks.json` (`#task` by default). */
+  queryTasks?(source: string, today?: string, path?: string): Promise<TasksQueryResult>;
+  /** The tag that makes a checkbox a task, from `.frostflake/tasks.json` (`#task` by default). */
   taskFilter?(): Promise<string>;
+  /** The vault's task settings, that tag included. */
+  taskSettings?(): Promise<VaultTaskSettings>;
+  /** The tasks in `source`, the note at `path`: its task lines, and the note itself when it is a Task object. */
+  noteTasks?(source: string, path: string, filter: string): Promise<Omit<VaultTask, "revision">[]>;
+  /** Reads dates, priority, tags and a repeat rule out of quickly typed words. */
+  quickTask?(text: string, today: string): Promise<QuickTask>;
+  /** The line of a new task as the core writes it, for a place other than a note's end. */
+  newTaskLine?(text: string, details: NewTaskDetails, filter: string, today: string): Promise<string>;
+  /** One date in words (`next friday`), or null. */
+  taskDate?(text: string, today: string): Promise<string | null>;
+  /**
+   * Turns a task line into an object of type Task: its fields move into the
+   * new note and a link takes the line's place. Both files or neither. A
+   * retry passes the same `id` and gets the first attempt's answer.
+   */
+  convertTask?(task: VaultTask, id: string): Promise<ConvertedTask>;
   /**
    * Appends one checkbox task to the target note, or today's daily note.
    * `dailySettings` is the caller's effective settings (the settings the
@@ -895,15 +978,15 @@ export interface NoteHost {
    * detected convention silently. The detected-convention fallback
    * belongs to MCP only.
    */
-  addTask?(text: string, target?: string, dailySettings?: DailySettings): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
+  addTask?(text: string, target?: string, dailySettings?: DailySettings, details?: NewTaskDetails): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
   /**
    * The byte patch for a task edit, planned by the shared core against
    * `source` (the note at the task's revision); null when nothing changes.
    * Done adds `[completion:: today]`, reopening removes it. Throws `{code}`.
    */
   planTaskEdit?(
-    source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit,
-  ): Promise<Patch | null>;
+    source: string, task: TaskPlace, edit: TaskEdit,
+  ): Promise<TaskPatchWire | null>;
   /**
    * The one completion plan every surface shares, planned by the core
    * against `source` (the note at the task's revision): mark + completion
@@ -914,7 +997,7 @@ export interface NoteHost {
    * the core planner falls back to `planTaskEdit` status edits.
    */
   planTaskCompletion?(
-    source: string, task: { start_byte: number; end_byte: number }, done: boolean, today: string,
+    source: string, task: TaskPlace, done: boolean, today: string,
   ): Promise<TaskPatchWire | null>;
   /** A note's Obsidian comments, computed by the shared core. Optional: a host without them leaves it out. */
   listComments?(source: string): Promise<Comment[]>;

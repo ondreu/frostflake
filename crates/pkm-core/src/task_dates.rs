@@ -76,19 +76,31 @@ pub fn parse_natural_date(text: &str, today: &str) -> Option<NaturalDate> {
                     format_date(date_from_number(base + shifted))
                 });
             }
-            if words[0] == "in"
-                && words.len() == 3
-                && let Ok(n) = words[1].parse::<i64>()
+            // `in 3 days`, `3 days ago`, with the number as a word or not.
+            let interval = match words[..] {
+                ["in", count, unit] => Some((count, unit, 1)),
+                [count, unit, "ago"] => Some((count, unit, -1)),
+                _ => None,
+            };
+            if let Some((count, unit, sign)) = interval
+                && let Some(n) = count_word(count)
                 && (0..=MAX_INTERVAL_DAYS).contains(&n)
             {
-                let days = match words[2] {
+                let n = n * sign;
+                let days = match unit {
                     "day" | "days" => Some(n),
                     "week" | "weeks" => n.checked_mul(7),
                     "month" | "months" => {
-                        if n > MAX_INTERVAL_MONTHS {
+                        if n.abs() > MAX_INTERVAL_MONTHS {
                             return None;
                         }
                         return add_months(today_parts, n).map(format_date);
+                    }
+                    "year" | "years" => {
+                        if n.abs() > MAX_INTERVAL_MONTHS / 12 {
+                            return None;
+                        }
+                        return add_months(today_parts, n * 12).map(format_date);
                     }
                     _ => None,
                 };
@@ -99,6 +111,23 @@ pub fn parse_natural_date(text: &str, today: &str) -> Option<NaturalDate> {
             None
         }
     }
+}
+
+/// A count in digits, or one to twelve as a word (`a` is one).
+fn count_word(word: &str) -> Option<i64> {
+    const WORDS: [&str; 13] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    if matches!(word, "a" | "an") {
+        return Some(1);
+    }
+    word.parse().ok().or_else(|| {
+        WORDS
+            .iter()
+            .position(|known| *known == word)
+            .map(|at| at as i64)
+    })
 }
 
 /// Days from `base` to the next `weekday` (0 when today matches).
@@ -402,6 +431,11 @@ fn advance_once(
     }
 }
 
+/// `date` moved by whole months, clamped to the month's length.
+pub(crate) fn shift_months(date: (i32, u32, u32), shift: i64) -> Option<(i32, u32, u32)> {
+    add_months(date, shift)
+}
+
 fn add_months((year, month, day): (i32, u32, u32), shift: i64) -> Option<(i32, u32, u32)> {
     let total = year as i64 * 12 + (month as i64 - 1) + shift;
     let y = total.div_euclid(12) as i32;
@@ -428,14 +462,14 @@ fn month_length(year: i32, month: u32) -> u32 {
     }
 }
 
-type DateParts = (i32, u32, u32);
+pub(crate) type DateParts = (i32, u32, u32);
 
 fn is_date_shape(text: &str) -> bool {
     date_parts(text).is_some()
 }
 
 /// A real `YYYY-MM-DD` calendar date as `(year, month, day)`.
-fn date_parts(text: &str) -> Option<DateParts> {
+pub(crate) fn date_parts(text: &str) -> Option<DateParts> {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
@@ -447,13 +481,13 @@ fn date_parts(text: &str) -> Option<DateParts> {
         .then_some((year, month, day))
 }
 
-fn format_date((year, month, day): DateParts) -> String {
+pub(crate) fn format_date((year, month, day): DateParts) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// Days since an epoch (Howard Hinnant's civil algorithm), so `today`
 /// arithmetic needs no date library. Mirrors `tasks_query`.
-fn day_number((year, month, day): DateParts) -> i64 {
+pub(crate) fn day_number((year, month, day): DateParts) -> i64 {
     let year_adj = if month <= 2 { year - 1 } else { year };
     let era = if year_adj >= 0 {
         year_adj
@@ -467,7 +501,7 @@ fn day_number((year, month, day): DateParts) -> i64 {
     era as i64 * 146097 + doe - 719468
 }
 
-fn date_from_number(number: i64) -> DateParts {
+pub(crate) fn date_from_number(number: i64) -> DateParts {
     let z = number + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = z - era * 146097;

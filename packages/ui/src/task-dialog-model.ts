@@ -1,75 +1,71 @@
-import { composeTaskText } from "./tasks-model.ts";
-import type { Patch } from "./units.ts";
+import type { NewTaskDetails, TaskFields, VaultTask } from "./host";
+import type { TaskChange } from "./task-actions.ts";
+import { taskWords } from "./tasks-model.ts";
 
-// The shared model behind the one New task dialog. The description, dates,
-// priority and recurrence are written in the Tasks emoji syntax the core
-// already parses; the chosen status is applied to the created checkbox with
-// the existing status planner (the core always writes "- [ ]" itself).
+// What the one edit window holds, and what saving it changes. Only what the
+// user touched is sent: a field this window does not know stays as it is.
 
-export type TaskDialogValue = {
-  text: string; due: string; scheduled: string; start: string;
-  repeat: string; priority: string; status: string; tags: string; target: string;
+export type TaskDraft = {
+  text: string; status: string;
+  due?: string; scheduled?: string; start?: string; priority?: VaultTask["priority"]; repeat?: string; on_completion?: string;
+  tags: string[];
+  depends_on: string[];
+  /** Tasks chosen to wait for that have no id yet; saving gives them one. */
+  waits: VaultTask[];
+  /** The note a new task goes to; empty is today's. */
+  target: string;
 };
 
-export const EMPTY_TASK_DIALOG: TaskDialogValue = {
-  text: "", due: "", scheduled: "", start: "", repeat: "", priority: "", status: "open", tags: "", target: "",
-};
+export const EMPTY_DRAFT: TaskDraft = { text: "", status: "open", tags: [], depends_on: [], waits: [], target: "" };
 
-export const TASK_DIALOG_STATUSES: { id: string; label: string }[] = [
-  { id: "open", label: "Todo" },
-  { id: "in_progress", label: "In progress" },
-  { id: "done", label: "Done" },
-  { id: "cancelled", label: "Cancelled" },
-];
-
-/** The checkbox mark the core planner uses for a status. */
-export function taskStatusMarker(status: string): string {
-  return ({ open: " ", in_progress: "/", done: "x", cancelled: "-" } as Record<string, string>)[status] ?? " ";
+export function draftOf(task: VaultTask): TaskDraft {
+  const { title, tags } = taskWords(task);
+  return { text: title, status: task.status, due: task.due, scheduled: task.scheduled, start: task.start, priority: task.priority,
+    repeat: task.repeat, on_completion: task.on_completion, tags, depends_on: task.depends_on ?? [], waits: [], target: "" };
 }
 
-function tagNames(tags: string): string[] {
-  return tags.split(/[\s,]+/).map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean);
-}
-
-/**
- * The one line sent to host.addTask plus the status to apply afterwards.
- * Returns a reason instead of writing an unparseable date, priority or status.
- */
-export function composeDialogTask(value: TaskDialogValue, today?: string): { text: string; status: string } | { error: string } {
-  if (!TASK_DIALOG_STATUSES.some((status) => status.id === value.status)) {
-    return { error: `Not a status: ${value.status}` };
+/** Puts a picker's answer into the draft. */
+export function draftWith(draft: TaskDraft, change: TaskChange): TaskDraft {
+  const next = { ...draft };
+  if (change.status !== undefined) next.status = change.status;
+  if (change.text !== undefined) next.text = change.text;
+  if (change.tags) next.tags = change.tags;
+  for (const [name, value] of Object.entries(change.fields ?? {})) {
+    if (name === "dependsOn") next.depends_on = value ? value.split(",") : [];
+    else if (name === "onCompletion") next.on_completion = value ?? undefined;
+    else if (name === "due" || name === "scheduled" || name === "start" || name === "repeat") next[name] = value ?? undefined;
+    else if (name === "priority") next.priority = (value ?? undefined) as TaskDraft["priority"];
   }
-  const composed = composeTaskText(value.text, value.due, value.priority,
-    { scheduled: value.scheduled || undefined, start: value.start || undefined, repeat: value.repeat || undefined }, today);
-  if (typeof composed === "object") return composed;
-  let text = composed;
-  for (const tag of tagNames(value.tags)) {
-    if (!text.includes(`#${tag}`)) text += ` #${tag}`;
-  }
-  return { text, status: value.status };
+  return next;
 }
 
-/** Byte range of the checkbox line containing `text`, for a status edit after append. */
-export function taskLineRange(source: string, text: string): { start: number; end: number } | null {
-  const bytes = new TextEncoder().encode(source);
-  const needle = new TextEncoder().encode(text);
-  if (!needle.length) return null;
-  // TypedArray.indexOf takes a scalar, not a byte slice: search explicitly.
-  let at = -1;
-  for (let i = 0; i + needle.length <= bytes.length; i++) {
-    let matches = true;
-    for (let j = 0; j < needle.length; j++) {
-      if (bytes[i + j] !== needle[j]) { matches = false; break; }
-    }
-    if (matches) { at = i; break; }
+const oneLine = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+
+/** What saving changes on `task`; null when nothing did. */
+export function draftChange(task: VaultTask, draft: TaskDraft): TaskChange | null {
+  const before = draftOf(task);
+  const change: TaskChange = {};
+  const text = oneLine(draft.text);
+  if (text && text !== before.text) change.text = text;
+  if (draft.status !== before.status) change.status = draft.status;
+  if (!same(draft.tags, before.tags)) change.tags = draft.tags;
+  const fields: TaskFields = {};
+  for (const name of ["due", "scheduled", "start", "priority", "repeat"] as const) {
+    if (draft[name] !== before[name]) fields[name] = draft[name] ?? null;
   }
-  if (at < 0) return null;
-  let start = at;
-  while (start > 0 && bytes[start - 1] !== 0x0a) start--;
-  let end = at + needle.length;
-  while (end < bytes.length && bytes[end] !== 0x0a) end++;
-  if (end > start && bytes[end - 1] === 0x0d) end--;
-  return { start, end };
+  if ((draft.on_completion ?? "keep") !== (before.on_completion ?? "keep")) fields.onCompletion = draft.on_completion ?? null;
+  if (!same(draft.depends_on, before.depends_on)) fields.dependsOn = draft.depends_on.join(",") || null;
+  if (Object.keys(fields).length > 0) change.fields = fields;
+  return Object.keys(change).length > 0 ? change : null;
 }
 
-export type { Patch };
+/** A new task's words and details. `ids` are those of the tasks it waits for. */
+export function draftDetails(draft: TaskDraft, ids: string[] = []): { text: string; details: NewTaskDetails } {
+  const fields: TaskFields = {};
+  for (const name of ["due", "scheduled", "start", "priority", "repeat"] as const) if (draft[name]) fields[name] = draft[name];
+  if (draft.on_completion && draft.on_completion !== "keep") fields.onCompletion = draft.on_completion;
+  const depends = [...draft.depends_on, ...ids];
+  if (depends.length) fields.dependsOn = depends.join(",");
+  return { text: oneLine(draft.text), details: { fields, tags: draft.tags, ...(draft.status === "open" ? {} : { status: draft.status }) } };
+}

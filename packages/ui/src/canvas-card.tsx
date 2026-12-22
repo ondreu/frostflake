@@ -3,6 +3,8 @@ import type { NoteHost, Unit } from "./host";
 import { InlineView, type PartsContext } from "./preview-parts";
 import { sanitizeHtmlBlock } from "./sanitized-html";
 import { sliceBytes } from "./units";
+import { StatusMark, TaskChips, useTaskStore } from "./task-parts";
+import { attachTasks, isCancelled, isDone, plainTitle, statusInfo } from "./tasks-model";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { kindFromName } from "./tree";
 import type { BackgroundStyle } from "./canvas";
@@ -27,20 +29,22 @@ function remember(host: NoteHost, text: string, units: Unit[]) {
 
 /** The core's blocks for `text`, or null while they are being parsed. */
 function useBlocks(host: NoteHost, text: string): Unit[] | null {
+  const filter = useTaskStore()?.filter ?? null;
+  const key = `${filter ?? ""}\n${text}`;
   const [state, setState] = useState<{ text: string; units: Unit[] } | null>(() => {
-    const units = cached(host, text);
+    const units = cached(host, key);
     return units ? { text, units } : null;
   });
   useEffect(() => {
-    const known = cached(host, text);
+    const known = cached(host, key);
     if (known) { setState({ text, units: known }); return; }
     let live = true;
-    host.blocks(text).then((units) => {
-      remember(host, text, units);
+    host.blocks(text).then((units) => attachTasks(host, units, text, "", "", filter)).then((units) => {
+      remember(host, key, units);
       if (live) setState({ text, units });
     }, () => { if (live) setState({ text, units: [] }); });
     return () => { live = false; };
-  }, [host, text]);
+  }, [host, text, key, filter]);
   return state && state.text === text ? state.units : null;
 }
 
@@ -64,11 +68,19 @@ function Blocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: Pa
       const base = unit.level;
       for (; index < units.length && units[index].kind === "list_item"; index += 1) {
         const item = units[index];
+        const task = item.vaultTask;
         const style = { marginInlineStart: `${Math.max(0, item.level - base) * 1.25}em` } as CSSProperties;
         items.push(
           <li key={index} style={style} className={item.task ? "task" : undefined}>
+            {task ? <>
+              <span role="img" aria-label={statusInfo(task.status).label}><StatusMark status={task.status} /></span>
+              <span className={isDone(task) || isCancelled(task) ? "task-title done" : "task-title"}>
+                {item.titleInline ? <InlineView nodes={item.titleInline} ctx={ctx} /> : plainTitle(task)}</span>
+              <span className="tchips"><TaskChips task={task} /></span>
+            </> : <>
             {item.task && <input type="checkbox" checked={item.task.checked} disabled readOnly aria-label="Task" />}
             <InlineView nodes={item.inline} ctx={ctx} />
+            </>}
           </li>,
         );
       }

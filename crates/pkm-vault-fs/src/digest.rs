@@ -15,7 +15,9 @@ use std::path::Path;
 use pkm_core::Revision;
 use pkm_core::blocks::{BlockKind, blocks};
 use pkm_retrieval::links::LinkResolver;
-use pkm_retrieval::metadata::{self, LinkKind, Task, TaskEdit, TaskField};
+use pkm_retrieval::metadata::{self, LinkKind, Task, TaskChanges, TaskEdit, TaskField};
+use pkm_retrieval::task_api::note_tasks;
+use pkm_retrieval::task_objects::plan_object_update;
 use serde::Serialize;
 
 use crate::audit::{AuditPhase, AuditRecord};
@@ -233,6 +235,10 @@ pub struct CompleteTaskReceipt {
     /// spawned one after this line (same text as written).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_line: Option<String>,
+    /// Reopening left the next occurrence in the note: it is not as it was
+    /// written, or not under this line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub next_kept: bool,
 }
 
 /// The inspected form of one journaled batch (see `inspected_batch_bytes`).
@@ -406,7 +412,11 @@ impl Vault {
             &mut |directory, name, path| {
                 visited.push(path.to_owned());
                 if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                    let tasks = parsed.tasks_for(Some(&filter))?.iter().cloned().collect();
+                    let tasks = parsed
+                        .tasks_for(path, Some(&filter))?
+                        .iter()
+                        .cloned()
+                        .collect();
                     notes.push(ScannedNote {
                         path: path.to_owned(),
                         revision: parsed.revision.to_string(),
@@ -1258,28 +1268,27 @@ impl Vault {
     }
 }
 
-/// What [`Vault::edit_task`] takes: the note, the task's line or block id,
-/// the field, its new value (or `None` to remove), the audit reason, and
-/// whether to only plan.
+/// What [`Vault::edit_task`] takes: the note, the task's line or block id
+/// (neither for a note that is a Task object itself), what changes, the
+/// audit reason, and whether to only plan.
 #[derive(Clone, Copy, Debug)]
 pub struct EditTaskRequest<'a> {
     pub path: &'a str,
     pub line: Option<usize>,
     pub task_id: Option<&'a str>,
-    pub field: TaskField,
-    pub value: Option<&'a str>,
+    /// Date values may be natural words, resolved against today; `today`
+    /// and `filter` are filled in here.
+    pub changes: &'a TaskChanges,
     pub reason: Option<&'a str>,
     pub dry_run: bool,
 }
 
 impl Vault {
-    /// Sets or removes one inline field of a task line (due, scheduled,
-    /// start, priority, or repeat) through the shared planner, in the
-    /// line's own form. Date values may be natural words resolved
-    /// against today. With `dry_run` the planned line is reported
-    /// without writing. Returns the same receipt shape as
-    /// [`Vault::complete_task`] (with `next_line` always absent: a field
-    /// edit never spawns).
+    /// Changes one task as one revision-checked patch through the shared
+    /// planner: its status, words, tags and any field. The line keeps its
+    /// marker and block id, and every other byte of the note stays; a Task
+    /// object changes in its frontmatter only. With `dry_run` the planned
+    /// line is reported without writing.
     pub fn edit_task(
         &self,
         request: EditTaskRequest<'_>,
@@ -1288,97 +1297,125 @@ impl Vault {
             path,
             line,
             task_id,
-            field,
-            value,
+            changes,
             reason,
             dry_run,
         } = request;
         crate::audit::valid_reason(reason)?;
-        let filter = self.task_filter()?;
         let today = today_of(None)?;
-        let value = match (field, value) {
-            (TaskField::Due | TaskField::Scheduled | TaskField::Start, Some(text)) => {
-                let resolved = pkm_core::task_dates::parse_natural_date(text, &today)
-                    .ok_or_else(|| {
+        let filter = self.task_filter()?;
+        let mut changes = changes.clone();
+        for (field, value) in &mut changes.fields {
+            let is_date = matches!(
+                field,
+                TaskField::Due
+                    | TaskField::Scheduled
+                    | TaskField::Start
+                    | TaskField::Created
+                    | TaskField::Completion
+                    | TaskField::Cancelled
+            );
+            if let (true, Some(text)) = (is_date, value.as_mut()) {
+                *text = pkm_core::task_dates::parse_natural_date(text, &today).ok_or_else(
+                    || {
                         VaultError::InvalidTaskText(format!(
-                            "the {field:?} date {text:?} is not a date (try 2026-12-20, tomorrow, or next friday)"
+                            "the {} date {text:?} is not a date (try 2026-12-20, tomorrow, or next friday)",
+                            field.name()
                         ))
-                    })?;
-                Some(resolved)
+                    },
+                )?;
             }
-            (_, other) => other.map(str::to_owned),
+        }
+        changes.today = today;
+        changes.filter = filter.clone();
+        let refused = |code: &str| {
+            VaultError::InvalidTaskText(match code {
+                "object_title" => {
+                    "this task is a note; its words are the note's name, so move the note"
+                        .to_owned()
+                }
+                code => format!("the task edit was refused: {code}"),
+            })
         };
         let note = self.read_note(path)?;
         let expected = note.revision();
         let source = note.source().to_owned();
-        let tasks = metadata::tasks_filtered(&source, Some(&filter));
-        let task = find_task(&tasks, line, task_id).ok_or_else(|| {
+        let tasks = note_tasks(path, &source, Some(&filter));
+        let task = match (line, task_id) {
+            (None, None) => tasks.iter().find(|task| task.object),
+            _ => find_task(&tasks, line, task_id),
+        }
+        .ok_or_else(|| {
             VaultError::InvalidTaskText("no such task line or id in this note".to_owned())
         })?;
-        let patch = metadata::plan_task_edit(
-            &source,
-            task.start_byte,
-            task.end_byte,
-            &TaskEdit::Field { field, value },
-        )
-        .map_err(|code| {
-            VaultError::InvalidTaskText(format!("the task edit was refused: {code}"))
-        })?;
-        let Some(patch) = patch else {
-            return Ok(CompleteTaskReceipt {
-                path: path.to_owned(),
-                revision: note.revision().to_string(),
-                line: task.line,
-                start_byte: task.start_byte,
-                end_byte: task.end_byte,
-                replacement: source[task.start_byte..task.end_byte].to_owned(),
-                status: task.state.clone(),
-                due: task.due.clone(),
-                next_line: None,
-            });
-        };
-        if dry_run {
-            let planned_source = format!(
-                "{}{}{}",
-                &source[..patch.start_byte],
-                patch.replacement,
-                &source[patch.end_byte..]
-            );
-            let (status, due) = metadata::tasks_filtered(&planned_source, Some(&filter))
-                .iter()
-                .find(|candidate| candidate.line == task.line)
-                .map(|candidate| (candidate.state.clone(), candidate.due.clone()))
-                .unwrap_or_else(|| (task.state.clone(), task.due.clone()));
-            return Ok(CompleteTaskReceipt {
-                path: path.to_owned(),
-                revision: note.revision().to_string(),
-                line: task.line,
-                start_byte: patch.start_byte,
-                end_byte: patch.start_byte + patch.replacement.len(),
-                replacement: patch.replacement,
-                status,
-                due,
-                next_line: None,
-            });
+        let patch = if task.object {
+            plan_object_update(&source, &changes)
+        } else {
+            metadata::plan_task_edit(
+                &source,
+                task.start_byte,
+                task.end_byte,
+                &TaskEdit::Update(Box::new(changes)),
+            )
         }
-        let receipt = self.edit_note_with_reason(
-            path,
-            expected,
-            patch.start_byte..patch.end_byte,
-            &patch.replacement,
-            reason,
-        )?;
-        Ok(CompleteTaskReceipt {
+        .map_err(refused)?;
+        let mut receipt = CompleteTaskReceipt {
             path: path.to_owned(),
-            revision: receipt.note.revision().to_string(),
+            revision: expected.to_string(),
             line: task.line,
-            start_byte: patch.start_byte,
-            end_byte: patch.start_byte + patch.replacement.len(),
-            replacement: patch.replacement,
+            start_byte: task.start_byte,
+            end_byte: task.end_byte,
+            replacement: source[task.start_byte..task.end_byte].to_owned(),
             status: task.state.clone(),
             due: task.due.clone(),
             next_line: None,
-        })
+            next_kept: false,
+        };
+        // Nothing would change: report the task as it is.
+        let Some(patch) = patch else {
+            return Ok(receipt);
+        };
+        // One write: the changed line, plus the next occurrence's line
+        // directly after it when the task recurs, in the note's own line
+        // endings.
+        let eol = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let replacement = match &patch.next_line {
+            Some(next) => format!("{}{eol}{next}", patch.replacement),
+            None => patch.replacement.clone(),
+        };
+        let planned = format!(
+            "{}{replacement}{}",
+            &source[..patch.start_byte],
+            &source[patch.end_byte..]
+        );
+        if !dry_run {
+            let written = self.edit_note_with_reason(
+                path,
+                expected,
+                patch.start_byte..patch.end_byte,
+                &replacement,
+                reason,
+            )?;
+            receipt.revision = written.note.revision().to_string();
+        }
+        let after = note_tasks(path, &planned, Some(&filter));
+        if let Some(updated) = after
+            .iter()
+            .find(|candidate| candidate.line == task.line && candidate.object == task.object)
+        {
+            receipt.status = updated.state.clone();
+            receipt.due = updated.due.clone();
+        }
+        receipt.start_byte = patch.start_byte;
+        receipt.end_byte = patch.start_byte + patch.replacement.len();
+        receipt.replacement = patch.replacement;
+        receipt.next_line = patch.next_line;
+        receipt.next_kept = patch.next_kept;
+        Ok(receipt)
     }
 
     /// Like [`Vault::complete_task`] but plans only: the receipt names the
@@ -1403,135 +1440,26 @@ impl Vault {
         reason: Option<&str>,
         dry_run: bool,
     ) -> Result<CompleteTaskReceipt, VaultError> {
-        crate::audit::valid_reason(reason)?;
-        let filter = self.task_filter()?;
-        let today = today_of(None)?;
-        let note = self.read_note(path)?;
-        let expected = note.revision();
-        let source = note.source().to_owned();
-        let tasks = metadata::tasks_filtered(&source, Some(&filter));
-        let task = find_task(&tasks, line, task_id).ok_or_else(|| {
-            VaultError::InvalidTaskText("no such task line or id in this note".to_owned())
-        })?;
-        // Done/Open go through the one completion planner (completion
-        // stamp, and the next occurrence for a recurring task);
-        // Reschedule stays a due-field edit in the line's own form, and
-        // its date may be natural words resolved against today.
-        let patch = match &action {
-            TaskAction::Done | TaskAction::Open => metadata::plan_task_completion(
-                &source,
-                task.start_byte,
-                task.end_byte,
-                matches!(action, TaskAction::Done),
-                &today,
-            ),
+        let mut changes = TaskChanges::default();
+        match action {
+            TaskAction::Done => changes.status = Some("done".into()),
+            TaskAction::Open => changes.status = Some("open".into()),
             TaskAction::Reschedule { date } => {
-                let date = pkm_core::task_dates::parse_natural_date(date, &today)
-                    .ok_or_else(|| {
-                        VaultError::InvalidTaskText(
-                            "the reschedule date must be a real date (for example 2026-12-20, tomorrow, or next friday)"
-                                .to_owned(),
-                        )
-                    })?;
-                metadata::plan_task_edit(
-                    &source,
-                    task.start_byte,
-                    task.end_byte,
-                    &TaskEdit::Field {
-                        field: TaskField::Due,
-                        value: Some(date),
-                    },
-                )
+                changes.fields = vec![(TaskField::Due, Some(date))];
             }
         }
-        .map_err(|code| VaultError::InvalidTaskText(format!("the task edit was refused: {code}")))?;
-        let Some(patch) = patch else {
-            // Nothing would change: report the current line.
-            return Ok(CompleteTaskReceipt {
-                path: path.to_owned(),
-                revision: note.revision().to_string(),
-                line: task.line,
-                start_byte: task.start_byte,
-                end_byte: task.end_byte,
-                replacement: source[task.start_byte..task.end_byte].to_owned(),
-                status: task.state.clone(),
-                due: task.due.clone(),
-                next_line: None,
-            });
-        };
-        if dry_run {
-            // The planned line, in the note's current revision.
-            let planned_source = format!(
-                "{}{}{}",
-                &source[..patch.start_byte],
-                patch.replacement,
-                &source[patch.end_byte..]
-            );
-            let (status, due) = metadata::tasks_filtered(&planned_source, Some(&filter))
-                .iter()
-                .find(|candidate| candidate.line == task.line)
-                .map(|candidate| (candidate.state.clone(), candidate.due.clone()))
-                .unwrap_or_else(|| (task.state.clone(), task.due.clone()));
-            return Ok(CompleteTaskReceipt {
-                path: path.to_owned(),
-                revision: note.revision().to_string(),
-                line: task.line,
-                start_byte: patch.start_byte,
-                end_byte: patch.start_byte + patch.replacement.len(),
-                replacement: patch.replacement,
-                status,
-                due,
-                next_line: patch.next_line.clone(),
-            });
-        }
-        // One revision-checked write: the completed line, plus the
-        // next occurrence's line directly after it when the task
-        // recurs (its own line ending matches the note's).
-        let eol = if source.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
-        let full_replacement = match &patch.next_line {
-            Some(next) => format!("{}{eol}{next}", patch.replacement),
-            None => patch.replacement.clone(),
-        };
-        let receipt = self.edit_note_with_reason(
+        self.edit_task(EditTaskRequest {
             path,
-            expected,
-            patch.start_byte..patch.end_byte,
-            &full_replacement,
+            line,
+            task_id,
+            changes: &changes,
             reason,
-        )?;
-        let after = metadata::tasks_filtered(receipt.note.source(), Some(&filter));
-        let updated = after
-            .iter()
-            .find(|candidate| candidate.line == task.line)
-            .or_else(|| {
-                after.iter().find(|candidate| {
-                    candidate.start_byte <= patch.start_byte
-                        && patch.start_byte < candidate.end_byte.max(patch.start_byte + 1)
-                })
-            });
-        let (status, due) = match updated {
-            Some(updated) => (updated.state.clone(), updated.due.clone()),
-            None => (task.state.clone(), task.due.clone()),
-        };
-        Ok(CompleteTaskReceipt {
-            path: path.to_owned(),
-            revision: receipt.note.revision().to_string(),
-            line: task.line,
-            start_byte: patch.start_byte,
-            end_byte: patch.start_byte + patch.replacement.len(),
-            replacement: patch.replacement,
-            status,
-            due,
-            next_line: patch.next_line.clone(),
+            dry_run,
         })
     }
 }
 
-fn find_task<'a>(
+pub(crate) fn find_task<'a>(
     tasks: &'a [Task],
     line: Option<usize>,
     task_id: Option<&str>,
