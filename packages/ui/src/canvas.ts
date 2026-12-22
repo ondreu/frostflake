@@ -145,8 +145,9 @@ export function parseCanvas(source: string): Canvas {
   return { nodes, edges, problems };
 }
 
-/** The preset colors "1" to "6" (red, orange, yellow, green, cyan, purple). */
-const PRESETS = ["#E5484D", "#E8833A", "#D6A11F", "#3E9B4F", "#2A9DB0", "#8E5BD9"];
+/** The preset colors "1" to "6", in the theme's own shades where it has them. */
+const PRESETS = ["red, #E5484D", "orange, #E8833A", "yellow, #D6A11F", "green, #3E9B4F", "cyan, #2A9DB0", "purple, #8E5BD9"]
+  .map((color) => `var(--hue-${color})`);
 
 /** A canvas color as CSS: a preset number or #RGB / #RRGGBB, else none. */
 export function canvasColor(color: string | undefined): string | undefined {
