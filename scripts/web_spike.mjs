@@ -1643,7 +1643,7 @@ async function scenario(kind, url, workspace) {
   await page.keyboard.press("Control+Enter");
   await cardEdit.waitFor({ state: "detached" });
   const movedText = JSON.parse(withMove).nodes.find((node) => node.id === "t").text;
-  const newText = `${movedText}\n\n "both" seals\n`;
+  const newText = `${movedText}\n\n"both" seals\n`;
   const withText = withMove.replace(JSON.stringify(movedText), JSON.stringify(newText));
   assert.notEqual(withText, withMove);
   await waitForBytes(page, CANVAS, encode(withText));
@@ -2216,6 +2216,8 @@ async function scenario(kind, url, workspace) {
   assert.equal(await page.getByLabel("Row 2, column 2").textContent(), "1");
   await page.getByLabel("Row 2, column 2").press("Enter");
   await page.getByLabel("Row 3, column 2").waitFor();
+  // The new row shows at once; the cells' saves land behind it.
+  await waitForStored(page, TABLE, (text) => text.includes("| =literal | 3 |") && text.includes("| Pump | 1 |\r\n| | |"));
   const withRow = await page.evaluate((path) => window.pkmSpike.host.readNote(path).then((note) => note.source), TABLE);
   assert.ok(withRow.includes("| =literal | 3 |"));
   assert.ok(withRow.startsWith("\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n"));
@@ -5069,7 +5071,8 @@ async function commentWorkspace(kind, url) {
       selection.addRange(range);
     });
     await page.waitForFunction(() => getSelection()?.toString() === "third word");
-    await page.getByRole("button", { name: "Comment on selection", exact: true }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Comment on selection", exact: true }).click();
     const comments = page.getByRole("region", { name: "Comments", exact: true });
     await comments.getByRole("textbox", { name: "New comment", exact: true }).fill("Check this");
     await comments.getByRole("button", { name: "Add comment", exact: true }).click();

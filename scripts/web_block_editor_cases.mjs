@@ -311,3 +311,8 @@ c("dragging in one block selects text", two,
     if (await r.page.locator(".block-selected").count()) throw new Error("text in one block is a text selection");
     await r.type("X");
   }, two.replace("two", "Xo"));
+c("formula closes on its last dollar", two,
+  async (r) => { await r.click(1); await r.press("Enter"); await r.type("$$\nx^2\n$$", 60); }, two.replace("two\n", () => "two\n\n$$\nx^2\n$$\n"),
+  ["paragraph:one", "paragraph:two", "math_block:", "paragraph:", "paragraph:three"]);
+c("dollars in a sentence stay", two,
+  async (r) => { await r.click(1); await r.type(" costs 5$ or $6"); }, two.replace("two", "two costs 5$ or $6"));

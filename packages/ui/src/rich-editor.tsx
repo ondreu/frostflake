@@ -981,12 +981,21 @@ class NoteController {
   private typed(view: EditorView, from: number, to: number, text: string): boolean {
     const $from = view.state.doc.resolve(from);
     if (from !== to || $from.depth !== 1 || $from.parent.type.name !== "textUnit" || view.composing) return false;
-    if (!/[\s*_~=`)\]]$/.test(text)) return false;
+    if (!/[\s*_~=`)\]$]$/.test(text)) return false;
     const inCode = (view.state.storedMarks ?? $from.marks()).some((mark) => mark.type.name === "code");
     if (inCode) return false;
     view.dispatch(view.state.tr.insertText(text, from, to));
-    if (!this.blockShortcut()) this.inlineShortcut();
+    if (text.endsWith("$")) this.closeFormula();
+    else if (!this.blockShortcut()) this.inlineShortcut();
     return true;
+  }
+
+  /** The second $ of a closing line makes the formula, before any Enter. */
+  private closeFormula(): void {
+    const at = this.caretAt();
+    if (!at || at.node.textContent !== "$$" || at.entry.kind !== "text") return;
+    const { tr } = this.editor.state;
+    if (this.closeLines(tr, at.index, "$$", at.offset)) this.local(tr, true);
   }
 
   private blockShortcut(): boolean {
@@ -1919,7 +1928,7 @@ class NoteController {
     const { selection } = state;
     const old = this.entries;
     const oldNodes = childrenOf(state.doc);
-    const numbers = this.numbers(items.map((item) => item.node));
+    const numbers = this.numbers(items);
     items = items.map((item, i) => item.node.attrs.kind === "list_item" && item.node.attrs.displayMarker !== numbers[i]
       ? { ...item, node: item.node.type.create({ ...item.node.attrs, displayMarker: numbers[i] }, item.node.content) } : item);
     const at = new Map(old.map((entry, i) => [entry, i]));
@@ -3080,14 +3089,23 @@ class NoteController {
   }
 
   /** #12: numbering is display-only; the bytes keep the numbers the user typed. */
-  private numbers(nodes: PMNode[]): string[] {
-    return displayMarkers(nodes.map((node) => ({ kind: node.attrs.kind, level: node.attrs.level, ordered: node.attrs.ordered }) as Unit),
-      nodes.map((node) => String(node.attrs.marker ?? "")));
+  private numbers(items: Item[]): string[] {
+    const units: Pick<Unit, "kind" | "level" | "ordered">[] = [];
+    const raw: string[] = [];
+    const at = items.map(({ entry, node }, i) => {
+      const before = items[i - 1]?.entry.unit;
+      // A blank line in the note starts the count anew.
+      if (before && entry.unit && before.end < entry.unit.start) raw[units.push({ kind: "blank", level: 0, ordered: false }) - 1] = "";
+      raw[units.length] = String(node.attrs.marker ?? "");
+      return units.push({ kind: node.attrs.kind, level: node.attrs.level ?? 0, ordered: !!node.attrs.ordered }) - 1;
+    });
+    const shown = displayMarkers(units as Unit[], raw);
+    return at.map((i) => shown[i]);
   }
 
   private number(tr: Transaction): void {
     const nodes = childrenOf(tr.doc);
-    const shown = this.numbers(nodes);
+    const shown = this.numbers(nodes.map((node, i) => ({ entry: this.entries[i], node })));
     let pos = 0;
     nodes.forEach((node, i) => {
       if (node.attrs.kind === "list_item" && node.attrs.displayMarker !== shown[i]) tr.setNodeAttribute(pos, "displayMarker", shown[i]);
@@ -3467,7 +3485,7 @@ class NoteController {
       const code = rest.textBetween(0, rest.size, "", "");
       const node = schema.nodes.codeUnit.create({ info: rule.info }, code ? [schema.text(code)] : []);
       tr.replaceWith(start, end, node);
-      this.entries.splice(index, 1, isPlainCode(rule.info) ? newEntry("code", null) : newEntry("code", null));
+      this.entries.splice(index, 1, newEntry("code", null));
       this.caret(tr, index, 0);
       return;
     }
