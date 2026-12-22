@@ -28,12 +28,14 @@ export function listEdit(value: string, start: number, end: number, kind: keyof 
   const all = kind !== "indent" && kind !== "outdent" && lines.every((line) => !line.trim() || LEAD[kind].test(line.trimStart()));
   const next = lines.map((line) => {
     if (some && !line.trim()) return line;
-    if (kind === "indent") return `\t${line}`;
-    if (kind === "outdent") return line.replace(/^(\t| {1,4})/, "");
-    const space = /^\s*/.exec(line)![0];
-    const rest = line.slice(space.length);
-    if (all && rest) return space + rest.replace(LEAD[kind], "");
-    return space + MARKS[kind] + (kind === "quote" ? rest : rest.replace(OTHER, ""));
+    const eol = line.endsWith("\r") ? "\r" : "";
+    const body = eol ? line.slice(0, -1) : line;
+    if (kind === "indent") return `\t${body}${eol}`;
+    if (kind === "outdent") return body.replace(/^(\t| {1,4})/, "") + eol;
+    const space = /^\s*/.exec(body)![0];
+    const rest = body.slice(space.length);
+    if (all && rest) return space + rest.replace(LEAD[kind], "") + eol;
+    return space + MARKS[kind] + (kind === "quote" ? rest : rest.replace(OTHER, "")) + eol;
   });
   const text = next.join("\n");
   if (some && end > start) return { from, to, text, start: from, end: from + text.length };

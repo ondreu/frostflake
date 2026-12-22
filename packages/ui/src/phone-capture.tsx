@@ -37,6 +37,11 @@ export function PhoneAdd({ host, vaultKey, source, inbox, items, onClose, onCapt
   const [error, setError] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (!all) field.current?.focus(); }, [all]);
+  useEffect(() => {
+    const saved = readDraft(vaultKey);
+    setDraft(saved);
+    setTagging(!!saved.tags);
+  }, [vaultKey]);
   if (all) return <SheetMenu title={t("phone.create", "Create")} items={items} onClose={onClose} />;
 
   const change = (next: Draft) => { setDraft(next); keepDraft(vaultKey, next); };

@@ -39,6 +39,17 @@ const plannedTools: { icon: "file" | "link"; label: string }[] = [
   { icon: "link", label: t("ai.connections", "Connections") },
 ];
 
+/** Unsent Composer text lives outside the mounted component, per conversation or note. */
+const composerDrafts = new Map<string, string>();
+function composerDraftKey(conversationId: string | null | undefined, notePath?: string | null): string {
+  return conversationId ? `chat:${conversationId}` : `note:${notePath ?? ""}`;
+}
+function readComposerDraft(key: string): string { return composerDrafts.get(key) ?? ""; }
+function writeComposerDraft(key: string, text: string): void {
+  if (text) composerDrafts.set(key, text);
+  else composerDrafts.delete(key);
+}
+
 const STARTERS = [
   { label: t("ai.starter.summarize", "Summarize the open note"), prompt: "Summarize the open note in a few bullet points, then suggest notes it should link to.", note: true },
   { label: t("ai.starter.related", "Find related notes"), prompt: "Find notes related to the open note and explain in one line each how they relate.", note: true },
@@ -169,7 +180,11 @@ function Composer({ host, notePath, onChanged, ready, onSetup, compact = false, 
 }) {
   const { config } = useAiSetup();
   const { running } = useChat();
-  const [text, setText] = useState("");
+  const conversation = currentConversation();
+  const key = composerDraftKey(conversation?.id, notePath);
+  const [text, setTextState] = useState(() => readComposerDraft(key));
+  const setText = (next: string) => { setTextState(next); writeComposerDraft(key, next); };
+  useEffect(() => { setTextState(readComposerDraft(key)); }, [key]);
   const [skipNote, setSkipNote] = useState<string | null>(null);
   const attach = ready && config.attachOpenNote && notePath && /\.md$/i.test(notePath) && skipNote !== notePath ? notePath : null;
   async function send(message = text) {
