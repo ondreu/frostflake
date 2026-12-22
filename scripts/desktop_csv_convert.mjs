@@ -139,8 +139,9 @@ try {
     // The table's NodeView mounts its tool button a frame after the unit.
     await window.until(`return document.querySelector('.preview .note-table .embed-more') !== null`);
     // The bar shows on hover, which WebDriver has none of: click it directly.
-    await window.run(`document.querySelector('.preview .note-table .embed-more').click()`);
-    await window.until(`return document.querySelector('[data-menu-item="formula"]') !== null`);
+    // A note just opened may still redraw the table and close its menu, so ask again until it stays.
+    await window.until(`if (document.querySelector('[data-menu-item="formula"]')) return true;
+      document.querySelector('.preview .note-table .embed-more')?.click(); return false;`);
     await window.click(await window.css('[data-menu-item="formula"]'));
     await window.until(`return document.querySelector('[role="dialog"][aria-label="Convert table"]') !== null`);
     await window.click(await window.find("xpath", `//div[@role='dialog'][@aria-label='Convert table']//button[normalize-space()='${choice}']`));
