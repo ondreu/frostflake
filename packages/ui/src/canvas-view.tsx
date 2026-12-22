@@ -15,7 +15,7 @@ import type { PartsContext } from "./preview-parts";
 import { useSettings } from "./settings";
 import { embedForUrl } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
-import type { GlideEdge, View } from "./canvas-glide";
+import { viewShowing, type GlideEdge, type View } from "./canvas-glide";
 import { useCanvasGlide, useViewGlide } from "./use-canvas-glide";
 import { CardMarkdown, FileCard, GroupBackground, fileName } from "./canvas-card";
 import {
@@ -838,6 +838,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
       "aria-label": `${node.type === "group" ? t("canvas.groupNamed", "Group") : t("canvas.cardNamed", "Card")}: ${label}`,
       "aria-selected": selected,
       onFocus: () => {
+        const board = frame.current;
+        // Reached with the keyboard: the board brings the card into view, never the browser.
+        if (!pressing.current && board) glide((current) => viewShowing(current, node, board.clientWidth, board.clientHeight), 160);
         if (!pressing.current && !selection.nodes.includes(node.id)) select({ nodes: [node.id], edges: [] });
       },
     };

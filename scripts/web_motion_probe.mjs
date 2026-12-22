@@ -111,6 +111,17 @@ for (const still of [false, true]) {
     () => page.getByRole("button", { name: "Undo", exact: true }).last().click(), { still });
   await track(page, say("the canvas on Zoom in"), "box", '.canvas-node[data-id="b"]',
     () => page.getByRole("button", { name: "Zoom in" }).click(), { still });
+  // A card out of sight that gets the focus: the board moves there, the browser scrolls nothing.
+  const board = page.locator(".canvas-frame");
+  const frame = await board.boundingBox();
+  await page.mouse.move(frame.x + 20, frame.y + 20);
+  await page.mouse.wheel(0, 3000);
+  await page.waitForTimeout(300);
+  await b.evaluate((element) => element.focus());
+  await page.waitForTimeout(500);
+  const there = await b.boundingBox();
+  if (await board.evaluate((element) => element.scrollTop + element.scrollLeft)) failures.push(say("the browser scrolled the board under its own view"));
+  if (there.y < frame.y || there.y + there.height > frame.y + frame.height) failures.push(say("a card that got the focus is still out of sight"));
 
   await page.locator(".inbox-open").first().click();
   await page.locator(".inbox-row").nth(2).waitFor();

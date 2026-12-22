@@ -1139,6 +1139,18 @@ async function renderOnly(kind, url, workspace) {
   }
 }
 
+/** Waits until nothing on the canvas glides any more. */
+const still = (page) => page.evaluate(async () => {
+  const look = () => [...document.querySelectorAll(".canvas-plane, .canvas-node")].map((element) => element.getAttribute("style")).join();
+  let same = 0;
+  for (let last = look(); same < 4;) {
+    await new Promise(requestAnimationFrame);
+    const now = look();
+    same = now === last ? same + 1 : 0;
+    last = now;
+  }
+});
+
 async function scenario(kind, url, workspace) {
   const profile = join(workspace, `profile-${kind}`);
   const vault = join(workspace, `vault-${kind}`);
@@ -1615,8 +1627,7 @@ async function scenario(kind, url, workspace) {
   assert.ok(cardBox.x >= frameBox.x && cardBox.x + cardBox.width <= frameBox.x + frameBox.width + 1, "fitted");
   await board.getByRole("button", { name: "Zoom in" }).click();
   await board.getByRole("button", { name: "Zoom to fit" }).click();
-  // The view glides there.
-  await page.waitForTimeout(400);
+  await still(page);
   // Dragging a card changes only its x and y in the file.
   const card = board.locator('.canvas-node[data-id="t"]');
   const cardBox0 = await card.boundingBox();
@@ -1688,6 +1699,7 @@ async function scenario(kind, url, workspace) {
   assert.equal(onCanvas.nodes.length, 5);
   // A connection is drawn from a dot on the card's side to another card,
   // inside it at any fitted scale (the context panel narrows the board).
+  await still(page);
   const gasketBox = await gasket.boundingBox();
   await page.mouse.move(gasketBox.x + gasketBox.width / 2, gasketBox.y + gasketBox.height / 2);
   await page.waitForFunction(() => [...document.querySelectorAll(".canvas-node .canvas-dot.left")]

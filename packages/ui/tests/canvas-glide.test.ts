@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { edgeCurve, edgeSides, type Rect } from "../src/canvas.ts";
-import { CanvasGlide, viewBetween, type GlideEdge } from "../src/canvas-glide.ts";
+import { CanvasGlide, viewBetween, viewShowing, type GlideEdge } from "../src/canvas-glide.ts";
 
 const at = (x: number, y: number): Rect => ({ x, y, width: 200, height: 100 });
 const edge = (a: Rect, b: Rect): GlideEdge => {
@@ -68,4 +68,13 @@ test("a zoom keeps the point under the pointer still all the way", () => {
     assert.ok(Math.abs((point.x - view.x) / view.scale - 350) < 1e-6 && Math.abs((point.y - view.y) / view.scale - 280) < 1e-6);
   }
   assert.equal(viewBetween(from, to, 1), to);
+});
+
+test("the view moves only as far as a card out of sight needs", () => {
+  const view = { scale: 0.5, x: 10, y: 10 };
+  assert.equal(viewShowing(view, at(0, 0), 800, 600), view, "in sight already");
+  assert.deepEqual(viewShowing(view, at(2000, 0), 800, 600), { scale: 0.5, x: 800 - 24 - 100 - 1000, y: 10 });
+  assert.deepEqual(viewShowing(view, at(0, -400), 800, 600), { scale: 0.5, x: 10, y: 24 + 200 });
+  const all = { x: -4000, y: -4000, width: 9000, height: 9000 };
+  assert.equal(viewShowing(view, all, 800, 600), view, "a group larger than the board already fills it");
 });

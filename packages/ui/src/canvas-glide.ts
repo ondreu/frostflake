@@ -79,6 +79,17 @@ export class CanvasGlide {
 
 export type View = { scale: number; x: number; y: number };
 
+/** The view moved just enough to show a card, or as it is when the card is in sight. */
+export function viewShowing(view: View, box: { x: number; y: number; width: number; height: number }, width: number, height: number, edge = 24): View {
+  const along = (from: number, size: number, room: number) => {
+    if ((from >= 0 && from + size <= room) || (from <= 0 && from + size >= room)) return 0;
+    return from < 0 || size + 2 * edge > room ? edge - from : room - edge - size - from;
+  };
+  const x = along(view.x + box.x * view.scale, box.width * view.scale, width);
+  const y = along(view.y + box.y * view.scale, box.height * view.scale, height);
+  return x || y ? { ...view, x: view.x + x, y: view.y + y } : view;
+}
+
 /** The view between two others, `part` of the way: what both hold still under a point stays under it. */
 export function viewBetween(from: View, to: View, part: number): View {
   if (part >= 1) return to;
