@@ -10,8 +10,8 @@ use pkm_core::Revision;
 use pkm_objects::{
     notebook::NotebookKind,
     schema::{
-        ByteSplice, SchemaChange, TypeChangeMode, plan_schema_edit, plan_template_schema_edit,
-        plan_type_frontmatter,
+        ByteSplice, SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
+        plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -34,12 +34,18 @@ pub struct SchemaChangeFile {
     pub splice: Option<ByteSplice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub former_value: Option<Value>,
+    /// Where the file goes, when the change renames it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SchemaChangePlan {
     pub id: String,
+    /// The type's templates, its objects and its overview (`.base`).
     pub files: Vec<SchemaChangeFile>,
+    /// The overview's revision; none when the type has no overview.
+    pub base_revision: Option<String>,
     pub registry_revision: Option<String>,
 }
 
@@ -50,6 +56,8 @@ pub struct TypeChangePlan {
     pub to: String,
     pub expected_revision: String,
     pub frontmatter: ByteSplice,
+    /// Properties the new type does not have; they stay in the note.
+    pub kept: Vec<String>,
     pub links: Vec<crate::LinkEdit>,
 }
 
@@ -201,14 +209,55 @@ impl Vault {
         // This transaction needs only the requested type's definition.
         // Building the full registry would infer every unregistered property
         // by walking the vault separately, even for an unrelated schema edit.
-        let (template, definition) = self
+        let mut definitions: Vec<_> = self
             .definition_templates()
             .into_iter()
-            .find_map(|(path, source)| {
-                let definition = pkm_objects::definition_of(&source)?;
-                (definition.name == type_name).then_some((path, definition))
-            })
+            .filter_map(|(path, source)| Some((path, pkm_objects::definition_of(&source)?)))
+            .collect();
+        let at = definitions
+            .iter()
+            .position(|(_, definition)| definition.name == type_name)
             .ok_or_else(|| error("unknown_type", "Unknown object type."))?;
+        let (template, definition) = definitions.swap_remove(at);
+        if let SchemaChange::Add {
+            target: Some(target),
+            ..
+        }
+        | SchemaChange::Define {
+            target: Some(target),
+            ..
+        } = action
+            && target != type_name
+            && !definitions.iter().any(|(_, other)| other.name == *target)
+        {
+            return Err(error("unknown_type", "The link points at no known type."));
+        }
+        let removes_type = matches!(action, SchemaChange::RemoveType {});
+        if removes_type
+            && let Some((_, other)) = definitions.iter().find(|(_, other)| {
+                other
+                    .properties
+                    .iter()
+                    .any(|property| property.target.as_deref() == Some(type_name))
+            })
+        {
+            return Err(error(
+                "type_in_use",
+                format!("{:?} links to this type.", other.name),
+            ));
+        }
+        if let SchemaChange::RenameType { to, plural } = action
+            && definitions.iter().any(|(_, other)| {
+                let taken = if other.plural.is_empty() {
+                    pkm_objects::plural_of(&other.name)
+                } else {
+                    other.plural.clone()
+                };
+                other.name == *to || taken.to_lowercase() == plural.to_lowercase()
+            })
+        {
+            return Err(error("exists", "Another type already has this name."));
+        }
         let declared = definition
             .properties
             .iter()
@@ -258,7 +307,7 @@ impl Vault {
                         .unwrap_or_else(|| property_kind_registry_word(property.kind)),
                 ))
             }
-            SchemaChange::Remove { .. } => {
+            SchemaChange::Move { .. } => {
                 declared.ok_or_else(|| {
                     error(
                         "unknown_property",
@@ -267,17 +316,73 @@ impl Vault {
                 })?;
                 None
             }
+            SchemaChange::RemoveType {} | SchemaChange::RenameType { .. } => None,
+            SchemaChange::Remove { .. }
+            | SchemaChange::RenameChoice { .. }
+            | SchemaChange::Define { .. } => {
+                declared.ok_or_else(|| {
+                    error(
+                        "unknown_property",
+                        "This type does not declare the property.",
+                    )
+                })?;
+                match action {
+                    SchemaChange::Define { key, kind, .. } => {
+                        Some((key.as_str(), property_kind_registry_word(*kind)))
+                    }
+                    _ => None,
+                }
+            }
         };
         let registry_after = if let Some((key, word)) = entry {
             if let Some(existing) = registry.get(key) {
-                if existing.as_str() != Some(word) {
+                let same = existing.as_str().is_some_and(|existing| {
+                    existing == word
+                        || (matches!(action, SchemaChange::Define { .. })
+                            && property_kind_registry_word(
+                                pkm_objects::property_kind_from_registry(existing),
+                            ) == word)
+                });
+                // Kinds are vault-wide: a property only this type has may
+                // change its kind, a shared one may not.
+                let own = matches!(action, SchemaChange::Define { .. })
+                    && !definitions.iter().any(|(_, other)| {
+                        other.properties.iter().any(|property| property.key == key)
+                    });
+                if !same && own {
+                    Some(set_property_type_text(
+                        registry_before.as_deref(),
+                        key,
+                        Some(word),
+                    ))
+                } else if !same {
                     return Err(error(
                         "property_kind_conflict",
                         "The vault already uses this key with another property kind.",
                     ));
+                } else {
+                    registry_before.clone()
                 }
-                registry_before.clone()
             } else {
+                // Not registered yet: another type may still read the same
+                // key as something else.
+                if let (SchemaChange::Define { .. }, Some(property)) = (action, declared)
+                    && definitions
+                        .iter()
+                        .any(|(_, other)| other.properties.iter().any(|p| p.key == key))
+                {
+                    let current = if property.target.is_none() && property.preset.is_none() {
+                        self.infer_property_type(key)
+                    } else {
+                        Some(property_kind_registry_word(property.kind))
+                    };
+                    if current.is_some_and(|current| current != word) {
+                        return Err(error(
+                            "property_kind_conflict",
+                            "The vault already uses this key with another property kind.",
+                        ));
+                    }
+                }
                 Some(set_property_type_text(
                     registry_before.as_deref(),
                     key,
@@ -310,6 +415,26 @@ impl Vault {
                     })
                     .is_some_and(|name| name == type_name)
             {
+                if let SchemaChange::RenameType { to, .. } = action
+                    && definitions.iter().any(|(other, _)| *other == path)
+                    && let Some(splice) = plan_link_retarget(note.source(), type_name, to)
+                        .map_err(|code| error(code, format!("Could not edit {path}.")))?
+                {
+                    let mut after = note.source().to_owned();
+                    after.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
+                    files.push(SchemaChangeFile {
+                        path: path.clone(),
+                        expected_revision: note.revision().to_string(),
+                        splice: Some(splice),
+                        former_value: None,
+                        to: None,
+                    });
+                    changes.push(Change {
+                        path,
+                        before: Some(note.source().to_owned()),
+                        after: Some(after),
+                    });
+                }
                 continue;
             }
             let edit = if is_template {
@@ -339,16 +464,20 @@ impl Vault {
                     ));
                 }
             }
+            let removed = removes_type
+                && (is_template
+                    || pkm_objects::template_of(note.source()).as_deref() == Some(type_name));
             files.push(SchemaChangeFile {
                 path: path.clone(),
                 expected_revision: note.revision().to_string(),
                 splice: edit.splice,
                 former_value: edit.former_value,
+                to: None,
             });
             changes.push(Change {
                 path,
                 before: Some(note.source().to_owned()),
-                after: Some(after),
+                after: (!removed).then_some(after),
             });
         }
         if !files.iter().any(|file| file.path == template) {
@@ -356,6 +485,52 @@ impl Vault {
                 "missing_template",
                 "The type's template is unavailable.",
             ));
+        }
+        let mut base_revision = None;
+        if let Ok(mut kind) = definition.into_type(&template, &[]) {
+            let path = NotebookKind::Objects.type_base(&kind);
+            if let Some(before) = self.read_change(&path)? {
+                let after = plan_base_schema_edit(&before, type_name, action);
+                if let SchemaChange::RenameType { plural, .. } = action {
+                    kind.plural.clone_from(plural);
+                }
+                let to = NotebookKind::Objects.type_base(&kind);
+                // Reviewed like every other file: an edit after the preview
+                // makes the plan stale instead of being written over.
+                let revision = Revision::of(before.as_bytes()).to_string();
+                files.push(SchemaChangeFile {
+                    path: path.clone(),
+                    expected_revision: revision.clone(),
+                    splice: (after != before)
+                        .then(|| pkm_objects::schema::difference(&before, &after)),
+                    former_value: None,
+                    to: (to != path).then(|| to.clone()),
+                });
+                base_revision = Some(revision);
+                if to != path {
+                    // The overview is named after the type, so its saved
+                    // views move along.
+                    if self.read_change(&to)?.is_some() {
+                        return Err(error("exists", "Another overview already has this name."));
+                    }
+                    changes.push(Change {
+                        path: to,
+                        before: None,
+                        after: Some(after),
+                    });
+                    changes.push(Change {
+                        path,
+                        before: Some(before),
+                        after: None,
+                    });
+                } else if after != before {
+                    changes.push(Change {
+                        path,
+                        before: Some(before),
+                        after: Some(after),
+                    });
+                }
+            }
         }
         let registry_revision = registry_before
             .as_deref()
@@ -365,7 +540,14 @@ impl Vault {
             before: registry_before,
             after: registry_after,
         });
-        let id = batch_fingerprint(&("schema", type_name, action, &files, &registry_revision))?;
+        let id = batch_fingerprint(&(
+            "schema",
+            type_name,
+            action,
+            &files,
+            &base_revision,
+            &registry_revision,
+        ))?;
         let transaction = Transaction {
             operation: Operation::Schema,
             relocation: None,
@@ -384,6 +566,7 @@ impl Vault {
             SchemaChangePlan {
                 id,
                 files,
+                base_revision,
                 registry_revision,
             },
             transaction,
@@ -444,7 +627,11 @@ impl Vault {
         self.require_object_notebook()?;
         validate_path(path)?;
         let types = self.object_types()?;
-        if types.types().iter().any(|kind| kind.template == path) {
+        if types
+            .types()
+            .iter()
+            .any(|kind| kind.template == path || kind.templates.iter().any(|extra| extra == path))
+        {
             return Err(error("invalid_object", "A template is a type definition."));
         }
         let kind = types
@@ -479,7 +666,8 @@ impl Vault {
             ));
         }
         let original_splice = plan_type_frontmatter(note.source(), kind, mode)
-            .map_err(|code| error(code, "Could not map the object's frontmatter."))?;
+            .map_err(|code| error(code, "Could not map the object's frontmatter."))?
+            .splice;
         let mut edits = BTreeMap::<&str, Vec<(usize, usize, &str)>>::new();
         for link in &link_plan.edits {
             let at = if link.path == to { path } else { &link.path };
@@ -499,8 +687,9 @@ impl Vault {
             }
         }
         let linked = crate::moves::apply_edits(note.source(), &own);
-        let splice = plan_type_frontmatter(&linked, kind, mode)
-            .map_err(|code| error(code, "Could not map the relocated frontmatter."))?;
+        let pkm_objects::schema::TypeEdit { splice, kept } =
+            plan_type_frontmatter(&linked, kind, mode)
+                .map_err(|code| error(code, "Could not map the relocated frontmatter."))?;
         let mut after = linked;
         after.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
         changes.push(Change {
@@ -546,6 +735,7 @@ impl Vault {
                 replacement: splice.replacement,
                 ..original_splice
             },
+            kept,
             links: link_plan.edits,
         };
         let mut files: Vec<_> = changes.iter().map(|change| change.path.clone()).collect();
@@ -1011,6 +1201,9 @@ mod tests {
             key: "weight".into(),
             kind: pkm_objects::PropertyKind::Number,
             preset: Some(3.into()),
+            target: None,
+            choices: None,
+            stars: None,
         };
         let (_, transaction) = vault.build_schema_change("Note", &action).unwrap();
         let store = vault.object_store().unwrap();

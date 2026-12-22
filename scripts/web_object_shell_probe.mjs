@@ -106,18 +106,17 @@ async function showObjects(page, phone) {
   return nav;
 }
 
-async function openSettingsObjects(page, phone) {
-  if (phone) {
-    await openPhoneSettings(page);
-  } else {
-    await page.getByRole("button", { name: "Settings" }).first().click();
-  }
+/** Settings -> Objects lists the types; picking one opens the same editor as its overview. */
+async function openTypeSettings(page, phone, type) {
+  if (phone) await openPhoneSettings(page);
+  else await page.getByRole("button", { name: "Settings" }).first().click();
   // A region beside the workspace on desktop, a full-screen dialog on the phone.
   const settings = page.getByRole(phone ? "dialog" : "region", { name: "Settings" });
   await settings.getByRole("button", { name: "Objects", exact: true }).click();
-  const editor = settings.getByRole("region", { name: "Properties of a type" });
+  await settings.locator(".type-settings .bv-menu").getByRole("button", { name: new RegExp(`^${type}`) }).click();
+  const editor = settings.locator(`[data-type-panel="${type}"]`);
   await editor.waitFor();
-  return { settings, editor };
+  return editor;
 }
 
 async function closeSettings(page) {
@@ -162,7 +161,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     assert.equal(await page.locator('nav[aria-label="Files"]').count(), 0, `${label}: no file tree`);
     assert.equal(await page.locator('nav[aria-label="Tags"]').count(), 0, `${label}: no tag tree`);
     const rows = await nav.locator("[data-object-row]").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
-    for (const row of ["type:Note", "type:Task", "type:Person", "tables", "drawings", "canvases", "views", "files"]) {
+    for (const row of ["type:Note", "type:Task", "type:Person", "type:Book", "views", "files"]) {
       assert.ok(rows.includes(row), `${label}: Objects lists ${row} (${rows.join(", ")})`);
     }
     assert.ok(!rows.includes("type:File"), `${label}: the File type is the Files row`);
@@ -174,7 +173,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
 
     // A type row opens its view; on the phone Back returns to the type list.
     await nav.locator('[data-object-row="type:Task"]').click();
-    await page.locator("table.bv-table tbody tr[data-path]").first().waitFor();
+    await page.locator(".base-view [data-path]").first().waitFor();
     await shot(page, `${label}-2-task-view`);
     if (phone) {
       await page.locator(".phone-doc .phone-pill").getByRole("button", { name: "Back" }).click();
@@ -182,41 +181,40 @@ async function objectNotebook(browser, kind, viewport, theme) {
     }
     // A file kind lists its files in the panel, with a way back.
     await showObjects(page, phone);
+    await page.locator('details[data-fold="files"] > summary').click();
     await page.getByRole("navigation", { name: "Objects" }).locator('[data-object-row="views"]').click();
     await page.getByRole("navigation", { name: "Objects" }).locator('button[data-open-path="Views/Tasks.base"]').waitFor();
     await page.getByRole("navigation", { name: "Objects" }).getByRole("button", { name: "All objects" }).click();
 
-    // 2. New is always "New <type>": create a Task.
+    // 2. New is a list of types, each with a line about it: create a Task.
     const before = new Set(await taskPaths());
-    if (!phone) await page.locator(".side button.new-obj-arrow").first().click();
+    if (!phone) await page.locator(".side button.new-obj").first().click();
     const menu = phone ? await openCreate(page) : page.getByRole("menu", { name: "Object types" });
-    const entries = await menu.getByRole("menuitem").allTextContents();
-    assert.ok(entries.length > 3 && entries.every((entry) => /^New /.test(entry)), `${label}: typed entries only (${entries.join(", ")})`);
-    assert.ok(!entries.includes("New note") && !entries.some((entry) => /folder/i.test(entry)), `${label}: no untyped note or folder`);
-    assert.ok(entries.includes("New table") && entries.includes("New drawing") && entries.includes("New canvas"));
+    const entries = await menu.getByRole("menuitem").evaluateAll((items) => items.map((item) => [item.querySelector("span").firstChild.textContent, item.querySelector("small")?.textContent ?? ""]));
+    const names = entries.map(([name]) => name);
+    assert.equal(names[0], "Note", `${label}: Note first (${names.join(", ")})`);
+    for (const name of ["Book", "Person", "Task", "Table", "Drawing", "Canvas", "New type"]) assert.ok(names.includes(name), `${label}: New offers ${name}`);
+    assert.ok(entries.filter(([name]) => !["Table", "Drawing", "Canvas"].includes(name)).every(([, hint]) => hint), `${label}: each type says what it holds`);
+    assert.ok(!names.some((entry) => /folder/i.test(entry)), `${label}: no folder`);
     await shot(page, `${label}-3-new-menu`);
     await menu.locator(phone ? '[data-sheet-item="type:Task"]' : '[data-new-entry="Task"]').click();
     const created = await until("a new Task", async () => (await taskPaths()).find((path) => !before.has(path)));
     assert.match(await text(page, created), /^---\ntype: Task\n/);
     await page.locator(`.note-header[data-path="${created}"]`).waitFor();
     await shot(page, `${label}-4-new-task`);
-    // The properties card edits values; keys are added only in Settings.
-    if (!phone) assert.equal(await page.locator(".add-prop").count(), 0, `${label}: no Add property on an object`);
 
     // 3. Settings -> Objects: add a property to every Task and the template.
     const tasks = await taskPaths();
     const originals = new Map();
     for (const path of [...tasks, "Templates/Task.md"]) originals.set(path, await text(page, path));
-    const { editor } = await openSettingsObjects(page, phone);
-    await editor.getByLabel("Type", { exact: true }).selectOption("Task");
-    await editor.getByLabel("New property name").fill("estimate");
-    await editor.getByLabel("New property kind").selectOption("number");
-    await editor.getByRole("button", { name: "Add property" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add a property to Task" });
-    const sentence = await dialog.locator("[data-schema-sentence]").textContent();
-    assert.equal(sentence, `Adds estimate to ${tasks.length} Tasks and the Task template.`, `${label}: count shown`);
+    const editor = await openTypeSettings(page, phone, "Task");
+    await editor.locator("[data-add-property]").click();
+    const dialog = page.getByRole("dialog", { name: "Add a property" });
+    await dialog.locator("[data-property-name]").fill("estimate");
+    await dialog.locator(".type-look select").selectOption("number");
+    await dialog.getByText(`the ${tasks.length} tasks you have too`).waitFor();
     await shot(page, `${label}-5-schema-preview`);
-    await dialog.locator("[data-schema-apply]").click();
+    await dialog.locator("[data-property-save]").click();
     await editor.locator("[data-schema-undo]").waitFor();
     for (const [path, earlier] of originals) {
       const now = await text(page, path);
@@ -227,7 +225,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     }
     await shot(page, `${label}-6-schema-applied`);
     await editor.locator("[data-schema-undo]").click();
-    await editor.getByText("Undone. Every note is as it was before.").waitFor();
+    await editor.getByText("Undone. Everything is as it was before.").waitFor();
     for (const [path, earlier] of originals) assert.equal(await text(page, path), earlier, `${label}: Undo restored ${path}`);
     await shot(page, `${label}-7-schema-undone`);
     await closeSettings(page);
@@ -308,9 +306,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
       await page.locator("[data-change-type]").click();
       const change = page.getByRole("dialog", { name: "Change type" });
       await change.locator("[data-mapping-type]").selectOption("Project");
-      await change.locator("[data-mapping-confirm]").click();
-      await change.locator("[data-mapping-preview]").waitFor();
-      assert.match(await change.locator("[data-mapping-preview]").textContent(), /^It becomes a Project\. /);
+      assert.equal(await change.locator("[data-mapping-preview]").textContent(), "Nothing is lost. The text stays as it is.");
       await shot(page, `${label}-12-change-type`);
       await change.locator("[data-mapping-confirm]").click();
       const moved = "Projects/Byte check.md";
@@ -318,7 +314,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
       const movedText = await text(page, moved);
       assert.match(movedText, /^\uFEFF---\r\ntype: Project\r\n/);
       assert.ok(movedText.endsWith("---\r\n# Byte check\r\n\r\nCafé — keep these bytes.\r\n"), `${label}: body bytes kept`);
-      await page.locator("[data-type-undo]").click();
+      await page.locator(".said-floating [data-schema-undo]").click();
       await until("the Undo", async () => (await list(page)).includes(BYTE_CHECK));
       assert.equal(await text(page, BYTE_CHECK), BYTE_SOURCE, `${label}: Undo type change restored the exact bytes`);
       assert.ok(!(await list(page)).includes(moved));

@@ -547,7 +547,7 @@ fn an_empty_column_list_shows_every_declared_property() {
     let text = plan_type_base(set.get("Project").unwrap());
     assert!(text.contains("- status\n"), "{text}");
     assert!(text.contains("- due\n"), "{text}");
-    assert!(text.contains("name: Project\n"), "{text}");
+    assert!(text.contains("name: All projects\n"), "{text}");
 }
 
 #[test]

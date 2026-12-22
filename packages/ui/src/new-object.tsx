@@ -3,11 +3,14 @@ import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, t
 import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { createdSentence, directCreateRequest, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
+import { useNotebook } from "./notebook-kind";
+import { createdObjectSentence, createdSentence, directCreateRequest, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
 import type { NewEntry } from "./object-shell-model.ts";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
+
+export const entryId = (entry: NewEntry): string => entry.kind === "type" ? `type:${entry.type}${entry.template ? `:${entry.template}` : ""}` : entry.kind;
 
 /** The V9 type picker, anchored to the New object button on every surface. */
 export function NewObjectButton({ types, plain, disabled, floating = false, onPick, onNote, entries, onEntry }: {
@@ -24,10 +27,10 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
   const hasTypes = types.length > 0 || (entries?.length ?? 0) > 0;
   // The button makes one thing at once and says which; the arrow offers the rest.
   // On the phone there is no arrow, so its button opens the menu.
-  const direct = entries?.length ? { label: entries[0].label, run: () => onEntry?.(entries[0]) }
-    : plain || !types.length ? { label: t("note.new", "New note"), run: onNote }
+  const direct = plain || !types.length ? { label: t("note.new", "New note"), run: onNote }
       : { label: t("objects.newType", "New {type}", { type: types[0].name }), run: () => onPick(types[0].name) };
-  const asMenu = floating && hasTypes;
+  // An object notebook has one button and one menu: what to make is the question, not how.
+  const asMenu = (floating || !!entries) && hasTypes;
   const label = !asMenu ? direct.label : entries ? t("objects.new", "New") : t("workspace.newObject", "New object");
   const more = (entries?.length ?? types.length + (plain ? 1 : 0)) > 1;
 
@@ -55,9 +58,9 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
             trigger.current = event.currentTarget;
             setOpen(!open);
           }}>
-          <Icon name="plus" />{!floating && <span>{label}</span>}
+          <Icon name="plus" />{!floating && <span>{label}</span>}{entries && !floating && <Icon name="chevron" className="down-icon" />}
         </button>
-        {more && !floating && <button type="button" className="new-obj-arrow" disabled={disabled}
+        {more && !floating && !entries && <button type="button" className="new-obj-arrow" disabled={disabled}
           aria-label={t("objects.chooseNew", "Choose what to create")} title={t("objects.chooseNew", "Choose what to create")} aria-haspopup="menu" aria-expanded={open}
           aria-controls={open ? id : undefined} onClick={(event) => { trigger.current = event.currentTarget; setOpen(!open); }}>
           <Icon name="chevron" className="down-icon" />
@@ -76,11 +79,11 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
               : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
             items[next]?.focus();
           }}>
-          {entries?.map((entry) => (
-            <button key={entry.kind === "type" ? `type:${entry.type}` : entry.kind} type="button" role="menuitem" tabIndex={-1}
-              data-new-entry={entry.kind === "type" ? entry.type : entry.kind}
-              onClick={() => { close(true); onEntry?.(entry); }}>
-              <Icon name={iconFor(entry.icon)} /><span>{entry.label}</span>
+          {entries?.map((entry, index) => (
+            <button key={entryId(entry)} type="button" role="menuitem" tabIndex={-1} data-new-entry={entry.kind === "type" ? entry.type : entry.kind}
+              data-template={entry.kind === "type" ? entry.template : undefined} data-apart={index > 0 && (entry.kind === "newType" || (entry.kind !== "type" && entries[index - 1].kind === "type")) || undefined}
+              aria-label={entry.label} onClick={() => { close(true); onEntry?.(entry); }}>
+              <Icon name={iconFor(entry.icon)} /><span>{entry.label}{entry.hint && <small>{entry.hint}</small>}</span>
             </button>
           ))}
           {!entries && types.map((type) => (
@@ -182,16 +185,19 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
  * selected, and its frontmatter keys are filled in the normal properties card.
  * All writes go through the revision-checked host path.
  */
-export function NewObjectDialog({ host, types, initialType, canWrite, onClose, onCreated }: {
+export function NewObjectDialog({ host, types, initialType, template, canWrite, onClose, onCreated }: {
   host: NoteHost;
   types: ObjectType[];
   /** A chosen type creates at once; null first offers the compact type menu. */
   initialType: string | null;
+  /** Another template of the type to start from. */
+  template?: string;
   canWrite: boolean;
   onClose: () => void;
   /** Called with the receipt once the object exists; the caller opens it. */
   onCreated: (receipt: ObjectReceipt, status: string) => void;
 }) {
+  const objectNotebook = useNotebook() === "objects";
   const dialog = useRef<HTMLDialogElement>(null);
   // `close()` queues a `close` event. When this unmounts after a successful
   // create, that event can arrive after another dialog mounts; it must not
@@ -217,9 +223,9 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
     try {
       const paths = await host.listPaths?.() ?? [];
       const request = directCreateRequest(chosen, paths);
-      const receipt = await host.createObject(request);
+      const receipt = await host.createObject(template ? { ...request, template } : request);
       selectCreatedTitle(request.title, document, window, (fn) => { requestAnimationFrame(fn); });
-      onCreated(receipt, createdSentence(receipt));
+      onCreated(receipt, objectNotebook ? createdObjectSentence(receipt) : createdSentence(receipt));
     } catch (error) {
       // A refused name or missing template leaves the picker usable for a try
       // with another type or a unique title.

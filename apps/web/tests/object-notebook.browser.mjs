@@ -77,6 +77,8 @@ try {
         const path = "Work/Experiment.md";
         const original = "\uFEFF---\r\ntype: Note # outside the usual folder\r\n---\r\nBody\r\n";
         await store.writeIf(path, encoder.encode(original), null);
+        // The starting types record the kinds of their properties.
+        const kindsBefore = decoder.decode(await store.readBytes(".obsidian/types.json"));
         const change = { action: "add", key: "score", kind: "number", preset: 3 };
         const preview = await host.previewSchemaChange("Note", change);
         const applied = await host.applySchemaChange("Note", change, preview.id);
@@ -89,6 +91,37 @@ try {
         const renamed = await host.applySchemaChange("Project", rename, renamePlan.id);
         const projectTemplate = decoder.decode(await store.readBytes("Templates/Project.md"));
         await host.undoSchemaChange(renamed.id);
+
+        // The overview is reviewed like the notes: edited or created after the preview, it is not written over.
+        const base = "Views/Projects.base";
+        const seededBase = decoder.decode(await store.readBytes(base));
+        const refused = [];
+        for (const next of [rename, { action: "rename_type", to: "Plán", plural: "Plány" }]) {
+          const start = seededBase + "# čí \"status\"\n";
+          await store.put(base, encoder.encode(start));
+          const plan = await host.previewSchemaChange("Project", next);
+          const shown = plan.files.find((file) => file.path === base);
+          await store.put(base, encoder.encode(start + "# mine\n"));
+          const attempt = async (id) => {
+            try { await host.applySchemaChange("Project", next, id); return "applied"; } catch (problem) { return problem.code; }
+          };
+          const edited = await attempt(plan.id);
+          await store.remove(base);
+          const without = await host.previewSchemaChange("Project", next);
+          await store.put(base, encoder.encode(start));
+          const created = await attempt(without.id);
+          const kept = decoder.decode(await store.readBytes(base)) === start;
+          // What the preview shows is what an unchanged overview gets.
+          const again = await host.previewSchemaChange("Project", next);
+          const done = await host.applySchemaChange("Project", next, again.id);
+          const bytes = encoder.encode(start);
+          const { start_byte, end_byte, replacement } = shown.splice ?? { start_byte: 0, end_byte: 0, replacement: "" };
+          const planned = decoder.decode(bytes.slice(0, start_byte)) + replacement + decoder.decode(bytes.slice(end_byte));
+          const landed = decoder.decode(await store.readBytes(shown.to ?? base)) === planned && planned !== start;
+          await host.undoSchemaChange(done.id);
+          refused.push({ edited, created, kept, landed, to: shown.to ?? null, absent: without.base_revision });
+        }
+        await store.put(base, encoder.encode(seededBase));
 
         const withAttachment = original + "[Manual](manual.pdf)\r\n";
         const canvas = '{"nodes":[{"id":"ref","type":"file","file":"Work/Experiment.md","x":0,"y":0,"width":200,"height":120}],"edges":[]}';
@@ -109,9 +142,10 @@ try {
           notebook: await host.notebookKind(),
           edited,
           registry,
-          withoutRegistry: (await store.readBytes(".obsidian/types.json")) === null,
+          registryRestored: decoder.decode(await store.readBytes(".obsidian/types.json")) === kindsBefore,
           restored: schemaRestored && decoder.decode(await store.readBytes(path)) === withAttachment,
           projectTemplate,
+          refused,
           movedText,
           canvasText,
           pinnedText,
@@ -123,9 +157,10 @@ try {
       assert.equal(result.notebook, "objects");
       assert.equal(result.edited, "\uFEFF---\r\ntype: Note # outside the usual folder\r\nscore: 3\r\n---\r\nBody\r\n");
       assert.equal(result.registry.score, "number");
-      assert.equal(result.withoutRegistry, true);
+      assert.equal(result.registryRestored, true);
       assert.equal(result.restored, true);
       assert.match(result.projectTemplate, /owner: Person/);
+      assert.deepEqual(result.refused, [null, "Views/Plány.base"].map((to) => ({ edited: "conflict", created: "conflict", kept: true, landed: true, to, absent: null })));
       assert.match(result.movedText, /\[Manual\]\(\.\.\/Work\/manual\.pdf\)/);
       assert.equal(JSON.parse(result.canvasText).nodes[0].file, "People/Experiment.md");
       assert.deepEqual(JSON.parse(result.pinnedText).pinned, ["People/Experiment.md"]);

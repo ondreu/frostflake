@@ -254,6 +254,11 @@ export function createdSentence(receipt: Pick<ObjectReceipt, "path" | "base">): 
   return `Created ${path}. ${baseSentence(base)}`.trim();
 }
 
+/** The same in an object notebook, which speaks of objects and never of files. */
+export function createdObjectSentence(receipt: Pick<ObjectReceipt, "path">): string {
+  return t("bases.created", "Created “{name}”.", { name: (receipt.path.split("/").pop() ?? receipt.path).replace(/\.md$/i, "") });
+}
+
 export function baseSentence(base: Pick<ObjectBase, "status" | "path" | "message">): string {
   switch (base.status) {
     case "created": return `Its base ${base.path} was created.`;

@@ -860,6 +860,9 @@ struct CreateObject {
     /// keeps its value, and one left out gets its default or its kind's
     /// empty value.
     properties: Option<BTreeMap<String, String>>,
+    /// One of the type's further templates (`templates` in
+    /// list_object_types). Default: the type's own template.
+    template: Option<String>,
     /// The local time for date variables, RFC 3339 (2026-03-07T09:05:00Z).
     /// Default: now in UTC.
     now: Option<String>,
@@ -887,11 +890,24 @@ struct CreateType {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CreateTypeTemplate {
+    /// The type's name from list_object_types.
+    #[serde(rename = "type")]
+    type_name: String,
+    /// The new template's name.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct TypeProperty {
     key: String,
     kind: String,
     target: Option<String>,
     preset: Option<serde_json::Value>,
+    /// The options a text property offers.
+    choices: Option<Vec<String>>,
+    /// The highest rating (2 to 10) a number property shows as stars.
+    stars: Option<u8>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1673,8 +1689,16 @@ struct UndoFolder {
 #[derive(Deserialize, JsonSchema)]
 struct PreviewSchemaChange {
     type_name: String,
-    /// An add (action, key, kind and optional preset), remove (action and
-    /// key), or rename (action, key and to).
+    /// One of: add (key, kind, and optional preset, target for a link,
+    /// choices for text, stars for a number), remove (key), rename (key,
+    /// to), define (key, kind, and the same optional fields: restates the
+    /// property, values stay), rename_choice (key, from, to; swap: true when the
+    /// two options trade names), move (key, and before: the
+    /// property it goes in front of, or last without it), rename_type
+    /// (to, plural; the objects keep their paths), or remove_type (the
+    /// objects stay). The kind of change goes in `action`. Remove deletes
+    /// the property's values in every object of the type: the preview lists
+    /// them as former_value; show them before applying.
     change: serde_json::Value,
 }
 
@@ -1692,7 +1716,8 @@ struct PreviewTypeChange {
     path: String,
     new_type: String,
     /// Either {"mode":"template"} or {"mode":"map","mapping":{"old":"new"}}.
-    /// Map an old key to null to drop it.
+    /// Map an old key to null to drop it. Keys you do not name, and values
+    /// that do not fit, stay in the note and are listed as `kept`.
     mode: serde_json::Value,
 }
 
@@ -3029,6 +3054,7 @@ impl Server {
         if !allow_write {
             for name in [
                 "create_object_type",
+                "create_type_template",
                 "update_object_type",
                 "rename_object_type",
                 "remove_object_type",
@@ -4736,6 +4762,7 @@ impl Server {
             type_name,
             title,
             properties,
+            template,
             now,
             batch_id,
         } = input;
@@ -4745,7 +4772,14 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .create_object(&batch_id, &type_name, &title, &now, &vars)
+                .create_object_from(
+                    &batch_id,
+                    &type_name,
+                    &title,
+                    &now,
+                    &vars,
+                    template.as_deref(),
+                )
                 .map(object_value)
         })
         .await
@@ -4791,6 +4825,35 @@ impl Server {
     }
 
     #[tool(
+        description = "Add a further template to an object type: a copy of the type's own template under another name. It shares the type's properties, so a property added to or removed from the type changes here too. Create an object from it with create_object's template. Returns its path. Errors include unknown_type, empty_title and exists.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_type_template(
+        &self,
+        Parameters(input): Parameters<CreateTypeTemplate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .create_type_template(&input.type_name, &input.name)
+                .map(|path| json!({ "path": path }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Template create task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
         description = "Update an object type's definition: regenerates its template in step (added properties appear, renamed properties follow, hand edits preserved) and updates the base columns. expected_revision is the template revision from list_object_types. dry_run writes nothing.",
         annotations(
             read_only_hint = false,
@@ -4825,9 +4888,15 @@ impl Server {
                     })?;
             let mut next = before.clone();
             if let Some(properties) = input.properties {
+                let known = |key: &str| before.properties.iter().find(|known| known.key == key);
                 next.properties = properties
                     .into_iter()
                     .map(|property| pkm_objects::Property {
+                        // Options and stars a caller does not mention stay.
+                        choices: property
+                            .choices
+                            .or_else(|| known(&property.key)?.choices.clone()),
+                        stars: property.stars.or_else(|| known(&property.key)?.stars),
                         key: property.key,
                         kind: match property.kind.as_str() {
                             "number" => pkm_objects::PropertyKind::Number,
@@ -7063,10 +7132,13 @@ fn type_kind_from(
                 },
                 target: property.target,
                 default: property.preset,
+                choices: property.choices,
+                stars: property.stars,
             })
             .collect(),
         view: Default::default(),
         template_body: body,
+        ..Default::default()
     }
 }
 
@@ -8540,7 +8612,16 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        assert_eq!(preview["files"].as_array().unwrap().len(), 2);
+        let listed: Vec<_> = preview["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            listed,
+            ["Notes/One.md", "Templates/Note.md", "Views/Notes.base"]
+        );
         let request = json!({"type_name": "Note", "change": change, "id": preview["id"]});
         let denied = structured(
             &reader

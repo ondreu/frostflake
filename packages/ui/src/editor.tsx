@@ -1,6 +1,6 @@
 import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { errorMessage, type Capabilities, type FileKind, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
+import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
@@ -13,12 +13,16 @@ import type { SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
-import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
+import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
+import { typeNameOf, typeWord } from "./object-props.ts";
+import { TypeChip } from "./object-chip";
+import { Popover } from "./base-popover";
+import { Toast, type Said } from "./said";
 import { newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
@@ -130,8 +134,10 @@ const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ 
 const loadSourceEditor = () => import("./source-highlight-view");
 const SourceEditor = lazy(loadSourceEditor);
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
-const SchemaEditor = lazy(() => import("./object-dialogs").then((module) => ({ default: module.SchemaEditor })));
-const ChangeTypeDialog = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ChangeTypeDialog })));
+const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
+const TypeSettings = lazy(() => import("./type-editor").then((module) => ({ default: module.TypeSettings })));
+const NewType = lazy(() => import("./type-editor").then((module) => ({ default: module.NewType })));
+const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ default: module.ChangeTypeDialog })));
 
 /** The last object type created on this device, offered first in New. */
 const LAST_TYPE_KEY = "pkm-last-object-type";
@@ -286,17 +292,17 @@ function DocumentTitle({ name, onRename }: {
   </span>;
 }
 
-function DocHeader({ path, name, hideName = false, source, onRename }: { path: string; name: string; hideName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
+function DocHeader({ path, name, hideName = false, source, onRename, chip }: { chip?: ReactNode; path: string; name: string; hideName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
   const tags = source ? tagsOf(source) : [];
   return (
     <header className="note-header" data-path={path}>
-      {path.includes("/") && (
+      {chip ?? (path.includes("/") && (
         <p className="crumbs" aria-label="Folder">
           {path.split("/").slice(0, -1).map((folder, index) => (
             <span key={index}>{folder}</span>
           ))}
         </p>
-      )}
+      ))}
       {/* The body's title heading is the one title: no second file-name line. */}
       {hideName
         ? null
@@ -448,15 +454,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
   const [changingType, setChangingType] = useState(false);
-  /** The last type change, reversible once. */
-  const [typeUndo, setTypeUndo] = useState<{ label: string; run: () => Promise<string> } | null>(null);
+  /** What the last change of a type or of an object's type did, with its Undo. */
+  const [said, setSaid] = useState<Said | null>(null);
+  /** The type being edited beside its overview or one of its objects. */
+  const [typeOpen, setTypeOpen] = useState<string | null>(null);
+  const lastType = useRef<ObjectType | null>(null);
+  /** The New type dialog. */
+  const [addingType, setAddingType] = useState(false);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
   /** The Insert template dialog (quick-switcher command), or closed. */
   const [insertingTemplate, setInsertingTemplate] = useState(false);
   /** A `{{cursor}}` byte to jump to once the just-created note is drawn. */
   const pendingCursor = useRef<number | undefined>(undefined);
-  const [creating, setCreating] = useState<{ type: string | null } | null>(null);
+  const [creating, setCreating] = useState<{ type: string | null; template?: string } | null>(null);
   /** The rename/move or delete dialog for the open note, or closed. */
   const [organising, setOrganising] = useState<"rename" | "delete" | null>(null);
 
@@ -640,7 +651,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** One entry of the object notebook's New menu. */
   function newEntry(entry: NewEntry) {
-    if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type }); return; }
+    if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type, template: entry.template }); return; }
+    if (entry.kind === "newType") { setAddingType(true); return; }
     if (entry.kind === "drawing") { void newDrawingIn("Drawings"); return; }
     void newFileObject(entry.kind);
   }
@@ -984,11 +996,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setBusy(false);
       return;
     }
-    if (objectShell && objects.types.some((type) => type.template === nextPath)) {
-      // The template is the type's definition: it is changed only in Settings → Objects.
-      setStatus(t("objects.templateInSettings", "This is the definition of a type. Change its properties in Settings → Objects."));
-      return;
-    }
     if (NOTE_LIKE.test(nextPath)) {
       await loadNote(nextPath, { request: id, anchor: at, index, restoring });
       return;
@@ -1255,6 +1262,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(mobilePanels?.(context) ?? []),
   ];
   const phoneNote = !!note && noteShown && !activeTab.workbook;
+  const isTemplate = !!note && objects.types.some((type) => type.template === note.path || type.templates?.includes(note.path));
+  // The type's own template goes with the type: it is not renamed, retyped or deleted on its own.
+  const isDefinition = objectShell && !!note && objects.types.some((type) => type.template === note.path);
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
@@ -1267,15 +1277,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(canPin && pins && /\.md$/i.test(note.path) ? [{
       id: "pin", label: pinLabel, icon: "pin" as const, disabled: pinBusy, onSelect: () => togglePin(note.path),
     }] : []),
-    ...(canWrite && host.moveNote ? [{
+    ...(canWrite && host.moveNote && !isDefinition ? [{
       id: "rename-move", label: t("note.renameMove", "Rename or move…"), icon: "file" as const,
       onSelect: () => setOrganising("rename"),
     }] : []),
-    ...(canWrite && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) ? [{
+    ...(canWrite && objectShell && !isTemplate && host.previewTypeChange && /\.md$/i.test(note.path) ? [{
       id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects" as const,
       onSelect: () => setChangingType(true),
     }] : []),
-    ...(canWrite && host.deleteNote && /\.md$/i.test(note.path) ? [{
+    ...(canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) ? [{
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
       onSelect: () => setOrganising("delete"),
     }] : []),
@@ -1324,10 +1334,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const creationAvailable = canCreateNote || canCreateObject;
   // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
   const objectEntries = () => newMenuEntries(canCreateObject ? objects.types : [], lastObjectType(),
-    { drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
+    { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType }, t);
   /** What the phone's add button can create. */
   const phoneItems = (): SheetItem[] => !canWrite ? [] : objectShell
-    ? objectEntries().map((entry) => ({ id: entry.kind === "type" ? `type:${entry.type}` : entry.kind, label: entry.label,
+    ? objectEntries().map((entry) => ({ id: entryId(entry), label: entry.label, detail: entry.hint,
       icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) }))
     : [
       ...(canCreateNote ? [{ id: "note", label: t("note.new", "New note"), icon: "file" as const, disabled: busy, onSelect: () => setCreatingNote(true) }] : []),
@@ -1336,7 +1346,37 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         onSelect: () => setCreating({ type: type.name }) })) : []),
     ];
   const phoneInbox = inboxStatus.enabled && canCapture;
-  const listType = objectShell && canWrite && canCreateObject && base?.base ? objects.types.find((type) => type.base === base.base) : undefined;
+  const overviewType = objectShell && base?.base ? objects.types.find((type) => type.base === base.base) : undefined;
+  const listType = canWrite && canCreateObject ? overviewType : undefined;
+  const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === typeNameOf(note.source)) : undefined;
+  // A renamed type is read again under its new name; until then its panel stays as it was.
+  const found = typeOpen === null ? undefined : objects.types.find((type) => type.name === typeOpen);
+  if (found) lastType.current = found;
+  const editedType = typeOpen === null ? null : found ?? lastType.current;
+  const typePanelOn = !!editedType && !overlay && (base ? base.base === editedType.base : !!noteShown);
+  const canEditTypes = objectShell && !!host.previewSchemaChange;
+  function editType(name: string) {
+    if (!mobile && typePanelOn && typeOpen === name) { setTypeOpen(null); return; }
+    setTypeOpen(name);
+    if (!mobile) setContextRequest((current) => current + 1);
+  }
+  /** A renamed type takes its overview along: the open tab follows it. */
+  async function typeRenamed(from: string, to: string) {
+    const old = (objects.types.find((type) => type.name === from) ?? lastType.current)?.base;
+    const next = (await host.objectTypes!()).types.find((type) => type.name === to);
+    await objects.reload();
+    if (old && next) setWorkspace((current) => retargetWorkspace(current, old, next.base));
+    setTypeOpen((current) => current === null ? null : to);
+  }
+  /** Something about a type changed, which may have written to the open object. */
+  function typesChanged() {
+    refreshFiles();
+    if (note && noteShown) void loadNote(note.path);
+  }
+  const typePanel = () => editedType && <Suspense fallback={<p role="status">{t("common.loading", "Loading…")}</p>}>
+    <TypePanel host={host} types={objects.types} type={editedType} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed}
+      onRemoved={(next) => { setTypeOpen(null); setSaid(next); }} onOpen={(path) => { if (mobile) setTypeOpen(null); void openPath(path); }} />
+  </Suspense>;
   const phone: PhoneApp = {
     home: homeView, hearthAvailable, pinned: mobile ? pinnedNotes : undefined,
     add: phoneInbox || phoneItems().length ? () => setCapturing(true) : undefined,
@@ -1349,7 +1389,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
     ] as const).filter((entry) => entry[3]).map(([command, label, icon]) => ({ id: command, label, icon, disabled: busy,
       onSelect: () => window.dispatchEvent(new CustomEvent("pkm-explorer-command", { detail: { command, path: "" } })) })) : [],
-    create: listType && { label: t("objects.newType", "New {type}", { type: listType.name }), run: () => setCreating({ type: listType.name }) },
+    create: listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name }) },
   };
   function newButton() {
     if (objectShell) {
@@ -1389,7 +1429,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabPanelId={panelId}
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
-      contextTitle={panelTitle}
+      contextTitle={typePanelOn && !mobile ? t("objects.editType", "Edit type") : panelTitle}
       contextPeek={!!beside}
       contextCustomise={note && noteShown ? <CustomiseSections /> : undefined}
       contextHidden={searchOn || aiOn}
@@ -1473,6 +1513,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
+            onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type }); } : undefined}
+            onNewType={canCreateObject && host.createObjectType ? () => setAddingType(true) : undefined}
             onMoved={(moved, from) => {
               setWorkspace((current) => retargetWorkspace(current, from, moved.path));
               if (note?.path === from) { setNote(moved); setAttachment(null); }
@@ -1523,13 +1565,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!base && <p className="status" role="status">{status}</p>}
           {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary trash-undo"
             disabled={busy} onClick={() => void restoreMissingNote()}>{t("note.restore", "Restore")}</button>}
-          {!base && typeUndo && (
-            <button type="button" className="secondary type-undo" data-type-undo disabled={busy} onClick={() => {
-              const action = typeUndo;
-              void action.run().then((message) => { setTypeUndo(null); refreshFiles(); setStatus(message); },
-                () => setStatus(t("objects.opChanged", "A note changed since this was prepared, so nothing was changed. Review it again.")));
-            }}>{typeUndo.label}</button>
-          )}
           {!base && trashUndo && host.restoreFromTrash && (
             <button type="button" className="secondary trash-undo" disabled={busy}
               onClick={() => void undoTrashDelete()}>{movedToTrashUndo(t)}</button>
@@ -1570,19 +1605,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setHistoryPath(note.path);
                     }}><Icon name="history" />{t("history.title", "Version history")}</button>}
-                  {canWrite && host.moveNote && <button type="button" className="secondary"
+                  {canWrite && host.moveNote && !isDefinition && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setOrganising("rename");
                     }}>{t("note.renameMove", "Rename or move…")}</button>}
-                  {canWrite && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
+                  {canWrite && objectShell && !isTemplate && host.previewTypeChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     data-change-type onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setChangingType(true);
                     }}>{t("objects.changeTypeCommand", "Change type…")}</button>}
-                  {canWrite && host.deleteNote && /\.md$/i.test(note.path) && <button type="button" className="secondary"
+                  {canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
@@ -1594,7 +1629,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
         </div>
       )}
-      context={(
+      context={typePanelOn && !mobile ? <>{attention?.(context)}{typePanel()}</> : (
         <>
           {attention?.(context)}
           {beside && <section className="beside-editor" aria-label={t("workspace.beside", "Open beside")}>
@@ -1613,6 +1648,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   setNote((current) => current?.path === saved.path ? saved : current);
                 }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles} onAbandonedBlockDraft={keepBlockDraft}
                 taskRefresh={filesVersion}
+                objects={objectShell && objects.types.length ? { types: objects.types } : undefined}
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
@@ -1682,11 +1718,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         ...(objects.available ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
-            <SetCard><ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
-              onOpenTemplate={objectShell ? undefined : (path) => { void openPath(path); }} /></SetCard>
-            {objectShell && objects.types.length > 0 && <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
-              <SetCard><SchemaEditor host={host} types={objects.types} canWrite={canWrite} onChanged={() => { void objects.reload(); refreshFiles(); }} /></SetCard>
-            </Suspense>}
+            {objectShell && !objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
+              <SetCard><TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged}
+                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} /></SetCard></Suspense>
+              : <SetCard><ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
+              onOpenTemplate={(path) => { void openPath(path); }} /></SetCard>}
           </>,
         }] : []),
         ...(settings?.(context) ?? []),
@@ -1714,29 +1750,37 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               }} />
           )}
           {creating && canCreateObject && (
-            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
+            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} canWrite={canWrite}
               onClose={() => setCreating(null)}
               onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
           )}
           {changingType && note && canWrite && objectShell && (
             <Suspense fallback={null}>
-              <ChangeTypeDialog host={host} types={objects.types} note={note} onClose={() => setChangingType(false)}
-                onChanged={({ from, to, type, undo }) => {
+              <ChangeTypeDialog host={host} types={objects.types} paths={[note.path]} onClose={() => setChangingType(false)}
+                onChanged={({ moved: [{ from, to }], text, undo }) => {
                   setChangingType(false);
                   setWorkspace((current) => retargetWorkspace(current, from, to));
                   setRecent((paths) => [to, ...paths.filter((path) => path !== from && path !== to)].slice(0, RECENT));
                   refreshFiles();
-                  setTypeUndo({ label: t("objects.changeTypeUndo", "Undo type change"), run: async () => {
-                    const message = await undo();
+                  void loadNote(to, { request: ++request.current }).then(() => setSaid({ text, undo: async () => {
+                    await undo();
                     setWorkspace((current) => retargetWorkspace(current, to, from));
                     await loadNote(from, { request: ++request.current });
-                    return message;
-                  } });
-                  void loadNote(to, { request: ++request.current }).then(() =>
-                    setStatus(t("objects.changedType", "Changed to {type}.", { type })));
+                  } }));
                 }} />
             </Suspense>
           )}
+          {addingType && canWrite && <Suspense fallback={null}><NewType host={host} types={objects.types} onClose={() => setAddingType(false)}
+            onCreated={(name) => {
+              setAddingType(false);
+              void host.objectTypes!().then(async ({ types }) => {
+                await objects.reload();
+                refreshFiles();
+                const made = types.find((type) => type.name === name);
+                if (made) await openPath(made.base);
+              });
+            }} /></Suspense>}
+          {mobile && editedType && (typePanelOn || !base) && <Popover label={t("objects.editType", "Edit type")} title={t("objects.editType", "Edit type")} sheet onClose={() => setTypeOpen(null)}>{typePanel()}</Popover>}
           {organising === "rename" && note && canWrite && host.moveNote && (
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
               onMoved={(moved, from) => {
@@ -1770,6 +1814,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </>
       )}
     >
+      {said && <div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); typesChanged(); }} /></div>}
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
       {tasksOn && !graphOn && (
@@ -1824,6 +1869,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase}
+          object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, editing: typePanelOn,
+            elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
+              label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks) }) } : undefined,
+            onEditType: canEditTypes ? () => editType(overviewType.name) : undefined }}
           documentTitle={base.base ? <h1 className="base-title"><DocumentTitle key={base.base} name={noteName(base.base)}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(base.base!, title) : undefined} /></h1> : undefined} />
       )}
@@ -1870,7 +1919,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody || (isTemplate && !!noteType && view === "preview" && firstTitleHeading(note.source) !== null)} source={note.source}
+            chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
+              onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
+              onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
@@ -1905,6 +1957,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <Preview key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
+              objects={objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next) => { setSaid(next); typesChanged(); } : undefined } : undefined}
               propertiesTarget={mobile ? undefined : propertiesTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={openFromNote} />
