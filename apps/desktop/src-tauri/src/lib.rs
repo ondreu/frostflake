@@ -40,7 +40,7 @@ use pkm_vault_fs::{
     AddTaskReceipt, BACKUP_PREFIX, BackupOptions, BatchItem, BatchOperation, BatchOutcome,
     BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, Conventions,
     ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt,
-    SearchPage, TagTree, TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
+    SearchPage, TagTree, TaskQueryResult, Vault, VaultError,
 };
 use serde::Serialize;
 use tauri::Manager;
