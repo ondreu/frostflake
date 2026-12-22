@@ -11,7 +11,7 @@
   box-shadow: var(--elevation-dialog);
 }
 .explorer-new-menu button {
-  display: flex; align-items: center; gap: var(--space-2); width: 100%;
+  display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); width: 100%;
   min-height: var(--control-height); padding-inline: var(--space-2);
   border-radius: var(--radius-control); background: transparent;
   color: var(--color-text); font: inherit; text-align: start; cursor: pointer;

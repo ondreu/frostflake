@@ -61,9 +61,9 @@ tabs), context, and the agent dock under the context panel.
 | Search (magnifier) | Opens Deep search with vault filters. The native local model supplies semantic ranking when available. Browser semantic search is planned. |
 | Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
 | Tasks | The tasks view, with the open count. |
-| Daily | Today's daily note, with today's date. |
-| Pinned | Pinned notes; stored in the vault (`.frostflake/` settings) so they sync. |
-| Explorer: Files / Objects / Tags | Files is the folder tree. Objects lists object types, each opening its base. Tags is the nested tag tree. Bases are also ordinary files in the tree, so Obsidian sees them. |
+| Daily | Today's daily note; its title says the date. |
+| Pinned | Pinned notes, shown once there is one; stored in the vault (`.frostflake/` settings) so they sync. |
+| Explorer: Files / Objects / Tags | Files is the folder tree: a file stands under the icons of the folders beside it, one step in for each folder it is in. One New control on the heading's line makes things and imports a folder. Objects lists object types, each opening its base. Tags is the nested tag tree. Bases are also ordinary files in the tree, so Obsidian sees them. |
 | Graph | Opens the graph view in a tab. |
 | Settings | Appearance contains theme and density. The sync pill stays in navigation. |
 

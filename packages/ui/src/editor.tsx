@@ -11,7 +11,7 @@ import { PhoneAdd } from "./phone-capture";
 import { PhoneQuick, type HomeParts } from "./phone-home";
 import type { SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
-import { dayLabel, shortDayLabel, todayString } from "./daily-model";
+import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
@@ -1214,7 +1214,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
     kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
     current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
-  const pinnedNotes = host.listPinned && (!mobile || !!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
+  const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
       <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
       {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
         <button type="button" className="row" title={pin.path} disabled={busy || pin.missing}
@@ -1466,14 +1466,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <button type="button" className="row tasks-open" aria-current={tasksOn}
               onClick={() => { selectView(TASKS); void tasks.reload(); }}>
               <Icon name="tasks" /><span>Tasks</span>
-              {tasks.tasks && <em className="count" aria-label={`${openCount(tasks.tasks)} open`}>{openCount(tasks.tasks)}</em>}
+              {!!tasks.tasks && openCount(tasks.tasks) > 0 && <em className="count" aria-label={`${openCount(tasks.tasks)} open`}>{openCount(tasks.tasks)}</em>}
             </button>
           )}
           {dailyEnabled && (
             <button type="button" className="row daily-open" aria-current={dailyOn}
-              aria-label={DAILY.label} title={DAILY.label} onClick={() => openDaily()}>
+              aria-label={DAILY.label} title={`${DAILY.label}, ${dayLabel(today)}`} onClick={() => openDaily()}>
               <Icon name="calendar" /><span>Daily</span>
-              <em className="count" title={dayLabel(today)}>{shortDayLabel(today)}</em>
             </button>
           )}
           {host.listTrash && (

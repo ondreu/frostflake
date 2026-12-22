@@ -181,7 +181,7 @@ export function InboxNav({ count, current, onOpen }: {
       aria-label={count !== null ? `Inbox, ${count} unprocessed` : "Inbox"}
       onClick={onOpen}>
       <Icon name="inbox" /><span>Inbox</span>
-      {count !== null && <em className="count" aria-hidden="true">{count}</em>}
+      {!!count && <em className="count" aria-hidden="true">{count}</em>}
     </button>
   );
 }
