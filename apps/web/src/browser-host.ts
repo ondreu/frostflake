@@ -238,6 +238,17 @@ async function detectConventionsVia(store: Pick<NoteStore, "readBytes">) {
 
 /** Every definition template in the templates folder: [path, source][]. */
 async function definitionTemplates(store: Pick<NoteStore, "readBytes" | "list">, core: Core): Promise<[string, string][]> {
+  return definitionsOf(await templateNotes(store), core);
+}
+
+async function definitionsOf(notes: [string, string][], core: Core): Promise<[string, string][]> {
+  const out: [string, string][] = [];
+  for (const note of notes) if (await core.hasDefinition(note[1]).catch(() => false)) out.push(note);
+  return out;
+}
+
+/** Every note directly in the templates folder: [path, source][]. */
+async function templateNotes(store: Pick<NoteStore, "readBytes" | "list">): Promise<[string, string][]> {
   const folder = await templatesFolder(store);
   const prefix = folder ? `${folder}/` : "";
   const out: [string, string][] = [];
@@ -245,7 +256,7 @@ async function definitionTemplates(store: Pick<NoteStore, "readBytes" | "list">,
     if (!path.startsWith(prefix)) continue;
     if (path.slice(prefix.length).includes("/")) continue;
     const text = await readTextFile(store, path).catch(() => null);
-    if (text !== null && await core.hasDefinition(text).catch(() => false)) out.push([path, text]);
+    if (text !== null) out.push([path, text]);
   }
   out.sort((a, b) => a[0].localeCompare(b[0]));
   return out;
@@ -264,19 +275,27 @@ function objectPlacement(core: Core, path: string, plural?: string): Promise<str
   return core.notebook({ op: "placement", kind: "objects", path, plural });
 }
 
+function registryKind(word: string | undefined) {
+  switch (word) {
+    case "text": case "number": case "checkbox": case "date": case "list": return word;
+    case "tags": case "aliases": return "list";
+    case "datetime": return "date";
+    default: return undefined;
+  }
+}
+
 async function browserObjectTypes(core: Core, store: Pick<NoteStore, "readBytes" | "list">): Promise<ObjectTypes> {
-  const set = await core.objectDefinitions(await definitionTemplates(store, core));
+  const notes = await templateNotes(store);
+  const set = await core.objectDefinitions(await definitionsOf(notes, core));
+  const extras = await Promise.all(notes.map(async ([path, source]) =>
+    [path, source.includes("frostflake") ? await core.notebook<string | null>({ op: "template_of", source }) : null] as const));
+  for (const type of set.types) {
+    const own = extras.filter(([, name]) => name === type.name).map(([path]) => path);
+    if (own.length) type.templates = own;
+  }
   if (await notebookKind(core, store) === "folders") return set;
   const source = await readTextFile(store, PROPERTY_TYPES_PATH);
   const registry: Record<string, string> = source === null ? {} : JSON.parse(source);
-  const registryKind = (word: string | undefined) => {
-    switch (word) {
-      case "text": case "number": case "checkbox": case "date": case "list": return word;
-      case "tags": case "aliases": return "list";
-      case "datetime": return "date";
-      default: return undefined;
-    }
-  };
   return {
     ...set,
     types: await Promise.all(set.types.map(async (type) => ({
@@ -307,17 +326,46 @@ function spliceBytes(core: Core, bytes: Uint8Array, patches: ByteSplice[]): Uint
   return result.bytes;
 }
 
+/** The one splice that turns `before` into `after`, on whole characters; null when nothing changes. */
+function byteDifference(before: Uint8Array, after: Uint8Array): ByteSplice | null {
+  if (sameValue(before, after)) return null;
+  const inside = (bytes: Uint8Array, at: number) => at < bytes.length && (bytes[at] & 0xc0) === 0x80;
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
+  while (inside(before, start) || inside(after, start)) start -= 1;
+  let end = before.length;
+  let to = after.length;
+  while (end > start && to > start && before[end - 1] === after[to - 1]) { end -= 1; to -= 1; }
+  while (inside(before, end) || inside(after, to)) { end += 1; to += 1; }
+  return { start_byte: start, end_byte: end, replacement: notebookDecoder.decode(after.subarray(start, to)) };
+}
+
 async function previewBrowserSchema(
   core: Core, view: LockedNotebook, typeName: string, change: SchemaChange,
 ): Promise<ObjectMutation<SchemaChangePlan>> {
   const type = (await browserObjectTypes(core, view)).types.find((candidate) => candidate.name === typeName);
   if (!type) throw failed("unknown_type", "Unknown object type.");
-  const property = type.properties.find(({ key }) => key === change.key);
-  if (change.action === "add" ? property : !property) {
+  const set = await browserObjectTypes(core, view);
+  const others = set.types.filter(({ name }) => name !== typeName);
+  const changed = "key" in change ? change.key : "";
+  const property = type.properties.find(({ key }) => key === changed);
+  if (change.action === "remove_type") {
+    const user = others.find((other) => other.properties.some(({ target }) => target === typeName));
+    if (user) throw failed("type_in_use", `"${user.name}" links to this type.`);
+  } else if (change.action === "rename_type") {
+    const plural = change.plural.toLowerCase();
+    if (others.some((other) => other.name === change.to || (other.plural ?? other.folder).toLowerCase() === plural)) {
+      throw failed("exists", "Another type already has this name.");
+    }
+  } else if (change.action === "add" ? property : !property) {
     throw failed(property ? "property_exists" : "unknown_property", "The property action does not match the type's schema.");
   }
   if (change.action === "rename" && type.properties.some(({ key }) => key === change.to)) {
     throw failed("property_exists", "This type already declares the destination property.");
+  }
+  if ((change.action === "add" || change.action === "define") && change.target !== undefined
+    && !set.types.some(({ name }) => name === change.target)) {
+    throw failed("unknown_type", "The link points at no known type.");
   }
   const changes: FolderChange[] = [];
   const files: SchemaChangePlan["files"] = [];
@@ -326,10 +374,19 @@ async function previewBrowserSchema(
     const before = await view.readBytes(path);
     if (!before) throw failed("conflict", "A note disappeared while planning the schema change.");
     const source = notebookDecoder.decode(before);
-    if (path !== type.template && core.properties(source).properties?.find(([key]) => key === "type")?.[1] !== typeName) continue;
+    if (path !== type.template && core.properties(source).properties?.find(([key]) => key === "type")?.[1] !== typeName) {
+      if (change.action === "rename_type" && others.some(({ template }) => template === path)) {
+        const splice = await core.notebook<ByteSplice | null>({ op: "retarget", source, from: typeName, to: change.to });
+        if (splice) {
+          files.push({ path, expected_revision: core.revision(before), splice });
+          changes.push({ path, before, after: spliceBytes(core, before, [splice]) });
+        }
+      }
+      continue;
+    }
     const edit = await core.notebook<{ splice: ByteSplice | null; former_value?: unknown }>({ op: "schema", source, change, template: path === type.template });
     const after = spliceBytes(core, before, edit.splice === null ? [] : [edit.splice]);
-    if (path === type.template && change.action !== "add") {
+    if (path === type.template && (change.action === "remove" || change.action === "rename")) {
       const templates = await definitionTemplates(view, core);
       const revised: [string, string][] = templates.map(([candidate, text]) =>
         [candidate, candidate === path ? notebookDecoder.decode(after) : text]);
@@ -339,7 +396,22 @@ async function previewBrowserSchema(
       }
     }
     files.push({ path, expected_revision: core.revision(before), ...edit });
-    changes.push({ path, before, after });
+    const removed = change.action === "remove_type" && (path === type.template || type.templates?.includes(path));
+    changes.push({ path, before, after: removed ? null : after });
+  }
+  const overview = await view.readBytes(type.base);
+  let base_revision: string | null = null;
+  if (overview !== null) {
+    const next = notebookEncoder.encode(await core.notebook<string>({ op: "overview", source: notebookDecoder.decode(overview), type_name: typeName, change }));
+    const to = change.action === "rename_type" ? await objectPlacement(core, `${change.plural}.base`) : type.base;
+    // Reviewed like every other file: an edit after the preview makes the plan stale instead of being written over.
+    base_revision = core.revision(overview);
+    files.push({ path: type.base, expected_revision: base_revision, splice: byteDifference(overview, next), ...(to === type.base ? {} : { to }) });
+    if (to !== type.base) {
+      // The overview is named after the type, so its saved views move along.
+      if (await view.readBytes(to) !== null) throw failed("exists", "Another overview already has this name.");
+      changes.push({ path: to, before: null, after: next }, { path: type.base, before: overview, after: null });
+    } else if (!sameValue(overview, next)) changes.push({ path: type.base, before: overview, after: next });
   }
   if (!files.some(({ path }) => path === type.template)) throw failed("missing_template", "The type's template is unavailable.");
   const before = await view.readBytes(PROPERTY_TYPES_PATH);
@@ -350,21 +422,27 @@ async function previewBrowserSchema(
   }
   const registry_revision = before === null ? null : core.revision(before);
   let after = before;
-  if (change.action !== "remove") {
-    const key = change.action === "add" ? change.key : change.to;
-    const kind = change.action === "add" ? change.kind : property!.kind;
+  if (change.action === "add" || change.action === "rename" || change.action === "define") {
+    const key = change.action === "rename" ? change.to : change.key;
+    const kind = change.action === "rename" ? property!.kind : change.kind;
     const word = change.action === "rename" && Object.hasOwn(registry, change.key)
       ? registry[change.key] : kind === "link" ? "text" : kind;
-    if (Object.hasOwn(registry, key) && registry[key] !== word) {
+    const registered = Object.hasOwn(registry, key);
+    // Kinds are vault-wide: a property only this type has may change its
+    // kind, a shared one may not. Obsidian's tags and datetime read as list and date.
+    const same = registered ? registry[key] === word || (change.action === "define" && registryKind(registry[key]) === word)
+      : change.action !== "define" || (property!.kind === "link" ? "text" : property!.kind) === word;
+    const own = change.action === "define" && !others.some((other) => other.properties.some((item) => item.key === key));
+    if (!same && !own) {
       throw failed("property_kind_conflict", "The vault already uses this key with another property kind.");
     }
-    if (!Object.hasOwn(registry, key)) {
+    if (!registered || !same) {
       after = notebookEncoder.encode(await core.notebook<string>({ op: "registry", source, key, kind, word }));
     }
   }
   changes.push({ path: PROPERTY_TYPES_PATH, before, after });
-  const digest = await sha256(notebookEncoder.encode(JSON.stringify([typeName, change, files, registry_revision])));
-  return { plan: { id: `schema-${digest}`, files, registry_revision }, changes };
+  const digest = await sha256(notebookEncoder.encode(JSON.stringify([typeName, change, files, base_revision, registry_revision])));
+  return { plan: { id: `schema-${digest}`, files, base_revision, registry_revision }, changes };
 }
 
 function planPinnedMove(core: Core, text: string | null, from: string, to: string | null) {
@@ -402,7 +480,7 @@ async function previewBrowserType(
     throw failed("invalid_object", "Choose a typed Markdown note.");
   }
   const set = await browserObjectTypes(core, view);
-  if (set.types.some((candidate) => candidate.template === path)) throw failed("invalid_object", "A template is a type definition.");
+  if (set.types.some((candidate) => candidate.template === path || candidate.templates?.includes(path))) throw failed("invalid_object", "A template is a type definition.");
   const destination = set.types.find((candidate) => candidate.name === newType);
   if (!destination) throw failed("unknown_type", "Unknown object type.");
   const to = await objectPlacement(core, path, destination.plural ?? destination.folder);
@@ -452,7 +530,7 @@ async function previewBrowserType(
   }
   const linked = spliceBytes(core, bytes, patches.get(path) ?? []);
   const request = { op: "type", destination: coreType(destination), mode };
-  const frontmatter = await core.notebook<ByteSplice>({ ...request, source: notebookDecoder.decode(bytes) });
+  const { kept, ...frontmatter } = await core.notebook<ByteSplice & { kept: string[] }>({ ...request, source: notebookDecoder.decode(bytes) });
   const relocated = await core.notebook<ByteSplice>({ ...request, source: notebookDecoder.decode(linked) });
   frontmatter.replacement = relocated.replacement;
   const updated = spliceBytes(core, linked, [relocated]);
@@ -479,7 +557,7 @@ async function previewBrowserType(
   ]);
   const digest = await sha256(notebookEncoder.encode(JSON.stringify([newType, mode, revisions])));
   return {
-    plan: { id: `type-${digest}`, from: path, to, expected_revision: core.revision(bytes), frontmatter, links: linkPlan.edits },
+    plan: { id: `type-${digest}`, from: path, to, expected_revision: core.revision(bytes), frontmatter, kept, links: linkPlan.edits },
     changes,
   };
 }
@@ -2299,6 +2377,8 @@ export function browserHost(
           if (property.target) out.target = String(property.target);
           if (property.preset !== undefined) out.default = property.preset;
           else if (property.default !== undefined) out.default = property.default;
+          if (Array.isArray(property.choices)) out.choices = property.choices.map(String);
+          if (property.stars) out.stars = Number(property.stars);
           return out;
         }),
         view: request.view ?? { kind: "table", columns: [], sort: [{ property: "file.name", descending: false }] },
@@ -2362,6 +2442,11 @@ export function browserHost(
           if (property.target) out.target = String(property.target);
           if (property.preset !== undefined) out.default = property.preset;
           else if (property.default !== undefined) out.default = property.default;
+          const known = before.properties.find(({ key }) => key === out.key);
+          const choices = property.choices ?? known?.choices;
+          const stars = property.stars ?? known?.stars;
+          if (choices && out.kind === "text") out.choices = choices.map(String);
+          if (stars && out.kind === "number") out.stars = Number(stars);
           return out;
         }) : before.properties,
         template_body: request.body ?? (before as any).template_body ?? null,
@@ -2699,6 +2784,22 @@ export function browserHost(
       onWrite();
       return pinnedEntries(pinnedPaths(planned));
     },
+    async createTypeTemplate(typeName: string, name: string) {
+      if (readOnly) throw failed("read_only", "This vault is open read-only.");
+      const type = (await this.objectTypes!()).types.find((candidate) => candidate.name === typeName);
+      if (!type) throw failed("unknown_type", `This vault has no object type called ${typeName}.`);
+      const source = await readTextFile(store, type.template);
+      if (source === null) throw failed("missing_template", "The type's template is unavailable.");
+      const made = await core.notebook<{ file: string; source: string }>({ op: "new_template", source, name });
+      const folder = await templatesFolder(store);
+      const path = folder ? `${folder}/${made.file}` : made.file;
+      if ((await store.list()).some((stored) => sameNameKey(stored) === sameNameKey(path))) {
+        throw failed("exists", "A template with this name exists.");
+      }
+      await store.writeIf(path, notebookEncoder.encode(made.source), null);
+      onWrite();
+      return path;
+    },
     async ensureObjectBase(typeName) {
       const set = await this.objectTypes!();
       const type = set.types.find((candidate) => candidate.name === typeName);
@@ -2716,9 +2817,13 @@ export function browserHost(
       if (type === undefined) {
         throw failed("unknown_type", `This vault has no object type called ${request.type}.`);
       }
-      const template = await store.readBytes(type.template);
+      const chosen = request.template ?? type.template;
+      if (chosen !== type.template && !type.templates?.includes(chosen)) {
+        throw failed("missing_template", "This template does not belong to the type.");
+      }
+      const template = await store.readBytes(chosen);
       if (template === null) {
-        throw failed("missing_template", `The template note ${type.template} is not in this vault.`);
+        throw failed("missing_template", `The template note ${chosen} is not in this vault.`);
       }
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(template);
       const typesJson = JSON.stringify(set);

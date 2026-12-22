@@ -1128,6 +1128,12 @@ fn type_kind_from_request(
                             .get("preset")
                             .cloned()
                             .or_else(|| item.get("default").cloned()),
+                        choices: item
+                            .get("choices")
+                            .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                        stars: item
+                            .get("stars")
+                            .and_then(|value| serde_json::from_value(value.clone()).ok()),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1150,6 +1156,7 @@ fn type_kind_from_request(
         )
         .unwrap_or_default(),
         template_body: text("body"),
+        ..Default::default()
     })
 }
 
@@ -1514,6 +1521,9 @@ struct CreateObjectRequest {
     title: String,
     #[serde(default)]
     properties: std::collections::BTreeMap<String, String>,
+    /// One of the type's further templates; the type's own one when absent.
+    #[serde(default)]
+    template: Option<String>,
 }
 
 /// Creates one object through the shared core and reports its path, revision,
@@ -1534,12 +1544,13 @@ async fn create_object(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .create_object(
+            .create_object_from(
                 &batch_id,
                 &request.type_name,
                 &request.title,
                 &now,
                 &request.properties,
+                request.template.as_deref(),
             )
             .map(object_receipt)
     })
@@ -1548,6 +1559,21 @@ async fn create_object(
         session.wrote();
     }
     result
+}
+
+/// Adds a further template to a type and reports its path.
+#[tauri::command]
+async fn create_type_template(
+    session: tauri::State<'_, Session>,
+    type_name: String,
+    name: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let path = vault_task(move || vault.create_type_template(&type_name, &name)).await?;
+    open.wrote();
+    Ok(path)
 }
 
 /// Writes the named type's base when it is missing (the Objects list's
@@ -5058,6 +5084,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         unpin_note,
         move_pinned,
         create_object,
+        create_type_template,
         ensure_object_base,
         create_note,
         list_templates,

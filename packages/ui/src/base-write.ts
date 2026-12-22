@@ -204,14 +204,14 @@ export function definitionEdit(result: BaseResult): Omit<BaseViewEdit, "view"> {
 }
 
 /** A new note with the folder and properties a view asks for. */
-export async function createRow(host: NoteHost, title: string, plan: { folder: string; properties: Record<string, Json> }): Promise<{ path: string; problem?: unknown }> {
+export async function createRow(host: NoteHost, title: string, plan: { folder: string; properties: Record<string, Json> }, template?: string): Promise<{ path: string; problem?: unknown }> {
   const set = { ...plan.properties };
   let path: string | null = null;
   // A type with a template starts from it, when its folder is where the view looks.
   if (typeof set.type === "string" && host.createObject && host.objectTypes) {
     const type = (await host.objectTypes().catch(() => ({ types: [] }))).types.find((item) => item.name === set.type);
     if (type && (!plan.folder || type.folder === plan.folder || type.folder.startsWith(`${plan.folder}/`))) {
-      path = (await host.createObject({ type: type.name, title })).path;
+      path = (await host.createObject({ type: type.name, title, ...(template ? { template } : {}) })).path;
       delete set.type;
     }
   }

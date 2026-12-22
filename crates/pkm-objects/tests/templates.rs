@@ -155,6 +155,7 @@ fn prop(key: &str, kind: PropertyKind) -> pkm_objects::Property {
         kind,
         target: None,
         default: None,
+        ..Default::default()
     }
 }
 
@@ -209,6 +210,7 @@ fn a_generated_template_with_presets_carries_their_values() {
             kind: PropertyKind::Text,
             target: None,
             default: Some(serde_json::json!("to-read")),
+            ..Default::default()
         },
         prop("rating", PropertyKind::Number),
         pkm_objects::Property {
@@ -216,6 +218,7 @@ fn a_generated_template_with_presets_carries_their_values() {
             kind: PropertyKind::Checkbox,
             target: None,
             default: Some(serde_json::json!(false)),
+            ..Default::default()
         },
     ];
     let text = pkm_objects::generated_template(&kind);

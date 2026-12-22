@@ -153,6 +153,10 @@ export type ObjectProperty = {
   target?: string;
   /** The value a property takes when the caller and the template set none. */
   default?: Json;
+  /** The options a text property offers. */
+  choices?: string[];
+  /** The highest rating a number property shows as stars. */
+  stars?: number;
 };
 
 /** The base view a type's `.base` file starts with. */
@@ -175,6 +179,8 @@ export type ObjectType = {
   file_name: string;
   /** The vault-relative template note (its path is derived, not asked). */
   template: string;
+  /** Further templates a new object can start from: vault paths. */
+  templates?: string[];
   /** The definition template's vault path, as the host reports it. */
   template_path?: string;
   /** The definition template's revision, for revision-checked updates. */
@@ -203,7 +209,7 @@ export type ObjectBase = { status: ObjectBaseStatus; path: string; revision?: st
 export type ObjectReceipt = { path: string; revision: string; base: ObjectBase };
 
 /** What `createObject` asks for: the type, the title, and declared property values as text. */
-export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string> };
+export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string>; template?: string };
 
 /** A type creation through the shared core. */
 export type CreateObjectTypeRequest = {
@@ -221,6 +227,12 @@ export type CreateObjectTypeRequest = {
 /** A type update through the shared core. */
 export type UpdateObjectTypeRequest = {
   type: string;
+  folder?: string;
+  file_name?: string;
+  template?: string;
+  base?: string;
+  view?: ObjectBaseView;
+  body?: string;
   name?: string;
   plural?: string;
   icon?: string;
@@ -656,13 +668,25 @@ export type FolderPlan = {
 export type NotebookKind = "folders" | "objects";
 export type NotebookPropertyKind = "text" | "number" | "date" | "checkbox" | "list" | "link";
 export type SchemaChange =
-  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown }
+  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number }
   | { action: "remove"; key: string }
-  | { action: "rename"; key: string; to: string };
+  | { action: "rename"; key: string; to: string }
+  /** Restates what the property is; objects keep their values. An empty preset clears it. */
+  | { action: "define"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number }
+  | { action: "rename_choice"; key: string; from: string; to: string; /** The two options trade names in one step. */ swap?: true }
+  /** Puts a property before another one, or last. */
+  | { action: "move"; key: string; before?: string }
+  /** Renames the type; its objects keep their places. */
+  | { action: "rename_type"; to: string; plural: string }
+  /** Removes the type; its objects stay. */
+  | { action: "remove_type" };
 export type ByteSplice = { start_byte: number; end_byte: number; replacement: string };
 export type SchemaChangePlan = {
   id: string;
-  files: { path: string; expected_revision: string; splice: ByteSplice | null; former_value?: unknown }[];
+  /** The type's templates, its objects and its overview; `to` is where a renamed file goes. */
+  files: { path: string; expected_revision: string; splice: ByteSplice | null; former_value?: unknown; to?: string }[];
+  /** Null when the type has no overview. */
+  base_revision: string | null;
   registry_revision: string | null;
 };
 export type TypeChangeMode = { mode: "map"; mapping: Record<string, string | null> } | { mode: "template" };
@@ -672,6 +696,8 @@ export type TypeChangePlan = {
   to: string;
   expected_revision: string;
   frontmatter: ByteSplice;
+  /** Properties the new type does not have: they stay in the note. */
+  kept: string[];
   links: FolderLinkEdit[];
 };
 export type ObjectOperationReceipt = { id: string; files: string[] };
@@ -1071,6 +1097,8 @@ export interface NoteHost {
    * The Objects list offers this when a type has no base yet. Optional: a
    * host without it just explains that the base arrives with the first object.
    */
+  /** Adds a further template to a type (a copy of its own one) and gives its path. */
+  createTypeTemplate?(typeName: string, name: string): Promise<string>;
   ensureObjectBase?(typeName: string): Promise<ObjectBase>;
   /**
    * The pinned notes from `.frostflake/pinned.json`, in order, each marked
