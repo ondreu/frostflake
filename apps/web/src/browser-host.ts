@@ -1,6 +1,7 @@
 import type { ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
 import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
+import { noteTexts } from "./note-texts.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
@@ -850,6 +851,7 @@ export function browserHost(
     const now = localNow();
     return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
   };
+  const allNotes = noteTexts(store);
   type NoteTasks = { path: string; revision: string; tasks: VaultTask[]; properties?: Record<string, unknown> };
   /** Tasks by note, read again only when the note or the filter tag changed. */
   const taskCache = new Map<string, NoteTasks & { filter: string }>();
@@ -862,29 +864,19 @@ export function browserHost(
     const found: NoteTasks[] = [];
     const seen = new Set<string>();
     const templates = await templatesFolder(store);
-    for (const path of await store.list()) {
-      if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith(".")) || isTemplatePath(path, templates)) continue;
-      const stored = await store.read(path).catch(() => null);
-      if (!stored) continue;
+    for (const { path, source, revision } of await allNotes((at) => !isTemplatePath(at, templates))) {
       seen.add(path);
       let note = taskCache.get(path);
-      let text: string | undefined;
-      try {
-        if (!note || note.revision !== stored.revision || note.filter !== (filter ?? "")) {
-          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-          // Most notes have neither a checkbox nor a Task type: do not ask about them.
-          const tasks = /\[.\]|^type:/mu.test(text)
-            ? await core.tasks(text, { op: "list", path, filter }) as Omit<VaultTask, "revision">[] : [];
-          note = { path, revision: stored.revision, filter: filter ?? "",
-            tasks: tasks.map((task) => ({ ...task, revision: stored.revision })) };
-          taskCache.set(path, note);
-        }
-        const wanted = current !== undefined && (note.tasks.length > 0 || path === current);
-        const values = wanted ? core.properties(text ?? new TextDecoder("utf-8", { fatal: true }).decode(stored.bytes)).properties : null;
-        if (note.tasks.length > 0 || wanted) found.push(values ? { ...note, properties: Object.fromEntries(values) } : note);
-      } catch {
-        continue; // Not UTF-8: not a note.
+      if (!note || note.revision !== revision || note.filter !== (filter ?? "")) {
+        // Most notes have neither a checkbox nor a Task type: do not ask about them.
+        const tasks = /\[.\]|^type:/mu.test(source)
+          ? await core.tasks(source, { op: "list", path, filter }) as Omit<VaultTask, "revision">[] : [];
+        note = { path, revision, filter: filter ?? "", tasks: tasks.map((task) => ({ ...task, revision })) };
+        taskCache.set(path, note);
       }
+      const wanted = current !== undefined && (note.tasks.length > 0 || path === current);
+      const values = wanted ? core.properties(source).properties : null;
+      if (note.tasks.length > 0 || wanted) found.push(values ? { ...note, properties: Object.fromEntries(values) } : note);
     }
     for (const path of taskCache.keys()) if (!seen.has(path)) taskCache.delete(path);
     return found;
@@ -1459,30 +1451,11 @@ export function browserHost(
         .sort();
     },
     async search(query, criteria, cursor) {
-      const notes: { path: string; source: string; revision: string }[] = [];
-      for (const path of await this.listPaths()) {
-        if (!path.toLowerCase().endsWith(".md")) continue;
-        try {
-          const stored = await store.read(path);
-          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-          notes.push({ path, source, revision: stored.revision });
-        } catch {
-          // Gone or not UTF-8 since it was listed; native search skips it too.
-        }
-      }
+      const notes = await allNotes();
       return core.search(notes, query, criteria ?? null, cursor ?? null, 20);
     },
     async tagNotes(tag) {
-      const notes: { path: string; source: string }[] = [];
-      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-      for (const path of await this.listPaths()) {
-        if (!/\.md$/i.test(path)) continue;
-        try {
-          notes.push({ path, source: decoder.decode((await store.read(path)).bytes) });
-        } catch {
-          // Gone or not UTF-8 since listing: the shared core never sees it.
-        }
-      }
+      const notes = (await allNotes()).map(({ path, source }) => ({ path, source }));
       try {
         return await core.tagNotes(notes, tag);
       } catch (error) {
@@ -1550,16 +1523,7 @@ export function browserHost(
       return { batch_id: recorded.batch_id, updated, conflicts } satisfies TagRenameReceipt;
     },
     async tagTree() {
-      const notes = [];
-      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-      for (const path of await this.listPaths()) {
-        if (!/\.md$/i.test(path)) continue;
-        try {
-          notes.push({ path, source: decoder.decode((await store.read(path)).bytes) });
-        } catch {
-          // A note was removed between listing and reading, or is not UTF-8.
-        }
-      }
+      const notes = (await allNotes()).map(({ path, source }) => ({ path, source }));
       try {
         return withoutTaskTag(await core.tagTree(notes), await this.taskFilter!().catch(() => GLOBAL_FILTER));
       } catch (error) {
@@ -2067,17 +2031,7 @@ export function browserHost(
       return core.planCommentRemove(source, comment);
     },
     async graph(center, depth) {
-      // Every note the browser stores outside hidden folders, read as text.
-      const notes = [];
-      for (const path of await store.list()) {
-        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
-        try {
-          const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(path)).bytes);
-          notes.push({ path, text });
-        } catch {
-          continue; // Removed meanwhile, or not UTF-8: not a note.
-        }
-      }
+      const notes = (await allNotes()).map(({ path, source }) => ({ path, text: source }));
       try {
         return await core.graph(notes, center, Math.min(3, Math.max(1, depth)));
       } catch (error) {
@@ -2093,16 +2047,7 @@ export function browserHost(
         .slice(0, limit);
     },
     async similarPairs(perNote, maxPairs) {
-      const notes = [];
-      for (const path of await store.list()) {
-        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
-        try {
-          const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(path)).bytes);
-          notes.push({ path, text });
-        } catch {
-          continue; // Removed meanwhile, or not UTF-8: not a note.
-        }
-      }
+      const notes = (await allNotes()).map(({ path, source }) => ({ path, text: source }));
       try {
         return await core.similarPairs(notes, perNote, maxPairs);
       } catch (error) {
@@ -2218,21 +2163,19 @@ export function browserHost(
       throw failed("storage_failed", "The browser could not save the capture.");
     },
     async listInbox(): Promise<HostInboxGroup[]> {
-      if (typeof this.listPaths !== "function") return [];
-      const paths = (await this.listPaths()).filter((path: string) => /\.md$/i.test(path));
       const candidates = [];
-      for (const path of paths) {
+      for (const { path, source } of await allNotes()) {
+        // Without the word in it a note outside the folder has no inbox property.
+        if (!path.startsWith("Inbox/") && !/inbox/i.test(source)) continue;
         try {
-          const note = await this.readNote(path);
-          const properties = await this.properties(note.source);
-          const fields = properties.properties ?? [];
+          const fields = (await this.properties(source)).properties ?? [];
           const type = fields.find(([name]) => name === "type")?.[1];
           const origin = fields.find(([name]) => name === "source")?.[1];
           const indexed = type === "Inbox item" && path.startsWith("Inbox/")
             ? [...fields, ["inbox", typeof origin === "string" ? origin : "capture"] as [string, string]]
             : fields;
-          candidates.push({ path, properties: indexed, source: note.source });
-        } catch { /* deleted or unreadable since listing */ }
+          candidates.push({ path, properties: indexed, source });
+        } catch { /* properties this app cannot read */ }
       }
       return inboxGroups(candidates).map((group) => ({
         source: group.source,
