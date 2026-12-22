@@ -324,7 +324,7 @@ try {
     const image = document.querySelector("img.att-embed");
     return Boolean(image && image.complete && image.naturalWidth > 0);
   }));
-  await until("the fallback for the PNG", () => page.evaluate(() => Boolean(document.querySelector(".att-broken"))));
+  await until("the fallback for the PNG", () => page.evaluate(() => Boolean(document.querySelector('[data-file-row$=".png"]'))));
   // Remote content is off by default here: a placeholder, and no request.
   await page.locator(".web-embed-off").waitFor();
   assert.equal(await page.locator("iframe.web-embed-frame").count(), 0, "an embed loaded with remote content off");

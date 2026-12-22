@@ -5,37 +5,20 @@ import { errorMessage, type CsvBlockData, type NoteHost, type Patch, type SheetF
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./grid-controls";
 import { Icon } from "./icons";
 import { csvFenceIndex } from "./csv-fence";
+import { CsvTable } from "./csv-table";
+import { CellConflict, writeCell, type Position } from "./cell-write";
+import { useFileItems } from "./embed-frame";
 import { t } from "./i18n";
 
 // Sheets: a CSV file as a grid. The shared core parses it and plans each
 // cell edit as one byte patch (quoting as needed), so every other byte of
 // the file stays as it was; the write is an ordinary revision-checked edit.
 
-type Position = { row: number; column: number };
-
-/** Writes one cell, planning the patch again on a newer version. */
-async function writeCell(host: NoteHost, note: Snapshot, at: Position, value: string, blockIndex?: number): Promise<Snapshot> {
-  let latest = note;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const patch = blockIndex === undefined
-      ? await host.planCellEdit(latest.source, at.row, at.column, value)
-      : await host.planCsvBlockEdit(latest.source, blockIndex, { op: "set_cell", row: at.row, column: at.column, value });
-    if (!patch) return latest;
-    try {
-      return await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
-    } catch (error) {
-      if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
-      latest = await host.readNote(latest.path);
-    }
-  }
-  throw { kind: "failed", code: "conflict", message: "The sheet keeps changing; try again." };
-}
-
 export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, onConvertBack }: {
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
-  onNote: (note: Snapshot) => void;
+  onNote: (note: Snapshot, blockIndex?: number) => void;
   onStatus: (status: string) => void;
   /** Present when the grid is a `csv`/`tsv` fence in the note, not a file. */
   blockIndex?: number;
@@ -131,15 +114,16 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   async function commit(at: Position, next: string) {
     setEditing(null);
     if (next === value(at)) return;
-    const previous = note.source;
     onStatus("Saving…");
     try {
-      const saved = await writeCell(host, note, at, next, blockIndex);
-      setUndo({ source: saved.source, previous });
-      onNote(saved);
+      const saved = await writeCell(host, { note, blockIndex }, at, value(at), next);
+      setUndo({ source: saved.note.source, previous: saved.previous });
+      onNote(saved.note, saved.blockIndex);
       onStatus("Saved.");
     } catch (error) {
-      onStatus(errorMessage(error));
+      if (!(error instanceof CellConflict)) { onStatus(errorMessage(error)); return; }
+      if (error.place) onNote(error.place.note, error.place.blockIndex);
+      onStatus(t("grid.cellConflict", "This cell changed elsewhere, so “{value}” was not saved.", { value: next }));
     }
   }
 
@@ -364,9 +348,11 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   );
 }
 
-/** A CSV/TSV code block in a note: the same grid as a CSV attachment. */
-export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted, openWorkbook }: {
-  host: NoteHost; notePath: string; unitStart: number; onStatus: (status: string) => void;
+/** A CSV/TSV code block in a note: a table like a CSV attachment, with the grid one click away. */
+export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = false, onStatus, onConverted, openWorkbook }: {
+  host: NoteHost; notePath: string; unitStart: number;
+  /** Changes with the block's text, so that a change made elsewhere shows. */
+  unitHash?: string; canWrite?: boolean; onStatus: (status: string) => void;
   /** Adopts the saved snapshot so the converted table shows without a reload. */
   onConverted?: (saved: Snapshot) => void;
   openWorkbook?: () => void;
@@ -374,24 +360,29 @@ export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted,
   const [note, setNote] = useState<Snapshot | null>(null);
   const [index, setIndex] = useState<number | undefined>(undefined);
   const [converted, setConverted] = useState(false);
+  // A read that began before a save must not bring back what was there before it.
+  const saves = useRef(0);
   useEffect(() => {
     let live = true;
+    const begun = saves.current;
     host.readNote(notePath).then(
       (next) => {
-        if (!live) return;
+        if (!live || begun !== saves.current) return;
         setNote(next);
         setIndex(csvFenceIndex(next.source, unitStart));
       },
       () => { if (live) onStatus("The note could not be read."); },
     );
     return () => { live = false; };
-  }, [host, notePath, unitStart, onStatus]);
+  }, [host, notePath, unitStart, unitHash, onStatus]);
+  const follow = (next: Snapshot, blockIndex?: number) => { saves.current += 1; setNote(next); setIndex(blockIndex); };
   if (converted) return <p className="instruction" role="status">Converted to a Markdown table.</p>;
   if (!note || index === undefined) return <p className="instruction">Loading…</p>;
   const apply = async (patch: Patch | null) => {
     if (!patch) return;
     try {
       const next = await host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
+      saves.current += 1;
       setNote(next);
       onStatus("Saved.");
       // Only convert-back uses apply(): adopt the saved bytes into the live
@@ -401,35 +392,38 @@ export function CsvFenceView({ host, notePath, unitStart, onStatus, onConverted,
       onStatus(errorMessage(error));
     }
   };
-  return <div className="csv-fence-sheet">
-    {openWorkbook && <button type="button" className="icobtn csv-workbook-open" onClick={openWorkbook}
-      aria-label={t("grid.open", "Open grid")} title={t("grid.open", "Open grid")}><Icon name="table" /></button>}
-    <SheetView host={host} note={note} canWrite blockIndex={index} onNote={setNote} onStatus={onStatus}
-    onConvertBack={() => {
-      void host.csvBlockToTable(note.source, index).then(
-        (patch) => { void apply(patch).then(() => setConverted(true)); },
-        (error) => onStatus(errorMessage(error)),
-      );
-    }} />
-  </div>;
+  const convertBack = () => {
+    void host.csvBlockToTable(note.source, index).then(
+      (patch) => { void apply(patch).then(() => setConverted(true)); },
+      (error) => onStatus(errorMessage(error)),
+    );
+  };
+  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={follow} blockIndex={index} openWorkbook={openWorkbook}
+    menu={canWrite ? [{ id: "to-markdown", icon: "table", label: t("csv.toMarkdown", "Convert back to Markdown table"), run: convertBack }] : []}
+    grid={(status) => <SheetView host={host} note={note} canWrite={canWrite} blockIndex={index} onNote={follow} onStatus={status}
+      onConvertBack={convertBack} />} />;
 }
 
-
-/** A `![[name.csv]]` embed: the same grid as a CSV note. */
-export function CsvFileEmbed({ host, path, onStatus }: {
-  host: NoteHost; path: string; onStatus: (status: string) => void;
+/** A `![[name.csv]]` embed: its table, with the grid one click away. */
+export function CsvFileEmbed({ host, path, canWrite, open }: {
+  host: NoteHost; path: string; canWrite: boolean; open: (path: string) => void;
 }) {
+  const { items } = useFileItems(host, path, open);
   const [note, setNote] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const saves = useRef(0);
+  const follow = (next: Snapshot) => { saves.current += 1; setNote(next); };
   useEffect(() => {
     let live = true;
+    const begun = saves.current;
     host.readNote(path).then(
-      (next) => { if (live) setNote(next); },
+      (next) => { if (live && begun === saves.current) setNote(next); },
       (cause) => { if (live) setError(errorMessage(cause)); },
     );
     return () => { live = false; };
   }, [host, path]);
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!note) return <p className="instruction">Loading…</p>;
-  return <SheetView host={host} note={note} canWrite onNote={setNote} onStatus={onStatus} />;
+  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={follow} name={path.split("/").pop() ?? path} menu={items}
+    grid={(status) => <SheetView host={host} note={note} canWrite={canWrite} onNote={follow} onStatus={status} />} />;
 }
