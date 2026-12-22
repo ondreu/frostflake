@@ -27,13 +27,23 @@ list is removed; the node buttons remain the accessible equivalent.
 ## Contract
 
 - Scope: this note (local, with depth 1/2/3) or whole vault.
-- Interaction: drag a node (pins while dragging, reheats on release), pan the
-  background, wheel zoom, two-pointer pinch zoom, Fit, hover/focus neighbour
-  highlight, click/Enter opens the note.
-- Filters panel: tags, folders, orphans, attachments, ghost nodes, similar
-  edges; sliders for repulsion, link distance and gravity. Controls are
-  reachable by pointer, keyboard and touch at desktop and 412 px phone width.
-- Colours and shape come from Glacier tokens; both themes and both densities,
-  reduced motion pauses the continuous simulation. Titles use `t()` keys with
-  English defaults.
-- 2,000 nodes render in one canvas; fps is measured by a fixture test.
+- Interaction: drag a note (it follows the pointer, the others make room), pan
+  the background, zoom with the wheel or two fingers at the pointer, hover or
+  focus to light up neighbours, click or Enter to open the note.
+- Fit: every note is kept in view, above the legend, until the person zooms,
+  pans or moves a note; the Fit button returns to that.
+- Color: by top folder (default), by first tag, or none. Up to eight group
+  colors, the biggest groups first, the rest plain. The legend names them and
+  picks one group out. The open note and the note in focus have a ring, not a
+  color of their own.
+- Names: Auto shows those that fit without covering one another, the best
+  linked first; also All, and On hover.
+- Customize: one panel beside the graph (below it on a phone), so a change is
+  seen while it is made. Look (color, names, note size, link width, arrows),
+  Show (similar notes, notes not created yet, notes without links,
+  attachments), Layout (repulsion, link length, link strength, pull to center;
+  in percent of the usual), and only these folders or tags. The choices are
+  kept on the device, the folder and tag filters are not.
+- Colours and shape come from tokens; both themes. With reduced motion only the
+  finished layout is shown. At rest or behind another tab the graph does no work.
+- 2,000 nodes render in one canvas.
