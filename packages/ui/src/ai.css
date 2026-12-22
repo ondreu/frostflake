@@ -75,7 +75,7 @@ p.ai-tick { justify-content: flex-end; }
 .ai-row span:not(.ai-state) { color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.45; overflow-wrap: anywhere; }
 .ai-row > .icon { flex: none; width: 18px; height: 18px; color: var(--color-accent-ink); }
 .ai-row > button:not(.ai-row-main) { flex: none; }
-.ai-row-main { height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--color-text); text-align: start; white-space: normal; }
+.ai-row-main { height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--color-text); justify-content: stretch; text-align: start; white-space: normal; }
 .ai-row-main:hover b { color: var(--color-accent-ink); }
 .ai-row .ai-menu span { color: var(--color-text); }
 .ai-row-more { display: grid; gap: 8px; padding: 12px 14px 12px 44px; }
@@ -216,7 +216,7 @@ button.ai-chart-hit.on, button.ai-chart-hit:hover { background: color-mix(in srg
   .ai-page, .ai-page.wide { padding: 16px; }
   .ai-row:not(.skill) { flex-wrap: wrap; }
   .ai-row:not(.skill) > div:not(.ai-plus) { flex: 1 1 70%; }
-  .ai-row:has(> .ai-state):has(> button) > div { flex-basis: calc(100% - 40px); }
+  .ai-row:has(> .ai-state):has(> button) > div:not(.ai-plus):not(.ai-menu) { flex-basis: calc(100% - 40px); }
   .ai-row:has(> button) > .ai-state { flex: 1; margin-inline-start: 30px; }
   .ai-row.skill { gap: 8px; padding-right: 4px; }
   .ai-row b { font-size: 15px; }
