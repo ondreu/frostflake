@@ -341,3 +341,60 @@ fn dropped_sessions_never_leak_to_a_removed_device_and_members_converge() {
         }
     }
 }
+
+/// Notes how much room the session gives the peer, and when.
+struct CapPipe {
+    pipe: Pipe,
+    raised: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+impl Conn for CapPipe {
+    fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
+        self.pipe.send(message)
+    }
+    fn recv(&mut self) -> std::io::Result<Vec<u8>> {
+        self.pipe.recv()
+    }
+    fn proved(&mut self) {
+        self.raised.lock().unwrap().push("proved");
+    }
+    fn authenticate(&mut self) {
+        self.raised.lock().unwrap().push("member");
+    }
+    fn binding(&self) -> [u8; 32] {
+        self.pipe.binding()
+    }
+}
+
+/// Anybody can prove a key of their own: only a member gets the room a
+/// history round needs.
+#[test]
+fn a_proved_stranger_never_gets_the_room_of_a_member() {
+    let mut devices = vault(&["Desktop", "Laptop"]);
+    let stranger = Device::joining(devices[0].roster.create_op().clone()).unwrap();
+    devices.push(stranger);
+    for (peer, raised) in [(1, vec!["proved", "member"]), (2, vec!["proved"])] {
+        for starts in [true, false] {
+            let seen = std::sync::Arc::default();
+            let (left, mut right) = pipes(None, ([5; 32], [5; 32]));
+            let mut left = CapPipe {
+                pipe: left,
+                raised: std::sync::Arc::clone(&seen),
+            };
+            let (host, others) = devices.split_at_mut(1);
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    let _ = run(&mut host[0], &mut NoSave, &mut left, starts);
+                });
+                scope.spawn(move || {
+                    let _ = run(&mut others[peer - 1], &mut NoSave, &mut right, !starts);
+                });
+            });
+            assert_eq!(
+                *seen.lock().unwrap(),
+                raised,
+                "peer {peer}, starts {starts}"
+            );
+        }
+    }
+}

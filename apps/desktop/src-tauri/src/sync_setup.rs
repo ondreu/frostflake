@@ -99,6 +99,16 @@ impl MeshRun {
         }
     }
 
+    /// Goes back to the link on disk after another one could not be used or
+    /// saved.
+    fn back_to_saved_relay(&self) {
+        *lock(&self.relay) = None;
+        if let Err(error) = self.service.set_internet(None) {
+            log_line!("pkm-desktop: mesh: relay: {error}");
+        }
+        self.open_saved_relay();
+    }
+
     fn open_relay(&self, link: &RelayLink) -> Result<(), String> {
         let relay = relay(link)?;
         self.service.set_internet(Some(&|key| {
@@ -1502,6 +1512,19 @@ pub async fn mesh_relay(
     run_blocking(move || Ok(run.and_then(|run| run.relay_view()))).await
 }
 
+/// Does `first`, then `second`; when either fails, `back` restores what was.
+fn all_or_back<E>(
+    first: impl FnOnce() -> Result<(), E>,
+    second: impl FnOnce() -> Result<(), E>,
+    back: impl FnOnce(),
+) -> Result<(), E> {
+    let done = first().and_then(|()| second());
+    if done.is_err() {
+        back();
+    }
+    done
+}
+
 /// Tests the relay a link names, then keeps the link and uses it; `None`
 /// goes back to the local network alone and forgets the link. When the test
 /// fails nothing changes.
@@ -1556,9 +1579,15 @@ pub async fn mesh_set_relay(
                 ));
             }
         }
-        link.save(&run.state).map_err(not_saved)?;
+        // Saved only once it runs, so a link that fails is not tried again
+        // at every start.
+        all_or_back(
+            || run.open_relay(&link).map_err(not_started),
+            || link.save(&run.state).map_err(not_saved),
+            || run.back_to_saved_relay(),
+        )?;
         *lock(&run.relay) = Some(Some(link.host().to_owned()));
-        run.open_relay(&link).map_err(not_started)
+        Ok(())
     })
     .await
 }
@@ -1669,6 +1698,28 @@ mod tests {
         assert_eq!(files.settings(), Path::new("/config/vaults/abc/mesh.json"));
         assert_eq!(files.state(), Path::new("/config/vaults/abc/mesh"));
         assert!(!files.has_device());
+    }
+
+    #[test]
+    fn a_relay_that_does_not_start_is_not_saved_and_the_old_one_comes_back() {
+        for (opens, saves, steps) in [
+            (true, true, "open save"),
+            (false, true, "open back"),
+            (true, false, "open save back"),
+        ] {
+            let seen = std::cell::RefCell::new(Vec::new());
+            let step = |name, works: bool| {
+                seen.borrow_mut().push(name);
+                if works { Ok(()) } else { Err(name) }
+            };
+            let done = all_or_back(
+                || step("open", opens),
+                || step("save", saves),
+                || seen.borrow_mut().push("back"),
+            );
+            assert_eq!(done.is_ok(), opens && saves);
+            assert_eq!(seen.borrow().join(" "), steps);
+        }
     }
 
     #[test]
