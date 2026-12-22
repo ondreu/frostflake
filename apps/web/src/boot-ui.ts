@@ -18,6 +18,10 @@ const WIDTHS: Record<BootStage, string> = {
   loading: "12%", creating: "25%", starters: "60%", ready: "92%", error: "100%",
 };
 
+let settle: () => void = () => {};
+/** Resolves once the first real screen is up, or the boot has failed. */
+export const bootSettled = new Promise<void>((resolve) => { settle = resolve; });
+
 /** Shows the static shell with a step label; safe before React mounts. */
 export function bootStage(stage: BootStage): void {
   performance.mark(`ff:boot:${stage}`);
@@ -45,6 +49,7 @@ export function bootStage(stage: BootStage): void {
     retry.textContent = t("app.boot.retry", "Try again");
     retry.hidden = stage !== "error";
   }
+  if (stage === "error") settle();
 }
 
 /**
@@ -68,6 +73,7 @@ export function bootReady(): void {
 /** Hides the shell once the first real screen has rendered. */
 export function bootDone(): void {
   performance.mark("ff:boot:done");
+  settle();
   bootReady();
   const shell = document.getElementById("boot-shell");
   if (!shell) return;

@@ -75,6 +75,7 @@ prep() {
   node scripts/assert_lint.mjs
   node --test scripts/tests/draft_restart_wait.test.mjs
   node --test scripts/tests/sw_manifest_headers.test.mjs
+  node --test scripts/tests/size_limits.test.mjs
   scripts/android_open_intent_test.sh
   scripts/android_secret_store_test.sh
   scripts/tests/run_heavy_floor.sh

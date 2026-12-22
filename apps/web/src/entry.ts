@@ -20,7 +20,7 @@ if (new URLSearchParams(location.search).get("mode") === "server") {
     bootFailed(error);
   }
 } else {
-  registerAppServiceWorker();
+  void registerAppServiceWorker();
   performance.mark("ff:boot:main-request");
   try {
     await import("./main.tsx");

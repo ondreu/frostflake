@@ -4,6 +4,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
+import { trimAssets } from "../../packages/ui/build/trim-assets";
 import { inOfflineShell, isOnDemandWorkbookAsset } from "./src/offline-shell.ts";
 
 /**
@@ -107,7 +108,7 @@ function wasmVersions(): Record<string, string> {
 export default defineConfig({
   define: { __FF_WASM_VERSIONS__: JSON.stringify(wasmVersions()) },
   build: { target: "es2022", assetsInlineLimit: 0 },
-  plugins: [contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
+  plugins: [trimAssets(), contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
   resolve: { dedupe: ["defuddle", "exceljs", "marked", "pdfjs-dist", "react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
   server: {

@@ -55,3 +55,16 @@ test("JS snippet produces at least one hljs-keyword token (fake lowlight)", asyn
   assert.ok(tokens.some((t) => t.className === "hljs-keyword"), `expected hljs-keyword in ${JSON.stringify(tokens)}`);
   assert.equal(highlightedParts(code, tokens).map((p) => p.text).join(""), code);
 });
+
+test("every supported language is in the grammars the bundle keeps", async () => {
+  // highlight.ts bundles lowlight's `common` set only, not `all`.
+  const lowlight = await import(new URL("../../../apps/desktop/node_modules/lowlight/index.js", import.meta.url).href);
+  const loader = async () => ({ common: lowlight.common, createLowlight: lowlight.createLowlight });
+  const samples: Record<string, string> = {
+    js: "const a = 1;", ts: "let a: number = 1;", py: "def f(): return 1", rs: "fn main() {}", sh: "echo \"$HOME\"",
+    json: "{\"a\": 1}", css: "a { color: red; }", html: "<b class=\"x\">y</b>", sql: "SELECT 1 FROM t",
+  };
+  for (const [lang, code] of Object.entries(samples)) {
+    assert.ok((await highlightTokens(code, lang, loader)).length > 0, `${lang} is not highlighted`);
+  }
+});

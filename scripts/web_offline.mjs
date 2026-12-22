@@ -92,9 +92,13 @@ try {
       await page.waitForFunction(() => window.pkmSpike, null, { timeout: 20000 });
       // The app must register a worker scoped to the app path on an online load.
       const scope = await page.evaluate(async () => {
-        const registration = await navigator.serviceWorker.getRegistration();
+        const registration = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 20000))]);
         return registration ? registration.scope : null;
       });
+      // Its precache is several times the first screen's download, so it must
+      // start only after that screen is up.
+      const order = await page.evaluate(() => ["ff:boot:done", "ff:sw:register"].map((name) => performance.getEntriesByName(name)[0]?.startTime ?? null));
+      assert.ok(order[0] !== null && order[1] !== null && order[0] <= order[1], `the offline worker registered before the first screen (${order})`);
       assert.ok(scope && scope.startsWith(url), `offline service worker not registered (scope=${scope})`);
       assert.ok(originalManifest !== null, "sw-manifest.json missing from the build");
       await waitForOfflineReady(page);

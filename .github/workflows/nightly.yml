@@ -121,9 +121,14 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xdg-utils file
       - name: Build AppImage and deb
         working-directory: apps/desktop
+        env:
+          # Symbols for the crash-reading artifact below. Line tables do not
+          # change the compiled code; the shipped file is stripped.
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_STRIP: none
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"]}}'
+          npx tauri build -b appimage -b deb --config '{"build":{"beforeBundleCommand":"\"$GITHUB_WORKSPACE/scripts/split_symbols.sh\" \"$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/pkm-desktop\" \"$GITHUB_WORKSPACE/symbols\""},"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"]}}'
       - name: Stage Linux assets
         env:
           SHA: ${{ needs.decide.outputs.short }}
@@ -135,10 +140,19 @@ jobs:
           find apps/desktop/src-tauri/target/release/bundle -type f -name '*.deb' \
             -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64.deb" \;
           ls -l dist-nightly
+          node scripts/size_limits.mjs linux-appimage="dist-nightly/frostflake-nightly-${SHA}-x86_64.AppImage" \
+            linux-deb="dist-nightly/frostflake-nightly-${SHA}-x86_64.deb" \
+            linux-binary=apps/desktop/src-tauri/target/release/pkm-desktop
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: dist-nightly/*
+          if-no-files-found: error
+      # Not part of the release: publish downloads only the four asset artifacts.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols-linux
+          path: symbols/*
           if-no-files-found: error
 
   windows:
@@ -165,6 +179,11 @@ jobs:
             apps/desktop/src-tauri
       - name: Build unsigned NSIS installer
         working-directory: apps/desktop
+        env:
+          # Symbols for the crash-reading artifact below. Line tables do not
+          # change the compiled code; on Windows they go to a .pdb file.
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_STRIP: none
         run: |
           npm ci --no-audit --no-fund
           npx tauri build -b nsis --config '{"bundle":{"active":true,"targets":["nsis"]}}'
@@ -177,10 +196,18 @@ jobs:
           find apps/desktop/src-tauri/target/release/bundle/nsis -type f -name '*setup*.exe' \
             -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64-setup.exe" \;
           ls -l dist-nightly
+          node scripts/size_limits.mjs windows-setup="dist-nightly/frostflake-nightly-${SHA}-x86_64-setup.exe" \
+            windows-binary=apps/desktop/src-tauri/target/release/pkm-desktop.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: dist-nightly/*
+          if-no-files-found: error
+      # Not part of the release: publish downloads only the four asset artifacts.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols-windows
+          path: apps/desktop/src-tauri/target/release/pkm_desktop.pdb
           if-no-files-found: error
 
   android:
@@ -227,6 +254,7 @@ jobs:
           scripts/android_share_intent.sh
           scripts/android_open_intent.sh
           scripts/android_secret_store.sh
+          scripts/android_packaging.sh
       # Gradle's dependencies come from Maven Central, which answered
       # "429 Too Many Requests" to two nightly runs on December 13. Keep them
       # between runs; the key follows the generated Gradle files.
@@ -259,8 +287,12 @@ jobs:
       - name: Build and stage the signed aarch64 and x86_64 APKs
         env:
           SHA: ${{ needs.decide.outputs.short }}
+          # As for Linux; the Android Gradle plugin strips the packaged copy.
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_STRIP: none
         run: |
           set -euo pipefail
+          ndk="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           outputs=apps/desktop/src-tauri/gen/android/app/build/outputs/apk
           mkdir -p dist-nightly
           for target in aarch64 x86_64; do
@@ -295,8 +327,12 @@ jobs:
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
             cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-${target}.apk"
             rm -f "$apk"
+            OBJCOPY="$ndk/llvm-objcopy" scripts/split_symbols.sh --keep \
+              "apps/desktop/src-tauri/target/$target-linux-android/release/libpkm_desktop_lib.so" "symbols/$target"
           done
           ls -l dist-nightly
+          node scripts/size_limits.mjs android-aarch64="dist-nightly/frostflake-nightly-${SHA}-aarch64.apk" \
+            android-x86_64="dist-nightly/frostflake-nightly-${SHA}-x86_64.apk"
       - name: Verify the staged Android assets
         run: |
           set -euo pipefail
@@ -307,6 +343,12 @@ jobs:
         with:
           name: android
           path: dist-nightly/*
+          if-no-files-found: error
+      # Not part of the release: publish downloads only the four asset artifacts.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols-android
+          path: symbols/*
           if-no-files-found: error
 
   web:
@@ -336,8 +378,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist-nightly
-          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/dist-nightly/frostflake-nightly-${SHA}-web.zip" .)
+          (cd apps/web/dist && zip -9qr "$GITHUB_WORKSPACE/dist-nightly/frostflake-nightly-${SHA}-web.zip" .)
           ls -l dist-nightly
+          node scripts/size_limits.mjs web-zip="dist-nightly/frostflake-nightly-${SHA}-web.zip" web=apps/web/dist
       - uses: actions/upload-artifact@v4
         with:
           name: web
@@ -355,6 +398,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: nightly-assets
+          # Not the symbols-* artifacts.
+          pattern: '{linux,windows,android,web}'
       - name: Write release notes
         env:
           SHA: ${{ needs.decide.outputs.sha }}
