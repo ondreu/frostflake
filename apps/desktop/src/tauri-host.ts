@@ -324,6 +324,7 @@ export const tauriHost: NoteHost = {
   }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
+  workbookFormulas: async (sheets) => JSON.parse(await invoke<string>("workbook_formulas", { sheets })),
   sheetFormulas: async (source) => JSON.parse(await invoke<string>("sheet_formulas", { source })) as SheetFormulas,
   async csvBlock(source, index) {
     const output = JSON.parse(await invoke<string>("csv_block", { source, index }));

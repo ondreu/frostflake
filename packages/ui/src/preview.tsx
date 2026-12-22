@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import type { NoteHost, Snapshot } from "./host";
+import type { WorkbookLocation } from "./workbook-view";
 
 export type PreviewProps = {
   host: NoteHost;
@@ -24,6 +25,7 @@ export type PreviewProps = {
   commentsTarget?: HTMLElement | null;
   openComments?: () => void;
   onAbandonedBlockDraft?: (path: string, text: string) => void;
+  onOpenWorkbook?: (note: Snapshot, location: WorkbookLocation) => void;
 };
 
 /** Where to go in a note: a heading, a block id, or the unit that holds a byte offset (a task's start). */

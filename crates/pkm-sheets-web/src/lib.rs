@@ -680,6 +680,25 @@ pub unsafe extern "C" fn pkm_sheet_formulas(ptr: *const u8, len: usize) -> i32 {
     code
 }
 
+/// Computes formula values for a JSON array of named workbook sheets.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_workbook_formulas(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    match serde_json::from_slice(unsafe { input(ptr, len) }) {
+        Ok(workbook) => {
+            set_result(pkm_core::sheet::workbook_formulas_json(workbook).into_bytes());
+            0
+        }
+        Err(error) => {
+            set_result(error.to_string().into_bytes());
+            1
+        }
+    }
+}
+
 /// An export-only XLSX workbook; the input is the JSON request.
 ///
 /// # Safety

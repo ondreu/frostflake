@@ -72,6 +72,8 @@ enum Token {
     Text(String),
     /// A bare name, function name, column letters, or cell address.
     Name(String),
+    SheetName(String),
+    Bang,
     /// `[Name]` or `[@Name]`, with `]]` already read as `]` and the name trimmed.
     Header {
         name: String,
@@ -137,8 +139,13 @@ fn lex(formula: &str) -> Result<Vec<Token>> {
             ')' => (Token::RParen, 1),
             ',' => (Token::Comma, 1),
             ':' => (Token::Colon, 1),
+            '!' => (Token::Bang, 1),
+            '\'' => {
+                let (name, len) = lex_quoted(&chars, i, '\'')?;
+                (Token::SheetName(name), len)
+            }
             '"' => {
-                let (text, len) = lex_string(&chars, i)?;
+                let (text, len) = lex_quoted(&chars, i, '"')?;
                 (Token::Text(text), len)
             }
             '[' => lex_header(&chars, i)?,
@@ -159,13 +166,13 @@ fn lex(formula: &str) -> Result<Vec<Token>> {
 
 /// Reads `"..."` starting at `start`; `""` is an escaped quote. Returns the
 /// text and the number of characters consumed.
-fn lex_string(chars: &[char], start: usize) -> Result<(String, usize)> {
+fn lex_quoted(chars: &[char], start: usize, quote: char) -> Result<(String, usize)> {
     let mut text = String::new();
     let mut i = start + 1;
     while i < chars.len() {
-        if chars[i] == '"' {
-            if chars.get(i + 1) == Some(&'"') {
-                text.push('"');
+        if chars[i] == quote {
+            if chars.get(i + 1) == Some(&quote) {
+                text.push(quote);
                 i += 2;
                 continue;
             }
@@ -392,7 +399,9 @@ impl Parser {
             Token::Number(n) => Ok(Expr::Number(n)),
             Token::Text(text) => Ok(Expr::Text(text)),
             Token::Header { name, this_row } => Ok(Expr::Ref(Reference::Header { name, this_row })),
+            Token::Name(name) if matches!(self.peek(), Token::Bang) => self.sheet_operand(name),
             Token::Name(name) => self.name_operand(name),
+            Token::SheetName(name) => self.sheet_operand(name),
             Token::Error(kind) => Ok(Expr::Error(kind)),
             Token::LParen => {
                 self.enter()?;
@@ -401,6 +410,22 @@ impl Parser {
                 self.depth -= 1;
                 Ok(expr)
             }
+            _ => Err(Fail),
+        }
+    }
+
+    fn sheet_operand(&mut self, sheet: String) -> Result<Expr> {
+        self.expect(&Token::Bang)?;
+        let Token::Name(first) = self.take() else {
+            return Err(Fail);
+        };
+        if matches!(self.peek(), Token::LParen) {
+            return Err(Fail);
+        }
+        let reference = self.name_operand(first)?;
+        match reference {
+            Expr::Ref(reference) => Ok(Expr::Ref(Reference::Sheet(sheet, Box::new(reference)))),
+            Expr::Error(error) => Ok(Expr::Error(error)),
             _ => Err(Fail),
         }
     }

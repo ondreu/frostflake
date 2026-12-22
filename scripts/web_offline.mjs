@@ -144,11 +144,23 @@ try {
       const allowed = new Set([
         ...manifestSnapshot.urls.map((path) => new URL(path, url).href),
         new URL("version", url).href, // the worker's committed-version marker
+        new URL("sw-manifest.json", url).href, // the worker's own list of optional app scripts, checked below
       ]);
       for (const cachedUrl of cached) {
         assert.equal(new URL(cachedUrl).origin, new URL(url).origin, `cross-origin request cached: ${cachedUrl}`);
         assert.ok(allowed.has(cachedUrl), `a non-build response was cached: ${cachedUrl}`);
       }
+      const optional = await page.evaluate(async (manifest) => {
+        const lists = [];
+        for (const name of await caches.keys()) {
+          const hit = await (await caches.open(name)).match(manifest);
+          if (hit) lists.push(...await hit.json());
+        }
+        return lists;
+      }, new URL("sw-manifest.json", url).href);
+      const built = new Set(manifestSnapshot.onDemand.map((path) => new URL(path, url).href));
+      assert.ok(optional.length > 0 && optional.every((entry) => built.has(entry)),
+        `the worker's list names only optional app scripts: ${JSON.stringify(optional)}`);
       assert.deepEqual(page.errors, []);
       console.log(`web offline ${store}: offline reload + edit, update notice, cache audit passed`);
     } finally {

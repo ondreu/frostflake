@@ -39,7 +39,14 @@ pub struct Table {
 /// per cell of that row as given (not padded to the width): `Some(value)`
 /// for formula cells, `None` for plain cells.
 pub fn recalculate(table: &Table) -> Vec<Vec<Option<Value>>> {
-    eval::recalculate(table)
+    recalculate_workbook(&[("", table)])
+        .pop()
+        .unwrap_or_default()
+}
+
+/// Evaluates named sheets together, with dependencies and cycles across sheets.
+pub fn recalculate_workbook(sheets: &[(&str, &Table)]) -> Vec<Vec<Vec<Option<Value>>>> {
+    eval::recalculate_workbook(sheets)
 }
 
 /// A value as cell text (before Markdown escaping): numbers in `format`,

@@ -80,26 +80,27 @@ test("a check arriving during another check is not dropped", async () => {
  * Drives the worker's install with a manifest that lists `urls`; returns
  * every URL the worker fetched or handed to `cache.addAll`.
  */
-async function install(urls) {
+async function install(urls, onDemand = []) {
   const source = await readFile(swPath, "utf8");
   const handlers = {};
   const requested = [];
+  const entries = new Map();
   const cache = {
     async addAll(list) { requested.push(...list.map(String)); },
     async add(request) { requested.push(String(request)); },
-    async put() {},
-    async match() { return undefined; },
+    async put(request, response) { entries.set(String(request?.url ?? request), response); },
+    async match(request) { return entries.get(String(request?.url ?? request))?.clone(); },
   };
   const caches = {
     async keys() { return []; },
     async open() { return cache; },
-    async has() { return false; },
+    async has() { return entries.has("version"); },
     async delete() { return true; },
   };
   const fetch = async (request) => {
     const url = String(request?.url ?? request);
     requested.push(url);
-    return { ok: true, async json() { return { version: "v2", urls }; } };
+    return new Response(url.endsWith("/sw-manifest.json") ? JSON.stringify({ version: "v2", urls, onDemand }) : "script");
   };
   const self = {
     registration: { scope: "https://app.example/" },
@@ -111,16 +112,40 @@ async function install(urls) {
   let waited;
   handlers.install({ waitUntil: (promise) => { waited = promise; } });
   await waited;
-  return requested;
+  return {
+    requested,
+    getScript(path) {
+      return new Promise((resolve) => {
+        handlers.fetch({
+          request: { url: `https://app.example/${path}`, method: "GET", destination: "script" },
+          respondWith: resolve,
+        });
+      });
+    },
+  };
 }
 
 test("the worker never fetches the signed-out page, even when a manifest lists it", async () => {
   // December 20: app.frostflake.dev served /signed-out.html with
   // Clear-Site-Data: "storage" and the manifest listed it, so the background
   // precache wiped the vault list and every notebook ~20 s after page load.
-  const requested = await install(["index.html", "assets/app.js", "signed-out.html", "sub/signed-out.html"]);
+  const { requested } = await install(["index.html", "assets/app.js", "signed-out.html", "sub/signed-out.html"]);
   assert.ok(requested.includes("https://app.example/index.html"), "the shell is still cached");
   assert.ok(requested.includes("https://app.example/assets/app.js"));
   assert.deepEqual(requested.filter((url) => url.includes("signed-out")), [],
     "a page that may clear the origin's storage must never be fetched by the worker");
+});
+
+test("an optional workbook script is fetched on first use and available from the offline cache after that", async () => {
+  const script = "assets/exceljs.min-example.js";
+  const { requested, getScript } = await install(["index.html"], [script]);
+  const requests = () => requested.filter((url) => url.endsWith(script)).length;
+  assert.equal(requests(), 0);
+  assert.equal(await (await getScript(script)).text(), "script");
+  assert.equal(await (await getScript(script)).text(), "script");
+  assert.equal(requests(), 1);
+  const optional = "assets/other.js";
+  await getScript(optional);
+  await getScript(optional);
+  assert.equal(requested.filter((url) => url.endsWith(optional)).length, 2, "unlisted scripts stay out of the cache");
 });
