@@ -223,25 +223,18 @@ async function checkDesktop() {
   await ctx.press("ArrowLeft");
   await page.waitForFunction((previous) => Number(document.querySelector('[aria-label="Resize context panel"]')?.getAttribute("aria-valuenow")) > previous, ctxBefore);
   assert.ok(Number(await ctx.getAttribute("aria-valuenow")) > ctxBefore, "ArrowLeft widens the context panel");
-  await page.getByRole("separator", { name: "Resize AI panel" }).press("ArrowUp");
-  assert.equal(await page.getByRole("separator", { name: "Resize AI panel" }).getAttribute("aria-valuenow"), "52");
-  await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
-  await page.getByRole("button", { name: "Open AI workspace" }).click();
-  await page.getByRole("tabpanel", { name: "AI", exact: true }).getByText("Not connected").waitFor();
+  // With no agent to answer, the AI dock is not shown at all (user, December 21).
+  assert.equal(await page.locator(".agent-dock").count(), 0, "no AI dock while nothing can connect");
+  assert.equal(await page.getByRole("separator", { name: "Resize AI panel" }).count(), 0, "no AI resize grip");
   await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
-  // The AI dock is open (resizing it opened it): closing the inspector leaves
-  // the dock alone in the column (docs/design/side-panel.md, phase 3).
+  // No AI dock: closing the inspector leaves the rail.
   await page.getByRole("button", { name: "Close context" }).click();
-  await page.locator(".ai-alone-head").waitFor();
-  await page.waitForFunction(() => document.activeElement?.matches(".ai-alone-head button"));
-  await page.locator(".right-col .agent-toggle").click();
   const contextRail = page.locator(".right-rail .context-control button");
   await contextRail.waitFor();
   await page.waitForFunction(() => document.activeElement?.matches(".right-rail .context-control button"));
-  await page.locator(".right-rail").getByRole("button", { name: "AI", exact: true }).click();
-  await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
-  assert.ok(await page.locator("aside.ctx").evaluate((aside) => aside.hidden), "opening AI from the rail leaves the inspector closed");
+  assert.equal(await page.locator(".right-rail").getByRole("button", { name: "AI", exact: true }).count(), 0, "no AI button on the context rail");
+  await contextRail.click();
   const settingsButton = navigation.getByRole("button", { name: "Settings" });
   await settingsButton.click();
   const settings = page.getByRole("region", { name: "Settings" });
@@ -488,7 +481,6 @@ async function captureMatrix() {
         if (!mobile) {
           await app.getByRole("tab", { name: "Knowledge", exact: true }).click();
           await app.locator(".doc .preview .unit").first().waitFor();
-          await app.locator(".agent-toggle").click();
           await app.screenshot({ path: join(evidence, `${width}x${height}-${theme}-${density}-context-app.png`), animations: "disabled" });
           await v9.goto(`${url}v9.html?page=desktop&surface=app&view=Research&ai=open&theme=${theme}&density=${density}`);
           await v9.screenshot({ path: join(evidence, `${width}x${height}-${theme}-${density}-context-v9.png`), animations: "disabled" });

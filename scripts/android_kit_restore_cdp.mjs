@@ -263,7 +263,8 @@ async function main() {
   if (!(await createVault("KitA"))) { verdict("a_vault", false); return; }
   verdict("a_vault", true);
   if (!(await openSyncSettings())) { verdict("a_settings", false); return; }
-  if (!(await clickText("Set up sync for my phone"))) {
+  if (!(await clickText("Set up sync on this device")) || !(await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Use my sync server")`, "server choice"))
+    || !(await clickText("Use my sync server"))) {
     // UI labels only, never field values or kit material.
     const probe = await evaluate(`(() => ({
       dialog: !!document.querySelector("dialog.phone-settings"),

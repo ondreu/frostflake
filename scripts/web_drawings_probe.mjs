@@ -8,7 +8,7 @@
 // said and can be tried again. On a phone the tools are at the bottom.
 // Desktop 1440x900 and phone 412x915, light and dark; screenshots go to test-results/drawings-probe/. Synthetic files only.
 //
-//   scripts/run_heavy.sh --exclusive --wait -- node scripts/web_drawings_probe.mjs [--store indexeddb]
+//   scripts/run_heavy.sh --exclusive --wait -- node scripts/web_drawings_probe.mjs [--store indexeddb] [--only moves]
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, stat } from "node:fs/promises";
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options } = parseArgs({
-  options: { browser: { type: "string", default: "chromium" }, store: { type: "string", default: "opfs" } },
+  options: { browser: { type: "string", default: "chromium" }, store: { type: "string", default: "opfs" }, only: { type: "string" } },
 });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
@@ -383,7 +383,178 @@ async function leaving(page, step, onPage) {
   });
 }
 
-await Promise.all([run(false, false), run(false, true), run(true, false), run(true, true)]);
+/** The file is moved, processed or deleted from outside the drawing, right after a stroke. */
+async function moving() {
+  const name = "moves";
+  const page = await start(name, false, false);
+  let broken = false;
+  const step = (what, fn) => broken ? undefined : check(`${name}: ${what}`, async () => {
+    try { await fn(); } catch (error) { broken = true; await page.screenshot({ path: join(evidence, `${name}-failed.png`) }); throw error; }
+  });
+  const row = (path) => page.locator(`button[data-explorer-note="${path}"]`);
+  const folder = (path) => page.locator(`button[data-explorer-folder="${path}"]`);
+  const expand = async (path) => { if (await folder(path).getAttribute("aria-expanded") !== "true") await folder(path).click(); };
+  const undo = () => page.locator("[data-explorer-undo]").click();
+  const command = async (at, id) => {
+    await at.click({ button: "right" });
+    await page.locator(`.app-context-menu [data-explorer-command="${id}"]`).click();
+  };
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("pkm.drawing.")).map((key) => key.replace(/^pkm\.drawing\.[^.]*\./, "")));
+  const file = "Tah.excalidraw.md";
+  let path = file;
+  let count = 0;
+  let at = 0.2;
+  const line = async () => {
+    await page.locator('.drawing-canvas [data-testid="toolbar-line"]').locator("..").click();
+    at += 0.04;
+    await stroke(page, [0.3, at], [0.45, at]);
+    count += 1;
+  };
+  const editor = async () => {
+    await page.locator(`.drawing-editor[data-path="${path}"]`).waitFor();
+    await canvas(page).waitFor();
+    await page.waitForTimeout(500);
+  };
+  const holds = async () => {
+    assert.equal((await until(() => parts(page, path).catch(() => []), (found) => found.length === count)).length, count, `the stroke is in ${path}`);
+    assert.deepEqual(await until(kept, (found) => found.length === 0), [], "no copy stays on the device");
+  };
+
+  await step("a drawing to move about", async () => {
+    await page.evaluate(async (to) => {
+      const { host, store } = window.pkmSpike;
+      await store.put("Sklad/x.md", new TextEncoder().encode("# x\n"));
+      await store.put("Archiv/y.md", new TextEncoder().encode("# y\n"));
+      await host.createDrawing(to);
+    }, path);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    // Saves take a while, so that each change comes while one is due or running.
+    await page.evaluate(() => {
+      const { host } = window.pkmSpike;
+      const edit = host.editNote;
+      host.editNote = async (...all) => { await new Promise((done) => setTimeout(done, 600)); return edit.apply(host, all); };
+    });
+    await row(path).click();
+    await editor();
+    await line();
+    await holds();
+  });
+  await step("dragged to a folder in the Explorer, with a copy kept on the way", async () => {
+    await line();
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    assert.deepEqual(await kept(), [file]);
+    await row(path).dragTo(folder("Sklad"));
+    path = `Sklad/${file}`;
+    await editor();
+    await holds();
+  });
+  await step("the move undone", async () => {
+    await line();
+    await undo();
+    path = file;
+    await editor();
+    await holds();
+  });
+  await step("renamed in the Explorer, and that undone", async () => {
+    await line();
+    await command(row(path), "rename");
+    await page.locator("[data-explorer-inline]").fill("Nový.excalidraw");
+    await page.keyboard.press("Enter");
+    path = "Nový.excalidraw.md";
+    await editor();
+    await holds();
+    await line();
+    await undo();
+    path = file;
+    await editor();
+    await holds();
+  });
+  await step("its folder moved", async () => {
+    await row(path).dragTo(folder("Sklad"));
+    path = `Sklad/${file}`;
+    await editor();
+    await line();
+    await folder("Sklad").dragTo(folder("Archiv"));
+    path = `Archiv/Sklad/${file}`;
+    await editor();
+    await holds();
+  });
+  await step("its folder's move undone: refused after a stroke, which stays", async () => {
+    await line();
+    await undo();
+    await page.getByText(/changed/).first().waitFor();
+    await holds();
+  });
+  await step("its folder renamed, and that undone at once", async () => {
+    await expand("Archiv");
+    await line();
+    await command(folder("Archiv/Sklad"), "rename");
+    await page.locator("[data-explorer-inline]").fill("Dům");
+    await page.keyboard.press("Enter");
+    path = `Archiv/Dům/${file}`;
+    await editor();
+    await holds();
+    await undo();
+    path = `Archiv/Sklad/${file}`;
+    await editor();
+    await holds();
+  });
+  await step("filed from the Inbox while its last save still runs", async () => {
+    const text = (await read(page, path)).replace(/^---\n/, "---\ninbox: capture\n");
+    await page.evaluate(([to, value]) => window.pkmSpike.store.put(to, new TextEncoder().encode(value)), [path, text]);
+    await row("Pumpa.md").click();
+    await expand("Archiv/Sklad");
+    await row(path).click();
+    await editor();
+    await page.evaluate(() => {
+      const { host } = window.pkmSpike;
+      const edit = host.editNote;
+      host.editNote = async (...all) => { window.saving = true; await new Promise((done) => setTimeout(done, 3000)); host.editNote = edit; return edit.apply(host, all); };
+    });
+    await line();
+    await page.getByRole("button", { name: /^Inbox/ }).first().click();
+    await page.getByText(/Switch to EXCALIDRAW/).click();
+    await page.getByLabel("File into folder").fill("Hotovo");
+    await page.getByRole("button", { name: "File", exact: true }).click();
+    path = `Hotovo/${file}`;
+    await holds();
+  });
+  await step("a copy of a drawing that is not open follows it, and goes when it is deleted", async () => {
+    const vault = await page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith("frostflake.workspace.")).slice("frostflake.workspace.".length));
+    const keep = (to) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [`pkm.drawing.${vault}.${to}`, JSON.stringify({ revision: "x", scene: '{"elements":[]}' })]);
+    await row("Pumpa.md").click();
+    await expand("Hotovo");
+    await keep(path);
+    await row(path).dragTo(folder("Archiv"));
+    path = `Archiv/${file}`;
+    assert.deepEqual(await until(kept, (found) => found[0] === path), [path]);
+    await row(path).waitFor();
+    await command(row(path), "delete");
+    await until(() => read(page, path), (text) => text === null);
+    assert.deepEqual(await until(kept, (found) => found.length === 0), []);
+  });
+  await step("deleted while it is open, right after a stroke", async () => {
+    path = "Pryč.excalidraw.md";
+    await page.evaluate((to) => window.pkmSpike.host.createDrawing(to), path);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await row(path).click();
+    await editor();
+    await line();
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    assert.deepEqual(await kept(), [path]);
+    await command(row(path), "delete");
+    await page.locator(`.drawing-editor[data-path="${path}"]`).waitFor({ state: "detached" });
+    await page.waitForTimeout(1200);
+    assert.equal(await read(page, path), null, "it stays deleted");
+    assert.deepEqual(await kept(), []);
+  });
+  await page.close();
+}
+
+// `--only moves` runs that part alone.
+await Promise.all(options.only === "moves" ? [moving()] : [moving(), run(false, false), run(false, true), run(true, false), run(true, true)]);
 await browser.close();
 server.close();
 if (failures.length) {

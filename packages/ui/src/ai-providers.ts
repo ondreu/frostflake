@@ -1,0 +1,239 @@
+// Streaming chat over two wire formats: the OpenAI-compatible
+// `/chat/completions` (local servers, gateways) and the Anthropic Messages
+// API. Both turn into one event stream: text deltas, tool calls, the end.
+import type { AiConfig } from "./ai-config.ts";
+import { redactKey } from "./ai-config.ts";
+
+export type ToolCall = { id: string; name: string; args: Record<string, unknown> };
+
+export type ChatTurn =
+  | { role: "user"; text: string }
+  | { role: "assistant"; text: string; toolCalls?: ToolCall[] }
+  | { role: "tool"; callId: string; name: string; result: string };
+
+export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
+
+export type StreamEvent =
+  | { type: "text"; delta: string }
+  | { type: "tool"; call: ToolCall }
+  | { type: "done"; reason: string };
+
+export type ChatRequest = {
+  config: AiConfig;
+  key: string;
+  system: string;
+  turns: ChatTurn[];
+  tools: ToolSpec[];
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+};
+
+/** A failure with a sentence for the user; the key never appears in it. */
+export class ProviderError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) { super(message); this.name = "ProviderError"; this.status = status; }
+}
+
+/** Splits a server-sent-events body into its `data:` payloads. */
+export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let data: string[] = [];
+  const flush = function* () {
+    if (data.length) yield data.join("\n");
+    data = [];
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    let newline: number;
+    while ((newline = buffer.search(/\r?\n/)) >= 0) {
+      const line = buffer.slice(0, newline);
+      buffer = buffer.slice(newline + (buffer[newline] === "\r" ? 2 : 1));
+      if (line === "") yield* flush();
+      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    }
+    if (done) break;
+  }
+  if (buffer.startsWith("data:")) data.push(buffer.slice(5).replace(/^ /, ""));
+  yield* flush();
+}
+
+function trimSlash(url: string) { return url.replace(/\/+$/, ""); }
+
+function parseArgs(text: string): Record<string, unknown> {
+  if (!text.trim()) return {};
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : { value };
+  } catch {
+    return { _unparsed: text };
+  }
+}
+
+async function failure(response: Response, key: string): Promise<ProviderError> {
+  let detail = "";
+  try {
+    const text = await response.text();
+    try {
+      const body = JSON.parse(text);
+      detail = body?.error?.message ?? body?.message ?? (typeof body?.error === "string" ? body.error : "");
+    } catch { detail = text.slice(0, 200); }
+  } catch { /* no body */ }
+  const reason = response.status === 401 || response.status === 403
+    ? "The provider refused the key."
+    : response.status === 404 ? "The address or model was not found."
+    : response.status === 429 ? "The provider is rate limiting; try again shortly."
+    : `The provider answered ${response.status}.`;
+  return new ProviderError(redactKey(detail ? `${reason} ${detail}` : reason, key), response.status);
+}
+
+async function send(request: ChatRequest, url: string, headers: Record<string, string>, body: unknown): Promise<Response> {
+  const run = request.fetch ?? globalThis.fetch.bind(globalThis);
+  let response: Response;
+  try {
+    response = await run(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: request.signal });
+  } catch (error) {
+    if ((error as Error)?.name === "AbortError") throw error;
+    throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
+  }
+  if (!response.ok) throw await failure(response, request.key);
+  if (!response.body) throw new ProviderError("The provider sent no answer.");
+  return response;
+}
+
+function openaiMessages(system: string, turns: ChatTurn[]) {
+  const out: unknown[] = [{ role: "system", content: system }];
+  for (const turn of turns) {
+    if (turn.role === "user") out.push({ role: "user", content: turn.text });
+    else if (turn.role === "assistant") out.push({
+      role: "assistant", content: turn.text || null,
+      ...(turn.toolCalls?.length ? { tool_calls: turn.toolCalls.map((call) => ({
+        id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) },
+      })) } : {}),
+    });
+    else out.push({ role: "tool", tool_call_id: turn.callId, content: turn.result });
+  }
+  return out;
+}
+
+async function* openaiStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
+  const { config, key } = request;
+  const response = await send(request, `${trimSlash(config.baseUrl)}/chat/completions`,
+    key ? { authorization: `Bearer ${key}` } : {}, {
+      model: config.model, stream: true,
+      messages: openaiMessages(request.system, request.turns),
+      ...(request.tools.length ? { tools: request.tools.map((tool) => ({ type: "function", function: tool })) } : {}),
+    });
+  const calls = new Map<number, { id: string; name: string; args: string }>();
+  let reason = "stop";
+  for await (const data of sseData(response.body!)) {
+    if (data === "[DONE]") break;
+    let chunk: any;
+    try { chunk = JSON.parse(data); } catch { continue; }
+    if (chunk?.error) throw new ProviderError(redactKey(String(chunk.error.message ?? chunk.error), key));
+    const choice = chunk?.choices?.[0];
+    if (!choice) continue;
+    const delta = choice.delta ?? {};
+    if (typeof delta.content === "string" && delta.content) yield { type: "text", delta: delta.content };
+    for (const part of delta.tool_calls ?? []) {
+      const index = typeof part.index === "number" ? part.index : calls.size;
+      const call = calls.get(index) ?? { id: "", name: "", args: "" };
+      if (part.id) call.id = part.id;
+      if (part.function?.name) call.name += part.function.name;
+      if (part.function?.arguments) call.args += part.function.arguments;
+      calls.set(index, call);
+    }
+    if (choice.finish_reason) reason = choice.finish_reason;
+  }
+  for (const [index, call] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
+    if (call.name) yield { type: "tool", call: { id: call.id || `call_${index}`, name: call.name, args: parseArgs(call.args) } };
+  }
+  yield { type: "done", reason };
+}
+
+function anthropicMessages(turns: ChatTurn[]) {
+  const out: { role: "user" | "assistant"; content: unknown[] }[] = [];
+  const push = (role: "user" | "assistant", block: unknown) => {
+    const last = out[out.length - 1];
+    if (last?.role === role) last.content.push(block);
+    else out.push({ role, content: [block] });
+  };
+  for (const turn of turns) {
+    if (turn.role === "user") push("user", { type: "text", text: turn.text });
+    else if (turn.role === "assistant") {
+      if (turn.text) push("assistant", { type: "text", text: turn.text });
+      for (const call of turn.toolCalls ?? []) push("assistant", { type: "tool_use", id: call.id, name: call.name, input: call.args });
+    } else push("user", { type: "tool_result", tool_use_id: turn.callId, content: turn.result });
+  }
+  return out;
+}
+
+async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
+  const { config, key } = request;
+  const response = await send(request, `${trimSlash(config.baseUrl)}/v1/messages`, {
+    "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true",
+  }, {
+    model: config.model, max_tokens: 4096, stream: true, system: request.system,
+    messages: anthropicMessages(request.turns),
+    ...(request.tools.length ? { tools: request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}),
+  });
+  const blocks = new Map<number, { id: string; name: string; json: string }>();
+  let reason = "end_turn";
+  for await (const data of sseData(response.body!)) {
+    let event: any;
+    try { event = JSON.parse(data); } catch { continue; }
+    switch (event?.type) {
+      case "content_block_start":
+        if (event.content_block?.type === "tool_use") {
+          blocks.set(event.index, { id: event.content_block.id, name: event.content_block.name, json: "" });
+        } else if (event.content_block?.type === "text" && event.content_block.text) {
+          yield { type: "text", delta: event.content_block.text };
+        }
+        break;
+      case "content_block_delta":
+        if (event.delta?.type === "text_delta") yield { type: "text", delta: event.delta.text };
+        else if (event.delta?.type === "input_json_delta") {
+          const block = blocks.get(event.index);
+          if (block) block.json += event.delta.partial_json ?? "";
+        }
+        break;
+      case "content_block_stop": {
+        const block = blocks.get(event.index);
+        if (block) {
+          blocks.delete(event.index);
+          yield { type: "tool", call: { id: block.id, name: block.name, args: parseArgs(block.json) } };
+        }
+        break;
+      }
+      case "message_delta":
+        if (event.delta?.stop_reason) reason = event.delta.stop_reason;
+        break;
+      case "error":
+        throw new ProviderError(redactKey(String(event.error?.message ?? "The provider reported an error."), key));
+    }
+  }
+  yield { type: "done", reason };
+}
+
+export function streamChat(request: ChatRequest): AsyncGenerator<StreamEvent> {
+  return request.config.provider === "anthropic" ? anthropicStream(request) : openaiStream(request);
+}
+
+/** The models the provider lists, for the Settings picker. */
+export async function listModels(config: AiConfig, key: string, run: typeof fetch = globalThis.fetch.bind(globalThis)): Promise<string[]> {
+  const anthropic = config.provider === "anthropic";
+  const url = anthropic ? `${trimSlash(config.baseUrl)}/v1/models` : `${trimSlash(config.baseUrl)}/models`;
+  const headers: Record<string, string> = anthropic
+    ? { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }
+    : key ? { authorization: `Bearer ${key}` } : {};
+  let response: Response;
+  try { response = await run(url, { headers }); } catch {
+    throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
+  }
+  if (!response.ok) throw await failure(response, key);
+  const body = await response.json().catch(() => null);
+  const list: unknown[] = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+  return list.map((item: any) => String(item?.id ?? item?.name ?? "")).filter(Boolean).sort();
+}

@@ -132,7 +132,7 @@ decision 4).
 
 1. **Remote images in notes load by default** (user decision, December 9,
    2026, reversing this note's first choice of never loading them). The
-   setting "Load remote content (images and web embeds)" (Settings → Editor,
+   setting "Load remote content (images and web embeds)" (Settings → Privacy,
    an app setting on the device) turns them off; then the preview shows the
    alt text and a link that opens in the browser. Web server mode starts with
    it off. Loading a remote image tells its server that, when, and from where

@@ -72,23 +72,25 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
 
   return (
     <section className="vault-settings-view" aria-label={t("vault.title", "Vault")}>
-      <h3>{vault.name}</h3>
-      <p className="instruction"><code>{vault.path}</code></p>
+      <section className="vault-about">
+        <h3>{vault.name}</h3>
+        <p className="instruction"><code>{vault.path}</code></p>
+        <p className="instruction">{vault.writable ? t("vault.editable", "Notes in this vault can be edited here.")
+          : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
+        <div className="vault-settings-actions">
+          {external && vault.id && <button type="button" className="secondary" onClick={() => setConfirming(true)}>{settingLabel}</button>}
+          <button type="button" className="secondary" onClick={() => void closeVault().then(() => {
+            sessionStorage.setItem("pkm-welcome", "1");
+            const next = new URL(location.href);
+            next.searchParams.set("welcome", "1");
+            location.assign(next);
+          }, (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
+        </div>
+        {!confirming && error && <p role="alert">{error}</p>}
+      </section>
       <VaultAtRest vaultKey={vault.id ?? vault.path} />
       <TagRenameTool host={tauriHost} />
       <BackupGuidance onOpenKit={() => open("sync")} />
-      <p className="instruction">{vault.writable ? t("vault.editable", "Notes in this vault can be edited here.")
-        : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
-      <div className="vault-settings-actions">
-        {external && vault.id && <button type="button" className="secondary" onClick={() => setConfirming(true)}>{settingLabel}</button>}
-        <button type="button" className="secondary" onClick={() => void closeVault().then(() => {
-          sessionStorage.setItem("pkm-welcome", "1");
-          const next = new URL(location.href);
-          next.searchParams.set("welcome", "1");
-          location.assign(next);
-        }, (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
-      </div>
-      {!confirming && error && <p role="alert">{error}</p>}
       {external && <ConventionsPanel host={tauriHost} canWrite={vault.writable} />}
       <DefaultFolderSection host={tauriVaults} />
       {confirming && <dialog ref={dialog} className="vault-permission" aria-label={settingLabel}

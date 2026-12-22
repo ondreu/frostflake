@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
+import { keepAiKeyInMemory } from "../../../packages/ui/src/ai-config.ts";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -19,6 +20,9 @@ import { loadCore, type Core } from "./core.ts";
 import { COPY, ServerSession, type ServerState } from "./server-session.ts";
 import { storageProblem } from "./storage-guard.ts";
 import { TIMING } from "./sync.ts";
+
+// No-trace mode: the AI key stays in this tab's memory; IndexedDB is never tried.
+keepAiKeyInMemory();
 
 const params = new URLSearchParams(location.search);
 // Test hooks that can only make things stricter or faster: a lower memory
@@ -157,8 +161,10 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
           id: "vault", name: "Vault", icon: "folder" as const,
           render: () => (
             <section className="vault-settings-view" aria-label="Vault">
-              <h3>Web session</h3>
-              <p className="instruction">Nothing is kept on this computer.</p>
+              <section className="vault-about">
+                <h3>Web session</h3>
+                <p className="instruction">Nothing is kept on this computer.</p>
+              </section>
               <AtRestSection status={webAtRest()} vaultKey="server-session" />
             </section>
           ),

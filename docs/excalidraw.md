@@ -84,7 +84,7 @@ saved in their own indentation. New files use two spaces.
   number); any other gets the plugin's default name,
   `Drawing YYYY-MM-DD HH.mm.ss.excalidraw.md` (the plugin's
   `drawingFilenamePrefix` and `drawingFilenameDateTime`), placed in the
-  folder from Settings → Editor → Excalidraw folder, whose default is the
+  folder from Settings → Files → Excalidraw folder, whose default is the
   plugin's `Excalidraw`.
 - **Elements written by the core** carry the fields the plugin and
   Excalidraw 0.18 need: `id`, `type`, geometry, colors, `fillStyle`,
@@ -121,7 +121,15 @@ saved in their own indentation. New files use two spaces.
   the same two ways on are offered. The browser asks before it closes only when
   that storage is not available.
 - A new name or place waits until the drawing is saved, and is refused while it
-  cannot be. What is drawn while the file moves goes to the file in its new place.
+  cannot be. This holds for the title, the dialog, the Explorer, the Inbox, a
+  folder's own move or rename, and Undo. What is drawn while the file moves goes
+  to the file in its new place. Undo of a folder's move is refused when a drawing
+  in it has changed since; the change stays.
+- The copy on this device goes with the file: a move takes it along and leaves
+  nothing under the old path, and deleting the drawing, its folder or the vault
+  in the browser deletes it, because it is plain text. A delete does not wait for
+  a drawing that cannot be saved. A file moved or deleted outside the app keeps
+  its copy under the old path.
 - The light or dark theme follows the app; the file's own `appState.theme`
   is never changed by the app theme. The drawing is read-only when the vault
   is.

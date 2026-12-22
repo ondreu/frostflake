@@ -9,7 +9,7 @@ import { DateStrip } from "./date-strip.tsx";
 import { OutlinerView } from "./outliner-view.tsx";
 import { openTaskDialog } from "./task-dialog.tsx";
 import { Preview, type Anchor } from "./preview";
-import { Row, Toggle, useSettings } from "./settings";
+import { Row, SetCard, Toggle, useSettings } from "./settings";
 import { t } from "./i18n";
 import { useTemplates } from "./templates";
 
@@ -476,28 +476,28 @@ export function DailySettingsSection({ host }: { host: NoteHost }) {
   }, [host, key]);
 
   return (
-    <>
-      <Row title="Folder" hint="Where daily notes live, for example Daily (each day becomes Daily/2026-12-13.md). Leave it empty for the vault's top level.">
+    <SetCard>
+      <Row title={t("settings.daily.folder", "Folder")} hint="Where daily notes live, for example Daily (each day becomes Daily/2026-12-13.md). Leave it empty for the vault's top level.">
         <input aria-label="Daily notes folder" value={settings.dailyFolder} placeholder="Daily"
           onChange={(event) => update({ dailyFolder: event.currentTarget.value })} />
       </Row>
-      <Row title="File name format" hint="How each day's file is named. YYYY is the year, MM the month, DD the day; a / makes folders. For example, YYYY-MM-DD makes 2026-12-13.md.">
+      <Row title={t("settings.daily.format", "File name format")} hint="How each day's file is named. YYYY is the year, MM the month, DD the day; a / makes folders. For example, YYYY-MM-DD makes 2026-12-13.md.">
         <input aria-label="Daily note file name format" value={settings.dailyFormat} placeholder="YYYY-MM-DD"
           onChange={(event) => update({ dailyFormat: event.currentTarget.value })} />
       </Row>
-      <Row title="Template note" hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
+      <Row title={t("settings.daily.template", "Template note")} hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
         <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md" list={templateListId}
           onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />
         <datalist id={templateListId}>{(templates?.templates ?? []).map((template) => <option key={template.path} value={template.path} />)}</datalist>
       </Row>
-      <Row title="Outliner" hint="Show every daily note in one column, newest on top, each day editable in place.">
+      <Row title={t("settings.daily.outliner", "Outliner")} hint="Show every daily note in one column, newest on top, each day editable in place.">
         <Toggle label="Outliner" on={settings.dailyOutliner} onChange={(dailyOutliner) => update({ dailyOutliner })} />
       </Row>
-      <Row title="Carry over unfinished tasks" hint="When a new daily note is created, copy the last daily note's unfinished tasks into it.">
+      <Row title={t("settings.daily.carryOver", "Carry over unfinished tasks")} hint="When a new daily note is created, copy the last daily note's unfinished tasks into it.">
         <Toggle label="Carry over unfinished tasks" on={settings.dailyCarryOver}
           onChange={(dailyCarryOver) => update({ dailyCarryOver })} />
       </Row>
       {problem && <p className="daily-settings-problem" role="alert">{problem}</p>}
-    </>
+    </SetCard>
   );
 }

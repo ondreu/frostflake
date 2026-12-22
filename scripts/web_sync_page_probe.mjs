@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+// Settings → Sync in every state, on desktop and phone: the shared parts drawn
+// with made-up statuses, devices and codes (no server and no vault). Checks
+// what each state says first, that nothing scrolls sideways, and that every
+// button on a phone is large enough to tap.
+//   node scripts/web_sync_page_probe.mjs [--browser chromium|firefox|webkit] [--shots DIR]
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const webRoot = join(root, "apps/web");
+const require = createRequire(join(webRoot, "package.json"));
+const playwright = require("playwright");
+const { createServer } = require("vite");
+const option = (name) => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
+const shots = option("--shots");
+if (shots) mkdirSync(shots, { recursive: true });
+
+const ui = join(root, "packages/ui/src");
+const entry = `
+import { createElement as h } from "react";
+import { createRoot } from "react-dom/client";
+import "${ui}/tokens.css"; import "${ui}/ui.css"; import "${ui}/workspace.css";
+import { SettingsProvider, SettingsWorkspace, SetCard, useSettings } from "${ui}/settings.tsx";
+import { SyncSetup, ServerDevices, ServerAddDevice, AddDevice } from "${ui}/sync-setup.tsx";
+import { SyncStatusCard } from "${ui}/sync-page.tsx";
+import { SyncRules } from "${ui}/sync-rules.tsx";
+import { DeviceMapView } from "${ui}/device-map.tsx";
+import { serverGlance, meshGlance } from "${ui}/sync-view.ts";
+const query = new URLSearchParams(location.search), state = query.get("state"), phone = query.has("phone");
+const words = Array.from({ length: 24 }, (_, at) => "sample" + (at + 1));
+const pair = query.get("pair");
+const pairing = pair === "waiting" ? { state: "waiting", code: "123456", join_url: "https://sync.example.com/v1/pairing/made-up", addresses: ["192.0.2.4:5000"], expires_at: Math.floor(Date.now() / 1000) + 280 }
+  : pair === "approve" ? { state: "approve", name: "Phone", fingerprint: "0000111122223333" } : null;
+const host = {
+  state: async () => ({ mode: "off", can_set_up: true, reason: null, suggested_name: "Laptop", problem: null }),
+  discardKit: async () => {}, serverNeedsKit: async () => true, serverNewKit: async () => ({ words, challenge: [3, 9, 20] }),
+  newKit: async () => ({ words, challenge: [3, 9, 20] }), findDevices: async () => [], addDevice: async () => pairing,
+  pairing: async () => pairing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => {},
+  serverDevices: async () => [{ device: "1", name: "Laptop", revoked: false }, { device: "2", name: "Phone", revoked: false }, { device: "3", name: "Old tablet", revoked: true }],
+};
+const notes = { listPaths: async () => [], readText: async () => { throw new Error("none"); }, writeConfig: async () => {} };
+const base = { state: "idle", pending: false, last_success_seconds_ago: 120, last_error: null, retry_in_seconds: null, rewound: false };
+const now = 1000000, key = (c) => c.repeat(16);
+const map = { as_of: now, state: "running", last_round_at: now, next_round_at: null, devices: [
+  { name: "Desktop", fingerprint: key("a"), status: "this", added_by: null, last_session_at: null, sessions: 0, via: null, active: false },
+  { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", last_session_at: now - 40, sessions: 4, via: "lan", active: true },
+  { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", last_session_at: null, sessions: 0, via: null, active: false },
+  { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: "Desktop", last_session_at: now - 900000, sessions: 9, via: "lan", active: false }] };
+const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
+const server = (change, extra = {}) => [h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), devices];
+const states = {
+  "off-web": () => [h(SyncSetup, { host, peerAvailable: false, onStarted() {} })],
+  "off-desktop": () => [h(SyncSetup, { host, onStarted() {} })],
+  "server-ok": () => server({}),
+  "server-offline": () => server({ state: "retrying", retry_in_seconds: 30, last_error: "The server refused the connection." },
+    { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
+  mesh: () => [h(SyncStatusCard, { glance: meshGlance(map) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map }), h(AddDevice, { host }))],
+};
+const sections = [{ id: "sync", name: "Sync", icon: "sync", render: () => h("div", { className: "sync-settings-view" }, ...states[state](), h(SyncRules, { host: notes })) }];
+function Open() { const { open } = useSettings(); return h("button", { onClick: () => open("sync") }, "open"); }
+document.documentElement.dataset.theme = query.get("theme") ?? "light";
+localStorage.setItem("pkm-settings", JSON.stringify({ mode: query.get("theme") ?? "light" }));
+createRoot(document.getElementById("root")).render(h(SettingsProvider, { sections, workspace: !phone },
+  phone ? h(Open) : h("div", { style: { height: "100vh", display: "flex" } }, h(SettingsWorkspace, { initial: "sync", extra: sections }))));
+`;
+const page = { name: "sync-page-probe", resolveId: (id) => id === "/sync-probe.tsx" ? join(webRoot, "sync-probe.tsx") : null,
+  load: (id) => id === join(webRoot, "sync-probe.tsx") ? entry : null,
+  configureServer(server) { server.middlewares.use("/sync-probe.html", async (request, response) => {
+    response.setHeader("content-type", "text/html");
+    response.end(await server.transformIndexHtml("/sync-probe.html", '<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/sync-probe.tsx"></script>'));
+  }); } };
+const server = await createServer({ root: webRoot, configFile: join(webRoot, "vite.config.ts"), plugins: [page],
+  server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
+await server.listen();
+const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+const browser = await playwright[option("--browser") ?? "chromium"].launch();
+let checked = 0;
+try {
+  for (const [shell, viewport, theme] of [["desktop", { width: 1160, height: 900 }, "light"], ["phone", { width: 390, height: 844 }, "dark"]]) {
+    const phone = shell === "phone";
+    const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+    const visit = async (state, more = "") => {
+      const tab = await context.newPage();
+      tab.errors = [];
+      tab.on("pageerror", (error) => tab.errors.push(error.message));
+      await tab.goto(`${origin}/sync-probe.html?state=${state}&theme=${theme}${phone ? "&phone" : ""}${more}`);
+      if (phone) await tab.getByRole("button", { name: "open" }).click();
+      await tab.locator(".sync-settings-view > *").first().waitFor();
+      return tab;
+    };
+    const look = async (tab, name) => {
+      await tab.waitForTimeout(150);
+      const report = await tab.evaluate(() => {
+        const body = document.querySelector(".set-scroll");
+        const small = [...body.querySelectorAll("button, summary")].filter((one) => one.checkVisibility() && !one.closest(".sync-options, .set-control"))
+          .filter((one) => one.getBoundingClientRect().height < 43.5).map((one) => one.textContent);
+        const bare = [...document.querySelector(".sync-settings-view").children].map((one) => one.querySelector(".set-card-body") ?? one)
+          .filter((one) => one && getComputedStyle(one).borderTopWidth !== "1px").map((one) => one.getAttribute("aria-label") ?? one.className);
+        return { bare, wide: body.scrollWidth - body.clientWidth, small };
+      });
+      assert.ok(report.wide <= 0, `${shell} ${name}: scrolls sideways by ${report.wide}px`);
+      assert.deepEqual(report.bare, [], `${shell} ${name}: drawn without a card`);
+      if (phone) assert.deepEqual(report.small, [], `${name}: targets too small to tap`);
+      assert.deepEqual(tab.errors, [], `${shell} ${name}: page errors`);
+      if (shots) await tab.screenshot({ path: join(shots, `${shell}-${name}.png`) });
+      checked += 1;
+    };
+    const choose = (tab, name) => tab.getByRole("button", { name, exact: true }).click();
+
+    // Off: three choices and nothing to type yet.
+    let tab = await visit("off-web");
+    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Set up sync on this device", "Join my other device", "Restore from recovery kit"]);
+    assert.equal(await tab.locator(".sync-setup input").count(), 0, "no fields before a choice");
+    await look(tab, "off");
+    await choose(tab, "Set up sync on this device");
+    await tab.locator("form[aria-label='Set up this server'] [aria-current=step]").filter({ hasText: "Server" }).waitFor();
+    await look(tab, "server-form");
+    assert.equal(await tab.locator("button.primary").textContent(), "Set up", "one main action");
+    await tab.getByLabel("Server address").fill("https://sync.example.com");
+    await tab.getByLabel("Setup code").fill("made-up");
+    await choose(tab, "Set up");
+    await tab.locator(".sync-steps [aria-current=step]").filter({ hasText: "Recovery kit" }).waitFor();
+    assert.equal(await tab.locator(".kit-words li").count(), 24);
+    await look(tab, "kit");
+    await tab.close();
+    // The desktop asks how to sync only after what the user wants.
+    tab = await visit("off-desktop");
+    await choose(tab, "Set up sync on this device");
+    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Set up local network sync", "Use my sync server"]);
+    await look(tab, "how");
+    await choose(tab, "Back");
+    await choose(tab, "Join my other device");
+    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Join over the local network", "Join a server vault", "Restore from recovery kit"]);
+    await tab.close();
+
+    tab = await visit("server-ok");
+    assert.equal(await tab.locator(".sync-glance h3").textContent(), "Everything is synced");
+    await tab.locator(".server-devices li").nth(2).waitFor();
+    assert.equal(await tab.getByRole("button", { name: "Remove", exact: true }).count(), 2, "a removed device has nothing to remove");
+    await look(tab, "synced");
+    await tab.getByRole("button", { name: "Remove", exact: true }).nth(1).click();
+    await tab.getByText("your other devices switch to a new vault key").waitFor();
+    await look(tab, "remove");
+    await tab.close();
+    tab = await visit("server-offline");
+    assert.equal(await tab.locator(".sync-glance").getAttribute("data-tone"), "trouble");
+    assert.equal(await tab.locator(".sync-glance h3").textContent(), "Offline, trying again in 30 s");
+    await tab.getByText("1 file is too large to sync and stays on this device").click();
+    await look(tab, "offline");
+    await tab.close();
+    tab = await visit("server-ok", "&pair=waiting");
+    assert.equal(await tab.locator(".pairing-code").textContent(), "123 456");
+    await tab.locator(".pairing-code").scrollIntoViewIfNeeded();
+    await look(tab, "pairing");
+    await tab.close();
+    tab = await visit("server-ok", "&pair=approve");
+    await tab.getByRole("button", { name: "Add Phone" }).scrollIntoViewIfNeeded();
+    await look(tab, "approve");
+    await tab.close();
+
+    tab = await visit("mesh");
+    assert.equal(await tab.locator(".sync-glance h3").textContent(), "Synced with your devices");
+    assert.equal(await tab.locator(".map-picture").isVisible(), false, "the map is folded at first");
+    await look(tab, "mesh");
+    await tab.getByText("Device map and key fingerprints").click();
+    await tab.locator(".map-picture").waitFor();
+    assert.equal(await tab.locator(".device-keys .device-fingerprint").count(), 4);
+    await look(tab, "mesh-map");
+    // Pairing between devices, with the address help open.
+    const pairing = await visit("mesh", "&pair=waiting");
+    await pairing.getByText("The new device cannot find this one?").click();
+    await pairing.getByText("192.0.2.4:5000").scrollIntoViewIfNeeded();
+    await look(pairing, "mesh-pairing");
+    await pairing.close();
+    // Search opens a folded rule.
+    if (phone) await tab.getByRole("button", { name: "Back to settings sections" }).click();
+    await tab.getByRole("searchbox", { name: "Search settings" }).fill("exclude");
+    await tab.getByRole("searchbox", { name: "Search settings" }).press("Enter");
+    await tab.getByRole("textbox", { name: "Extra exclude patterns" }).waitFor();
+    await tab.close();
+    await context.close();
+  }
+  console.log(`web sync page: ${checked} views on desktop and phone say the right thing first and fit`);
+} finally {
+  await browser.close();
+  await server.close();
+}

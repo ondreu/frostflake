@@ -120,7 +120,7 @@ from this note, Similar (from the local embedding index, with the score), and
 Info (kind, folder, words; collapsed by default). Empty sections say so in
 one line. Sections can be hidden and reordered (a checkbox and Up/Down per
 section) from the panel header's Customise panel… and from Settings →
-Appearance → Side panel; the phone sheet follows the same choice, and a
+Workspace → Side panel; the phone sheet follows the same choice, and a
 hidden section is not fetched. An open attachment (image, PDF, media, text or
 any other non-note file) shows Backlinks and Info. Backlinks lists the notes
 that link to or embed the file (wikilinks, embeds such as `![[Chart.png|300]]`,
@@ -155,21 +155,21 @@ counts, task details, inbox view settings). It collapses to the right edge.
 
 ### Agent
 
-The dock under the context panel ("Ask anything", connection state) opens the
-chat. The chat can also open as a tab, big and central; the user prefers that
-for longer work. Two kinds of agent:
-
-1. **An agent connected over MCP** (for example Iris on the NAS). The app talks
-   to it; the agent reads and writes the vault through Frostflake's MCP server,
-   so every write is a reviewable batch like any other MCP write. On the phone
-   this works the same way when the agent is reachable on the network, for
-   example through the same host as the sync server.
-2. **A built-in assistant**, later. Same chat, same write path.
-
-The connected chat will show scopes (which notes or folders it may see), the
-conversation and quick actions. Until the MCP client is available, both AI
-surfaces show **Not connected**. Tools, Skills, Connections and Context are
-labeled **Planned** in the AI workspace.
+The AI workspace is a tab (and the phone's AI tab): conversations on the
+left, the chat on the right. Once a model is set up in Settings → AI (an
+OpenAI-compatible server such as Ollama, or Anthropic with a key kept on this
+device only, encrypted, or in memory only where it cannot be encrypted), the dock under the context panel shows the same conversation in
+compact form. While no model is set up there is no dock at all (user,
+December 21); the workspace opens from the command switcher and offers
+**Set up AI**. The AI searches and reads the vault through the same host
+calls as the app; every change it wants is a card with the exact before and
+after text, written only when the user presses **Apply** (Settings → AI → AI
+changes: Read only / Ask first). Before the open note or anything the AI read
+goes to the provider, a consent card names the host, the notes and the size
+in characters, and nothing is sent until **Send**. Skills and Connections are labelled
+**Planned**. An agent connected over MCP (for example Iris on the NAS) is a
+later provider for the same chat and the same write path. Design:
+[ai-workspace.md](design/ai-workspace.md).
 
 ## Views
 
@@ -297,9 +297,35 @@ static warm glow at fixed, spread positions.
 
 ### Settings
 
-Categories: Appearance, Editor, Vault, Objects, Inbox, Tasks, Daily notes,
-Sync & devices (with the device graph and the vault's sync toggles and extra
-exclude/include patterns), Agents, Keyboard, About.
+Pages stand in groups (`settings-catalog.ts`); a page an app adds lands in its
+group by id, and an unknown id shows under More, so nothing is ever hidden:
+
+| Group | Pages |
+| --- | --- |
+| Look & writing | Appearance (colors, size and movement), Workspace (home, effects, side panel), Editor (note text, display) |
+| Notes | Daily notes, Tasks, Inbox, Objects, Files (attachment and Excalidraw folders) |
+| This vault | Vault (details, conventions, import), Sync, Safety |
+| AI & privacy | AI (when an app provides it), Privacy (remote content, artifact permissions) |
+| (no title) | Keyboard (not on phones), About |
+
+- **Cards and rows.** Related settings share a titled card. A row has a name, a
+  hint only where the choice needs one, and its control. Each page, or each
+  card where they differ, says whether it applies to this device or this vault.
+- **Search** above the pages finds a setting by its name or a related word,
+  opens its page, marks the row and focuses its control.
+- **Color scheme** is one row of small pictures that scrolls sideways, so more
+  schemes add no height. It opens at the chosen scheme. A scheme is one entry
+  in `THEMES` (`theme.ts`); the picker and search read it from there.
+- **Saved settings** keep their keys when a setting moves to another page.
+- **Sync** (`sync-page.tsx`, `sync-view.ts`) opens with one card that says how
+  sync is doing: synced, waiting, offline with the next try, or stopped with
+  the reason. Conflicts, a server restore to confirm and files that are too
+  large stand at the top, never in a fold. While sync is off there are three
+  choices: set it up here, join another device, restore from the recovery kit.
+  Only the desktop then asks how (local network or a server). Setup shows its
+  steps. Below come Devices, with Add a device in the same card, and What syncs.
+  The device map, key fingerprints, own file rules, values by hand and details
+  are folded.
 
 ## Mobile
 
@@ -317,7 +343,7 @@ Hearth entry, and neither home screen is removed.
   tabs may come later.
 - **Graph, Canvas**: full screen from Home.
 - **Agent**: full-screen chat.
-- **Settings**: full screen, a category list where each category opens as a
+- **Settings**: full screen, search and the same groups as a list, where each category opens as a
   nested full-screen page with a back button, not a dialog window (user
   review of the first APK, December 10).
 

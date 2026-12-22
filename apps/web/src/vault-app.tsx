@@ -5,10 +5,12 @@ import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
-import { useSettings } from "../../../packages/ui/src/settings.tsx";
+import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
+import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
+import { serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -148,13 +150,20 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
   const [editMessage, setEditMessage] = useState("");
   return (
     <section className="vault-settings-view" aria-label="Vault">
-      <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
-      <p className="instruction">{detail}</p>
+      <section className="vault-about">
+        <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
+        <p className="instruction">{detail}</p>
+        {vault && (
+          <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
+            Switch vault…
+          </button>
+        )}
+      </section>
       <AtRestSection status={webAtRest()} vaultKey={vault?.id ?? directory?.id ?? "browser"} />
       <TagRenameTool host={host} />
       <BackupGuidance onOpenKit={() => open("sync")} />
       {directory && (
-        <>
+        <section>
           <p className="instruction">{canWrite ? "Frostflake can edit files in this folder."
             : "This folder comes from another app, so it opens read-only and nothing is changed. Choose Allow editing to make changes in this folder."}</p>
           {!canWrite && <button type="button" className="secondary"
@@ -170,15 +179,10 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
             Allow editing this folder…
           </button>}
           {editMessage && <p role="alert">{editMessage}</p>}
-        </>
+        </section>
       )}
       {directory && <ConventionsPanel host={host} canWrite={canWrite} />}
       <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage)) : vaultHostStub} />
-      {vault && (
-        <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
-          Switch vault…
-        </button>
-      )}
     </section>
   );
 }
@@ -251,42 +255,41 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
       setMessage("Sync could not start. Check the settings, then try again.");
     }
   }
+  // The countdown and "last synced" move on between sync rounds.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!status) return;
+    const timer = window.setInterval(() => tick((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [!status]);
+  const live = status && (syncStore.sync()?.current() ?? status);
+  const server = serverHost(loadSyncPublicConfig(statePrefix)?.server);
+  const reviews = <>
+      <ConflictReview host={host} store={conflicts} canWrite={canWrite} busy={busy}
+        open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
+      <PendingConflictReview host={host} refresh={status?.rounds} canWrite={canWrite && !busy}
+        open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
+  </>;
   return (
     <div className="sync-settings-view">
-        <SyncRules host={host} onSaved={refreshFiles} />
       {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
       {status || syncStore.sync() ? (
         <>
-          <p className="sync-summary" role="status" data-state={status?.state ?? "starting"} data-pending={status?.pending ?? 0}>
-            {status ? syncSummary(status) : SYNC_STATES.starting}
-            {status?.last_error ? `: ${status.last_error}` : ""}
-          </p>
-          {status?.restore_notice && (
-            <div className="sync-restore" role="alert">
-              <p>{t("sync.restore.prompt", "The sync server's history is older than this device has seen. If you restored the server from a backup, confirm to continue. A malicious rollback needs the same confirmation: confirm only when you trust the restore.")}</p>
-              <p>{t("sync.restore.sequences", "History sequence {old} on this device, {now} on the server.", { old: status.restore_notice.old_sequence, now: status.restore_notice.new_sequence })}</p>
-              <button type="button" onClick={() => void syncStore.sync()?.confirmRestore()}>
-                {t("sync.restore.confirm", "Confirm restore and continue")}
-              </button>
-            </div>
-          )}
-          {status && (
-            <dl className="sync-details">
-              <dt>This device</dt><dd>{status.device}</dd>
-              <dt>Waiting to send</dt><dd>{status.pending}</dd>
-              <dt>Received</dt><dd>{status.pulled}</dd>
-              <dt>Sent</dt><dd>{status.pushed}</dd>
-            </dl>
-          )}
-          {configured && <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />}
-          {configured && <ServerDevices host={setupHost} refreshKey={devicesRefresh} />}
+          {live ? <SyncStatusCard glance={serverGlance(live, server)} tooLarge={live.too_large} restore={live.restore_notice}
+            onConfirmRestore={() => void syncStore.sync()?.confirmRestore()} />
+            : <p className="sync-summary" role="status">{SYNC_STATES.starting}</p>}
+          {reviews}
+          {configured && <SetCard title={t("sync.devices", "Devices")}>
+            <ServerDevices host={setupHost} refreshKey={devicesRefresh} thisDevice={live?.device} />
+            <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />
+          </SetCard>}
         </>
       ) : !loaded ? (
         <p className="sync-summary" role="status">Loading sync settings…</p>
       ) : (
         <>
         <SyncSetup host={setupHost} joining={joining} peerAvailable={false} onStarted={() => { void startSaved(); }} />
-        <p className="instruction">Or enter the values your other device gave you:</p>
+        <SyncFold className="sync-card" title={t("sync.manual", "Enter the values by hand (advanced)")}>
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -298,14 +301,22 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
             </label>
           ))}
           <button type="submit">Start sync</button>
+          {message && <p role="alert">{message}</p>}
         </form>
+        </SyncFold>
+        {reviews}
         </>
       )}
-      {message && <p role="alert">{message}</p>}
-      <ConflictReview host={host} store={conflicts} canWrite={canWrite} busy={busy}
-        open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
-      <PendingConflictReview host={host} refresh={status?.rounds} canWrite={canWrite && !busy}
-        open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
+      <SyncRules host={host} onSaved={refreshFiles} />
+      {live && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
+        <dl className="sync-details">
+          <dt>{t("sync.details.device", "This device")}</dt><dd>{live.device}</dd>
+          {server && <><dt>{t("sync.details.server", "Server")}</dt><dd>{server}</dd></>}
+          <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{live.pulled}</dd>
+          <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{live.pushed}</dd>
+          {live.key_rotation_pending && <><dt>{t("sync.details.key", "Vault key")}</dt><dd>{t("sync.details.keyPending", "Switching to a new key")}</dd></>}
+        </dl>
+      </SyncFold>}
     </div>
   );
 }
