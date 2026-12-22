@@ -315,6 +315,10 @@ textarea.bv-code { min-height: 72px; }
 /* ---------- the overview of a type of object ---------- */
 .bv-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-card); background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .bv-tile .icon { width: 20px; height: 20px; }
+.bv-named:has(.bv-elsewhere) { flex: 0 1 auto; }
+.bv-named:has(.bv-elsewhere) .bv-total { white-space: normal; }
+.bv-elsewhere { white-space: normal; text-align: start; display: inline; padding: 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; cursor: pointer; }
+.bv-elsewhere:hover { text-decoration: underline; }
 .bv-named { display: grid; min-width: 0; }
 .bv-named .bv-total { font-size: var(--type-meta); }
 .bv-edit-type { height: var(--control-height); font-size: var(--type-ui); }

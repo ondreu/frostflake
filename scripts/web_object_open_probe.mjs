@@ -113,7 +113,7 @@ async function run(browser, kind) {
     for (const row of typeRows) {
       const target = nav.locator(`[data-object-row="${row}"]`);
       // A type without an object yet waits in a fold.
-      if (!await target.isVisible()) await nav.locator('details[data-fold="empty"] > summary').click();
+      if (!await target.isVisible()) await nav.locator('details[data-fold]', { has: page.locator(`[data-object-row="${row}"]`) }).locator("summary").click();
       await target.click();
       await check(`type ${row}`, "table.bv-table");
       await page.waitForFunction(() => document.querySelectorAll("button.base-open").length > 0, null, { timeout: 5000 }).catch(() => undefined);
@@ -128,7 +128,8 @@ async function run(browser, kind) {
     // built-in File type is the Files row: it opens the File base view, whose
     // rows are the File wrappers around binary attachments.
     for (const kindRow of ["tables", "drawings", "canvases", "views"]) {
-      if (!await nav.locator(`[data-object-row="${kindRow}"]`).isVisible()) await nav.locator('details[data-fold="files"] > summary').click();
+      const kindTarget = nav.locator(`[data-object-row="${kindRow}"]`);
+      if (!await kindTarget.isVisible()) await nav.locator('details[data-fold]', { has: page.locator(`[data-object-row="${kindRow}"]`) }).locator("summary").click();
       await nav.locator(`[data-object-row="${kindRow}"]`).click();
       try { await nav.locator("button[data-open-path]").first().waitFor({ timeout: 6000 }); }
       catch { throw new Error(`${kind} ${kindRow}: no rows; nav="${(await nav.innerText()).slice(0, 600)}"`); }

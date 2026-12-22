@@ -77,6 +77,8 @@ try {
         const path = "Work/Experiment.md";
         const original = "\uFEFF---\r\ntype: Note # outside the usual folder\r\n---\r\nBody\r\n";
         await store.writeIf(path, encoder.encode(original), null);
+        // The starting types record the kinds of their properties.
+        const kindsBefore = decoder.decode(await store.readBytes(".obsidian/types.json"));
         const change = { action: "add", key: "score", kind: "number", preset: 3 };
         const preview = await host.previewSchemaChange("Note", change);
         const applied = await host.applySchemaChange("Note", change, preview.id);
@@ -109,7 +111,7 @@ try {
           notebook: await host.notebookKind(),
           edited,
           registry,
-          withoutRegistry: (await store.readBytes(".obsidian/types.json")) === null,
+          registryRestored: decoder.decode(await store.readBytes(".obsidian/types.json")) === kindsBefore,
           restored: schemaRestored && decoder.decode(await store.readBytes(path)) === withAttachment,
           projectTemplate,
           movedText,
@@ -123,7 +125,7 @@ try {
       assert.equal(result.notebook, "objects");
       assert.equal(result.edited, "\uFEFF---\r\ntype: Note # outside the usual folder\r\nscore: 3\r\n---\r\nBody\r\n");
       assert.equal(result.registry.score, "number");
-      assert.equal(result.withoutRegistry, true);
+      assert.equal(result.registryRestored, true);
       assert.equal(result.restored, true);
       assert.match(result.projectTemplate, /owner: Person/);
       assert.match(result.movedText, /\[Manual\]\(\.\.\/Work\/manual\.pdf\)/);

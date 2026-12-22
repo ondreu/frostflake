@@ -7,7 +7,7 @@
 // properties through the host and apply the plans through its methods.
 
 import type { Json, NotebookKind, ObjectProperty, ObjectType, TypeChangeMode } from "./host";
-import { typeHint } from "./object-props.ts";
+import { objectListName, typeHint } from "./object-props.ts";
 
 type Translate = (key: string, fallback: string, values?: Record<string, string | number>) => string;
 const plain: Translate = (_key, fallback, values) =>
@@ -81,7 +81,7 @@ export function objectRows(types: readonly ObjectType[], paths: readonly string[
   // What the app fills by itself comes after what a person makes.
   const last = (type: ObjectType) => APP_TYPES.indexOf(type.name);
   const rows: ObjectRow[] = [...own].sort((a, b) => last(a) - last(b)).map((type) => ({
-    kind: "type", id: `type:${type.name}`, label: type.plural || type.name, icon: type.icon,
+    kind: "type", id: `type:${type.name}`, label: objectListName(type, t), icon: type.icon,
     count: objectsOfType(type, visible).length, type,
   }));
   const of = (kind: Exclude<FileKind, "files">) => visible.filter((path) => fileKindOf(path) === kind).sort(byName);

@@ -55,6 +55,13 @@ export function propertyDetail(property: ObjectProperty): string {
 }
 
 export const typePlural = (type: ObjectType): string => type.plural || type.name;
+
+/**
+ * The type's name over a list of its objects. "Tasks" is the page of every open
+ * task in every note; the Task type's own list holds pages, so it says so.
+ */
+export const objectListName = (type: ObjectType, translate: typeof t = t): string =>
+  type.name === "Task" && typePlural(type) === "Tasks" ? translate("objects.taskPages", "Task pages") : typePlural(type);
 const lower = (text: string) => /^\p{Lu}\p{Ll}/u.test(text) ? text.charAt(0).toLocaleLowerCase() + text.slice(1) : text;
 /** "6 books", "1 book". */
 export const countOf = (count: number, type: ObjectType): string => `${count} ${lower(count === 1 ? type.name : typePlural(type))}`;

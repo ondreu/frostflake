@@ -1871,6 +1871,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, editing: typePanelOn,
+            elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
+              label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks) }) } : undefined,
             onEditType: canEditTypes ? () => editType(overviewType.name) : undefined }}
           documentTitle={base.base ? <h1 className="base-title"><DocumentTitle key={base.base} name={noteName(base.base)}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(base.base!, title) : undefined} /></h1> : undefined} />

@@ -313,8 +313,11 @@ explorer and in Obsidian.
 
 In an object notebook (user, December 22):
 
-- **The list** shows types by their plural with counts; types without an object
-  wait under "Empty so far", other kinds under "Tables and files". The open
+- **The list** shows types by their plural with counts; tables,
+  drawings, canvases, views and files stand apart under "Tables and files", and
+  every type or kind without anything waits under "Empty · N". The Task type is
+  listed as "Task pages", because the Tasks button counts open tasks written in
+  any note; its overview gives both numbers and leads to Tasks. The open
   type's row has a "+".
 - **An overview** is the type's base with its icon, name, count, **Edit type**
   and **New <type>**. Columns have the properties' names and controls. On the

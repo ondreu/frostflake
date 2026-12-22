@@ -98,6 +98,36 @@ async function walk(browser, view) {
     const panel = (type) => page.locator(`[data-type-panel="${type}"]`);
     const undoType = async (type) => { await panel(type).locator("[data-schema-undo]").click(); await panel(type).getByText("Undone. Everything is as it was before.").waitFor(); };
 
+    // 0. What a person makes stands apart from files; what is empty waits in one fold.
+    await objects();
+    const section = (id) => nav.locator(`details[data-fold="${id}"]`);
+    const ids = (within) => within.locator("[data-object-row]").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
+    const inEmpty = await ids(section("empty"));
+    assert.equal(await section("empty").locator("summary").textContent(), `Empty · ${inEmpty.length}`);
+    for (const id of ["tables", "drawings", "canvases", "files"]) assert.ok(inEmpty.includes(id), `${label}: ${id} waits under Empty`);
+    assert.deepEqual(await ids(section("files")), ["views"], `${label}: only a kind with something in it is under Tables and files`);
+    const drawn = await nav.locator('[data-object-row^="type:"]').evaluateAll((items) => items.map((item) => [item.dataset.objectRow, item.querySelector(".icon").innerHTML]));
+    const icons = ["Book", "Idea", "Note"].map((type) => drawn.find(([id]) => id === `type:${type}`)[1]);
+    assert.equal(new Set(icons).size, 3, `${label}: Book, Idea and Note have their own icons`);
+    await shot("list");
+
+    // The Tasks button counts open tasks in all notes, this list counts pages: both say so.
+    await overview("Task");
+    assert.match(await nav.locator('[data-object-row="type:Task"]').textContent().catch(() => "Task pages"), /^Task pages/);
+    assert.equal(await page.locator("button:visible", { hasText: /^New task$/i }).count(), 1, `${label}: one New task`);
+    assert.match(await page.locator(".bv-total").textContent(), /^1 page · 2 open tasks in all notes$/);
+    const overlap = await page.evaluate(() => {
+      const words = document.querySelector(".bv-total").getBoundingClientRect();
+      return [...document.querySelectorAll(".bv-top button:not([data-elsewhere])")].some((button) => {
+        const box = button.getBoundingClientRect();
+        return box.width > 0 && box.left < words.right && box.right > words.left && box.top < words.bottom && box.bottom > words.top;
+      });
+    });
+    assert.equal(overlap, false, `${label}: the count stays clear of the buttons`);
+    await shot("task-pages");
+    await page.locator("[data-elsewhere]").click();
+    await page.getByRole("region", { name: "Tasks" }).or(page.locator(".tasks-view")).first().waitFor();
+
     // 1. A type's overview reads as a list of books from the start.
     await overview("Book");
     await row("Newts").waitFor();

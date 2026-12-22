@@ -195,7 +195,7 @@ try {
 
         await check("4 note links and Back/Forward stay in the current tab", async () => {
           await chooseFile(page, "Alpha", "Alpha.md");
-          await page.locator(".preview").getByText("Beta", { exact: true }).click();
+          await page.locator(".preview .wikilink").getByText("Beta", { exact: true }).click();
           await page.locator('.note-header[data-path="Beta.md"]:visible').waitFor();
           if (phone) await page.goBack();
           else await page.locator(".document-navigation").getByRole("button", { name: "Back" }).click();

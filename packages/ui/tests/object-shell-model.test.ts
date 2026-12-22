@@ -40,7 +40,7 @@ test("Objects lists each type with its count, then the file kinds; templates and
   ];
   const rows = objectRows([note, task, file], paths);
   assert.deepEqual(rows.map((row) => [row.label, row.count]), [
-    ["Notes", 1], ["Tasks", 2], ["Tables", 2], ["Drawings", 1], ["Canvases", 1], ["Views", 2], ["Files", 1],
+    ["Notes", 1], ["Task pages", 2], ["Tables", 2], ["Drawings", 1], ["Canvases", 1], ["Views", 2], ["Files", 1],
   ]);
   const files = rows.find((row) => row.id === "files");
   assert.equal(files?.kind === "files" && files.type?.name, "File");

@@ -19,7 +19,7 @@ import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { operationProblem } from "./object-shell-model.ts";
-import { countOf, objectName, pluralWord, typedChoices, typePlural, typeWord } from "./object-props.ts";
+import { countOf, objectName, pluralWord, typedChoices, objectListName, typeWord } from "./object-props.ts";
 import { newBaseFolder } from "./new-base.ts";
 import { useSettings } from "./settings";
 
@@ -46,6 +46,8 @@ type Notice = { text: string; undo?: UndoStep[]; /** An undo of more than values
 type Draft = { base: string | null; view: number; source: string };
 
 export type ObjectOverview = {
+  /** Where the rest of it is: tasks written inside notes are not pages of the type. */
+  elsewhere?: { label: string; open: () => void };
   type: ObjectType; types: ObjectType[];
   onEditType?: () => void; editing?: boolean;
   /** Objects moved to another type or to the trash: read everything again. */
@@ -286,7 +288,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const newLabel = object ? t("bases.newOfType", "New {type}", { type: typeWord(object.type) }) : newNoteLabel(definition);
   const today = todayIso();
   const allNotes = fresh.groups.every((group) => group.rows.every((row) => /\.md$/i.test(row.path)));
-  const count = object ? countOf(found.total, object.type) : allNotes ? (found.total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: found.total }))
+  const count = object ? object.elsewhere ? found.total === 1 ? t("objects.onePage", "1 page") : t("objects.pages", "{count} pages", { count: found.total }) : countOf(found.total, object.type) : allNotes ? (found.total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: found.total }))
     : (found.total === 1 ? t("bases.oneFile", "1 file") : t("bases.files", "{count} files", { count: found.total }));
   const close = () => { setPanel(null); flush.current = null; };
   /** A click outside an editor keeps what was typed. */
@@ -332,7 +334,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }}>
       {!embedded && <header className="bv-top">
         {object ? <><span className="bv-tile" aria-hidden="true"><Icon name={iconFor(object.type.icon)} /></span>
-          <div className="bv-named"><h1 className="base-title">{typePlural(object.type)}</h1><span className="bv-faint bv-total" role="status">{count}</span></div></>
+          <div className="bv-named"><h1 className="base-title">{objectListName(object.type, t)}</h1><span className="bv-faint bv-total"><span role="status">{count}</span>{object.elsewhere && <> · <button type="button" className="bv-elsewhere" data-elsewhere onClick={object.elsewhere.open}>{object.elsewhere.label}</button></>}</span></div></>
           : documentTitle ?? <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "") ?? t("bases.allNotes", "All notes")}</h1>}
         {!object && <span className="bv-faint bv-total" role="status">{count}</span>}
         <span className="grow" />
