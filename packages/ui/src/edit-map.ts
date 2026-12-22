@@ -19,7 +19,9 @@ type Inline =
   | { t: "comment"; text: string; start: number; end: number }
   | { t: "footnote"; id: string; label: string; start: number; end: number }
   | { t: "math"; tex: string; display: boolean; start: number; end: number }
-  | { t: "br"; start: number; end: number };
+  | { t: "br"; start: number; end: number }
+  /** Not from the core: a few characters shown for Markdown or HTML that stands for them. */
+  | { t: "glyph"; text: string; start: number; end: number };
 
 /** The parts of a unit this module reads. */
 export type UnitLike = {
@@ -634,7 +636,163 @@ export function buildUnit(bytes: Uint8Array, unit: UnitLike): { pieces: Piece[];
   if (b.text.length === 0) return finish(b, unit.content_end, unit.content_end);
   // A quote's own `> ` is no text either: what is typed first goes after it.
   const marker = unit.kind === "quote" ? /^[ \t]*>[ \t]?/.exec(decode(bytes, unit.content_start, unit.content_end))?.[0].length ?? 0 : 0;
-  return finish(b, unit.content_start + marker, unit.content_end);
+  return readable(bytes, unit, finish(b, unit.content_start + marker, unit.content_end));
+}
+
+/** HTML tags that only dress the words between them. */
+const HTML_TAGS = "u|ins|s|del|sub|sup|kbd|mark|small|b|strong|i|em|span|font|abbr|cite|q|br";
+const HTML = new RegExp(`<!--[\\s\\S]*?-->|</?(?:${HTML_TAGS})(?:\\s[^<>]*)?/?>`, "gi");
+const ENTITY = /&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/g;
+/** The end of a block that is not text: a block's own id, or a heading's closing marks. */
+export const BLOCK_ID = /(?:^|\s+)\^[A-Za-z\d-]+\s*$/;
+export const CLOSING_MARKS = /(?:^|\s+)#+\s*$/;
+/** Markdown that opens a line inside a quote, after its `>`. */
+const QUOTED = /^(?:[-*+] \[([ xX])\] |([-*+]) |#{1,6} |(?:> ?)+|(?:`{3,}|~{3,})[^\n]*)/;
+
+let entities: HTMLTextAreaElement | null = null;
+function entityText(entity: string): string {
+  if (typeof document === "undefined") return ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&nbsp;": "\u00a0" } as Record<string, string>)[entity] ?? entity;
+  entities ??= document.createElement("textarea");
+  entities.innerHTML = entity;
+  return entities.value;
+}
+
+/** What a stretch of text stands for instead of itself: nothing (hidden), or a few characters or a break shown in its place. */
+export type Reading = { from: number; to: number; tag?: string; node: Inline | null };
+
+/** The HTML tags and entities in a text, as they read. */
+export function readings(text: string): Reading[] {
+  const found: Reading[] = [];
+  if (text.includes("<")) for (const match of text.matchAll(HTML)) {
+    const span = { from: match.index, to: match.index + match[0].length };
+    found.push(/^<br/i.test(match[0]) ? { ...span, node: { t: "br", start: 0, end: 0 } } : { ...span, tag: match[0], node: null });
+  }
+  if (text.includes("&")) for (const match of text.matchAll(ENTITY)) {
+    const shown = entityText(match[0]);
+    if (shown !== match[0]) found.push({ from: match.index, to: match.index + match[0].length, node: { t: "glyph", text: shown, start: 0, end: 0 } });
+  }
+  return found.sort((a, b) => a.from - b.from);
+}
+
+/** Takes the Markdown and HTML the parser leaves in a block's text out of what is shown; the bytes stay, as a comment's do. */
+function readable(bytes: Uint8Array, unit: UnitLike, built: { pieces: Piece[]; map: CharMap }): { pieces: Piece[]; map: CharMap } {
+  const { map } = built;
+  const { text } = map;
+  const plain = (from: number, to: number) => map.marks.slice(from, to).every((key) => !isAtomKey(key) && !marksOf(key)?.some((mark) => mark.type === "code"));
+  const found = readings(text).filter(({ from, to }) => plain(from, to) && decode(bytes, map.right[from], map.left[to]) === text.slice(from, to));
+  if (unit.kind === "quote") {
+    let byte = unit.content_start;
+    for (const line of decode(bytes, unit.content_start, unit.content_end).split("\n")) {
+      const own = /^[ \t]*>[ \t]?/.exec(line)?.[0].length ?? 0;
+      const open = QUOTED.exec(line.slice(own).replace(/\r$/, ""));
+      const from = open ? map.right.indexOf(byte + own) : -1;
+      const to = open && from >= 0 ? map.left.indexOf(byte + own + encoder.encode(open[0]).length, from + 1) : -1;
+      // A line with a marker of its own stands on its own; the core runs it into the one above.
+      if (open && to > from && from > 0) {
+        if (map.right[from] !== map.left[from]) found.push({ from, to: from, node: { t: "br", start: 0, end: 0 } });
+        else if (text[from - 1] === " " && map.right[from - 1] < byte) found.push({ from: from - 1, to: from, node: { t: "br", start: 0, end: 0 } });
+      }
+      if (open && to > from && plain(from, to)) {
+        const shown = open[1] !== undefined ? (open[1] === " " ? "☐ " : "☑ ") : open[2] ? "• " : "";
+        found.push({ from, to, node: shown ? { t: "glyph", text: shown, start: 0, end: 0 } : null });
+      }
+      const nested = from < 0 ? map.right.indexOf(byte) : -1;
+      const deep = nested >= 0 ? /^(?:> ?)+/.exec(text.slice(nested))?.[0].length ?? 0 : 0;
+      // A quote in the quote: the core leaves its `>` in the text.
+      if (deep && plain(nested, nested + deep)) {
+        if (nested > 0) found.push({ from: nested, to: nested, node: { t: "br", start: 0, end: 0 } });
+        found.push({ from: nested, to: nested + deep, node: null });
+      }
+      byte += encoder.encode(line).length + 1;
+    }
+  }
+  if (unit.kind === "quote") for (let p = 1; p < text.length; p += 1) {
+    // The same for a line after such a one: at least a space.
+    if (map.right[p] > map.left[p] && decode(bytes, map.left[p], map.right[p]).includes("\n") && !found.some(({ from }) => from === p)) {
+      const spaced = text[p] === " " && decode(bytes, map.right[p], map.left[p + 1]).includes("\n");
+      found.push({ from: p, to: spaced ? p + 1 : p, node: { t: "br", start: 0, end: 0 } });
+    }
+  }
+  const atx = unit.kind === "heading" && /^\s*#/.test(decode(bytes, unit.start, unit.content_start));
+  for (const end of [BLOCK_ID.exec(text), atx ? CLOSING_MARKS.exec(text) : null]) {
+    if (end && end.index + end[0].length === text.length && plain(end.index, text.length)
+      && decode(bytes, map.right[end.index], map.left[text.length]) === end[0]) found.push({ from: end.index, to: text.length, node: null });
+  }
+  if (!found.length) return built;
+  found.sort((a, b) => a.from - b.from || a.to - b.to);
+  const next: CharMap = { ...map, text: "", marks: [], left: [map.left[0]], right: [], containers: map.containers };
+  const pieces: Piece[] = [];
+  /** Every old position's place in the shown text. */
+  const at: number[] = [];
+  const chars = built.pieces.flatMap((piece): { char: string; piece: Piece }[] => piece.kind === "atom" ? [{ char: ATOM, piece }]
+    : piece.text.split("").map((char) => ({ char, piece })));
+  const put = (char: string, piece: Piece, key: string, end: number) => {
+    const last = pieces[pieces.length - 1];
+    if (piece.kind === "text" && last?.kind === "text" && markKey(last.marks) === markKey(piece.marks)) last.text += char;
+    else pieces.push(piece.kind === "text" ? { ...piece, text: char } : piece);
+    next.text += char;
+    next.marks.push(key);
+    next.left.push(map.left[end]);
+    next.right.push(map.right[end]);
+  };
+  next.right.push(map.right[0]);
+  let i = 0;
+  let hashes = -1;
+  for (const reading of [...found, null]) {
+    while (i < (reading ? reading.from : text.length)) {
+      at[i] = next.text.length;
+      put(chars[i].char, chars[i].piece, map.marks[i], i + 1);
+      i += 1;
+    }
+    if (!reading || reading.from < i) continue;
+    // Bold does not reach over the lines of a list in a quote.
+    const layout = unit.kind === "quote" && (reading.node?.t === "br" || (reading.node?.t === "glyph" && /^[☐☑•]/.test(reading.node.text)));
+    const marks = layout ? [] : chars[i].piece.marks ?? [];
+    if (reading.from === reading.to) {
+      // Between two characters: the bytes there become the break.
+      const left = map.left[i];
+      const line = /(?:[ \t]*\r?\n[ \t]*>[ \t]?)+/.exec(decode(bytes, left, map.right[i]));
+      const start = left + (line?.index ?? 0);
+      next.right[next.text.length] = start;
+      put(ATOM, { kind: "atom", node: reading.node!, marks }, atomKey(marks), i);
+      next.left[next.text.length] = line ? start + line[0].length : map.right[i];
+      continue;
+    }
+    for (; i < reading.to; i += 1) at[i] = next.text.length;
+    if (reading.node) put(ATOM, { kind: "atom", node: reading.node, marks }, atomKey(marks), i);
+    else {
+      next.right[next.text.length] = map.right[i];
+      // A marker that opens a quote's line belongs to the break before it: what is typed there goes after it.
+      if (unit.kind === "quote" && (next.text === "" || next.text.endsWith(ATOM) && pieces[pieces.length - 1].kind === "atom"
+        && (pieces[pieces.length - 1] as { node: Inline }).node.t === "br") && !reading.tag) next.left[next.text.length] = map.right[i];
+    }
+    if (atx && i === text.length && !reading.node && CLOSING_MARKS.test(text.slice(reading.from))) hashes = map.right[reading.from];
+  }
+  // Closing marks belong to the heading, not to its text: they never go where the text goes.
+  if (hashes >= 0) next.right[next.text.length] = hashes;
+  at[text.length] = next.text.length;
+  next.containers = map.containers.map((each) => ({ ...each, from: at[each.from], to: at[each.to] }));
+  return { pieces, map: next };
+}
+
+/** The tags hidden between a block's characters, as spans of its text to dress. */
+export function dressed(bytes: Uint8Array, map: CharMap): { from: number; to: number; tag: string }[] {
+  const open: { tag: string; from: number }[] = [];
+  const spans: { from: number; to: number; tag: string }[] = [];
+  map.left.forEach((left, at) => {
+    const right = map.right[at];
+    if (!(right - left > 2)) return;
+    for (const [tag] of decode(bytes, left, right).matchAll(HTML)) {
+      const name = /^<\/?([a-z]+)/i.exec(tag)?.[1].toLowerCase();
+      if (!name) continue;
+      if (tag[1] !== "/") { open.push({ tag: name, from: at }); continue; }
+      const start = open.map((each) => each.tag).lastIndexOf(name);
+      if (start < 0) continue;
+      const [{ from }] = open.splice(start);
+      if (from < at) spans.push({ from, to: at, tag: name });
+    }
+  });
+  return spans;
 }
 
 /**
@@ -1267,7 +1425,12 @@ export function shiftMap(map: CharMap, delta: number): CharMap {
     marks: map.marks,
     left: map.left.map((v) => v + delta),
     right: map.right.map((v) => v + delta),
-    containers: map.containers.map((c) => ({ from: c.from, to: c.to, start: c.start + delta, end: c.end + delta })),
+    containers: map.containers.map((c) => {
+      const moved: Container = { ...c, start: c.start + delta, end: c.end + delta };
+      for (const key of ["syntaxStart", "syntaxEnd", "openEnd", "closeStart"] as const) if (c[key] !== undefined) moved[key] = c[key] + delta;
+      return moved;
+    }),
+    ...(map.cuts ? { cuts: map.cuts.map(({ at, ranges }) => ({ at, ranges: ranges.map(([from, to]): [number, number] => [from + delta, to + delta]) })) } : {}),
   };
 }
 

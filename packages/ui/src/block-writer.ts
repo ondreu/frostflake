@@ -5,7 +5,7 @@
 // parses Markdown: the core reads the result back.
 //
 // Imports only edit-map.ts, so `node --experimental-strip-types` runs it.
-import { ATOM, changes, isAtomKey, markKey, marksOf, type CharMap, type Container, type MarkSpec, type Patch, type UnitLike } from "./edit-map.ts";
+import { ATOM, ATOM_KEY, changes, isAtomKey, markKey, marksOf, type CharMap, type Container, type MarkSpec, type Patch, type UnitLike } from "./edit-map.ts";
 
 export type BlockType = "paragraph" | "heading" | "list_item" | "list_paragraph" | "quote" | "code" | "atom";
 
@@ -497,7 +497,10 @@ function oldPositions(old: string, text: string, oldRaw: (at: number) => string,
 
 /** Writes one block's text at the writer's place and returns the map of what it wrote. */
 function writeText(w: Writer, block: LiveBlock, fresh: boolean): CharMap {
-  const live = { text: block.text, marks: block.marks };
+  // Marks end at a line of a quote's own list: over it they would be read as plain characters.
+  const marks = block.type !== "quote" ? block.marks : block.marks.map((key, i) =>
+    isAtomKey(key) && /^(?:\r?\n|[-*+] (?:\[[ xX]\] )?$)/.test(block.raws?.[i] ?? "") ? ATOM_KEY : key);
+  const live = { text: block.text, marks };
   const source: Source | null = block.map ? { bytes: block.bytes ?? w.base, map: block.map, foreign: block.bytes !== undefined && block.bytes !== w.base } : null;
   const map: CharMap = block.map ? { ...block.map } : { text: "", marks: [], left: [w.cursor], right: [w.cursor], containers: [] };
   const n = map.text.length;
@@ -818,7 +821,7 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
       const gap = decoder.decode(bytes.subarray(start, unit.start));
       w.keep(start, unit.start);
       // An empty item right under a paragraph would underline it into a heading.
-      if (prev.type === "paragraph" && block.type === "list_item" && !block.text.trim() && breaks(gap) < 2 && unit.content_end > unit.content_start) w.put("\n");
+      if ((prev.type === "paragraph" || prev.type === "quote") && block.type === "list_item" && !block.text.trim() && breaks(gap) < 2 && unit.content_end > unit.content_start) w.put("\n");
     } else if (prev) {
       const need = breaksBetween(prev, block);
       let done = false;
@@ -863,7 +866,11 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
       const contentStart = w.at;
       const map = writeText(w, block, !own);
       const contentEnd = w.at;
-      if (own) w.keep(Math.max(w.cursor, unit!.content_end), endOf(bytes, unit!));
+      // A heading keeps the closing marks after its text.
+      const after = unit?.content_end ?? 0;
+      const ends = own && unit!.kind === "heading" ? block.map!.right[block.map!.text.length] : after;
+      const closing = ends < after && /^\s*#+\s*$/.test(decoder.decode(bytes.subarray(ends, after)));
+      if (own) w.keep(Math.max(w.cursor, closing ? ends : after), endOf(bytes, unit!));
       placed.push({ start, contentStart, contentEnd, end: w.at, map });
     }
     prev = block;

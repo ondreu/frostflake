@@ -5,7 +5,7 @@ import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeVi
 import { Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { Fragment, type Node as PMNode, type Mark as PMMark, type ResolvedPos } from "@tiptap/pm/model";
+import { Fragment, type Node as PMNode, type Mark as PMMark, type ResolvedPos, type Schema } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
 import { typeWord } from "./object-props.ts";
@@ -30,7 +30,6 @@ import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
 import { ObjectLinks, ObjectProperties } from "./object-page";
 import { PhoneNoteChips } from "./phone-note";
-import { codeSpanAt, expandToCodeSpans, hasCode, planMark } from "./inline-format-model";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
 import { Icon } from "./icons";
@@ -43,7 +42,7 @@ import { changedEmbed, type EmbedChange } from "./embed-edit";
 import { EmbedActionsContext, EmbedPlaceContext, type EmbedActions, type EmbedPlace } from "./embed-frame";
 import { cellEmbed, embedAddress, embedAt, exactEmbed, type EmbedSpot } from "./embed-spot";
 import {
-  ATOM, ATOM_KEY, atomKey, buildPlain, buildUnit, cellStep, fenceBody, isEmptyDocumentUnits, markKey, shiftMap, tableStep,
+  ATOM, ATOM_KEY, BLOCK_ID, CLOSING_MARKS, buildPlain, dressed, buildUnit, cellStep, fenceBody, isEmptyDocumentUnits, markKey, shiftMap, tableStep,
   type CharMap, type MarkSpec, type Piece, type Step, type TableOp,
 } from "./edit-map";
 import { UNWRITTEN, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap, type BlockType, type DocumentPlan, type LiveBlock, type Placed } from "./block-writer";
@@ -53,6 +52,8 @@ import {
 } from "./block-model";
 import { BlockSelection, blockIndexAt } from "./block-selection";
 import { UndoStack, applyPatches } from "./history";
+import { contentNodes, inlineShortcut, markSpec, plainText, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
+import { CellEditor, type CellTools } from "./cell-editor";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
 import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
@@ -157,6 +158,8 @@ const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is sh
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
 const MERGED_ELSEWHERE = "Merged with changes made elsewhere.";
 const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
+/** Words between hidden HTML tags, dressed as the tags say. */
+const dressKey = new PluginKey<DecorationSet>("html-dress");
 const commentsKey = new PluginKey<DecorationSet>("frostflakeComments");
 const CHANGED_ELSEWHERE = "This part of the note changed elsewhere. The latest version is shown; your text is below.";
 const RECOVERY = "Review the saved recovery versions before editing again.";
@@ -228,27 +231,6 @@ function holds(map: CharMap, unit: Unit): boolean {
   return map.text.length ? map.right.slice(0, -1).some(inside) : inside(map.left[0]);
 }
 
-/** The text, mark keys (one per UTF-16 unit) and atoms' Markdown of a text or code node. */
-function textAndMarks(node: PMNode): { text: string; marks: string[]; raws: Record<number, string> } {
-  let text = "";
-  const marks: string[] = [];
-  const raws: Record<number, string> = {};
-  node.forEach((child) => {
-    const specs = child.marks.map(markSpec);
-    if (child.isText) {
-      const key = markKey(specs);
-      const value = child.text ?? "";
-      for (let i = 0; i < value.length; i += 1) marks.push(key);
-      text += value;
-    } else if (child.type.name === "inlineAtom") {
-      raws[text.length] = String(child.attrs.raw ?? "");
-      text += ATOM;
-      marks.push(atomKey(specs));
-    }
-  });
-  return { text, marks, raws };
-}
-
 /** The editor's facts about a text node, without what is only drawn. */
 function attrsOf(node: PMNode): BlockAttrs {
   const { kind, level, checked, marker, ordered } = node.attrs;
@@ -263,23 +245,14 @@ function alike(read: PMNode, live: PMNode, map: CharMap | null): boolean {
   const b = textAndMarks(live);
   const shown = Array.from(b.text, (_char) => _char).length ? Array.from({ length: b.text.length }, (_unused, i) => i)
     .filter((i) => map?.marks[i] !== UNWRITTEN) : [];
+  // An id or closing marks just typed stay in sight until the note is opened again.
+  const rest = b.text.slice(a.text.length);
+  const ending = rest && b.text.startsWith(a.text) && (BLOCK_ID.test(rest) || (live.attrs.kind === "heading" && CLOSING_MARKS.test(rest)));
+  if (ending) shown.length = a.text.length;
   if (shown.length !== a.text.length) return false;
   return shown.every((at, i) => a.text[i] === b.text[at]
     && (a.marks[i] === b.marks[at] || /\s/.test(a.text[i]))
     && (a.raws[i] === undefined || a.raws[i] === b.raws[at]));
-}
-
-function markSpec(mark: PMMark): MarkSpec {
-  return { type: mark.type.name as MarkSpec["type"], href: mark.attrs.href as string | undefined };
-}
-
-/** An inline node JSON with its byte ranges removed, as the `inlineAtom` attribute stores it. */
-function stripRanges(node: Inline): Record<string, unknown> {
-  const { start: _start, end: _end, ...rest } = node as Inline & Record<string, unknown>;
-  void _start;
-  void _end;
-  if (Array.isArray(rest.children)) rest.children = (rest.children as Inline[]).map(stripRanges);
-  return rest;
 }
 
 /** The visible text of an inline atom, for copying (never written back). */
@@ -480,7 +453,15 @@ class DisplayUnitView implements NodeView {
       label.className = "footnote-label";
       label.textContent = id;
       const body = document.createElement("span");
-      body.textContent = ` ${String(node.attrs.content ?? "")} `;
+      body.append(" ");
+      for (const [text, ...marks] of node.attrs.body as string[][]) {
+        body.append(marks.reduceRight<globalThis.Node>((inner, mark) => {
+          const element = document.createElement(mark === "link" ? "span" : mark);
+          element.append(inner);
+          return element;
+        }, document.createTextNode(text)));
+      }
+      body.append(" ");
       const back = document.createElement("a");
       back.className = "footnote-backref";
       back.href = `#fnref-${id}`;
@@ -526,7 +507,7 @@ type ViewState = {
   parts: PartsContext;
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
-  editCells: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
+  cells: { schema: Schema; onTools: (tools: CellTools | null) => void; undo: () => void; redo: () => void };
   waitForTableWrites: () => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
@@ -571,6 +552,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
+          cellEditor={(open) => <CellEditor {...open} {...view.cells} bytes={view.bytes} ctx={view.parts} />}
           onPlanEdit={view.canWrite ? view.planTable : undefined} embedPlace={embeds(0, cellEmbed)} />
       );
     } else if (kind === "callout") {
@@ -786,7 +768,7 @@ class NoteController {
       atom: true,
       addAttributes() {
         return { kind: { default: "", rendered: false }, hash: { default: "", rendered: false },
-          content: { default: "", rendered: false }, id: { default: "", rendered: false } };
+          content: { default: "", rendered: false }, body: { default: [], rendered: false }, id: { default: "", rendered: false } };
       },
       renderHTML: ({ node }) => ["div", { "data-unit": node.attrs.kind }],
       addNodeView() {
@@ -856,6 +838,13 @@ class NoteController {
       name: "frostflakeHighlight",
       addProseMirrorPlugins() {
         return [new Plugin<DecorationSet>({
+          key: dressKey,
+          state: {
+            init: () => DecorationSet.empty,
+            apply: (tr, set) => (tr.getMeta(dressKey) as DecorationSet | undefined) ?? set.map(tr.mapping, tr.doc),
+          },
+          props: { decorations: (state) => dressKey.getState(state) ?? DecorationSet.empty },
+        }), new Plugin<DecorationSet>({
           key: highlightKey,
           state: {
             init: () => DecorationSet.empty,
@@ -908,7 +897,6 @@ class NoteController {
   private guard(): Plugin {
     return new Plugin({
       props: {
-        handleKeyDown: (_view, event) => this.holdKey(event),
         // A selection that reaches a second block takes whole blocks.
         createSelectionBetween: (view, $anchor, $head) => {
           const a = blockIndexAt($anchor);
@@ -925,6 +913,14 @@ class NoteController {
           return DecorationSet.create(doc, chosen);
         },
         handleDOMEvents: {
+          // Before the editor's own keys: a held key must reach none of them.
+          keydown: (_view, event) => this.holdKey(event),
+          dragstart: (view, event) => {
+            // Selected blocks move by a handle, not as a copy of their text.
+            if (!(view.state.selection instanceof BlockSelection) || (event.target instanceof Element && event.target.closest(".block-grip"))) return false;
+            event.preventDefault();
+            return true;
+          },
           copy: (_view, event) => this.copy(event as ClipboardEvent, false),
           cut: (_view, event) => this.copy(event as ClipboardEvent, true),
           beforeinput: (view, event) => {
@@ -1014,31 +1010,12 @@ class NoteController {
   }
 
   private inlineShortcut(): void {
-    const { state } = this.editor;
-    const { $from } = state.selection;
-    const before = $from.parent.textBetween(0, $from.parentOffset, "", ATOM);
-    const rule = inlineRule(before);
-    if (!rule) return;
-    const { schema } = this.editor;
-    const start = $from.start() + rule.from;
-    const end = $from.pos;
-    const keys = textAndMarks($from.parent).marks.slice(rule.from, $from.parentOffset);
-    if (keys.some(hasCode)) return;
-    const tr = state.tr;
-    if (rule.atom) tr.replaceWith(start, end, schema.nodes.inlineAtom.create({ node: rule.atom.node, raw: rule.atom.raw }));
-    else if (rule.spec) {
-      if (rule.spec.type === "code" && before.slice(rule.from).includes(ATOM)) return;
-      const mark = this.mark(rule.spec);
-      tr.delete(end - rule.close, end);
-      if (rule.spec.type === "code") for (const type of Object.values(schema.marks)) tr.removeMark(start + rule.open, end - rule.close, type);
-      tr.addMark(start + rule.open, end - rule.close, mark).delete(start, start + rule.open);
-      tr.setStoredMarks((state.storedMarks ?? $from.marks()).filter((each) => each.type !== mark.type));
-    }
-    this.local(tr, true);
+    const tr = inlineShortcut(this.editor.state);
+    if (tr) this.local(tr, true);
   }
 
   private mark(spec: MarkSpec): PMMark {
-    return this.editor.schema.marks[spec.type].create(spec.type === "link" ? { href: spec.href ?? "" } : null);
+    return toMark(this.editor.schema, spec);
   }
 
   /** Text as inline nodes, its closed marks and links read as Markdown. */
@@ -1200,6 +1177,8 @@ class NoteController {
 
   /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
   private drop(view: EditorView, event: DragEvent): boolean {
+    // A block dragged by its handle: the note's own drop moves it.
+    if (event.dataTransfer?.types.includes("application/x-frostflake-block")) return true;
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length) {
       // A dropped link (from a browser or a file manager): insert its text,
@@ -1395,53 +1374,27 @@ class NoteController {
     return this.entries[index]?.unit ?? null;
   }
 
+  /** The table cell being edited; the tools work on it while it is open. */
+  cell: CellTools | null = null;
+
   formatMark(name: FormatMark) {
+    if (this.cell) { this.cell.mark(name); return; }
     const { state, view } = this.editor;
     const { selection, schema } = state;
     if (!this.env.canWrite) return;
     const mark = schema.marks[name];
     if (selection instanceof BlockSelection) {
       const texts = this.textRanges(selection);
-      const off = texts.every(([from, to]) => this.wears(from, to, name));
+      const off = texts.every(([from, to]) => wears(this.editor.state.doc, from, to, name));
       const tr = state.tr;
       for (const [from, to] of texts) { if (off) tr.removeMark(from, to, mark); else tr.addMark(from, to, mark.create()); }
       this.local(tr, true);
       return;
     }
     if (!this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
-    // Finding 5: a code span is never split; marks wrap it whole, and code at
-    // a bare caret inside a span removes the span (Obsidian behaviour).
-    const parent = selection.$from.parent;
-    const start = selection.$from.start();
-    const plan = planMark(textAndMarks(parent).marks, name, selection.$from.parentOffset, selection.$to.parentOffset);
-    if (plan.kind === "none") return;
-    const tr = state.tr.setMeta("frostflake", "format");
-    if (plan.kind === "stored") {
-      const marked = Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()));
-      if (marked) tr.removeStoredMark(mark);
-      else tr.addStoredMark(mark.create());
-      view.dispatch(tr);
-      view.focus();
-      return;
-    }
-    const from = start + plan.from;
-    const to = start + plan.to;
-    if (this.wears(from, to, name)) tr.removeMark(from, to, mark);
-    else tr.addMark(from, to, mark.create());
-    this.local(tr, true);
+    const tr = toggleMark(state, name);
+    if (tr) this.local(tr, true);
     view.focus();
-  }
-
-  /** Whether all the text between two positions has a mark; space alone does not count. */
-  private wears(from: number, to: number, name: FormatMark): boolean {
-    let every = true;
-    let any = false;
-    this.editor.state.doc.nodesBetween(from, to, (node, pos) => {
-      if (!node.isInline || (node.isText && !node.text!.slice(Math.max(0, from - pos), to - pos).trim())) return;
-      any = true;
-      if (!node.marks.some((mark) => mark.type.name === name)) every = false;
-    });
-    return any && every;
   }
 
   /** The text of each selected block, as document positions. */
@@ -1454,6 +1407,7 @@ class NoteController {
 
   /** Removes every inline mark from the selection (or the code span at the caret), writing the plain text back. */
   clearMarks(): void {
+    if (this.cell) { this.cell.plain(); return; }
     const { state, view } = this.editor;
     const { selection, schema } = state;
     if (!this.env.canWrite) return;
@@ -1464,17 +1418,9 @@ class NoteController {
       return;
     }
     if (!this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
-    const keys = textAndMarks(selection.$from.parent).marks;
-    const range = selection.empty
-      ? codeSpanAt(keys, selection.$from.parentOffset)
-      : expandToCodeSpans(keys, selection.$from.parentOffset, selection.$to.parentOffset);
-    if (!range || range.from === range.to) return;
-    const start = selection.$from.start();
-    const tr = state.tr.setMeta("frostflake", "format");
-    for (const mark of Object.values(schema.marks)) tr.removeMark(start + range.from, start + range.to, mark);
-    view.dispatch(tr);
+    const tr = plainText(state);
+    if (tr) this.local(tr, true);
     view.focus();
-    void this.flush();
   }
 
   /** The handle's Clear formatting: every inline mark of one text block, written back as plain text. */
@@ -1511,12 +1457,13 @@ class NoteController {
 
   /** The inline marks active at the selection, for the toolbar's pressed states. */
   marksAtSelection(): FormatMark[] {
+    if (this.cell) return this.cell.active();
     const { state } = this.editor;
     const { selection, schema, storedMarks } = state;
     const types: FormatMark[] = ["strong", "em", "del", "code"];
     return types.filter((type) => selection.empty
       ? Boolean(schema.marks[type].isInSet(storedMarks ?? selection.$from.marks()))
-      : this.wears(selection.from, selection.to, type));
+      : wears(this.editor.state.doc, selection.from, selection.to, type));
   }
 
   /** Opens the slash card at the caret without typing a slash. */
@@ -1613,6 +1560,7 @@ class NoteController {
   }
 
   insertLink(address: string, embed: boolean) {
+    if (this.cell) { if (embed) this.cell.insert(`![[${address}]]`); else this.cell.link(address); return; }
     const { state, view } = this.editor;
     const { selection } = state;
     if (embed) { this.insertFormatted(`![[${address}]]`); return; }
@@ -1625,6 +1573,7 @@ class NoteController {
 
   /** Links the selection, or the caret, to a note; selected text stays as the link's text. */
   insertNoteLink(target: string) {
+    if (this.cell) { this.cell.insert(`[[${target}]]`); return; }
     const { doc, selection } = this.editor.state;
     if (!this.env.canWrite || !this.inOneBlock(selection)) return;
     const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]|]/g, " ").trim();
@@ -1764,7 +1713,14 @@ class NoteController {
       const mathTex = mathBlockOf(shownText);
       if (mathTex !== null) return atom({ kind: "math_block", content: mathTex });
       const definition = footnoteDefinition(shownText);
-      if (definition) return atom({ kind: "footnote_definition", content: definition.body, id: definition.id });
+      if (definition) {
+        // Its text as it reads, without the label in front of it.
+        const { pieces } = buildUnit(bytes, unit);
+        const first = pieces[0];
+        const body = (first?.kind === "text" ? [{ ...first, text: first.text.replace(/^\s*\[\^[^\]]+\]:\s*/, "") }, ...pieces.slice(1)] : pieces)
+          .map((piece) => piece.kind === "text" ? [piece.text, ...piece.marks.map((mark) => mark.type)] : [atomLabel(piece.node), ...(piece.marks ?? []).map((mark) => mark.type)]);
+        return atom({ kind: "footnote_definition", content: definition.body, body, id: definition.id });
+      }
     }
     if (TEXT_KINDS.has(unit.kind)) {
       const { pieces, map } = buildUnit(bytes, unit);
@@ -1773,7 +1729,7 @@ class NoteController {
         : "";
       const node = schema.nodes.textUnit.create({
         kind: unit.kind, level: unit.level, checked: unit.task?.checked ?? null, marker, ordered: unit.ordered,
-      }, this.contentNodes(pieces, map, bytes));
+      }, contentNodes(schema, pieces, map, (start, end) => visibleRaw(bytes, start, end)));
       return { node, entry: { kind: "text", unit, lead: null, map, base: node.content } };
     }
     if (unit.kind === "fence") {
@@ -1785,22 +1741,6 @@ class NoteController {
       }
     }
     return atom({ kind: unit.kind });
-  }
-
-  /** Inline nodes for a text unit's pieces: text with marks, and atoms with their own Markdown. */
-  private contentNodes(pieces: Piece[], map: CharMap, bytes: Uint8Array): PMNode[] {
-    const { schema } = this.editor;
-    let at = 0;
-    return pieces.map((piece) => {
-      const marks = (piece.marks ?? []).map((spec) => this.mark(spec));
-      if (piece.kind === "atom") {
-        const raw = visibleRaw(bytes, map.right[at], map.left[at + 1]);
-        at += 1;
-        return schema.nodes.inlineAtom.create({ node: stripRanges(piece.node), raw }, null, marks);
-      }
-      at += piece.text.length;
-      return schema.text(piece.text, marks);
-    });
   }
 
   private live(entry: Entry, node: PMNode, base: Base): LiveBlock {
@@ -2030,9 +1970,25 @@ class NoteController {
       }
       if (tr.selection.$from.depth === 0 && !(tr.selection instanceof BlockSelection)) tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.selection.from, tr.doc.content.size))));
     }
+    if (tr.docChanged) tr.setMeta(dressKey, this.dress(tr));
     if (tr.docChanged || tr.selectionSet) view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
     this.env.changed();
     this.paintHighlight();
+  }
+
+  /** What the HTML tags in the note's text do to the words between them. */
+  private dress(tr: Transaction): DecorationSet {
+    const { bytes, source } = this.base!;
+    const old = dressKey.getState(this.editor.state) ?? DecorationSet.empty;
+    if (!/<[a-z]/i.test(source)) return DecorationSet.empty;
+    let set = old.map(tr.mapping, tr.doc);
+    tr.doc.forEach((node, offset, index) => {
+      const { map, base } = this.entries[index];
+      if (node.type.name !== "textUnit" || !map || !base || !(base === node.content || base.eq(node.content))) return;
+      set = set.remove(set.find(offset + 1, offset + node.nodeSize - 1)).add(tr.doc, dressed(bytes, map)
+        .map(({ from, to, tag }) => Decoration.inline(offset + 1 + from, offset + 1 + to, { nodeName: tag })));
+    });
+    return set;
   }
 
   /** Revisions this editor wrote, and when: the shell hands them back a moment later. */
@@ -2675,6 +2631,12 @@ class NoteController {
     });
   }
 
+  openCell(tools: CellTools | null): void {
+    this.cell = tools;
+    if (tools) this.collapse(1);
+    this.env.changed();
+  }
+
   /** Writes one table cell. */
   editCell(unit: Unit, row: number, column: number, value: string): Promise<void> {
     if (!this.env.canWrite) return Promise.resolve();
@@ -3252,26 +3214,54 @@ class NoteController {
     const range = this.rangeOf(plan.op === "transform" ? plan.unit : plan.units[0]);
     if (!range) return;
     if (plan.op === "transform") this.transform(range, plan.kind);
-    else if (plan.op === "delete") {
-      const { state } = this.editor;
-      const tr = state.tr;
-      this.take(tr, range.first, range.last);
-      if (!tr.doc.childCount) this.insertAt(tr, 0, PARAGRAPH, "");
-      const near = Math.min(range.first, tr.doc.childCount - 1);
-      if (state.selection instanceof BlockSelection) this.caret(tr, tr.doc.child(near).isTextblock ? near : Math.max(0, near - 1), 0);
-      this.local(tr, true);
-    } else if (plan.op === "duplicate") this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
+    else if (plan.op === "delete") this.removeRange(range);
+    else if (plan.op === "duplicate") this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
     else {
       const before = plan.before && this.entries.find((entry) => entry.unit?.start === plan.before!.start && entry.unit.hash === plan.before!.hash);
       const moved = this.entries.slice(range.first, range.last + 1);
       // Between the selected blocks there is nowhere to go to.
       const at = before ? this.entries.indexOf(before) : this.entries.length;
-      if (plan.units.length === 1 && range.last > range.first && at >= range.first && at <= range.last + 1) {
-        this.moveBlocks(at <= range.first ? -1 : 1);
-        return;
-      }
+      if (at >= range.first && at <= range.last + 1) return;
       this.plan(() => ({ op: "move", units: moved.flatMap((entry) => entry.unit ?? []), before: before?.unit ?? null }));
     }
+  }
+
+  private removeRange(range: { first: number; last: number }): void {
+    const { state } = this.editor;
+    const tr = state.tr;
+    this.take(tr, range.first, range.last);
+    if (!tr.doc.childCount) this.insertAt(tr, 0, PARAGRAPH, "");
+    const near = Math.min(range.first, tr.doc.childCount - 1);
+    if (state.selection instanceof BlockSelection) this.caret(tr, tr.doc.child(near).isTextblock ? near : Math.max(0, near - 1), 0);
+    this.local(tr, true);
+  }
+
+  /** Duplicates or deletes the selected blocks, or the one with the caret. */
+  actOnBlocks(action: "duplicate" | "delete"): void {
+    if (!this.env.canWrite) return;
+    const range = this.range();
+    if (action === "delete") this.removeRange(range);
+    else this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
+  }
+
+  /** How many whole blocks are selected. */
+  chosen(): number {
+    const { selection } = this.editor.state;
+    return selection instanceof BlockSelection ? selection.last - selection.first + 1 : 0;
+  }
+
+  canMove(): { up: boolean; down: boolean } {
+    const { first, last } = this.range();
+    return { up: this.entries.slice(0, first).some((entry) => entry.unit), down: this.entries.slice(last + 1).some((entry) => entry.unit) };
+  }
+
+  /** Selecting whole blocks without a keyboard or a mouse. */
+  choose(change: "start" | "more" | "less" | "end"): void {
+    const { first, last } = this.range();
+    if (change === "end") this.collapse(1);
+    else if (change === "start") this.selectBlocks(first, last);
+    else this.selectBlocks(first, Math.min(this.entries.length - 1, Math.max(first, last + (change === "more" ? 1 : -1))));
+    this.env.changed();
   }
 
   private unitsIn({ first, last }: { first: number; last: number }): Unit[] {
@@ -4455,7 +4445,12 @@ export default function RichEditor(props: PreviewProps) {
     unitAt: (pos) => controller.unitAt(pos),
     onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
-    editCells: (unit, cells) => controller.editCells(unit, cells),
+    cells: {
+      schema: controller.editor.schema,
+      onTools: (tools) => controller.openCell(tools),
+      undo: () => { controller.undo(); },
+      redo: () => { controller.redo(); },
+    },
     waitForTableWrites: () => controller.waitForTableWrites(),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
@@ -4653,9 +4648,7 @@ export default function RichEditor(props: PreviewProps) {
     } : undefined,
   };
   const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
-  // The block the caret is in, for the phone's block actions.
-  const caretUnit = phone ? controller.entries[controller.editor.state.selection.$from.index(0)]?.unit : null;
-  const caretBlock = caretUnit ? blocks.findIndex(({ unit }) => unit.start === caretUnit.start && unit.hash === caretUnit.hash) : -1;
+  const chosen = controller.chosen();
 
   return (
     <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
@@ -4749,7 +4742,10 @@ export default function RichEditor(props: PreviewProps) {
           {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
             down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
             facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current}
-            onStep={(plan) => controller.editBlockStructure(plan)}
+            onStep={(plan) => {
+              if (plan.op === "move" && controller.selectedWith(unit)) controller.moveBlocks(plan.before && plan.before.start === blocks[index - 1]?.unit.start ? -1 : 1);
+              else controller.editBlockStructure(plan);
+            }}
             onClearFormatting={facts.marked ? () => controller.clearBlockMarks(unit) : undefined}
             onCopyLink={facts.linkTarget ? () => {
               void navigator.clipboard?.writeText(`[[${facts.linkTarget}]]`)
@@ -4795,13 +4791,11 @@ export default function RichEditor(props: PreviewProps) {
       </div>}
       {phone && (host.cardOnly ? formatting : canWrite && base && <PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
         insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => controller.insertNoteLink(path.replace(/\.md$/i, ""))}
-        indent={(direction) => { controller.tab(direction); }} canMove={{ up: caretBlock > 0, down: caretBlock >= 0 && caretBlock + 1 < blocks.length }}
+        indent={(direction) => { controller.tab(direction); }} canMove={controller.canMove()} selected={chosen}
+        select={(change) => controller.choose(change)}
         blockAction={(action) => {
-          const unit = blocks[caretBlock]?.unit;
-          if (!unit) return;
-          if (action === "duplicate" || action === "delete") controller.editBlockStructure({ op: action, units: [unit] });
-          else if (action === "moveUp" && caretBlock > 0) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock - 1].unit });
-          else if (action === "moveDown" && caretBlock + 1 < blocks.length) controller.editBlockStructure({ op: "move", units: [unit], before: blocks[caretBlock + 2]?.unit ?? null });
+          if (action === "moveUp" || action === "moveDown") controller.moveBlocks(action === "moveUp" ? -1 : 1);
+          else controller.actOnBlocks(action);
         }} />)}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}

@@ -324,7 +324,9 @@ export type Inline =
   | { t: "comment"; text: string; start: number; end: number }
   | { t: "footnote"; id: string; label: string; start: number; end: number }
   | { t: "math"; tex: string; display: boolean; start: number; end: number }
-  | { t: "br"; start: number; end: number };
+  | { t: "br"; start: number; end: number }
+  /** Not from the core: a few characters shown for Markdown or HTML that stands for them. */
+  | { t: "glyph"; text: string; start: number; end: number };
 
 export type Cell = { start: number; end: number; inline: Inline[] };
 
