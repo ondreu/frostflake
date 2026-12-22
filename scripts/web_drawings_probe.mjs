@@ -516,7 +516,7 @@ async function moving() {
     await page.getByRole("button", { name: /^Inbox/ }).first().click();
     await page.getByText(/Switch to EXCALIDRAW/).click();
     await page.getByLabel("File into folder").fill("Hotovo");
-    await page.getByRole("button", { name: "File", exact: true }).click();
+    await page.getByRole("button", { name: "Move", exact: true }).click();
     path = `Hotovo/${file}`;
     await holds();
   });
