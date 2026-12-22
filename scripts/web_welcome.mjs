@@ -261,14 +261,17 @@ try {
   await page.waitForFunction(() => window.pkmSpike?.store);
   const sidebar = page.getByRole("navigation", { name: "Vault", exact: true });
   const newMenu = page.getByRole("menu", { name: "Object types" });
-  await sidebar.getByRole("button", { name: "New", exact: true }).click();
+  await sidebar.getByRole("button", { name: "Choose what to create", exact: true }).click();
   await newMenu.getByRole("menuitem", { name: "New Note", exact: true }).waitFor();
   const entries = await newMenu.getByRole("menuitem").allTextContents();
   assert.equal(entries[0], "New Note", `Note is the default New entry, got ${JSON.stringify(entries)}`);
   assert.ok(entries.every((entry) => /^New /.test(entry)), `every New entry is typed: ${JSON.stringify(entries)}`);
   assert.ok(!entries.includes("New note") && !entries.includes("New folder") && !entries.some((entry) => /Entry/.test(entry)),
     `no untyped note, folder or template entry: ${JSON.stringify(entries)}`);
-  await newMenu.getByRole("menuitem", { name: "New Note", exact: true }).click();
+  await page.keyboard.press("Escape");
+  // The button beside the arrow says what it makes and makes it at once.
+  await sidebar.getByRole("button", { name: "New Note", exact: true }).click();
+  assert.equal(await newMenu.count(), 0, "the New button opens no menu");
   const header = page.locator('.note-header[data-path^="Notes/"]');
   await header.waitFor({ state: "attached" });
   const created = await header.getAttribute("data-path");

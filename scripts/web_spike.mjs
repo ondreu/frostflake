@@ -3730,7 +3730,7 @@ async function objects(kind, url) {
     // Create an object straight from the chosen type: one note, title
     // selected for rename, no title/frontmatter form in between.
     await settings.getByRole("button", { name: "Close settings" }).click();
-    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "Choose what to create", exact: true }).click();
     await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Book", exact: true }).click();
     await page.locator('.note-header[data-path="Books/New Book.md"]').waitFor({ state: "attached" });
     assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0,
@@ -3810,7 +3810,7 @@ async function objects(kind, url) {
     const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const bare = await openPage(fresh, url, kind);
     assert.deepEqual(Object.keys(await exportStore(bare)), []);
-    assert.equal(await bare.getByRole("button", { name: "New object", exact: true }).count(), 0);
+    assert.equal(await bare.getByRole("button", { name: "Choose what to create", exact: true }).count(), 0);
     await bare.getByRole("button", { name: "Settings" }).click();
     const bareSettings = bare.getByRole("region", { name: "Settings" });
     await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();
@@ -3825,7 +3825,7 @@ async function objects(kind, url) {
     assert.match(created["Books/Book.base"].toString("utf8"), /type == "Book"/);
     assert.equal(created[".frostflake/types.json"], undefined);
     await bareSettings.getByRole("button", { name: "Close settings" }).click();
-    await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).waitFor();
+    await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "Choose what to create", exact: true }).waitFor();
     assert.deepEqual(bare.errors, []);
     await fresh.close();
     report.objects.push({ requested: kind, store: page.store.kind });
