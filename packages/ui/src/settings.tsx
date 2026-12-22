@@ -1,3 +1,4 @@
+import { useNotebook } from "./notebook-kind";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
@@ -48,6 +49,8 @@ export type Settings = {
   /** Less movement in the app, also when the device does not ask for it. */
   reduceMotion: boolean;
   propertyPlacement: "side" | "below" | "hidden";
+  /** The same choice in an object notebook, where the properties belong to the object's page. */
+  objectProperties: "side" | "below" | "hidden";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
   /** Show the Inbox view and its sidebar row. */
@@ -77,7 +80,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
-  density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
+  density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side", objectProperties: "below",
   home: "hearth", hearthAmbient: true,
   noteFont: "sans", lineSpacing: "normal", spellcheck: true, reduceMotion: false,
   loadRemote: true,
@@ -626,6 +629,7 @@ function AppearancePage() {
 
 function EditorPage() {
   const { settings, update, lineMode, setLineMode } = useSettings();
+  const objects = useNotebook() === "objects";
   const size = t("settings.textSize", "Text size"), font = t("settings.noteFont", "Note font");
   const leading = t("settings.lineSpacing", "Line spacing"), width = t("settings.lineWidth", "Line width");
   const placement = t("properties.placement", "Properties placement");
@@ -664,8 +668,8 @@ function EditorPage() {
     </SetCard>
     <SetCard title={t("settings.card.writing", "Writing")}>
       <Row title={placement} hint={t("properties.placementHint", "Choose where to show the note’s properties.")}>
-        <Choice label={placement} value={settings.propertyPlacement}
-          onChange={(propertyPlacement) => update({ propertyPlacement })} options={[
+        <Choice label={placement} value={objects ? settings.objectProperties : settings.propertyPlacement}
+          onChange={(place) => objects ? update({ objectProperties: place }) : update({ propertyPlacement: place })} options={[
             { value: "side", label: t("properties.side", "Side panel") },
             { value: "below", label: t("properties.below", "Below title") },
             { value: "hidden", label: t("properties.hidden", "Hidden") },

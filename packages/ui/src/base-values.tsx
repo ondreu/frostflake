@@ -4,9 +4,9 @@ import {
   toneOf, weekdayLabel, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
 import { cellParts } from "./display-copy.ts";
-import type { Json, NoteHost } from "./host";
+import type { Json, NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
-import { Icon, type IconName } from "./icons";
+import { Icon, iconFor, type IconName } from "./icons";
 import { relativeDate } from "./units";
 
 // How one property value looks in every layout, and the control that edits it.
@@ -21,7 +21,9 @@ export function Pill({ value }: { value: string }) {
 }
 
 /** A value as it reads: a pill, a date, chips, links or plain text. */
-export function Value({ value, kind, relative, onOpen, onUrl }: {
+export function Value({ value, kind, relative, onOpen, onUrl, stars }: {
+  /** The most stars a number property shows. */
+  stars?: number;
   value: Json | undefined; kind: ValueKind; relative: boolean; onOpen: (path: string) => void; onUrl?: (url: string) => void;
 }): ReactNode {
   if (isBlank(value)) return null;
@@ -31,6 +33,7 @@ export function Value({ value, kind, relative, onOpen, onUrl }: {
       : <span key={index} className="bv-chip">{typeof item === "object" ? JSON.stringify(item) : String(item)}</span>)}</span>;
   }
   if (typeof value === "boolean") return <span>{value ? t("common.yes", "Yes") : t("common.no", "No")}</span>;
+  if (stars && typeof value === "number" && value >= 0 && value <= stars) return <Stars value={value} of={stars} />;
   if (typeof value === "number") return <span className="bv-num">{numberLabel(value)}</span>;
   if (typeof value === "object") return <span className="bv-faint">{t("bases.fields", "{count} fields", { count: Object.keys(value!).length })}</span>;
   const text = String(value);
@@ -47,6 +50,24 @@ export function Value({ value, kind, relative, onOpen, onUrl }: {
       {text.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</button>;
   }
   return kind === "choice" ? <Pill value={text} /> : <span className="bv-text">{text}</span>;
+}
+
+/** A rating; half stars and other numbers in between read as the number they are. */
+export function Stars({ value, of }: { value: number; of: number }) {
+  if (!Number.isInteger(value)) return <span className="bv-num">{numberLabel(value)}</span>;
+  return <span className="bv-stars" role="img" aria-label={t("objects.starsOf", "{value} of {of}", { value, of })}>
+    {Array.from({ length: of }, (_, index) => <Icon key={index} name="star" className={index < value ? "on" : undefined} />)}</span>;
+}
+
+function StarsEditor({ of, value, onSave }: { of: number; value: Json | undefined; onSave: (value: Json) => void }) {
+  const now = typeof value === "number" ? value : 0;
+  return <div className="bv-menu">
+    <div className="bv-stars bv-star-picker" role="group">{Array.from({ length: of }, (_, index) => <button key={index} type="button" aria-pressed={index + 1 === now}
+      data-autofocus={index + 1 === (now || 1) || undefined} aria-label={t("objects.starsOf", "{value} of {of}", { value: index + 1, of })} onClick={() => onSave(index + 1)}>
+      <Icon name="star" className={index < now ? "on" : undefined} /></button>)}</div>
+    {!isBlank(value) && <button type="button" className="bv-item bv-faint" onClick={() => onSave(null)}>
+      <Icon name="x" /><span className="bv-item-label">{t("common.clear", "Clear")}</span></button>}
+  </div>;
 }
 
 /** The control for a cell: the property's kind, unless this value is of another. */
@@ -77,11 +98,12 @@ export function ValueEditor({ host, choice, kind, value, onSave, flush }: {
   /** Set to what a click outside should do. */
   flush: { current: (() => void) | null };
 }) {
+  if (choice.stars && kind === "number" && (isBlank(value) || Number.isInteger(value))) return <StarsEditor of={choice.stars} value={value} onSave={onSave} />;
   switch (kind) {
     case "date": case "datetime": return <DateEditor value={value} time={kind === "datetime"} onSave={onSave} flush={flush} />;
     case "choice": return <ChoiceEditor name={choice.name} options={choice.values} value={isBlank(value) ? null : String(value)} onSave={onSave} />;
     case "tags": case "list": return <ListEditor name={choice.name} options={choice.values} value={value} onSave={onSave} flush={flush} />;
-    case "link": return <LinkEditor host={host} name={choice.name} value={value} onSave={onSave} />;
+    case "link": return <LinkEditor host={host} name={choice.name} target={choice.target} value={value} onSave={onSave} />;
     case "checkbox":
       return <div className="bv-menu">
         <PickRow label={t("common.yes", "Yes")} on={value === true} onClick={() => onSave(true)} />
@@ -197,9 +219,12 @@ function ListEditor({ name, options, value, onSave, flush }: {
   </div>;
 }
 
-function LinkEditor({ host, name, value, onSave }: { host: NoteHost; name: string; value: Json | undefined; onSave: (value: Json) => void }) {
+function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; name: string; target?: ObjectType; value: Json | undefined; onSave: (value: Json) => void }) {
   const [text, setText] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
+  const [every, setPaths] = useState<string[]>([]);
+  // A link to a type offers that type's objects; without a folder of its own, every note.
+  const folder = target && target.folder && !target.folder.includes("{{") ? `${target.folder}/` : "";
+  const paths = folder ? every.filter((path) => path.startsWith(folder) && !path.slice(folder.length).includes("/")) : every;
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let live = true;
@@ -212,28 +237,30 @@ function LinkEditor({ host, name, value, onSave }: { host: NoteHost; name: strin
     .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
     .slice(0, 30);
   // A name two notes share is linked by its whole path.
-  const link = (path: string) => paths.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length > 1
+  const link = (path: string) => every.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length > 1
     ? `[[${path.replace(/\.md$/i, "")}|${leaf(path)}]]` : `[[${leaf(path)}]]`;
   const create = async () => {
     try {
-      const made = await host.createNote!({ title: text.trim(), folder: "" });
+      const made = target && host.createObject ? await host.createObject({ type: target.name, title: text.trim() })
+        : await host.createNote!({ title: text.trim(), folder: "" });
       onSave(`[[${leaf(made.path)}]]`);
     } catch (error) {
       setProblem((error as { message?: string } | null)?.message ?? t("bases.noteFailed", "The note could not be created."));
     }
   };
   return <div className="bv-menu" onKeyDown={arrows}>
-    <input autoFocus data-autofocus aria-label={name} value={text} placeholder={t("bases.findNote", "Find a note…")}
+    <input autoFocus data-autofocus aria-label={name} value={text} placeholder={target ? t("objects.findOrCreate", "Find or add…") : t("bases.findNote", "Find a note…")}
       onChange={(event) => setText(event.currentTarget.value)}
       onKeyDown={(event) => { if (event.key === "Enter" && shown[0]) { event.preventDefault(); onSave(link(shown[0])); } }} />
     <div className="bv-list">
       {!isBlank(value) && !query && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />}
       {shown.map((path) => <button key={path} type="button" className="bv-item" title={path} onClick={() => onSave(link(path))}>
-        <Icon name="file" /><span className="bv-item-label">{leaf(path)}</span>
-        {path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
+        <Icon name={target ? iconFor(target.icon) : "file"} /><span className="bv-item-label">{leaf(path)}</span>
+        {!folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
       {query && host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query) && <button type="button" className="bv-item"
         onClick={() => void create()}><Icon name="plus" />
-        <span className="bv-item-label">{t("bases.createNoteNamed", "Create note “{name}”", { name: text.trim() })}</span></button>}
+        <span className="bv-item-label">{target ? t("objects.createNamed", "New {type} “{name}”", { type: target.name.toLowerCase(), name: text.trim() })
+          : t("bases.createNoteNamed", "Create note “{name}”", { name: text.trim() })}</span></button>}
     </div>
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
     {!isBlank(value) && <button type="button" className="bv-item bv-faint" onClick={() => onSave(null)}>

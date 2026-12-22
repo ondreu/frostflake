@@ -271,6 +271,7 @@ export const tauriHost: NoteHost = {
     return page.pinned;
   },
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
+  createTypeTemplate: (typeName, name) => invoke("create_type_template", { typeName, name }),
   ensureObjectBase: (typeName) => invoke("ensure_object_base", { typeName }),
   createNote: ({ templatePath, ...request }: CreateNoteRequest) => invoke<NoteReceipt>("create_note", {
     request: { ...request, template_path: templatePath },

@@ -1,3 +1,4 @@
+import { useNotebook } from "./notebook-kind";
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
 import type { BacklinkContext, FileInfo, FileKind, NoteHost, Properties } from "./host";
@@ -125,7 +126,8 @@ export function PanelSection({ id, title, count, label, busy, children }: {
 export function PropertiesSection(props: { target: (element: HTMLDivElement | null) => void }
   | { host: NoteHost; source: string }) {
   const { settings } = useSettings();
-  if (settings.propertyPlacement !== "side") return null;
+  const objects = useNotebook() === "objects";
+  if ((objects ? settings.objectProperties : settings.propertyPlacement) !== "side") return null;
   return (
     <PanelSection id="properties" title={t("panel.properties", "Properties")}>
       {"target" in props ? <div ref={props.target} className="properties-target" />

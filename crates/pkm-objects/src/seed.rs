@@ -76,6 +76,25 @@ pub fn seed_plan(today: &str) -> Vec<SeedFile> {
     files
 }
 
+/// The kinds of the starting properties. A template holds an empty date like
+/// an empty text, so without this a new Book's `finished` reads as text.
+fn kind_registry() -> String {
+    let mut text: Option<String> = None;
+    for kind in crate::object_notebook_types().types() {
+        for property in &kind.properties {
+            let word = crate::schema::property_kind_registry_word(property.kind);
+            if word != "text" {
+                text = Some(crate::schema::set_property_type_text(
+                    text.as_deref(),
+                    &property.key,
+                    Some(word),
+                ));
+            }
+        }
+    }
+    text.unwrap_or_else(|| "{}\n".into())
+}
+
 /// The object notebook's mandatory marker and, when selected, starter files.
 pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
     use crate::notebook::{NOTEBOOK_PATH, NotebookKind, OBJECT_NOTEBOOK_MARKER};
@@ -95,11 +114,19 @@ pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
             path: kind.template.clone(),
             bytes: template.into_bytes(),
         });
+        let mut base = crate::plan_type_base(kind);
+        if kind.name == "Book" {
+            base.push_str(READ_THIS_YEAR);
+        }
         files.push(SeedFile {
             path: kind.base.clone(),
-            bytes: crate::plan_type_base(kind).into_bytes(),
+            bytes: base.into_bytes(),
         });
     }
+    files.push(SeedFile {
+        path: ".obsidian/types.json".into(),
+        bytes: kind_registry().into_bytes(),
+    });
     if starter_content {
         for mut file in seed_plan(today) {
             let path = file.path.as_str();
@@ -133,6 +160,20 @@ pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
     }
     files
 }
+
+/// A saved view the Book overview starts with.
+const READ_THIS_YEAR: &str = "  - type: table
+    name: Read this year
+    filters: 'finished.year == today().year'
+    order:
+      - file.name
+      - author
+      - rating
+      - finished
+    sort:
+      - property: finished
+        direction: DESC
+";
 
 const INBOX_BASE: &str = "\
 filters:

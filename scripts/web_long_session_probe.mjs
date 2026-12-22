@@ -238,6 +238,11 @@ const step = async (name, fn) => {
 const objectsNav = (page) => page.getByRole("navigation", { name: "Objects" });
 const openObjectRow = async (page, row) => {
   const nav = objectsNav(page);
+  for (const fold of ["empty", "files"]) {
+    if (await nav.locator(`[data-object-row="${row}"]`).isVisible()) break;
+    const summary = nav.locator(`details[data-fold="${fold}"]:not([open]) > summary`);
+    if (await summary.count()) await summary.click();
+  }
   await nav.locator(`[data-object-row="${row}"]`).click({ timeout: 5000 });
   return nav;
 };
@@ -287,14 +292,13 @@ const addPropertyAndUndo = async (page, cycle) => {
   await page.getByRole("button", { name: "Settings" }).first().click({ timeout: 5000 });
   const settings = page.getByRole("region", { name: "Settings" });
   await settings.getByRole("button", { name: "Objects", exact: true }).click({ timeout: 5000 });
-  const editor = settings.getByRole("region", { name: "Properties of a type" });
-  await editor.waitFor({ timeout: 6000 });
-  await editor.getByLabel("Type", { exact: true }).selectOption("Task");
-  await editor.getByLabel("New property name").fill(`probe${cycle}`);
-  await editor.getByLabel("New property kind").selectOption("number");
-  await editor.getByRole("button", { name: "Add property" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add a property to Task" });
-  await dialog.locator("[data-schema-apply]").click({ timeout: 6000 });
+  await settings.locator(".type-settings .bv-menu").getByRole("button", { name: /^Task/ }).click({ timeout: 6000 });
+  const editor = settings.locator('[data-type-panel="Task"]');
+  await editor.locator("[data-add-property]").click({ timeout: 6000 });
+  const dialog = page.getByRole("dialog", { name: "Add a property" });
+  await dialog.locator("[data-property-name]").fill(`probe${cycle}`);
+  await dialog.locator(".type-look select").selectOption("number");
+  await dialog.locator("[data-property-save]").click({ timeout: 6000 });
   await editor.locator("[data-schema-undo]").waitFor({ timeout: 6000 });
   await editor.locator("[data-schema-undo]").click();
   await page.getByRole("button", { name: "Close settings" }).first().click({ timeout: 5000 });

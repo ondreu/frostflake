@@ -8,6 +8,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
+import { typeWord } from "./object-props.ts";
 import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 
 /** One-time table calculations stay with their table, not in Comments. */
@@ -28,6 +29,7 @@ import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
+import { ObjectLinks, ObjectProperties } from "./object-page";
 import { PhoneNoteChips } from "./phone-note";
 import { codeSpanAt, expandToCodeSpans, planMark } from "./inline-format-model";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
@@ -109,6 +111,8 @@ function mentionQuery(before: string): { from: number; query: string } | null {
 
 /** What the React shell passes in on every render. */
 type Env = {
+  /** The note is a template: the words shown for {{title}} and {{date}}. */
+  blanks?: Record<string, string>;
   host: NoteHost;
   canWrite: boolean;
   /** Stable vault identity from the host; scopes unload-safe device storage. */
@@ -836,7 +840,29 @@ class NoteController {
         })];
       },
     });
-    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments];
+    // A template's {{title}} reads as what will stand there. Only its look changes, never the text.
+    const blanks = Extension.create({
+      name: "frostflakeBlanks",
+      addProseMirrorPlugins() {
+        return [new Plugin({
+          props: {
+            decorations: (state) => {
+              const words = ctl.env.blanks;
+              if (!words) return null;
+              const found: Decoration[] = [];
+              state.doc.descendants((node, pos) => {
+                for (const match of (node.isText && node.text || "").matchAll(/\{\{\s*(\w+)\s*\}\}/g)) {
+                  const says = words[match[1]];
+                  if (says) found.push(Decoration.inline(pos + match.index, pos + match.index + match[0].length, { class: "template-blank", "data-says": says }));
+                }
+              });
+              return DecorationSet.create(state.doc, found);
+            },
+          },
+        })];
+      },
+    });
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, blanks];
   }
 
   /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
@@ -4123,7 +4149,12 @@ export default function RichEditor(props: PreviewProps) {
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
 
+  const templateType = props.objects?.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
   const env: Env = {
+    blanks: templateType && {
+      title: t("objects.blankTitle", "The name of the new {type} goes here", { type: typeWord(templateType) }),
+      date: t("objects.blankDate", "the day it is made"),
+    },
     host, canWrite, vaultKey, onNote, onStatus, onRecovery, onFilesImported,
     onMermaidInserted: (index) => {
       // The save is async; wait for the fence to land before opening the
@@ -4169,6 +4200,11 @@ export default function RichEditor(props: PreviewProps) {
   };
   const [controller] = useState(() => new NoteController(env));
   controller.env = env;
+  // The types can arrive after the text: draw the template's words then.
+  const isTemplate = !!templateType;
+  useEffect(() => {
+    if (isTemplate && !controller.editor.isDestroyed) controller.editor.view.dispatch(controller.editor.state.tr.setMeta("frostflake", "local").setMeta("addToHistory", false));
+  }, [controller, isTemplate]);
   const lastActivation = useRef(activation);
   useLayoutEffect(() => {
     if (activation !== lastActivation.current) {
@@ -4417,8 +4453,14 @@ export default function RichEditor(props: PreviewProps) {
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
   const showCard = base !== null && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
-  const propertiesInSide = settings.propertyPlacement === "side" && props.propertiesTarget !== undefined;
-  const propertyCard = showCard && settings.propertyPlacement !== "hidden" && (
+  // An object's page: its type's properties, in place, and what links to it.
+  const objectType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
+  const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties}
+    propertyTypes={propertyTypes} canWrite={canWrite} relativeDates={settings.relativeDates} onEdit={(edit) => controller.editProperties(edit)}
+    onOpen={(path) => openPath(path)} onTypeChanged={props.objects!.onTypeChanged && ((said) => void controller.flush().then(() => props.objects!.onTypeChanged!(said)))} /> : null;
+  const placement = props.objects ? settings.objectProperties : settings.propertyPlacement;
+  const propertiesInSide = placement === "side" && props.propertiesTarget !== undefined;
+  const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter">{objectPage}</div> :
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
       {properties && <PropertiesCard properties={properties} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
@@ -4454,7 +4496,7 @@ export default function RichEditor(props: PreviewProps) {
   const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phoneType = phone ? declaredObjectType : null;
-  const phoneChips = phone && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
+  const phoneChips = phone && !objectPage && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
     type={phoneType} onType={props.onChangeType} /> : null;
   const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
   // Finding 9: comments float beside the text, level with their anchors (a
@@ -4665,16 +4707,17 @@ export default function RichEditor(props: PreviewProps) {
         {properties?.properties?.length === 0 && <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>}
         {propertyCard}
       </>, props.propertiesTarget) : null)
-        : phone || !propertyCard || titleBlock ? null : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
+        : (phone && !objectPage) || !propertyCard || titleBlock ? null : objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       {!titleBlock && phoneChips}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
+        {objectType && !host.cardOnly && <ObjectLinks host={host} path={note.path} type={objectType} types={props.objects!.types} refresh={taskRefresh} canWrite={canWrite} onOpen={(path) => openPath(path)} onStatus={onStatus} />}
       </ViewContext.Provider>
       {/* The note's title (its first # heading) stays above the properties. */}
-      {titleBlock && propertyCard && !propertiesInSide && !phone && createPortal(
+      {titleBlock && propertyCard && !propertiesInSide && (!phone || objectPage) && createPortal(
         <div className="block-controls props-after-title" contentEditable={false}>
-          <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>
+          {objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
         </div>, titleBlock)}
       {titleBlock && phoneChips && createPortal(phoneChips, titleBlock)}
       {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
