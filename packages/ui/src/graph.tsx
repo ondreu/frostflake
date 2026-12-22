@@ -8,6 +8,7 @@ import {
 } from "./graph-look";
 import { Icon } from "./icons";
 import { stillness } from "./motion";
+import { useDarkMode, useSettings } from "./settings";
 import { t } from "./i18n";
 import "./graph.css";
 
@@ -60,6 +61,8 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const followRef = useRef(true);
   const legendRef = useRef<HTMLDivElement | null>(null);
   const dirtyRef = useRef(true);
+  const { settings } = useSettings();
+  const dark = useDarkMode();
   /** Where a button sends the camera; the picture glides there. */
   const goalRef = useRef<Camera | null>(null);
   const placesRef = useRef(new Map<string, Point>());
@@ -141,7 +144,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   // What the animation reads; a new value is drawn on the next frame.
   const viewRef = useRef({ look, hover, neighbours, similar, groups, slots, shownGroup });
   viewRef.current = { look, hover, neighbours, similar, groups, slots, shownGroup };
-  useEffect(() => { dirtyRef.current = true; }, [look, hover, similar, slots, shownGroup]);
+  useEffect(() => { dirtyRef.current = true; }, [look, hover, similar, slots, shownGroup, settings, dark]);
 
   useEffect(() => {
     if (graph) onSummary?.({ notes: graph.nodes.length, links: graph.edges.length, similar: similar.length });
