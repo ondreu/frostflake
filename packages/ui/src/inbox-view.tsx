@@ -5,7 +5,7 @@ import { errorMessage, type NoteHost, type ObjectType } from "./host";
 // An object notebook's Inbox (Convert, Append, Mark processed) loads on demand.
 const ObjectInbox = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ObjectInbox })));
 import { Icon } from "./icons";
-import { withDrawingSaved } from "./drawing-model";
+import { afterMove, withDrawingSaved } from "./drawing-model";
 import { t } from "./i18n";
 import {
   captureBody, inboxGroups, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
@@ -96,8 +96,16 @@ export function processInboxNote(
 ): Promise<{ path: string; processed: boolean }> {
   // A drawing just drawn in is saved first.
   return withDrawingSaved(note.path, async () => {
-    const { path, processed } = await processSaved(host, note, processing, folder);
-    return { path, processed };
+    try {
+      const { path, processed } = await processSaved(host, note, processing, folder);
+      return { path, processed };
+    } catch (error) {
+      // Archiving moves the file and then marks it: it may have moved before it failed.
+      const plan = planProcess(note, processing, folder);
+      const there = (path: string) => host.readNote(path).then(() => true, () => false);
+      if (plan.kind !== "edit" && !(await there(note.path)) && await there(plan.newPath)) throw afterMove(error, plan.newPath);
+      throw error;
+    }
   });
 }
 

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SCENE_SOURCE, createDrawing, drawingAttemptName, drawingName, initialScene, isDrawingPath, joinPath,
-  drawingNameFor, dropKeptDrawings, holdDrawing, keepDrawing, keptDrawing, keptState, newDrawingName, parseScene, pictureBackground, pictureParts, sceneForSave, setDrawingVault, withDrawingDeleted, withDrawingSaved, withFolderSaved,
+  drawingNameFor, afterMove, dropKeptDrawings, holdDrawing, keepDrawing, keptDrawing, keptState, newDrawingName, parseScene, pictureBackground, pictureParts, sceneForSave, setDrawingVault, withDrawingDeleted, withDrawingSaved, withFolderSaved,
 } from "../src/drawing-model.ts";
 import type { Snapshot } from "../src/host.ts";
 
@@ -168,6 +168,24 @@ test("a kept copy follows a move or a folder's move, and nothing stays under the
   await assert.rejects(withDrawingSaved("C/B/a.excalidraw.md", async () => { throw new Error("taken"); }));
   await assert.rejects(withFolderSaved("C", "D", async () => { throw new Error("taken"); }));
   assert.deepEqual(keptDrawing("v", "C/B/a.excalidraw.md"), COPY);
+});
+
+test("a move that fails after the file has moved takes the kept copy and the open drawing along", async () => {
+  deviceStorage();
+  setDrawingVault("v");
+  keepDrawing("v", "A/a.excalidraw.md", COPY);
+  let open: unknown = "A/a.excalidraw.md";
+  const release = holdDrawing("A/a.excalidraw.md", async (change) => { open = await change(); });
+  const late = { kind: "failed", code: "link_update_failed", message: "The links could not be updated." };
+  await assert.rejects(withDrawingSaved("A/a.excalidraw.md", async () => { throw afterMove(late, "B/a.excalidraw.md"); }),
+    (error) => error === late);
+  release();
+  assert.deepEqual(open, { path: "B/a.excalidraw.md" });
+  assert.equal(keptDrawing("v", "A/a.excalidraw.md"), null, "nothing stays under the old path");
+  assert.deepEqual(keptDrawing("v", "B/a.excalidraw.md"), COPY);
+  // The same for a delete whose file is in the Trash already.
+  await assert.rejects(withDrawingDeleted("B/a.excalidraw.md", async () => { throw afterMove({ ...late }, ".trash/a.excalidraw.md"); }));
+  assert.equal(keptDrawing("v", "B/a.excalidraw.md"), null);
 });
 
 test("deleting a drawing, a folder or a vault deletes its kept copies and no others", async () => {

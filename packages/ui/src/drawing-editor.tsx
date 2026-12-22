@@ -211,7 +211,10 @@ export function DrawingEditor({ host, note, canWrite, vaultKey, title, back, onN
           current.current = read?.source === saved.source ? read : { ...saved, path: moved.path };
         }
         // A copy kept meanwhile goes to the new place, or away when all is saved.
-        if (kept.current !== null && kept.current !== moved.path && (!unsaved() || !keep())) dropKept();
+        if (kept.current !== null && kept.current !== moved.path) {
+          // Without room for it at the new place it stays, rather than lose the drawing.
+          if (unsaved()) keep(); else dropKept();
+        }
       });
       chain.current = done.then(() => {}, () => {});
       return done;
