@@ -1605,59 +1605,26 @@ pub(crate) fn key_spans(source: &str, body: &Range<usize>) -> Vec<(String, Range
 }
 
 /// The `# comment` at the end of a key's first line, with the spaces before
-/// it. A `#` inside quotes or without a space before it is part of the value.
+/// it. The YAML scanner decides what is one: without a comment the key and
+/// its value read the same.
 pub(crate) fn key_comment<'a>(source: &'a str, span: &Range<usize>) -> Option<&'a str> {
     let line = front::content(source, &front::line_ranges(source, span.clone()).next()?);
-    let mut quote = None;
-    let mut before = ' ';
-    // A quote opens only where a key or a value starts, so "it's" and
-    // `Smith, "Bob` are plain text. In `[...]` and `{...}` a value also
-    // starts after a comma, a bracket or a key.
-    let mut starts = true;
-    let mut in_value = false;
-    let mut in_flow = false;
-    // `!tag` and `&anchor` stand before the value they belong to.
-    let mut in_tag = false;
-    let mut chars = line.char_indices();
-    while let Some((at, char)) = chars.next() {
-        let rest = &line[at + char.len_utf8()..];
-        let space = matches!(char, ' ' | '\t');
-        if let Some(open) = quote {
-            if (open == '"' && char == '\\')
-                || (open == '\'' && char == '\'' && rest.starts_with('\''))
-            {
-                chars.next();
-            } else if char == open {
-                quote = None;
-            }
-        } else if char == '#' && matches!(before, ' ' | '\t') {
-            return Some(&line[line[..at].trim_end().len()..]);
-        } else if starts && matches!(char, '"' | '\'') {
-            quote = Some(char);
-            starts = false;
-        } else if char == ':'
-            && (!in_value || in_flow)
-            && (rest.is_empty()
-                || rest.starts_with([' ', '\t'])
-                || (in_flow && matches!(before, '"' | '\'')))
-        {
-            in_value = true;
-            starts = true;
-        } else if (in_flow && char == ',') || ((starts || in_flow) && matches!(char, '[' | '{')) {
-            in_flow = true;
-            starts = true;
-        } else if starts && matches!(char, '!' | '&') {
-            in_tag = true;
-            starts = false;
-        } else if space && in_tag {
-            in_tag = false;
-            starts = true;
-        } else if !(space || (char == '-' && !in_value && rest.starts_with(' '))) {
-            starts = false;
-        }
-        before = char;
-    }
-    None
+    let entry = &source[span.clone()];
+    let mut whole = None;
+    line.match_indices('#')
+        .filter(|(at, _)| line[..*at].ends_with([' ', '\t']))
+        .find(|(at, _)| {
+            let whole = whole.get_or_insert_with(|| yaml_tokens(entry));
+            whole.is_some()
+                && *whole == yaml_tokens(&format!("{}{}", &line[..*at], &entry[line.len()..]))
+        })
+        .map(|(at, _)| &line[line[..at].trim_end().len()..])
+}
+
+fn yaml_tokens(text: &str) -> Option<Vec<yaml_rust2::scanner::TokenType>> {
+    let mut scanner = yaml_rust2::scanner::Scanner::new(text.chars());
+    let tokens = scanner.by_ref().map(|token| token.1).collect();
+    scanner.get_error().is_none().then_some(tokens)
 }
 
 /// Sets and removes top-level frontmatter keys while keeping every other
@@ -2411,6 +2378,13 @@ mod tests {
             ("a: {\"b\":\"c # d\", e: 'f # g'} # map", "a: 2 # map"),
             ("a: [it's, \"b # c\"] # list", "a: 2 # list"),
             ("a: !!str \"b # c\" # tag", "a: 2 # tag"),
+            ("a: {\"k\" :'v # c'} # real", "a: 2 # real"),
+            ("a: {[b]:'v # c'} # real", "a: 2 # real"),
+            ("a: &x['b # c'] # real", "a: 2 # real"),
+            ("a: b [\"x # y\"] # real", "a: 2 # y\"] # real"),
+            ("a: [x, # first\r\n  y]", "a: 2 # first"),
+            ("a: 'x # y\r\n  z'", "a: 2"),
+            ("a: | # text\r\n  x # y", "a: 2 # text"),
             ("a: # empty", "a: 2 # empty"),
             ("a: # items\r\n  - x", "a: 2 # items"),
         ] {
