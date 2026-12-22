@@ -1,11 +1,11 @@
 {
-  "linux-appimage": { "download": 115000000 },
-  "linux-deb": { "download": 37000000 },
-  "linux-binary": { "download": 74000000 },
-  "windows-setup": { "download": 26000000 },
-  "windows-binary": { "download": 86000000 },
-  "android-aarch64": { "download": 40000000, "installed": 120000000 },
-  "android-x86_64": { "download": 42000000, "installed": 125000000 },
-  "web-zip": { "download": 11300000 },
-  "web": { "download": 10100000, "installed": 30000000 }
+  "linux-appimage": { "download": 111000000 },
+  "linux-deb": { "download": 34200000 },
+  "linux-binary": { "download": 73200000 },
+  "windows-setup": { "download": 24200000 },
+  "windows-binary": { "download": 80800000 },
+  "android-aarch64": { "download": 32500000, "installed": 97000000 },
+  "android-x86_64": { "download": 35000000, "installed": 112000000 },
+  "web-zip": { "download": 10800000 },
+  "web": { "download": 9600000, "installed": 30000000 }
 }
