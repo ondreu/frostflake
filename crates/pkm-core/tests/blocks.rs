@@ -329,3 +329,20 @@ fn the_golden_corpus_matches_its_json() {
     let expected = std::fs::read_to_string(dir.join("blocks.json")).unwrap();
     assert_eq!(preview_free(&json), preview_free(&expected));
 }
+
+/// Each unit is read from its own nodes: walking the whole tree for every
+/// unit took minutes here.
+#[test]
+fn a_very_long_note_is_read_in_seconds() {
+    let mut note = String::new();
+    for n in 0..20_000 {
+        note.push_str(&format!(
+            "Paragraph {n} with **bold** and [[Link {n}]].\n\n"
+        ));
+    }
+    note.push_str("| a | b |\n|:--|--:|\n| [[x]] | y |\n");
+    let start = std::time::Instant::now();
+    let json = pkm_core::blocks::blocks_json(&note);
+    assert!(json.contains("Paragraph 19999") && json.ends_with(r#""aligns":["left","right"]}]"#));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
