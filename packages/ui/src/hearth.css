@@ -30,7 +30,7 @@
   --hearth-tint: #e3a15c17;
 }
 .hearth[data-glacier="true"][data-dark="true"] {
-  --hearth-canvas: #192229;
+  --hearth-canvas: var(--color-canvas);
   --hearth-surface: #292e2e;
   --hearth-border: #50443a;
   --hearth-boundary: #96806b;
@@ -126,6 +126,9 @@
   min-width: 0;
   z-index: 3;
 }
+/* What the page holds decides where its head stands, so both come in together. */
+.hearth-header, .hearth-scroll { transition: opacity var(--motion-normal) var(--ease-ui); }
+.hearth[data-loading] :is(.hearth-header, .hearth-scroll) { opacity: 0; transition: none; }
 .hearth-brand { display: flex; align-items: center; gap: 10px; }
 .hearth-brand img { width: 32px; height: 32px; flex: none; }
 .hearth .hearth-brand h1 { margin: 0; font: 650 24px/1.2 Inter, system-ui, sans-serif; color: var(--hearth-ink); }

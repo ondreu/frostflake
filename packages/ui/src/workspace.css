@@ -550,7 +550,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .quiet-welcome footer { text-align: center; padding-bottom: var(--space-3); }
 /* A step takes the place of the choices: the same column, under the same mark. */
 .welcome-home { display: grid; gap: var(--space-4); }
-.welcome-home, .quiet-welcome .welcome-card { animation: welcome-step var(--motion-fast) var(--ease-ui); }
+.welcome-home, .quiet-welcome .welcome-card { animation: welcome-step var(--motion-slow) var(--ease-ui); }
 @keyframes welcome-step { from { opacity: 0; } }
 .quiet-welcome .welcome-card {
   min-width: 0;

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import type { HomeParts } from "./phone-home";
 import { usePhoneLayer } from "./phone-sheet";
+import { useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { useDarkMode, useSettings } from "./settings";
@@ -166,6 +167,7 @@ export function Hearth(props: Props) {
   const [retry, setRetry] = useState(0);
   const [drag, setDrag] = useState<{ id: string; rect?: HearthGridRect } | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const glide = useGlideList(".hearth-card");
   const settingsMenu = useRef<HTMLDetailsElement>(null);
   const [options, setOptions] = useState(false);
   usePhoneLayer(phone && options, () => { if (settingsMenu.current) settingsMenu.current.open = false; });
@@ -617,7 +619,7 @@ export function Hearth(props: Props) {
   }, []);
   const cards = phone ? phoneCards(layout.cards) : layout.cards;
   return <section className="hearth" data-dark={dark} data-glacier={settings.theme === "default"}
-    data-phone={phone} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
+    data-phone={phone} data-loading={!loaded || undefined} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
     aria-label={hearthLabel}>
     <div className="hearth-light" aria-hidden="true">{EMBERS.map((style, index) => <i key={index} style={style} />)}</div>
     <header className="hearth-header">
@@ -668,7 +670,7 @@ export function Hearth(props: Props) {
     </div>
     <div className="hearth-scroll" ref={viewport} data-editing={editing}>
       {props.phoneParts?.tiles}
-      <div className="hearth-grid" style={{ "--hearth-columns": phone ? 1 : columns,
+      <div className="hearth-grid" ref={glide} style={{ "--hearth-columns": phone ? 1 : columns,
         "--hearth-row": `${HEARTH_ROW}px` } as CSSProperties}>
         {cards.map((card, index) => {
           const rect = drag?.id === card.id && drag.rect ? drag.rect : positions.get(card.id)!;
