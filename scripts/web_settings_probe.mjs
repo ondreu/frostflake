@@ -115,6 +115,8 @@ try {
     await root.getByRole("switch", { name: "Reduce motion" }).click();
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
+    // The app applies its settings just after it starts; the checks below say what is missing if it does not.
+    await page.waitForFunction(() => document.documentElement.dataset.motion === "reduce", null, { timeout: 10000 }).catch(() => {});
     const changed = await look();
     assert.match(changed.font, /Georgia/, `${shell}: note font`);
     assert.deepEqual([changed.leading, changed.motion, changed.spelling], ["1.95", "reduce", "false"], `${shell}: remembered`);
