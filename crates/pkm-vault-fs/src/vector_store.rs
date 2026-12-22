@@ -147,7 +147,7 @@ impl VectorStore {
         let file = private_file(OpenOptions::new().write(true).create(true).truncate(false))
             .open(&self.lock_path)?;
         for attempt in 0..LOCK_ATTEMPTS {
-            match file.try_lock() {
+            match crate::file_lock::try_lock(&file) {
                 Ok(()) => return Ok(Some(file)),
                 Err(fs::TryLockError::WouldBlock) => {
                     if attempt + 1 < LOCK_ATTEMPTS {
@@ -331,13 +331,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, _) = VectorStore::open(dir.path(), "m", "m@1").unwrap();
         let holder = File::create(dir.path().join("vectors-m.lock")).unwrap();
-        holder.lock().unwrap();
+        crate::file_lock::lock(&holder).unwrap();
         let started = std::time::Instant::now();
         let result = store.append(&[(key(1), Arc::from(vec![1.0]))]).unwrap();
         assert_eq!(result, Persisted::Busy);
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(store.records(), 0);
-        holder.unlock().unwrap();
+        crate::file_lock::unlock(&holder).unwrap();
         assert_eq!(
             store.append(&[(key(1), Arc::from(vec![1.0]))]).unwrap(),
             Persisted::Written

@@ -131,21 +131,55 @@ pub struct UnitData {
     pub aligns: Vec<Option<String>>,
 }
 
-/// The inline spans and table cells of `range`.
+/// The inline spans and table cells of `range`. For every unit of a note use
+/// one [`UnitReader`]: this one reads the whole tree each time.
 pub fn unit_data(source: &str, tree: &Tree, range: Range<usize>) -> UnitData {
-    let inline = render(source, tree, range.clone());
-    let cells = table_cells(source, tree, range.clone());
-    let aligns = table_aligns(source, tree, range);
-    UnitData {
-        inline,
-        cells,
-        aligns,
+    UnitReader::new(source, tree).data(range)
+}
+
+/// Reads the units of one note, each from its own nodes only: a note of many
+/// units would otherwise walk its whole tree for every one of them.
+pub struct UnitReader<'a> {
+    source: &'a str,
+    tree: &'a Tree,
+    /// Every node by where it starts, then in the tree's order.
+    order: Vec<NodeId>,
+}
+
+impl<'a> UnitReader<'a> {
+    pub fn new(source: &'a str, tree: &'a Tree) -> Self {
+        let mut order: Vec<NodeId> = tree.nodes().collect();
+        order.sort_by_key(|id| tree.range(*id).start);
+        Self {
+            source,
+            tree,
+            order,
+        }
+    }
+
+    pub fn data(&self, range: Range<usize>) -> UnitData {
+        UnitData {
+            inline: render(self, range.clone()),
+            cells: table_cells(self, range.clone()),
+            aligns: table_aligns(self, range),
+        }
+    }
+
+    /// The nodes that start in `range`, its end included.
+    fn within(&self, range: &Range<usize>) -> &[NodeId] {
+        let start = |id: &NodeId| self.tree.range(*id).start;
+        let first = self.order.partition_point(|id| start(id) < range.start);
+        let count = self.order[first..].partition_point(|id| start(id) <= range.end);
+        &self.order[first..first + count]
     }
 }
 
-fn render(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Inline> {
-    let mut spans: Vec<(usize, usize, NodeId)> = tree
-        .nodes()
+fn render(units: &UnitReader, range: Range<usize>) -> Vec<Inline> {
+    let UnitReader { source, tree, .. } = *units;
+    let mut spans: Vec<(usize, usize, NodeId)> = units
+        .within(&range)
+        .iter()
+        .copied()
         .filter(|id| {
             let node = tree.range(*id);
             node.start >= range.start
@@ -599,18 +633,15 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
     }
 }
 
-fn table_aligns(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Option<String>> {
+fn table_aligns(units: &UnitReader, range: Range<usize>) -> Vec<Option<String>> {
+    let UnitReader { source, tree, .. } = *units;
     // The delimiter row is not a table row in the tree; it is the line after
     // the header row, inside the table's range.
-    let header = tree
-        .nodes()
-        .filter(|id| {
-            tree.kind(*id) == Kind::TableRow
-                && tree.range(*id).start >= range.start
-                && tree.range(*id).end <= range.end
-        })
-        .min_by_key(|id| tree.range(*id).start);
-    let Some(header) = header else {
+    let header = units
+        .within(&range)
+        .iter()
+        .find(|id| tree.kind(**id) == Kind::TableRow && tree.range(**id).end <= range.end);
+    let Some(&header) = header else {
         return Vec::new();
     };
     let after = &source[tree.range(header).end..range.end];
@@ -637,11 +668,11 @@ fn table_aligns(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Option<St
         .collect()
 }
 
-fn table_cells(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Vec<Cell>> {
+fn table_cells(units: &UnitReader, range: Range<usize>) -> Vec<Vec<Cell>> {
+    let UnitReader { source, tree, .. } = *units;
     let mut rows = Vec::new();
-    for id in tree.nodes() {
-        let row = tree.range(id);
-        if tree.kind(id) != Kind::TableRow || row.start < range.start || row.end > range.end {
+    for &id in units.within(&range) {
+        if tree.kind(id) != Kind::TableRow || tree.range(id).end > range.end {
             continue;
         }
         let mut cells = Vec::new();
@@ -663,7 +694,7 @@ fn table_cells(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Vec<Cell>>
             cells.push(Cell {
                 start: begin,
                 end: end.max(begin),
-                inline: render(source, tree, begin..end.max(begin)),
+                inline: render(units, begin..end.max(begin)),
             });
         }
         rows.push(cells);
@@ -700,6 +731,31 @@ mod unit_tests {
                 "text", "strong", "text", "code", "text", "wikilink", "text", "tag", "text"
             ]
         );
+    }
+
+    #[test]
+    fn an_escaped_backslash_before_an_escaped_bar_in_a_cell_is_one_backslash() {
+        for (raw, shown) in [
+            (r"a\\\|b", r"a\|b"),
+            (r"\\\|", r"\|"),
+            (r"a\|\*b", "a|*b"),
+            (r"a\\\\\|b", r"a\\|b"),
+            (r"x\\\| y", r"x\| y"),
+        ] {
+            let source = format!("| h |\n| - |\n| {raw} |\n");
+            let tree = parse(&source);
+            let data = unit_data(&source, &tree, 0..source.len());
+            assert_eq!(data.cells[1].len(), 1);
+            let text: String = data.cells[1][0]
+                .inline
+                .iter()
+                .map(|node| match node {
+                    Inline::Text { text, .. } => text.as_str(),
+                    _ => "?",
+                })
+                .collect();
+            assert_eq!(text, shown, "{raw}");
+        }
     }
 
     #[test]

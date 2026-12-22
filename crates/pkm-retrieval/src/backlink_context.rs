@@ -17,7 +17,7 @@ use serde::Serialize;
 
 /// One link's span inside [`BacklinkContext::context`], in UTF-16 code units
 /// (what JavaScript string indexes count) and in UTF-8 bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Highlight {
     /// Start/end in UTF-16 code units of `context`.
     pub utf16_start: usize,
@@ -28,7 +28,7 @@ pub struct Highlight {
 }
 
 /// The block around one backlink, trimmed for display.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct BacklinkContext {
     /// The block's plain text around the link (see the module docs), trimmed
     /// to at most about 280 characters around the link with an ellipsis
@@ -52,23 +52,45 @@ const ELLIPSIS: char = '…'; // U+2026, one char and one UTF-16 unit.
 /// Context for the link spanning `link_start..link_end` bytes in `source`.
 /// The caller passes a link from [`crate::metadata::links`], so links inside
 /// code, comments, and frontmatter never reach here.
+/// For every link of a note use one [`Contexts`]: this one splits the whole
+/// note into blocks each time.
 pub fn for_link_range(source: &str, link_start: usize, link_end: usize) -> BacklinkContext {
-    let blocks = pkm_core::blocks::blocks(source);
-    let block = blocks
-        .iter()
-        .find(|b| b.content_start <= link_start && link_end <= b.content_end)
-        .or_else(|| {
-            blocks
-                .iter()
-                .find(|b| b.start <= link_start && link_end <= b.end)
-        })
-        .unwrap_or_else(|| blocks.last().expect("a note is at least a blank unit"));
-    build(
-        source,
-        block.content_start..block.content_end,
-        link_start..link_end,
-        block.start..block.content_end,
-    )
+    Contexts::new(source).link(link_start, link_end)
+}
+
+/// The contexts of one note's links; the note is split into blocks once, when
+/// the first is asked for.
+pub struct Contexts<'a> {
+    source: &'a str,
+    blocks: std::cell::OnceCell<Vec<pkm_core::blocks::Block>>,
+}
+
+impl<'a> Contexts<'a> {
+    pub fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            blocks: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The same as [`for_link_range`].
+    pub fn link(&self, link_start: usize, link_end: usize) -> BacklinkContext {
+        let blocks = self
+            .blocks
+            .get_or_init(|| pkm_core::blocks::blocks(self.source));
+        // The blocks tile the note, so only the one the link starts in can hold it.
+        let at = blocks.partition_point(|b| b.start <= link_start);
+        let block = blocks[..at]
+            .last()
+            .filter(|b| link_end <= b.end)
+            .unwrap_or_else(|| blocks.last().expect("a note is at least a blank unit"));
+        build(
+            self.source,
+            block.content_start..block.content_end,
+            link_start..link_end,
+            block.start..block.content_end,
+        )
+    }
 }
 
 /// Context for a link range inside an already chosen block content range.

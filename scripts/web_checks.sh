@@ -75,11 +75,15 @@ rest1() {
   node scripts/web_preexisting_vault.mjs --store indexeddb "$@"
   node scripts/web_mobile.mjs "$@"
   node scripts/web_editor_polish_probe.mjs "$@"
+  node --experimental-strip-types --no-warnings scripts/block_writer_property.mjs
+  node scripts/web_block_editor_probe.mjs --browser chromium
   node scripts/web_diagrams_probe.mjs "$@"
   node scripts/web_diagrams_probe.mjs --store indexeddb "$@"
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_tasks_probe.mjs
+  node scripts/web_large_graph_probe.mjs --notes 1200
+  node scripts/web_large_graph_probe.mjs --notes 1200 --phone
 }
 
 rest2() {

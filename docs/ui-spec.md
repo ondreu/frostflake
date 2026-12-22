@@ -71,9 +71,24 @@ tabs), context, and the agent dock under the context panel.
 
 - **Tabs.** Notes, canvases, bases, the graph, tasks, settings, and the
   agent chat open as tabs. Open tabs are per device.
-- **Editor toolbar** (notes): block type, bold, italic, strikethrough,
-  inline code; H2, H3, quote; list, task, task query; link, table, image,
-  Mermaid diagram; undo, redo; full screen; more.
+- **Editor toolbar** (notes; user, December 22): calm, one row, nothing in it
+  moves with the caret. Everything that dresses words is on it: bold, italic,
+  strikethrough, highlight, inline code, link, clear formatting, comment on
+  the selection; undo, redo. It never has two rows: what a narrow panel has no
+  room for goes into More, the least used first. Blocks are in its two menus: Block style (text,
+  headings 1–6, lists, task, quote) and Insert (table, image or file, embed,
+  All blocks… for the slash menu with everything else).
+- **Blocks** (user, December 22). A note is edited as blocks. Selecting text in
+  one block is ordinary text selection; a selection that reaches another block,
+  by dragging or with Shift and the arrows, takes whole blocks. Delete, copy,
+  cut, move (Alt+Up/Down or the handle), indent and "turn into" act on all of
+  them. Ctrl/⌘ A selects the block, pressed again the note. On a phone, Select
+  block in the style sheet turns the bar into block tools.
+- **No Markdown in sight** (user, December 22). Outside Source the note shows
+  no Markdown, HTML tags or entities, block ids or closing heading marks; the
+  bytes stay as they are, and an edit changes only the bytes it touches.
+- **Nothing moves on a click** (user, December 22). A click only places the
+  caret. A table cell is edited where it stands, with its formatting shown.
 - **Table "Grid" button** opens the table in the full-screen grid. It stands in
   the bar at the table's top right; Tab in the last cell adds a row.
 - **Images, files and embeds in a note** (user, December 21) show only their
@@ -84,7 +99,7 @@ tabs), context, and the agent dock under the context panel.
   as a new version. It reads the versions sync already keeps (the server keeps
   every version; the mesh keeps append-only logs), not git.
 - **Markdown as you type** (user, December 10). Markdown typed in the rich
-  editor becomes structure: `### ` makes a level-3 heading, and `- `, `1. `,
+  editor becomes structure as it is typed: `### ` makes a level-3 heading, and `- `, `1. `,
   `> `, `- [ ] `, and a code fence work the same way. The bytes are what
   was typed; the rendered node follows the reparse.
 - **Slash menu** (user request, December 10). `/` opens a filterable menu at
@@ -383,9 +398,11 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   card where they differ, says whether it applies to this device or this vault.
 - **Search** above the pages finds a setting by its name or a related word,
   opens its page, marks the row and focuses its control.
-- **Color scheme** is one row of small pictures that scrolls sideways, so more
-  schemes add no height. It opens at the chosen scheme. A scheme is one entry
-  in `THEMES` (`theme.ts`); the picker and search read it from there.
+- **Color scheme** is a grid of small pictures in its own scrolling box, with a
+  search. Light and Dark keep a scheme each, and a list offers only schemes that
+  have that mode. A choice applies at once; a note says so when it is for the
+  mode not shown now. A scheme is one entry in `THEMES` (`theme.ts`), data only:
+  notes, code, Hearth, graph, canvas, tasks, tables, diagrams and AI follow it.
 - **Saved settings** keep their keys when a setting moves to another page.
 - **Sync** (`sync-page.tsx`, `sync-view.ts`) opens with one card that says how
   sync is doing: synced, waiting, offline with the next try, or stopped with
@@ -439,6 +456,18 @@ thing at a time. Android and the mobile web share it. Styles: `phone.css`.
 - **Add**: with an Inbox, quick capture in one field; unsent text stays on the
   device until it is saved. Below it, the other things to create. Without an
   Inbox the button opens that list.
+- **Quick capture outside the app** (Android): one tap on the home screen
+  widget, or a long press on the app's icon, opens a small native sheet with
+  the keyboard up; the page does not start. It names the notebook it saves to.
+  Save, Back and a tap outside all save; only the cross throws away, after
+  asking. Text and files shared from other apps open the same sheet. Until a
+  capture is in the Inbox it stays on the phone, and the message after closing
+  says which of the two happened. Settings → Inbox puts the widget on the home
+  screen.
+- **Photo** (Android): in the capture sheet the camera button takes a photo
+  into the capture. In a note, Insert → Take a photo puts it at the caret, in
+  Preview and in Source (second toolbar row). If the note cannot take it, it goes to the
+  Inbox and the status says so.
 - **Back**: keyboard, then sheet, then the previous note, then the screen the
   note was opened from, then Home, then out of the app.
 - **Graph, Canvas**: full screen. **Settings**: full screen, search and the

@@ -256,7 +256,7 @@ jobs:
           npm --prefix apps/desktop ci --no-audit --no-fund
           (cd apps/desktop && npx tauri android init --ci)
           cp -R apps/desktop/src-tauri/icons/android/. apps/desktop/src-tauri/gen/android/app/src/main/res/
-          scripts/android_share_intent.sh
+          scripts/android_capture.sh
           scripts/android_open_intent.sh
           scripts/android_secret_store.sh
           scripts/android_packaging.sh

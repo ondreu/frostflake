@@ -4134,6 +4134,7 @@ impl Server {
                 depth: input.depth.unwrap_or(1).clamp(1, 3),
                 ghosts: input.ghosts.unwrap_or(true),
                 limit: input.limit.unwrap_or(400).clamp(1, 2000),
+                contexts: true,
             };
             vault.graph(&options).map(|graph| {
                 json!({
@@ -9130,6 +9131,12 @@ mod tests {
         );
         assert_eq!(edges.len(), 3, "{value}");
         assert_eq!(value["total"], 4, "{value}");
+        assert!(
+            edges
+                .iter()
+                .all(|edge| edge["context"]["context"].as_str().unwrap().contains("[[")),
+            "{value}"
+        );
         let focused = readonly
             .graph(Parameters(
                 serde_json::from_value(json!({"center": "Alpha.md", "depth": 1})).unwrap(),

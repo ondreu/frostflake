@@ -1,5 +1,6 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
+import { createElement, createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { closesFence, readings } from "./edit-map";
 import { createPortal } from "react-dom";
 import "./embeds.css";
 import { MermaidDiagram } from "./mermaid-view";
@@ -10,7 +11,6 @@ import { BaseView, type BaseTarget } from "./bases";
 import { nextInNoteCell } from "./grid";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
-import { inPlaceCellEditable, selectsCell } from "./grid-tools";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, MediaFrame, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
@@ -580,7 +580,7 @@ function FootnoteRef({ id, label }: { id: string; label: string }): ReactNode {
 function FootnoteDef({ id, body }: { id: string; body: string }): ReactNode {
   return (
     <div className="footnote-def" id={`fn-${id}`}>
-      <span className="footnote-label">[^{id}]:</span> {body}{" "}
+      <span className="footnote-label">{id}</span> {body}{" "}
       <a href={`#fnref-${id}`} className="footnote-backref" aria-label="Back to the footnote reference"
         onClick={(event) => {
           event.preventDefault();
@@ -620,6 +620,7 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
     // reading mode: it renders nothing, so neither its text nor its
     // markers reach the reader. The note bytes are untouched.
     case "comment": return null;
+    case "glyph": return node.text;
     case "field": {
       const date = ctx.settings.relativeDates ? dateLink(node.value) : null;
       return (
@@ -684,10 +685,36 @@ function cellInline(nodes: Inline[]): Inline[] {
 }
 
 /** Inline nodes as React elements (today's renderInline). */
+/** Text with its HTML tags and entities read: words dressed as the tags say, never the tags. */
+function ReadableText({ text }: { text: string }): ReactNode {
+  const found = readings(text);
+  if (!found.length) return text;
+  const stack: { tag: string; parts: ReactNode[] }[] = [{ tag: "", parts: [] }];
+  const close = () => {
+    const { tag, parts } = stack.pop()!;
+    stack[stack.length - 1].parts.push(createElement(tag, { key: stack[stack.length - 1].parts.length }, ...parts));
+  };
+  let at = 0;
+  for (const { from, to, node, tag } of found) {
+    if (from < at) continue;
+    const { parts } = stack[stack.length - 1];
+    parts.push(text.slice(at, from));
+    at = to;
+    if (node) { parts.push(node.t === "br" ? <br key={from} /> : node.t === "glyph" ? node.text : null); continue; }
+    const name = /^<(\/?)([a-z]+)/i.exec(tag ?? "");
+    if (!name) continue;
+    if (!name[1]) stack.push({ tag: name[2].toLowerCase(), parts: [] });
+    else if (stack.some((each) => each.tag === name[2].toLowerCase())) { while (stack[stack.length - 1].tag !== name[2].toLowerCase()) close(); close(); }
+  }
+  stack[stack.length - 1].parts.push(text.slice(at));
+  while (stack.length > 1) close();
+  return <>{stack[0].parts}</>;
+}
+
 export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext }): ReactNode {
   return nodes.map((node, index) => {
     switch (node.t) {
-      case "text": return node.text;
+      case "text": return <ReadableText key={index} text={node.text} />;
       case "code": return <code key={index}>{node.text}</code>;
       case "strong": return <strong key={index}><InlineView nodes={node.children} ctx={ctx} /></strong>;
       case "em": return <em key={index}><InlineView nodes={node.children} ctx={ctx} /></em>;
@@ -718,20 +745,34 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
 }
 
 
+/** A table cell open for editing. */
+export type OpenCell = {
+  key: string;
+  cell: Cell;
+  name: string;
+  /** Where the click that opened it began and ended. */
+  points?: [{ x: number; y: number }, { x: number; y: number }];
+  /** The cell's new Markdown, or null to leave it as it was. */
+  onDone: (value: string | null, key?: "Tab" | "Enter", shift?: boolean) => void;
+};
+
 /**
  * A Markdown table with in-place cell editing (today's `tableCell` logic and the `table` case of `body()`,
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, embedPlace = null }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, embedPlace = null, cellEditor }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
   /** What may be done with an embed in a cell, by its bytes in the note. */
   embedPlace?: EmbedPlace | null;
+  /** Draws the cell being edited, in the cell's own place. */
+  cellEditor: (cell: OpenCell) => ReactNode;
 }): ReactNode {
   /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
-  const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
+  const [cell, setCellState] = useState<{ start: number; row: number; column: number; points?: OpenCell["points"] } | null>(null);
+  const pressed = useRef<{ x: number; y: number } | null>(null);
   const cellOpen = useRef(false);
   const cellToken = useRef(0);
   /** The open structure menu: of a row, of a column, or of both for a cell. */
@@ -755,36 +796,24 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
     const name = `Row ${row === 0 ? "header" : row}, column ${column + 1}`;
     if (editing) {
       const opened = cellToken.current;
-      const next = (draft: string, key?: "Tab" | "Enter", shift = false) => {
+      const done: OpenCell["onDone"] = (value, key, shift = false) => {
+        if (!cellOpen.current || opened !== cellToken.current) return;
         setCell(null);
-        void onCellEdit(unit, row, column, draft);
-        if (key) {
-          const target = nextInNoteCell(unit.cells.map((line) => line.map((item) => text(item.start, item.end))),
-            { row, column }, key, shift);
-          if (target && (!target.insertRow || onPlanEdit)) {
-            if (target.insertRow) onPlanEdit?.(unit, { op: "insert_row", row: target.row });
-            setCell({ start: unit.start, row: target.row, column: target.column, draft: target.draft });
-          }
-        }
+        if (value !== null && value !== raw) void onCellEdit(unit, row, column, value);
+        if (!key) return;
+        const lines = unit.cells.map((line) => line.map((item) => text(item.start, item.end)));
+        while (lines.length <= row) lines.push(Array(width).fill(""));
+        const target = nextInNoteCell(lines, { row, column }, key, shift);
+        if (!target || (target.insertRow && !onPlanEdit)) return;
+        if (target.insertRow) onPlanEdit?.(unit, { op: "insert_row", row: target.row });
+        setCell({ start: unit.start, row: target.row, column: target.column });
       };
-      // The cell itself is the editor: an input here changes the table's column widths.
+      // The text turns editable where it stands: same markup, same width.
       return (
-        <Tag key={column} style={{ textAlign: align }} {...inPlaceCellEditable(true, canWrite)}
-          ref={(node: HTMLTableCellElement | null) => {
-            if (node && document.activeElement !== node) node.focus();
-          }}
-          aria-label={name}
-          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current && opened === cellToken.current) next(event.currentTarget.textContent ?? ""); }}
-          onKeyDown={(event: ReactKeyboardEvent<HTMLTableCellElement>) => {
-            event.stopPropagation();
-            if (selectsCell(event)) return;
-            if (event.key === "Escape") { event.preventDefault(); setCell(null); }
-            if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.textContent ?? "", "Enter", event.shiftKey); }
-            if (event.key === "Tab") {
-              event.preventDefault();
-              next(event.currentTarget.textContent ?? "", "Tab", event.shiftKey);
-            }
-          }}>{cell?.draft ?? ""}</Tag>
+        <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`} data-editing="">
+          {handle}
+          {cellEditor({ key: `${row}:${column}:${opened}`, cell: cellData, name, points: cell.points, onDone: done })}
+        </Tag>
       );
     }
     const marked = (menu?.row === row || menu?.column === column) && !(menu.row !== undefined && menu.column !== undefined);
@@ -795,8 +824,9 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
         onClick={editableCell ? (event) => {
           if ((event.target as HTMLElement).closest("a, button, summary, details")) return;
           event.stopPropagation();
-          setCell({ start: unit.start, row, column, draft: raw });
+          setCell({ start: unit.start, row, column, points: [pressed.current ?? { x: event.clientX, y: event.clientY }, { x: event.clientX, y: event.clientY }] });
         } : undefined}
+        onMouseDown={editableCell ? (event) => { pressed.current = { x: event.clientX, y: event.clientY }; } : undefined}
         onKeyDown={editableCell ? (event) => {
           if (onPlanEdit && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
             event.preventDefault();
@@ -809,7 +839,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
           if (event.target !== event.currentTarget && (event.target as HTMLElement).closest("a, button, summary, details")) return;
           event.preventDefault();
           event.stopPropagation();
-          setCell({ start: unit.start, row, column, draft: raw });
+          setCell({ start: unit.start, row, column });
         } : undefined}
         onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}
         {...(editableCell && onPlanEdit ? dropOn(unit, row, column) : {})}>
@@ -850,6 +880,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
 
   const rows = unit.cells;
   const head = rows[0] ?? [];
+  // The row Tab just asked for: there to type in before the note has it.
+  const coming: Cell[][] = cell?.start === unit.start && cell.row === rows.length ? [head.map(() => ({ start: 0, end: 0, inline: [] }))] : [];
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
   const plan = (edit: TableEdit) => () => onPlanEdit?.(unit, edit);
@@ -945,7 +977,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
               {head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i], withHandles ? handle("column", i) : undefined))}
             </tr></thead>
             <tbody>
-              {rows.slice(1).map((row, r) => (
+              {[...rows.slice(1), ...coming].map((row, r) => (
                 <tr key={r}>
                   {row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i], withHandles && i === 0 ? handle("row", r + 1) : undefined))}
                 </tr>
@@ -985,7 +1017,7 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
     case "fence": {
       const lines = content.split("\n");
       const info = lines[0].replace(/^\s*(`{3,}|~{3,})/, "").trim();
-      const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
+      const closed = lines.length > 1 && closesFence(lines[0], lines[lines.length - 1]);
       const code = lines.slice(1, closed ? -1 : undefined).join("\n");
       const kind = fenceKind(info);
       if (kind === "mermaid") {
@@ -1049,14 +1081,15 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
         return (
           <>
             <p className="diagram-note">This embed's address is not allowed: {result.refused}</p>
-            <pre className="u-raw">{content}</pre>
           </>
         );
       }
       return <div className="u-html" dangerouslySetInnerHTML={{ __html: sanitizeHtmlBlock(content) }} />;
     }
-    case "reference":
-      return <pre className="u-raw">{content}</pre>;
+    case "reference": {
+      const link = /^\s*\[((?:\\.|[^\]\\])+)\]:\s*<?([^\s>]+)>?/.exec(content);
+      return link ? <p className="u-reference"><span>{link[1]}</span> {link[2]}</p> : <pre className="u-raw">{content}</pre>;
+    }
     default:
       return null;
   }

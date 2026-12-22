@@ -123,41 +123,50 @@ try {
     assert.deepEqual(errors, [], `${shell}: no page errors`);
     console.log(`web ${shell}: search and the added settings work`);
 
-    // Room for many color schemes: the same page with 36 more, added on the way to the browser.
-    const crowd = `\nfor (let at = 0; at < 36; at += 1) { const hue = at * 10, hex = (s, l) => "#" + [0, 8, 4].map((n) => { const k = (n + hue / 30) % 12;
-      return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); }).join("");
-      THEMES.push({ id: "crowd-" + at, name: at % 7 === 3 ? "A Rather Long Scheme Name " + at : "Scheme " + at,
-        light: { accent: hex(.6, .4), canvas: hex(.3, .88), panel: hex(.4, .97), ink: hex(.3, .2) },
-        dark: { accent: hex(.6, .7), canvas: hex(.3, .08), panel: hex(.25, .15), ink: hex(.2, .88) } }); }`;
-    await page.route(/\/src\/theme\.ts(\?|$)/, async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, body: (await response.text()) + crowd });
-    });
-    root = await open({ mode: "dark", theme: "crowd-30", accent: "theme", canvas: "theme" });
+    // Color schemes: light and dark apart, only those with that side, found by name, seen at once.
+    root = await open({ mode: "dark", theme: "catppuccin", accent: "theme", canvas: "theme" });
     await nav(root).getByRole("button", { name: "Appearance", exact: true }).click();
-    const schemes = root.getByRole("group", { name: "Color scheme" });
+    const schemes = root.getByRole("group", { name: "Color scheme", exact: true });
+    const scheme = (name) => schemes.getByRole("button", { name, exact: true });
+    const side = (name) => root.getByRole("group", { name: "Color scheme for" }).getByRole("button", { name }).click();
+    const find = root.getByRole("searchbox", { name: "Search color schemes" });
+    const color = (name) => page.evaluate((name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), name);
     const shoot = async (name) => { if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: join(shots, `${shell}-schemes-${name}.png`) }); } };
-    const inView = (name) => schemes.getByRole("button", { name, exact: true }).evaluate((one) => {
-      const row = one.parentElement.getBoundingClientRect(), box = one.getBoundingClientRect();
-      return box.left >= row.left - 1 && box.right <= row.right + 1;
-    });
-    const measure = () => schemes.evaluate((row) => ({ sideways: row.scrollWidth > row.clientWidth, rows: new Set([...row.children].map((one) => one.offsetTop)).size,
-      left: row.scrollLeft, page: document.querySelector(".set-scroll").scrollWidth - document.querySelector(".set-scroll").clientWidth }));
-    const first = await measure();
-    assert.deepEqual([first.sideways, first.rows, first.page], [true, 1, 0], `${shell}: many schemes stay in one row that scrolls on its own`);
-    assert.ok(await inView("Scheme 30"), `${shell}: the row opens at the chosen scheme`);
+    assert.equal(await scheme("Catppuccin Mocha").getAttribute("aria-pressed"), "true", `${shell}: a scheme saved before is still chosen`);
+    assert.equal(await color("--color-surface"), "#1E1E2E", `${shell}: and applied`);
+    assert.equal(await scheme("GitHub Light").count(), 0, `${shell}: dark offers no light scheme`);
     await shoot("chosen");
-    await root.getByRole("button", { name: "Previous color schemes" }).click();
-    await page.waitForFunction((left) => document.querySelector(".schemes").scrollLeft < left - 100, first.left);
-    await schemes.getByRole("button", { name: "Scheme 22", exact: true }).click();
-    assert.equal((await saved()).theme, "crowd-22", `${shell}: a scheme can be chosen`);
-    await schemes.evaluate((row) => { row.scrollLeft = 0; });
-    await root.getByRole("button", { name: "Previous color schemes" }).waitFor({ state: "detached" });
-    await shoot("start");
-    await schemes.evaluate((row) => { row.scrollLeft = row.scrollWidth; });
-    await root.getByRole("button", { name: "More color schemes" }).waitFor({ state: "detached" });
-    assert.deepEqual(errors, [], `${shell}: no page errors with many schemes`);
-    console.log(`web ${shell}: the scheme picker holds many schemes`);
+    await find.fill("drac");
+    assert.equal(await schemes.getByRole("button").count(), 1, `${shell}: search narrows the list`);
+    await scheme("Dracula").click();
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--color-surface").trim() === "#282A36");
+    await shoot("search");
+    await find.fill("zzzz");
+    await schemes.getByText("No color scheme matches.").waitFor();
+    await find.press("Escape");
+    assert.equal(await find.inputValue(), "", `${shell}: Escape clears the search`);
+    await side("Light");
+    await root.getByText("You will see this scheme when it turns light.").waitFor();
+    assert.equal(await scheme("Dracula").count() + await scheme("Nord").count(), 0, `${shell}: light offers no dark scheme`);
+    assert.equal(await scheme("Catppuccin Latte").getAttribute("aria-pressed"), "true", `${shell}: light keeps its own`);
+    await scheme("GitHub Light").click();
+    assert.equal(await color("--color-surface"), "#282A36", `${shell}: the dark scheme stays while dark`);
+    await root.getByRole("group", { name: "Theme", exact: true }).getByRole("button", { name: "Light" }).click();
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--color-surface").trim() === "#FFFFFF");
+    await shoot("light");
+    const kept = await saved();
+    assert.deepEqual([kept.lightTheme, kept.darkTheme], ["github", "dracula"], `${shell}: both are remembered`);
+    const wideBy = await page.evaluate(() => { const body = document.querySelector(".set-scroll"); return body.scrollWidth - body.clientWidth; });
+    assert.ok(wideBy <= 0, `${shell}: the schemes do not scroll sideways`);
+    const squeezed = await schemes.getByRole("button").evaluateAll((all) => all.filter((one) => one.scrollHeight > one.clientHeight + 1).length);
+    assert.equal(squeezed, 0, `${shell}: no scheme is squeezed over the next one`);
+    const low = await schemes.getByRole("button").evaluateAll((all) => Math.min(...all.map((one) => one.getBoundingClientRect().height)));
+    assert.ok(low >= 44, `${shell}: a scheme is easy to press (${low}px)`);
+    await root.getByRole("button", { name: "Reset colors" }).click();
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--color-surface").trim() === "#F7FBFD");
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--color-text") + document.documentElement.style.getPropertyValue("--hue-red")), "", `${shell}: Glacier sets nothing over its own colors`);
+    assert.deepEqual(errors, [], `${shell}: no page errors with the schemes`);
+    console.log(`web ${shell}: color schemes are found, chosen apart and applied at once`);
     await context.close();
   }
 } finally {

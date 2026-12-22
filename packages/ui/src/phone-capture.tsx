@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { phoneNative } from "./phone-native.ts";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
 
 const draftKey = (vault: string) => `pkm-capture-draft:${vault}`;
@@ -61,6 +62,17 @@ export function PhoneAdd({ host, vaultKey, source, inbox, items, onClose, onCapt
       setSaving(false);
     }
   }
+  /** The phone's own capture screen goes on with the text and opens the camera. */
+  async function photo() {
+    const tags = draft.tags.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean).map((tag) => `#${tag}`).join(" ");
+    try {
+      await phoneNative()?.capture([draft.text.trimEnd(), tags].filter(Boolean).join("\n"), true);
+      keepDraft(vaultKey, { text: "", tags: "" });
+      onClose();
+    } catch (problem) {
+      setError(errorMessage(problem));
+    }
+  }
   return (
     <PhoneSheet label={t("inbox.captureTitle", "Capture to Inbox")} className="phone-capture" onClose={() => { if (saving) return false; onClose(); }}>
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -72,6 +84,7 @@ export function PhoneAdd({ host, vaultKey, source, inbox, items, onClose, onCapt
         {error && <p role="alert" className="notice">{error}</p>}
         <div className="phone-capture-row">
           {!tagging && <button type="button" className="sheet-chip" onClick={() => setTagging(true)}># {t("inbox.tags", "Tags")}</button>}
+          {phoneNative() && <button type="button" className="sheet-chip" disabled={saving} onClick={() => void photo()}><Icon name="camera" />{t("capture.photo", "Photo")}</button>}
           <span className="grow" />
           <button type="submit" className="primary" disabled={saving || !draft.text.trim()}>{saving ? t("inbox.capturing", "Capturing…") : t("inbox.saveCapture", "Save to Inbox")}</button>
         </div>

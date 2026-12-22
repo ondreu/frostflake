@@ -31,6 +31,7 @@
   background: var(--color-surface-2); border-radius: var(--radius-card, 16px);
   overflow: hidden; touch-action: none; cursor: grab;
 }
+.glacier-graph .graph-arranging { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; }
 .glacier-graph .graph-stage:active { cursor: grabbing; }
 .glacier-graph .graph-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* ui.css also styles svg.graph; the hit layer must never paint over canvas. */
@@ -47,17 +48,18 @@
 .glacier-graph .graph-node { vector-effect: non-scaling-stroke; }
 .glacier-graph .graph-customize { gap: var(--space-2); }
 
-/* The group colors keep 3:1 against the stage in both themes; the legend and
+/* A theme brings its own hues; these are Glacier's.
+   The group colors keep 3:1 against the stage in both themes; the legend and
    the names say the same, so color is never the only sign. */
 .glacier-graph {
-  --graph-plain: #6B8292;
-  --graph-1: #2A7F9E; --graph-2: #C2622D; --graph-3: #4E8A3C; --graph-4: #8259B5;
-  --graph-5: #BE4468; --graph-6: #9A7414; --graph-7: #23897B; --graph-8: #5668C0;
+  --graph-plain: var(--hue-plain, #6B8292);
+  --graph-1: var(--hue-blue, #2A7F9E); --graph-2: var(--hue-orange, #C2622D); --graph-3: var(--hue-green, #4E8A3C); --graph-4: var(--hue-purple, #8259B5);
+  --graph-5: var(--hue-red, #BE4468); --graph-6: var(--hue-yellow, #9A7414); --graph-7: var(--hue-cyan, #23897B); --graph-8: var(--hue-other, #5668C0);
 }
 :root[data-theme="dark"] .glacier-graph {
-  --graph-plain: #8AA2B2;
-  --graph-1: #6CC8E0; --graph-2: #EE9A6A; --graph-3: #93CC7E; --graph-4: #BC9BEA;
-  --graph-5: #F08AA6; --graph-6: #DDBB5C; --graph-7: #62CDBB; --graph-8: #98A8F5;
+  --graph-plain: var(--hue-plain, #8AA2B2);
+  --graph-1: var(--hue-blue, #6CC8E0); --graph-2: var(--hue-orange, #EE9A6A); --graph-3: var(--hue-green, #93CC7E); --graph-4: var(--hue-purple, #BC9BEA);
+  --graph-5: var(--hue-red, #F08AA6); --graph-6: var(--hue-yellow, #DDBB5C); --graph-7: var(--hue-cyan, #62CDBB); --graph-8: var(--hue-other, #98A8F5);
 }
 
 /* The panel stands beside the graph, so a change is seen while it is made. */

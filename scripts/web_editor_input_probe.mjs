@@ -205,8 +205,9 @@ async function main() {
       await shot(page, `${label}-after`);
       record(label, before, immediate, after, { stored: (await bytesOf(page, path)).toString("utf8") });
       if (label === "enter-paragraph" && options.mode === "check") {
-        // Typing into the new line must land before the original line, not replace it.
+        // The caret stays with its text (user, December 22: a block editor); the empty line above takes words of its own.
         assert.equal((await bytesOf(page, path)).toString("utf8"), base, "an empty line writes no bytes yet");
+        await page.keyboard.press("ArrowUp");
         await page.keyboard.type("NEW");
         const deadline = Date.now() + 8000;
         let stored = "";
@@ -216,7 +217,7 @@ async function main() {
           await page.waitForTimeout(50);
         }
         assert.equal(stored, "Doc line one\n\nNEW\n\nDoc line two\n", "typed line saved at the right byte");
-        assert.deepEqual((await dom(page)).units, ["Doc line one", "NEW", "Doc line two"], "typed line shown before the original");
+        assert.deepEqual((await dom(page)).units.filter((text) => text.trim()), ["Doc line one", "NEW", "Doc line two"], "typed line shown before the original");
       }
     }
 
@@ -306,7 +307,7 @@ async function main() {
       await page.keyboard.type("!");
       await page.waitForTimeout(1200);
       const next = (await bytesOf(page, path)).toString("utf8");
-      assert.equal(next.split("Zdef").length - 1, 1, "the next keystroke does not persist a duplicate");
+      assert.equal(next.match(/Z!?def/g)?.length, 1, "the next keystroke does not persist a duplicate");
     }
 
     // Byte preservation: a BOM and every CRLF outside the pasted range stay.

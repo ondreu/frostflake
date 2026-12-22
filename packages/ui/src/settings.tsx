@@ -2,6 +2,7 @@ import { useNotebook } from "./notebook-kind";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { phoneNative } from "./phone-native.ts";
 import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
@@ -9,8 +10,8 @@ import { readPhoneHome, writePhoneHome } from "./home-choice";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { CustomiseSections } from "./panel-sections";
-import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
-import { comboKeys, groupPages, PAGE_SCOPE, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
+import { ACCENTS, CANVASES, HEX, THEMES, themeFor, themeVariables, type Palette } from "./theme";
+import { comboKeys, groupPages, PAGE_SCOPE, fold, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
 import { URGENT_DAYS, type GroupBy, type SortKey } from "./tasks-model";
 import "./settings.css";
 
@@ -20,12 +21,15 @@ export type HomeStart = "hearth" | "quick";
 
 export type ThemeMode = "system" | "light" | "dark";
 
-export { ACCENTS, CANVASES, THEMES, themeVariables, type BaseColors, type ThemePreset } from "./theme";
+export { ACCENTS, CANVASES, THEMES, themeFor, themeVariables, type BaseColors, type ThemePreset } from "./theme";
 
 export type Settings = {
   mode: ThemeMode;
   /** A color scheme from THEMES. */
   theme: string;
+  /** The color scheme of one mode; empty follows `theme`, where earlier versions kept one for both. */
+  lightTheme: string;
+  darkTheme: string;
   /** An id from ACCENTS, "theme" for the color scheme's own, or #RRGGBB. */
   accent: string;
   /** An id from CANVASES, "theme" for the color scheme's own, or #RRGGBB. */
@@ -80,7 +84,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
+  mode: "system", theme: "default", lightTheme: "", darkTheme: "", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
   density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side", objectProperties: "below",
   home: "hearth", hearthAmbient: true,
   noteFont: "sans", lineSpacing: "normal", spellcheck: true, reduceMotion: false,
@@ -268,58 +272,66 @@ export function Toggle({ label, on, onChange }: { label: string; on: boolean; on
   );
 }
 
-/** The built-in look's base colors, as tokens.css has them: the swatches and pictures show what is applied. */
-const GLACIER = {
-  light: { accent: "#89DCEB", canvas: "#E3EDF2", panel: "#F7FBFD", ink: "#101820" },
-  dark: { accent: "#89DCEB", canvas: "#13181C", panel: "#1E2328", ink: "#E5ECF3" },
-};
+const GLACIER = THEMES[0] as { light: Palette; dark: Palette };
 
-/** The color schemes as small pictures of the app in their own colors: one row that scrolls sideways, however many there are. */
-function Schemes({ label, value, dark, onChange }: { label: string; value: string; dark: boolean; onChange: (value: string) => void }) {
-  const strip = useRef<HTMLDivElement>(null);
-  /** Which ends have more schemes beyond them. */
-  const [more, setMore] = useState({ back: false, on: false });
-  const look = () => {
-    const row = strip.current;
-    if (!row) return;
-    const back = row.scrollLeft > 2, on = row.scrollLeft + row.clientWidth < row.scrollWidth - 2;
-    setMore((was) => was.back === back && was.on === on ? was : { back, on });
-  };
+/** The color schemes of one mode as small pictures in their own colors, with a search. Light and dark each keep their own. */
+function Schemes({ label }: { label: string }) {
+  const { settings, update } = useSettings();
+  const shown = useDarkMode();
+  const [dark, setDark] = useState(shown);
+  const [query, setQuery] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => setDark(shown), [shown]);
+  const chosen = themeFor(settings, dark)?.id ?? "default";
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const found = THEMES.flatMap(({ id, name, light, dark: night }) => {
+    const colors = dark ? night : light;
+    return colors && words.every((word) => fold(`${name} ${colors.name}`).includes(word)) ? [{ id, colors }] : [];
+  });
+  // Open each list at the chosen scheme, without moving the page.
   useLayoutEffect(() => {
-    const row = strip.current;
-    if (!row) return;
-    // Open with the chosen scheme in the middle.
-    const chosen = row.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (chosen) row.scrollLeft = chosen.offsetLeft - (row.clientWidth - chosen.offsetWidth) / 2;
-    look();
-    const resized = new ResizeObserver(look);
-    resized.observe(row);
-    return () => resized.disconnect();
-  }, []);
-  const page = (way: number) => strip.current?.scrollBy({ left: way * strip.current.clientWidth * .8,
-    behavior: document.documentElement.dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const box = list.current, one = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (box) box.scrollTop = one ? one.offsetTop - (box.clientHeight - one.offsetHeight) / 2 : 0;
+  }, [dark]);
+  const choose = (id: string) => {
+    const own = { accent: "theme", canvas: "theme" };
+    if (dark) update({ darkTheme: id, ...own }); else update({ lightTheme: id, ...own });
+  };
   return (
-    <div className="scheme-picker" data-back={more.back || undefined} data-on={more.on || undefined}>
-      <div className="schemes" role="group" aria-label={label} ref={strip} onScroll={look}>
-        {THEMES.map((theme) => {
-          const colors = theme.id === "default" ? (dark ? GLACIER.dark : GLACIER.light) : dark ? theme.dark : theme.light;
+    <div className="scheme-picker">
+      <div className="scheme-tools">
+        <Choice label={t("settings.schemeMode", "Color scheme for")} value={dark ? "dark" : "light"} onChange={(mode) => { setDark(mode === "dark"); setQuery(""); }} options={[
+          { value: "light", label: <><Icon name="sun" />{t("settings.theme.light", "Light")}</> },
+          { value: "dark", label: <><Icon name="moon" />{t("settings.theme.dark", "Dark")}</> },
+        ]} />
+        <div className="set-search">
+          <Icon name="search" />
+          <input type="text" role="searchbox" value={query} autoComplete="off" spellCheck={false} enterKeyHint="search"
+            aria-label={t("settings.schemeSearch", "Search color schemes")} placeholder={t("settings.schemeSearch", "Search color schemes")}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} />
+        </div>
+      </div>
+      {dark !== shown && <p className="scheme-note" role="status">{dark
+        ? t("settings.schemeWhenDark", "The app is light now. You will see this scheme when it turns dark.")
+        : t("settings.schemeWhenLight", "The app is dark now. You will see this scheme when it turns light.")}</p>}
+      <div className="schemes" role="group" aria-label={label} ref={list}>
+        {found.map(({ id, colors }) => {
           const style = {
-            "--scheme-canvas": colors.canvas, "--scheme-panel": colors.panel ?? colors.canvas,
-            "--scheme-ink": colors.ink ?? (dark ? GLACIER.dark.ink : GLACIER.light.ink), "--scheme-accent": colors.accent,
+            "--scheme-canvas": colors.canvas, "--scheme-panel": colors.panel, "--scheme-ink": colors.ink, "--scheme-accent": colors.accent,
+            "--scheme-1": colors.keyword ?? colors.ink, "--scheme-2": colors.string ?? colors.ink, "--scheme-3": colors.number ?? colors.ink,
           } as CSSProperties;
           return (
-            <button key={theme.id} type="button" className="scheme" aria-pressed={value === theme.id} onClick={() => onChange(theme.id)}>
+            <button key={id} type="button" className="scheme" aria-pressed={chosen === id} onClick={() => choose(id)}>
               <span className="scheme-art" style={style} aria-hidden="true">
                 <span><i /><i /><i /></span><span><i /><i /><i /><i /></span>
               </span>
-              <span className="scheme-name" title={theme.name}>{theme.name}</span>
+              <span className="scheme-name" title={colors.name}>{colors.name}</span>
             </button>
           );
         })}
+        {found.length === 0 && <p className="scheme-note">{t("settings.schemeNone", "No color scheme matches.")}</p>}
       </div>
-      {/* For the mouse only: touch swipes the row and the keyboard tabs through it. */}
-      {more.back && <button type="button" className="scheme-step back" tabIndex={-1} aria-label={t("settings.schemesBack", "Previous color schemes")} onClick={() => page(-1)}><Icon name="chevron" /></button>}
-      {more.on && <button type="button" className="scheme-step" tabIndex={-1} aria-label={t("settings.schemesOn", "More color schemes")} onClick={() => page(1)}><Icon name="chevron" /></button>}
     </div>
   );
 }
@@ -577,7 +589,7 @@ function AppearancePage() {
   const background = t("settings.background", "Background"), shadows = t("settings.shadows", "Panel shadows");
   const spacing = t("settings.spacing", "Spacing"), uiText = t("settings.uiTextSize", "Interface text size");
   const motion = t("settings.reduceMotion", "Reduce motion");
-  const builtIn = settings.theme === "default" || !THEMES.some((item) => item.id === settings.theme);
+  const builtIn = !themeFor(settings, dark);
   const accents = ACCENTS.map((item) => item.id === "frost" && builtIn
     ? { ...item, light: GLACIER.light.accent, dark: GLACIER.dark.accent } : item);
   const canvases = CANVASES.map((item) => item.id === "dirty" ? { ...item, light: GLACIER.light.canvas, dark: GLACIER.dark.canvas } : item);
@@ -590,9 +602,8 @@ function AppearancePage() {
           { value: "dark", label: <><Icon name="moon" />{t("settings.theme.dark", "Dark")}</> },
         ]} />
       </Row>
-      <Row wide title={scheme} hint={t("settings.schemeHint", "Sets the accent and background too; you can change them below.")}>
-        <Schemes label={scheme} value={builtIn ? "default" : settings.theme} dark={dark}
-          onChange={(theme) => update({ theme, accent: "theme", canvas: "theme" })} />
+      <Row wide title={scheme} hint={t("settings.schemeHint", "One for light and one for dark. Sets the accent and background too; you can change them below.")}>
+        <Schemes label={scheme} />
       </Row>
       <Row title={accent} hint={t("settings.accentHint", "Buttons, links and selection.")}>
         <Swatches label={accent} value={settings.accent} options={accents} dark={dark} onChange={(accent) => update({ accent })} />
@@ -605,7 +616,7 @@ function AppearancePage() {
       </Row>
       <div className="set-actions">
         <button type="button" className="ghost" onClick={() => update({
-          theme: DEFAULT_SETTINGS.theme, accent: DEFAULT_SETTINGS.accent, canvas: DEFAULT_SETTINGS.canvas,
+          theme: DEFAULT_SETTINGS.theme, lightTheme: "", darkTheme: "", accent: DEFAULT_SETTINGS.accent, canvas: DEFAULT_SETTINGS.canvas,
           shadows: DEFAULT_SETTINGS.shadows,
         })}>{t("settings.resetColors", "Reset colors")}</button>
       </div>
@@ -705,6 +716,20 @@ function FilesPage() {
   );
 }
 
+/** On the phone app: puts quick capture on the home screen, so writing is one tap away. */
+function CaptureWidgetRow() {
+  const [manual, setManual] = useState(false);
+  const native = phoneNative();
+  if (!native) return null;
+  const label = t("settings.inbox.widget", "Quick capture on the home screen");
+  return <Row title={label} hint={manual
+    ? t("settings.inbox.widgetManual", "This home screen cannot be asked. Touch and hold an empty place on it, choose Widgets, then Frostflake.")
+    : t("settings.inbox.widgetHint", "One tap to write or photograph something into the Inbox, also with the app closed.")}>
+    <button type="button" className="secondary" aria-label={`${t("common.add", "Add")}: ${label}`}
+      onClick={() => void native.addWidget().then((asked) => setManual(!asked), () => setManual(true))}>{t("common.add", "Add")}</button>
+  </Row>;
+}
+
 function InboxPage() {
   const { settings, update } = useSettings();
   const inbox = t("settings.inbox.show", "Show the inbox"), processing = t("settings.inbox.processing", "Processing a capture");
@@ -727,6 +752,7 @@ function InboxPage() {
       <input aria-label={folder} value={settings.inboxFolder} disabled={settings.inboxProcessing !== "move"}
         onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
     </Row>
+    <CaptureWidgetRow />
   </SetCard>;
 }
 
