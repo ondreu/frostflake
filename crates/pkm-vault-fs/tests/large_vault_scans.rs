@@ -323,7 +323,7 @@ fn repeat_calls_are_fast_and_fresh() {
         .unwrap();
     assert_eq!(qa.tasks.len(), qb.tasks.len());
     for (x, y) in qa.tasks.iter().zip(&qb.tasks) {
-        assert_eq!(x.path, y.path);
+        assert_eq!(x.task.path, y.task.path);
         assert_eq!(x.revision, y.revision);
         assert_eq!(x.task.text, y.task.text);
         assert_eq!(x.task.heading, y.task.heading);

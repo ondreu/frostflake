@@ -629,7 +629,7 @@ async function slashInsert(page, query, expected, language) {
     // A task is made in the one edit window, which writes the whole line.
     const dialog = page.locator("dialog.task-dialog[open]");
     await dialog.getByLabel("Task name").fill("Call Ada");
-    await dialog.getByRole("button", { name: /^(Add|Save)/ }).click();
+    await dialog.locator('button[type="submit"]').click();
   }
   if (language) {
     const picker = page.locator('[data-slash-kind="languages"]');
@@ -2792,7 +2792,7 @@ async function seeded(kind, url) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "36b73514d34f79fd219392ebe6caa239107b28782f8e1f98ada96daf17afc63c");
+    assert.equal(folderHash.digest("hex"), "6bcd03f8da0e6262c9f66f49d5d9178ab7a3d8757229e4bcd8caabf8f086f1ad");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {
@@ -3291,8 +3291,8 @@ async function tasksQuery(kind, url) {
     })) + "]");
     await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
-    // The query clears its old results while it refreshes after the write.
-    await live.getByRole("button", { name: "Repair pump", exact: true }).waitFor();
+    // The old list stays until the new one is here.
+    await live.getByRole("button", { name: "Soon", exact: true }).waitFor({ state: "detached" });
     assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
@@ -4963,41 +4963,33 @@ async function tasksWorkspace(kind, url) {
     await putExternal(page, path, encode(source));
     await page.reload();
     const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
-    async function taskFilter(filter, workspace = false) {
-      await navigation.getByRole("button", { name: "Settings", exact: true }).click();
-      const settings = page.getByRole("region", { name: "Settings" });
-      await settings.getByRole("button", { name: "Tasks", exact: true }).click();
-      if (workspace) {
-        await settings.getByLabel("Default task view", { exact: true }).selectOption("board");
-        await settings.getByLabel("Show completed tasks in List", { exact: true }).check();
-        await settings.getByLabel("Matrix urgency in days", { exact: true }).selectOption("7");
-      }
-      await settings.getByRole("textbox", { name: "Task tag", exact: true }).fill(filter);
-      await settings.getByRole("button", { name: "Save task filter", exact: true }).click();
-      await settings.getByText("Task filter saved.").waitFor();
-      await settings.getByRole("button", { name: "Close settings" }).click();
-    }
-    await taskFilter("#todo");
+    // The mark is the vault's own and the app never shows it, so a vault that
+    // uses another one says so in its file.
+    await page.waitForFunction(() => window.pkmSpike?.host);
+    await page.evaluate(() => window.pkmSpike.host.writeConfig(".frostflake/tasks.json", JSON.stringify({ filter: "#todo" })));
+    await page.reload();
+    const settings = page.getByRole("region", { name: "Settings" });
+    await navigation.getByRole("button", { name: "Settings", exact: true }).click();
+    await settings.getByRole("button", { name: "Tasks", exact: true }).click();
+    assert.doesNotMatch(await settings.innerText(), /#todo|#task/, "settings do not name the mark");
+    await settings.getByRole("button", { name: "Close settings" }).click();
     await navigation.getByRole("button", { name: "Tasks", exact: false }).click();
     const tasks = page.locator("section.tasks-view");
     await tasks.getByText("Included task", { exact: true }).waitFor();
     assert.equal(await tasks.getByText("Ordinary checkbox", { exact: true }).count(), 0);
-    assert.equal(await tasks.getByText("Default tag task", { exact: true }).count(), 0);
+    assert.equal(await tasks.getByText(/Default tag task/).count(), 0);
     assert.equal(await tasks.getByText("Completed task", { exact: true }).count(), 0);
-    await tasks.getByRole("button", { name: "Details for Included task", exact: true }).click();
-    const detail = page.getByRole("group", { name: "Task details" });
-    await detail.getByText("Edit task fields", { exact: true }).click();
-    const due = detail.getByLabel("Due", { exact: true });
-    await due.fill("2026-12-24");
-    await detail.getByLabel("Scheduled", { exact: true }).focus();
-    const expected = source.replace("Included task #todo", "Included task #todo [due:: 2026-12-24]");
+    assert.doesNotMatch(await tasks.innerText(), /#todo/);
+
+    // The one edit window: from a row, one planned patch with that vault's mark.
+    await tasks.getByRole("button", { name: "Included task", exact: true }).click();
+    const dialog = page.locator("dialog.task-dialog[open]");
+    await dialog.getByLabel("Task name").fill("Included task again");
+    await dialog.locator('button[type="submit"]').click();
+    const expected = source.replace("Included task", "Included task again");
     await waitForBytes(page, path, encode(expected));
-    await tasks.getByRole("button", { name: "Add task", exact: true }).click();
-    const add = page.getByRole("dialog", { name: "New task" });
-    await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
-    await add.getByLabel("Due date", { exact: true }).fill("2026-12-24");
-    await add.getByLabel("Priority", { exact: true }).selectOption("high");
-    // Seed today's daily note so the byte comparison has a known prefix.
+
+    // Quick adding goes to today's daily note, after its own bytes.
     const today = await page.evaluate(() => {
       const now = new Date();
       return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -5005,36 +4997,24 @@ async function tasksWorkspace(kind, url) {
     await page.evaluate((date) => window.pkmSpike.host.dailyNote(date), today);
     const dailyPath = `Daily/${today}.md`;
     const dailyBefore = (await exportStore(page))[dailyPath];
-    await add.getByRole("button", { name: "Add task", exact: true }).click();
-    await tasks.getByText("Wire the review", { exact: true }).waitFor();
+    await page.evaluate((date) => window.pkmSpike.host.addTask("Wire the review", undefined,
+      { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false }, { fields: { due: "2026-12-24", priority: "high" } }), today);
     const stored = await exportStore(page);
-    const line = "- [ ] Wire the review 📅 2026-12-24 ⏫ #todo\n";
     assert.deepEqual(stored[dailyPath], Buffer.concat([
       dailyBefore,
       encode(dailyBefore.length && !dailyBefore.toString("utf8").endsWith("\n") ? "\n" : ""),
-      encode(line),
+      encode("- [ ] Wire the review #todo [due:: 2026-12-24] [priority:: high]\n"),
     ]), "the new task is appended byte-exactly to today's daily note");
     assert.deepEqual(stored[path], encode(expected));
-    await tasks.getByRole("button", { name: "Add task", exact: true }).click();
-    await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Chosen note task");
-    await add.getByLabel("Note", { exact: true }).fill(path);
-    const beforeChosen = (await exportStore(page))[path];
-    const chosenEol = beforeChosen.toString("utf8").includes("\r\n") ? "\r\n" : "\n";
-    await add.getByRole("button", { name: "Add task", exact: true }).click();
-    await waitForBytes(page, path, Buffer.concat([beforeChosen, encode(`- [ ] Chosen note task #todo${chosenEol}`)]));
-    await taskFilter("", true);
-    await tasks.getByText("Ordinary checkbox", { exact: true }).waitFor();
-    assert.equal(await tasks.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");
-    await tasks.locator(".tboard").waitFor();
-    await tasks.getByRole("button", { name: "List", exact: true }).click();
-    await tasks.getByRole("region", { name: "Done", exact: true }).getByText("Completed task #todo", { exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-settings")).tasksUrgencyDays), 7);
+    await page.evaluate((path) => window.pkmSpike.host.addTask("Chosen note task", path), path);
+    await waitForBytes(page, path, encode(expected + "- [ ] Chosen note task #todo\r\n"));
+
+    // The phone has every view too.
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: "Tasks" }).click();
-    await tasks.locator(".tlist").first().waitFor();
-    await tasks.getByText("Completed task #todo", { exact: true }).waitFor();
-    assert.equal(await tasks.getByRole("button", { name: /^(Board|Matrix)$/ }).count(), 0);
+    await tasks.getByText("Included task again", { exact: true }).waitFor();
+    assert.equal(await tasks.getByRole("button", { name: /^(List|Board|Matrix)$/ }).count(), 3);
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();

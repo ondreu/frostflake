@@ -63,6 +63,7 @@ import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickS
 import { GraphView } from "./graph";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
 import { TaskStoreContext, TaskToast } from "./task-parts";
+import { tagsOf } from "./note-tags.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
@@ -215,30 +216,6 @@ function retargetWorkspace(workspace: Workspace, from: string, to: string): Work
 }
 
 /** The folder crumbs and the name above a note or an attachment. */
-/** Tags from a leading YAML block: inline, flow, or block lists. */
-function tagsOf(source: string): string[] {
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);
-  if (!front) return [];
-  const body = front[1];
-  const raw: string[] = [];
-  const inline = /^tags?[ \t]*:[ \t]*(\S.*)$/m.exec(body);
-  if (inline) {
-    const value = inline[1].trim();
-    const flow = /^\[(.*)]$/.exec(value);
-    if (flow) raw.push(...flow[1].split(","));
-    else raw.push(...value.split(","));
-  } else {
-    const block = /^tags?\s*:\s*\r?\n((?:[ \t]*-[ \t]+.*(?:\r?\n|$))+)/m.exec(body);
-    if (block) for (const line of block[1].split(/\r?\n/)) {
-      const item = /^[ \t]*-[ \t]+(.*)$/.exec(line);
-      if (item) raw.push(item[1]);
-    }
-  }
-  const tags = raw.map((tag) => tag.trim().replace(/^["']|["']$/g, "").replace(/^#/, ""))
-    .filter((tag) => tag.length > 0 && !tag.includes(":"));
-  return [...new Set(tags)].slice(0, 6);
-}
-
 function DocumentTitle({ name, onRename }: {
   name: string;
   onRename?: (name: string) => Promise<void>;

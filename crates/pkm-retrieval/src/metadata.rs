@@ -902,7 +902,7 @@ pub(crate) fn completion_action(value: &str) -> Option<String> {
     matches!(lowered.as_str(), "keep" | "delete").then_some(lowered)
 }
 
-fn field_text<'a>(occurrences: &'a [FieldOcc], key: FieldKey) -> Option<&'a str> {
+fn field_text(occurrences: &[FieldOcc], key: FieldKey) -> Option<&str> {
     occurrences
         .iter()
         .find(|occ| occ.key == key)

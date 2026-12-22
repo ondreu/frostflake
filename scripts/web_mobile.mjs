@@ -510,7 +510,10 @@ try {
   assert.ok(box && box.x >= 0 && box.x + box.width <= 412, `the card fits 412 px: ${JSON.stringify(box)}`);
   await card.screenshot({ path: join(outDir, "slash-phone.png") });
   await card.getByRole("option", { name: /Task/ }).tap();
-  await waitForBytes(slash.page, todayPath, Buffer.from("- [ ] #task \n"));
+  const taskSheet = slash.page.locator("dialog.task-dialog[open]");
+  await taskSheet.getByLabel("Task name").fill("Call Ada");
+  await taskSheet.locator('button[type="submit"]').tap();
+  await waitForBytes(slash.page, todayPath, Buffer.from("- [ ] Call Ada #task\n"));
   assert.deepEqual(slash.page.errors, []);
   await slash.context.close();
 

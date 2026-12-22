@@ -44,6 +44,20 @@ function place(x: number, y: number) {
   );
 }
 
+/** Drops the click that ends the press going on now; the next press is a new one. */
+function swallowClick() {
+  const drop = (event: Event) => { event.preventDefault(); event.stopPropagation(); stop(); };
+  const stop = () => {
+    window.removeEventListener("click", drop, true);
+    window.removeEventListener("pointerdown", stop, true);
+    window.removeEventListener("keydown", stop, true);
+  };
+  window.addEventListener("click", drop, true);
+  // The press that is going on has already passed the window.
+  window.addEventListener("pointerdown", stop, true);
+  window.addEventListener("keydown", stop, true);
+}
+
 /** The floating card: grouped items or the code language picker. */
 export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const { left, top } = place(state.x, state.y);
@@ -58,9 +72,11 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
       onPointerDown={(event) => {
         // Pick on pointerdown for every pointer type: a touch tap must not
         // wait for a synthesized click, which mobile Chromium may never
-        // deliver after the outside-click handler. preventDefault stops
-        // the compatibility click, so this fires once per press.
+        // deliver after the outside-click handler. The press still ends in a
+        // click on whatever lies there by then (the task window, a language
+        // of the next picker), so that one click goes nowhere.
         event.preventDefault();
+        swallowClick();
         onPick(index);
       }}
       onClick={(event) => {
