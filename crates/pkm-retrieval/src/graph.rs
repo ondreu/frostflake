@@ -36,7 +36,8 @@ pub struct Edge {
     /// Indexes into `nodes`.
     pub source: usize,
     pub target: usize,
-    /// The block the link sits in, for showing its sentence.
+    /// The block the link sits in, for showing its sentence; empty
+    /// without [`GraphOptions::contexts`].
     pub context: BacklinkContext,
 }
 
@@ -73,6 +74,9 @@ pub struct GraphOptions {
     /// The most nodes returned, best connected first (the center always).
     #[serde(default = "default_limit")]
     pub limit: usize,
+    /// Whether each edge says which block its link sits in.
+    #[serde(default = "yes")]
+    pub contexts: bool,
 }
 
 fn default_depth() -> usize {
@@ -84,6 +88,23 @@ fn yes() -> bool {
 fn default_limit() -> usize {
     400
 }
+/// The app shows a whole vault up to this many notes.
+pub const WHOLE_LIMIT: usize = 20_000;
+
+impl GraphOptions {
+    /// What the app's graph asks for. It shows a whole vault without the
+    /// links' sentences: they would be most of a large vault's text again.
+    pub fn for_app(center: Option<String>, depth: usize) -> Self {
+        let whole = center.is_none();
+        Self {
+            center,
+            depth: depth.clamp(1, 3),
+            limit: if whole { WHOLE_LIMIT } else { default_limit() },
+            contexts: !whole,
+            ..Self::default()
+        }
+    }
+}
 
 impl Default for GraphOptions {
     fn default() -> Self {
@@ -92,6 +113,7 @@ impl Default for GraphOptions {
             depth: default_depth(),
             ghosts: true,
             limit: default_limit(),
+            contexts: true,
         }
     }
 }
@@ -170,6 +192,7 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
     let mut ghosts: HashMap<String, usize> = HashMap::new();
     let mut hits: Vec<GraphEdge> = Vec::new();
     for (from, note) in notes.iter().enumerate() {
+        let contexts = backlink_context::Contexts::new(&note.text);
         for link in metadata::links(&note.text) {
             let link_start_byte = link.start_byte;
             let to = match resolver.resolve(&note.path, &link) {
@@ -200,15 +223,16 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
                 }
             };
             if to != from {
+                let context = if options.contexts {
+                    contexts.link(link.start_byte, link.end_byte)
+                } else {
+                    BacklinkContext::default()
+                };
                 hits.push(GraphEdge {
                     source: from,
                     target: to,
                     link_start_byte,
-                    context: backlink_context::for_link_range(
-                        &note.text,
-                        link.start_byte,
-                        link.end_byte,
-                    ),
+                    context,
                 });
             }
         }

@@ -7,50 +7,22 @@ const ObjectInbox = lazy(() => import("./object-dialogs").then((module) => ({ de
 import { Icon } from "./icons";
 import { InboxCapture, InboxDays, InboxEmpty, InboxRow } from "./inbox-parts";
 import { afterMove, withDrawingSaved } from "./drawing-model";
+import { gatherInbox } from "./inbox-gather.ts";
 import { useGlideList } from "./use-glide-list";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import {
-  inboxGroups, inboxNotes, patchedText, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
+  inboxGroups, inboxNotes, patchedText, planProcess, type InboxGroup, type InboxNote,
   type ProcessingMode,
 } from "./inbox-model";
 import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
 import { useSettings } from "./settings";
 
 // The Inbox view: the vault's captures (notes with an `inbox` source that
-// are not processed yet), grouped by source, newest first. Gathering uses
-// the host's existing methods — list the notes, read each one, and read its
-// properties through the shared core; the automatic base's columns are only
-// the most-used properties, so they cannot be relied on to carry `inbox`.
+// are not processed yet), grouped by source, newest first; see inbox-gather.ts.
 // Processing a capture applies the model's plan: a frontmatter edit through
 // writeProperty (one byte patch, planned by the core), or a move through
 // the host's move method when it has one.
-
-/** Reads pages of 16 notes at a time so a large vault does not flood the host. */
-async function gatherInbox(host: NoteHost): Promise<InboxCandidate[]> {
-  const paths = (await host.listPaths()).filter((path) => /\.md$/i.test(path));
-  const candidates: (InboxCandidate | null)[] = new Array(paths.length).fill(null);
-  let next = 0;
-  const worker = async () => {
-    while (next < paths.length) {
-      const index = next++;
-      const path = paths[index];
-      try {
-        const note = await host.readNote(path);
-        const properties = await host.properties(note.source);
-        candidates[index] = {
-          path,
-          properties: properties.properties ?? [],
-          source: note.source,
-        };
-      } catch {
-        // Deleted since it was listed, or unreadable: not a capture to show.
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(16, paths.length) }, () => worker()));
-  return candidates.filter((candidate): candidate is InboxCandidate => candidate !== null);
-}
 
 type InboxState = {
   /** Null until the first load lands. */

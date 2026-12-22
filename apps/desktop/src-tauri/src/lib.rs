@@ -4217,11 +4217,7 @@ async fn note_graph(
 ) -> Result<pkm_retrieval::graph::Graph, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    let options = pkm_retrieval::graph::GraphOptions {
-        center,
-        depth: depth.clamp(1, 3),
-        ..Default::default()
-    };
+    let options = pkm_retrieval::graph::GraphOptions::for_app(center, depth);
     vault_task(move || vault.graph(&options)).await
 }
 
