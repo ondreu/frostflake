@@ -1026,7 +1026,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
   --color-brand-hover: var(--accent-strong); --color-brand-active: var(--accent-strong); --color-border-outline: var(--line-strong); --color-border-outline-variant: var(--line-2);
   --button-hover-bg: var(--panel-2); --button-active-bg: var(--panel-3); --button-gray-1: var(--panel-2); --button-gray-2: var(--panel-3); --button-gray-3: var(--panel-4);
   --color-slider-track: var(--panel-4); --color-slider-thumb: var(--accent-strong);
-  --color-selection: #2b6276; --focus-highlight-color: var(--color-focus); --border-radius-lg: var(--radius-control);
+  --color-selection: var(--hue-selection, #2b6276); --focus-highlight-color: var(--color-focus); --border-radius-lg: var(--radius-control);
 }
 /* The plain white sheet takes the app's paper colour, in either theme; the file keeps its own. */
 .drawing-canvas .excalidraw__canvas.static { mix-blend-mode: multiply; }

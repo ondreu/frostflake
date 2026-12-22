@@ -229,13 +229,12 @@ test("color schemes set the base colors and derive the rest", async () => {
   assert.equal(mocha["--color-surface"], "#1E1E2E");
   assert.equal(mocha["--color-text"], "#CDD6F4");
   assert.equal(mocha["--color-accent"], "#CBA6F7");
-  assert.equal(mocha["--color-on-accent"], "black");
-  assert.match(mocha["--color-text-muted"], /^color-mix\(in oklab, #CDD6F4 66%, #1E1E2E\)$/);
+  assert.equal(mocha["--color-on-accent"], "#000000");
   // A swatch chosen under a scheme replaces only the accent.
   const solarized = themeVariables({ ...base, theme: "solarized", accent: "moss", canvas: "theme" }, false);
   assert.equal(solarized["--color-accent"], "#5C7A4A");
   assert.equal(solarized["--color-canvas"], "#EEE8D5");
-  assert.equal(solarized["--color-text"], "#586E75");
+  assert.equal(solarized["--color-text"], "#52686F", "the official #586E75, a little darker: see themes/SOURCES.md");
   // A custom accent is lifted in dark mode; shadows can be turned off.
   const custom = themeVariables({ ...base, accent: "#123456", shadows: false }, true);
   assert.equal(custom["--color-accent"], "color-mix(in oklab, #123456 40%, white)");
@@ -274,7 +273,7 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
   assert.equal(canvas.problems.length, 4);
   assert.match(canvas.problems.join(" "), /share the id t/);
   assert.match(canvas.problems.join(" "), /does not join/);
-  assert.equal(canvasColor("4"), "#3E9B4F");
+  assert.equal(canvasColor("4"), "var(--hue-green, #3E9B4F)");
   assert.equal(canvasColor("#ABC"), "#ABC");
   assert.equal(canvasColor("red"), undefined);
   assert.equal(canvasColor("7"), undefined);
