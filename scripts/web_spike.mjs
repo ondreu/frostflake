@@ -2825,9 +2825,10 @@ async function daily(kind, url) {
     assert.ok(!(`Daily/${today.iso}.md` in await exportStore(page)), "today's note does not exist before Daily is opened");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY]);
 
-    // The sidebar row shows today's date; opening Daily creates today's note, once, from the empty template.
+    // The sidebar row's title says today's date; opening Daily creates today's note, once, from the empty template.
     const row = page.locator("button.daily-open");
-    assert.equal(await row.textContent(), `Daily${today.short}`);
+    assert.equal(await row.textContent(), "Daily");
+    assert.equal(await row.getAttribute("title"), `Daily, ${today.label}`);
     await row.click();
     const editor = page.locator(`.daily-editor[data-date="${today.iso}"]`);
     await editor.waitFor();
