@@ -98,6 +98,7 @@
 
 /* Large, over the note: dark in both themes, so that the picture leads. */
 .media-viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0B1118F5; color: #E2EDF3; overflow: hidden; }
+:root[data-theme="dark"] .media-viewer { background: color-mix(in srgb, var(--color-canvas-deep) 96%, transparent); color: var(--color-text); }
 .media-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .media-viewer::backdrop { background: none; }
 .media-viewer header { display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 0 var(--space-4); padding-top: env(safe-area-inset-top); font-size: var(--type-ui); }

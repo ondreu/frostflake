@@ -73,3 +73,23 @@ test("run9 #1 (RED): the Remove card divider reaches 3:1 against both Glacier me
       `--${role} against --color-surface in ${theme} is ${ratio.toFixed(2)}:1, below 3:1`);
   }
 });
+
+test("Glacier Dark text reaches 4.5:1 on every surface", () => {
+  for (const ink of ["text", "text-secondary", "text-muted", "text-faint", "accent-ink", "success", "danger", "warning", "code-comment"]) {
+    for (const surface of ["canvas-deep", "canvas", "surface", "surface-2", "surface-3", "surface-4", "accent-soft"]) {
+      const ratio = contrast(token("glacier-dark", `color-${ink}`), token("glacier-dark", `color-${surface}`));
+      assert.ok(ratio >= 4.5, `--color-${ink} on --color-${surface} is ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("the copies of Glacier Dark that cannot read tokens match the theme", () => {
+  const boot = readFileSync(new URL("../../../apps/web/index.html", import.meta.url), "utf8").split("prefers-color-scheme: dark")[1];
+  for (const [name, role] of [["canvas", "canvas"], ["text", "text"], ["muted", "text-muted"], ["line", "border"], ["accent", "accent-strong"]]) {
+    assert.equal(new RegExp(`--ff-${name}: (#[0-9A-F]{6})`).exec(boot)?.[1], token("glacier-dark", `color-${role}`));
+  }
+  const picture = /const GLACIER = [\s\S]*?dark: (\{.*\})/.exec(source("settings.tsx"))![1];
+  for (const [name, role] of [["accent", "accent"], ["canvas", "canvas"], ["panel", "surface"], ["ink", "text"]]) {
+    assert.equal(new RegExp(`${name}: "(#[0-9A-F]{6})"`).exec(picture)?.[1], token("glacier-dark", `color-${role}`));
+  }
+});
