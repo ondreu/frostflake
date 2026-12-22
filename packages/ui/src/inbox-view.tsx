@@ -220,13 +220,13 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
   async function process(note: InboxNote) {
     setPending(note.path);
     setStatus("");
-    setUndo(null);
     try {
       // Marking changes one line, so one click brings the exact earlier text back.
       const marks = settings.inboxProcessing === "flag" || settings.inboxProcessing === "replace";
       const before = marks ? await withDrawingSaved(note.path, () => host.readNote(note.path)) : null;
       await processInboxNote(host, note, settings.inboxProcessing, settings.inboxFolder);
       setStatus(t("inbox.processedOne", "Processed {title}.", { title: note.title }));
+      setUndo(null);
       if (before) {
         const written = await host.readNote(note.path).catch(() => null);
         const plan = planProcess(note, settings.inboxProcessing, settings.inboxFolder);
@@ -251,12 +251,11 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
     setPending("undo");
     try {
       await undo();
+      setUndo(null);
       setStatus(t("inbox.undone", "Undone."));
     } catch (problem) {
       setStatus(errorMessage(problem));
     } finally {
-      // Refused or done, it cannot be tried again: the note has changed.
-      setUndo(null);
       setPending(null);
       setVersion((value) => value + 1);
       onProcessed();
@@ -266,7 +265,6 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
   async function saveCapture(text: string): Promise<boolean> {
     if (!host.captureNote) return false;
     setStatus("");
-    setUndo(null);
     try {
       const first = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim().slice(0, 80);
       const title = first || "Untitled capture";
@@ -308,7 +306,7 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
       {canWrite && host.captureNote && <InboxCapture host={host} busy={pending !== null} onSave={saveCapture} />}
       <div className="inbox-status"><p role="status">{status || inbox.error}</p>
         {undo && <button type="button" className="ghost" data-inbox-undo disabled={pending !== null} onClick={() => void takeBack()}>
-          <Icon name="undo" />{t("common.undo", "Undo")}</button>}
+          <Icon name="undo" />{t("inbox.undoProcess", "Undo process")}</button>}
       </div>
       {notes && notes.length === 0 && <InboxEmpty />}
       <InboxDays items={notes ?? []} label={t("inbox.toProcess", "To process")} row={(note, when) => (

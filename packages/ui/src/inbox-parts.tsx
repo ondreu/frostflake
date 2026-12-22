@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { captureDraft } from "./capture-draft";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -8,9 +9,6 @@ import { byDay, capturedWhen, type DayGroup } from "./inbox-model";
 // and a round check on each that says "dealt with". The views decide what
 // the buttons do.
 
-/** Unsaved text per notebook, so that leaving the Inbox does not lose it. */
-const drafts = new WeakMap<NoteHost, string>();
-
 /** One box that is always there. Enter saves with a keyboard; on a touch keyboard it makes a new line. */
 export function InboxCapture({ host, busy, onSave }: {
   host: NoteHost;
@@ -18,31 +16,23 @@ export function InboxCapture({ host, busy, onSave }: {
   /** Resolves to whether it was saved; the text stays when it was not. */
   onSave: (text: string) => Promise<boolean>;
 }) {
-  const [text, setText] = useState(() => drafts.get(host) ?? "");
-  const [saving, setSaving] = useState(false);
+  const draft = captureDraft(host);
+  const { text, saving } = useSyncExternalStore(draft.subscribe, draft.read);
   const box = useRef<HTMLTextAreaElement>(null);
-  const change = (next: string) => { drafts.set(host, next); setText(next); };
-  useEffect(() => { setText(drafts.get(host) ?? ""); }, [host]);
   useLayoutEffect(() => {
     if (!box.current) return;
     box.current.style.height = "auto";
     box.current.style.height = `${box.current.scrollHeight}px`;
   }, [text]);
   async function save() {
-    const value = text.trim();
-    if (!value || saving || busy) return;
-    setSaving(true);
-    try {
-      if (await onSave(value)) change("");
-    } finally {
-      setSaving(false);
-      box.current?.focus();
-    }
+    if (busy) return;
+    await draft.save(onSave);
+    box.current?.focus();
   }
   return <form className="inbox-capture" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <textarea ref={box} rows={1} value={text} readOnly={saving} aria-label={t("inbox.capture", "Capture something")}
       placeholder={t("inbox.captureHint", "A thought, a link, a quote…")}
-      onChange={(event) => change(event.currentTarget.value)}
+      onChange={(event) => draft.change(event.currentTarget.value)}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || matchMedia("(pointer: coarse)").matches) return;
         event.preventDefault();

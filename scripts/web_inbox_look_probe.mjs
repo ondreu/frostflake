@@ -124,6 +124,11 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await inbox.locator("[data-inbox-undo]").waitFor();
     if (!objects) await row.waitFor({ state: "detached" });
     await shot("processed");
+    // Writing something down in between keeps that Undo, and it says what it undoes.
+    await box.fill("In between");
+    await inbox.getByRole("button", { name: "Save to Inbox" }).click();
+    await inbox.locator(".inbox-row", { hasText: "In between" }).waitFor();
+    ok(/^Undo .*process/.test(await inbox.locator("[data-inbox-undo]").innerText()), `${name}: a new capture keeps the Undo before it`);
     await inbox.locator("[data-inbox-undo]").click();
     await inbox.getByText("Undone.").waitFor();
     assert.equal(await read(path), before, `${name}: Undo restores the exact text`); checks += 1;

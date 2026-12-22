@@ -528,7 +528,6 @@ export function ObjectInbox({ host, types, canWrite, refresh, onOpen, onProcesse
   async function saveCapture(text: string): Promise<boolean> {
     if (!host.captureNote) return false;
     setPending("capture");
-    setUndo(null);
     try {
       const title = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim().slice(0, 80) || t("inbox.untitled", "Untitled capture");
       await host.captureNote({ title, body: text, source: "app" });
@@ -573,8 +572,8 @@ export function ObjectInbox({ host, types, canWrite, refresh, onOpen, onProcesse
       </header>
       {canWrite && host.captureNote && <InboxCapture host={host} busy={pending !== null} onSave={saveCapture} />}
       <div className="inbox-status"><p role="status">{status || error}</p>
-        {undo && <button type="button" className="ghost" data-inbox-undo aria-label={undo.label} disabled={pending !== null} onClick={() => void runUndo()}>
-          <Icon name="undo" />{t("common.undo", "Undo")}</button>}
+        {undo && <button type="button" className="ghost" data-inbox-undo disabled={pending !== null} onClick={() => void runUndo()}>
+          <Icon name="undo" />{undo.label}</button>}
       </div>
       {candidates && order.open.length === 0 && <InboxEmpty />}
       <InboxDays items={order.open} label={t("inbox.toProcess", "To process")} row={row} />
