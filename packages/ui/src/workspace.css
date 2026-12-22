@@ -526,14 +526,15 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .quiet-welcome {
   position: relative;
   display: grid;
-  align-content: center;
+  /* Everything hangs from the same top edge, so no step moves the mark. */
+  align-content: start;
   justify-items: center;
-  padding: clamp(24px, 5dvh, 60px) var(--space-4);
+  padding: clamp(24px, 13dvh, 150px) var(--space-4) calc(var(--space-8) + 44px);
   min-height: 100dvh;
   overflow: clip;
   background: var(--color-canvas);
 }
-.quiet-welcome-content { z-index: 1; width: min(100%, 360px); display: grid; gap: var(--space-4); }
+.quiet-welcome-content { z-index: 1; width: min(100%, 400px); display: grid; gap: var(--space-6); }
 #root:has(> .native-titlebar + .quiet-welcome) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
 .native-titlebar + .quiet-welcome { min-height: 0; overflow-y: auto; }
 .quiet-welcome .welcome-head { display: grid; justify-items: center; gap: var(--space-3); }
@@ -592,51 +593,26 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .quiet-recent .welcome-vault { min-width: 0; min-height: 44px; }
 .quiet-recent .welcome-vault-name { min-width: 0; overflow-wrap: anywhere; }
 .quiet-welcome footer { text-align: center; padding-bottom: var(--space-3); }
-.onboarding-welcome { padding: 0; align-content: stretch; }
-.onboarding-welcome .quiet-welcome-content { width: 100%; }
-.welcome-onboarding {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  overflow: clip;
-  background: var(--color-canvas);
-}
-.welcome-art {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: clamp(24px, 4vw, 48px);
-  background: var(--color-canvas);
-  border-inline-end: 1px solid var(--color-border);
-}
-.welcome-art h2, .quiet-welcome .welcome-card h1 { margin: 0; font-size: clamp(22px, 3vw, 30px); line-height: 1.15; }
-.welcome-art p { margin: var(--space-3) 0 0; color: var(--color-text-secondary); }
+/* A step takes the place of the choices: the same column, under the same mark. */
+.welcome-home { display: grid; gap: var(--space-4); }
+.welcome-home, .quiet-welcome .welcome-card { animation: welcome-step var(--motion-fast) var(--ease-ui); }
+@keyframes welcome-step { from { opacity: 0; } }
 .quiet-welcome .welcome-card {
   min-width: 0;
-  align-self: center;
   width: 100%;
-  max-width: 680px;
-  padding: clamp(20px, 4vw, 48px);
-  border: 0;
-  background: transparent;
-  border-radius: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: none;
   overflow-wrap: anywhere;
 }
+.quiet-welcome .welcome-card :is(h1, h2) { margin: 0; font-size: var(--type-subheading); line-height: 1.25; }
 .welcome-back { justify-self: start; padding-inline-start: 0; }
 .welcome-back .icon { transform: rotate(180deg); }
-.quiet-welcome .welcome-options summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
-.quiet-welcome .welcome-profile { min-width: 0; }
 .quiet-welcome label.welcome-starter { display: flex; flex-direction: row; align-items: center; gap: var(--space-3); min-height: 44px; }
 .quiet-welcome .welcome-starter input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--color-accent-ink); }
-@media (max-width: 620px) {
-  .welcome-onboarding { grid-template-columns: 1fr; grid-template-rows: minmax(74px, 24dvh) 1fr; }
-  .welcome-art { flex-direction: row; align-items: center; justify-content: flex-start; padding: var(--space-4); border-inline-end: 0; border-block-end: 1px solid var(--color-border); }
-  .welcome-art .welcome-mark svg { width: 42px; }
-  .welcome-art h2 { font-size: var(--type-subheading); }
-  .welcome-art p { display: none; }
-}
-@media (prefers-reduced-motion: reduce) { .welcome-snow { display: none; } }
+@media (prefers-reduced-motion: reduce) { .welcome-snow { display: none; } .welcome-home, .quiet-welcome .welcome-card { animation: none; } }
 :root[data-motion="reduce"] .welcome-snow { display: none; }
 .vault-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .at-rest-settings { margin-block: var(--space-4); }
