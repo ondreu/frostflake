@@ -12,7 +12,7 @@
 /* The zoom group must sit in the toolbar row: the absolute offsets in
    workspace.css anchor it to the bar and paint over the count and fps. */
 .glacier-graph .graph-tools .graph-zoom {
-  position: static; inset: auto; z-index: auto; background: transparent;
+  position: static; inset: auto; z-index: auto; background: transparent; align-items: center;
 }
 .glacier-graph .graph-tools .seg button { white-space: nowrap; }
 /* details/summary keep the list-item box from ui.css, where the icon hangs
@@ -26,10 +26,8 @@
   min-width: 0; margin-inline-start: auto;
 }
 .glacier-graph .graph-tools .graph-status .base-count { margin-inline-start: 0; }
-.glacier-graph .graph-fps { font-size: var(--type-meta, 11px); color: var(--color-text-muted); min-width: 44px; }
-
 .glacier-graph .graph-stage {
-  position: relative; flex: 1 1 auto; min-height: min(62vh, 640px);
+  position: relative; flex: 1 1 auto;
   background: var(--color-surface-2); border-radius: var(--radius-card, 16px);
   overflow: hidden; touch-action: none; cursor: grab;
 }
@@ -46,38 +44,63 @@
 .glacier-graph .graph-node.dim { opacity: 0.3; }
 .glacier-graph .graph-node:focus-visible { stroke: var(--color-focus); stroke-width: 2; }
 
-.glacier-graph .graph-options,
-.glacier-graph .graph-filters-panel { position: relative; }
-.glacier-graph .graph-options > div,
-.glacier-graph .graph-filter-list {
-  position: absolute; right: 0; top: calc(100% + 4px); z-index: 8;
-  display: grid; gap: 6px; min-width: 210px; max-width: min(320px, 90vw);
-  max-height: min(70vh, 520px); overflow: auto;
-  padding: 12px; border-radius: var(--radius-card, 12px);
-  background: var(--color-surface); border: 1px solid var(--color-border-strong);
-  box-shadow: var(--elevation-popover, 0 8px 24px #0003);
+.glacier-graph .graph-node { vector-effect: non-scaling-stroke; }
+.glacier-graph .graph-customize { gap: var(--space-2); }
+
+/* The group colors keep 3:1 against the stage in both themes; the legend and
+   the names say the same, so color is never the only sign. */
+.glacier-graph {
+  --graph-plain: #6B8292;
+  --graph-1: #2A7F9E; --graph-2: #C2622D; --graph-3: #4E8A3C; --graph-4: #8259B5;
+  --graph-5: #BE4468; --graph-6: #9A7414; --graph-7: #23897B; --graph-8: #5668C0;
 }
-.glacier-graph .graph-filter-list fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 2px; }
-.glacier-graph .graph-filter-list legend,
-.glacier-graph .graph-filter-list h3 {
-  color: var(--color-text-muted); font-size: var(--type-label, 11px);
-  text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px;
+:root[data-theme="dark"] .glacier-graph {
+  --graph-plain: #8AA2B2;
+  --graph-1: #6CC8E0; --graph-2: #EE9A6A; --graph-3: #93CC7E; --graph-4: #BC9BEA;
+  --graph-5: #F08AA6; --graph-6: #DDBB5C; --graph-7: #62CDBB; --graph-8: #98A8F5;
 }
-.glacier-graph .graph-filter-list .check { min-height: 28px; font-size: var(--type-ui, 13px); }
-.glacier-graph .graph-slider {
-  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px;
-  font-size: var(--type-ui, 13px); min-height: 44px;
+
+/* The panel stands beside the graph, so a change is seen while it is made. */
+.glacier-graph .graph-body { flex: 1 1 auto; min-height: 0; display: flex; gap: var(--space-2); }
+.glacier-graph .graph-body .graph-stage { min-width: 0; min-height: 0; }
+.glacier-graph .graph-panel {
+  flex: 0 0 272px; display: grid; align-content: start; gap: var(--space-4);
+  padding: var(--space-4); overflow-y: auto; overscroll-behavior: contain;
+  border-radius: var(--radius-card); background: var(--color-surface); border: 1px solid var(--color-border);
 }
-.glacier-graph .graph-slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--color-accent-ink); }
-.glacier-graph .graph-slider output { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.glacier-graph .graph-panel header { display: flex; align-items: center; justify-content: space-between; }
+.glacier-graph .graph-panel h3 { margin: 0; font-size: var(--type-ui); }
+.glacier-graph .graph-panel fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-1); min-width: 0; }
+.glacier-graph .graph-panel legend { padding: 0; margin: 0 0 var(--space-2); color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 600; }
+.glacier-graph .graph-panel .check { display: flex; align-items: center; gap: var(--space-3); min-height: 30px; font-size: var(--type-ui); overflow-wrap: anywhere; }
+.glacier-graph .graph-panel .check input { flex: none; width: 16px; height: 16px; min-height: 0; padding: 0; accent-color: var(--color-accent-ink); }
+.glacier-graph .graph-panel summary { cursor: pointer; min-height: 30px; align-content: center; font-size: var(--type-ui); }
+.graph-choice { display: grid; gap: var(--space-1); font-size: var(--type-ui); margin-bottom: var(--space-2); }
+.graph-choice .seg { display: flex; }
+.graph-choice .seg button { flex: 1; }
+.graph-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 var(--space-3); font-size: var(--type-ui); }
+.graph-slider input { grid-area: 2 / 1 / 3 / -1; width: 100%; min-height: 24px; padding: 0; accent-color: var(--color-accent-ink); }
+.graph-slider output { grid-area: 1 / 2; color: var(--color-text-muted); font-size: var(--type-meta); font-variant-numeric: tabular-nums; }
+
+.graph-legend {
+  position: absolute; inset: auto auto var(--space-3) var(--space-3); max-width: calc(100% - 2 * var(--space-3));
+  display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--color-surface) 88%, transparent); cursor: default;
+}
+.graph-legend { align-items: center; }
+.graph-legend > * { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; font-size: var(--type-meta); font-weight: 500; color: var(--color-text-secondary); }
+.graph-legend i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--graph-plain); }
+.graph-legend button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 
 @media (max-width: 640px) {
-  .glacier-graph .graph-tools { gap: 4px; padding: 6px; }
-  .glacier-graph .graph-tools .seg { flex: 0 0 auto; }
-  .glacier-graph .graph-tools [aria-label="Link depth"] button { font-size: 11px; padding: 4px 6px; }
-  .glacier-graph .graph-tools .graph-status { flex: 1 1 100%; justify-content: flex-end; }
-  .glacier-graph .graph-tools .graph-status .base-count { font-size: var(--type-meta, 11px); }
-  .glacier-graph .graph-stage { min-height: 58vh; }
-  .glacier-graph .graph-options > div,
-  .glacier-graph .graph-filter-list { left: 0; right: auto; min-width: min(300px, calc(100vw - 20px)); max-height: 62vh; }
+  .glacier-graph .graph-tools { flex: none; gap: 4px; padding: 6px; }
+  .glacier-graph .graph-tools .graph-status { margin-inline-start: 0; }
+  .glacier-graph .graph-customize { margin-inline-start: auto; }
+  /* Below the graph, so that it stays in sight. */
+  .glacier-graph .graph-body { flex-direction: column; }
+  .glacier-graph .graph-panel { flex: 0 1 46%; min-height: 0; }
+  .glacier-graph .graph-panel .check, .glacier-graph .graph-panel summary { min-height: 44px; }
+  .graph-slider input { min-height: 36px; }
+  .graph-legend { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .graph-legend > * { flex: none; height: 44px; }
 }

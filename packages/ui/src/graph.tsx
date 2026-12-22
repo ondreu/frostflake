@@ -1,25 +1,29 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type GraphData, type NoteHost, type SimilarPair } from "./host";
 import { filterGraph, folderOf, type FilterState } from "./graph-filters";
 import type { Simulation } from "./graph-force";
+import {
+  DEFAULT_LOOK, LOOK_RANGE, colorSlots, fitCamera, forcesOf, groupOf, readLook, zoomAt,
+  type Camera, type GraphColor, type GraphLook, type GraphNames, type LookSlider,
+} from "./graph-look";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import "./graph.css";
 
-// The note graph: canvas draws the moving nodes, a transparent SVG holds the
-// focusable hit targets. The force engine is a lazy chunk, so neither the
-// initial bundle nor pkm_web.wasm grows.
+// The note graph: canvas draws the moving notes, a transparent SVG holds the
+// focusable hit targets. The force engine and the drawing are lazy chunks, so
+// neither the initial bundle nor pkm_web.wasm grows.
 
-const DEFAULT_CAMERA = { x: -500, y: -500, size: 1000 };
-type Camera = typeof DEFAULT_CAMERA;
-type Forces = { repulsion: number; linkDistance: number; gravity: number };
-const DEFAULT_FORCES: Forces = { repulsion: 5200, linkDistance: 125, gravity: 0.0035 };
-
-const radius = (degree: number) => 7 + Math.min(14, Math.sqrt(degree) * 3.2);
+const LOOK_KEY = "pkm-graph";
+const savedLook = () => {
+  try { return readLook(localStorage.getItem(LOOK_KEY)); } catch { return DEFAULT_LOOK; }
+};
 const edgeOpacity = (score: number) => score <= 0.3 ? 0 : Math.min(0.7, score - 0.3);
-const clampCamera = (camera: Camera): Camera => ({
-  ...camera, size: Math.max(180, Math.min(3200, camera.size)),
-});
+const stillness = () => document.documentElement.dataset.motion === "reduce"
+  || matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** The layout has come to rest. */
+const RESTED = 0.012;
+type Point = { x: number; y: number };
 
 export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   host: NoteHost;
@@ -33,39 +37,44 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const [depth, setDepth] = useState(1);
   const [loaded, setGraph] = useState<GraphData | null>(null);
   const [pairs, setPairs] = useState<SimilarPair[]>([]);
-  const [filters, setFilters] = useState<FilterState>({
-    tags: [], folders: [], orphans: false, attachments: false, ghosts: true,
-  });
-  const [showSimilar, setShowSimilar] = useState(true);
-  const [forces, setForces] = useState<Forces>(DEFAULT_FORCES);
-  const [camera, setCamera] = useState<Camera>(DEFAULT_CAMERA);
+  const [look, setLook] = useState<GraphLook>(savedLook);
+  const [tagFilter, setTagFilter] = useState<string[]>([]);
+  const [folderFilter, setFolderFilter] = useState<string[]>([]);
+  /** The color group picked in the legend; the others go faint. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const [customizing, setCustomizing] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
   /** The layout module failed to load (a dropped connection, or a deploy replaced it); a retry loads it again. */
   const [engineFailed, setEngineFailed] = useState(false);
   const [engineTry, setEngineTry] = useState(0);
-  const [fps, setFps] = useState(0);
   const [similarError, setSimilarError] = useState("");
   const [error, setError] = useState("");
-  const arrow = useId();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const simRef = useRef<Simulation | null>(null);
   const hitsRef = useRef<(SVGCircleElement | null)[]>([]);
-  const cameraRef = useRef(camera);
-  const hoverRef = useRef<number | null>(null);
-  const similarRef = useRef<{ source: number; target: number; opacity: number }[]>([]);
-  const neighboursRef = useRef<Set<number>>(new Set());
-  const dragRef = useRef<{ pointer: number; index: number; moved: boolean } | null>(null);
+  // The camera moves on every frame, so it stays out of React's state.
+  const cameraRef = useRef<Camera>({ x: -500, y: -500, size: 1000 });
+  /** Every note is kept in view until the person zooms, pans or moves a note. */
+  const followRef = useRef(true);
+  const legendRef = useRef<HTMLDivElement | null>(null);
+  const dirtyRef = useRef(true);
+  const placesRef = useRef(new Map<string, Point>());
+  const colorsRef = useRef<{ by: GraphColor; known: Map<string, number> }>({ by: look.color, known: new Map() });
+  const dragRef = useRef<{ pointer: number; index: number; x: number; y: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);
   const panRef = useRef<{ pointer: number; x: number; y: number; camera: Camera } | null>(null);
-  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-  const pinchRef = useRef<{ distance: number; camera: Camera } | null>(null);
+  const pointersRef = useRef(new Map<number, Point>());
+  const pinchRef = useRef<{ distance: number; at: Point; camera: Camera } | null>(null);
   const centre = scope === "local" ? current : null;
 
-  cameraRef.current = camera;
-  hoverRef.current = hover;
+  function change(next: Partial<GraphLook>) {
+    const value = { ...look, ...next };
+    setLook(value);
+    try { localStorage.setItem(LOOK_KEY, JSON.stringify(value)); } catch { /* Private mode: kept until the app closes. */ }
+  }
 
   useEffect(() => {
     let live = true;
@@ -80,7 +89,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   }, [host, centre, depth, refresh]);
 
   useEffect(() => {
-    if (!host.similarPairs || !showSimilar) return;
+    if (!host.similarPairs || !look.similar) return;
     let active = true;
     setSimilarError("");
     void host.similarPairs(4, 150).then((result) => {
@@ -91,14 +100,17 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
       setSimilarError(errorMessage(problem));
     });
     return () => { active = false; };
-  }, [host, refresh, showSimilar]);
+  }, [host, refresh, look.similar]);
 
+  const filters = useMemo<FilterState>(() => ({
+    tags: tagFilter, folders: folderFilter, orphans: !look.lonely, attachments: !look.attachments, ghosts: look.ghosts,
+  }), [tagFilter, folderFilter, look.lonely, look.attachments, look.ghosts]);
   const graph = useMemo(() => loaded ? filterGraph(loaded, filters) : null, [loaded, filters]);
   const tags = useMemo(() => [...new Set(loaded?.nodes.flatMap((node) => node.tags) ?? [])].sort(), [loaded]);
   const folders = useMemo(() =>
     [...new Set(loaded?.nodes.map((node) => folderOf(node.id)).filter(Boolean) ?? [])].sort(), [loaded]);
   const similar = useMemo(() => {
-    if (!graph || !showSimilar) return [];
+    if (!graph || !look.similar) return [];
     const byName = new Map(graph.nodes.map((node, index) => [node.id, index]));
     return pairs.flatMap((pair) => {
       const source = byName.get(pair.a);
@@ -107,8 +119,13 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
       return source === undefined || target === undefined || value === 0 ? []
         : [{ source, target, opacity: value }];
     });
-  }, [graph, pairs, showSimilar]);
-  similarRef.current = similar;
+  }, [graph, pairs, look.similar]);
+  const groups = useMemo(() => graph?.nodes.map((node) => groupOf(node, look.color)) ?? [], [graph, look.color]);
+  const slots = useMemo(() => {
+    if (colorsRef.current.by !== look.color) colorsRef.current = { by: look.color, known: new Map() };
+    return colorSlots(groups, colorsRef.current.known);
+  }, [groups, look.color]);
+  const shownGroup = picked !== null && slots.has(picked) ? picked : null;
 
   const neighbours = useMemo(() => {
     const near = new Set<number>();
@@ -119,130 +136,96 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     }
     return near;
   }, [graph, hover]);
-  neighboursRef.current = neighbours;
+
+  // What the animation reads; a new value is drawn on the next frame.
+  const viewRef = useRef({ look, hover, neighbours, similar, groups, slots, shownGroup });
+  viewRef.current = { look, hover, neighbours, similar, groups, slots, shownGroup };
+  useEffect(() => { dirtyRef.current = true; }, [look, hover, similar, slots, shownGroup]);
 
   useEffect(() => {
     if (graph) onSummary?.({ notes: graph.nodes.length, links: graph.edges.length, similar: similar.length });
   }, [graph, similar.length, onSummary]);
 
+  const { repulsion, linkLength, linkStrength, gravity } = look;
   useEffect(() => {
-    simRef.current?.setOptions(forces);
+    simRef.current?.setOptions(forcesOf(viewRef.current.look));
     simRef.current?.reheat(0.8);
-  }, [forces]);
+  }, [repulsion, linkLength, linkStrength, gravity]);
 
-  // The engine is rebuilt only when the visible node set or centre changes.
+  // The engine is rebuilt only when the visible notes or the centre change.
   // Sliders use setOptions; dragging uses pin/release.
   useEffect(() => {
     if (!graph) return;
     let cancelled = false;
     let frame = 0;
-    let frames = 0;
-    let elapsed = 0;
-    let previous = performance.now();
+    let drawnAt = 0;
+    let seen = "";
     simRef.current = null;
-    import("./graph-force").then(({ createSimulation }) => {
+    Promise.all([import("./graph-force"), import("./graph-draw")]).then(([{ createSimulation }, { drawGraph, noteRadius }]) => {
       if (cancelled) return;
+      const places = placesRef.current;
+      const kept = graph.nodes.filter((node) => places.has(node.id)).length;
       const sim = createSimulation(
         graph.nodes.map((node) => ({ id: node.id, degree: node.degree })),
         graph.edges.map((edge) => ({ source: edge.source, target: edge.target })),
-        { seed: 42, ...forces },
+        { seed: 42, start: places, ...forcesOf(viewRef.current.look) },
       );
+      if (kept > graph.nodes.length / 2) sim.alpha = 0.35;
       simRef.current = sim;
+      // The first picture is already roughly in shape instead of a cloud.
+      const work = (budget: number) => {
+        const until = performance.now() + budget;
+        do sim.tick(1); while (sim.alpha > RESTED && performance.now() < until);
+      };
+      work(60);
       const loop = (now: number) => {
         if (cancelled) return;
-        const delta = now - previous;
-        previous = now;
-        elapsed += delta;
-        frames += 1;
-        if (elapsed >= 1000) {
-          setFps(Math.round(frames * 1000 / elapsed));
-          frames = 0; elapsed = 0;
-        }
-        if (document.documentElement.dataset.motion !== "reduce") sim.tick(1);
-        const canvas = canvasRef.current;
-        const stage = stageRef.current;
-        const svg = svgRef.current;
-        const camera = cameraRef.current;
-        if (svg) svg.setAttribute("viewBox", `${camera.x} ${camera.y} ${camera.size} ${camera.size}`);
-        if (canvas && stage) {
-          const rect = stage.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            const width = Math.round(rect.width * dpr);
-            const height = Math.round(rect.height * dpr);
-            if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-            const ctx = canvas.getContext("2d");
-            if (ctx) {
-              const style = getComputedStyle(canvas);
-              const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
-              const edgeColor = token("--color-border-strong", "#8aa3b3");
-              const accent = token("--color-accent-ink", "#226082");
-              const muted = token("--color-text-muted", "#607586");
-              const surface = token("--color-surface", "#ffffff");
-              const ink = token("--color-text-secondary", "#40586a");
-              const scale = Math.min(rect.width, rect.height) / camera.size;
-              const ox = rect.width / 2 - (camera.x + camera.size / 2) * scale;
-              const oy = rect.height / 2 - (camera.y + camera.size / 2) * scale;
-              ctx.setTransform(1, 0, 0, 1, 0, 0);
-              ctx.clearRect(0, 0, width, height);
-              ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
-              const active = hoverRef.current;
-              const near = neighboursRef.current;
-              for (const { source, target, opacity: value } of similarRef.current) {
-                const a = sim.nodes[source]; const b = sim.nodes[target];
-                if (!a || !b) continue;
-                ctx.globalAlpha = value;
-                ctx.strokeStyle = accent;
-                ctx.lineWidth = 1.5 / scale;
-                ctx.setLineDash([4 / scale, 4 / scale]);
-                ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-                ctx.setLineDash([]);
-              }
-              ctx.globalAlpha = 1;
-              for (const edge of graph.edges) {
-                const a = sim.nodes[edge.source]; const b = sim.nodes[edge.target];
-                if (!a || !b) continue;
-                const lit = active !== null && (edge.source === active || edge.target === active);
-                ctx.globalAlpha = lit ? 1 : active === null ? 0.62 : 0.14;
-                ctx.strokeStyle = lit ? accent : edgeColor;
-                ctx.lineWidth = (lit ? 2.2 : 1.4) / scale;
-                ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-              }
-              ctx.globalAlpha = 1;
-              for (let index = 0; index < sim.nodes.length; index += 1) {
-                const node = sim.nodes[index];
-                const source = graph.nodes[index];
-                if (!source) continue;
-                const size = radius(node.degree);
-                const chosen = index === active;
-                ctx.globalAlpha = active === null || chosen || near.has(index) ? 1 : 0.24;
-                ctx.beginPath(); ctx.arc(node.x, node.y, size, 0, Math.PI * 2);
-                ctx.fillStyle = node.id === current || chosen ? accent : source.ghost ? surface : muted;
-                ctx.fill();
-                ctx.strokeStyle = source.ghost ? muted : surface;
-                ctx.lineWidth = 2 / scale;
-                ctx.setLineDash(source.ghost ? [3 / scale, 3 / scale] : []);
-                ctx.stroke();
-                ctx.setLineDash([]);
-                if (graph.nodes.length <= 60 || chosen || near.has(index) || node.degree >= 4) {
-                  ctx.font = `${13 / scale}px system-ui, sans-serif`;
-                  ctx.textAlign = "center";
-                  ctx.fillStyle = chosen ? accent : ink;
-                  ctx.fillText(source.name, node.x, node.y + size + 16 / scale);
-                }
-                const hit = hitsRef.current[index];
-                if (hit) {
-                  hit.setAttribute("cx", String(node.x));
-                  hit.setAttribute("cy", String(node.y));
-                  hit.setAttribute("data-x", String(Math.round(node.x)));
-                  hit.setAttribute("data-y", String(Math.round(node.y)));
-                }
-              }
-              ctx.globalAlpha = 1;
-            }
-          }
-        }
         frame = requestAnimationFrame(loop);
+        const canvas = canvasRef.current;
+        const svg = svgRef.current;
+        const rect = stageRef.current?.getBoundingClientRect();
+        // Behind another tab nothing moves and nothing is drawn.
+        if (!canvas || !svg || !rect?.width || !rect.height) return;
+        const still = stillness();
+        const moving = sim.alpha > RESTED && !(still && dragRef.current);
+        if (moving) work(still ? 24 : 0);
+        // With reduced motion only the finished layout is shown.
+        if (still && sim.alpha > RESTED && !dragRef.current) return;
+        const size = `${rect.width}x${rect.height}`;
+        const resized = size !== seen;
+        seen = size;
+        if (followRef.current && (moving || resized || dirtyRef.current)) {
+          const goal = fitCamera(sim.nodes, rect.width, rect.height, legendRef.current?.offsetHeight);
+          const from = cameraRef.current;
+          const step = still || resized || !drawnAt ? 1 : 0.14;
+          cameraRef.current = { x: from.x + (goal.x - from.x) * step, y: from.y + (goal.y - from.y) * step,
+            size: from.size + (goal.size - from.size) * step };
+        }
+        // At rest a frame twice a second is enough to follow a theme change.
+        if (!moving && !resized && !dirtyRef.current && now - drawnAt < 500) return;
+        dirtyRef.current = false;
+        drawnAt = now;
+        const camera = cameraRef.current;
+        const view = viewRef.current;
+        drawGraph(canvas, {
+          graph, at: sim.nodes, similar: view.similar, look: view.look, camera, current,
+          slots: view.groups.map((group) => group === null ? -1 : view.slots.get(group) ?? -1),
+          active: view.hover, near: view.neighbours,
+          faint: (index) => view.shownGroup !== null && view.groups[index] !== view.shownGroup,
+          width: rect.width, height: rect.height,
+        });
+        svg.setAttribute("viewBox", `${camera.x} ${camera.y} ${camera.size} ${camera.size}`);
+        const reach = (matchMedia("(pointer: coarse)").matches ? 18 : 12) * camera.size / Math.min(rect.width, rect.height);
+        sim.nodes.forEach((node, index) => {
+          places.set(node.id, { x: node.x, y: node.y });
+          const hit = hitsRef.current[index];
+          if (!hit) return;
+          hit.setAttribute("cx", String(node.x));
+          hit.setAttribute("cy", String(node.y));
+          hit.setAttribute("r", String(Math.max(reach, noteRadius(node.degree, view.look))));
+          hit.setAttribute("data-x", String(Math.round(node.x)));
+          hit.setAttribute("data-y", String(Math.round(node.y)));
+        });
       };
       frame = requestAnimationFrame(loop);
     }, () => {
@@ -250,44 +233,82 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
       if (!cancelled) setEngineFailed(true);
     });
     return () => { cancelled = true; cancelAnimationFrame(frame); simRef.current = null; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graph, current, engineTry]);
 
-  function toWorld(event: { clientX: number; clientY: number }) {
-    const rect = svgRef.current?.getBoundingClientRect();
-    const view = cameraRef.current;
+  function toWorld(event: { clientX: number; clientY: number }, view = cameraRef.current) {
+    const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
     const scale = Math.min(rect.width, rect.height) / view.size;
-    const left = rect.left + rect.width / 2 - (view.x + view.size / 2) * scale;
-    const top = rect.top + rect.height / 2 - (view.y + view.size / 2) * scale;
-    return { x: (event.clientX - left) / scale, y: (event.clientY - top) / scale };
+    return { x: view.x + view.size / 2 + (event.clientX - rect.left - rect.width / 2) / scale,
+      y: view.y + view.size / 2 + (event.clientY - rect.top - rect.height / 2) / scale };
   }
-
+  function moveCamera(camera: Camera) {
+    followRef.current = false;
+    cameraRef.current = camera;
+    dirtyRef.current = true;
+  }
   function zoom(factor: number) {
-    setCamera((previous) => {
-      const next = clampCamera({ ...previous, size: previous.size * factor });
-      const cx = previous.x + previous.size / 2;
-      const cy = previous.y + previous.size / 2;
-      return { ...next, x: cx - next.size / 2, y: cy - next.size / 2 };
-    });
+    const { x, y, size } = cameraRef.current;
+    moveCamera(zoomAt(cameraRef.current, factor, { x: x + size / 2, y: y + size / 2 }));
+  }
+  function fit() {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (simRef.current && rect) cameraRef.current = fitCamera(simRef.current.nodes, rect.width, rect.height, legendRef.current?.offsetHeight);
+    followRef.current = true;
+    dirtyRef.current = true;
+  }
+  function letGo(index: number) {
+    simRef.current?.release(index);
+    // With reduced motion a note stays where it was put, and nothing else moves.
+    if (stillness() && simRef.current) simRef.current.alpha = RESTED;
+    dirtyRef.current = true;
+  }
+  /** Another set of notes: a new picture, seen as a whole. */
+  function restart() {
+    placesRef.current.clear();
+    followRef.current = true;
   }
 
-  function toggleTag(tag: string) {
-    setFilters((previous) => ({ ...previous, tags: previous.tags.includes(tag)
-      ? previous.tags.filter((item) => item !== tag) : [...previous.tags, tag] }));
+  // React listens to the wheel passively, and the page would scroll as well.
+  const hasStage = !!graph && graph.nodes.length > 0;
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const pixels = event.deltaY * (event.deltaMode === 1 ? 32 : 1);
+      moveCamera(zoomAt(cameraRef.current, Math.exp(Math.max(-120, Math.min(120, pixels)) * (event.ctrlKey ? 0.01 : 0.0018)), toWorld(event)));
+    };
+    stage.addEventListener("wheel", wheel, { passive: false });
+    return () => stage.removeEventListener("wheel", wheel);
+  }, [hasStage]);
+
+  const flip = (list: string[], item: string) => list.includes(item) ? list.filter((other) => other !== item) : [...list, item];
+  const slider = (key: LookSlider, label: string) => <label className="graph-slider">{label}
+    <input type="range" aria-label={label} min={LOOK_RANGE[key][0]} max={LOOK_RANGE[key][1]} step={10} value={look[key]}
+      aria-valuetext={`${look[key]} %`} onChange={(event) => change({ [key]: Number(event.currentTarget.value) })} />
+    <output>{look[key]} %</output>
+  </label>;
+  const check = (key: "ghosts" | "similar" | "lonely" | "attachments" | "arrows", label: string, disabled = false) =>
+    <label className="check"><input type="checkbox" checked={look[key] && !disabled} disabled={disabled}
+      onChange={(event) => { change({ [key]: event.currentTarget.checked }); setHover(null); }} />{label}</label>;
+  function choice<T extends string>(label: string, value: T, options: [T, string][], pick: (value: T) => void) {
+    return <div className="graph-choice"><span>{label}</span><div className="seg" role="group" aria-label={label}>
+      {options.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => pick(id)}>{name}</button>)}
+    </div></div>;
   }
-  function toggleFolder(folder: string) {
-    setFilters((previous) => ({ ...previous, folders: previous.folders.includes(folder)
-      ? previous.folders.filter((item) => item !== folder) : [...previous.folders, folder] }));
-  }
+  const filtered = tagFilter.length + folderFilter.length;
+  const changed = JSON.stringify(look) !== JSON.stringify(DEFAULT_LOOK) || filtered > 0;
+  const legend = [...slots].filter(([, slot]) => slot >= 0);
+  const others = [...slots].some(([, slot]) => slot < 0) || groups.some((group, index) => group === null && !graph?.nodes[index].ghost);
 
   return (
     <section className="graph-view glacier-graph" aria-label={t("graph.title", "Graph")}>
       <header className="graph-tools">
         <div className="seg" role="group" aria-label={t("graph.scope", "Graph scope")}>
           <button type="button" aria-pressed={scope === "local"} disabled={!current}
-            onClick={() => { setScope("local"); setCamera(DEFAULT_CAMERA); }}>{t("graph.local", "This note")}</button>
-          <button type="button" aria-pressed={scope === "vault"} onClick={() => { setScope("vault"); setCamera(DEFAULT_CAMERA); }}>
+            onClick={() => { setScope("local"); restart(); }}>{t("graph.local", "This note")}</button>
+          <button type="button" aria-pressed={scope === "vault"} onClick={() => { setScope("vault"); restart(); }}>
             {t("graph.vault", "Whole vault")}
           </button>
         </div>
@@ -300,66 +321,9 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
             ))}
           </div>
         )}
-        <details className="graph-options">
-          <summary className="icobtn" aria-label={t("graph.options", "Graph options")}><Icon name="dots" /></summary>
-          <div className="graph-option-list">
-            <label><input type="checkbox" checked={filters.ghosts} onChange={(event) => {
-              setFilters((previous) => ({ ...previous, ghosts: event.currentTarget.checked }));
-              setHover(null);
-            }} />{t("graph.ghosts", "Show ghost nodes")}</label>
-            <label><input type="checkbox" checked={showSimilar && !!host.similarPairs} disabled={!host.similarPairs}
-              onChange={(event) => setShowSimilar(event.currentTarget.checked)} />
-              {host.similarPairs ? t("graph.similar", "Show similar notes") : t("graph.similarUnavailable", "Similar notes unavailable on this host")}
-            </label>
-          </div>
-        </details>
-        <details className="graph-filters-panel">
-          <summary className="icobtn" aria-label={t("graph.filters", "Filters")}><Icon name="graph" /></summary>
-          <div className="graph-filter-list">
-            <h3>{t("graph.filters", "Filters")}</h3>
-            {!!tags.length && <fieldset><legend>{t("graph.filterTags", "Tags")}</legend>
-              {tags.map((tag) => <label key={tag} className="check">
-                <input type="checkbox" checked={filters.tags.includes(tag)} onChange={() => toggleTag(tag)} />{tag}
-              </label>)}
-            </fieldset>}
-            {!!folders.length && <fieldset><legend>{t("graph.filterFolders", "Folders")}</legend>
-              {folders.map((folder) => <label key={folder} className="check">
-                <input type="checkbox" checked={filters.folders.includes(folder)} onChange={() => toggleFolder(folder)} />{folder}
-              </label>)}
-            </fieldset>}
-            <fieldset><legend>{t("graph.filterNodes", "Nodes")}</legend>
-              <label className="check"><input type="checkbox" checked={filters.orphans}
-                onChange={(event) => setFilters((previous) => ({ ...previous, orphans: event.currentTarget.checked }))} />
-                {t("graph.hideOrphans", "Hide orphan notes")}</label>
-              <label className="check"><input type="checkbox" checked={filters.attachments}
-                onChange={(event) => setFilters((previous) => ({ ...previous, attachments: event.currentTarget.checked }))} />
-                {t("graph.hideAttachments", "Hide attachments")}</label>
-            </fieldset>
-            <fieldset><legend>{t("graph.forces", "Forces")}</legend>
-              <label className="graph-slider">{t("graph.repulsion", "Repulsion")}
-                <input type="range" aria-label={t("graph.repulsion", "Repulsion")} min={1000} max={12000} step={200}
-                  value={forces.repulsion}
-                  onChange={(event) => setForces((previous) => ({ ...previous, repulsion: Number(event.currentTarget.value) }))} />
-                <output>{forces.repulsion}</output>
-              </label>
-              <label className="graph-slider">{t("graph.linkDistance", "Link distance")}
-                <input type="range" aria-label={t("graph.linkDistance", "Link distance")} min={40} max={300} step={5}
-                  value={forces.linkDistance}
-                  onChange={(event) => setForces((previous) => ({ ...previous, linkDistance: Number(event.currentTarget.value) }))} />
-                <output>{forces.linkDistance}</output>
-              </label>
-              <label className="graph-slider">{t("graph.gravity", "Gravity")}
-                <input type="range" aria-label={t("graph.gravity", "Gravity")} min={0} max={0.02} step={0.001}
-                  value={forces.gravity}
-                  onChange={(event) => setForces((previous) => ({ ...previous, gravity: Number(event.currentTarget.value) }))} />
-                <output>{forces.gravity.toFixed(3)}</output>
-              </label>
-            </fieldset>
-          </div>
-        </details>
         <div className="seg graph-zoom" role="group" aria-label={t("graph.zoom", "Graph zoom")}>
           <button type="button" className="icobtn" aria-label={t("graph.zoomOut", "Zoom out")} onClick={() => zoom(1.25)}><Icon name="minus" /></button>
-          <button type="button" aria-label={t("graph.fit", "Fit graph")} onClick={() => setCamera(DEFAULT_CAMERA)}>{t("graph.fitLabel", "Fit")}</button>
+          <button type="button" aria-label={t("graph.fit", "Fit graph")} onClick={fit}>{t("graph.fitLabel", "Fit")}</button>
           <button type="button" className="icobtn" aria-label={t("graph.zoomIn", "Zoom in")} onClick={() => zoom(0.8)}><Icon name="plus" /></button>
         </div>
         <div className="graph-status">
@@ -368,8 +332,9 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
               ? t("graph.countShown", "{count} of {total} notes", { count: graph.nodes.length, total: graph.total })
               : graph.nodes.length === 1 ? t("graph.oneNote", "1 note") : t("graph.count", "{count} notes", { count: graph.nodes.length })}
           </p>}
-          <span className="graph-fps" aria-label={t("graph.fps", "Frames per second")}>{fps ? `${fps} fps` : ""}</span>
         </div>
+        <button type="button" className="secondary graph-customize" aria-label={t("graph.customize", "Customize")} aria-expanded={customizing} aria-controls="graph-panel"
+          onClick={() => setCustomizing(!customizing)}><Icon name="palette" /><span>{t("graph.customize", "Customize")}</span></button>
       </header>
       {error && <p className="notice" role="alert">{error}</p>}
       {engineFailed && <p className="notice graph-engine-failed" role="alert">
@@ -378,7 +343,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
           {t("graph.retry", "Try again")}
         </button>
       </p>}
-      {showSimilar && similarError && <p className="instruction" role="status">{t("graph.similarError", "Similar notes could not be loaded: {error}", { error: similarError })}</p>}
+      {look.similar && similarError && <p className="instruction" role="status">{t("graph.similarError", "Similar notes could not be loaded: {error}", { error: similarError })}</p>}
       {!graph && !error && <p className="instruction" role="status">{t("graph.loading", "Loading graph…")}</p>}
       {graph && graph.nodes.length <= 1 && graph.edges.length === 0 && (
         <p className="instruction">
@@ -386,31 +351,37 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
             : t("graph.noLinksVault", "No links between notes yet.")}
         </p>
       )}
-      {graph && graph.nodes.length > 0 && (
+      {(hasStage || customizing) && <div className="graph-body">
+      {graph && hasStage && (
         <div className="graph-stage" ref={stageRef}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
-            if (event.target instanceof Element && event.target.closest(".graph-node, .graph-filters-panel, .graph-options")) return;
-            panRef.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, camera };
+            if (event.target instanceof Element && event.target.closest(".graph-node, .graph-legend")) return;
+            panRef.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, camera: cameraRef.current };
             pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
           onPointerMove={(event) => {
             const pointers = pointersRef.current;
             if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            const rect = event.currentTarget.getBoundingClientRect();
             if (pointers.size === 2) {
               const [a, b] = [...pointers.values()];
-              const distance = Math.hypot(a.x - b.x, a.y - b.y);
-              if (!pinchRef.current) pinchRef.current = { distance, camera: cameraRef.current };
+              const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+              const middle = { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 };
+              pinchRef.current ??= { distance, at: toWorld(middle), camera: cameraRef.current };
               const start = pinchRef.current;
-              setCamera(clampCamera({ ...start.camera, size: start.camera.size * start.distance / Math.max(1, distance) }));
+              // The place between the fingers stays between them.
+              const zoomed = zoomAt(start.camera, start.distance / distance, start.at);
+              const now = toWorld(middle, zoomed);
+              moveCamera({ ...zoomed, x: zoomed.x + start.at.x - now.x, y: zoomed.y + start.at.y - now.y });
               return;
             }
             const pan = panRef.current;
             if (pan?.pointer === event.pointerId) {
-              const rect = event.currentTarget.getBoundingClientRect();
               const scale = Math.min(rect.width, rect.height) / pan.camera.size;
-              setCamera({ ...pan.camera,
+              if (followRef.current && Math.hypot(event.clientX - pan.x, event.clientY - pan.y) < 4) return;
+              moveCamera({ ...pan.camera,
                 x: pan.camera.x - (event.clientX - pan.x) / scale,
                 y: pan.camera.y - (event.clientY - pan.y) / scale });
               return;
@@ -418,62 +389,58 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
             if (dragRef.current?.pointer === event.pointerId) return;
             const point = toWorld(event);
             let nearest: number | null = null;
-            let best = 26;
+            let best = 22 * cameraRef.current.size / Math.min(rect.width, rect.height);
             simRef.current?.nodes.forEach((node, index) => {
               const distance = Math.hypot(node.x - point.x, node.y - point.y);
               if (distance < best) { best = distance; nearest = index; }
             });
-            if (nearest !== hoverRef.current) setHover(nearest);
+            if (nearest !== hover) setHover(nearest);
           }}
           onPointerUp={(event) => {
             pointersRef.current.delete(event.pointerId);
-            if (pointersRef.current.size < 2) pinchRef.current = null;
+            pinchRef.current = null;
             panRef.current = null;
           }}
-          onPointerCancel={(event) => { pointersRef.current.delete(event.pointerId); panRef.current = null; }}
-          onPointerLeave={() => { if (!dragRef.current) setHover(null); }}
-          onWheel={(event) => zoom(event.deltaY > 0 ? 1.1 : 0.9)}>
+          onPointerCancel={(event) => { pointersRef.current.delete(event.pointerId); pinchRef.current = null; panRef.current = null; }}
+          onPointerLeave={() => { if (!dragRef.current) setHover(null); }}>
           <canvas className="graph-canvas" ref={canvasRef} aria-hidden="true" />
           <svg className="graph graph-hits" ref={svgRef}
-            viewBox={`${camera.x} ${camera.y} ${camera.size} ${camera.size}`}
             role="group" aria-label={t("graph.description", "Graph of {notes} notes and {links} links",
               { notes: graph.nodes.length, links: graph.edges.length })}>
-            <defs>
-              <marker id={arrow} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                <path d="M0 0L10 5L0 10z" className="graph-arrow" />
-              </marker>
-            </defs>
             {graph.nodes.map((node, index) => {
-              const isCurrent = node.id === current;
               const dim = hover !== null && hover !== index && !neighbours.has(index);
-              const classes = ["graph-node", node.ghost ? "ghost" : "", isCurrent ? "current" : "", dim ? "dim" : ""]
+              const classes = ["graph-node", node.ghost ? "ghost" : "", node.id === current ? "current" : "", dim ? "dim" : ""]
                 .filter(Boolean).join(" ");
               return <circle key={node.id} ref={(element) => { hitsRef.current[index] = element; }}
-                className={classes} data-id={node.id} r={Math.max(19, radius(node.degree))}
+                className={classes} data-id={node.id}
                 role={node.ghost ? undefined : "button"} tabIndex={node.ghost ? undefined : 0}
                 aria-label={node.ghost ? t("graph.ghostName", "{name}, not created yet", { name: node.name })
                   : t("graph.openNode", "Open {name}", { name: node.name })}
                 onPointerDown={(event) => {
+                  if (event.button !== 0) return;
                   event.stopPropagation();
-                  dragRef.current = { pointer: event.pointerId, index, moved: false };
+                  dragRef.current = { pointer: event.pointerId, index, x: event.clientX, y: event.clientY, moved: false };
                   draggedRef.current = false;
                   event.currentTarget.setPointerCapture(event.pointerId);
                 }}
                 onPointerMove={(event) => {
                   const drag = dragRef.current;
                   if (drag?.pointer !== event.pointerId) return;
+                  if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
+                  drag.moved = true;
+                  followRef.current = false;
+                  dirtyRef.current = true;
                   const point = toWorld(event);
-                  if (Math.abs(point.x - Number(event.currentTarget.getAttribute("cx"))) > 3
-                    || Math.abs(point.y - Number(event.currentTarget.getAttribute("cy"))) > 3) drag.moved = true;
                   simRef.current?.pin(index, point.x, point.y);
                 }}
                 onPointerUp={(event) => {
-                  if (dragRef.current?.pointer !== event.pointerId) return;
-                  draggedRef.current = dragRef.current.moved;
-                  simRef.current?.release(index);
+                  const drag = dragRef.current;
+                  if (drag?.pointer !== event.pointerId) return;
+                  draggedRef.current = drag.moved;
+                  if (drag.moved) letGo(index);
                   dragRef.current = null;
                 }}
-                onPointerCancel={() => { simRef.current?.release(index); dragRef.current = null; }}
+                onPointerCancel={() => { if (dragRef.current?.moved) letGo(index); dragRef.current = null; }}
                 onFocus={() => setHover(index)}
                 onBlur={() => setHover(null)}
                 onClick={() => {
@@ -488,8 +455,56 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
               </circle>;
             })}
           </svg>
+          {legend.length > 0 && <div className="graph-legend" ref={legendRef} role="group" aria-label={t("graph.legend", "Color groups")}>
+            {legend.map(([name, slot]) => <button key={name} type="button" className="ghost" aria-pressed={shownGroup === name}
+              onClick={() => setPicked(shownGroup === name ? null : name)}>
+              <i style={{ background: `var(--graph-${slot + 1})` }} aria-hidden="true" />{name}</button>)}
+            {others && <span><i aria-hidden="true" />{t("graph.otherNotes", "Other notes")}</span>}
+          </div>}
         </div>
       )}
+      {customizing && <div className="graph-panel" id="graph-panel" role="region" aria-label={t("graph.customizeTitle", "Customize graph")}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setCustomizing(false); } }}>
+        <header><h3>{t("graph.customizeTitle", "Customize graph")}</h3>
+          <button type="button" className="icobtn" aria-label={t("graph.closeCustomize", "Close")} onClick={() => setCustomizing(false)}><Icon name="x" /></button>
+        </header>
+        <fieldset><legend>{t("graph.look", "Look")}</legend>
+          {choice<GraphColor>(t("graph.colorBy", "Color by"), look.color, [["folder", t("graph.byFolder", "Folder")],
+            ["tag", t("graph.byTag", "Tag")], ["none", t("graph.byNothing", "None")]], (color) => { change({ color }); setPicked(null); })}
+          {choice<GraphNames>(t("graph.names", "Names"), look.names, [["auto", t("graph.namesAuto", "Auto")],
+            ["all", t("graph.namesAll", "All")], ["hover", t("graph.namesHover", "On hover")]], (names) => change({ names }))}
+          {slider("noteSize", t("graph.noteSize", "Note size"))}
+          {slider("linkWidth", t("graph.linkWidth", "Link width"))}
+          {check("arrows", t("graph.arrows", "Arrows on links"))}
+        </fieldset>
+        <fieldset><legend>{t("graph.show", "Show")}</legend>
+          {check("similar", host.similarPairs ? t("graph.similar", "Similar notes")
+            : t("graph.similarUnavailable", "Similar notes unavailable on this host"), !host.similarPairs)}
+          {check("ghosts", t("graph.ghosts", "Notes not created yet"))}
+          {check("lonely", t("graph.lonely", "Notes without links"))}
+          {check("attachments", t("graph.attachments", "Attachments"))}
+        </fieldset>
+        <fieldset><legend>{t("graph.layout", "Layout")}</legend>
+          {slider("repulsion", t("graph.repulsion", "Repulsion"))}
+          {slider("linkLength", t("graph.linkLength", "Link length"))}
+          {slider("linkStrength", t("graph.linkStrength", "Link strength"))}
+          {slider("gravity", t("graph.gravity", "Pull to center"))}
+        </fieldset>
+        {!!folders.length && <details><summary>{folderFilter.length ? t("graph.onlyFoldersCount", "Only these folders ({count})", { count: folderFilter.length })
+          : t("graph.onlyFolders", "Only these folders")}</summary>
+          {folders.map((folder) => <label key={folder} className="check"><input type="checkbox" checked={folderFilter.includes(folder)}
+            onChange={() => setFolderFilter(flip(folderFilter, folder))} />{folder}</label>)}
+        </details>}
+        {!!tags.length && <details><summary>{tagFilter.length ? t("graph.onlyTagsCount", "Only these tags ({count})", { count: tagFilter.length })
+          : t("graph.onlyTags", "Only these tags")}</summary>
+          {tags.map((tag) => <label key={tag} className="check"><input type="checkbox" checked={tagFilter.includes(tag)}
+            onChange={() => setTagFilter(flip(tagFilter, tag))} />{tag}</label>)}
+        </details>}
+        <button type="button" className="secondary" disabled={!changed} onClick={() => {
+          change(DEFAULT_LOOK); setTagFilter([]); setFolderFilter([]); setPicked(null);
+        }}>{t("graph.reset", "Back to the usual look")}</button>
+      </div>}
+      </div>}
     </section>
   );
 }
