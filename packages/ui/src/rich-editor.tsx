@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
@@ -23,6 +23,7 @@ import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, 
 import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { TaskObjectBar, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
+import { batchNodeViews } from "./node-view-batch";
 import { attachTasks, continuation, foldCompletion, localDate, soleLink } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
@@ -539,6 +540,14 @@ type ViewState = {
 
 const ViewContext = createContext<ViewState | null>(null);
 
+/**
+ * What links, tags, embeds and the like inside a line need. Unlike ViewState it
+ * stays the same object while the user types: a long note has thousands of them,
+ * and each would be drawn again for every letter.
+ */
+type InlineState = { parts: PartsContext; canWrite: boolean; view: () => ViewState };
+const InlineContext = createContext<InlineState | null>(null);
+
 /** A block that is not text or code: a table, a diagram, raw HTML, and the rest. Read-only. */
 function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
@@ -599,23 +608,29 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
 
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
 function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
-  const view = useContext(ViewContext);
+  const state = useContext(InlineContext);
   const inline = node.attrs.node as Inline;
-  const latest = useRef(view);
-  latest.current = view;
+  const latest = useRef(state);
+  latest.current = state;
   const embed = inline.t === "image" || inline.t === "embed";
-  const canWrite = view?.canWrite ?? false;
+  const canWrite = state?.canWrite ?? false;
   /** What the embed's bar may do to its text; the same object while the note may be written. */
   const actions = useMemo<EmbedActions | null>(() => {
     if (!embed || !canWrite) return null;
-    return embedActions(inline, (change) => latest.current!.changeEmbed(getPos, inline, change),
-      () => { const unit = latest.current?.unitAt(getPos()); if (unit) latest.current!.openSource(unit); });
+    return embedActions(inline, (change) => latest.current!.view().changeEmbed(getPos, inline, change),
+      () => { const view = latest.current?.view(); const unit = view?.unitAt(getPos()); if (unit) view!.openSource(unit); });
   }, [embed, canWrite, getPos, inline]);
+  const sole = useCallback((draw: (alone: boolean) => ReactNode) => <SoleLink getPos={getPos} draw={draw} />, [getPos]);
   const content: ReactNode = inline.t === "text" ? inline.text : inline.t === "code" ? <code>{inline.text}</code>
-    : view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
-  const alone = inline.t === "wikilink" && soleLink(view?.unitAt(getPos())?.inline ?? []);
-  return <NodeViewWrapper as="span"><SoleLinkContext.Provider value={alone}>
+    : state ? <InlineAtomView node={inline} ctx={state.parts} /> : null;
+  return <NodeViewWrapper as="span"><SoleLinkContext.Provider value={sole}>
     <EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></SoleLinkContext.Provider></NodeViewWrapper>;
+}
+
+/** A link to a task, which looks different when it is all its line says. */
+function SoleLink({ getPos, draw }: { getPos: () => number | undefined; draw: (alone: boolean) => ReactNode }) {
+  const view = useContext(ViewContext);
+  return draw(soleLink(view?.unitAt(getPos())?.inline ?? []));
 }
 
 /** What an embed's bar may do, given how its text is changed. */
@@ -626,6 +641,60 @@ function embedActions(embed: Inline, change: (change: EmbedChange) => Promise<bo
     asLink: () => void change("link"),
     editSource,
   };
+}
+
+/** What the menu beside a block does. */
+type EdgeActions = {
+  step: (unit: Unit, plan: BlockPlan, up: Unit | undefined) => void;
+  clearMarks: (unit: Unit) => void;
+  makeTask: (unit: Unit) => void;
+  copyLink: (target: string) => void;
+  height: (unit: Unit, info: string, height: number) => void;
+  source: (unit: Unit) => void;
+  drag: (event: ReactDragEvent, unit: Unit) => void;
+  dragEnd: () => void;
+};
+
+type EdgeProps = {
+  element: HTMLElement;
+  unit: Unit;
+  up: Unit | undefined;
+  down: Unit | null | undefined;
+  facts: BlockFacts;
+  current: string | undefined;
+  info: string | undefined;
+  drop: "before" | "after" | null;
+  /** The block's Markdown, open for editing. */
+  source: ReactNode;
+  canSource: boolean;
+  actions: () => EdgeActions;
+};
+
+/** The grip and menu beside a block. Only those whose block changed are drawn again while the user types. */
+const BlockEdge = memo(function BlockEdge({ element, unit, up, down, facts, current, info, drop, source, canSource, actions }: EdgeProps) {
+  return createPortal(<div className="block-controls" contentEditable={false}>
+    {drop && <span className={drop === "before" ? "block-drop-indicator" : "block-drop-indicator after"} aria-hidden="true" />}
+    {source || <BlockControls unit={unit} up={up} down={down} facts={facts} current={current}
+      onStep={(plan) => actions().step(unit, plan, up)}
+      onClearFormatting={facts.marked ? () => actions().clearMarks(unit) : undefined}
+      onMakeTask={facts.canBeTask ? () => actions().makeTask(unit) : undefined}
+      onCopyLink={facts.linkTarget ? () => actions().copyLink(facts.linkTarget!) : undefined}
+      onHeight={info !== undefined ? (height) => actions().height(unit, info, height) : undefined}
+      onSource={canSource ? () => actions().source(unit) : undefined}
+      onDrag={(event) => actions().drag(event, unit)} onDragEnd={() => actions().dragEnd()} />}
+  </div>, element);
+}, (before, after) => shallowSame(before, after, "facts") && shallowSame(before.facts, after.facts));
+
+function shallowSame<T extends object>(before: T, after: T, except?: keyof T): boolean {
+  return (Object.keys({ ...before, ...after }) as (keyof T)[]).every((key) => key === except || Object.is(before[key], after[key]));
+}
+
+const markedNodes = new WeakMap<PMNode, boolean>();
+/** Whether a block's text wears marks; a document node never changes, so it is read once. */
+function isMarked(node: PMNode): boolean {
+  let marked = markedNodes.get(node);
+  if (marked === undefined) markedNodes.set(node, marked = textAndMarks(node).marks.some((key) => key !== "" && key !== ATOM_KEY));
+  return marked;
 }
 
 const schemaMarks = [
@@ -745,6 +814,7 @@ class NoteController {
         this.settleTasks();
       },
     });
+    batchNodeViews(this.editor, createPortal);
   }
 
   /** The schema (nodes and marks) and the editing extensions. */
@@ -1397,6 +1467,15 @@ class NoteController {
     const doc = this.editor.state.doc;
     if (index < 0 || index >= doc.childCount) return null;
     return this.editor.view.nodeDOM(offsetOf(doc, index)) as HTMLElement | null;
+  }
+
+  /** The DOM of every node of the document, in order; `domAt` for each would walk the note once per block. */
+  blockDoms(): (HTMLElement | null)[] {
+    const { doc } = this.editor.state;
+    const drawn = this.editor.view.dom.children;
+    // Something drawn between the blocks would shift them: then each is asked for.
+    if (drawn.length === doc.childCount) return Array.from(drawn) as HTMLElement[];
+    return Array.from({ length: doc.childCount }, (_, index) => this.domAt(index));
   }
 
   /** The unit of the node at a document position (a node view's `getPos`). */
@@ -4802,6 +4881,19 @@ export default function RichEditor(props: PreviewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook, taskActions, store]);
 
+  const latestView = useRef(view);
+  latestView.current = view;
+  const inlineState = useMemo<InlineState>(() => ({
+    canWrite,
+    parts: {
+      host, notePath: note.path, canWrite, openPath, taskRefresh,
+      settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
+      follow: (target) => latestView.current.parts.follow(target),
+      editBaseProperty: canWrite ? (path, edit) => latestView.current.parts.editBaseProperty!(path, edit) : undefined,
+    },
+    view: () => latestView.current,
+  }), [canWrite, host, note.path, openPath, taskRefresh, settings.relativeDates, settings.loadRemote]);
+
   useEffect(() => {
     if (!mermaidVisual?.pending) return;
     if (mermaidFenceIndex(base?.source ?? "", Infinity) > mermaidVisual.before) setMermaidVisual({ ...mermaidVisual, pending: false });
@@ -4920,8 +5012,9 @@ export default function RichEditor(props: PreviewProps) {
   const empty = base !== null && base.units.every((unit) => unit.kind === "bom" || unit.kind === "blank")
     && !controller.hasPending();
 
+  const drawn = controller.blockDoms();
   const blocks = controller.entries.flatMap((entry, index) => {
-    const node = controller.domAt(index);
+    const node = drawn[index];
     const element = node?.matches(".unit") ? node : node?.querySelector<HTMLElement>(".unit");
     if (!entry.unit || !element) return [];
     const pm = controller.editor.state.doc.maybeChild(index);
@@ -4931,7 +5024,7 @@ export default function RichEditor(props: PreviewProps) {
     const facts: BlockFacts = {
       unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
       hasUp: index > 0, hasDown: index + 1 < controller.entries.length,
-      marked: pm?.type.name === "textUnit" && textAndMarks(pm).marks.some((key) => key !== "" && key !== ATOM_KEY),
+      marked: pm?.type.name === "textUnit" && isMarked(pm),
       linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
       task: nodeKind === "task", canBeTask: !!store && !entry.unit.vaultTask && !!entry.unit.task && !host.cardOnly,
     };
@@ -4972,6 +5065,36 @@ export default function RichEditor(props: PreviewProps) {
       }}>{t("common.cancel", "Cancel")}</button>
     </div>
   </form>;
+  const edge = useRef<EdgeActions>(null!);
+  edge.current = {
+    step: (unit, plan, up) => {
+      if (plan.op === "move" && controller.selectedWith(unit)) controller.moveBlocks(plan.before && plan.before.start === up?.start ? -1 : 1);
+      else controller.editBlockStructure(plan);
+    },
+    clearMarks: (unit) => controller.clearBlockMarks(unit),
+    makeTask: (unit) => controller.makeTask(unit),
+    copyLink: (target) => {
+      void navigator.clipboard?.writeText(`[[${target}]]`)
+        .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));
+    },
+    height: (unit, info, height) => {
+      if (!base) return;
+      const raw = visibleRaw(base.bytes, unit.start, unit.end);
+      const next = withFenceInfo(raw, info, infoWithHeight(info, height));
+      if (next !== raw) void controller.editBlockSource(unit, raw, visible(next));
+    },
+    source: (unit) => openBlockSource(unit),
+    drag: (event, unit) => {
+      draggedBlock.current = unit;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("application/x-frostflake-block", unit.hash);
+    },
+    dragEnd: () => {
+      draggedBlock.current = null;
+      setBlockDropAt(null);
+    },
+  };
+  const edgeActions = useCallback(() => edge.current, []);
   const visibleLost = lost?.path === note.path ? lost.text : null;
   const formatActions = {
     mark: (name: FormatMark) => controller.formatMark(name),
@@ -5073,7 +5196,7 @@ export default function RichEditor(props: PreviewProps) {
         : (phone && !objectPage) || !propertyCard || titleBlock ? null : objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       {!titleBlock && phoneChips}
       {!titleBlock && taskBar}
-      <ViewContext.Provider value={view}>
+      <ViewContext.Provider value={view}><InlineContext.Provider value={inlineState}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
         {!host.cardOnly && aiHere && base && <Suspense fallback={null}>
@@ -5082,7 +5205,7 @@ export default function RichEditor(props: PreviewProps) {
             onChanged={(path) => { void host.readNote(path).then((saved) => { if (saved.path === note.path) onNote(saved); }, () => {}); }} />
         </Suspense>}
         {objectType && !host.cardOnly && <ObjectLinks host={host} path={note.path} type={objectType} types={props.objects!.types} refresh={taskRefresh} canWrite={canWrite} onOpen={(path) => openPath(path)} onStatus={onStatus} />}
-      </ViewContext.Provider>
+      </InlineContext.Provider></ViewContext.Provider>
       {/* The note's title (its first # heading) stays above the properties. */}
       {titleBlock && propertyCard && !propertiesInSide && (!phone || objectPage) && createPortal(
         <div className="block-controls props-after-title" contentEditable={false}>
@@ -5093,44 +5216,13 @@ export default function RichEditor(props: PreviewProps) {
       {canWrite && base && agentBlocks.length > 0 && <Suspense fallback={null}>
         <AgentLines host={host} path={note.path} blocks={agentBlocks} flush={() => controller.flush()} onStatus={onStatus} />
       </Suspense>}
-      {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => {
-        const active = draftBlock?.element === element;
-        return createPortal(<div className="block-controls" contentEditable={false}>
-          {unit === blockDropAt && <span className={blockDropBefore ? "block-drop-indicator" : "block-drop-indicator after"} aria-hidden="true" />}
-          {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
-            down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
-            facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current}
-            onStep={(plan) => {
-              if (plan.op === "move" && controller.selectedWith(unit)) controller.moveBlocks(plan.before && plan.before.start === blocks[index - 1]?.unit.start ? -1 : 1);
-              else controller.editBlockStructure(plan);
-            }}
-            onClearFormatting={facts.marked ? () => controller.clearBlockMarks(unit) : undefined}
-            onMakeTask={facts.canBeTask ? () => controller.makeTask(unit) : undefined}
-            onCopyLink={facts.linkTarget ? () => {
-              void navigator.clipboard?.writeText(`[[${facts.linkTarget}]]`)
-                .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));
-            } : undefined}
-            onHeight={info !== undefined && base ? (height) => {
-              const raw = visibleRaw(base.bytes, unit.start, unit.end);
-              const next = withFenceInfo(raw, info, infoWithHeight(info, height));
-              if (next !== raw) void controller.editBlockSource(unit, raw, visible(next));
-            } : undefined}
-            onSource={!blockDraft && base ? () => {
-              const raw = visibleRaw(base.bytes, unit.start, unit.end);
-              sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-              setBlockProblem(false);
-              setBlockDraft({ unit, raw, value: visible(raw) });
-            } : undefined}
-            onDrag={(event) => {
-              draggedBlock.current = unit;
-              event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData("application/x-frostflake-block", unit.hash);
-            }} onDragEnd={() => {
-              draggedBlock.current = null;
-              setBlockDropAt(null);
-            }} />}
-        </div>, element, `${unit.start}:${unit.hash}`);
-      })}
+      {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => (
+        <BlockEdge key={`${unit.start}:${unit.hash}`} element={element} unit={unit} up={blocks[index - 1]?.unit}
+          down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
+          facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current} info={info}
+          drop={unit !== blockDropAt ? null : blockDropBefore ? "before" : "after"}
+          source={draftBlock?.element === element ? sourceInput : null} canSource={!blockDraft && !!base} actions={edgeActions} />
+      ))}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}
       {commentPanel && !phone && hasComments && commentPanel}
       {commentMarkers}
