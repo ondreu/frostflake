@@ -1,7 +1,7 @@
 # Device-to-device sync beyond the local network
 
 Agreed with the user on December 21, 2026. Builds on [p2p.md](../p2p.md).
-Only step 1 is built; the rest is design.
+Steps 1 and 2 are built; the rest is design.
 
 ## Order
 
@@ -21,10 +21,10 @@ A relay stores nothing: both devices must be on with the app open, or a third
 device carries the change. It sees IP addresses, device keys, who talks to
 whom, when and how much; never notes, file or device names, or pairing codes.
 
-Two defects to fix with step 2: `MeshService::round` dials remembered LAN
+Two defects were fixed with step 2: `MeshService::round` dialed remembered LAN
 addresses one after another with no time limit, so a laptop away from home
-stalls; and `Node::accept` waits for one peer's stream before taking the next
-connection, so one silent client blocks the rest.
+stalled; and `Node::accept` waited for one peer's stream before taking the next
+connection, so one silent client blocked the rest.
 
 ## Settings → Sync → Outside your home network
 
@@ -50,10 +50,12 @@ gives a ready configuration; `docker compose up -d`; one command prints a link
 with the address and token; the app takes the link and tests it. Accepted
 shortcuts: one token for all devices, made by the server; the token travels
 in the setup and pairing links (whoever gets one can use the relay, not read
-notes); Caddy gets the certificate; no UDP port 7842 by default, so more
-traffic stays on the relay. Not shortened: HTTPS, a required token, the
+notes); Caddy gets the certificate; no UDP port 7842 by default, so devices
+behind two routers usually stay on the relay. Not shortened: HTTPS, a required token, the
 one-time pairing code, approval, and the membership check on every session.
-To verify first: the relay behind Caddy.
+The relay behind Caddy works (`scripts/docker_relay.py`, December 22).
+Until step 3 each device gets the link by hand. The relay signs for its exact
+address, so it keeps its own name and puts it in the link.
 
 **Public relay**: no account or token. Traffic is encrypted, so the relay
 cannot tell Frostflake from another iroh application; limits are what stops
@@ -63,7 +65,7 @@ abuse. It must not run on the user's home NAS.
 | --- | --- |
 | One device uses too much | Byte rate per connection (in `iroh-relay`), daily volume per device key and per address |
 | Many made-up keys | Connection and volume limits per IP address (IPv6 per /64), since keys are free to make |
-| Connection floods | Limit on accepting new connections (in `iroh-relay`), time limit on unfinished handshakes |
+| Connection floods | Limit on accepting new connections: **ours to build**, or the proxy's (`iroh-relay` 1.7 has the setting, documented as not implemented); time limit on unfinished handshakes (in `iroh-relay`, 30 s) |
 | Known abusers | Temporary automatic blocks, a manual block list |
 | Traffic floods (DDoS) | Cannot be stopped in the program: the hosting provider's network protection |
 | Unexpected cost | A total monthly cap, then lower speed, and an alert |

@@ -59,8 +59,10 @@ export function serverGlance(status: ServerSyncView, server?: string | null): Sy
 
 /** Sync straight between the user's devices. */
 export function meshGlance(map: DeviceMap): SyncGlance {
-  const direct = t("sync.glance.direct", "Directly between your devices");
   const others = map.devices.filter((device) => device.status === "member");
+  const active = others.filter((device) => device.active);
+  const direct = active.length && active.every((device) => device.via === "relay")
+    ? t("sync.glance.relay", "Through your relay") : t("sync.glance.direct", "Directly between your devices");
   if (map.this_removed) return {
     tone: "trouble", title: t("sync.glance.removed", "This device was removed"),
     lines: [t("sync.glance.meshRemovedHint", "It keeps the notes it already has. Each of your other devices stops syncing with it once it hears of the removal; until then it can still send new changes here.")],
@@ -80,8 +82,9 @@ export function meshGlance(map: DeviceMap): SyncGlance {
   };
   const met = Math.max(...others.map((device) => device.last_session_at ?? -1));
   const lines = met < 0 ? [direct] : [`${lastSynced(Math.max(0, map.as_of - met))} · ${direct.replace(/^./, (c) => c.toLowerCase())}`];
-  return others.some((device) => device.active)
-    ? { tone: "ok", title: t("sync.glance.synced", "Synced with your devices"), lines }
+  return active.length
+    ? { tone: "ok", title: active.length === others.length ? t("sync.glance.synced", "Synced with your devices")
+        : t("sync.glance.syncedSome", "Synced with {active} of {all} devices", { active: active.length, all: others.length }), lines }
     : { tone: "busy", title: t("sync.glance.waiting", "Waiting for your other devices"), lines: [...lines, t("sync.glance.waitingHint", "They sync when they are on and the app is open.")] };
 }
 
