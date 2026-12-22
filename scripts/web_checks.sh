@@ -79,6 +79,8 @@ rest1() {
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_tasks_probe.mjs
+  node scripts/web_large_graph_probe.mjs --notes 1200
+  node scripts/web_large_graph_probe.mjs --notes 1200 --phone
 }
 
 rest2() {
@@ -124,8 +126,6 @@ rest2() {
   node scripts/web_left_panel_probe.mjs
   node scripts/web_graph_panel_probe.mjs "$@"
   node scripts/web_graph_look_probe.mjs
-  node scripts/web_large_graph_probe.mjs --notes 1200
-  node scripts/web_large_graph_probe.mjs --notes 1200 --phone
   node scripts/web_side_panel_probe.mjs "$@"
   node scripts/web_motion_probe.mjs
   node scripts/web_headers.mjs
