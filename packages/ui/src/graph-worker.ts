@@ -2,9 +2,7 @@
 // and the app must answer to typing and clicks meanwhile.
 
 import { createSimulation, type ForceOptions, type Simulation } from "./graph-force.ts";
-
-/** The layout has come to rest. */
-export const RESTED = 0.012;
+import { RESTED } from "./graph-look.ts";
 
 export type ToGraphWorker =
   | { op: "start"; degree: Int32Array; links: Int32Array; places: Float32Array | null; options: Partial<ForceOptions> }

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type GraphData, type NoteHost, type SimilarPair } from "./host";
 import { filterGraph, folderOf, type FilterState } from "./graph-filters";
 import type { Simulation } from "./graph-force";
-import { LARGE, type FarSimulation } from "./graph-far";
+import type { FarSimulation } from "./graph-far";
 import {
-  DEFAULT_LOOK, LOOK_RANGE, colorSlots, fitCamera, forcesOf, groupOf, keepPlace, readLook, zoomAt,
+  DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, fitCamera, forcesOf, groupOf, keepPlace, readLook, zoomAt,
   type Camera, type GraphColor, type GraphLook, type GraphNames, type LookSlider,
 } from "./graph-look";
 import { Icon } from "./icons";
@@ -21,8 +21,6 @@ const savedLook = () => {
   try { return readLook(localStorage.getItem(LOOK_KEY)); } catch { return DEFAULT_LOOK; }
 };
 const edgeOpacity = (score: number) => score <= 0.3 ? 0 : Math.min(0.7, score - 0.3);
-/** The layout has come to rest. */
-const RESTED = 0.012;
 /** In a large graph only the best linked notes are stops for the keyboard; the pointer finds every one. */
 const STOPS = 200;
 type Point = { x: number; y: number };

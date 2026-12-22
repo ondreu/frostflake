@@ -132,9 +132,22 @@ try {
   }, stage);
   const at = await dot();
   assert.ok(at, "no plain note in view");
+  let wanted = null;
   if (phone) await page.touchscreen.tap(at.x, at.y);
-  else { await page.mouse.move(at.x - 2, at.y); await page.mouse.move(at.x, at.y); await page.waitForTimeout(120); await shot("hover"); await page.mouse.click(at.x, at.y); }
-  await page.locator(phone ? ".phone-doc .note-header" : '.workspace-tab[data-active="true"][data-tab-path$=".md"]').first().waitFor({ state: "attached", timeout: 15_000 });
+  else {
+    await page.mouse.move(at.x - 2, at.y);
+    await page.mouse.move(at.x, at.y);
+    await page.waitForTimeout(120);
+    await shot("hover");
+    wanted = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".graph-node")?.dataset.id, at);
+    assert.ok(wanted, "the note under the pointer has no element");
+    await page.mouse.click(at.x, at.y);
+  }
+  // On a desktop it opens beside the graph, on a phone in its place.
+  const heading = page.locator(".ProseMirror h1").first();
+  await heading.waitFor({ timeout: 30_000 });
+  if (wanted) assert.equal(await heading.textContent(), wanted.split("/")[1].slice(0, -3));
+  await shot("opened");
   assert.deepEqual(errors, []);
   await context.close();
   console.log(`${say}: passed`);

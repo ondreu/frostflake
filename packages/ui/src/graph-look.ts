@@ -2,6 +2,11 @@
 // the camera that shows every note, and which names have room. Pure, so the
 // view and its tests share it.
 
+/** The layout has come to rest. */
+export const RESTED = 0.012;
+/** Above this many notes the layout runs in its own thread. */
+export const LARGE = 1_000;
+
 export type GraphColor = "folder" | "tag" | "none";
 export type GraphNames = "auto" | "all" | "hover";
 export type GraphLook = {

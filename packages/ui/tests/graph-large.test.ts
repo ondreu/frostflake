@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { farSimulation } from "../src/graph-far.ts";
 import { createSimulation, seededRandom } from "../src/graph-force.ts";
 import { startPlaces } from "../src/graph-start.ts";
-import { RESTED, simulationFor, type ToGraphWorker } from "../src/graph-worker.ts";
+import { RESTED } from "../src/graph-look.ts";
+import { simulationFor, type ToGraphWorker } from "../src/graph-worker.ts";
 
 /** Topics of 60 notes with a few links between them, and some notes without links. */
 function vault(topics: number, loose = 40) {

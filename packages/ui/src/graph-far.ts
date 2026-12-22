@@ -2,10 +2,8 @@
 // and here every note glides to the place it sent last.
 
 import type { ForceNode, ForceOptions, Simulation } from "./graph-force.ts";
-import { RESTED, type FromGraphWorker, type ToGraphWorker } from "./graph-worker.ts";
-
-/** Above this many notes the layout runs in its own thread. */
-export const LARGE = 1_000;
+import { RESTED } from "./graph-look.ts";
+import type { FromGraphWorker, ToGraphWorker } from "./graph-worker.ts";
 
 export type FarSimulation = Simulation & { stop(): void };
 
