@@ -1,0 +1,215 @@
+// The conversation: messages, what the AI read, searched and drew, consent
+// questions and change cards; and the same for a conversation with an agent.
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { decideChange, decideSearch, decideShare, undoChange, type Entry } from "./ai-chat-store";
+import { isLocalServer } from "./ai-config";
+import { stopAgent, type AgentChat } from "./ai-agents";
+import { isMessage } from "./ai-files";
+import { resolvePath } from "./ai-tools";
+import type { CardTo } from "./ai-chart";
+import { useAiSetup } from "./ai-settings";
+import { CardMarkdown } from "./canvas-card";
+import type { NoteHost } from "./host";
+import { Icon } from "./icons";
+import { t } from "./i18n";
+
+const ChartCard = lazy(() => import("./ai-chart"));
+const AiArtifact = lazy(() => import("./ai-artifact"));
+
+const noteName = (path: string) => (path.split("/").pop() ?? path).replace(/\.md$/, "");
+
+function Diff({ before, after }: { before: string; after: string }) {
+  return <div className="ai-diff">
+    {before && <pre className="ai-diff-before" aria-label={t("ai.change.before", "Before")}>{before}</pre>}
+    <pre className="ai-diff-after" aria-label={t("ai.change.after", "After")}>{after}</pre>
+  </div>;
+}
+
+function ChangeCard({ entry, onOpen, onChanged }: { entry: Extract<Entry, { kind: "change" }>; onOpen: (path: string) => void; onChanged?: (path: string) => void }) {
+  const status: Record<string, string> = {
+    pending: t("ai.change.pending", "Waiting for you"),
+    applying: t("ai.change.applying", "Writing…"),
+    applied: t("ai.change.applied", "Applied"),
+    declined: t("ai.change.declined", "Not applied"),
+    undone: t("ai.change.undone", "Undone"),
+    failed: t("ai.change.failed", "Could not be written"),
+  };
+  const isMove = entry.title.startsWith("Move ");
+  // A change written without asking takes one line; the difference is one press away.
+  const [open, setOpen] = useState(!entry.auto);
+  return (
+    <article className={`ai-change ${entry.status}`} aria-label={entry.title}>
+      <header>
+        <Icon name="file" />
+        <b>{entry.title}</b>
+        <small role="status">{entry.auto && entry.status === "applied" ? t("ai.change.written", "Written") : status[entry.status]}</small>
+      </header>
+      {open && (isMove ? <p className="ai-change-move">{entry.preview.before} → {entry.preview.after}</p>
+        : <Diff before={entry.preview.before} after={entry.preview.after} />)}
+      {entry.note && <p className="ai-change-note">{entry.note}</p>}
+      <footer>
+        {entry.status === "pending" && <>
+          <button type="button" className="primary" onClick={() => void decideChange(entry.id, true)}>{t("ai.change.apply", "Apply")}</button>
+          <button type="button" className="secondary" onClick={() => void decideChange(entry.id, false)}>{t("ai.change.discard", "Discard")}</button>
+        </>}
+        {entry.status === "applied" && entry.canUndo && <button type="button" className="secondary"
+          onClick={() => void undoChange(entry.id, onChanged)}>{t("ai.change.undo", "Undo")}</button>}
+        {entry.auto && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? t("ai.change.hide", "Hide change") : t("ai.change.show", "Show change")}</button>}
+        {(entry.status === "applied" || entry.status === "undone") && !isMove && <button type="button" className="link"
+          onClick={() => onOpen(entry.preview.path)}>{t("ai.change.open", "Open note")}</button>}
+      </footer>
+    </article>
+  );
+}
+
+/** "1,234 characters", the size a consent card names. */
+function characters(count: number): string {
+  return count === 1 ? t("ai.share.char", "1 character") : t("ai.share.chars", "{count} characters", { count: count.toLocaleString("en-US") });
+}
+const kilobytes = (bytes: number) => t("ai.share.kb", "{count} KB", { count: Math.max(1, Math.round(bytes / 1000)).toLocaleString("en-US") });
+
+/** Which vault content would leave the device, to which host, and how much; nothing goes until Send. */
+function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>; onOpen: (path: string) => void }) {
+  const { config } = useAiSetup();
+  const [always, setAlways] = useState(false);
+  const [open, setOpen] = useState(false);
+  const total = entry.items.reduce((sum, item) => sum + item.size, 0);
+  const images = entry.items.reduce((sum, item) => sum + (item.image ?? 0), 0);
+  const size = [total || !images ? characters(total) : "", images ? kilobytes(images) : ""].filter(Boolean).join(", ");
+  const pending = entry.status === "pending";
+  const title = pending ? t("ai.share.ask", "Send to {host}?", { host: entry.destination })
+    : entry.status === "sent" ? t("ai.share.sent", "Sent to {host}", { host: entry.destination })
+    : t("ai.share.withheld", "Not sent to {host}", { host: entry.destination });
+  return (
+    <article className={`ai-share ${entry.status}`} aria-label={title}>
+      <header><Icon name="shield" /><b>{title}</b><small>{size}</small>
+        {!pending && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("ai.share.hide", "Hide") : t("ai.share.what", "What was in it")}</button>}
+      </header>
+      {entry.previous && <p className="ai-share-note">{t("ai.share.previous",
+        "This conversation was sent to {host} until now. The address changed, so what it holds is asked about again.", { host: entry.previous })}</p>}
+      {(pending || open) && <ul>{entry.items.map((item, index) => <li key={index}>
+        <span>{item.label}</span>
+        {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>{noteName(path)}</button>)}
+        {item.paths.length > 6 && <small>+{item.paths.length - 6}</small>}
+        <small className="ai-share-size">{item.image ? kilobytes(item.image) : characters(item.size)}</small>
+        {!!item.missing?.length && <details className="ai-share-missing"><summary>{item.missing.length === 1
+          ? t("ai.share.missingOne", "1 note does not fit and is not sent") : t("ai.share.missing", "{count} notes do not fit and are not sent", { count: String(item.missing.length) })}</summary>
+          <span>{item.missing.slice(0, 100).map(noteName).join(", ")}{item.missing.length > 100 ? "…" : ""}</span></details>}
+      </li>)}</ul>}
+      {pending && config.shareMode === "chat" && !entry.previous && <p className="ai-share-note">{t("ai.share.once",
+        "After Send, this chat goes on without asking again. Each part it sends is still listed here.")}</p>}
+      {pending && isLocalServer(config.baseUrl) && <label className="ai-check"><input type="checkbox" checked={always} onChange={(event) => setAlways(event.currentTarget.checked)} />
+        <span>{t("ai.share.always", "Always send to this server. It runs on this device.")}</span></label>}
+      {pending && <footer>
+        <button type="button" className="primary" onClick={() => decideShare(entry.id, true, always)}>{t("ai.share.send", "Send")}</button>
+        <button type="button" className="secondary" onClick={() => decideShare(entry.id, false)}>{t("ai.share.keep", "Don't send")}</button>
+      </footer>}
+    </article>
+  );
+}
+
+function SearchCard({ entry }: { entry: Extract<Entry, { kind: "search" }> }) {
+  if (entry.status !== "pending") return <div className="ai-activity"><Icon name="globe" /><span>{entry.status === "allowed"
+    ? t("ai.search.done", "Searched the web with {host}: {query}", { host: entry.destination, query: entry.query })
+    : t("ai.search.no", "Did not search the web for: {query}", { query: entry.query })}</span></div>;
+  return <article className="ai-share pending" aria-label={t("ai.search.ask", "Search the web?")}>
+    <header><Icon name="globe" /><b>{t("ai.search.ask", "Search the web?")}</b><small>{entry.destination}</small></header>
+    <p className="ai-share-query">{entry.query}</p>
+    <p className="ai-share-note">{t("ai.search.hint", "Only this question goes to {host}.", { host: entry.destination })}</p>
+    <footer>
+      <button type="button" className="primary" onClick={() => decideSearch(entry.id, true)}>{t("search.submit", "Search")}</button>
+      <button type="button" className="secondary" onClick={() => decideSearch(entry.id, false)}>{t("ai.search.dont", "Don't search")}</button>
+    </footer>
+  </article>;
+}
+
+type Shared = CardTo & { notePath: string };
+
+function useMarkdown({ host, notePath, onOpen }: Shared) {
+  return useMemo(() => {
+    const follow = (target: string) => { void resolvePath(host, target).then((path) => { if (path) onOpen(path); }); };
+    return { host, notePath, settings: { relativeDates: false, loadRemote: false }, follow, openPath: (path: string) => onOpen(path) };
+  }, [host, notePath, onOpen]);
+}
+
+function Message({ entry, ctx, to }: { entry: Entry; ctx: ReturnType<typeof useMarkdown>; to: Shared }) {
+  const { onOpen, onChanged } = to;
+  switch (entry.kind) {
+    case "user":
+      return <div className="ai-msg user">
+        {(entry.attached || entry.attachments?.length || entry.skill) && <span className="ai-chips">
+          {entry.skill && <span className="ai-attached"><Icon name="spark" />{entry.skill}</span>}
+          {[...entry.attached ? [noteName(entry.attached)] : [], ...entry.attachments ?? []].map((name, index) =>
+            <span key={index} className="ai-attached"><Icon name="file" />{name}</span>)}
+        </span>}
+        {entry.text !== entry.skill && <p>{entry.text}</p>}
+      </div>;
+    case "assistant":
+      return <div className="ai-msg assistant" aria-busy={entry.streaming || undefined}>
+        {entry.streaming ? <p className="ai-streaming">{entry.text}</p> : <CardMarkdown text={entry.text} ctx={ctx} />}
+      </div>;
+    case "activity":
+      return <div className="ai-activity"><Icon name={entry.links ? "globe" : "search"} /><span>{entry.label}</span>
+        {entry.paths.slice(0, 4).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>{noteName(path)}</button>)}
+        {entry.paths.length > 4 && <small>+{entry.paths.length - 4}</small>}
+        {entry.links?.slice(0, 6).map((link) => <a key={link.url} href={link.url} target="_blank" rel="noreferrer noopener">{link.title || link.url}</a>)}
+      </div>;
+    case "search":
+      return <SearchCard entry={entry} />;
+    case "chart":
+      return <Suspense fallback={null}><ChartCard chart={entry.chart} to={to} /></Suspense>;
+    case "artifact":
+      return <Suspense fallback={null}><AiArtifact title={entry.title} source={entry.source} to={to} /></Suspense>;
+    case "change":
+      return <ChangeCard entry={entry} onOpen={onOpen} onChanged={onChanged} />;
+    case "share":
+      return <ShareCard entry={entry} onOpen={onOpen} />;
+    case "error":
+      return <p className="ai-error" role="alert">{entry.text}</p>;
+  }
+}
+
+/** Keeps the newest message in view, without pulling back someone who scrolled up to read. */
+function Log({ size, compact, children }: { size: string; compact: boolean; children: React.ReactNode }) {
+  const log = useRef<HTMLDivElement>(null);
+  const stay = useRef(true);
+  useEffect(() => { const box = log.current; if (box && stay.current) box.scrollTop = box.scrollHeight; }, [size]);
+  return <div ref={log} className={`ai-messages${compact ? " compact" : ""}`} role="log" aria-label={t("ai.messages", "Messages")} aria-live="polite"
+    onScroll={(event) => { const box = event.currentTarget; stay.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}>{children}</div>;
+}
+
+export function Thread({ entries, compact = false, ...to }: Shared & { entries: Entry[]; compact?: boolean }) {
+  const ctx = useMarkdown(to);
+  const last = entries[entries.length - 1];
+  const size = `${entries.length}:${last?.kind === "assistant" ? last.text.length : last && "status" in last ? last.status : ""}`;
+  return <Log size={size} compact={compact}>{entries.map((entry) => <Message key={entry.id} entry={entry} ctx={ctx} to={to} />)}</Log>;
+}
+
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** The conversation with an agent: its messages travel as files of the vault. */
+export function AgentThread({ chat, name, compact = false, ...to }: Shared & { chat: AgentChat; name: string; compact?: boolean }) {
+  const ctx = useMarkdown(to);
+  const [stopping, setStopping] = useState("");
+  const rows = chat.events.filter((event) => isMessage(event) || (event.from === "agent" && event.text));
+  const open = chat.state === "waiting" || chat.state === "working";
+  const picked = chat.events.find((event) => event.from === "agent" && event.re === chat.message.id);
+  const end = <p className="ai-tick" role="status">
+    {chat.state === "waiting" && <><Icon name="clock" />{t("agents.waitingFor", "Waiting for {name}. You can close the app, the answer will be here.", { name })}</>}
+    {chat.state === "working" && <><Icon name="check" />{t("agents.pickedUp", "Picked up by {name}, {time}", { name, time: clock(picked?.at ?? chat.updated) })}</>}
+    {chat.state === "stopped" && t("agents.stoppedNow", "Stopped.")}
+    {chat.state === "failed" && t("agents.failed", "{name} did not finish this.", { name })}
+    {open && <button type="button" className="link" disabled={stopping === chat.message.id}
+      onClick={() => { setStopping(chat.message.id); void stopAgent(to.host, chat).catch(() => setStopping("")); }}>
+      {stopping === chat.message.id ? t("agents.stopping", "Stopping…") : t("ai.stop", "Stop")}</button>}
+  </p>;
+  return <Log size={`${rows.length}:${chat.state}`} compact={compact}>
+    {rows.map((event) => event.from === "user" ? <div key={event.id} className="ai-msg user">
+      {event.note && <button type="button" className="ai-attached" onClick={() => to.onOpen(event.note!.path)}><Icon name="file" />{noteName(event.note.path)}</button>}
+      <p>{event.text}</p>
+    </div> : <div key={event.id} className="ai-msg assistant"><CardMarkdown text={event.text} ctx={ctx} />
+      <small className="ai-tick">{name}, {clock(event.at)}</small></div>)}
+    {end}
+  </Log>;
+}

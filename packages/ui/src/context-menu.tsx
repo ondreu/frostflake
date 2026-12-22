@@ -4,7 +4,10 @@ import {
   editingMenuGroups, explorerMenuItems, linkMenuItems, menuPlacement, scrollClosesMenu, tabMenuItems,
   type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
 } from "./context-menu-model.ts";
-import type { IconName } from "./icons";
+import type { AgentProps } from "./agent-dock";
+import { openAi } from "./ai-open";
+import { useAiVisible, useSkills } from "./ai-view";
+import { Icon, type IconName } from "./icons";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
 import { noteLabel } from "./phone-search";
 import { t } from "./i18n";
@@ -58,9 +61,11 @@ const SHEET_ICONS: Record<string, IconName | undefined> = {
 /** The app's own right-click menu, so the webview never shows a browser menu.
  *  Explorer rows, tabs and links add their entries; other targets keep the
  *  editing entries. */
-export function AppContextMenu() {
+export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
   const [at, setAt] = useState<At | null>(null);
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
+  /** Counts how often its skills were shown or hidden, to measure it again. */
+  const [grown, setGrown] = useState(0);
   const menu = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLElement | null>(null);
   const explorer = useRef<ExplorerRow | null>(null);
@@ -70,6 +75,8 @@ export function AppContextMenu() {
   // everywhere else; the right-click target decides which one this menu is.
   const editorFocus = useRef(false);
   const openedAt = useRef(0);
+  /** Text selected in the note under the pointer; null outside a note. */
+  const selected = useRef<string | null>(null);
 
   // Measure the menu's natural size once per open, before paint, then place it
   // inside the viewport and above the phone dock. scrollHeight keeps a capped
@@ -84,8 +91,8 @@ export function AppContextMenu() {
       ? Math.max(0, window.innerHeight - dockRect.top) + 8 : 0;
     setPlacement(menuPlacement(at,
       { width: window.innerWidth, height: window.innerHeight },
-      { width: rect?.width ?? 240, height: Math.max(rect?.height ?? 520, menu.current?.scrollHeight ?? 0) }, inset));
-  }, [at]);
+      { width: rect?.width ?? 240, height: Math.max(rect?.height ?? 520, menu.current ? menu.current.scrollHeight + menu.current.offsetHeight - menu.current.clientHeight : 0) }, inset));
+  }, [at, grown]);
 
   useEffect(() => {
     const show = (event: MouseEvent) => {
@@ -121,6 +128,9 @@ export function AppContextMenu() {
       const linkTarget = linkEl?.dataset.menuLink ?? linkEl?.getAttribute("title") ?? linkEl?.getAttribute("href") ?? "";
       link.current = linkEl && linkTarget ? { target: linkTarget, element: linkEl } : null;
       openedAt.current = performance.now();
+      const field = target?.closest("textarea");
+      const inNote = !!target?.closest(".ProseMirror, textarea[data-markdown-source]");
+      selected.current = !inNote ? null : field ? field.value.slice(field.selectionStart, field.selectionEnd) : window.getSelection()?.toString() ?? "";
       setAt({ x: event.clientX, y: event.clientY });
     };
     const close = (event: Event) => {
@@ -278,7 +288,28 @@ export function AppContextMenu() {
             setAt(null);
           }}>{row.label}</button>)}
       </Fragment>)}
+      {agent && selected.current !== null && /\.md$/i.test(agent.notePath ?? "") && <SkillRows agent={agent} selection={selected.current} onGrow={() => setGrown((count) => count + 1)} onClose={() => setAt(null)} />}
     </div>,
     document.body,
   );
+}
+
+/** The user's skills, on the selected text or else on the whole note. Nothing for people without AI or skills. */
+function SkillRows({ agent, selection, onGrow, onClose }: { agent: AgentProps; selection: string; onGrow: () => void; onClose: () => void }) {
+  const skills = useSkills(agent.host);
+  const answers = useAiVisible(agent.host);
+  const [open, setOpen] = useState(false);
+  if (!answers || !skills.length) return null;
+  const choose = (run: () => void) => { onClose(); run(); };
+  return <>
+    <span className="menu-divider" role="separator" />
+    <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open} data-menu-command="skills" onPointerDown={(event) => event.preventDefault()} onClick={() => { setOpen(!open); onGrow(); }}>
+      <span className="menu-entry-label"><span>{t("ai.skills", "Skills")}</span><Icon name="chevron" className={open ? "menu-open" : ""} /></span></button>
+    {open && <div role="group" className="menu-nested" aria-label={selection.trim() ? t("skills.onSelection", "Run on the selected text") : t("skills.onNote", "Run on this note")}>
+      <small>{selection.trim() ? t("skills.onSelection", "Run on the selected text") : t("skills.onNote", "Run on this note")}</small>
+      {skills.slice(0, 12).map((skill) => <button key={skill.path} type="button" role="menuitem" title={skill.description} onPointerDown={(event) => event.preventDefault()}
+        onClick={() => choose(() => openAi({ skill: skill.name, ...(selection.trim() ? { selection } : {}) }))}>{skill.name}</button>)}
+      <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()} onClick={() => choose(() => openAi({ page: "skills" }))}>{t("skills.edit", "Edit skills…")}</button>
+    </div>}
+  </>;
 }

@@ -3787,6 +3787,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "pkm-agents"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "pkm-core",
+ "pkm-vault-fs",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pkm-attachments-web"
 version = "0.1.0"
 dependencies = [
@@ -3908,6 +3921,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "jiff",
+ "pkm-agents",
  "pkm-core",
  "pkm-daily",
  "pkm-embed",

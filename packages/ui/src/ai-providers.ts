@@ -6,8 +6,11 @@ import { redactKey } from "./ai-config.ts";
 
 export type ToolCall = { id: string; name: string; args: Record<string, unknown> };
 
+/** An image sent with a message. `data` is base64 and stays in memory: a kept conversation holds only the name. */
+export type TurnImage = { name: string; mime: string; data?: string };
+
 export type ChatTurn =
-  | { role: "user"; text: string }
+  | { role: "user"; text: string; images?: TurnImage[] }
   | { role: "assistant"; text: string; toolCalls?: ToolCall[] }
   | { role: "tool"; callId: string; name: string; result: string };
 
@@ -103,10 +106,16 @@ async function send(request: ChatRequest, url: string, headers: Record<string, s
   return response;
 }
 
+const gone = (image: TurnImage) => `[The image ${image.name} was sent earlier and is not kept.]`;
+
 function openaiMessages(system: string, turns: ChatTurn[]) {
   const out: unknown[] = [{ role: "system", content: system }];
   for (const turn of turns) {
-    if (turn.role === "user") out.push({ role: "user", content: turn.text });
+    if (turn.role === "user") out.push({ role: "user", content: turn.images?.length ? [
+      ...turn.images.map((image) => image.data ? { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.data}` } }
+        : { type: "text", text: gone(image) }),
+      { type: "text", text: turn.text },
+    ] : turn.text });
     else if (turn.role === "assistant") out.push({
       role: "assistant", content: turn.text || null,
       ...(turn.toolCalls?.length ? { tool_calls: turn.toolCalls.map((call) => ({
@@ -161,7 +170,11 @@ function anthropicMessages(turns: ChatTurn[]) {
     else out.push({ role, content: [block] });
   };
   for (const turn of turns) {
-    if (turn.role === "user") push("user", { type: "text", text: turn.text });
+    if (turn.role === "user") {
+      for (const image of turn.images ?? []) push("user", image.data
+        ? { type: "image", source: { type: "base64", media_type: image.mime, data: image.data } } : { type: "text", text: gone(image) });
+      push("user", { type: "text", text: turn.text });
+    }
     else if (turn.role === "assistant") {
       if (turn.text) push("assistant", { type: "text", text: turn.text });
       for (const call of turn.toolCalls ?? []) push("assistant", { type: "tool_use", id: call.id, name: call.name, input: call.args });
@@ -175,7 +188,7 @@ async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEven
   const response = await send(request, `${trimSlash(config.baseUrl)}/v1/messages`, {
     "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true",
   }, {
-    model: config.model, max_tokens: 4096, stream: true, system: request.system,
+    model: config.model, max_tokens: 16_000, stream: true, system: request.system,
     messages: anthropicMessages(request.turns),
     ...(request.tools.length ? { tools: request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}),
   });
