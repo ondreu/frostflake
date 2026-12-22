@@ -85,8 +85,8 @@ function CardEditor({ host, canvasPath, id, text, toolbar, onText, onDone }: {
 }
 
 /** A note card edited in place: the note itself, saved as in its own tab. */
-function NoteEditor({ host, path, toolbar, onSaved, onDone, onStatus, openPath, onDraft }: {
-  host: NoteHost; path: string; toolbar: HTMLElement | null; onSaved: (note: Snapshot) => void; onDone: () => void;
+function NoteEditor({ host, path, vaultKey, toolbar, onSaved, onDone, onStatus, openPath, onDraft }: {
+  host: NoteHost; path: string; vaultKey?: string; toolbar: HTMLElement | null; onSaved: (note: Snapshot) => void; onDone: () => void;
   onStatus: (status: string) => void; openPath: (path: string) => void; onDraft?: (path: string, text: string) => void;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
@@ -98,7 +98,7 @@ function NoteEditor({ host, path, toolbar, onSaved, onDone, onStatus, openPath, 
   }, [host, path]);
   if (!note) return null;
   return <EditorShell label={t("canvas.noteText", "Note text")} toolbar={toolbar} onDone={onDone}>
-    <RichEditor host={host} note={note} canWrite toolbarTarget={toolbar} onStatus={onStatus} onRecovery={() => {}} openPath={openPath}
+    <RichEditor host={host} note={note} vaultKey={vaultKey} canWrite toolbarTarget={toolbar} onStatus={onStatus} onRecovery={() => {}} openPath={openPath}
       onNote={(saved) => { setNote(saved); onSaved(saved); }} onAbandonedBlockDraft={onDraft} />
   </EditorShell>;
 }
@@ -221,8 +221,9 @@ type Gesture =
   | { kind: "rewire"; x: number; y: number; moved: boolean; id: string; end: EdgeEnd }
   | { kind: "marquee"; start: Point; base: Selection };
 
-export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, refresh = 0, onVaultChanged, onOpenTasks, onDraft }: {
+export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, refresh = 0, onVaultChanged, onOpenTasks, onDraft, vaultKey }: {
   host: NoteHost;
+  vaultKey?: string;
   note: Snapshot;
   canWrite: boolean;
   onNote: (note: Snapshot) => void;
@@ -1200,7 +1201,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
           <div key={node.id} {...common} onDoubleClick={canWrite && isNote(node) ? editOn(node) : undefined}>
             <div className="canvas-card"><FileCard path={node.file} subpath={node.subpath} ctx={ctx} ready={ready} active={active} visible={visible}
               saved={written?.path === node.file ? written : undefined}
-              editor={noteEdit === node.id && <NoteEditor host={host} path={node.file} toolbar={formatBar} onSaved={setWritten} onDone={finishNote}
+              editor={noteEdit === node.id && <NoteEditor host={host} path={node.file} vaultKey={vaultKey} toolbar={formatBar} onSaved={setWritten} onDone={finishNote}
                 onStatus={onStatus} openPath={onOpen} onDraft={onDraft} />} /></div>
             {handles}
           </div>

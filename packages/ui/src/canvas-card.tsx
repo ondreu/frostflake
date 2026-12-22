@@ -228,7 +228,7 @@ export const TextCard = memo(function TextCard({ id, text, ctx, ready, active, v
   const parts = useMemo((): CardContext => ({ ...ctx, canWrite: !!onText,
     editBlock: onText && ((unit, value) => {
       const bytes = new TextEncoder().encode(text);
-      const decoder = new TextDecoder();
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
       // A block ends after the empty lines under it, and those stay.
       const end = /(?:\r?\n[ \t]*)*$/.exec(sliceBytes(text, unit.start, unit.end))![0];
       return onText(decoder.decode(bytes.slice(0, unit.start)) + value + end + decoder.decode(bytes.slice(unit.end)), text);

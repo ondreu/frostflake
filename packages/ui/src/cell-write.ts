@@ -139,7 +139,10 @@ export class CellWriter {
     if (place.note.path !== this.place.note.path) { this.done = []; this.known.clear(); }
     else if (this.known.has(place.note.revision)) return;
     this.known.add(place.note.revision);
-    this.place = place;
+    if (!this.waiting.length) { this.place = place; return; }
+    // A cell still being saved is checked against the version it was typed over.
+    const from = this.place;
+    void this.enqueue(async () => { if (this.place === from) this.place = place; });
   }
 
   /** `rows` from the file, with what is still being saved on top. */

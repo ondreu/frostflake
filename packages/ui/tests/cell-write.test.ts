@@ -199,6 +199,19 @@ test("an older version of the note that comes late does not take the table back"
   assert.deepEqual(seen.unsaved, []);
 });
 
+test("a cell still being saved is checked against the version it was typed over", async () => {
+  const { file, elsewhere, seen, writer, load } = table(CSV);
+  load(ROWS);
+  // A row put above: the same place now holds another cell with the same words.
+  elsewhere("seal,2", "gasket,2\nseal,2");
+  const saving = writer.write({ row: 1, column: 1 }, "2", "6");
+  writer.adopt({ note: { path: "Sheets.md", source: file.source, revision: "r2" } });
+  await saving;
+  await writer.settled();
+  assert.ok(file.source.includes("gasket,2"), file.source);
+  assert.ok(file.source.includes("seal,6") || seen.unsaved.length === 1, file.source);
+});
+
 test("which block and which cell are the same", () => {
   const block = (row: string) => `\`\`\`csv\na,b\n${row}\n\`\`\`\n`;
   assert.equal(sameBlock(block("1,2") + block("3,4"), 1, block("3,4")), 0);

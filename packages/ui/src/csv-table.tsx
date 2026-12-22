@@ -48,9 +48,13 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
     saved: (place) => adopted.current(place.note, place.blockIndex),
     unsaved: setUnsaved,
   }));
-  useEffect(() => { writer.adopt({ note, blockIndex }); }, [writer, note, blockIndex]);
+  // While a cell is open the table stays as it was opened: what is typed is
+  // checked against that version, not written into whatever stands there now.
+  const open = cell !== null;
+  useEffect(() => { if (!open) writer.adopt({ note, blockIndex }); }, [writer, note, blockIndex, open]);
 
   useEffect(() => {
+    if (open) return;
     let live = true;
     const failed = (error: unknown) => { if (live) setProblem(errorMessage(error)); };
     if (blockIndex !== undefined) {
@@ -69,7 +73,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
       host.sheetFormulas(note.source).then((next) => { if (live && !("error" in next)) setValues(next.values); }, () => undefined);
     }
     return () => { live = false; };
-  }, [host, writer, note.source, blockIndex]);
+  }, [host, writer, note.source, blockIndex, open]);
 
   if (!rows) return problem
     ? <p className="notice" role="alert">{t("csv.unreadable", "This table cannot be shown: {reason}", { reason: problem })}</p>

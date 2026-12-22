@@ -91,13 +91,17 @@ export const editable = (value: Json | undefined): boolean =>
  * The right control for one value. Picking saves at once; what is typed
  * saves with Enter or a click outside (`flush`), and Escape drops it.
  */
-export function ValueEditor({ host, choice, kind, value, onSave, flush }: {
+export function ValueEditor({ host, choice, kind, value: current, onSave: saved, flush }: {
   host: NoteHost; choice: PropertyChoice; kind: ValueKind; value: Json | undefined;
   /** `more` keeps the editor open (a list takes several). */
-  onSave: (value: Json) => void;
+  /** Also given the value the editor was opened on. */
+  onSave: (value: Json, opened: Json | undefined) => void;
   /** Set to what a click outside should do. */
   flush: { current: (() => void) | null };
 }) {
+  // The value may change elsewhere meanwhile; what is edited is what was there at the start.
+  const [value] = useState(current);
+  const onSave = (next: Json) => saved(next, value);
   if (choice.stars && kind === "number" && (isBlank(value) || Number.isInteger(value))) return <StarsEditor of={choice.stars} value={value} onSave={onSave} />;
   switch (kind) {
     case "date": case "datetime": return <DateEditor value={value} time={kind === "datetime"} onSave={onSave} flush={flush} />;

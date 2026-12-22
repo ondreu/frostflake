@@ -6,7 +6,7 @@ import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./gr
 import { Icon } from "./icons";
 import { csvFenceIndex } from "./csv-fence";
 import { CsvTable } from "./csv-table";
-import { CellConflict, writeCell, type Position } from "./cell-write";
+import { CellConflict, writeCell, type CellPlace, type Position } from "./cell-write";
 import { useFileItems } from "./embed-frame";
 import { t } from "./i18n";
 
@@ -44,7 +44,13 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   }, [host]);
   /** The open edit, read by blur handlers that run after it closed. */
   const open = useRef(false);
+  /** What the open cell held, and the version it was read from: the edit is checked against these. */
+  const opened = useRef<{ place: CellPlace; before: string } | null>(null);
+  /** Versions this grid wrote itself; any other waits while a cell is open. */
+  const own = useRef(new Set<string>());
   const setEditing = (next: { at: Position; draft: string } | null) => {
+    if (!next) opened.current = null;
+    else if (!open.current) opened.current = { place: { note, blockIndex }, before: value(next.at) };
     open.current = next !== null;
     setEditingState(next);
   };
@@ -53,7 +59,9 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
    * only while no other write has changed the note since that edit. */
   const [undo, setUndo] = useState<{ source: string; previous: string } | null>(null);
 
+  const waits = editing !== null && !own.current.has(note.revision);
   useEffect(() => {
+    if (waits) return;
     let live = true;
     if (blockIndex !== undefined) {
       host.csvBlock(note.source, blockIndex).then(
@@ -77,7 +85,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
       );
     }
     return () => { live = false; };
-  }, [host, note.source, blockIndex]);
+  }, [host, note.source, blockIndex, waits]);
 
   // Keep the focus on the active cell after moves and edits.
   useEffect(() => {
@@ -112,11 +120,17 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
     });
 
   async function commit(at: Position, next: string) {
+    const { place, before } = opened.current ?? { place: { note, blockIndex }, before: value(at) };
     setEditing(null);
-    if (next === value(at)) return;
+    if (next === before) return;
     onStatus("Saving…");
     try {
-      const saved = await writeCell(host, { note, blockIndex }, at, value(at), next);
+      const saved = await writeCell(host, place, at, before, next);
+      if (saved.previous === place.note.source) {
+        own.current.add(saved.note.revision);
+        // The next cell may be open already: this write is not a change from elsewhere.
+        if (opened.current?.place.note.revision === place.note.revision) opened.current.place = { note: saved.note, blockIndex: saved.blockIndex };
+      }
       setUndo({ source: saved.note.source, previous: saved.previous });
       onNote(saved.note, saved.blockIndex);
       onStatus("Saved.");

@@ -64,6 +64,7 @@ const board = {
     card("picture", "file", 480, 740, 360, 240, { file: "Assets/ice-core.png" }),
     card("tasks", "text", 0, 920, 420, 300, { text: "```tasks\nnot done\n```" }),
     card("board", "file", 480, 1060, 400, 260, { file: "Research.canvas" }),
+    card("marked", "text", 0, 1300, 420, 260, { text: "\uFEFFBefore\n\n```tasks\nnot done\n```\n\nAfter" }),
     card("far", "file", 9000, 9000, 640, 400, { file: "Projects/Projects.base" }),
   ],
   edges: [
@@ -393,6 +394,63 @@ if (options.only !== "phone") {
     await page.waitForFunction((was) => document.querySelectorAll('.canvas-node[data-id="tasks"] .trow').length === was - 1, count);
   });
 
+  // Another writer changes a file while a cell of it is open, and the cards read it again.
+  const elsewhere = async (path, change) => {
+    const text = change(await read(page, path));
+    await page.evaluate(async ([at, words, event]) => {
+      await window.pkmSpike.store.put(at, new TextEncoder().encode(words));
+      window.dispatchEvent(new Event(event));
+    }, [path, text, "frostflake:tasks-changed"]);
+    await page.waitForTimeout(600);
+    return text;
+  };
+  const SHEET = "Assets/measurements.csv";
+  await focusOn(page, "sheet");
+  await check("a CSV cell open while a row is put above it writes over nothing", async () => {
+    const cell = at(page, "sheet").locator("tbody tr").nth(1).locator("td").nth(1);
+    await cell.click();
+    await page.keyboard.type("99");
+    const text = await elsewhere(SHEET, (was) => was.replace("\n", "\nSlush,8\n"));
+    assert.match(await cell.textContent(), /99/, "what is typed stays");
+    await page.keyboard.press("Enter");
+    await at(page, "sheet").getByText(/changed elsewhere, so/).first().waitFor();
+    assert.equal(await read(page, SHEET), text);
+  });
+  await check("the same in the Grid", async () => {
+    await at(page, "sheet").getByRole("button", { name: "Open in Grid" }).click();
+    const grid = page.getByRole("dialog").last();
+    await grid.locator('[data-row="1"][data-column="1"]').click();
+    await page.keyboard.type("99");
+    const text = await elsewhere(SHEET, (was) => was.replace("\n", "\nSleet,3\n"));
+    assert.equal(await grid.locator(".cell-input").inputValue(), "99", "what is typed stays");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(800);
+    await shot(page, "desktop-light-grid-elsewhere");
+    assert.equal(await read(page, SHEET), text);
+    await page.keyboard.press("Escape");
+    await grid.waitFor({ state: "detached" });
+  });
+  await focusOn(page, "base");
+  await check("a property changed elsewhere while its editor is open stays, and the user is told", async () => {
+    const file = "Projects/Glacier.md";
+    const edit = async () => at(page, "base").getByText("120", { exact: true }).click();
+    await edit();
+    await page.getByRole("dialog").getByRole("textbox").fill("130");
+    const text = await elsewhere(file, (was) => was.replace("budget: 120", "budget: 200"));
+    await page.keyboard.press("Enter");
+    await page.getByText(/changed elsewhere, so “130” was not saved/).first().waitFor();
+    assert.equal(await read(page, file), text);
+  });
+  await focusOn(page, "marked");
+  await check("editing an overview changes its fence alone, a hidden mark before the text included", async () => {
+    await at(page, "marked").getByRole("button", { name: "Edit overview" }).click();
+    const builder = page.getByRole("dialog", { name: "Which tasks to show" });
+    await builder.getByLabel("At most").fill("2");
+    await builder.getByRole("button", { name: "Save" }).click();
+    const after = await until(page, LIVE, (text) => /limit 2/.test(nodeIn(text, "marked").text), "the overview");
+    assert.equal(nodeIn(after, "marked").text, "\uFEFFBefore\n\n```tasks\nnot done\nlimit 2\n```\n\nAfter");
+  });
+  await focusOn(page, "tasks");
   await check("a tasks card that changed elsewhere keeps that text when its overview is edited", async () => {
     const outside = "```tasks\ndone\n```\n\nWritten elsewhere.";
     await at(page, "tasks").getByRole("button", { name: "Edit overview" }).click();
