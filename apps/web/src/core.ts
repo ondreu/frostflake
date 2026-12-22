@@ -1,3 +1,4 @@
+import { vaultQuestions } from "./vault-questions.ts";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
 import type { HearthLayout } from "../../../packages/ui/src/hearth-types.ts";
 import { taskFailure, type TaskCall } from "../../../packages/ui/src/task-api.ts";
@@ -744,6 +745,9 @@ export function loadWorkflows(url = wasmUrl("pkm_workflows.wasm")): Promise<{
   }));
 }
 
+const askVault = vaultQuestions(async (name, request) =>
+  (await loadWorkflows()).call(name, [new TextEncoder().encode(JSON.stringify(request))]));
+
 /** The lazily loaded Hearth module: layout validation, serialization,
  * card paths, the default layout and the Hearth seed files. */
 type HearthExports = {
@@ -1130,9 +1134,7 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       return output as BaseResult;
     },
     async graph(notes, center, depth) {
-      const request = new TextEncoder().encode(JSON.stringify({ notes, center, depth }));
-      const { call } = await loadWorkflows();
-      const [status, text] = call("pkm_graph", [request]);
+      const [status, text] = await askVault("pkm_graph", { notes, center, depth }, notes.length);
       const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
       return output as GraphData;
@@ -1147,9 +1149,7 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
     },
     async similarPairs(notes, perNote, maxPairs) {
       const options = perNote === undefined && maxPairs === undefined ? {} : { per_note: perNote, max_pairs: maxPairs };
-      const request = new TextEncoder().encode(JSON.stringify({ notes, options }));
-      const { call } = await loadWorkflows();
-      const [status, text] = call("pkm_similar_pairs", [request]);
+      const [status, text] = await askVault("pkm_similar_pairs", { notes, options }, notes.length);
       const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The similar pairs could not be built." };
       return output as SimilarPair[];
