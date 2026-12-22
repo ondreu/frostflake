@@ -601,7 +601,8 @@ svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; backgroun
 /* Mermaid diagrams are inline in the text column, not cards with a background. */
 figure.mermaid {
   display: inline-block; max-width: 100%; margin: 0; padding: 0; background: none; border-radius: 0;
-  --pele-bg: transparent; --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
+  /* Only behind the words on a line, so that the line does not cross them. */
+  --pele-bg: var(--panel); --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
   --pele-surface: var(--panel); --pele-surface-alt: var(--panel-3); --pele-border: var(--line-2);
   --pele-accent: var(--color-accent-ink); --pele-font: inherit; --pele-radius: 6px;
 }
@@ -642,12 +643,20 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 
 /* The Excalidraw editor fills the document panel (on a phone, the screen under the top bar). */
 .drawing-editor { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 60vh; }
-.drawing-canvas { position: relative; flex: 1; min-height: 60vh; border-radius: 14px; overflow: hidden; touch-action: none; }
+.drawing-canvas { position: relative; background: var(--panel); flex: 1; min-height: 60vh; border-radius: 14px; overflow: hidden; touch-action: none; }
 /* Pinned to the canvas box: a percentage height would resolve to 0 when the editor's own height is not definite (the note section's is auto). */
 .drawing-canvas > .excalidraw { position: absolute; inset: 0; }
 .drawing-conflict .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-/* A drawing embedded in a note: the static preview opens the drawing. */
-.drawing-embed { cursor: pointer; border-radius: 14px; }
+/* A drawing embedded in a note: the picture opens the drawing. */
+.drawing-embed { position: relative; cursor: pointer; border-radius: 14px; }
+.drawing-picture > svg { display: block; max-width: 100%; height: auto; max-height: 78vh; margin: 0 auto; }
+:root[data-theme="dark"] .drawing-picture > svg { filter: invert(93%) hue-rotate(180deg); }
+.drawing-edit { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--line-2); color: var(--ink); font-size: 13px; opacity: 0; transition: opacity 100ms; }
+.drawing-embed:hover > .drawing-edit, .drawing-embed:focus-visible > .drawing-edit { opacity: 1; }
+.drawing-embed.empty { display: grid; place-items: center; min-height: 140px; border: 1.5px dashed var(--line-strong); color: var(--ink-2); }
+.drawing-embed.empty:hover { background: var(--accent-softer); color: var(--ink); }
+.drawing-embed.empty > p { display: flex; align-items: center; gap: 8px; margin: 0; padding: 16px; }
 .drawing-embed:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .explorer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .drawing-new-here { font-size: 12px; }

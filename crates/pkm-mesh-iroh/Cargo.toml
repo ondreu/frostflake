@@ -12,8 +12,9 @@ pkm-mesh = { path = "../pkm-mesh" }
 pkm-mesh-native = { path = "../pkm-mesh-native" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
 rustls-pki-types = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "io-util", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "sync", "time"] }
 
 [dev-dependencies]
+pkm-relay = { path = "../pkm-relay" }
 tempfile = "3"
 iroh-relay = { version = "1.6", default-features = false, features = ["server", "test-utils", "tls-ring"] }

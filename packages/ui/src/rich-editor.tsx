@@ -13,11 +13,10 @@ import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKi
 /** One-time table calculations stay with their table, not in Comments. */
 const isTableFormula = (text: string): boolean => /^\s*=[A-Za-z]+\([^)]*\)\s*$/.test(text);
 import type { MermaidParts } from "./mermaid-editor";
-import { MermaidEditor } from "./mermaid-editor";
-import { FullScreen } from "./fullscreen";
-import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
+import { MermaidDialog, type MermaidResult } from "./mermaid-editor";
+import { mermaidFenceIndex, mermaidSourcePatch, sameText } from "./mermaid-editor-model";
 import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
-import { createDrawing } from "./drawing-model";
+import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, rebuildFromBytes, safeHref, sessionPatch, stripDuplicateTaskMarker, taskMarkerOf, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
@@ -128,7 +127,9 @@ type Env = {
   /** Creates a file for an Insert block item and returns its vault path. */
   createEmbedAsset?: (kind: "drawing" | "canvas") => Promise<string | null>;
   /** The Insert block's Mermaid item opens the visual editor, not only a fence. */
-  onMermaidInserted?: () => void;
+  onMermaidInserted?: (index: number) => void;
+  /** A drawing made from the Insert block menu opens at once. */
+  onDrawingInserted?: (path: string) => void;
   /** The document or the entries changed: redraw. */
   changed: () => void;
 };
@@ -3008,57 +3009,68 @@ class NoteController {
    * note edit every other core feature uses. Nothing but the planned patches
    * is written; a concurrent change reloads the note instead of overwriting.
    */
-  mermaidEdit(index: number, operations: MermaidOperation[]): Promise<void> {
-    if (!this.env.canWrite) return Promise.resolve();
+  mermaidEdit(index: number, operations: MermaidOperation[]): Promise<MermaidResult | undefined> {
+    if (!this.env.canWrite) return Promise.resolve(undefined);
     return this.enqueue(async () => {
       await this.save();
       const base = this.base;
-      if (!base || !this.env.canWrite) return;
+      if (!base || !this.env.canWrite) return undefined;
       try {
         const plan = await this.env.host.planMermaidEdit?.(base.source, index, operations);
         if (!plan?.changed || !plan.patches.length) {
           this.env.onStatus(t("mermaid.unchanged", "The diagram is up to date."));
-          return;
+          return null;
         }
         const note = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: plan.patches });
         this.history.record(base.source, note.source, Date.now(), false);
         await this.adopt(note);
         this.env.onStatus(t("editor.saved", "Saved."));
+        return null;
       } catch (error) {
-        if ((error as { kind?: string })?.kind === "conflict") {
-          await this.adopt(await this.env.host.readNote(base.path));
-          this.env.onStatus(t("mermaid.changed", "The diagram changed elsewhere. The note was reloaded; review it."));
-        } else this.env.onStatus(errorMessage(error));
+        const changed = (error as { kind?: string })?.kind === "conflict";
+        if (changed) await this.adopt(await this.env.host.readNote(base.path));
+        const message = changed ? t("mermaid.changed", "The diagram changed elsewhere. The note was reloaded; review it.") : errorMessage(error);
+        this.env.onStatus(message);
+        return { message, changed };
       }
     });
   }
 
-  /** Applies a hand-edited fence body with a byte-minimal patch (CRLF kept). */
-  mermaidApplySource(index: number, body: string): Promise<void> {
-    if (!this.env.canWrite) return Promise.resolve();
+  /**
+   * Applies a hand-edited fence body with a byte-minimal patch (CRLF kept).
+   * `from` is the body the edit started from: a diagram that is different by
+   * now is not overwritten.
+   */
+  mermaidApplySource(index: number, body: string, from: string): Promise<MermaidResult | undefined> {
+    if (!this.env.canWrite) return Promise.resolve(undefined);
     return this.enqueue(async () => {
       await this.save();
       const base = this.base;
-      if (!base || !this.env.canWrite) return;
+      if (!base || !this.env.canWrite) return undefined;
       try {
         const result = await this.env.host.mermaidModel?.(base.source);
         const fence = result?.fences.find((item) => item.index === index);
         if (!fence) throw new Error(t("mermaid.editorMissing", "The diagram could not be read."));
         const oldBody = decoder.decode(base.bytes.subarray(fence.body_start_byte, fence.body_end_byte));
+        if (!sameText(oldBody, from)) {
+          return { message: t("mermaid.changed", "The diagram changed elsewhere. The note was reloaded; review it."), changed: true };
+        }
         const patch = mermaidSourcePatch(oldBody, fence.body_start_byte, fence.body_end_byte, body);
         if (!patch) {
           this.env.onStatus(t("mermaid.unchanged", "The diagram is up to date."));
-          return;
+          return null;
         }
         const note = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
         this.history.record(base.source, note.source, Date.now(), false);
         await this.adopt(note);
         this.env.onStatus(t("editor.saved", "Saved."));
+        return null;
       } catch (error) {
-        if ((error as { kind?: string })?.kind === "conflict") {
-          await this.adopt(await this.env.host.readNote(base.path));
-          this.env.onStatus(t("mermaid.changed", "The diagram changed elsewhere. The note was reloaded; review it."));
-        } else this.env.onStatus(errorMessage(error));
+        const changed = (error as { kind?: string })?.kind === "conflict";
+        if (changed) await this.adopt(await this.env.host.readNote(base.path));
+        const message = changed ? t("mermaid.changed", "The diagram changed elsewhere. The note was reloaded; review it.") : errorMessage(error);
+        this.env.onStatus(message);
+        return { message, changed };
       }
     });
   }
@@ -3815,8 +3827,10 @@ class NoteController {
       // before the await, so a focus change cannot move the insertion.
       const at = { from: menu.from, to: menu.to };
       this.menu = null;
-      void this.createBlockAsset(item.id).then((path) => {
+      const kind = item.id;
+      void this.createBlockAsset(kind).then((path) => {
         if (path && this.editor.isEditable) this.insertMarkdownAt(`![[${path}]]`, at.from, at.to);
+        if (path && kind === "drawing") void this.flush().then(() => this.env.onDrawingInserted?.(path));
         else this.env.changed();
       });
       return true;
@@ -3839,9 +3853,16 @@ class NoteController {
       });
       return true;
     }
+    const at = this.mermaidIndexAt(sel.$from.index(0));
     this.insertMarkdown(insertFor(item));
-    if (item.id === "mermaid") this.env.onMermaidInserted?.();
+    if (item.id === "mermaid") this.env.onMermaidInserted?.(at);
     return true;
+  }
+
+  /** How many diagrams the note holds above its `index`th block. */
+  private mermaidIndexAt(index: number): number {
+    const above = this.entries.slice(0, index).filter((entry) => entry.unit).at(-1)?.unit;
+    return above ? mermaidFenceIndex(this.base?.source ?? "", above.end) : 0;
   }
 
   /** Replaces exactly "/query" with the Markdown and saves through the one write queue. */
@@ -4060,7 +4081,7 @@ export default function RichEditor(props: PreviewProps) {
   pendingBlockSource.current = blockDraft;
   const [blockSaving, setBlockSaving] = useState(false);
   const [blockProblem, setBlockProblem] = useState(false);
-  const [mermaidVisual, setMermaidVisual] = useState<{ index: number; pending: boolean } | null>(null);
+  const [mermaidVisual, setMermaidVisual] = useState<{ index: number; before: number; pending: boolean } | null>(null);
   const blockWrite = useRef<Promise<boolean> | null>(null);
   const sourceTrigger = useRef<HTMLElement | null>(null);
   const draggedBlock = useRef<Unit | null>(null);
@@ -4072,17 +4093,17 @@ export default function RichEditor(props: PreviewProps) {
 
   const env: Env = {
     host, canWrite, vaultKey, onNote, onStatus, onRecovery, onFilesImported,
-    onMermaidInserted: () => {
+    onMermaidInserted: (index) => {
       // The save is async; wait for the fence to land before opening the
       // editor, so it reads the diagram the user just inserted.
-      const count = (base?.source.match(/^\s*```mermaid/gm) ?? []).length;
-      setMermaidVisual({ index: count, pending: true });
+      setMermaidVisual({ index, before: mermaidFenceIndex(base?.source ?? "", Infinity), pending: true });
     },
+    onDrawingInserted: (path) => openPath(path),
     createEmbedAsset: async (kind) => {
       if (!canWrite) return null;
       if (kind === "drawing") {
         if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: t("insert.drawingUnavailable", "This app cannot create drawings.") };
-        const made = await createDrawing(host, settings.excalidrawFolder);
+        const made = await createDrawing(host, settings.excalidrawFolder, drawingNameFor(note.path));
         onFilesImported?.();
         return made.path;
       }
@@ -4314,9 +4335,10 @@ export default function RichEditor(props: PreviewProps) {
         host, source: base?.source ?? "", canWrite,
         indexAt: (start) => mermaidFenceIndex(base?.source ?? "", start),
         apply: (index, operations) => controller.mermaidEdit(index, operations),
-        applySource: (index, body) => controller.mermaidApplySource(index, body),
+        applySource: (index, body, from) => controller.mermaidApplySource(index, body, from),
         reload: () => controller.mermaidReload(),
         undo: () => { controller.undo(); },
+        redo: () => { controller.redo(); },
         status: onStatus,
         openSource: (start) => {
           const current = controller.base;
@@ -4346,8 +4368,7 @@ export default function RichEditor(props: PreviewProps) {
 
   useEffect(() => {
     if (!mermaidVisual?.pending) return;
-    const count = (base?.source.match(/^\s*```mermaid/gm) ?? []).length;
-    if (count > mermaidVisual.index) setMermaidVisual({ index: mermaidVisual.index, pending: false });
+    if (mermaidFenceIndex(base?.source ?? "", Infinity) > mermaidVisual.before) setMermaidVisual({ ...mermaidVisual, pending: false });
   }, [base?.source, mermaidVisual]);
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
@@ -4678,18 +4699,17 @@ export default function RichEditor(props: PreviewProps) {
           onPick={(index) => controller.pickMenu(index)} />
       )}
       {empty && !canWrite && <p className="instruction">This note is empty.</p>}
-      {mermaidVisual && !mermaidVisual.pending && <FullScreen title={t("mermaid.visualEditor", "Visual diagram editor")}
-        onClose={() => setMermaidVisual(null)}>
-        <MermaidEditor onClose={() => setMermaidVisual(null)} api={{
+      {mermaidVisual && !mermaidVisual.pending && <MermaidDialog start
+        onClose={() => setMermaidVisual(null)} api={{
           host, source: base?.source ?? "", index: mermaidVisual.index, canWrite,
           apply: (operations) => controller.mermaidEdit(mermaidVisual.index, operations),
-          applySource: (body) => controller.mermaidApplySource(mermaidVisual.index, body),
+          applySource: (body, from) => controller.mermaidApplySource(mermaidVisual.index, body, from),
           openSource: () => { setMermaidVisual(null); onStatus(t("mermaid.editSource", "Edit source")); },
           reload: () => controller.mermaidReload(),
           undo: () => { controller.undo(); },
+          redo: () => { controller.redo(); },
           status: onStatus,
-        }} />
-      </FullScreen>}
+        }} />}
     </div>
   );
 }

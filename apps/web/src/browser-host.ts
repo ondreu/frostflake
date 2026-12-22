@@ -12,6 +12,7 @@ import type { BackupStatus, SafetySettings } from "../../../packages/ui/src/safe
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
+import { afterMove } from "../../../packages/ui/src/drawing-model.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
@@ -1194,7 +1195,7 @@ export function browserHost(
       for (const [at, patches] of byPath) {
         const result = await store.edit({ path: at, expectedRevision: planned.get(at === newPath ? path : at) ?? "", patches });
         if (!result.ok) {
-          throw failed("link_update_failed", `The note was moved to ${newPath}, but the links in ${at} could not be updated (${result.error}). Fix them by hand.`);
+          throw afterMove(failed("link_update_failed", `The note was moved to ${newPath}, but the links in ${at} could not be updated (${result.error}). Fix them by hand.`), newPath);
         }
       }
       // The pin entry, when the moved note was pinned: revision-checked
@@ -1204,7 +1205,7 @@ export function browserHost(
         try {
           await writePinnedFile(pinnedUpdate);
         } catch (error) {
-          throw failed("pin_update_failed", `The note was moved to ${newPath}, but its pin entry could not be updated (${describe(error)}).`);
+          throw afterMove(failed("pin_update_failed", `The note was moved to ${newPath}, but its pin entry could not be updated (${describe(error)}).`), newPath);
         }
       }
       onWrite();
@@ -1266,7 +1267,7 @@ export function browserHost(
         try {
           await writePinnedFile(pinnedUpdate);
         } catch (error) {
-          throw failed("pin_update_failed", `The note was deleted, but its pin entry could not be removed (${describe(error)}).`);
+          throw afterMove(failed("pin_update_failed", `The note was deleted, but its pin entry could not be removed (${describe(error)}).`), trashPath);
         }
       }
       onWrite();

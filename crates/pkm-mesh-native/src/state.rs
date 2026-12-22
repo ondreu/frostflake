@@ -7,6 +7,8 @@
 //! - `mesh.log`: records appended and synced before anything leaves the
 //!   device; a record torn by a crash is cut off when opening.
 //! - `applied`: replaced atomically (written aside, synced, renamed).
+//! - `relay`: the link to the user's own relay, when one is set
+//!   ([`crate::relay`]); 0600 like the key.
 //! - `owner.lock`: held while a process has the device open, so two
 //!   processes (`pkm-mesh run` and `pkm-mcp --mesh`, say) never both
 //!   append to its log.
@@ -237,7 +239,7 @@ fn private_folder(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn sync_folder(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_folder(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
@@ -245,7 +247,7 @@ fn sync_folder(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

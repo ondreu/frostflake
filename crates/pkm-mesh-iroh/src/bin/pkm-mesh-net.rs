@@ -3,14 +3,14 @@
 //! `pkm-mesh` creates and pairs (`create`, `pair`, `join`).
 //!
 //!   pkm-mesh-net run --state DIR --vault DIR --bind ADDR
-//!                    [--relay URL [--relay-ca PEM_FILE]]
+//!                    [--relay URL | --relay-link FILE] [--relay-ca PEM_FILE]
 //!                    [--peer KEY@HOST:PORT,...] [--interval SECONDS]
 //!                    [--rounds N] --allow-write
 //!
 //! It prints this device's key and addresses, accepts sessions at any
 //! time, and every interval dials each other member of the vault by its
-//! key: through the relay (the user's own `iroh-relay`; no other server is
-//! used) and at any `--peer` address given for that key. Members it has
+//! key: through the relay (the user's own `iroh-relay`, or `pkm-relay` by
+//! the link it prints, kept in a file; no other server is used) and at any `--peer` address given for that key. Members it has
 //! no way to reach are skipped.
 
 use std::{collections::HashMap, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Mutex};
@@ -19,11 +19,11 @@ use pkm_mesh::MemberKey;
 use pkm_mesh_iroh::{Address, Node, Relay};
 use pkm_mesh_native::{
     contacts::Via,
+    relay::RelayLink,
     running::{self, report},
     state::MeshState,
 };
 use pkm_vault_fs::Vault;
-use rustls_pki_types::{CertificateDer, pem::PemObject};
 
 struct Args {
     values: HashMap<String, String>,
@@ -76,19 +76,23 @@ fn peers(text: &str) -> Result<HashMap<MemberKey, Vec<SocketAddr>>, String> {
 }
 
 fn relay(args: &Args) -> Result<Option<Relay>, String> {
-    let Ok(url) = args.get("--relay") else {
-        return Ok(None);
-    };
     let ca = match args.get("--relay-ca") {
-        Ok(file) => CertificateDer::pem_file_iter(file)
-            .map_err(|error| format!("relay CA: {error}"))?
-            .map(|cert| cert.map(|cert| cert.to_vec()))
-            .collect::<Result<Vec<_>, _>>()
+        Ok(file) => pkm_mesh_iroh::certificates(file.as_ref())
             .map_err(|error| format!("relay CA: {error}"))?,
         Err(_) => Vec::new(),
     };
+    if let Ok(file) = args.get("--relay-link") {
+        let text = std::fs::read_to_string(file).map_err(|error| format!("relay link: {error}"))?;
+        let link = RelayLink::parse(&text).ok_or("the file holds no relay link")?;
+        let relay = Relay::from_link(&link, ca).map_err(|error| format!("{error:?}"))?;
+        return Ok(Some(relay));
+    }
+    let Ok(url) = args.get("--relay") else {
+        return Ok(None);
+    };
     Ok(Some(Relay {
         url: url.parse().map_err(|_| "relay is not a URL")?,
+        token: None,
         ca,
     }))
 }

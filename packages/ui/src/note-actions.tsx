@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, type BrokenLink, type NoteHost, type Snapshot } from "./host";
+import { withDrawingDeleted, withDrawingSaved } from "./drawing-model";
 import { t } from "./i18n";
 import { initialNoteFolder, moveTargetPath } from "./note-actions-model";
 
@@ -55,7 +56,7 @@ export function RenameMoveDialog({ host, note, onClose, onMoved }: {
         setSaving(true);
         setError("");
         try {
-          const moved = await host.moveNote(note.path, note.revision, target);
+          const moved = await withDrawingSaved(note.path, (saved) => host.moveNote!(note.path, (saved ?? note).revision, target));
           onMoved(moved, note.path);
         } catch (problem) {
           setError(errorMessage(problem));
@@ -128,7 +129,8 @@ export function DeleteNoteDialog({ host, note, onClose, onDeleted }: {
         setSaving(true);
         setError("");
         try {
-          const result = await host.deleteNote({ path: note.path, expectedRevision: note.revision });
+          const result = await withDrawingDeleted(note.path, (saved) =>
+            host.deleteNote!({ path: note.path, expectedRevision: (saved ?? note).revision }));
           onDeleted(note.path, result.brokenLinks, result.trashPath);
         } catch (problem) {
           setError(errorMessage(problem));

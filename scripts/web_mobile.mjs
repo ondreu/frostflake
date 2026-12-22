@@ -430,8 +430,8 @@ try {
   // The radio input sits under its icon (its label takes the tap), so the tap is forced.
   await phoneEditor.locator('[data-testid="toolbar-rectangle"]').tap({ force: true });
   const cdp = await drawingPage.context().newCDPSession(drawingPage);
-  const from = { x: editorBox.x + editorBox.width * 0.2, y: editorBox.y + editorBox.height * 0.75 };
-  const to = { x: editorBox.x + editorBox.width * 0.55, y: editorBox.y + editorBox.height * 0.9 };
+  const from = { x: editorBox.x + editorBox.width * 0.2, y: editorBox.y + editorBox.height * 0.45 };
+  const to = { x: editorBox.x + editorBox.width * 0.55, y: editorBox.y + editorBox.height * 0.6 };
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
   for (let step = 1; step <= 10; step += 1) {
     await cdp.send("Input.dispatchTouchEvent", {

@@ -39,10 +39,10 @@ const plannedTools: { icon: "file" | "link"; label: string }[] = [
   { icon: "link", label: t("ai.connections", "Connections") },
 ];
 
-/** Unsent Composer text lives outside the mounted component, per conversation or note. */
+/** Unsent Composer text lives outside the mounted component, per conversation; it stays when another note is opened. */
 const composerDrafts = new Map<string, string>();
-function composerDraftKey(conversationId: string | null | undefined, notePath?: string | null): string {
-  return conversationId ? `chat:${conversationId}` : `note:${notePath ?? ""}`;
+function composerDraftKey(conversationId: string | null | undefined): string {
+  return conversationId ? `chat:${conversationId}` : "new";
 }
 function readComposerDraft(key: string): string { return composerDrafts.get(key) ?? ""; }
 function writeComposerDraft(key: string, text: string): void {
@@ -181,7 +181,7 @@ function Composer({ host, notePath, onChanged, ready, onSetup, compact = false, 
   const { config } = useAiSetup();
   const { running } = useChat();
   const conversation = currentConversation();
-  const key = composerDraftKey(conversation?.id, notePath);
+  const key = composerDraftKey(conversation?.id);
   const [text, setTextState] = useState(() => readComposerDraft(key));
   const setText = (next: string) => { setTextState(next); writeComposerDraft(key, next); };
   useEffect(() => { setTextState(readComposerDraft(key)); }, [key]);

@@ -3973,6 +3973,7 @@ dependencies = [
  "iroh-relay",
  "pkm-mesh",
  "pkm-mesh-native",
+ "pkm-relay",
  "pkm-vault-fs",
  "rustls-pki-types",
  "tempfile",
@@ -4026,6 +4027,17 @@ dependencies = [
  "pkm-template",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pkm-relay"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "iroh-relay",
+ "subtle",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

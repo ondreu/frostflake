@@ -4,6 +4,7 @@
 
 import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome.tsx";
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history.ts";
+import { dropKeptDrawings } from "../../../packages/ui/src/drawing-model.ts";
 import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
@@ -85,6 +86,7 @@ export function webVaultHost(
       const vault = byLocation(location);
       await deleteStore(vault.store, vault.location);
       list.forget(vault.id);
+      dropKeptDrawings(vault.id);
     },
     forgetDeletes: true,
     ...(directoryPickerSupported() ? {

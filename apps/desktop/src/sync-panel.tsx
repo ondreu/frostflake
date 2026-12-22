@@ -6,6 +6,7 @@ import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
 import { t } from "../../../packages/ui/src/i18n";
+import { OutsideNetwork } from "../../../packages/ui/src/outside-network";
 import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page";
 import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
@@ -14,7 +15,7 @@ import {
 import { meshGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
-import { tauriSyncSetup } from "./tauri-sync-setup";
+import { tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -202,6 +203,11 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
           <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
           {!mesh.this_removed && <AddDevice host={tauriSyncSetup} />}
         </SetCard>
+        {!mesh.this_removed && (
+          <SetCard title={t("sync.outside", "Outside your home network")}>
+            <OutsideNetwork host={tauriRelay} refresh={mesh} />
+          </SetCard>
+        )}
         {rules}
         <SyncFold className="sync-card sync-server-setup" title={t("sync.serverToo", "Use a sync server")}>
           <ServerCreate host={tauriSyncSetup} suggested="This device" onDone={() => void store.refresh()} />
