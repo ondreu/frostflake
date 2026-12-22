@@ -104,6 +104,7 @@ class CaptureActivity : Activity() {
         photo = if (before == null) null else state?.getString(KEY_PHOTO)
         // What was on screen can be newer than what is on disk.
         latest = if (closed) "" else state?.getString(KEY_TEXT) ?: entry.text()
+        failed = !unsaved.isNullOrBlank()
         // The text is ours to bring back, not Android's: it may be in the Inbox.
         field.isSaveEnabled = false
         field.setText(latest)
@@ -147,6 +148,12 @@ class CaptureActivity : Activity() {
                     keep()
                     answer?.let { photographed(it) }
                     showFiles()
+                } else if (failed) {
+                    // Saved without the last words, which only this screen has.
+                    this.entry = CaptureEntry.create(this)
+                    photo = null
+                    keep()
+                    showFiles()
                 } else {
                     closed = true
                     photo = null
@@ -188,6 +195,8 @@ class CaptureActivity : Activity() {
         // Typed while the one before was being written.
         val typed = field.text.toString()
         entry = CaptureEntry.create(this)
+        // The old words must not be written into the new entry.
+        latest = ""
         closed = false
         failed = false
         field.setText(if (typed.startsWith(handed)) typed.drop(handed.length) else typed)
@@ -332,7 +341,10 @@ class CaptureActivity : Activity() {
                 }
                 if (problems.isNotEmpty()) {
                     screen.add(problems.joinToString("\n"))
-                    CaptureEntry.words.execute { if (!screen.failed && places != null) CaptureEntry.work.execute { entry.forget(places) } }
+                    if (places != null) CaptureEntry.words.execute {
+                        val said = attempt { entry.write(screen.latest, ready = false, durable = false) } != null
+                        if (said) CaptureEntry.work.execute { entry.forget(places) }
+                    }
                 }
                 screen.showFiles()
             }
@@ -435,6 +447,9 @@ class CaptureActivity : Activity() {
         CaptureEntry.words.execute {
             // While files are being copied the entry is not ready for anyone else.
             val safe = attempt { entry.write(text, ready = !copying && !entry.incomplete, durable = true) } != null
+            // First in line on the main thread: a share waiting for this must be
+            // taken up before the result below may close the screen.
+            main.post { handedOver(entry, safe) }
             // Behind any file still being copied, because this thread takes them in order.
             if (safe) CaptureEntry.work.execute {
                 entry.release()
@@ -450,7 +465,6 @@ class CaptureActivity : Activity() {
                     }
                 }
             }
-            main.post { handedOver(entry, safe) }
         }
     }
 
