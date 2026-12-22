@@ -393,25 +393,57 @@ export type DetectedObjectCandidate = {
 
 export type DetectedSkippedFile = { path: string; reason: string };
 
+/** How a base view is drawn. */
+export type BaseLayout = "table" | "cards" | "list" | "gallery" | "board" | "calendar" | "timeline";
+/** A filter: an expression, or a group of filters. */
+export type BaseFilter = string | { and: BaseFilter[] } | { or: BaseFilter[] } | { not: BaseFilter[] };
+/** A property the base's notes have, with what most of them hold. */
+export type BaseProperty = {
+  id: string;
+  name: string;
+  kind: "text" | "number" | "checkbox" | "date" | "datetime" | "list" | "tags" | "link";
+  count: number;
+  distinct: number;
+  /** The values used, most used first (text, link, list and tag kinds). */
+  values: string[];
+};
+/** The settings of the evaluated view, as the file has them. */
+export type BaseDefinition = {
+  baseFilters: BaseFilter | null;
+  filters: BaseFilter | null;
+  /** `[column id, ascending]` */
+  sort: [string, boolean][];
+  limit: number | null;
+  groupBy: string | null;
+  groupAscending: boolean;
+  /** The groups shown, in order; null shows all of them. */
+  groupOrder: Json[] | null;
+  dateField: string | null;
+  endField: string | null;
+  coverImage: string | null;
+  imageFit: string | null;
+  columnSize: Record<string, number>;
+  formulas: Record<string, string>;
+  customSummaries: string[];
+};
+
 /** A base's evaluated view, from the shared core (the same as MCP's `query_base`). */
 export type BaseResult = {
-  views: { name: string; type: string }[];
+  views: { name: string; type: string; layout: BaseLayout }[];
   /** The current view's `groupBy` property (column id), or null when ungrouped. */
   groupBy?: string | null;
-  /** Effective render: board/calendar/timeline/pinboard hint, or null. */
-  render?: string | null;
-  coverImage?: string | null;
-  dateField?: string | null;
-  endField?: string | null;
-  boardColumnOrder?: string[];
-  pinboardOrder?: string[];
-  pinboardPinned?: string[];
   view: number;
   columns: { id: string; name: string }[];
-  groups: { key: Json; rows: { path: string; cells: Json[] }[] }[];
+  /** `fields`: the dates and image the layout uses and no column shows, by column id. */
+  groups: { key: Json; rows: { path: string; cells: Json[]; fields?: Record<string, Json> }[] }[];
+  /** A column's summary over the rows shown. */
+  summaries: { column: string; name: string; value: Json }[];
   total: number;
   /** Parts of the base that are not supported yet, in words. */
   unsupported: string[];
+  definition: BaseDefinition;
+  /** The properties of the notes the base covers, most used first. */
+  properties: BaseProperty[];
 };
 
 /** What a structural table edit does; rows count as planTableCellEdit (row 0 is the header for set_cell, body rows from 1 for the row operations). */
@@ -443,29 +475,35 @@ export type CsvBlockData = {
   start_byte: number; end_byte: number; info: string; delimiter: string;
   grid: SheetGrid; values: (string | null)[][];
 };
-/** One field of a saved base's view definition; omitted fields are left alone. */
+/**
+ * One edit of a saved base; omitted fields are left alone, and `null`
+ * removes the key. Everything the edit does not name keeps its bytes.
+ */
 export type BaseViewEdit = {
   view: number;
-  kind?: string | null;
-  name?: string | null;
-  filters?: string[] | null;
-  order?: string[] | null;
-  /** YAML `groupOrder`; an empty list removes the key. */
-  groupOrder?: string[] | null;
-  /** The view's `groupBy` property (column id); `null` removes the key. */
-  groupBy?: string | null;
-  /** `[property, ascending]`; `null` removes the sort key. */
-  sort?: [string, boolean][] | null;
-  /** `frostflake.render` hint; `null` removes it (the disk type decides). */
-  render?: string | null;
+  /** What happens to the view itself, before its fields are set. */
+  op?: "add" | "duplicate" | "delete" | "move";
+  /** The target position of a move. */
+  to?: number;
+  kind?: BaseLayout;
+  name?: string;
+  filters?: BaseFilter | null;
+  order?: string[];
+  groupBy?: { property: string; ascending: boolean } | null;
+  groupOrder?: Json[] | null;
+  sort?: [string, boolean][];
+  limit?: number | null;
   dateField?: string | null;
   endField?: string | null;
   coverImage?: string | null;
-  boardColumnOrder?: string[] | null;
-  pinboardOrder?: string[] | null;
-  pinboardPinned?: string[] | null;
-  /** `null` removes the limit key. */
-  limit?: number | null;
+  imageFit?: string | null;
+  /** Summary name by column id. */
+  summaries?: Record<string, string | null>;
+  columnSize?: Record<string, number | null>;
+  /** Filters every view of the base shares. */
+  baseFilters?: BaseFilter | null;
+  formulas?: Record<string, string | null>;
+  displayNames?: Record<string, string | null>;
 };
 
 /** One similar-note pair from the shared core: `a` before `b` by path,
@@ -1033,8 +1071,10 @@ export interface NoteHost {
   /**
    * Evaluates a base over the notes this app may read: the `.base` file at
    * `base`, or the automatic base (all notes, then one view per type) when null.
+   * `source` is evaluated instead of the file's text (nothing is written);
+   * `thisPath` is the note the base is embedded in.
    */
-  queryBase(base: string | null, view: number): Promise<BaseResult>;
+  queryBase(base: string | null, view: number, options?: { source?: string; thisPath?: string }): Promise<BaseResult>;
   /** A sheet's grid, parsed by the shared core. */
   sheet(source: string): Promise<SheetGrid>;
   /** Computed values of the sheet's formulas, shown without writing the CSV. */
@@ -1054,12 +1094,12 @@ export interface NoteHost {
   /** Minimal byte patches for one view-definition edit of a saved `.base`. */
   planBaseViewEdit?(source: string, edit: BaseViewEdit): Promise<Patch[]>;
   /**
-   * Materialises one automatic-base view as a saved `.base` file at `path`
-   * (it must not exist) and returns that path. Optional: hosts without it
-   * leave the automatic base's definition read-only, exactly as before.
-   * Throws `{kind: "failed", code}`: exists, invalid_base_path, read_only.
+   * Writes a new `.base` file at `path` (it must not exist): `source`, or
+   * without it view `view` of the automatic base. Optional: hosts without it
+   * cannot create bases. Throws `{kind: "failed", code}`: exists,
+   * invalid_base_path, invalid_base, read_only.
    */
-  createBaseFile?(request: { path: string; view: number }): Promise<{ path: string; revision: string }>;
+  createBaseFile?(request: { path: string; view?: number; source?: string }): Promise<{ path: string; revision: string }>;
   /** Renders a template note from a type name and `[key, kind]` fields. */
   templateFromFields?(typeName: string, properties: [string, string][]): Promise<string>;
   /**

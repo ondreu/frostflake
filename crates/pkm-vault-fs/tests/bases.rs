@@ -366,3 +366,46 @@ fn a_configured_template_folder_is_excluded_from_bases() {
     let vault = Vault::open(root.path()).unwrap();
     assert_eq!(vault.query_base(None, 0, NOW, 0).unwrap().total, 3);
 }
+
+/// A view changed without saving, and a base embedded in a note.
+#[test]
+fn a_given_source_and_this_are_evaluated_without_writing() {
+    let root = fixture();
+    let before = snapshot(root.path());
+    let vault = Vault::open(root.path()).unwrap();
+    let given = pkm_vault_fs::BaseSource {
+        source: Some("filters: 'file.path == this.file.path'\n".into()),
+        this: Some("Private/Salary.md".into()),
+    };
+    let result = vault
+        .query_base_as(Some("Bases/Projects.base"), &given, 0, NOW, 0)
+        .unwrap();
+    assert_eq!(result.total, 1);
+    assert_eq!(result.groups[0].rows[0].path, "Private/Salary.md");
+    assert_eq!(snapshot(root.path()), before);
+}
+
+#[test]
+fn a_new_base_is_written_once_and_only_as_a_base() {
+    let root = fixture();
+    let vault = Vault::open(root.path()).unwrap();
+    let source = "views:\n  - type: table\n    name: Mine\n";
+    vault.create_base_from("Bases/Mine.base", source).unwrap();
+    let read = || fs::read_to_string(root.path().join("Bases/Mine.base")).unwrap();
+    assert_eq!(read(), source);
+    // Never over an existing file, never outside .base, never broken text.
+    let before = snapshot(root.path());
+    assert!(
+        vault
+            .create_base_from("Bases/Mine.base", "views: []\n")
+            .is_err()
+    );
+    assert!(vault.create_base_from("Bases/Mine.md", source).is_err());
+    assert!(vault.create_base_from("../Mine.base", source).is_err());
+    assert!(
+        vault
+            .create_base_from("Bases/Bad.base", "views: [\n")
+            .is_err()
+    );
+    assert_eq!(snapshot(root.path()), before);
+}

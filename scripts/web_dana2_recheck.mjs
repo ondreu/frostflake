@@ -284,7 +284,7 @@ try {
       await page.locator('nav[aria-label="Files"] button[data-open-path="People.base"]').click();
       await page.getByRole("tab", { name: "Cards", exact: true }).waitFor();
       await page.getByRole("tab", { name: "Cards", exact: true }).click();
-      const cardsText = await page.locator(".base-cards").innerText();
+      const cardsText = await page.locator(".bv-cards").innerText();
       assert.doesNotMatch(cardsText, /\{\{title\}\}/);
       assert.match(cardsText, /Ada Example/);
       await capture(page, "F26_no_template_card");

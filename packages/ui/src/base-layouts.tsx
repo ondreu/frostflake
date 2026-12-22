@@ -1,0 +1,514 @@
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths.ts";
+import {
+  addDays, addMonths, columnProperty, dateLabel, dayOf, daysBetween, isBlank, longDay, monthDays, monthLabel, readFilter, sameColumn,
+  summaryLabel, todayIso, weekdayLabel, weekStart, cellOf, cellText, type PropertyChoice, type ValueKind,
+} from "./base-model.ts";
+import { KIND_ICONS, Value, editable } from "./base-values";
+import { cardTitle, plainSnippet } from "./display-copy.ts";
+import type { BaseResult, Json, NoteHost } from "./host";
+import { t } from "./i18n";
+import { Icon } from "./icons";
+
+// The seven layouts. They draw rows and say what was clicked; saving,
+// menus and settings belong to BaseView.
+
+export type Row = BaseResult["groups"][number]["rows"][number];
+export type LayoutProps = {
+  host: NoteHost;
+  result: BaseResult;
+  choices: PropertyChoice[];
+  canWrite: boolean;
+  /** Settings can be changed (kept for the session when they cannot be saved). */
+  canArrange: boolean;
+  mobile: boolean;
+  relative: boolean;
+  loadRemote: boolean;
+  selected: ReadonlySet<string> | null;
+  onSelect: (path: string, on: boolean) => void;
+  onOpen: (path: string) => void;
+  /** Opens the value editor of one property, at the element that shows it. */
+  onEdit: (row: Row, column: string, at: Element) => void;
+  onSet: (row: Row, column: string, value: Json) => void;
+  onColumn: (column: string, event: MouseEvent<HTMLButtonElement>) => void;
+  onResize: (column: string, width: number) => void;
+  onSummary: (column: string, event: MouseEvent<HTMLButtonElement>) => void;
+  onNew?: (preset: Record<string, Json>, event: MouseEvent<HTMLButtonElement>) => void;
+  onSettings: (event: MouseEvent<HTMLButtonElement>) => void;
+};
+
+const NAME_COLUMNS = new Set(["file.name", "file.basename", "file.file"]);
+const isName = (id: string) => NAME_COLUMNS.has(id);
+export const rowTitle = (row: Row): string => cardTitle(row.path);
+const kindOf = (choices: PropertyChoice[], id: string): ValueKind => choices.find((choice) => sameColumn(choice.id, id))?.kind ?? "text";
+export const canEdit = (row: Row, column: string, value: Json | undefined): boolean =>
+  /\.md$/i.test(row.path) && columnProperty(column) !== null && editable(value);
+const rowsOf = (result: BaseResult): Row[] => result.groups.flatMap((group) => group.rows);
+const keyOf = (key: Json): string => key === null || key === "" ? "" : JSON.stringify(key);
+
+function Title({ row, onOpen }: { row: Row; onOpen: (path: string) => void }) {
+  if (!/\.(md|base|canvas|csv|tsv|pdf|png|jpe?g|gif|webp|svg)$/i.test(row.path)) return <span className="bv-title" title={row.path}>{row.path.split("/").pop()}</span>;
+  return <button type="button" className="bv-title base-open" title={row.path} onClick={() => onOpen(row.path)}>{rowTitle(row)}</button>;
+}
+
+function Checkbox({ row, column, name, value, disabled, onSet }: { row: Row; column: string; name: string; value: Json; disabled: boolean; onSet: LayoutProps["onSet"] }) {
+  return <input type="checkbox" className="prop-check" checked={value === true} disabled={disabled} aria-label={`${name}: ${rowTitle(row)}`}
+    onChange={(event) => onSet(row, column, event.currentTarget.checked)} />;
+}
+
+/** A property in a card or list row: shown when it has a value, edited by a click on it. */
+function Prop({ row, index, named = false, props }: { row: Row; index: number; named?: boolean; props: LayoutProps }) {
+  const column = props.result.columns[index];
+  const value = row.cells[index];
+  const kind = kindOf(props.choices, column.id);
+  const edits = props.canWrite && canEdit(row, column.id, value);
+  if (isBlank(value) && kind !== "checkbox") return null;
+  if (kind === "checkbox" && (value === null || typeof value === "boolean")) {
+    return <label className="bv-prop bv-check"><Checkbox row={row} column={column.id} name={column.name} value={value} disabled={!edits} onSet={props.onSet} /><span>{column.name}</span></label>;
+  }
+  const shown = <Value value={value} kind={kind} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />;
+  return <span className="bv-prop" title={column.name}>
+    {(named || kind === "number") && <span className="bv-prop-name">{column.name}</span>}
+    {edits ? <span role="button" tabIndex={0} className="bv-edit" aria-label={t("bases.editCell", "Edit {column} of {row}", { column: column.name, row: rowTitle(row) })}
+      onClick={(event) => props.onEdit(row, column.id, event.currentTarget)}
+      onKeyDown={(event) => { if (event.key === "Enter" && event.target === event.currentTarget) { event.preventDefault(); props.onEdit(row, column.id, event.currentTarget); } }}>{shown}</span> : shown}
+  </span>;
+}
+
+const shownProps = (result: BaseResult, except?: string | null) => result.columns
+  .map((column, index) => ({ id: column.id, index }))
+  .filter(({ id }) => !isName(id) && !(except && sameColumn(id, except)));
+
+function GroupKey({ value, props }: { value: Json; props: LayoutProps }) {
+  const kind = props.result.groupBy ? kindOf(props.choices, props.result.groupBy) : "text";
+  if (isBlank(value)) return <span className="bv-faint">{t("bases.noValueOf", "No {name}", { name: (props.choices.find((choice) => props.result.groupBy && sameColumn(choice.id, props.result.groupBy))?.name ?? t("bases.valueWord", "value")).toLowerCase() })}</span>;
+  return <Value value={value} kind={kind} relative={props.relative} onOpen={props.onOpen} />;
+}
+
+/** The value a new note needs to land in a group; null when it cannot be given. */
+function presetFor(result: BaseResult, key: Json): Record<string, Json> | null {
+  if (!result.groupBy) return {};
+  if (columnProperty(result.groupBy) === null) return null;
+  return isBlank(key) ? {} : { [result.groupBy]: key };
+}
+
+function useFolded(result: BaseResult) {
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const grouped = result.groupBy !== null && result.groupBy !== undefined;
+  return {
+    grouped,
+    isFolded: (key: Json) => grouped && folded.has(keyOf(key)),
+    toggle: (key: Json) => setFolded((now) => {
+      const next = new Set(now);
+      if (!next.delete(keyOf(key))) next.add(keyOf(key));
+      return next;
+    }),
+  };
+}
+
+function GroupHead({ group, folded, toggle, props }: { group: BaseResult["groups"][number]; folded: boolean; toggle: () => void; props: LayoutProps }) {
+  const preset = presetFor(props.result, group.key);
+  return <span className="bv-group-head">
+    <button type="button" className="icobtn bv-fold" aria-expanded={!folded} aria-label={folded ? t("bases.expand", "Show group") : t("bases.collapse", "Fold group")} onClick={toggle}><Icon name="chevron" /></button>
+    <GroupKey value={group.key} props={props} /><span className="bv-count">{group.rows.length}</span>
+    {props.onNew && preset && <button type="button" className="icobtn" aria-label={t("bases.newInGroup", "New note in this group")}
+      onClick={(event) => props.onNew!(preset, event)}><Icon name="plus" /></button>}
+  </span>;
+}
+
+// ---------------------------------------------------------------------------
+// Table
+
+/** A column's width never depends on what is in it, so editing a cell moves nothing. */
+const WIDTHS: Record<ValueKind, number> = {
+  file: 260, text: 200, choice: 150, date: 130, datetime: 170, number: 120, checkbox: 110, list: 200, tags: 200, link: 180,
+};
+const NARROW: Partial<Record<ValueKind, number>> = { file: 170, text: 160, choice: 130, date: 110, list: 160, tags: 160, link: 140, checkbox: 90, number: 100 };
+
+export function TableLayout(props: LayoutProps) {
+  const { result, choices, canWrite, canArrange, mobile } = props;
+  const { grouped, isFolded, toggle } = useFolded(result);
+  const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null);
+  const start = useRef({ x: 0, width: 0 });
+  const dragging = useRef(false);
+  // The dragged width stays until the saved one arrives, so the edge does not jump back.
+  useEffect(() => { if (!dragging.current) setResizing(null); }, [result]);
+  const kinds = result.columns.map((column) => kindOf(choices, column.id));
+  const width = (id: string, kind: ValueKind) => resizing?.id === id ? resizing.width
+    : Object.entries(result.definition.columnSize).find(([key]) => sameColumn(key, id))?.[1] ?? (mobile ? NARROW[kind] : undefined) ?? WIDTHS[kind];
+  const widths = result.columns.map((column, index) => width(column.id, kinds[index]));
+  const nameAt = result.columns.findIndex((column) => isName(column.id));
+  const summary = (id: string) => result.summaries.find((item) => sameColumn(item.column, id));
+  return (
+    <div className="bv-scroll">
+      <table className="bv-table" style={{ minWidth: widths.reduce((sum, item) => sum + item, 0) }}>
+        <colgroup>{result.columns.map((column, index) => <col key={column.id} style={{ width: widths[index] }} />)}<col /></colgroup>
+        <thead><tr>{result.columns.map((column, index) => (
+          <th key={column.id} scope="col" data-column={column.id} className={kinds[index] === "number" ? "bv-right" : undefined}>
+            <button type="button" className="bv-head" disabled={!canArrange} title={column.name} onClick={(event) => props.onColumn(column.id, event)}>
+              <Icon name={isName(column.id) ? "file" : KIND_ICONS[kinds[index]]} /><span>{column.name}</span></button>
+            {canArrange && !mobile && <span className="bv-resize" aria-hidden="true"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.currentTarget.setPointerCapture(event.pointerId);
+                const now = event.currentTarget.parentElement!.offsetWidth;
+                start.current = { x: event.clientX, width: now };
+                dragging.current = true;
+                setResizing({ id: column.id, width: now });
+              }}
+              onPointerMove={(event) => { if (dragging.current && resizing?.id === column.id) setResizing({ id: column.id, width: Math.max(60, Math.round(start.current.width + event.clientX - start.current.x)) }); }}
+              onPointerUp={() => { dragging.current = false; if (resizing && resizing.width !== start.current.width) props.onResize(column.id, resizing.width); else setResizing(null); }}
+              onPointerCancel={() => { dragging.current = false; setResizing(null); }} />}
+          </th>))}<td className="bv-fill" /></tr></thead>
+        {result.groups.map((group, at) => (
+          <tbody key={at}>
+            {grouped && <tr className="bv-group"><th scope="rowgroup" colSpan={result.columns.length + 1}>
+              <GroupHead group={group} folded={isFolded(group.key)} toggle={() => toggle(group.key)} props={props} /></th></tr>}
+            {!isFolded(group.key) && group.rows.map((row) => <tr key={row.path} data-path={row.path}>
+              {result.columns.map((column, index) => {
+                const value = row.cells[index];
+                if (index === nameAt) return <th key={column.id} scope="row"><span className="bv-name">
+                  {props.selected && <input type="checkbox" className="prop-check bv-select" data-on={props.selected.size > 0 || undefined} checked={props.selected.has(row.path)}
+                    aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
+                  <Title row={row} onOpen={props.onOpen} /></span></th>;
+                const edits = canWrite && canEdit(row, column.id, value);
+                const kind = kinds[index];
+                const label = t("bases.editCell", "Edit {column} of {row}", { column: column.name, row: rowTitle(row) });
+                if (columnProperty(column.id) !== null && (typeof value === "boolean" || (kind === "checkbox" && value === null))) {
+                  return <td key={column.id}><Checkbox row={row} column={column.id} name={column.name} value={value} disabled={!edits} onSet={props.onSet} /></td>;
+                }
+                return <td key={column.id} className={typeof value === "number" ? "bv-right" : undefined} data-edit={edits || undefined}
+                  tabIndex={edits ? 0 : undefined} aria-label={edits ? isBlank(value) ? label : `${label}: ${cellText(value)}` : undefined}
+                  onClick={edits ? (event) => props.onEdit(row, column.id, event.currentTarget) : undefined}
+                  onKeyDown={edits ? (event) => {
+                    if (event.target === event.currentTarget && (event.key === "Enter" || event.key === "F2")) { event.preventDefault(); props.onEdit(row, column.id, event.currentTarget); }
+                  } : undefined}>
+                  <div className="bv-cell">{isBlank(value) ? edits && <span className="bv-add">{t("bases.addValue", "Add")}</span>
+                    : <Value value={value} kind={kind} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />}</div></td>;
+              })}<td className="bv-fill" />
+            </tr>)}
+          </tbody>))}
+        {result.total > 0 && (result.summaries.length > 0 || (canArrange && !mobile)) && <tfoot><tr>{result.columns.map((column, index) => {
+          const found = summary(column.id);
+          const text = found && <>{summaryLabel(found.name)} <strong>{typeof found.value === "string" && dayOf(found.value) ? dateLabel(found.value)
+            : typeof found.value === "number" ? <Value value={found.value} kind="number" relative={false} onOpen={props.onOpen} /> : cellText(found.value) || "–"}</strong></>;
+          return <td key={column.id} className={kinds[index] === "number" ? "bv-right" : undefined}>{canArrange
+            ? <button type="button" className="bv-summary" data-empty={!found || undefined} onClick={(event) => props.onSummary(column.id, event)}>{text ?? t("bases.addSummary", "+ Summary")}</button>
+            : text}</td>;
+        })}<td className="bv-fill" /></tr></tfoot>}
+      </table>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// List
+
+export function ListLayout(props: LayoutProps) {
+  const { result } = props;
+  const { grouped, isFolded, toggle } = useFolded(result);
+  const shown = shownProps(result, result.groupBy);
+  return <div className="bv-groups">{result.groups.map((group, at) => <section key={at}>
+    {grouped && <GroupHead group={group} folded={isFolded(group.key)} toggle={() => toggle(group.key)} props={props} />}
+    {!isFolded(group.key) && <ul className="bv-rows">{group.rows.map((row) => <li key={row.path} data-path={row.path}>
+      {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}
+        aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
+      <Title row={row} onOpen={props.onOpen} />
+      <span className="bv-props">{shown.map(({ index }) => <Prop key={index} row={row} index={index} props={props} />)}</span>
+    </li>)}</ul>}
+  </section>)}</div>;
+}
+
+// ---------------------------------------------------------------------------
+// Cards and gallery
+
+type Preview = { text: string; image: string | null };
+
+/** The note's own words and first image, read only when its card comes near the screen. */
+function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknown) {
+  const ref = useRef<HTMLElement>(null);
+  const [near, setNear] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  useEffect(() => {
+    if (!ref.current || near) return;
+    const watch = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) setNear(true); }, { rootMargin: "400px" });
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, [near]);
+  useEffect(() => {
+    if (!near || !wanted || !/\.md$/i.test(path)) return;
+    let live = true;
+    host.readNote(path).then(({ source }) => {
+      const body = source.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
+      const image = [...body.matchAll(/!\[\[([^\]|#]+)[^\]]*\]\]|!\[[^\]]*\]\(<?([^)>\s]+)/g)]
+        .map((match) => match[1] ?? match[2]).find((name) => isRemoteSource(name) || isImageName(name)) ?? null;
+      // The title is already on the card.
+      const text = plainSnippet(source.replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, "").replace(/^#\s+.*$/m, ""), 160);
+      if (live) setPreview({ text, image });
+    }, () => {});
+    return () => { live = false; };
+  }, [host, path, near, wanted, stamp]);
+  return { ref, near, preview };
+}
+
+/** `[[cover.png]]`, `![[cover.png]]`, a path or an address, from a property. */
+function imageName(value: Json | undefined): string | null {
+  const text = Array.isArray(value) ? value[0] : value;
+  if (typeof text !== "string" || !text.trim()) return null;
+  return text.trim().replace(/^!?\[\[/, "").replace(/\]\]$/, "").replace(/^!\[[^\]]*\]\((.*)\)$/, "$1").split("|")[0].trim();
+}
+
+function Cover({ host, from, name, fit, loadRemote }: { host: NoteHost; from: string; name: string; fit: string | null; loadRemote: boolean }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    let release: (() => void) | undefined;
+    setUrl(null);
+    if (isRemoteSource(name)) { if (loadRemote) setUrl(name); return; }
+    if (hasScheme(name)) return;
+    const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? "png";
+    const mime = extension === "svg" ? "image/svg+xml" : extension === "jpg" ? "image/jpeg" : `image/${extension}`;
+    const load = async () => {
+      const linked = await host.resolveLink(from, name).catch(() => null);
+      return host.attachmentUrl(linked?.path ?? imageSrcToVaultPath(from, name) ?? name, mime);
+    };
+    load().then((next) => { if (live) { release = next.release; setUrl(next.url); } else next.release(); }, () => {});
+    return () => { live = false; release?.(); };
+  }, [host, from, name, loadRemote]);
+  return url ? <img className="bv-cover" data-fit={fit === "contain" ? "contain" : undefined} src={url} alt="" /> : <span className="bv-cover bv-nocover"><Icon name="image" /></span>;
+}
+
+function Card({ row, gallery, props, drag, tools }: {
+  row: Row; gallery: boolean; props: LayoutProps; drag?: (event: DragEvent) => void; tools?: ReactNode;
+}) {
+  const { result } = props;
+  const cover = result.definition.coverImage;
+  const board = result.views[result.view]?.layout === "board";
+  const { ref, near, preview } = usePreview(props.host, row.path, !board, result);
+  const covers = !board && (gallery || !!cover);
+  const image = !covers ? null : (cover ? imageName(cellOf(result, row, cover)) : null) ?? (gallery ? preview?.image ?? null : null);
+  return <article ref={ref} className="bv-card base-card" data-path={row.path} draggable={!!drag} onDragStart={drag}>
+    {covers && (image && near ? <Cover host={props.host} from={row.path} name={image} fit={result.definition.imageFit} loadRemote={props.loadRemote} />
+      : gallery && <span className="bv-cover bv-nocover"><Icon name="image" /></span>)}
+    <div className="bv-card-in">
+      <span className="bv-name">
+        {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}
+          aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
+        <Title row={row} onOpen={props.onOpen} />{tools}</span>
+      {!gallery && !board && preview?.text && <p className="bv-snippet">{preview.text}</p>}
+      <div className="bv-props">{shownProps(result, board ? result.groupBy : cover).map((item) => <Prop key={item.index} row={row} index={item.index} props={props} />)}</div>
+    </div>
+  </article>;
+}
+
+export function CardsLayout({ gallery, ...props }: LayoutProps & { gallery: boolean }) {
+  const { result } = props;
+  const { grouped, isFolded, toggle } = useFolded(result);
+  return <div className="bv-groups">{result.groups.map((group, at) => <section key={at}>
+    {grouped && <GroupHead group={group} folded={isFolded(group.key)} toggle={() => toggle(group.key)} props={props} />}
+    {!isFolded(group.key) && <div className={gallery ? "bv-cards bv-gallery" : "bv-cards"}>
+      {group.rows.map((row) => <Card key={row.path} row={row} gallery={gallery} props={props} />)}</div>}
+  </section>)}</div>;
+}
+
+// ---------------------------------------------------------------------------
+// Board
+
+const ROW_DRAG = "application/x-frostflake-base-row";
+
+function useDrop(onDrop: (path: string) => void, enabled: boolean) {
+  const [over, setOver] = useState(false);
+  return enabled ? {
+    "data-over": over || undefined,
+    onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes(ROW_DRAG)) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setOver(true); } },
+    onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); },
+    onDrop: (event: DragEvent) => { setOver(false); const path = event.dataTransfer.getData(ROW_DRAG); if (path) { event.preventDefault(); onDrop(path); } },
+  } : {};
+}
+
+const dragRow = (row: Row) => (event: DragEvent) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(ROW_DRAG, row.path); };
+
+export function BoardLayout(props: LayoutProps) {
+  const { result, choices } = props;
+  const by = result.groupBy;
+  if (!by) return <NeedsSetting text={t("bases.boardNeedsGroup", "A board needs a property for its columns, like Status.")} action={t("bases.chooseColumns", "Choose the columns")} props={props} />;
+  const choice = choices.find((item) => sameColumn(item.id, by));
+  const groups = [...result.groups];
+  if (choice?.kind === "choice" && !result.definition.groupOrder && result.definition.limit === null) {
+    // An option no shown note has is still a place to drop one, unless the view leaves it out.
+    const refused = new Set([result.definition.filters, result.definition.baseFilters].flatMap((filter) => readFilter(filter).items)
+      .flatMap((node) => node.type === "row" && node.op === "isNot" && sameColumn(node.property, by) ? [node.value] : []));
+    const only = [result.definition.filters, result.definition.baseFilters].flatMap((filter) => readFilter(filter).items)
+      .some((node) => node.type === "row" && sameColumn(node.property, by) && node.op !== "isNot");
+    if (!only) for (const value of choice.values) {
+      if (!refused.has(value) && !groups.some((group) => group.key === value)) groups.push({ key: value, rows: [] });
+    }
+  }
+  const writable = props.canWrite && columnProperty(by) !== null;
+  return <div className="bv-board">{groups.map((group) => <BoardColumn key={keyOf(group.key)} group={group} by={by} writable={writable} props={props} />)}</div>;
+}
+
+function BoardColumn({ group, by, writable, props }: { group: BaseResult["groups"][number]; by: string; writable: boolean; props: LayoutProps }) {
+  const drop = useDrop((path) => {
+    const row = rowsOf(props.result).find((item) => item.path === path);
+    if (row && !group.rows.includes(row)) props.onSet(row, by, isBlank(group.key) ? null : group.key);
+  }, writable);
+  const preset = presetFor(props.result, group.key);
+  return <section className="bv-col" aria-label={cellText(group.key) || t("bases.noValue", "No value")} data-key={cellText(group.key)} {...drop}>
+    <h3><GroupKey value={group.key} props={props} /><span className="bv-count">{group.rows.length}</span></h3>
+    {group.rows.map((row) => <Card key={row.path} row={row} gallery={false} props={props} drag={writable && !props.mobile ? dragRow(row) : undefined}
+      tools={writable && /\.md$/i.test(row.path) ? <button type="button" className="icobtn bv-move" aria-label={t("bases.moveCard", "Move {name} to another column", { name: rowTitle(row) })}
+        onClick={(event) => props.onEdit(row, by, event.currentTarget)}><Icon name="board" /></button> : undefined} />)}
+    {props.onNew && preset && <button type="button" className="ghost bv-col-new" onClick={(event) => props.onNew!(preset, event)}><Icon name="plus" />{t("bases.newHere", "New")}</button>}
+  </section>;
+}
+
+function NeedsSetting({ text, action, props }: { text: string; action: string; props: LayoutProps }) {
+  return <div className="bv-empty"><p>{text}</p>{props.canArrange && <button type="button" className="secondary" onClick={props.onSettings}>{action}</button>}</div>;
+}
+
+// ---------------------------------------------------------------------------
+// Calendar
+
+/** Where a view with dates opens: today, or the nearest day that has a note. */
+function useAnchor(result: BaseResult, field: string) {
+  const today = todayIso();
+  return useState(() => {
+    const days = rowsOf(result).map((row) => dayOf(cellOf(result, row, field))).filter((day): day is string => day !== null);
+    if (!days.length || days.some((day) => day.slice(0, 7) === today.slice(0, 7))) return today;
+    return days.reduce((best, day) => Math.abs(daysBetween(today, day)) < Math.abs(daysBetween(today, best)) ? day : best);
+  });
+}
+
+export function CalendarLayout(props: LayoutProps) {
+  const { result } = props;
+  const field = result.definition.dateField;
+  if (!field) return <NeedsSetting text={t("bases.calendarNeedsDate", "A calendar needs a property that holds a date, like Due.")} action={t("bases.chooseDate", "Choose the date")} props={props} />;
+  return <Calendar key={field} props={props} field={field} />;
+}
+
+function Calendar({ props, field }: { props: LayoutProps; field: string }) {
+  const { result, mobile } = props;
+  const today = todayIso();
+  const [span, setSpan] = useState<"month" | "week" | "day">("month");
+  const [anchor, setAnchor] = useAnchor(result, field);
+  const rows = rowsOf(result);
+  const byDay = new Map<string, Row[]>();
+  for (const row of rows) { const day = dayOf(cellOf(result, row, field)); if (day) byDay.set(day, [...byDay.get(day) ?? [], row]); }
+  const undated = rows.filter((row) => dayOf(cellOf(result, row, field)) === null);
+  const writable = props.canWrite && columnProperty(field) !== null;
+  const step = (by: number) => setAnchor(span === "month" ? addMonths(anchor, by) : addDays(anchor, by * (span === "week" ? 7 : 1)));
+  const days = span === "month" ? monthDays(anchor) : span === "week" ? Array.from({ length: 7 }, (_, at) => addDays(weekStart(anchor), at)) : [anchor];
+  const put = (path: string, day: string | null) => {
+    const row = rows.find((item) => item.path === path);
+    if (!row || dayOf(cellOf(result, row, field)) === day) return;
+    // A time of day stays when the day changes.
+    const before = cellOf(result, row, field);
+    props.onSet(row, field, day === null ? null : day + (typeof before === "string" && before.length > 10 ? before.slice(10) : ""));
+  };
+  const spans = [["month", t("bases.month", "Month")], ["week", t("bases.week", "Week")], ["day", t("bases.day", "Day")]] as const;
+  const newOn = props.onNew && writable ? (day: string) => (event: MouseEvent<HTMLButtonElement>) => props.onNew!({ [field]: day }, event) : undefined;
+  return <div className="bv-calendar" data-span={span}>
+    <div className="bv-cal-head">
+      <button type="button" className="icobtn bv-prev" aria-label={t("bases.prevPeriod", "Previous")} onClick={() => step(-1)}><Icon name="chevron" /></button>
+      <h3 aria-live="polite">{span === "day" ? longDay(anchor) : monthLabel(span === "week" ? days[3] : anchor)}</h3>
+      <button type="button" className="icobtn" aria-label={t("bases.nextPeriod", "Next")} onClick={() => step(1)}><Icon name="chevron" /></button>
+      <button type="button" className="ghost" onClick={() => setAnchor(today)}>{t("bases.pickToday", "Today")}</button>
+      <span className="grow" />
+      {!mobile && <div className="seg" role="group" aria-label={t("bases.calendarSpan", "Calendar span")}>{spans.map(([id, label]) =>
+        <button key={id} type="button" aria-pressed={span === id} onClick={() => setSpan(id)}>{label}</button>)}</div>}
+    </div>
+    {span !== "day" && <div className="bv-cal-grid bv-dows">{days.slice(0, 7).map((day) => <span key={day}>{weekdayLabel(day)}</span>)}</div>}
+    <div className={span === "day" ? "bv-cal-day" : "bv-cal-grid"}>{days.map((day) => <CalendarDay key={day} day={day} today={today}
+      out={span === "month" && day.slice(0, 7) !== anchor.slice(0, 7)} rows={byDay.get(day) ?? []} writable={writable} props={props}
+      field={field} limit={span === "month" ? 3 : 100} onDrop={(path) => put(path, day)} onNew={newOn?.(day)} onMore={() => { setAnchor(day); setSpan("day"); }}
+      phone={mobile} picked={mobile && day === anchor} onPick={() => setAnchor(day)} />)}</div>
+    {mobile && <section className="bv-agenda">
+      <h3>{longDay(anchor)}{newOn && <button type="button" className="icobtn" aria-label={t("bases.newOnDay", "New note on {day}", { day: longDay(anchor) })} onClick={newOn(anchor)}><Icon name="plus" /></button>}</h3>
+      {!byDay.get(anchor)?.length && <p className="bv-faint">{t("bases.nothingHere", "Nothing on this day.")}</p>}
+      <ul className="bv-rows">{(byDay.get(anchor) ?? []).map((row) => <li key={row.path} data-path={row.path}><Title row={row} onOpen={props.onOpen} />
+        <span className="bv-props">{shownProps(result).map((item) => <Prop key={item.index} row={row} index={item.index} props={props} />)}</span></li>)}</ul>
+    </section>}
+    <Undated rows={undated} writable={writable} field={field} props={props} onDrop={(path) => put(path, null)} />
+  </div>;
+}
+
+function CalendarDay({ day, today, out, rows, writable, props, field, limit, onDrop, onNew, onMore, phone, picked, onPick }: {
+  day: string; today: string; out: boolean; rows: Row[]; writable: boolean; props: LayoutProps; field: string; limit: number;
+  onDrop: (path: string) => void; onNew?: (event: MouseEvent<HTMLButtonElement>) => void; onMore: () => void; phone: boolean; picked: boolean; onPick: () => void;
+}) {
+  const drop = useDrop(onDrop, writable && !phone);
+  if (phone) return <button type="button" className="bv-day" data-day={day} data-out={out || undefined} data-today={day === today || undefined} aria-pressed={picked}
+    aria-label={rows.length ? t("bases.dayWithNotes", "{day}, notes: {count}", { day: longDay(day), count: rows.length }) : longDay(day)} onClick={onPick}>
+    <span className="bv-day-num">{Number(day.slice(8))}</span><span className="bv-dots">{rows.slice(0, 3).map((row) => <i key={row.path} />)}</span></button>;
+  return <div className="bv-day" data-day={day} data-out={out || undefined} data-today={day === today || undefined} {...drop}>
+    <span className="bv-day-top"><span className="bv-day-num">{Number(day.slice(8))}</span>
+      {onNew && <button type="button" className="icobtn bv-day-new" aria-label={t("bases.newOnDay", "New note on {day}", { day: longDay(day) })} onClick={onNew}><Icon name="plus" /></button>}</span>
+    {rows.slice(0, rows.length > limit ? limit - 1 : limit).map((row) => {
+      const value = cellOf(props.result, row, field);
+      return <button key={row.path} type="button" className="bv-event" data-path={row.path} title={rowTitle(row)} draggable={writable} onDragStart={writable ? dragRow(row) : undefined}
+        onClick={() => props.onOpen(row.path)}>{typeof value === "string" && value.length > 10 && <time>{value.slice(11, 16)}</time>}{rowTitle(row)}</button>;
+    })}
+    {rows.length > limit && <button type="button" className="bv-more" onClick={onMore}>{t("bases.moreCount", "{count} more", { count: rows.length - limit + 1 })}</button>}
+  </div>;
+}
+
+function Undated({ rows, writable, field, props, onDrop }: { rows: Row[]; writable: boolean; field: string; props: LayoutProps; onDrop: (path: string) => void }) {
+  const drop = useDrop(onDrop, writable && !props.mobile);
+  if (!rows.length) return null;
+  return <section className="bv-undated" {...drop}>
+    <h3>{t("bases.noDate", "No date")}<span className="bv-count">{rows.length}</span></h3>
+    <div className="bv-chips">{rows.map((row) => <span key={row.path} className="bv-undated-item" data-path={row.path} draggable={writable && !props.mobile} onDragStart={writable ? dragRow(row) : undefined}>
+      <Title row={row} onOpen={props.onOpen} />{writable && <button type="button" className="icobtn" aria-label={t("bases.setDate", "Set the date of {name}", { name: rowTitle(row) })}
+        onClick={(event) => props.onEdit(row, field, event.currentTarget)}><Icon name="calendar" /></button>}</span>)}</div>
+  </section>;
+}
+
+// ---------------------------------------------------------------------------
+// Timeline
+
+export function TimelineLayout(props: LayoutProps) {
+  const { result } = props;
+  const { dateField, endField } = result.definition;
+  const scroller = useRef<HTMLDivElement>(null);
+  const today = todayIso();
+  const rows = !dateField ? [] : rowsOf(result).flatMap((row) => {
+    const end = endField ? dayOf(cellOf(result, row, endField)) : null;
+    const start = dayOf(cellOf(result, row, dateField)) ?? end;
+    return start ? [{ row, start, end: end && end > start ? end : start }] : [];
+  });
+  const first = rows.map((item) => item.start).sort()[0];
+  const last = rows.map((item) => item.end).sort().at(-1);
+  const start = first && weekStart(first);
+  // Long spans get narrower days, so a whole year stays readable.
+  const total = start && last ? daysBetween(start, last) + 8 : 0;
+  const scale = total > 370 ? 3 : total > 120 ? 8 : 20;
+  useEffect(() => {
+    if (!scroller.current || !start) return;
+    const now = daysBetween(start, today);
+    if (now > 0 && now < total) scroller.current.scrollLeft = Math.max(0, now * scale - 160);
+  }, [start, total]);
+  if (!dateField) return <NeedsSetting text={t("bases.timelineNeedsDate", "A timeline needs a property that holds a start date.")} action={t("bases.chooseDate", "Choose the date")} props={props} />;
+  const undated = rowsOf(result).filter((row) => !rows.some((item) => item.row === row));
+  const months: string[] = [];
+  if (start) for (let day = `${addMonths(start, 0).slice(0, 7)}-01`; daysBetween(start, day) < total; day = addMonths(day, 1)) months.push(day);
+  const style = (day: string, length: number): CSSProperties => ({ left: daysBetween(start!, day) * scale, width: Math.max(length * scale, 8) });
+  return <div className="bv-timeline">
+    {rows.length > 0 && <div className="bv-tl-scroll" ref={scroller}><div className="bv-tl" style={{ width: total * scale + (props.mobile ? 130 : 220) }}>
+      <div className="bv-tl-row bv-tl-axis"><span className="bv-tl-name" /><span className="bv-tl-track">{months.map((month) => {
+        const begins = month < start! ? start! : month;
+        const ends = addMonths(month, 1);
+        return <span key={month} className="bv-tl-month" style={style(begins, Math.min(daysBetween(begins, ends), total - daysBetween(start!, begins)))}><span>{monthLabel(month)}</span></span>;
+      })}</span></div>
+      {rows.map(({ row, start: begins, end }) => <div key={row.path} className="bv-tl-row" data-path={row.path}>
+        <span className="bv-tl-name"><Title row={row} onOpen={props.onOpen} /></span>
+        <span className="bv-tl-track">
+          {start! <= today && daysBetween(start!, today) < total && <i className="bv-tl-today" style={{ left: daysBetween(start!, today) * scale }} />}
+          <button type="button" className="bv-tl-bar" style={style(begins, daysBetween(begins, end) + 1)} title={begins === end ? dateLabel(begins) : `${dateLabel(begins)} – ${dateLabel(end)}`}
+            aria-label={`${rowTitle(row)}, ${begins === end ? dateLabel(begins) : `${dateLabel(begins)} – ${dateLabel(end)}`}`}
+            onClick={(event) => props.canWrite && canEdit(row, dateField, cellOf(result, row, dateField)) ? props.onEdit(row, dateField, event.currentTarget) : props.onOpen(row.path)} /></span>
+      </div>)}
+    </div></div>}
+    <Undated rows={undated} writable={props.canWrite && columnProperty(dateField) !== null} field={dateField} props={props} onDrop={() => {}} />
+  </div>;
+}

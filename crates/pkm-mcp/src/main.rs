@@ -4219,7 +4219,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Evaluate a base: a table of notes by their properties, as the apps show it. Pass base, the path of an Obsidian-compatible .base file, or omit it for the automatic base (all notes, then one view per type property). Rows are files: notes with their properties, and in a .base file other files too, with file facts only. Returns views (name, type), the evaluated view, columns (id, name), groups of rows in view order (one group with key null when the view does not group; each row a path and one typed cell per column; dates as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), total matches before the view's own limit, returned rows, truncated with next_offset when more rows follow (pass it as offset), view_limited when the view's limit hid matches, and unsupported: every part of the base this evaluator reads but does not apply, in words. today() and now() use utc_offset_minutes, UTC by default. Only files in this client's read scope are rows or counted. Change a cell with an apply_batch set_frontmatter item on the row's path, or with set_cell for a .csv sheet.",
+        description = "Evaluate a base: a table of notes by their properties, as the apps show it. Pass base, the path of an Obsidian-compatible .base file, or omit it for the automatic base (all notes, then one view per type property). Rows are files: notes with their properties, and in a .base file other files too, with file facts only. Returns views (name, type in the file, layout as the apps draw it), the evaluated view, columns (id, name), groups of rows in view order (one group with key null when the view does not group; each row a path and one typed cell per column; dates as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), summaries of columns, total matches before the view's own limit, returned rows, truncated with next_offset when more rows follow (pass it as offset), view_limited when the view's limit hid matches, and unsupported: every part of the base this evaluator reads but does not apply, in words. today() and now() use utc_offset_minutes, UTC by default. Only files in this client's read scope are rows or counted. Change a cell with an apply_batch set_frontmatter item on the row's path, or with set_cell for a .csv sheet.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn query_base(
@@ -4257,6 +4257,12 @@ impl Server {
             let returned = limit - room;
             let truncated = offset + returned < in_view;
             let mut value = serde_json::to_value(&result).map_err(io::Error::other)?;
+            // What the apps need for their menus; the file itself says it to
+            // an agent, in fewer words.
+            if let Some(object) = value.as_object_mut() {
+                object.remove("definition");
+                object.remove("properties");
+            }
             value["returned"] = json!(returned);
             value["truncated"] = json!(truncated);
             value["next_offset"] = if truncated {

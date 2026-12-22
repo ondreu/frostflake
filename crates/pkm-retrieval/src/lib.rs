@@ -11,6 +11,7 @@
 
 pub mod backlink_context;
 pub mod bases;
+mod bases_edit;
 pub mod file_backlinks;
 pub mod graph;
 pub mod link_update;

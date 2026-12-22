@@ -21,6 +21,7 @@ mod app_vaults;
 mod attachments;
 mod audit;
 mod bases;
+pub use bases::BaseSource;
 mod batch;
 #[cfg(any(windows, test))]
 mod busy;

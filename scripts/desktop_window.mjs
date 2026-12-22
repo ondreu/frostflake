@@ -349,8 +349,8 @@ try {
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), "/open all notes view");
   await window.click(await window.find("xpath", "//dialog[@aria-label='Go to file']//*[@role='option'][.//span[normalize-space()='Open all notes view']]"));
   // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
-  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
-  assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
+  await window.until("return document.querySelectorAll('table.bv-table tbody tr[data-path]').length === 7");
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('table.bv-table tbody tr[data-path]')].map((row) => row.dataset.path)"),
     [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Inbox/Decomposed accents.md",
       "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
   const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
@@ -1386,7 +1386,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // The Databases list is a lazy chunk: wait for its row before clicking it.
   await objectsWindow.until("return document.querySelector(\"nav[aria-label='Databases'] button[data-base='People/Person.base']\") !== null");
   await objectsWindow.click(await objectsWindow.css("nav[aria-label='Databases'] button[data-base='People/Person.base']"));
-  await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
+  await objectsWindow.until(`return [...document.querySelectorAll('table.bv-table tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
   // Add a field: the template gains its line and the base its column.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
@@ -1790,35 +1790,34 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // 3. A view-definition edit patches only the changed key, byte for byte.
   await sheets.click(await sheets.css(`nav[aria-label='Files'] button[title='${basePath}']`));
   await sheets.until("return document.querySelector('.base-view') !== null");
-  await sheets.click(await sheets.button("Edit view definition"));
-  await sheets.until("return document.querySelector('.base-definition select') !== null");
-  const kindSelect = await sheets.css(".base-definition select");
-  await sheets.run(`const field = arguments[0];
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, 'cards');
-    field.dispatchEvent(new Event('change', { bubbles: true }));`, { [ELEMENT]: kindSelect });
-  await sheets.click(await sheets.button("Save"));
+  const openView = async () => {
+    await sheets.click(await sheets.css(".bv-tabs [role='tab'][aria-selected='true']"));
+    await sheets.until("return document.querySelector('.bv-pop .bv-item') !== null");
+  };
+  const savedAs = async (wanted) => {
+    for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== wanted; attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal(await readFile(join(sheetsVault, basePath), "utf8"), wanted);
+    assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
+  };
+  await openView();
+  await sheets.click(await sheets.find("xpath", "//dialog[contains(@class,'bv-pop')]//button[.//*[normalize-space()='Layout and its settings']]"));
+  await sheets.until("return document.querySelector('[data-panel=layout]') !== null");
+  await sheets.click(await sheets.find("xpath", "//*[@data-panel='layout']//button[normalize-space()='Cards']"));
   const patched = baseText.replace("type: table", "type: cards");
-  for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== patched; attempt++) {
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  assert.equal(await readFile(join(sheetsVault, basePath), "utf8"), patched);
-  assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
+  await savedAs(patched);
+  await sheets.type(await sheets.css(".bv-pop"), ESCAPE);
+  await sheets.until("return document.querySelector('.bv-pop') === null");
 
-  // 3b. The group order is editable through the same byte-exact patch path.
-  await sheets.click(await sheets.button("Edit view definition"));
-  await sheets.until("return [...document.querySelectorAll('.base-definition .base-chip')].some(el => el.textContent.trim() === 'status')");
-  const groupInput = await sheets.css(".base-definition input[aria-label='Add a group value']");
-  await sheets.run(`const field = arguments[0];
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'priority');
-    field.dispatchEvent(new Event('input', { bubbles: true }));`, { [ELEMENT]: groupInput });
-  await sheets.click(await sheets.button("Add"));
-  await sheets.click(await sheets.button("Save"));
-  const groupPatched = patched.replace("      - status\n", "      - status\n      - priority\n");
-  for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== groupPatched; attempt += 1) {
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  assert.equal(await readFile(join(sheetsVault, basePath), "utf8"), groupPatched);
-  assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
+  // 3b. The view's name goes through the same byte-exact patch path.
+  await openView();
+  await sheets.run(`const field = document.querySelector(".bv-pop input");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Work');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    field.form?.requestSubmit();`);
+  await savedAs(patched.replace("name: Projects", "name: Work"));
 
   // 4. Generate a template from the fields of the Base's type.
   const setSheetValue = async (selector, value) => {

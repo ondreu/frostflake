@@ -3866,19 +3866,24 @@ fn plan_base_view_edit(source: String, edit: serde_json::Value) -> String {
     }
 }
 
-/// Materialises one automatic-base view as a saved `.base` file at `path`
-/// and returns it as `read_note` shaped JSON (`{path, revision}`). The file
-/// must not exist; the definition editor then patches it like any saved base.
+/// Writes a new `.base` file at `path`: the given text, or one view of the
+/// automatic base, and returns `{path, revision}` as JSON. The file must not
+/// exist; later edits patch it like any saved base.
 #[tauri::command]
 async fn create_base_file(
     session: tauri::State<'_, Session>,
     path: String,
     view: usize,
+    source: Option<String>,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.create_automatic_base(&path, view)).await;
+    let result = vault_task(move || match source {
+        Some(source) => vault.create_base_from(&path, &source),
+        None => vault.create_automatic_base(&path, view),
+    })
+    .await;
     if result.is_ok() {
         session.wrote();
     }
@@ -4145,10 +4150,19 @@ async fn query_base(
     view: usize,
     now_ms: i64,
     utc_offset_minutes: i32,
+    source: Option<String>,
+    this_path: Option<String>,
 ) -> Result<pkm_retrieval::bases::QueryResult, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    vault_task(move || vault.query_base(base.as_deref(), view, now_ms, utc_offset_minutes)).await
+    let given = pkm_vault_fs::BaseSource {
+        source,
+        this: this_path,
+    };
+    vault_task(move || {
+        vault.query_base_as(base.as_deref(), &given, view, now_ms, utc_offset_minutes)
+    })
+    .await
 }
 
 /// The note graph from explicit links over the notes this session may

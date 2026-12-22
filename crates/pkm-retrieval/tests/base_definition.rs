@@ -2,6 +2,7 @@
 //! unknown key and every unrelated view stays byte-for-byte.
 
 use pkm_retrieval::bases::{Base, ViewEdit, plan_view_edit};
+use serde_json::json;
 
 const SOURCE: &str = "filters:\n  and:\n    - 'type == \"Project\"'\nviews:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n      - status\n    groupOrder:\n      - status\n  - type: list\n    name: Tasks\n    limit: 10\n";
 
@@ -69,7 +70,7 @@ fn adding_a_sort_key_does_not_touch_the_rest() {
     .unwrap();
     let edited = apply(SOURCE, &patches);
     assert!(
-        edited.contains("    sort:\n      - property: status\n        direction: desc\n"),
+        edited.contains("    sort:\n      - property: status\n        direction: DESC\n"),
         "{edited}"
     );
     assert!(
@@ -145,7 +146,7 @@ fn editing_group_by_patches_only_the_group_by_key() {
     let patches = plan_view_edit(SOURCE, &edit).unwrap();
     let edited = apply(SOURCE, &patches);
     assert!(
-        edited.contains("    groupBy:\n      property: note.status\n"),
+        edited.contains("    groupBy:\n      property: note.status\n      direction: ASC\n"),
         "expected a groupBy block, got:\n{edited}"
     );
     assert!(edited.contains("    groupOrder:\n      - status\n"));
@@ -213,132 +214,411 @@ fn an_automatic_view_materialises_as_its_own_base_file() {
     assert!(edited.contains("  - type: cards"), "{edited}");
 }
 
-#[test]
-fn board_render_stores_table_type_plus_a_frostflake_hint() {
-    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
-        "view": 0,
-        "kind": "board",
-        "render": "board",
-        "groupBy": "note.status",
-    }))
-    .unwrap();
-    let patches = plan_view_edit(SOURCE, &edit).unwrap();
-    let edited = apply(SOURCE, &patches);
-    // The on-disk type stays a table Obsidian understands; the hint block
-    // is appended at the end of the view, every other byte untouched.
-    assert!(edited.contains("  - type: table\n"), "{edited}");
-    assert!(
-        edited.contains("    frostflake:\n      render: board\n"),
-        "{edited}"
-    );
-    assert!(
-        edited.contains("    groupBy:\n      property: note.status\n"),
-        "{edited}"
-    );
-    assert!(
-        edited.contains("  - type: list\n    name: Tasks\n    limit: 10\n"),
-        "{edited}"
-    );
-    let base = Base::parse(&edited).unwrap();
-    let result = base.query(0, &[], 0);
-    assert_eq!(result.render.as_deref(), Some("board"));
-    assert_eq!(result.views[0].kind, "table");
-    assert_eq!(result.group_by.as_deref(), Some("note.status"));
+fn edit(json: serde_json::Value) -> ViewEdit {
+    serde_json::from_value(json).unwrap()
 }
 
-#[test]
-fn calendar_and_gallery_fields_patch_only_the_hint_block() {
-    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
-        "view": 1,
-        "kind": "calendar",
-        "render": "calendar",
-        "dateField": "note.due",
-    }))
-    .unwrap();
-    let patches = plan_view_edit(SOURCE, &edit).unwrap();
-    let edited = apply(SOURCE, &patches);
-    assert!(
-        edited.contains("  - type: table\n    name: Tasks\n"),
-        "{edited}"
-    );
-    assert!(
-        edited.contains("    frostflake:\n      render: calendar\n      dateField: note.due\n"),
-        "{edited}"
-    );
-    assert!(
-        edited.contains("  - type: table\n    name: Projects\n"),
-        "{edited}"
-    );
-    // The evaluator reads both fields back.
-    let result = Base::parse(&edited).unwrap().query(1, &[], 0);
-    assert_eq!(result.render.as_deref(), Some("calendar"));
-    assert_eq!(result.date_field.as_deref(), Some("note.due"));
+fn after(source: &str, json: serde_json::Value) -> String {
+    apply(source, &plan_view_edit(source, &edit(json)).unwrap())
+}
 
-    // Gallery is the native cards type plus a cover field; the on-disk
-    // type is still `cards`.
-    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
-        "view": 0,
-        "kind": "gallery",
-        "coverImage": "note.cover",
-    }))
-    .unwrap();
-    let patches = plan_view_edit(SOURCE, &edit).unwrap();
-    let edited = apply(SOURCE, &patches);
-    assert!(edited.contains("  - type: cards\n"), "{edited}");
-    assert!(
-        edited.contains("      coverImage: note.cover\n"),
-        "{edited}"
+/// A file as another app may have written it: comments, unknown keys, a
+/// view type and hints Frostflake does not know, Windows line endings.
+const FOREIGN: &str = "# My projects\r\nfilters:\r\n  or:\r\n    - file.hasTag(\"a\") # keep\r\n    - not:\r\n        - file.inFolder(\"Old\")\r\nfutureTop: {x: 1}\r\nviews:\r\n- type: table\r\n  name: \"One\"\r\n  # about this view\r\n  frostflake:\r\n    render: calendar\r\n    dateField: note.due\r\n    futureKey: [1, 2]\r\n  groupBy:\r\n    property: note.status\r\n    direction: DESC\r\n    futureGroup: true\r\n\r\n- type: map\r\n  name: Places\r\n  coordinates: note.place\r\n# the end\r\n";
+
+#[test]
+fn a_board_is_stored_as_obsidians_kanban_view() {
+    let edited = after(
+        SOURCE,
+        json!({"view": 0, "kind": "board", "groupBy": {"property": "note.status", "ascending": true}}),
+    );
+    assert_eq!(
+        edited,
+        SOURCE.replace("  - type: table\n", "  - type: kanban\n").replace(
+            "    groupOrder:\n      - status\n",
+            "    groupOrder:\n      - status\n    groupBy:\n      property: note.status\n      direction: ASC\n"
+        )
     );
     let result = Base::parse(&edited).unwrap().query(0, &[], 0);
-    assert_eq!(result.views[0].kind, "cards");
-    assert_eq!(result.cover_image.as_deref(), Some("note.cover"));
+    assert_eq!(result.layout(), "board");
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
 }
 
 #[test]
-fn switching_back_to_table_removes_the_hint_block_only() {
-    let source = SOURCE
-        .replace("  - type: list\n", "  - type: table\n")
-        .replace(
-            "    limit: 10\n",
-            "    limit: 10\n    frostflake:\n      render: board\n",
-        );
-    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
-        "view": 1,
-        "kind": "table",
-        "render": null,
-    }))
-    .unwrap();
-    let patches = plan_view_edit(&source, &edit).unwrap();
-    let edited = apply(&source, &patches);
-    assert!(!edited.contains("frostflake:"), "{edited}");
-    assert!(
-        edited.contains("  - type: table\n    name: Tasks\n"),
-        "{edited}"
+fn layouts_obsidian_does_not_have_keep_a_type_it_can_open() {
+    let edited = after(
+        SOURCE,
+        json!({"view": 1, "kind": "calendar", "dateField": "note.due"}),
     );
-    assert!(edited.contains("    limit: 10\n"), "{edited}");
+    assert_eq!(
+        edited,
+        SOURCE.replace("  - type: list\n", "  - type: table\n")
+            + "    frostflake:\n      render: calendar\n      dateField: note.due\n"
+    );
+    let result = Base::parse(&edited).unwrap().query(1, &[], 0);
+    assert_eq!(result.layout(), "calendar");
+    assert_eq!(result.definition.date_field.as_deref(), Some("note.due"));
+
+    // A gallery is a cards view, and its cover is Obsidian's own key.
+    let edited = after(
+        SOURCE,
+        json!({"view": 0, "kind": "gallery", "coverImage": "note.cover"}),
+    );
+    assert!(edited.contains("  - type: cards\n"), "{edited}");
+    assert!(edited.contains("    image: note.cover\n"), "{edited}");
+    let result = Base::parse(&edited).unwrap().query(0, &[], 0);
+    assert_eq!(result.layout(), "gallery");
+    assert_eq!(result.definition.cover_image.as_deref(), Some("note.cover"));
+}
+
+/// Before the editor was rewritten, a new layout replaced the whole
+/// `frostflake:` block and lost the date property and unknown keys.
+#[test]
+fn a_new_layout_keeps_the_other_hints_and_unknown_keys() {
+    let edited = after(FOREIGN, json!({"view": 0, "kind": "timeline"}));
+    assert_eq!(
+        edited,
+        FOREIGN.replace("render: calendar", "render: timeline")
+    );
+    let edited = after(FOREIGN, json!({"view": 0, "kind": "table"}));
+    assert_eq!(edited, FOREIGN.replace("    render: calendar\r\n", ""));
+}
+
+/// It also ignored a date property sent without a layout: the choice was
+/// silently not saved.
+#[test]
+fn a_date_property_alone_is_saved() {
+    let edited = after(FOREIGN, json!({"view": 0, "dateField": "note.start"}));
+    assert_eq!(edited, FOREIGN.replace("note.due", "note.start"));
 }
 
 #[test]
-fn a_plainva_render_hint_is_read_without_touching_that_block() {
+fn a_group_change_keeps_the_direction_and_unknown_group_keys() {
+    let edited = after(FOREIGN, json!({"view": 0, "groupBy": "note.owner"}));
+    assert_eq!(edited, FOREIGN.replace("note.status", "note.owner"));
+    let edited = after(
+        FOREIGN,
+        json!({"view": 0, "groupBy": {"property": "note.status", "ascending": true}}),
+    );
+    assert_eq!(edited, FOREIGN.replace("direction: DESC", "direction: ASC"));
+}
+
+/// Obsidian reads a filter as text or one and/or/not group; a bare list,
+/// which the old editor wrote, is neither.
+#[test]
+fn filters_are_written_as_a_group_and_nested_groups_survive() {
+    let filters = json!({"or": [
+        "status == \"done\"",
+        {"and": ["priority > 2", "file.hasTag(\"work\")"]},
+        {"not": ["file.inFolder(\"Old\")"]},
+    ]});
+    let edited = after(SOURCE, json!({"view": 1, "filters": filters}));
+    let expected = "    filters:\n      or:\n        - 'status == \"done\"'\n        - and:\n            - priority > 2\n            - 'file.hasTag(\"work\")'\n        - not:\n            - 'file.inFolder(\"Old\")'\n";
+    assert_eq!(edited, format!("{SOURCE}{expected}"));
+    let result = Base::parse(&edited).unwrap().query(1, &[], 0);
+    assert_eq!(result.definition.filters, filters);
+    // One expression is a group of one; none at all removes the key.
+    let one = after(SOURCE, json!({"view": 1, "filters": "a == 1"}));
+    assert_eq!(
+        one,
+        format!("{SOURCE}    filters:\n      and:\n        - a == 1\n")
+    );
+    assert_eq!(
+        after(&one, json!({"view": 1, "filters": {"and": []}})),
+        SOURCE
+    );
+    assert_eq!(after(&one, json!({"view": 1, "filters": null})), SOURCE);
+    // The shared filters are edited apart from the view's.
+    let shared = after(
+        SOURCE,
+        json!({"baseFilters": {"and": ["type == \"Book\""]}}),
+    );
+    assert_eq!(shared, SOURCE.replace("Project\"", "Book\""));
+}
+
+#[test]
+fn views_are_added_copied_moved_and_deleted_with_their_unknown_keys() {
+    let added = after(
+        FOREIGN,
+        json!({"op": "add", "kind": "board", "name": "Status: all"}),
+    );
+    assert_eq!(
+        added,
+        FOREIGN.replace(
+            "# the end",
+            "- type: kanban\r\n  name: 'Status: all'\r\n# the end"
+        )
+    );
+    let copy = after(
+        FOREIGN,
+        json!({"op": "duplicate", "view": 1, "name": "Places 2"}),
+    );
+    assert_eq!(
+        copy,
+        FOREIGN.replace(
+            "# the end",
+            "- type: map\r\n  name: Places 2\r\n  coordinates: note.place\r\n# the end"
+        )
+    );
+    let moved = after(FOREIGN, json!({"op": "move", "view": 1, "to": 0}));
+    assert!(
+        moved.contains("views:\r\n- type: map\r\n  name: Places\r\n  coordinates: note.place\r\n- type: table\r\n  name: \"One\"\r\n  # about this view\r\n"),
+        "{moved}"
+    );
+    assert!(moved.contains("futureKey: [1, 2]"), "{moved}");
+    assert_eq!(
+        after(&moved, json!({"op": "delete", "view": 0}))
+            .matches("- type")
+            .count(),
+        1
+    );
+    let one = after(FOREIGN, json!({"op": "delete", "view": 1}));
+    assert!(
+        one.contains("futureKey") && !one.contains("Places"),
+        "{one}"
+    );
+    // The last view stays.
+    assert!(plan_view_edit(&one, &edit(json!({"op": "delete"}))).is_err());
+}
+
+#[test]
+fn formulas_names_summaries_and_widths() {
+    let edited = after(
+        SOURCE,
+        json!({
+            "view": 1,
+            "formulas": {"late": "due < today()"},
+            "displayNames": {"formula.late": "Late?", "note.status": "State"},
+            "summaries": {"note.budget": "Sum"},
+            "columnSize": {"note.budget": 120},
+            "order": ["file.name", "formula.late"],
+        }),
+    );
+    let result = Base::parse(&edited).unwrap().query(1, &[], 0);
+    assert_eq!(result.definition.formulas["late"], "due < today()");
+    assert_eq!(result.columns[1].name, "Late?");
+    assert_eq!(result.definition.column_size["note.budget"], 120);
+    assert_eq!(result.summaries[0].name, "Sum");
+    // Taking each away again gives the original file, without empty blocks.
+    let back = after(
+        &edited,
+        json!({
+            "view": 1,
+            "formulas": {"late": null},
+            "displayNames": {"formula.late": null, "note.status": null},
+            "summaries": {"note.budget": null},
+            "columnSize": {"note.budget": null},
+            "order": [],
+        }),
+    );
+    assert_eq!(back, SOURCE);
+}
+
+#[test]
+fn a_new_base_is_written_from_nothing() {
+    let edited = after(
+        "",
+        json!({
+            "baseFilters": {"and": ["file.inFolder(\"Projects\")"]},
+            "name": "Table",
+            "order": ["file.name", "note.status"],
+        }),
+    );
+    assert_eq!(
+        edited,
+        "filters:\n  and:\n    - 'file.inFolder(\"Projects\")'\nviews:\n  - type: table\n    name: Table\n    order:\n      - file.name\n      - note.status\n"
+    );
+}
+
+/// Values that would change meaning unquoted, or break the file.
+#[test]
+fn text_is_always_written_as_text() {
+    for name in [
+        "",
+        " x ",
+        "yes",
+        "null",
+        "~",
+        "12",
+        "1.5",
+        "-1",
+        "- a",
+        "a: b",
+        "a #b",
+        "'q'",
+        "\"q\"",
+        "[x]",
+        "{x}",
+        "é ř",
+        "line\nbreak",
+        "tab\tx",
+        "*a",
+        "&a",
+        "!a",
+        "%a",
+        "@a",
+        "`a",
+        "2026-01-01",
+        "=",
+        "<<",
+        "=x",
+        "0x1F",
+        ".5",
+        "true",
+        "a:",
+        "\u{feff}x",
+        "\u{85}",
+    ] {
+        let edited = after(SOURCE, json!({"view": 0, "name": name}));
+        let base = Base::parse(&edited).unwrap();
+        assert_eq!(base.query(0, &[], 0).views[0].name, name, "{edited}");
+        // As a mapping key too.
+        if !name.trim().is_empty() {
+            let edited = after(SOURCE, json!({"formulas": {name: "1"}}));
+            let result = Base::parse(&edited).unwrap().query(0, &[], 0);
+            assert_eq!(result.definition.formulas[name], "1", "{edited}");
+        }
+    }
+}
+
+#[test]
+fn a_flow_style_or_quoted_file_is_edited_and_an_unsafe_one_refused() {
+    let flow = "views: [{type: table, name: A, extra: 1}, {type: list, name: B}]\n";
+    let edited = after(flow, json!({"view": 0, "name": "C"}));
+    let result = Base::parse(&edited).unwrap().query(0, &[], 0);
+    assert_eq!(result.views[0].name, "C");
+    assert_eq!(result.views[1].name, "B");
+    assert!(edited.contains("extra: 1"), "{edited}");
+    let quoted = "\"views\":\n  - \"name\": A\n    'type': table\n    \"limit\": 5\n";
+    assert_eq!(
+        after(quoted, json!({"view": 0, "limit": null, "kind": "list"})),
+        "\"views\":\n  - \"name\": A\n    type: list\n"
+    );
+    // An anchor used by another view: a change here would change it there.
+    let shared = "views:\n  - type: table\n    name: A\n    order: &cols\n      - a\n  - type: table\n    name: B\n    order: *cols\n";
+    assert!(plan_view_edit(shared, &edit(json!({"view": 0, "order": ["b"]}))).is_err());
+    assert!(plan_view_edit("views: [\n", &edit(json!({"view": 0, "name": "x"}))).is_err());
+}
+
+#[test]
+fn an_edit_that_changes_nothing_has_no_patch() {
+    for json in [
+        json!({"view": 0}),
+        json!({"view": 0, "name": "One", "dateField": "note.due", "kind": "calendar"}),
+        json!({"view": 1, "limit": null, "filters": null, "sort": [], "image": null}),
+    ] {
+        assert_eq!(plan_view_edit(FOREIGN, &edit(json)).unwrap(), []);
+    }
+}
+
+/// Every edit in turn leaves the bytes outside the changed keys alone: the
+/// comments and unknown keys are all still there, in order.
+#[test]
+fn edits_keep_comments_unknown_keys_and_line_endings() {
+    let kept = [
+        "# My projects\r\n",
+        "    - file.hasTag(\"a\") # keep\r\n",
+        "futureTop: {x: 1}\r\n",
+        "  # about this view\r\n",
+        "    futureKey: [1, 2]\r\n",
+        "    futureGroup: true\r\n",
+        "- type: map\r\n  name: Places\r\n  coordinates: note.place\r\n",
+        "# the end\r\n",
+    ];
+    for json in [
+        json!({"kind": "cards"}),
+        json!({"kind": "board"}),
+        json!({"name": "Renamed"}),
+        json!({"order": ["file.name", "note.a b"]}),
+        json!({"sort": [["note.due", false], ["file.name", true]]}),
+        json!({"limit": 5}),
+        json!({"filters": {"and": ["a"]}}),
+        json!({"groupOrder": ["x", null, 3]}),
+        json!({"groupOrder": []}),
+        json!({"coverImage": "note.c", "imageFit": "contain"}),
+        json!({"summaries": {"note.a": "Sum"}}),
+        json!({"formulas": {"f": "1"}}),
+        json!({"displayNames": {"note.a": "A"}}),
+        json!({"endField": "note.end"}),
+        json!({"dateField": null}),
+    ] {
+        let edited = after(FOREIGN, json.clone());
+        assert_ne!(edited, FOREIGN, "{json}");
+        for text in kept {
+            assert!(edited.contains(text), "{json} lost {text:?}:\n{edited}");
+        }
+        assert!(!edited.replace("\r\n", "").contains('\n'), "{json}");
+    }
+}
+
+#[test]
+fn an_older_pinboard_falls_back_to_a_table_and_keeps_its_settings() {
+    let hint =
+        "    plainva:\n      render: pinboard\n      pinboardPinned:\n        - Projects/One.md\n";
     let source = SOURCE.replace(
-        "  - type: table\n    name: Projects\n",
-        "  - type: table\n    name: Projects\n    plainva:\n      render: pinboard\n      pinboardPinned:\n        - Projects/One.md\n",
+        "    name: Projects\n",
+        &format!("    name: Projects\n{hint}"),
     );
-    let base = Base::parse(&source).unwrap();
-    let result = base.query(0, &[], 0);
-    assert_eq!(result.render.as_deref(), Some("pinboard"));
-    assert_eq!(result.pinboard_pinned, ["Projects/One.md"]);
-    assert_eq!(result.unsupported, ["groupOrder in view Projects"]);
-    // Editing another key of that view leaves the plainva block alone.
-    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
-        "view": 0,
-        "kind": "board",
-    }))
+    let result = Base::parse(&source).unwrap().query(0, &[], 0);
+    assert_eq!(result.layout(), "table");
+    assert_eq!(result.unsupported, ["the pinboard layout"]);
+    let edited = after(&source, json!({"view": 0, "kind": "board"}));
+    assert_eq!(
+        edited,
+        source.replace("  - type: table\n", "  - type: kanban\n")
+    );
+}
+
+/// Another app's layout hint gives way to a layout chosen here, and a type
+/// chosen in Obsidian gives way to neither hint.
+#[test]
+fn the_newest_choice_of_layout_wins() {
+    let source = "views:\n  - type: table\n    name: A\n    plainva:\n      render: calendar\n";
+    let layout = |source: &str| {
+        Base::parse(source)
+            .unwrap()
+            .query(0, &[], 0)
+            .layout()
+            .to_owned()
+    };
+    assert_eq!(layout(source), "calendar");
+    let edited = after(source, json!({"kind": "table"}));
+    assert_eq!(layout(&edited), "table");
+    assert!(edited.contains("    plainva:\n      render: calendar\n"));
+    assert_eq!(
+        layout(&source.replace("type: table", "type: cards")),
+        "cards"
+    );
+    assert_eq!(
+        layout(&source.replace("type: table", "type: kanban")),
+        "board"
+    );
+}
+
+#[test]
+fn a_group_written_as_one_word_groups_and_changes() {
+    let source =
+        "views:\n  - type: kanban\n    name: Board\n    groupBy: status # mine\n    zoom: 3\n";
+    let base = Base::parse(source).unwrap();
+    assert_eq!(
+        base.query(0, &[], 0).definition.group_by.as_deref(),
+        Some("status")
+    );
+    let edit: ViewEdit = serde_json::from_value(
+        json!({ "view": 0, "groupBy": { "property": "stage", "ascending": false } }),
+    )
     .unwrap();
-    let edited = apply(&source, &plan_view_edit(&source, &edit).unwrap());
-    assert!(
-        edited.contains("    plainva:\n      render: pinboard\n"),
-        "{edited}"
-    );
-    assert!(!edited.contains("    frostflake:"), "{edited}");
+    let after = apply(source, &plan_view_edit(source, &edit).unwrap());
+    let result = Base::parse(&after).unwrap().query(0, &[], 0);
+    assert_eq!(result.definition.group_by.as_deref(), Some("stage"));
+    assert!(!result.definition.group_ascending);
+    assert!(after.contains("zoom: 3"), "{after}");
+}
+
+#[test]
+fn what_one_view_cannot_show_is_not_said_of_the_others() {
+    let base =
+        Base::parse("views:\n  - type: table\n    name: A\n  - type: map\n    name: B\n").unwrap();
+    assert!(base.query(0, &[], 0).unsupported.is_empty());
+    assert_eq!(base.query(1, &[], 0).unsupported, ["the map view type"]);
 }

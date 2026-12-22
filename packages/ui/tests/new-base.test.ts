@@ -60,3 +60,18 @@ test("New base refuses a host that cannot write base files", async () => {
   const host = { listPaths: async () => [] } as unknown as NoteHost;
   await assert.rejects(nb.createNewBase(host, ""), /cannot create base files/i);
 });
+
+const property = (id: string, kind: string, count: number, values: unknown[] = []) => ({ id, name: id.replace("note.", ""), kind, count, values });
+
+test("a new base starts with the properties its notes use, answers and dates first", () => {
+  const properties = [
+    property("note.type", "text", 10, ["Project"]), property("note.id", "text", 10), property("note.summary", "text", 9),
+    property("note.due", "date", 8), property("note.status", "text", 7, ["Idea", "Done"]), property("note.rare", "text", 1),
+  ] as unknown as Parameters<typeof nb.defaultColumns>[0];
+  const columns = nb.defaultColumns(properties, 10, { by: "type", value: "Project" });
+  assert.equal(columns[0], "file.name");
+  assert.ok(!columns.includes("type"), "every row would say the same");
+  assert.ok(!columns.includes("id") && !columns.includes("rare"));
+  assert.ok(columns.indexOf("due") < columns.indexOf("summary"));
+  assert.deepEqual(nb.defaultColumns([], 0, { by: "all", value: "" }), ["file.name", "file.mtime"]);
+});

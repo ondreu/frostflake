@@ -319,8 +319,9 @@ export const tauriHost: NoteHost = {
     return invoke<{ copied: string[]; skipped: [string, string][] }>("import_folder", { files: encoded });
   },
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
-  queryBase: (base, view) => invoke<BaseResult>("query_base", {
+  queryBase: (base, view, options) => invoke<BaseResult>("query_base", {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),
+    source: options?.source ?? null, thisPath: options?.thisPath ?? null,
   }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
@@ -427,8 +428,10 @@ export const tauriHost: NoteHost = {
       })),
     };
   },
-  async createBaseFile(request: { path: string; view: number }) {
-    return invoke<{ path: string; revision: string }>("create_base_file", { path: request.path, view: request.view });
+  async createBaseFile(request) {
+    return invoke<{ path: string; revision: string }>("create_base_file", {
+      path: request.path, view: request.view ?? 0, source: request.source ?? null,
+    });
   },
   async planBaseViewEdit(source: string, edit: BaseViewEdit) {
     const result = JSON.parse(await invoke<string>("plan_base_view_edit", { source, edit }));

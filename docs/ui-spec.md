@@ -169,6 +169,29 @@ later provider for the same chat and the same write path. Design:
 
 ## Views
 
+### Bases
+
+A base is a table, list, cards, gallery, board, calendar or timeline over
+notes. Its views are tabs; each keeps its own filters, sort, groups, columns
+and summaries. Filter, Sort, Group and Properties are quiet buttons that open
+a popover (a bottom sheet on a phone, behind one settings button); a formula
+is the advanced way, never the first one. Active filters show as chips.
+
+- **Saving.** Opening a base or a panel writes nothing. A change to a view or
+  a value saves at once, as the smallest patch to one file, and offers Undo
+  (also Ctrl+Z). Undo is refused when the file has changed since. In the
+  automatic base and a read-only vault changes last for the visit only; the
+  automatic base can be saved as a file.
+- **Values.** A click edits the value with a control for its kind: date,
+  choice, tags or list, link, number, text; a checkbox ticks at once. The
+  editor floats over the cell, so columns and rows never move.
+- **New.** "New" makes a note that meets the view's filters and says what it
+  still lacks. "New base" asks for a name and which notes, and starts with the
+  properties those notes use.
+- **The file.** It stays a `.base` file Obsidian opens. Calendar and timeline
+  are stored as `table`, gallery as `cards`, with our hint in a `frostflake`
+  block; keys, comments and view types we do not know are kept.
+
 ### Inbox
 
 A base over notes marked as captures, newest first. The default filter is

@@ -1411,23 +1411,23 @@ async function scenario(kind, url, workspace) {
   // property edit planned by the core, and a row opens its note.
   await (await openSwitcher(page)).fill("/open all notes view");
   await page.getByRole("option", { name: /^Open all notes view/ }).click();
-  const grid = page.locator("table.base-grid");
+  const grid = page.locator("table.bv-table");
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
     [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Drawings/Agent.excalidraw.md", "Inbox/Already handled.md",
       "Research/Café sources.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
       "Archive/Old survey.md", "Drawings/Pump.excalidraw.md", TASKS]);
-  assert.deepEqual(await grid.locator("thead th").allTextContents(),
+  assert.deepEqual(await grid.locator("thead .bv-head").allTextContents(),
     ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
-  await grid.getByLabel(`Edit status of ${OLD}`).focus();
+  await grid.getByLabel("Edit status of Old survey").focus();
   await page.keyboard.press("Enter");
-  await grid.getByLabel(`status of ${OLD}`, { exact: true }).fill("done");
+  await page.locator(".bv-pop").getByLabel("status", { exact: true }).fill("done");
   await page.keyboard.press("Enter");
   await waitForBytes(page, OLD, encode(new TextDecoder().decode(oldBytes).replace("status: archived", "status: done")));
   await grid.locator(`tr[data-path="${OLD}"] td`, { hasText: "done" }).waitFor();
-  await grid.getByRole("button", { name: "2026-12-05.md" }).click();
+  await grid.getByRole("button", { name: "2026-12-05", exact: true }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   // A saved base file opens from the explorer with its own views.
   await page.evaluate(() => window.pkmSpike.store.put("Views/Surveys.base", new TextEncoder().encode(
@@ -1443,35 +1443,35 @@ async function scenario(kind, url, workspace) {
   const files = page.locator('nav[aria-label="Files"]');
   await files.locator('button[title="Views"]').click();
   await files.locator('button[title="Views/Surveys.base"]').click();
-  await page.locator(`table.base-grid tr[data-path="${OLD}"]`).waitFor();
-  assert.equal(await page.locator("table.base-grid tbody tr[data-path]").count(), 1);
+  await page.locator(`table.bv-table tr[data-path="${OLD}"]`).waitFor();
+  assert.equal(await page.locator("table.bv-table tbody tr[data-path]").count(), 1);
   assert.equal(await page.getByRole("tab", { name: "Done", exact: true }).getAttribute("aria-selected"), "true");
   // Other files than notes are rows too, with file facts only.
   await page.getByRole("tab", { name: "Base files" }).click();
-  await page.locator('table.base-grid tr[data-path="Views/Surveys.base"]').waitFor();
-  assert.equal(await page.locator("table.base-grid tbody tr[data-path]").count(), 1);
+  await page.locator('table.bv-table tr[data-path="Views/Surveys.base"]').waitFor();
+  assert.equal(await page.locator("table.bv-table tbody tr[data-path]").count(), 1);
   // List and cards views: the name opens the note, set properties show as
   // values, empty ones are left out.
   await page.getByRole("tab", { name: "Done list" }).click();
-  const item = page.locator(`table.base-list tbody tr[data-path="${OLD}"]`);
+  const item = page.locator(`.bv-rows li[data-path="${OLD}"]`);
   await item.waitFor();
-  assert.equal(await page.locator("table.base-grid:not(.base-list)").count(), 0);
-  assert.deepEqual(await page.locator("table.base-list thead th").allTextContents(), ["Name", "status", "aliases"]);
-  assert.deepEqual(await item.locator("td .base-list-prop").allTextContents(), ["status: done", "aliases: –"]);
+  assert.equal(await page.locator("table.bv-table").count(), 0);
+  assert.deepEqual(await item.locator(".bv-prop").allTextContents(), ["done"]);
   await page.getByRole("tab", { name: "Done cards" }).click();
   const baseCard = page.locator(`article.base-card[data-path="${OLD}"]`);
   await baseCard.waitFor();
-  assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
-  assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
-  assert.equal(await baseCard.locator(".base-item-title").innerText(), "Old survey", "the card title drops the .md suffix");
-  // Board by groupBy, calendar by dateField, pinboard cards.
+  assert.deepEqual(await baseCard.locator(".bv-prop").allTextContents(), ["done"]);
+  assert.equal(await baseCard.locator(".bv-title").innerText(), "Old survey", "the card title drops the .md suffix");
+  // Board by groupBy, calendar by dateField. A pinboard hint from
+  // an older file is no layout any more: its notes show as a table.
   await page.getByRole("tab", { name: "Done board" }).click();
-  await page.locator(`.base-board-col[data-path], .base-board-col[aria-label="done"] article[data-path="${OLD}"]`).waitFor();
+  await page.locator(`.bv-col[aria-label="done"] article[data-path="${OLD}"]`).waitFor();
   await page.getByRole("tab", { name: "Done calendar" }).click();
-  await page.locator(`.base-calendar-item[data-path="${OLD}"]`).waitFor();
+  await page.locator(`.bv-calendar [data-path="${OLD}"]`).waitFor();
   await page.getByRole("tab", { name: "Done pinboard" }).click();
-  await page.locator(`.base-pinboard article[data-path="${OLD}"]`).waitFor();
-  await baseCard.getByRole("button", { name: "Old survey", exact: true }).click();
+  const pinned = page.locator(`table.bv-table tr[data-path="${OLD}"]`);
+  await pinned.waitFor();
+  await pinned.getByRole("button", { name: "Old survey", exact: true }).click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
@@ -2373,16 +2373,17 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   await (await openSwitcher(page)).fill("/open all notes view");
   await page.getByRole("option", { name: /^Open all notes view/ }).click();
-  const baseGrid = page.locator("table.base-grid");
+  const baseGrid = page.locator("table.bv-table");
+  const baseField = page.locator(".bv-pop").getByLabel("status", { exact: true });
   await baseGrid.waitFor();
   await holdWrites(page);
-  await baseGrid.getByLabel(`Edit status of ${HELD_ONE}`).focus();
+  await baseGrid.locator(`tr[data-path="${HELD_ONE}"]`).getByLabel(/^Edit status of/).focus();
   await page.keyboard.press("Enter");
-  await baseGrid.getByLabel(`status of ${HELD_ONE}`, { exact: true }).fill("done");
+  await baseField.fill("done");
   await page.keyboard.press("Enter");
-  await baseGrid.getByLabel(`Edit status of ${HELD_TWO}`).focus();
+  await baseGrid.locator(`tr[data-path="${HELD_TWO}"]`).getByLabel(/^Edit status of/).focus();
   await page.keyboard.press("Enter");
-  const two = baseGrid.getByLabel(`status of ${HELD_TWO}`, { exact: true });
+  const two = baseField;
   await two.fill("later");
   await page.evaluate(() => window.releaseEdit());
   await waitForStored(page, HELD_ONE, (text) => text.includes("status: done"));
@@ -3752,7 +3753,7 @@ async function objects(kind, url) {
     await explorer.getByRole("button", { name: "Databases" }).click();
     const objectsNav = page.getByRole("navigation", { name: "Databases" });
     await objectsNav.getByRole("button", { name: "Book" }).click();
-    const grid = page.locator("table.base-grid");
+    const grid = page.locator("table.bv-table");
     await grid.waitFor();
     assert.ok((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).includes("Books/New Book.md"));
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-explorer.png") });
@@ -3793,7 +3794,7 @@ async function objects(kind, url) {
     await page.waitForFunction(() => window.pkmSpike);
     await explorer.getByRole("button", { name: "Databases" }).click();
     await page.getByRole("navigation", { name: "Databases" }).getByRole("button", { name: "Volume" }).click();
-    await page.locator("table.base-grid").waitFor();
+    await page.locator("table.bv-table").waitFor();
     await page.locator('tr[data-path="Volumes/New Book.md"] button.base-open').click();
     await page.locator('.note-header[data-path="Volumes/New Book.md"]').waitFor();
     const before = await storeText("Volumes/New Book.md");
@@ -4531,26 +4532,21 @@ async function sheetAndBases(kind, url) {
     // A .base opens as a Base tab, which has no note header to wait for.
     await page.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
     await page.locator(".base-view").waitFor();
-    await page.getByRole("button", { name: "Edit view definition" }).click();
-    const form = page.locator(".base-definition");
-    await form.getByLabel("View type").selectOption("cards");
-    await form.getByRole("button", { name: "Save" }).click();
+    const menu = async () => {
+      await page.locator('.bv-tabs [role="tab"][aria-selected="true"]').click();
+      await page.locator(".bv-pop").waitFor();
+    };
+    await menu();
+    await page.locator(".bv-pop").getByRole("button", { name: /^Layout and its settings/ }).click();
+    await page.locator('.bv-pop [data-panel="layout"]').getByRole("button", { name: "Cards", exact: true }).click();
     await waitForBytes(page, basePath, encode(base.replace("type: table", "type: cards")));
-    // A second edit changes only the group order, byte for byte.
-    await page.getByRole("button", { name: "Edit view definition" }).click();
-    const groupForm = page.locator(".base-definition");
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      if ((await groupForm.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status")) break;
-      await new Promise((done) => setTimeout(done, 100));
-    }
-    assert.ok((await groupForm.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status"),
-      "the saved group order shows as a chip");
-    await groupForm.getByLabel("Add a group value").fill("priority");
-    await groupForm.getByRole("button", { name: "Add", exact: true }).click();
-    await groupForm.getByRole("button", { name: "Save" }).click();
+    await page.keyboard.press("Escape");
+    // A second edit changes only the name, byte for byte; the group order stays.
+    await menu();
+    await page.locator(".bv-pop").getByRole("textbox").fill("Work");
+    await page.keyboard.press("Enter");
     await waitForBytes(page, basePath, encode(base
-      .replace("type: table", "type: cards")
-      .replace("      - status\n", "      - status\n      - priority\n")));
+      .replace("type: table", "type: cards").replace("name: Projects", "name: Work")));
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
@@ -4769,18 +4765,18 @@ async function embeddedBases(kind, url) {
     await openNote(page, index, "preview");
     const embedded = page.locator("[data-base-embed]");
     await embedded.getByRole("tab", { name: "List", exact: true }).click();
-    await embedded.locator(".base-list").waitFor();
+    await embedded.locator(".bv-rows").waitFor();
     await embedded.getByRole("tab", { name: "Table", exact: true }).click();
-    const filter = embedded.getByRole("button", { name: "Filter displayed rows", exact: true });
+    const filter = embedded.getByRole("button", { name: "Find in this view", exact: true });
     await filter.click();
-    const query = embedded.getByRole("textbox", { name: "Filter displayed rows", exact: true });
+    const query = embedded.getByRole("textbox", { name: "Find in this view", exact: true });
     await query.fill("No matching row");
-    await embedded.getByText("No notes match this view.", { exact: true }).waitFor();
+    await embedded.getByText(/^Nothing here matches/, { exact: true }).waitFor();
     await query.press("Escape");
     assert.equal(await filter.evaluate((button) => button === document.activeElement), true);
-    const cell = embedded.getByLabel("Edit status of Projects/One.md");
+    const cell = embedded.getByLabel("Edit status of One");
     await cell.press("Enter");
-    const field = embedded.getByRole("textbox").first();
+    const field = page.locator(".bv-pop").getByRole("textbox").first();
     await field.fill("finished");
     await field.press("Enter");
     await embedded.getByText("finished", { exact: true }).waitFor();

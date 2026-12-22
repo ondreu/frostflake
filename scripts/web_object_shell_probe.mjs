@@ -177,7 +177,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
 
     // A type row opens its view; on the phone Back returns to the type list.
     await nav.locator('[data-object-row="type:Task"]').click();
-    await page.locator("table.base-grid tbody tr[data-path]").first().waitFor();
+    await page.locator("table.bv-table tbody tr[data-path]").first().waitFor();
     await shot(page, `${label}-2-task-view`);
     if (phone) {
       await page.locator(".phone-doc .phone-pill").getByRole("button", { name: "Back" }).click();
@@ -375,7 +375,7 @@ async function folderNotebook(browser, kind, viewport, theme) {
     assert.deepEqual(shown, [["Board.base", "/"], ["Projects/Board.base", "Projects"], ["Reading/Books.base", ""]], `${label}: each base once`);
     await shot(page, `${label}-databases`);
     await databases.locator('button[data-open-path="Reading/Books.base"]').click();
-    await page.locator("table.base-grid").first().waitFor();
+    await page.locator("table.bv-table").first().waitFor();
     await modes.getByRole("button", { name: "Files" }).click().catch(() => undefined);
     assert.deepEqual(errors, [], `${label}: no page errors`);
     console.log(`PASS ${label}: Explorer kept, Databases lists every .base once`);
