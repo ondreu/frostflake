@@ -13,6 +13,11 @@ import {
   moveTarget,
   planProcess,
   renderCapture,
+  byDay,
+  capturedWhen,
+  captureExcerpt,
+  inboxNotes,
+  patchedText,
   previewLine,
   toInboxNote,
   type InboxCandidate,
@@ -153,4 +158,35 @@ test("the Inbox item template is not counted as a capture", () => {
     { path: "Templates/Inbox item.md", properties: item },
     { path: "Inbox/Welcome capture.md", properties: [...item, ["source", "welcome"]] },
   ]).reduce((sum, group) => sum + group.notes.length, 0), 1);
+});
+
+test("the excerpt is what stands under the title, in plain words", () => {
+  const source = "---\ninbox: app\n---\n\nCall Eva\n- [ ] about **the** [[Plan|plan]]\n\nand [the site](https://example.com)\n";
+  assert.equal(captureExcerpt(source, "Call Eva"), "about the Plan and the site");
+  assert.equal(captureExcerpt("---\ninbox: app\n---\n\nOnly a title\n", "Only a title"), "");
+  assert.equal(captureExcerpt("# Heading\n\nBody", "Other"), "Heading Body");
+});
+
+test("captures stand by day, in the order given", () => {
+  const now = new Date(2026, 11, 22, 9);
+  const items = ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-17", "2026-12-15", "", "soon"].map((created) => ({ created }));
+  assert.deepEqual(byDay(items, now).map(({ day, items: found }) => [day, found.map(({ created }) => created)]), [
+    ["today", ["2026-12-23", "2026-12-22"]], ["yesterday", ["2026-12-21"]], ["week", ["2026-12-17"]],
+    ["earlier", ["2026-12-15"]], ["undated", ["", "soon"]]]);
+  // A moment in UTC belongs to the day it was here.
+  const late = new Date(2026, 11, 21, 23, 30).toISOString();
+  assert.equal(byDay([{ created: late }], now)[0].day, "yesterday");
+  assert.match(capturedWhen(late, "yesterday"), /11:30/);
+  assert.equal(capturedWhen("2026-12-22", "today"), "");
+  assert.equal(capturedWhen("2026-12-15", "earlier"), "Dec 15, 2026");
+});
+
+test("one list, newest first, whatever the source", () => {
+  const groups = inboxGroups([["a", "agent", "2026-12-01"], ["b", "mobile", "2026-12-03"], ["c", "agent", "2026-12-05"]]
+    .map(([name, inbox, created]) => ({ path: `Inbox/${name}.md`, properties: [["inbox", inbox], ["created", created]] as [string, string][] })));
+  assert.deepEqual(inboxNotes(groups).map(({ title }) => title), ["c", "b", "a"]);
+});
+
+test("a patch is applied by bytes, and a byte order mark stays", () => {
+  assert.equal(patchedText("\uFEFFČaj\r\nx", { startByte: 7, endByte: 9, replacement: "\n" }), "\uFEFFČaj\nx");
 });

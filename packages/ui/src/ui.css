@@ -883,37 +883,73 @@ button.tcheck.done:hover:not(:disabled) { background: var(--color-accent-hover);
   .trow .tsrc { display: none; }
 }
 
-/* Inbox: captures grouped by source, newest first (docs/ui-spec.md). */
-.inbox-view { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.inbox-head { display: flex; align-items: flex-start; gap: 10px; }
-.inbox-head h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.01em; color: var(--ink); }
-.inbox-head .grow { flex: 1; }
-.inbox-sub { margin: 2px 0 0; font-size: 11px; color: var(--faint); }
-.inbox-group h3 {
-  display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 11px;
-  text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+/* Inbox: one box to write into, the captures by day (docs/ui-spec.md). */
+.inbox-view { display: grid; gap: var(--space-4); align-content: start; width: min(100%, 720px); margin-inline: auto; min-width: 0; }
+.inbox-head { display: flex; align-items: baseline; gap: var(--space-3); }
+.inbox-head h2 { margin: 0; font-size: var(--type-page); letter-spacing: -.02em; }
+.inbox-sub { margin: 0; font-size: var(--type-ui); color: var(--color-text-muted); }
+.inbox-capture {
+  display: flex; align-items: flex-end; gap: var(--space-3); padding: var(--space-2);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-surface);
 }
-.inbox-chip { text-transform: none; letter-spacing: 0; }
-.inbox-group-count { font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--faint); }
-.inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.inbox-row {
-  display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer;
-  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--panel-2);
+.inbox-capture:focus-within { border-color: var(--color-focus); box-shadow: 0 0 0 1px var(--color-focus); }
+.inbox-capture textarea { flex: 1; min-width: 0; min-height: 0; max-height: 40vh; padding: 6px var(--space-3); border: 0; outline: none; box-shadow: none; background: transparent; resize: none; font-family: inherit; font-size: var(--type-ui); line-height: 1.5; }
+.inbox-capture button { flex: none; }
+.inbox-status { display: flex; align-items: center; gap: var(--space-3); min-height: 28px; margin-block: calc(-1 * var(--space-2)); color: var(--color-text-secondary); font-size: var(--type-ui); }
+.inbox-status p { margin: 0; overflow-wrap: anywhere; }
+.inbox-day h3, .inbox-processed > summary { margin: 0 0 var(--space-2); font-size: var(--type-meta); font-weight: 600; color: var(--color-text-muted); }
+.inbox-processed > summary { cursor: pointer; min-height: 28px; align-content: center; }
+.inbox-processed .inbox-day { margin-top: var(--space-3); }
+.inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); overflow: hidden; }
+.inbox-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.inbox-row + .inbox-row { border-top: 1px solid var(--color-border); }
+.inbox-row:hover { background: var(--color-surface-2); }
+.inbox-row[aria-current] { background: var(--color-accent-soft); }
+.inbox-row[data-done] .inbox-title { color: var(--color-text-secondary); font-weight: 500; }
+.inbox-done {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; min-width: 0; min-height: 0; margin: 1px 0 0; padding: 0; position: relative;
+  border: 1.5px solid var(--color-border-strong); border-radius: 50%; background: transparent; color: transparent;
 }
-.inbox-row:hover { background: var(--accent-softer); }
-.inbox-row.selected { background: var(--accent-soft); border-color: var(--line-2); }
-.inbox-row-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+/* A finger needs more than the circle it sees. */
+button.inbox-done::after { content: ""; position: absolute; inset: -11px; }
+.inbox-done .icon { width: 13px; height: 13px; }
+button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--color-accent-soft); border-color: var(--color-accent-ink); color: var(--color-accent-ink); }
+.inbox-row[data-done] .inbox-done { border-color: transparent; background: var(--color-success-soft); color: var(--color-success); }
+.inbox-row-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .inbox-title {
-  justify-content: flex-start; height: auto; padding: 0; border-radius: 0; background: none;
-  color: var(--ink); font-size: 12.5px; font-weight: 600; text-align: left;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  justify-self: start; max-width: 100%; justify-content: flex-start; height: auto; min-height: 0; padding: 0; border-radius: 0; background: none;
+  color: var(--color-text); font-size: var(--type-ui); font-weight: 600; line-height: 1.45; text-align: start; overflow-wrap: anywhere; white-space: normal;
 }
-.inbox-title:hover:not(:disabled) { color: var(--accent-ink); filter: none; }
-.inbox-preview { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-created { flex: none; color: var(--faint); font-family: var(--mono); font-size: 10.5px; white-space: nowrap; }
-.inbox-process { flex: none; }
+.inbox-title:hover:not(:disabled) { color: var(--color-accent-ink); filter: none; }
+.inbox-preview { margin: 0; color: var(--color-text-secondary); font-size: var(--type-ui); line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.inbox-meta { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; color: var(--color-text-muted); font-size: var(--type-meta); }
+.inbox-actions { flex: none; display: flex; gap: var(--space-2); }
+.inbox-empty { display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); text-align: center; color: var(--color-text-secondary); font-size: var(--type-ui); }
+.inbox-empty > .icon { width: 36px; height: 36px; padding: 9px; border-radius: 50%; background: var(--color-success-soft); color: var(--color-success); }
+.inbox-empty p { margin: 0; max-width: 34em; }
+.inbox-empty b { display: block; color: var(--color-text); }
+.inbox-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.inbox-choices h4 { margin: var(--space-4) 0 var(--space-2); }
+.inbox-choices h4:first-child { margin-top: 0; }
+.inbox-choices .inbox-choice.inbox-choice { display: flex; gap: var(--space-2); }
+.inbox-choice input { flex: 1; width: auto; min-width: 0; }
+.inbox-choice button { flex: none; width: auto; }
+.inbox-choices > .ghost { margin-top: var(--space-3); }
+.inbox-summary dt { color: var(--color-text-muted); font-size: var(--type-meta); }
+.inbox-summary dd { margin: 0; }
+.inbox-sheet {
+  position: sticky; bottom: var(--space-2); display: grid; gap: var(--space-3); max-height: 62vh; overflow-y: auto; padding: var(--space-4);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--elevation-popover);
+}
+@media (max-width: 640px) {
+  .inbox-row { flex-wrap: wrap; }
+  .inbox-actions:has(> :nth-child(2)) { flex-basis: 100%; padding-inline-start: calc(22px + var(--space-3)); }
+  /* The phone's 44 px for every button would stretch the check and the title; both reach beyond what is seen instead. */
+  .inbox-row .inbox-done.inbox-done { width: 22px; height: 22px; min-width: 0; min-height: 0; }
+  .inbox-row .inbox-title.inbox-title { position: relative; min-height: 0; height: auto; }
+  .inbox-row .inbox-title.inbox-title::after { content: ""; position: absolute; inset: -11px 0; }
+}
 .ctx .ctx-hint { margin: 10px 0 0; font-size: 10.5px; color: var(--faint); }
-.inbox-act-field { display: grid; gap: 4px; margin-top: 10px; font-size: 11.5px; color: var(--muted); }
 .daily-convention {
   display: grid; gap: 8px; padding: 11px 12px; border: 1px solid var(--line);
   border-radius: var(--r-card); background: var(--accent-softer); color: var(--ink); font-size: 12px;
@@ -922,9 +958,6 @@ button.tcheck.done:hover:not(:disabled) { background: var(--color-accent-hover);
 .daily-jump { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .daily-jump label { display: grid; gap: 4px; font-size: 11.5px; color: var(--muted); }
 .daily-jump p { margin: 0; color: var(--accent-ink); font-size: 11.5px; }
-@media (max-width: 820px) {
-  .inbox-row { flex-wrap: wrap; }
-}
 
 /* Daily: one day in the editor, or every day in one column (docs/ui-spec.md, docs/ui-first-draft). */
 .daily-open span { flex: 1; }

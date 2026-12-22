@@ -273,10 +273,9 @@ const captureAndConvert = async (page, cycle) => {
   await page.locator(".sidebar-shortcuts .inbox-open").click({ timeout: 5000 });
   const inbox = page.locator("section.object-inbox");
   await inbox.waitFor({ timeout: 6000 });
-  await inbox.getByRole("button", { name: "Capture", exact: true }).click();
   await inbox.locator(".inbox-capture textarea").fill(`Long session ${cycle}\nConverted during the probe.`);
-  await inbox.getByRole("button", { name: "Save to inbox" }).click();
-  const row = inbox.locator('ul[aria-label="To process"] li[data-path]').last();
+  await inbox.getByRole("button", { name: "Save to Inbox" }).click();
+  const row = inbox.locator('ul[aria-label^="To process"] li[data-path]').last();
   await row.waitFor({ timeout: 6000 });
   await row.locator("[data-inbox-convert]").click();
   const dialog = page.getByRole("dialog", { name: /^Convert / });

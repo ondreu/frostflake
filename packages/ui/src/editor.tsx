@@ -1288,7 +1288,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       badge: inboxStatus.count ?? undefined,
       render: ({ showNote }) => (
         <InboxView host={host} canWrite={canWrite} refresh={filesVersion} objectTypes={objectShell ? objects.types : null} selectedPath={null}
-          onSelect={() => {}}
+          onSelect={() => {}} inlineDetails
           onOpen={(path) => { void openPath(path); showNote(); }}
           onProcessed={() => setFilesVersion((version) => version + 1)} />
       ),

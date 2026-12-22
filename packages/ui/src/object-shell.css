@@ -17,8 +17,6 @@ dialog.object-dialog .seg { margin: 8px 0; }
 .schema-rename, .schema-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .schema-rename { grid-column: 1 / -1; }
 .schema-add input { flex: 1 1 160px; }
-.inbox-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.inbox-processed > summary { cursor: pointer; margin: 8px 0; color: var(--ink-2); }
 .object-picker { list-style: none; margin: 8px 0 0; padding: 0; max-height: 50dvh; overflow: auto; }
 .object-picker small { margin-left: auto; color: var(--muted); }
 .objects-panel.dropping { outline: 2px dashed var(--color-accent-ink); outline-offset: -4px; border-radius: var(--radius-card); }

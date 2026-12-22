@@ -10,6 +10,7 @@
 // them through the host's property patch helper, so every other byte of
 // the note is kept. A move plan names the new path only.
 
+import { plainSnippet } from "./display-copy.ts";
 import type { Json, PropertyEdit } from "./host";
 
 export type ProcessingMode = "flag" | "replace" | "move" | "archive";
@@ -38,8 +39,10 @@ export type InboxNote = {
   source: string;
   /** The `created` property as text, or "" when the note has none. */
   created: string;
-  /** The first body line, for the row's preview. */
+  /** The first body line, for a task made from it. */
   preview: string;
+  /** The text under the title, for the list. */
+  excerpt: string;
 };
 
 export type InboxGroup = { source: string; notes: InboxNote[] };
@@ -124,6 +127,7 @@ export function toInboxNote(candidate: InboxCandidate): InboxNote | null {
     source,
     created: scalarText(property(candidate.properties, "created")),
     preview: candidate.source === undefined ? "" : previewLine(candidate.source),
+    excerpt: candidate.source === undefined ? "" : captureExcerpt(candidate.source, inboxTitle(candidate.path)),
   };
 }
 
@@ -140,6 +144,11 @@ function newestFirst(a: InboxNote, b: InboxNote): number {
   }
   if (a.path === b.path) return 0;
   return a.path < b.path ? 1 : -1;
+}
+
+/** All captures in one list, newest first. */
+export function inboxNotes(groups: readonly InboxGroup[]): InboxNote[] {
+  return groups.flatMap((group) => group.notes).sort(newestFirst);
 }
 
 /** The captures grouped by source; each group newest first, groups by their newest note. */
@@ -278,4 +287,53 @@ export function capturePath(folder: string, name: string, number: number): strin
   const file = number <= 1 ? `${name}.md` : `${name} ${number}.md`;
   const clean = folder.trim().replace(/^\/+|\/+$/g, "");
   return clean ? `${clean}/${file}` : file;
+}
+
+/** The text of a capture under its title, as plain words for the list. */
+export function captureExcerpt(source: string, title: string): string {
+  const same = (line: string) => line.replace(/^#+\s*/, "").trim().toLowerCase() === title.trim().toLowerCase();
+  const lines = captureBody(source).split(/\r\n|\n/);
+  const first = lines.findIndex((line) => line.trim());
+  if (first >= 0 && same(lines[first])) lines.splice(0, first + 1);
+  return plainSnippet(lines.join("\n"), 180);
+}
+
+export type DayGroup<T> = { day: "today" | "yesterday" | "week" | "earlier" | "undated"; items: T[] };
+
+/** The local day of a `created` value: a date as it stands, a time in this time zone. */
+function localDay(created: string): Date | null {
+  const date = created.match(/^(\d{4})-(\d{2})-(\d{2})(.*)$/);
+  if (!date) return null;
+  const day = date[4] ? new Date(created.replace(" ", "T")) : new Date(+date[1], +date[2] - 1, +date[3]);
+  return Number.isNaN(day.getTime()) ? null : new Date(day.getFullYear(), day.getMonth(), day.getDate());
+}
+
+/** Items by when they were captured, in the order given; empty groups are left out. */
+export function byDay<T extends { created: string }>(items: readonly T[], now: Date): DayGroup<T>[] {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const groups: DayGroup<T>[] = (["today", "yesterday", "week", "earlier", "undated"] as const).map((day) => ({ day, items: [] }));
+  for (const item of items) {
+    const day = localDay(item.created);
+    const age = day ? Math.round((today.getTime() - day.getTime()) / 86_400_000) : null;
+    groups[age === null ? 4 : age <= 0 ? 0 : age === 1 ? 1 : age < 7 ? 2 : 3].items.push(item);
+  }
+  return groups.filter((group) => group.items.length > 0);
+}
+
+/** A time of day for today's and yesterday's captures, else the date; "" when there is nothing to say. */
+export function capturedWhen(created: string, group: DayGroup<unknown>["day"]): string {
+  const day = localDay(created);
+  if (!day) return "";
+  if (group === "today" || group === "yesterday") {
+    return /^\d{4}-\d{2}-\d{2}[T ]\d/.test(created)
+      ? new Date(created.replace(" ", "T")).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }) : "";
+  }
+  return day.toLocaleDateString("en", group === "week" ? { weekday: "long" } : { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** The text a byte patch leaves. */
+export function patchedText(source: string, patch: { startByte: number; endByte: number; replacement: string }): string {
+  const bytes = new TextEncoder().encode(source);
+  const text = new TextDecoder("utf-8", { ignoreBOM: true });
+  return text.decode(bytes.slice(0, patch.startByte)) + patch.replacement + text.decode(bytes.slice(patch.endByte));
 }

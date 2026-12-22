@@ -205,7 +205,13 @@ filter or turns the inbox off and hides it. Processing a capture follows a
 setting: add `processed: true` (default; keeps the source in `inbox`),
 replace the source with `inbox: processed`, or move the note to a folder. Captures come from
 agents now, and later from a phone quick-capture (in the app and as a widget)
-and a web clipper. Agents write them with the MCP tool `capture` (title, body,
+and a web clipper. The view is the
+same in a folder notebook and in an object notebook: one box that is always
+there (Enter saves, Shift+Enter makes a new line, unsaved text stays), then
+the captures by day, each with a round check at its start that processes it,
+and Undo beside the message. The other choices are one step away: Convert to…
+and Append to… on the row in an object notebook; a task, a note or a folder
+in the context panel (under the list on a phone) in a folder notebook. Agents write them with the MCP tool `capture` (title, body,
 source, folder, tags), which creates `<folder>/<title>.md` (folder `Inbox` by
 default) with `inbox: <source>`, `created` (UTC), and `tags` when given.
 
