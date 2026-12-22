@@ -504,6 +504,7 @@ fn a_flow_style_or_quoted_file_is_edited_and_an_unsafe_one_refused() {
 fn an_edit_that_changes_nothing_has_no_patch() {
     for json in [
         json!({"view": 0}),
+        json!({"view": 0, "groupOrder": []}),
         json!({"view": 0, "name": "One", "dateField": "note.due", "kind": "calendar"}),
         json!({"view": 1, "limit": null, "filters": null, "sort": [], "image": null}),
     ] {
@@ -534,7 +535,6 @@ fn edits_keep_comments_unknown_keys_and_line_endings() {
         json!({"limit": 5}),
         json!({"filters": {"and": ["a"]}}),
         json!({"groupOrder": ["x", null, 3]}),
-        json!({"groupOrder": []}),
         json!({"coverImage": "note.c", "imageFit": "contain"}),
         json!({"summaries": {"note.a": "Sum"}}),
         json!({"formulas": {"f": "1"}}),
@@ -621,4 +621,14 @@ fn what_one_view_cannot_show_is_not_said_of_the_others() {
         Base::parse("views:\n  - type: table\n    name: A\n  - type: map\n    name: B\n").unwrap();
     assert!(base.query(0, &[], 0).unsupported.is_empty());
     assert_eq!(base.query(1, &[], 0).unsupported, ["the map view type"]);
+}
+
+#[test]
+fn an_empty_group_order_removes_the_key_instead_of_hiding_every_note() {
+    let edit: ViewEdit = serde_json::from_value(json!({ "view": 0, "groupOrder": [] })).unwrap();
+    let after = apply(SOURCE, &plan_view_edit(SOURCE, &edit).unwrap());
+    assert_eq!(
+        after,
+        SOURCE.replace("    groupOrder:\n      - status\n", "")
+    );
 }

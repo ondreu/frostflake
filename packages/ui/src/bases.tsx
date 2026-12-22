@@ -288,7 +288,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         <div className="bv-tablist" role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
           event.preventDefault();
-          const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+          const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]"));
           const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
           const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
             : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;

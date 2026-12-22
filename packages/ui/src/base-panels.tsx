@@ -284,7 +284,7 @@ export function GroupPanel({ result, choices, change }: PanelProps) {
       {groupBy && <>
         <Reorder label={t("bases.groups", "Groups")} items={shown.map((key) => ({ id: JSON.stringify(key), text: keyText(key), node: kind === "choice" && key ? <Pill value={String(key)} /> : <span>{keyText(key)}</span> }))}
           onMove={(ids) => void change({ groupOrder: ids.map((id) => JSON.parse(id) as Json) })}
-          onHide={(id) => void change({ groupOrder: shown.filter((key) => JSON.stringify(key) !== id) })} />
+          onHide={shown.length < 2 ? undefined : (id) => void change({ groupOrder: shown.filter((key) => JSON.stringify(key) !== id) })} />
         {hidden.length > 0 && <Hidden items={hidden.map((key) => ({ id: JSON.stringify(key), node: <span>{keyText(key)}</span>, text: keyText(key) }))}
           onShow={(id) => void change({ groupOrder: [...shown, JSON.parse(id) as Json] })} />}
         {groupOrder && <div className="bv-line"><button type="button" className="ghost" onClick={() => void change({ groupOrder: null })}>
@@ -316,7 +316,7 @@ function Reorder({ label, items, onMove, onHide, extra }: {
   };
   function drag(event: PointerEvent<HTMLButtonElement>) {
     if (held === null || !list.current) return;
-    const rows = [...list.current.children] as HTMLElement[];
+    const rows = Array.from(list.current.children) as HTMLElement[];
     const at = rows.findIndex((row) => { const box = row.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
     const from = ids.indexOf(held);
     const to = at < 0 ? rows.length : at;

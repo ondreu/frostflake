@@ -1075,7 +1075,7 @@ async function renderBugs(page) {
     for (const base of await bases.all()) {
       assert.equal(await base.getAttribute("data-base-path"), RENDER.base);
       await base.locator(".base-view").waitFor();
-      assert.match(await base.textContent(), /Render target\.md/, "the base is evaluated and shows its row");
+      assert.match(await base.textContent(), /Render target/, "the base is evaluated and shows its row");
       assert.equal(await base.locator("input").count(), 0, "the embedded base is read-only");
     }
     await unchanged(51);

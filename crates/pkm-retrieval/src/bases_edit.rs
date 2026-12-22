@@ -948,8 +948,10 @@ fn edited(source: &str, edit: &ViewEdit) -> Result<String, String> {
         }
     }
     if let Some(groups) = &edit.group_order {
+        // No group at all would hide every note; an empty list clears the key.
         let node = groups
             .as_ref()
+            .filter(|groups| !groups.is_empty())
             .map(|groups| Node::List(groups.iter().map(Node::from_json).collect()));
         text = set(&text, &of("groupOrder"), node.as_ref())?;
     }

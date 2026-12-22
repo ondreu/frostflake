@@ -149,7 +149,7 @@ export function ChoiceEditor({ name, options, value, onSave }: {
 /** Up and down move between the rows of a list, from its search field too. */
 function arrows(event: KeyboardEvent<HTMLElement>) {
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-  const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("input, button")];
+  const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, button"));
   const at = stops.indexOf(document.activeElement as HTMLElement);
   const next = stops[at + (event.key === "ArrowDown" ? 1 : -1)];
   if (next) { event.preventDefault(); next.focus(); }
