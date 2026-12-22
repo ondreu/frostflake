@@ -323,7 +323,7 @@ try {
   await page.goto(url);
   await page.getByRole("button", { name: "New notebook" }).waitFor();
   await page.getByRole("button", { name: "Import notes…" }).click();
-  await page.getByRole("heading", { name: "Import notes…" }).waitFor();
+  await page.getByRole("heading", { name: "Import notes" }).waitFor();
   const importText = await page.locator("[data-import-wizard]").textContent();
   assert.doesNotMatch(importText, /UNAVAILABLE|available in the desktop app/);
   await page.getByRole("button", { name: "Choose folder…" }).waitFor();

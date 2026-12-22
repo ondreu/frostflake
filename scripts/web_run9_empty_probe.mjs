@@ -189,7 +189,7 @@ try {
   async function secondImport() {
     await second.goto(url);
     await second.getByRole("button", { name: "Import notes…" }).click();
-    await second.getByRole("heading", { name: "Import notes…" }).waitFor();
+    await second.getByRole("heading", { name: "Import notes" }).waitFor();
     const chooser = second.waitForEvent("filechooser");
     await second.getByRole("button", { name: "Choose folder…" }).click();
     await (await chooser).setFiles(join(scratch, "Import source"));

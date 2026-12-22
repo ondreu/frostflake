@@ -753,9 +753,13 @@ struct ImportAttachment {
     note_path: Option<String>,
 }
 
-/// Read-only import preview. The tool never runs an import: an agent shows
-/// the counts, exact destination and named limits to the user, and the user
-/// runs the import in the app.
+#[derive(Deserialize, JsonSchema)]
+struct SuggestImportTypes {
+    /// A source folder or a Notion export .zip, read only.
+    source: String,
+}
+
+/// Read-only import preview: the counts, the exact plan and its `plan_id`.
 #[derive(Deserialize, JsonSchema)]
 struct PreviewImport {
     /// A source folder or a Notion export .zip, read only.
@@ -763,6 +767,109 @@ struct PreviewImport {
     /// When given, also preview the exact destination and planned files.
     /// An existing destination is refused; nothing is written.
     destination: Option<String>,
+    /// Turn the notes into objects with these types (start from
+    /// suggest_import_types). Omit to keep every note as it is.
+    choices: Option<imports::objects::Choices>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ApplyImport {
+    /// The source of the previewed import.
+    source: String,
+    /// The new folder of the previewed import. It must not exist.
+    destination: String,
+    /// The same choices as in the preview; omit them if it had none.
+    choices: Option<imports::objects::Choices>,
+    /// `plan_id` from preview_import. A plan that would now come out
+    /// different is refused.
+    plan_id: String,
+}
+
+/// What the person answers when a client asks them about an import.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+struct ApproveImport {
+    /// Import these notes into the new folder
+    approve: bool,
+}
+rmcp::elicit_safe!(ApproveImport);
+
+/// At most this many entries of a list go to an agent; the total goes with it.
+const IMPORT_LIST: usize = 100;
+
+fn import_plan(
+    source: &str,
+    destination: &str,
+    choices: Option<&imports::objects::Choices>,
+) -> Result<imports::ImportPlan, imports::ImportError> {
+    let (from, to) = (Path::new(source), Path::new(destination));
+    match choices {
+        Some(choices) => imports::plan_objects(from, to, choices),
+        None => imports::plan_import(from, to),
+    }
+}
+
+fn import_result(
+    code: &str,
+    result: Result<Value, imports::ImportError>,
+) -> Result<CallToolResult, ErrorData> {
+    Ok(match result {
+        Ok(value) => CallToolResult::structured(value),
+        Err(error) => CallToolResult::structured_error(json!({
+            "error": code,
+            "message": error.to_string(),
+        })),
+    })
+}
+
+/// Names one exact plan: every file, its place and every change in it.
+fn import_plan_id(plan: &imports::ImportPlan) -> String {
+    let json = serde_json::to_vec(plan).expect("a plan serializes");
+    format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&json))
+}
+
+/// Cuts the long lists of a value an agent reads, saying how long they were.
+fn shorten(value: &mut Value, lists: &[&str]) {
+    match value {
+        Value::Object(map) => {
+            for name in lists {
+                if let Some(Value::Array(items)) = map.get_mut(*name) {
+                    let total = items.len();
+                    items.truncate(IMPORT_LIST);
+                    if total > IMPORT_LIST {
+                        map.insert(format!("{name}_total"), json!(total));
+                    }
+                }
+            }
+            for item in map.values_mut() {
+                shorten(item, lists);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| shorten(item, lists)),
+        _ => {}
+    }
+}
+
+const IMPORT_LISTS: [&str; 6] = [
+    "files",
+    "skipped",
+    "broken_links",
+    "paths",
+    "undecided",
+    "unsure",
+];
+
+/// The kinds of thing in a source, as the app suggests them.
+fn suggest_import_json(source: &str) -> Result<Value, imports::ImportError> {
+    let (probe, suggestions) = imports::suggest(Path::new(source))?;
+    let choices = suggestions.as_suggested();
+    let mut result = json!({
+        "probe": probe,
+        "suggestions": suggestions,
+        "choices": choices,
+    });
+    shorten(&mut result, &IMPORT_LISTS);
+    shorten(&mut result, &["sure"]);
+    Ok(result)
 }
 
 /// The shared, testable core of `preview_import`: a probe and, optionally,
@@ -770,14 +877,43 @@ struct PreviewImport {
 fn preview_import_json(
     source: &str,
     destination: Option<&str>,
+    choices: Option<&imports::objects::Choices>,
 ) -> Result<Value, imports::ImportError> {
-    let from = Path::new(source);
-    let detected = imports::probe(from)?;
+    let detected = imports::probe(Path::new(source))?;
     let mut result = json!({ "probe": detected });
     if let Some(target) = destination {
-        result["plan"] = json!(imports::plan_import(from, Path::new(target))?);
+        let plan = import_plan(source, target, choices)?;
+        result["plan_id"] = json!(import_plan_id(&plan));
+        result["plan"] = json!(plan);
+        // The agent sent them; the plan id covers them.
+        result["plan"]
+            .as_object_mut()
+            .map(|plan| plan.remove("choices"));
     }
+    shorten(&mut result, &IMPORT_LISTS);
     Ok(result)
+}
+
+/// The question put to the person before an import writes anything: the
+/// plan's own counts, folders and type names, in the app's words.
+fn import_question(plan: &imports::ImportPlan) -> String {
+    let mut text = format!(
+        "Import a copy of {} and {} from “{}” into the new folder “{}”? The original is not changed.",
+        imports::counted(plan.counts.notes, "note"),
+        imports::counted(plan.counts.attachments, "other file"),
+        plan.source,
+        plan.destination
+    );
+    if let Some(objects) = &plan.objects {
+        let types: Vec<String> = objects
+            .types
+            .iter()
+            .map(|kind| format!("{} {}", kind.notes, kind.plural))
+            .chain([imports::counted(objects.plain_notes, "plain note")])
+            .collect();
+        text.push_str(&format!(" The notes become: {}.", types.join(", ")));
+    }
+    text
 }
 
 /// A tool argument as parsed, with the JSON the client sent kept beside it,
@@ -3210,6 +3346,7 @@ impl Server {
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("import_attachment");
+            tool_router.remove_route("apply_import");
             tool_router.remove_route("edit_note");
             tool_router.remove_route("restore_version");
             tool_router.remove_route("add_comment");
@@ -3239,6 +3376,9 @@ impl Server {
         }
         if !hearth_read_scope_allowed(&vault) {
             for name in [
+                // They read and write outside the client's folders.
+                "suggest_import_types",
+                "apply_import",
                 "list_chats",
                 "read_chat",
                 "append_chat_reply",
@@ -3253,6 +3393,7 @@ impl Server {
             }
         } else if !hearth_write_scope_allowed(&vault, allow_write) {
             for name in [
+                "apply_import",
                 "append_chat_reply",
                 "add_home_card",
                 "update_home_card",
@@ -6846,16 +6987,31 @@ impl Server {
         vault_result(result)
     }
 
+    /// The kinds of thing in a source, with reasons, for the person to go
+    /// through with an agent before anything is planned.
+    #[tool(
+        description = "Find the kinds of thing in notes to import (books, people, meetings, or the source's own kinds) from folders, frontmatter, tags, links and file names. Each suggested type has an id, reasons with counts, example notes, sure and unsure notes, properties (from the notes, to the type) and ways to split it. Also returns ready `choices` for preview_import: change, merge (same name), split (a part), rename or remove types there. Notes that fit two types are listed as undecided and stay plain notes. Go through the suggestions with the person. Read-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn suggest_import_types(
+        &self,
+        Parameters(input): Parameters<SuggestImportTypes>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let result = tokio::task::spawn_blocking(move || suggest_import_json(&input.source))
+            .await
+            .map_err(|_| ErrorData::internal_error("Import suggestion task failed", None))?;
+        import_result("suggest_failed", result)
+    }
+
     /// Preview an import read-only: detect the source (Obsidian vault,
     /// plain Markdown folder, Notion Markdown/CSV export folder or .zip,
     /// Bear-style export), count notes, attachments, folders, frontmatter
     /// and links that will resolve or break, and name the limits. With a
-    /// `destination`, also return the exact plan, its destination and every
-    /// file that will be skipped or changed. This tool NEVER runs an import
-    /// and never writes; the destination must not exist. Use the app to run
-    /// a previewed plan, then delete the one new destination folder to undo.
+    /// `destination`, also return the exact plan: every file, its place and
+    /// its changes, and with `choices` the types the notes become. It never
+    /// writes; the destination must not exist.
     #[tool(
-        description = "Read-only import preview: probe a source (Obsidian vault, Markdown folder, Notion export zip/folder, Bear export) and optionally plan into an exact, non-existing destination. Returns counts, skipped files with reasons, named limits and every planned change. Never imports, never writes.",
+        description = "Read-only import preview: probe a source (Obsidian vault, Markdown folder, Notion export zip/folder, Bear export) and optionally plan into an exact, non-existing destination, keeping notes as they are or turning them into objects with `choices` from suggest_import_types. Returns counts, skipped files with reasons, named limits, every planned change (long lists are cut at 100 and carry a _total) and a plan_id. Never imports, never writes. The person runs the import in the app, or approves apply_import.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_import(
@@ -6863,17 +7019,95 @@ impl Server {
         Parameters(input): Parameters<PreviewImport>,
     ) -> Result<CallToolResult, ErrorData> {
         let result = tokio::task::spawn_blocking(move || {
-            preview_import_json(&input.source, input.destination.as_deref())
+            preview_import_json(
+                &input.source,
+                input.destination.as_deref(),
+                input.choices.as_ref(),
+            )
         })
         .await
         .map_err(|_| ErrorData::internal_error("Import preview task failed", None))?;
-        match result {
-            Ok(value) => Ok(CallToolResult::structured(value)),
-            Err(error) => Ok(CallToolResult::structured_error(json!({
-                "error": "preview_failed",
-                "message": error.to_string(),
-            }))),
+        import_result("preview_failed", result)
+    }
+
+    /// Writes a previewed import into its one new folder, once the person
+    /// has said yes to the server's own question. An agent's word is not an
+    /// approval: a client that cannot ask the person cannot import.
+    #[tool(
+        description = "Import previewed notes into the one new folder of the plan. The person is asked to approve it by their client, with the counts and the folder; without that approval, or in a client that cannot ask, nothing is written and the person can run the same import in the app. The source is only read. A plan_id that no longer matches is refused. The new notebook has a report listing every file and change; undo is deleting the new folder.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_import(
+        &self,
+        Parameters(input): Parameters<ApplyImport>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let refused = |code: &str, message: &str| {
+            Ok(CallToolResult::structured_error(json!({
+                "error": code,
+                "message": message,
+            })))
+        };
+        if !self.allow_write {
+            return refused("read_only", "This client may not write.");
         }
+        let planned = tokio::task::spawn_blocking(move || {
+            import_plan(&input.source, &input.destination, input.choices.as_ref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Import plan task failed", None))?;
+        let plan = match planned {
+            Ok(plan) => plan,
+            Err(error) => return import_result("apply_failed", Err(error)),
+        };
+        if import_plan_id(&plan) != input.plan_id {
+            return refused(
+                "stale_plan",
+                "The source or the choices changed since the preview. Preview the import again.",
+            );
+        }
+        match context
+            .peer
+            .elicit_with_timeout::<ApproveImport>(
+                import_question(&plan),
+                Some(std::time::Duration::from_secs(600)),
+            )
+            .await
+        {
+            Ok(Some(ApproveImport { approve: true })) => {}
+            Ok(_)
+            | Err(
+                rmcp::service::ElicitationError::UserDeclined
+                | rmcp::service::ElicitationError::UserCancelled,
+            ) => return refused("not_approved", "The person did not approve the import."),
+            Err(_) => {
+                return refused(
+                    "approval_unavailable",
+                    "This client could not ask the person to approve the import, so nothing was written. They can run it in the app: Import notes, with the same source.",
+                );
+            }
+        }
+        // Plans again and compares, so what was approved is what is written.
+        let result = tokio::task::spawn_blocking(move || {
+            let run = imports::run_import(&plan)?;
+            let mut result = json!({
+                "destination": run.destination,
+                "notes_written": run.notes_written,
+                "attachments_written": run.attachments_written,
+                "skipped": run.skipped,
+                "report_path": run.report_path,
+                "changes_path": plan.objects.map(|objects| objects.changes_path),
+            });
+            shorten(&mut result, &IMPORT_LISTS);
+            Ok(result)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Import task failed", None))?;
+        import_result("apply_failed", result)
     }
 
     #[tool(
@@ -8819,15 +9053,52 @@ mod tests {
         std::fs::write(source.join("Poznámka.md"), "# A\n").unwrap();
         let free = root.path().join("free");
         let value =
-            preview_import_json(source.to_str().unwrap(), Some(free.to_str().unwrap())).unwrap();
+            preview_import_json(source.to_str().unwrap(), Some(free.to_str().unwrap()), None)
+                .unwrap();
         assert_eq!(value["probe"]["counts"]["notes"], 1);
         assert_eq!(value["plan"]["destination"], free.to_str().unwrap());
         assert!(!free.exists(), "a preview must never write");
         std::fs::create_dir_all(&free).unwrap();
         assert!(
-            preview_import_json(source.to_str().unwrap(), Some(free.to_str().unwrap()),).is_err()
+            preview_import_json(source.to_str().unwrap(), Some(free.to_str().unwrap()), None)
+                .is_err()
         );
         assert_eq!(std::fs::read_dir(&free).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn import_types_are_suggested_and_previewed_with_one_plan_id() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir_all(source.join("Books")).unwrap();
+        for n in 0..150 {
+            std::fs::write(source.join(format!("Books/{n}.md")), "Text\n").unwrap();
+        }
+        let from = source.to_str().unwrap();
+        let found = suggest_import_json(from).unwrap();
+        let book = &found["suggestions"]["types"][0];
+        assert_eq!(book["name"], "Book");
+        assert_eq!(book["sure"].as_array().unwrap().len(), IMPORT_LIST);
+        assert_eq!(book["sure_total"], 150);
+        let choices: imports::objects::Choices =
+            serde_json::from_value(found["choices"].clone()).unwrap();
+        let free = root.path().join("free");
+        let to = free.to_str().unwrap();
+        let value = preview_import_json(from, Some(to), Some(&choices)).unwrap();
+        assert_eq!(value["plan"]["objects"]["types"][0]["notes"], 150);
+        assert!(value["plan"]["files_total"].as_u64().unwrap() > 150);
+        let again = preview_import_json(from, Some(to), Some(&choices)).unwrap();
+        assert_eq!(value["plan_id"], again["plan_id"]);
+        let kept = preview_import_json(from, Some(to), None).unwrap();
+        assert_ne!(value["plan_id"], kept["plan_id"]);
+        std::fs::write(source.join("Books/1.md"), "[[2]] changed\n").unwrap();
+        let plan = import_plan(from, to, Some(&choices)).unwrap();
+        let question = import_question(&plan);
+        assert!(
+            question.contains("150 Books") && question.contains(to),
+            "{question}"
+        );
+        assert!(!free.exists(), "nothing was written");
     }
 
     /// The resource is the committed document, not a copy that can drift,

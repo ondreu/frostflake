@@ -15,17 +15,46 @@ export type Counts = {
 };
 
 export type Skip = { path: string; reason: string };
-export type PlannedFile = { source: string; destination: string; kind: string; changed: boolean; changes: string[] };
+export type PlannedFile = { source: string; destination: string; kind: string; changed: boolean; changes: string[]; object_type?: string };
 export type Probe = { source: string; kind: SourceKind; counts: Counts; skipped: Skip[]; limits: string[] };
 export type Plan = {
   source: string; destination: string; kind: SourceKind; counts: Counts;
   skipped: Skip[]; limits: string[]; files: PlannedFile[];
   broken_links: string[]; report_path: string;
+  choices?: Choices; objects?: ObjectsPlan;
 };
 export type Preview = { probe: Probe; plan?: Plan };
 export type RunResult = {
   destination: string; notes_written: number; attachments_written: number;
-  skipped: Skip[]; report_path: string; report_text: string;
+  skipped: Skip[]; report_path: string; report_text: string; changes_text?: string;
+};
+
+export type ReasonKind = "property" | "category" | "folder" | "tag" | "name" | "properties" | "link" | "list";
+export type Reason = { kind: ReasonKind; value: string; notes: number };
+export type PropertyMap = { from: string; to: string | null; kind: string; notes: number; choices?: string[] };
+export type Part = { id: string; label: string; name: string; plural: string; notes: number };
+export type Split = { by: "folder" | "property" | "tag"; property?: string; parts: Part[] };
+/** A kind of thing the core found in the notes. */
+export type Suggestion = {
+  id: string; name: string; plural: string; icon: string; built_in: boolean; recommended: boolean;
+  reasons: Reason[]; sure: string[]; unsure: string[]; examples: string[];
+  properties: PropertyMap[]; splits?: Split[];
+};
+export type Undecided = { path: string; could_be: string[] };
+export type Suggestions = { types: Suggestion[]; undecided: Undecided[]; notes: number; plain: number };
+export type Suggested = { probe: Probe; suggestions: Suggestions };
+
+export type From = { suggestion: string; part?: string; include_unsure?: boolean };
+export type PropertyChoice = { from: string; to: string | null; kind?: string };
+export type TypeChoice = { name: string; plural?: string; icon?: string; from: From[]; properties?: PropertyChoice[] };
+/** What the person decided; the core plans from this and nothing else. */
+export type Choices = { types: TypeChoice[]; notes?: Record<string, string | null> };
+
+export type PlannedType = { name: string; plural: string; icon: string; notes: number; properties: PropertyMap[] };
+export type Notice = { kind: string; paths: string[] };
+export type ObjectsPlan = {
+  types: PlannedType[]; plain_notes: number; added: number; links_updated: number;
+  notices: Notice[]; changes_path: string;
 };
 
 /** The only operations the UI is allowed to ask a host to perform. */
@@ -38,11 +67,14 @@ export interface ImportHost {
   sourceNeedsPicker?: boolean;
   /** `vault` selects the browser-storage wording; `folder` (default) is desktop. */
   destinationKind?: "folder" | "vault";
-  /** Read-only: never writes, never runs the import. */
-  preview(source: string, destination?: string): Promise<Preview>;
-  /** Writes only into the given, not-yet-existing destination. */
-  run(source: string, destination: string): Promise<RunResult>;
-  /** Opens the new destination as a vault after the run. */
+  /** Read-only: what the source is and the kinds of thing in it. Refuses a
+   *  destination that cannot be used, before the person answers anything. */
+  suggest(source: string, destination: string): Promise<Suggested>;
+  /** Read-only: the exact plan. Without choices, notes stay as they are. */
+  preview(source: string, destination: string, choices?: Choices): Promise<Preview>;
+  /** Writes the previewed plan into the given, not-yet-existing destination. */
+  run(source: string, destination: string, onProgress?: (done: number, total: number) => void): Promise<RunResult>;
+  /** Opens the new destination after the run. */
   open?(destination: string): Promise<void>;
 }
 
@@ -65,35 +97,94 @@ export function sourceLabel(kind: SourceKind): string {
   }
 }
 
-export function countSummary(counts: Counts): string {
-  return t("import.counts",
-    "{notes} notes, {attachments} attachments, {folders} folders, {frontmatter} with frontmatter, {resolved} links resolve, {broken} links break, {skipped} skipped",
-    { ...counts, resolved: counts.links_resolved, broken: counts.links_broken });
+/** "1 note", "3 notes": the two forms are separate messages. */
+export function noteCount(count: number): string {
+  return count === 1 ? t("import.note.one", "1 note") : t("import.note.many", "{count} notes", { count: count.toLocaleString("en") });
+}
+
+/** What the picked source holds, in one sentence. */
+export function foundSummary(probe: Probe): string {
+  const { counts } = probe;
+  return t("import.found", "{kind}: {notes} and {files}.", {
+    kind: sourceLabel(probe.kind), notes: noteCount(counts.notes),
+    files: counts.attachments === 1 ? t("import.file.one", "1 other file")
+      : t("import.file.many", "{count} other files", { count: counts.attachments.toLocaleString("en") }),
+  });
+}
+
+/** Why the core thinks notes are one kind of thing. */
+export function reasonText({ kind, value, notes }: Reason): string {
+  const values = { count: notes.toLocaleString("en"), value };
+  switch (kind) {
+    case "property": return t("import.reason.property", "{count} say “{value}”", values);
+    case "category": return t("import.reason.category", "{count} have “{value}”", values);
+    case "folder": return t("import.reason.folder", "{count} in the folder “{value}”", values);
+    case "tag": return t("import.reason.tag", "{count} tagged #{value}", values);
+    case "name":
+      if (!value) return t("import.reason.day", "{count} named after a day", values);
+      if (value === "@") return t("import.reason.at", "{count} with a name that starts with @", values);
+      return t("import.reason.name", "{count} with “{value}” in the name", values);
+    case "properties": return t("import.reason.properties", "{count} with {value}", values);
+    case "link": return t("import.reason.link", "{count} linked from other notes as {value}", values);
+    case "list": return t("import.reason.list", "{count} listed in “{value}”", values);
+  }
+}
+
+/** Why a file was left out, in words. */
+export function skipReason(reason: string): string {
+  switch (reason) {
+    case "hidden_or_system": return t("import.skip.hidden", "hidden or system file");
+    case "symlink": return t("import.skip.symlink", "a shortcut to another place");
+    case "too_deep": return t("import.skip.deep", "too many folders deep");
+    case "too_large": return t("import.skip.large", "too large");
+    case "file_limit": return t("import.skip.files", "over the number of files one import takes");
+    case "size_limit": return t("import.skip.size", "over the size one import takes");
+    case "unreadable": return t("import.skip.unreadable", "it could not be read");
+    case "not_a_file": return t("import.skip.notFile", "not an ordinary file");
+    default: return reason;
+  }
 }
 
 /** Every skip is named, with its reason, in the preview and in the report. */
 export function skipLines(items: Skip[]): string[] {
-  return items.map((item) => `${item.path} — ${item.reason}`);
+  return items.map((item) => `${item.path} — ${skipReason(item.reason)}`);
 }
 
-/** Every changed file is named with the reason the byte was rewritten. */
+/** Every changed file is named with what changes in it. A move is said once
+ *  for all of them, not on every line. */
 export function changeLines(files: PlannedFile[]): string[] {
-  return files.filter((file) => file.changed)
-    .map((file) => `${file.destination} — ${file.changes.join("; ")}`);
+  return files.flatMap((file) => {
+    const changes = file.changes.filter((change) => change !== "moved");
+    return changes.length ? [`${file.destination} — ${changes.join("; ")}`] : [];
+  });
+}
+
+/** What needs a look after the import: a short title and what it means. */
+export function noticeText(kind: string): [title: string, detail: string] {
+  switch (kind) {
+    case "unreadable_properties": return [t("import.notice.unreadable", "Notes with broken properties"),
+      t("import.notice.unreadableHint", "Their properties cannot be changed safely. They stay plain notes, exactly as they are.")];
+    case "folder_queries": return [t("import.notice.queries", "Dataview queries to check"),
+      t("import.notice.queriesHint", "These notes ask for a folder, a type or a property that gets a new name. The queries stay as written.")];
+    case "folder_views": return [t("import.notice.views", "Views to check"),
+      t("import.notice.viewsHint", "These views filter by a folder, a type or a property that gets a new name. The filters stay as written.")];
+    case "property_kept": return [t("import.notice.kept", "Properties that keep their old name"),
+      t("import.notice.keptHint", "The new name is already used in these notes.")];
+    case "not_text": return [t("import.notice.notText", "Notes that cannot be read as text"),
+      t("import.notice.notTextHint", "They are kept as files.")];
+    default: return [t("import.notice.links", "Links to check"),
+      t("import.notice.linksHint", "Some links in these files cannot follow what they point at.")];
+  }
 }
 
 export const UNAVAILABLE = t("import.unavailable",
   "Import is not available in this app build.");
 
-/** Browser-vault wording; desktop keeps the folder wording as the default. */
-export const NEW_VAULT = t("import.newVault", "New vault name");
-export const INTRO_VAULT = t("import.introVault",
-  "Preview before you write. The source is never changed; everything lands in one new vault in this browser.");
-export function exactVault(name: string): string {
-  return t("import.exactVault", "New vault: {name}", { name });
-}
-export function doneVault(run: RunResult): string {
-  return t("import.doneVault",
-    "Wrote {notes} notes and {attachments} attachments. Report: {report}. Undo by deleting the new vault in this browser.",
-    { notes: run.notes_written, attachments: run.attachments_written, report: run.report_path });
+export function doneText(run: RunResult): string {
+  return t("import.doneSummary", "{notes} and {files} are in the new notebook. The report in it lists every change. To undo the import, delete the notebook.", {
+    // The report is counted with the notes; the person did not bring it.
+    notes: noteCount(Math.max(0, run.notes_written - 1)),
+    files: run.attachments_written === 1 ? t("import.file.one", "1 other file")
+      : t("import.file.many", "{count} other files", { count: run.attachments_written.toLocaleString("en") }),
+  });
 }

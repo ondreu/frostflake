@@ -5,6 +5,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{ImportPlan, RunResult, Skip, objects::ObjectsPlan};
 
+/// "1 note", "2 notes".
+pub fn counted(count: usize, what: &str) -> String {
+    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
+}
+
 fn list(items: &[Skip]) -> String {
     if items.is_empty() {
         return "None.\n".to_owned();
@@ -156,8 +161,10 @@ fn render_objects(
         plan.source
     ));
     out.push_str(&format!(
-        "{notes} notes and {attachments} other files were imported. {} links were updated to follow their notes.\n\n",
-        objects.links_updated
+        "Imported: {} and {}. {} updated to follow the notes.\n\n",
+        counted(notes, "note"),
+        counted(attachments, "other file"),
+        counted(objects.links_updated, "link")
     ));
     out.push_str(&format!(
         "Every file, where it went and what changed: [[{}]]\n\n",

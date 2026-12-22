@@ -107,14 +107,15 @@ fn is_plain(value: &str) -> bool {
 }
 
 /// The kind a file name spells out.
-fn named_kind(stem: &str) -> Option<(String, String)> {
+fn named_kind(stem: &str) -> Option<(String, String, u32)> {
     let lower = stem.to_lowercase();
     if let Some(rest) = stem.strip_prefix('@')
         && rest.starts_with(char::is_alphabetic)
     {
-        return Some(("person".to_owned(), "@".to_owned()));
+        return Some(("person".to_owned(), "@".to_owned(), 7));
     }
-    let found = |word: &str| lookup(word).map(|kind| (kind.name.to_lowercase(), word.to_owned()));
+    let found =
+        |word: &str| lookup(word).map(|kind| (kind.name.to_lowercase(), word.to_owned(), 7));
     if let Some(open) = lower.rfind(" (")
         && let Some(inside) = lower[open + 2..].strip_suffix(')')
         && let Some(hit) = found(inside.trim())
@@ -134,7 +135,7 @@ fn named_kind(stem: &str) -> Option<(String, String)> {
         .unwrap_or(0);
     let day = lower[..digits].trim_end_matches(['-', '_', '.']);
     let dated = pkm_core::conventions::date_format_of(&format!("{day}.md")).is_some();
-    let meeting = |text: &str| {
+    let meeting = |text: &str, weight: u32| {
         text.split(|c: char| !c.is_alphanumeric() && c != '-')
             .find(|word| {
                 matches!(
@@ -142,12 +143,13 @@ fn named_kind(stem: &str) -> Option<(String, String)> {
                     "meeting" | "standup" | "1on1" | "1-1" | "sync" | "call"
                 )
             })
-            .map(|word| ("meeting".to_owned(), word.to_owned()))
+            .map(|word| ("meeting".to_owned(), word.to_owned(), weight))
     };
     if dated {
-        return meeting(&lower[digits..]);
+        return meeting(&lower[digits..], 7);
     }
-    None
+    // `Meeting with Ada` says something only together with another sign.
+    meeting(lower.split_whitespace().next().unwrap_or(""), 4)
 }
 
 fn note_facts(notes: &[Note<'_>]) -> Vec<NoteFacts> {
@@ -202,6 +204,52 @@ fn distinctive(members: &[usize], notes: &[Note<'_>], all_keys: &HashMap<String,
         .filter(|(key, count)| {
             let elsewhere = all_keys.get(*key).copied().unwrap_or(0) - **count;
             telling(key) && **count * 5 >= members.len() * 4 && elsewhere * 10 <= outside * 3
+        })
+        .count()
+}
+
+/// Whether a folder only sorts the notes of a known kind above it:
+/// `Books/Fiction` and `Books/Essays` with the same properties are books.
+fn inside_known(
+    path: &str,
+    members: &[usize],
+    notes: &[Note<'_>],
+    below: &BTreeMap<&str, Vec<usize>>,
+) -> bool {
+    let mut above = folder(path);
+    while !above.is_empty() {
+        let name = plain_name(above).to_lowercase();
+        if lookup(&kind_key(&name)).is_some_and(|kind| !kind.container) && !is_plain(&name) {
+            let mut around: HashMap<String, usize> = HashMap::new();
+            for at in below.get(above).into_iter().flatten() {
+                for key in keys(&notes[*at]).collect::<BTreeSet<_>>() {
+                    *around.entry(key).or_default() += 1;
+                }
+            }
+            return around_only(members, notes, &around) < 2;
+        }
+        above = folder(above);
+    }
+    false
+}
+
+/// The properties most of `members` have and the notes around them do not.
+fn around_only(members: &[usize], notes: &[Note<'_>], around: &HashMap<String, usize>) -> usize {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for at in members {
+        for key in keys(&notes[*at]).collect::<BTreeSet<_>>() {
+            *counts.entry(key).or_default() += 1;
+        }
+    }
+    counts
+        .iter()
+        .filter(|(key, count)| {
+            let elsewhere = around
+                .get(*key)
+                .copied()
+                .unwrap_or(0)
+                .saturating_sub(**count);
+            **count * 2 > members.len() && elsewhere * 4 <= **count
         })
         .count()
 }
@@ -275,6 +323,7 @@ fn own_kinds(notes: &[Note<'_>]) -> Own {
                 .keys()
                 .any(|top| path.starts_with(&format!("{top}/")))
             || distinctive(members, notes, &all_keys) < 2
+            || inside_known(path, members, notes, &below)
         {
             continue;
         }
@@ -465,8 +514,8 @@ pub fn detect(gathered: &Gathered<'_>) -> Detection {
                 tag.clone(),
             );
         }
-        if let Some((key, word)) = named_kind(note.stem()) {
-            add(key, 7, ReasonKind::Name, word);
+        if let Some((key, word, weight)) = named_kind(note.stem()) {
+            add(key, weight, ReasonKind::Name, word);
         }
         let present: BTreeSet<String> = keys(note).collect();
         for kind in words::KNOWN {
@@ -779,7 +828,24 @@ pub fn in_part(note: &Note<'_>, part: &str) -> bool {
     false
 }
 
-fn splits(members: &[usize], notes: &[Note<'_>], properties: &[PropertyMap]) -> Vec<Split> {
+/// Text as a type name: only what [`pkm_objects::valid_type_name`] allows.
+fn type_name(text: &str) -> String {
+    let fine = |c: char| c.is_alphanumeric() || " -_.,()&+".contains(c);
+    let text: String = text
+        .chars()
+        .map(|c| if fine(c) { c } else { ' ' })
+        .take(60)
+        .collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    words::title_case(text.trim_start_matches('.'))
+}
+
+fn splits(
+    members: &[usize],
+    notes: &[Note<'_>],
+    properties: &[PropertyMap],
+    (kind, plural): (&str, &str),
+) -> Vec<Split> {
     if members.len() < MIN_OBJECT_NOTES * 2 {
         return Vec::new();
     }
@@ -788,7 +854,30 @@ fn splits(members: &[usize], notes: &[Note<'_>], properties: &[PropertyMap]) -> 
         let mut parts: Vec<Part> = counts
             .into_iter()
             .filter(|(_, (_, count))| *count >= MIN_OBJECT_NOTES && *count < members.len())
-            .map(|(id, (label, notes))| Part { id, label, notes })
+            .map(|(id, (label, notes))| {
+                let (name, plural) = if id.starts_with("property:") {
+                    let label = type_name(&label);
+                    (format!("{kind} ({label})"), format!("{plural} ({label})"))
+                } else {
+                    let label = type_name(&label);
+                    let one = words::singular(&label);
+                    // A folder already says what many are called.
+                    let many = if one == label && id.starts_with("tag:") {
+                        plural_of(&label)
+                    } else {
+                        label
+                    };
+                    (one, many)
+                };
+                Part {
+                    id,
+                    label,
+                    name,
+                    plural,
+                    notes,
+                }
+            })
+            .filter(|part| pkm_objects::valid_type_name(&part.name))
             .collect();
         parts.sort_by(|a, b| b.notes.cmp(&a.notes).then_with(|| a.id.cmp(&b.id)));
         parts.truncate(12);
@@ -851,7 +940,15 @@ fn splits(members: &[usize], notes: &[Note<'_>], properties: &[PropertyMap]) -> 
                 .1 += 1;
         }
     }
-    let tags = parts(tags);
+    // A note with two of the tags is in the first part only, as in the plan.
+    let mut tags = parts(tags);
+    let mut left: Vec<usize> = members.to_vec();
+    for part in &mut tags {
+        let before = left.len();
+        left.retain(|at| !in_part(&notes[*at], &part.id));
+        part.notes = before - left.len();
+    }
+    tags.retain(|part| part.notes >= MIN_OBJECT_NOTES);
     if !tags.is_empty() {
         out.push(Split {
             by: "tag".into(),
@@ -949,6 +1046,7 @@ impl Detection {
             reasons.truncate(6);
             let properties = properties(key, members, notes, &kinds);
             let paths = |of: &[usize]| of.iter().map(|at| notes[*at].source.to_owned()).collect();
+            let splits = splits(members, notes, &properties, (&name, &plural));
             types.push(Suggestion {
                 id: key.to_owned(),
                 name,
@@ -963,7 +1061,7 @@ impl Detection {
                     .take(5)
                     .map(|at| notes[*at].source.to_owned())
                     .collect(),
-                splits: splits(members, notes, &properties),
+                splits,
                 properties,
                 sure: paths(&sure),
                 unsure: paths(&unsure),

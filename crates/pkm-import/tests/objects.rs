@@ -497,6 +497,42 @@ fn a_folder_with_its_own_properties_is_a_type_of_its_own() {
 }
 
 #[test]
+fn subfolders_that_only_sort_a_known_kind_stay_one_type() {
+    let mut files = Vec::new();
+    for shelf in ["Fiction", "Essays"] {
+        for n in 0..6 {
+            files.push((
+                format!("Books/{shelf}/{shelf} {n}.md"),
+                "---\nauthor: A\nyear: 2000\nmood: calm\n---\nText\n".to_owned(),
+            ));
+        }
+    }
+    for n in 0..20 {
+        files.push((format!("Loose/Thought {n}.md"), "Text\n".to_owned()));
+    }
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&a[..], &b[..])).collect();
+    let found = suggest(&vault(&files));
+    assert_eq!(recommended(&found), ["Book"]);
+    assert_eq!(sure(&found, "Book"), 12);
+}
+
+#[test]
+fn a_tag_in_the_text_and_a_first_word_are_two_weak_signs() {
+    let found = suggest(&vault(&[
+        ("Meeting with Ada.md", "#meeting\n\nText\n"),
+        ("Meeting budget.md", "#meeting\n\nText\n"),
+        ("Meeting kickoff.md", "#meeting\n\nText\n"),
+        ("Meeting rooms in Brno.md", "A list\n"),
+    ]));
+    let meeting = kind(&found, "Meeting");
+    assert!(
+        meeting.sure.is_empty() || !meeting.recommended,
+        "{meeting:?}"
+    );
+    assert_eq!(meeting.sure.len() + meeting.unsure.len(), 3, "{meeting:?}");
+}
+
+#[test]
 fn what_fits_two_types_stays_plain_until_someone_says() {
     let source = vault(&[
         ("Books/Ada.md", "---\ntags: [person]\n---\n"),
@@ -565,13 +601,19 @@ fn types_are_renamed_merged_split_skipped_and_changed() {
         .iter()
         .find(|split| split.by == "folder")
         .unwrap();
-    assert_eq!(by_folder.parts.len(), 2);
+    let names: Vec<(&str, &str)> = by_folder
+        .parts
+        .iter()
+        .map(|part| (part.name.as_str(), part.plural.as_str()))
+        .collect();
+    assert_eq!(names, [("Manual", "Manuals"), ("Novel", "Novels")]);
     let state = book
         .splits
         .iter()
         .find(|split| split.by == "property")
         .unwrap();
     assert_eq!(state.property.as_deref(), Some("state"));
+    assert_eq!(state.parts[0].name, "Book (Read)");
 
     // Split manuals off, merge films into the novels under a new name, skip
     // the clippings, and change two properties.

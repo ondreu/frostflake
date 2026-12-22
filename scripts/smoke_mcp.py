@@ -67,7 +67,7 @@ class Client:
 
 @asynccontextmanager
 async def connect(command, root, *, writable=False, search=None, extra=(), extra_env=None,
-                  stderr=None):
+                  stderr=None, capabilities=None):
     args = [argument.replace("{vault}", str(root)) for argument in command]
     if writable:
         args.append("--allow-write")
@@ -89,7 +89,7 @@ async def connect(command, root, *, writable=False, search=None, extra=(), extra
         client = Client(process)
         initialized = await client.result("initialize", {
             "protocolVersion": "2025-11-25",
-            "capabilities": {},
+            "capabilities": capabilities or {},
             "clientInfo": {"name": "rust-pkm-smoke", "version": "0.1.0"},
         })
         assert initialized["protocolVersion"] == "2025-11-25", initialized
@@ -104,6 +104,69 @@ async def connect(command, root, *, writable=False, search=None, extra=(), extra
             process.kill()
             await process.wait()
         assert process.returncode == 0, process.returncode
+
+
+async def import_smoke(command):
+    """An import runs only after the person says yes in their own client."""
+    if command[0] == "docker":
+        return  # The source lies outside the container's mount.
+    with TemporaryDirectory(prefix="pkm-mcp-import-") as place:
+        place = Path(place)
+        vault, source = place / "vault", place / "Source"
+        for folder in (vault, source / "Books"):
+            folder.mkdir(parents=True)
+        for name in ("Dune", "Emma", "Walden"):
+            (source / "Books" / f"{name}.md").write_text(f"---\nauthor: A\nmood: calm\n---\n{name}\n")
+        before = {path: path.read_bytes() for path in source.rglob("*.md")}
+
+        async def apply(client, plan_id, target, answer):
+            """Calls apply_import and answers the server's question, if it asks."""
+            client.next_id += 1
+            request_id = client.next_id
+            await client.send({"id": request_id, "method": "tools/call", "params": {
+                "name": "apply_import", "arguments": {
+                    "source": str(source), "destination": str(target), "choices": choices, "plan_id": plan_id}}})
+            asked = None
+            while True:
+                message = json.loads(await asyncio.wait_for(client.process.stdout.readline(), timeout=30))
+                if message.get("method") == "elicitation/create":
+                    asked = message["params"]["message"]
+                    await client.send({"id": message["id"], "result": answer})
+                elif message.get("id") == request_id and "method" not in message:
+                    client.next_id += 1
+                    return asked, message["result"]["structuredContent"]
+
+        yes = {"action": "accept", "content": {"approve": True}}
+        for capabilities, answer, expected in (
+            ({}, yes, "approval_unavailable"),
+            ({"elicitation": {}}, {"action": "decline"}, "not_approved"),
+            ({"elicitation": {}}, {"action": "accept", "content": {"approve": False}}, "not_approved"),
+            ({"elicitation": {}}, yes, None),
+        ):
+            async with connect(command, vault, writable=True, capabilities=capabilities) as client:
+                found = (await client.tool("suggest_import_types", {"source": str(source)}))["structuredContent"]
+                book = found["suggestions"]["types"][0]
+                assert (book["name"], len(book["sure"])) == ("Book", 3), found
+                choices = {"types": [{"name": "Novel", "from": [{"suggestion": book["id"]}]}]}
+                target = place / "Imported"
+                plan = (await client.tool("preview_import", {
+                    "source": str(source), "destination": str(target), "choices": choices}))["structuredContent"]
+                assert not target.exists(), "a preview writes nothing"
+                asked, stale = await apply(client, "0" * 64, target, yes)
+                assert asked is None and stale["error"] == "stale_plan", stale
+                asked, outcome = await apply(client, plan["plan_id"], target, answer)
+                if expected:
+                    assert outcome["error"] == expected, outcome
+                    assert not target.exists(), "nothing is written without an approval"
+                else:
+                    assert "3 notes" in asked and str(target) in asked and "3 Novels" in asked, asked
+                    assert "mood: calm" in (target / "Novels" / "Dune.md").read_text(), outcome
+                    assert (target / outcome["report_path"]).exists(), outcome
+        assert before == {path: path.read_bytes() for path in source.rglob("*.md")}, "the source changed"
+        async with connect(command, vault) as client:
+            tools = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}
+            assert "apply_import" not in tools, "a read-only client cannot import"
+    print("MCP import smoke passed: suggestions, preview, refusals and an approved import")
 
 
 async def smoke(command, root, *, batches=False, recovery=False):
@@ -121,7 +184,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "list_property_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
-                    "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import",
+                    "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import", "suggest_import_types",
             "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
             "list_versions", "read_version", "recently_deleted",
             "preview_schema_change", "preview_type_change"}, tools
@@ -355,7 +418,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
                     "list_trash", "restore_from_trash",
-                    "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import",
+                    "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import", "suggest_import_types",
                     "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template",
                     "create_object_type", "create_type_template", "update_object_type", "remove_object_type", "adopt_object_candidate",
                     "set_property_type",
@@ -370,6 +433,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         # writable client, then only under a free name, byte-exact.
         expected.add("read_attachment")
         expected.add("import_attachment")
+        expected.add("apply_import")
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})
@@ -1440,6 +1504,7 @@ if __name__ == "__main__":
             asyncio.run(smoke(command, Path(directory), batches=batches, recovery=recovery))
         with TemporaryDirectory(prefix="pkm-mcp-transaction-") as directory:
             asyncio.run(transaction_smoke(command, Path(directory)))
+        asyncio.run(import_smoke(command))
         print("MCP transaction smoke passed: fixture patches as one write, overlap and stale revision refused")
         if batches:
             with TemporaryDirectory(prefix="pkm-mcp-batch-") as directory:

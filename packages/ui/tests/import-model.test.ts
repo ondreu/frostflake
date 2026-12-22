@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  changeLines, countSummary, doneVault, exactVault, safeDestination, skipLines, sourceLabel,
-  INTRO_VAULT, NEW_VAULT, UNAVAILABLE,
+  changeLines, doneText, foundSummary, reasonText, safeDestination, skipLines, sourceLabel, UNAVAILABLE,
   type Counts, type PlannedFile, type Probe, type Skip, type RunResult,
 } from "../src/import-model.ts";
 
@@ -24,17 +23,20 @@ test("anchor labels keep the English default for every source kind", () => {
   assert.equal(sourceLabel("empty"), "No notes found");
 });
 
-test("the count sentence names every count, including broken links", () => {
-  const text = countSummary(counts);
-  for (const part of ["4 notes", "2 attachments", "3 folders", "1 with frontmatter",
-    "5 links resolve", "1 links break", "2 skipped"]) {
-    assert.ok(text.includes(part), `${part} missing from ${text}`);
-  }
+test("the source is described in one sentence, with singular and plural", () => {
+  assert.equal(foundSummary(probe), "Notion Markdown and CSV export ZIP: 4 notes and 2 other files.");
+  assert.match(foundSummary({ ...probe, counts: { ...counts, notes: 1, attachments: 1 } }), /1 note and 1 other file\./);
+});
+
+test("reasons are plain words", () => {
+  assert.equal(reasonText({ kind: "folder", value: "Books", notes: 1200 }), "1,200 in the folder “Books”");
+  assert.equal(reasonText({ kind: "name", value: "", notes: 3 }), "3 named after a day");
+  assert.equal(reasonText({ kind: "tag", value: "book", notes: 3 }), "3 tagged #book");
 });
 
 test("the preview names every skipped file and every changed file", () => {
   assert.deepEqual(skipLines(probe.skipped), [
-    ".DS_Store — hidden_or_system", "Big.png — too_large",
+    ".DS_Store — hidden or system file", "Big.png — too large",
   ]);
   const files: PlannedFile[] = [
     { source: "A.md", destination: "A.md", kind: "note", changed: false, changes: [] },
@@ -54,16 +56,12 @@ test("a destination must be a new, relative folder, even with non-ASCII names", 
   }
 });
 
-test("browser vault wording is additive and the unavailable message is generic", () => {
-  assert.equal(NEW_VAULT, "New vault name");
-  assert.match(INTRO_VAULT, /one new vault in this browser/);
-  assert.equal(exactVault("Imported notes"), "New vault: Imported notes");
+test("the end says what arrived and how to undo it", () => {
   const run: RunResult = {
-    destination: "Imported notes", notes_written: 3, attachments_written: 1,
+    destination: "Imported notes", notes_written: 4, attachments_written: 1,
     skipped: [], report_path: "_Import report.md", report_text: "report",
   };
-  assert.match(doneVault(run), /Wrote 3 notes and 1 attachments/);
-  assert.match(doneVault(run), /Undo by deleting the new vault in this browser/);
-  assert.equal(UNAVAILABLE, "Import is not available in this app build.");
+  assert.match(doneText(run), /^3 notes and 1 other file are in the new notebook/);
+  assert.match(doneText(run), /To undo the import, delete the notebook/);
   assert.doesNotMatch(UNAVAILABLE, /desktop app/);
 });

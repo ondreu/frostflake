@@ -151,6 +151,10 @@ fn assign(
             None => None,
         };
     }
+    // “Note” is what a plain note is called: nothing about it changes.
+    for kind in &mut types {
+        kind.take_if(|kind| chosen[*kind].name == "Note");
+    }
     for (at, choice) in looks {
         let kind = &mut chosen[at];
         if kind.plural.is_none() {
@@ -894,7 +898,7 @@ pub(crate) fn convert(
         types: chosen
             .iter()
             .zip(members)
-            .filter(|(kind, _)| kind.name != "Note")
+            .filter(|(kind, notes)| kind.name != "Note" && *notes > 0)
             .filter_map(|(kind, notes)| {
                 let known = all.iter().find(|known| known.name == kind.name)?;
                 Some(PlannedType {

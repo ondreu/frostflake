@@ -69,6 +69,9 @@ pub struct Part {
     /// Names the part in [`From::part`].
     pub id: String,
     pub label: String,
+    /// What the part would be called as a type of its own.
+    pub name: String,
+    pub plural: String,
     pub notes: usize,
 }
 

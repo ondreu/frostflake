@@ -1499,10 +1499,13 @@ type ImportExports = {
   pkm_free(ptr: number, len: number): void;
   pkm_result_ptr(): number;
   pkm_result_len(): number;
+  pkm_import_suggest(a: number, b: number, c: number, d: number): number;
   pkm_import_preview(a: number, b: number, c: number, d: number): number;
   pkm_import_prepare(a: number, b: number, c: number, d: number, e: number, f: number): number;
-  pkm_import_report(a: number, b: number, c: number, d: number, e: number, f: number): number;
+  pkm_import_report(a: number, b: number, c: number, d: number): number;
 };
+
+export type ImportCallName = "pkm_import_suggest" | "pkm_import_preview" | "pkm_import_prepare" | "pkm_import_report";
 
 let importModule: Promise<ImportExports> | null = null;
 
@@ -1513,7 +1516,7 @@ let importModule: Promise<ImportExports> | null = null;
  * through JSON or base64.
  */
 export function loadImport(url = wasmUrl("pkm_import.wasm")): Promise<{
-  call(name: "pkm_import_preview" | "pkm_import_prepare" | "pkm_import_report", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: ImportCallName, inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   importModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -1531,9 +1534,7 @@ export function loadImport(url = wasmUrl("pkm_import.wasm")): Promise<{
       try {
         status = name === "pkm_import_prepare"
           ? iwasm.pkm_import_prepare(args[0], args[1], args[2], args[3], args[4], args[5])
-          : name === "pkm_import_report"
-            ? iwasm.pkm_import_report(args[0], args[1], args[2], args[3], args[4], args[5])
-            : iwasm.pkm_import_preview(args[0], args[1], args[2], args[3]);
+          : iwasm[name](args[0], args[1], args[2], args[3]);
       } finally {
         for (const [ptr, len] of allocations) iwasm.pkm_free(ptr, len);
       }

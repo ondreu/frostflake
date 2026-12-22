@@ -2387,6 +2387,26 @@ async fn open_vault(
     switch_to(&session, &config, path, &name, kind).await
 }
 
+/// Opens the notebook an import just made. It is the app's own copy, so it
+/// opens for editing; any other folder goes through [`open_vault`].
+#[tauri::command]
+async fn open_imported(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    imports: tauri::State<'_, imports::Imports>,
+    folder: String,
+) -> Result<VaultInfo, CommandError> {
+    if !imports.made(Path::new(&folder)) {
+        return Err(failed(
+            "not_imported",
+            "Open the imported notebook from the import that made it.",
+        ));
+    }
+    let path = opened_vault_path(&config, &folder)?;
+    let name = vaults::folder_name(&path);
+    switch_to(&session, &config, path, &name, VaultKind::App).await
+}
+
 /// Closes the open vault for the welcome screen: sync for it stops first
 /// and releases its state, so another vault (or another process) can sync.
 #[tauri::command]
@@ -4927,10 +4947,14 @@ mod open_url_tests {
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.invoke_handler(tauri::generate_handler![
+    builder
+        .manage(imports::Imports::default())
+        .invoke_handler(tauri::generate_handler![
         open_url,
+        imports::suggest_import,
         imports::preview_import,
         imports::run_import,
+        open_imported,
         current_vault,
         vault_at_rest,
         tag_tree,

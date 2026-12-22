@@ -2,7 +2,7 @@
 //! native fixtures, the length-prefixed buffer is exact, and every refusal
 //! writes nothing (there is nothing to write - planning is read-only).
 
-use pkm_import_web::{prepare_request, preview_request, report_request};
+use pkm_import_web::{prepare_request, preview_request, report_request, suggest_request};
 
 fn folder_manifest(entries: &[(&str, &[u8])], destination: &str) -> (Vec<u8>, Vec<u8>) {
     let mut blob = Vec::new();
@@ -49,7 +49,7 @@ fn preview_returns_native_probe_and_plan_shapes() {
     assert_eq!(plan["destination"], "New vault");
     assert_eq!(plan["report_path"], "_Import report.md");
     assert_eq!(plan["files"].as_array().unwrap().len(), 3);
-    assert!(plan["files"].to_string().contains("Same 1.md"));
+    assert!(plan["files"].to_string().contains("Notes/Same.md"));
 }
 
 #[test]
@@ -121,13 +121,7 @@ fn report_returns_the_native_run_result_shape() {
         folder_manifest(&[("Note.md", b"# Note\n"), ("a.png", b"img")], "New vault");
     let (_, preview) = preview_request(&manifest, &blob);
     let plan = json_of(&preview)["plan"].clone();
-    let skipped = serde_json::json!([]);
-    let written = serde_json::json!(["Note.md", "a.png"]);
-    let (status, result) = report_request(
-        &serde_json::to_vec(&plan).unwrap(),
-        &serde_json::to_vec(&skipped).unwrap(),
-        &serde_json::to_vec(&written).unwrap(),
-    );
+    let (status, result) = report_request(&serde_json::to_vec(&plan).unwrap(), b"[]");
     assert_eq!(status, 0);
     let value = json_of(&result);
     assert_eq!(value["destination"], "New vault");
@@ -140,83 +134,95 @@ fn report_returns_the_native_run_result_shape() {
     assert!(text.contains("a.png"));
 }
 
-/// A size-only manifest exercises the pure declared-size rules with no real
-/// bytes: hidden paths are skipped but still detected, >10 MiB is
-/// `too_large`, and the 21st 10 MiB item is `size_limit`.
+/// A manifest names every file; only the text the planner reads is sent.
+/// The rest is copied by the browser itself, however large it is.
 #[test]
-fn hidden_and_declared_size_entries_are_skipped_in_preview_and_prepare() {
+fn files_that_are_not_sent_are_copied_by_the_browser() {
     const MIB: usize = 1024 * 1024;
-    let mut entries = vec![
-        serde_json::json!({ "path": ".obsidian/app.json", "size": 4 }),
-        serde_json::json!({ "path": ".obsidian/config.json", "size": 4, "skip": "unreadable" }),
-        serde_json::json!({ "path": ".git/HEAD", "size": 8 }),
-        serde_json::json!({ "path": ".hidden/note.md", "size": 8 }),
-        serde_json::json!({ "path": "Thumbs.db", "size": 8 }),
-        serde_json::json!({ "path": "Note.md", "size": 10 * MIB }),
-        serde_json::json!({ "path": "oversized.md", "size": 10 * MIB + 1 }),
-        serde_json::json!({ "path": "oversized.png", "size": 10 * MIB + 1 }),
-    ];
-    for at in 0..20 {
-        entries.push(serde_json::json!({
-            "path": format!("att-{at:02}.png"), "size": 10 * MIB,
-        }));
-    }
-    let manifest = serde_json::to_vec(&serde_json::json!({
-        "source": "Picked", "kind": "folder", "destination": "New vault",
-        "entries": entries,
-    }))
-    .unwrap();
-
-    let (status, raw) = preview_request(&manifest, &[]);
-    assert_eq!(status, 0);
-    let value = json_of(&raw);
-    assert_eq!(value["probe"]["kind"], "obsidian_vault");
-    let plan = &value["plan"];
-    let files = plan["files"].as_array().unwrap();
-    assert_eq!(files.len(), 20, "{plan}");
-    assert!(!files.iter().any(|file| file["source"] == "oversized.md"
-        || file["source"] == "oversized.png"
-        || file["source"] == "att-19.png"));
-    let reasons = |values: &serde_json::Value| {
-        values
+    let entries = serde_json::json!([
+        { "path": ".obsidian/app.json", "size": 4 },
+        { "path": ".obsidian/config.json", "size": 4, "skip": "unreadable" },
+        { "path": ".git/HEAD", "size": 8 },
+        { "path": "Thumbs.db", "size": 8 },
+        { "path": "Note.md", "size": 5, "offset": 0, "len": 5 },
+        { "path": "oversized.md", "size": 11 * MIB },
+        { "path": "film.mp4", "size": 900 * MIB },
+    ]);
+    let manifest = |choices: bool| {
+        let mut manifest = serde_json::json!({
+            "source": "Picked", "kind": "folder", "destination": "New vault",
+            "entries": entries,
+        });
+        if choices {
+            manifest["choices"] = serde_json::json!({ "types": [] });
+        }
+        serde_json::to_vec(&manifest).unwrap()
+    };
+    for choices in [false, true] {
+        let manifest = manifest(choices);
+        let (status, raw) = preview_request(&manifest, b"Hello");
+        assert_eq!(status, 0);
+        let value = json_of(&raw);
+        assert_eq!(value["probe"]["kind"], "obsidian_vault");
+        assert_eq!(value["probe"]["skipped"].as_array().unwrap().len(), 4);
+        let plan = serde_json::to_vec(&value["plan"]).unwrap();
+        let (status, raw) = prepare_request(&manifest, b"Hello", &plan);
+        assert_eq!(status, 0);
+        let len = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
+        let value: serde_json::Value = serde_json::from_slice(&raw[4..4 + len]).unwrap();
+        let copied: Vec<&str> = value["files"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|skip| {
-                (
-                    skip["path"].as_str().unwrap().to_owned(),
-                    skip["reason"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect::<Vec<(String, String)>>()
-    };
-    let probe_skips = reasons(&value["probe"]["skipped"]);
-    let has_skip = |path: &str, reason: &str| {
-        probe_skips
-            .iter()
-            .any(|(found_path, found_reason)| found_path == path && found_reason == reason)
-    };
-    assert!(has_skip(".obsidian/app.json", "hidden_or_system"));
-    assert!(has_skip(".git/HEAD", "hidden_or_system"));
-    assert!(has_skip(".hidden/note.md", "hidden_or_system"));
-    assert!(has_skip("Thumbs.db", "hidden_or_system"));
-    assert!(has_skip(".obsidian/config.json", "unreadable"));
-    assert!(has_skip("oversized.md", "too_large"));
-    assert!(has_skip("oversized.png", "too_large"));
-    assert!(has_skip("att-19.png", "size_limit"));
+            .filter(|file| file["bytes_offset"].is_null())
+            .map(|file| file["source"].as_str().unwrap())
+            .collect();
+        assert_eq!(copied.len(), 2, "{copied:?}");
+        assert!(copied.contains(&"oversized.md") && copied.contains(&"film.mp4"));
+    }
+}
 
-    let (status, raw) = prepare_request(&manifest, &[], &serde_json::to_vec(plan).unwrap());
+/// The browser's suggestion, answer, preview, run and report in one line.
+#[test]
+fn suggestions_become_a_plan_and_a_report() {
+    let (manifest, blob) = folder_manifest(
+        &[
+            (".obsidian/daily-notes.json", b"{\"folder\":\"Log\"}"),
+            ("Log/2026-03-07.md", b"Met [[Ada]]\n"),
+            ("People/Ada.md", b""),
+        ],
+        "New vault",
+    );
+    let (status, raw) = suggest_request(&manifest, &blob);
     assert_eq!(status, 0);
     let value = json_of(&raw);
-    let files = value["files"].as_array().unwrap();
-    assert_eq!(files.len(), 20);
+    assert_eq!(value["probe"]["counts"]["notes"], 2);
+    let types = value["suggestions"]["types"].as_array().unwrap();
+    let names: Vec<&str> = types
+        .iter()
+        .map(|kind| kind["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Daily", "Person"]);
+    let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    manifest["choices"] = serde_json::json!({ "types": [
+        { "name": "Friend", "from": [{ "suggestion": "person" }] },
+    ]});
+    let manifest = serde_json::to_vec(&manifest).unwrap();
+    let (status, raw) = preview_request(&manifest, &blob);
+    assert_eq!(status, 0);
+    let plan = serde_json::to_vec(&json_of(&raw)["plan"]).unwrap();
+    let (status, _) = prepare_request(&manifest, &blob, &plan);
+    assert_eq!(status, 0);
+    let failures = br#"[{"path":"Friends/Ada.md","reason":"write failed: full"}]"#;
+    let (status, raw) = report_request(&plan, failures);
+    assert_eq!(status, 0);
+    let run = json_of(&raw);
+    let table = run["changes_text"].as_str().unwrap();
     assert!(
-        files
-            .iter()
-            .all(|file| file["kind"] != "attachment" || file["bytes_offset"].is_null()),
-        "attachment bytes must stay in the browser"
+        table.contains("People/Ada.md,Friends/Ada.md,Friend,write failed: full"),
+        "{table}"
     );
-    assert_eq!(value["plan"]["skipped"].as_array().unwrap().len(), 8);
+    assert_eq!(run["notes_written"], 2);
 }
 
 /// A path on a host-prefilled `skip` entry is still validated: an unsafe

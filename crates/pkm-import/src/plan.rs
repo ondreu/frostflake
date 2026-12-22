@@ -263,7 +263,7 @@ fn split_path_ext(path: &str) -> (&str, &str) {
 /// attempted. The undo of an import is deleting this one new folder, so an
 /// existing folder is always a refusal, never a merge.
 #[cfg(feature = "native")]
-fn check_destination(
+pub fn check_destination(
     source: &std::path::Path,
     target: &std::path::Path,
 ) -> Result<(), ImportError> {

@@ -37,6 +37,9 @@ pub mod planning_pure {
 }
 
 pub use model::*;
+#[cfg(feature = "native")]
+pub use plan::check_destination;
+pub use report::counted;
 
 #[cfg(feature = "native")]
 use std::path::Path;

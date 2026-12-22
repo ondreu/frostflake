@@ -3,7 +3,7 @@ tags: [guide]
 ---
 # Importing a folder
 
-The import wizard copies a folder of Markdown notes, or a Notion export ZIP, into one new folder in your vault. It previews everything before writing and never changes the source.
+The import wizard copies a folder of Markdown notes, or a Notion export ZIP, into a new notebook. It keeps the notes as they are or turns them into objects, previews everything before writing and never changes the source.
 
 ## How to do it
 
