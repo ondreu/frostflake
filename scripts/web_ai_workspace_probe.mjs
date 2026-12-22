@@ -459,7 +459,8 @@ const places = [
       const caret = page.locator(".smooth-caret:not(.ai-caret)");
       if (await caret.count()) await eventually(async () => {
         const [mark, box] = [await caret.boundingBox(), await line.boundingBox()];
-        return mark.y + mark.height <= box.y + 1 || mark.y >= box.y + box.height - 1;
+        // Between two drawings the caret has no place yet: look again.
+        return !!mark && !!box && (mark.y + mark.height <= box.y + 1 || mark.y >= box.y + box.height - 1);
       }, "the caret follows its text when the agent's line appears above it");
       await shot(page, "agent-line");
       await line.getByRole("button", { name: "Send to Claude Code" }).click();
