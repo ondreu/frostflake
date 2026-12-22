@@ -140,9 +140,17 @@ try {
     await window.until(`return document.querySelector('.preview .note-table .embed-more') !== null`);
     // The bar shows on hover, which WebDriver has none of: click it directly.
     // A note just opened may still redraw the table and close its menu, so ask again until it stays.
-    await window.until(`if (document.querySelector('[data-menu-item="formula"]')) return true;
-      document.querySelector('.preview .note-table .embed-more')?.click(); return false;`);
-    await window.click(await window.css('[data-menu-item="formula"]'));
+    // It can also close between being found and being clicked; only then is the click repeated.
+    for (let attempt = 1; ; attempt += 1) {
+      await window.until(`if (document.querySelector('[data-menu-item="formula"]')) return true;
+        document.querySelector('.preview .note-table .embed-more')?.click(); return false;`);
+      try {
+        await window.click(await window.css('[data-menu-item="formula"]'));
+        break;
+      } catch (error) {
+        if (attempt === 5 || !/stale element reference|no such element/.test(String(error))) throw error;
+      }
+    }
     await window.until(`return document.querySelector('[role="dialog"][aria-label="Convert table"]') !== null`);
     await window.click(await window.find("xpath", `//div[@role='dialog'][@aria-label='Convert table']//button[normalize-space()='${choice}']`));
   };
