@@ -4,7 +4,8 @@ import { errorMessage, type Json, type NoteHost, type NotebookPropertyKind, type
   type SchemaChange, type SchemaChangePlan, type Snapshot, type TypeChangePlan } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { captureBody, previewLine } from "./inbox-model";
+import { captureBody, captureExcerpt, inboxTitle } from "./inbox-model";
+import { InboxCapture, InboxDays, InboxEmpty, InboxRow } from "./inbox-parts";
 import {
   convertBodyText, convertTitle, initialMapping, inboxOrder, mappedProperties, mappingCounts, mappingMode, objectFileTitle,
   operationProblem, planInboxAction, propertyKeyProblem, remap, restorePatch, schemaChangeSummary,
@@ -336,7 +337,7 @@ async function gatherItems(host: NoteHost): Promise<Candidate[]> {
     try {
       const note = await host.readNote(path);
       const found = await host.properties(note.source);
-      out.push({ path, properties: found.properties ?? [], preview: previewLine(note.source) });
+      out.push({ path, properties: found.properties ?? [], preview: captureExcerpt(note.source, inboxTitle(path)) });
     } catch { /* gone since it was listed */ }
   }));
   return out;
@@ -352,7 +353,7 @@ async function markItem(host: NoteHost, before: Snapshot, set: Record<string, Js
 }
 
 /** Puts a note's earlier bytes back, only if it is still as our own write left it. */
-async function restore(host: NoteHost, written: Snapshot, earlier: string): Promise<void> {
+export async function restore(host: NoteHost, written: Snapshot, earlier: string): Promise<void> {
   await host.editNote({ path: written.path, revision: written.revision, patches: [restorePatch(written.source, earlier)] });
 }
 
@@ -411,7 +412,6 @@ export function ObjectInbox({ host, types, canWrite, refresh, onOpen, onProcesse
   const [converting, setConverting] = useState<{ item: InboxItem; properties: [string, Json][] } | null>(null);
   const [appending, setAppending] = useState<InboxItem | null>(null);
   const [undo, setUndo] = useState<InboxUndo | null>(null);
-  const [capture, setCapture] = useState<string | null>(null);
 
   const reload = useCallback(() => setVersion((value) => value + 1), []);
   useEffect(() => {
@@ -525,34 +525,33 @@ export function ObjectInbox({ host, types, canWrite, refresh, onOpen, onProcesse
     }
   }
 
-  async function saveCapture() {
-    const text = (capture ?? "").trim();
-    if (!text || !host.captureNote) return;
+  async function saveCapture(text: string): Promise<boolean> {
+    if (!host.captureNote) return false;
     setPending("capture");
+    setUndo(null);
     try {
       const title = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim().slice(0, 80) || t("inbox.untitled", "Untitled capture");
       await host.captureNote({ title, body: text, source: "app" });
-      setCapture(null);
-      setStatus(t("inbox.saved", "Saved to the inbox."));
+      setStatus(t("inbox.saved", "Saved to the Inbox."));
       changed();
+      return true;
     } catch (failure) {
       setStatus(errorMessage(failure));
+      return false;
     } finally {
       setPending(null);
     }
   }
 
-  const row = (item: InboxItem) => (
-    <li key={item.path} data-path={item.path} className="inbox-row">
-      <div className="inbox-row-main">
-        <button type="button" className="link inbox-title" title={item.title} onClick={() => onOpen(item.path)}>{item.title}</button>
-        {item.preview && item.preview !== item.title && <span className="inbox-preview">{item.preview}</span>}
-        {item.processed && item.processedTo && <span className="inbox-preview">{t("inbox.wentTo", "Went to")}{" "}
-          <button type="button" className="link" data-processed-to={item.processedTo} onClick={() => onOpen(`${item.processedTo}.md`)}>
-            {objectFileTitle(item.processedTo)}</button></span>}
-      </div>
-      {item.created && <span className="inbox-created"><time dateTime={item.created}>{item.created.slice(0, 10)}</time></span>}
-      {canWrite && !item.processed && <div className="inbox-actions">
+  const row = (item: InboxItem, when: string) => (
+    <InboxRow key={item.path} path={item.path} title={item.title} excerpt={item.preview} source={item.source} created={item.created} when={when}
+      busy={pending !== null} done={item.processed} onOpen={() => onOpen(item.path)}
+      doneLabel={t("inbox.markOne", "Mark {title} as processed", { title: item.title })} doneHint={t("inbox.markProcessed", "Mark processed")}
+      onDone={canWrite && !item.processed ? () => markProcessed(item) : undefined}
+      extra={item.processed && item.processedTo && <span>{t("inbox.wentTo", "Went to")}{" "}
+        <button type="button" className="link" data-processed-to={item.processedTo} onClick={() => onOpen(`${item.processedTo}.md`)}>
+          {objectFileTitle(item.processedTo)}</button></span>}
+      actions={canWrite && !item.processed && <>
         <button type="button" className="secondary" disabled={pending !== null} data-inbox-convert
           aria-label={t("inbox.convertOne", "Convert {title}", { title: item.title })}
           onClick={() => {
@@ -563,38 +562,25 @@ export function ObjectInbox({ host, types, canWrite, refresh, onOpen, onProcesse
         <button type="button" className="secondary" disabled={pending !== null} data-inbox-append
           aria-label={t("inbox.appendOne", "Append {title} to another object", { title: item.title })}
           onClick={() => setAppending(item)}>{t("inbox.append", "Append to…")}</button>
-        <button type="button" className="secondary" disabled={pending !== null} data-inbox-processed
-          aria-label={t("inbox.markOne", "Mark {title} as processed", { title: item.title })}
-          onClick={() => markProcessed(item)}>{pending === item.path ? t("inbox.processing", "Processing…") : t("inbox.markProcessed", "Mark processed")}</button>
-      </div>}
-    </li>
+      </>} />
   );
 
   return (
     <section className="inbox-view object-inbox" aria-label={t("workspace.inbox", "Inbox")}>
       <header className="inbox-head">
-        <div>
-          <h2>{t("workspace.inbox", "Inbox")}</h2>
-          <p className="inbox-sub">{candidates ? t("inbox.waiting", "{count} to process", { count: order.open.length }) : t("inbox.loading", "Loading…")}</p>
-        </div>
-        <span className="grow" />
-        <p className="status" role="status">{status || error}</p>
-        {undo && <button type="button" className="secondary" data-inbox-undo disabled={pending !== null} onClick={() => void runUndo()}>{undo.label}</button>}
-        {canWrite && host.captureNote && <button type="button" className="secondary" disabled={pending !== null}
-          onClick={() => setCapture(capture === null ? "" : null)}>{capture === null ? t("inbox.captureButton", "Capture") : t("common.cancel", "Cancel")}</button>}
+        <h2>{t("workspace.inbox", "Inbox")}</h2>
+        <p className="inbox-sub">{candidates ? order.open.length > 0 && t("inbox.waiting", "{count} to process", { count: order.open.length }) : t("inbox.loading", "Loading…")}</p>
       </header>
-      {capture !== null && <form className="inbox-capture" onSubmit={(event) => { event.preventDefault(); void saveCapture(); }}>
-        <label>{t("inbox.capture", "Capture something")}
-          <textarea autoFocus value={capture} disabled={pending !== null} placeholder={t("inbox.captureHint", "A thought, a link, a quote…")}
-            onChange={(event) => setCapture(event.currentTarget.value)} />
-        </label>
-        <div className="actions"><button type="submit" disabled={!capture.trim() || pending !== null}>{t("inbox.saveCapture", "Save to inbox")}</button></div>
-      </form>}
-      {candidates && order.open.length === 0 && <p className="instruction">{t("inbox.allProcessed", "Nothing to process. New captures appear here.")}</p>}
-      <ul className="inbox-list" aria-label={t("inbox.toProcess", "To process")}>{order.open.map(row)}</ul>
+      {canWrite && host.captureNote && <InboxCapture host={host} busy={pending !== null} onSave={saveCapture} />}
+      <div className="inbox-status"><p role="status">{status || error}</p>
+        {undo && <button type="button" className="ghost" data-inbox-undo aria-label={undo.label} disabled={pending !== null} onClick={() => void runUndo()}>
+          <Icon name="undo" />{t("common.undo", "Undo")}</button>}
+      </div>
+      {candidates && order.open.length === 0 && <InboxEmpty />}
+      <InboxDays items={order.open} label={t("inbox.toProcess", "To process")} row={row} />
       {order.processed.length > 0 && <details className="inbox-processed">
         <summary>{t("inbox.processedCount", "Processed ({count})", { count: order.processed.length })}</summary>
-        <ul className="inbox-list" aria-label={t("inbox.processed", "Processed")}>{order.processed.map(row)}</ul>
+        <InboxDays items={order.processed} label={t("inbox.processed", "Processed")} row={row} />
       </details>}
       {converting && <TypeMappingDialog title={t("inbox.convertTitle", "Convert {title}", { title: converting.item.title })}
         types={types} from="Inbox item" properties={converting.properties} initialType="Task"

@@ -136,11 +136,10 @@ async function openInbox(page, phone) {
 }
 
 async function capture(page, inbox, body) {
-  await inbox.getByRole("button", { name: "Capture", exact: true }).click();
   await inbox.locator(".inbox-capture textarea").fill(body);
-  await inbox.getByRole("button", { name: "Save to inbox" }).click();
+  await inbox.getByRole("button", { name: "Save to Inbox" }).click();
   const title = body.split("\n")[0];
-  const row = inbox.locator(`ul[aria-label="To process"] li[data-path="Inbox/${title}.md"]`);
+  const row = inbox.locator(`ul[aria-label^="To process"] li[data-path="Inbox/${title}.md"]`);
   await row.waitFor();
   return { row, path: `Inbox/${title}.md` };
 }

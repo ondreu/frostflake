@@ -1491,16 +1491,16 @@ async function scenario(kind, url, workspace) {
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  // Inbox: the captures grouped by source, newest first; the processed one missing.
+  // Inbox: the captures newest first, with where they came from; the processed one missing.
   // Selecting one shows it in the context panel; processing (the default flag
   // mode) adds only the processed line, every other byte kept.
   await page.getByRole("button", { name: "Inbox, 3 unprocessed" }).waitFor();
   await page.getByRole("button", { name: "Inbox, 3 unprocessed" }).click();
   const inbox = page.locator("section.inbox-view");
-  await inbox.getByText("3 captures").waitFor();
+  await inbox.getByText("3 to process").waitFor();
   assert.deepEqual(await inbox.locator(".inbox-row").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
     ["Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Inbox/Mobile capture.md"]);
-  assert.deepEqual(await inbox.locator(".inbox-chip").allTextContents(), ["agent", "mobile"]);
+  assert.deepEqual(await inbox.locator(".inbox-chip").allTextContents(), ["From an agent", "From an agent", "From the phone"]);
   assert.equal(await inbox.locator('.inbox-row[data-path="Inbox/Already handled.md"]').count(), 0);
   assert.equal(await inbox.getByText("Already handled").count(), 0);
   await inbox.locator('.inbox-row[data-path="Inbox/Mobile capture.md"] .inbox-preview').click();
@@ -1516,7 +1516,7 @@ async function scenario(kind, url, workspace) {
   const cut = oneOriginal.indexOf("created: 2026-12-09\n") + "created: 2026-12-09\n".length;
   assert.equal(oneStored.subarray(0, cut).toString("utf8"), oneOriginal.slice(0, cut), "bytes before the inserted line");
   assert.equal(oneStored.subarray(cut + "processed: true\n".length).toString("utf8"), oneOriginal.slice(cut), "bytes after the inserted line");
-  await inbox.getByText("2 captures").waitFor();
+  await inbox.getByText("2 to process").waitFor();
   assert.equal(await inbox.locator(`.inbox-row[data-path="${ONE}"]`).count(), 0);
   // Tasks: the view lists the fixture's #task lines (not the ordinary
   // checkbox); toggling one to done rewrites only its line, stamping the

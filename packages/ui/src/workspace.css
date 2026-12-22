@@ -1249,10 +1249,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 }
 
 /* Inbox capture: a small composer, not a modal. */
-.inbox-capture { display: grid; gap: var(--space-2); margin: 0 0 var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface-2); }
-.inbox-capture label { display: grid; gap: var(--space-2); font-size: var(--type-ui); }
-.inbox-capture textarea { min-height: 92px; resize: vertical; }
-.inbox-capture .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 
 /* AI workspace: a calm, honest placeholder with the draft's structure. */
 .ai-workspace { display: flex; height: 100%; min-height: 0; background: var(--color-surface); }
