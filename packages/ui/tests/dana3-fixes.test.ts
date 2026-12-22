@@ -71,7 +71,7 @@ test("N13 the vault permission prompt uses plain words, never capability ids", a
 
 test("N9 quick capture clears the box only after a successful save", () => {
   const capture = readFileSync(new URL("../../../crates/pkm-core/src/hearth_templates/quick-capture.html", import.meta.url), "utf8");
-  const handler = section(capture, "async () => {", "\n  }\n  catch (error)");
+  const handler = section(capture, "async function capture() {", "} catch (error)");
   has(handler, /input\.value = ""/, "the textarea is cleared on success");
   hasNot(handler, /input\.value = ""[\s\S]*await frostflake\.action\.captureInbox/,
     "the textarea is not cleared before the write is confirmed");

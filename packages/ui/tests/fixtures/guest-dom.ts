@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import vm from "node:vm";
+
+/** Enough of a document to run a card's own shipped script in Node. */
+export class GuestNode {
+  tag: string; attrs: Record<string, string> = {}; childNodes: GuestNode[] = [];
+  handlers = new Map<string, (() => unknown)[]>(); value = ""; #text = "";
+  constructor(tag: string) { this.tag = tag; }
+  setAttribute(name: string, value: string) { this.attrs[name] = String(value); if (name === "value") this.value = String(value); }
+  getAttribute(name: string) { return this.attrs[name] ?? null; }
+  removeAttribute(name: string) { delete this.attrs[name]; }
+  appendChild(child: GuestNode) { this.childNodes.push(child); return child; }
+  addEventListener(type: string, handler: () => unknown) { this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]); }
+  get textContent(): string { return this.#text || this.childNodes.map((child) => child.textContent).join(""); }
+  set textContent(value: string) { this.#text = String(value); this.childNodes = []; }
+  get hidden() { return "hidden" in this.attrs; }
+  async fire(type = "click") { for (const handler of this.handlers.get(type) ?? []) await handler(); await settle(); }
+  all(test: (node: GuestNode) => boolean): GuestNode[] {
+    return this.childNodes.flatMap((child) => [...(test(child) ? [child] : []), ...child.all(test)]);
+  }
+  part(name: string) { return this.all((node) => node.attrs["data-ui"] === name); }
+}
+export const settle = async () => { for (let turn = 0; turn < 12; turn++) await new Promise((done) => setImmediate(done)); };
+
+/** Runs a card and returns its elements by id, plus `refresh`, the host's only standing event. */
+export async function runCard(source: string, frostflake: Record<string, any>, now?: string) {
+  const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]).join("\n");
+  assert.ok(script, "the card has an executable script");
+  const ids = new Map<string, GuestNode>(), document = new GuestNode("document");
+  for (const [, tag, attributes] of source.matchAll(/<([a-z]+)\b([^>]*\bid="[^>]*)>/g)) {
+    const node = new GuestNode(tag);
+    for (const [, name, value] of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) node.setAttribute(name, value ?? "");
+    ids.set(node.attrs.id, node);
+  }
+  class Clock extends Date { constructor(...args: [number]) { if (args.length) super(...args); else super(now ?? "2026-12-22T09:00:00"); } }
+  vm.runInNewContext(script, {
+    document: Object.assign(document, { getElementById: (id: string) => ids.get(id) ?? null, createElement: (tag: string) => new GuestNode(tag) }),
+    frostflake: { host: { canWrite: async () => true }, query: {}, action: {}, ...frostflake }, Date: Clock,
+  });
+  await settle();
+  return { get: (id: string) => { const node = ids.get(id); assert.ok(node, `the card has #${id}`); return node; }, refresh: () => document.fire("refresh") };
+}

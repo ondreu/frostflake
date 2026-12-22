@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "./i18n";
 import { errorMessage, type NoteHost } from "./host";
 import { Row, SetCard, Toggle } from "./settings";
-import { findGrantOptions, type GrantOption } from "./artifact-grants";
+import { findGrantOptions, hearthCardTitles, type GrantOption } from "./artifact-grants";
 import {
   grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission,
   isArtifactAskAgainOnChange, listArtifactPermissions, revokeArtifactPermission,
@@ -23,12 +23,14 @@ export function ArtifactPermissionsSettingsSection({ vaultKey, host, canWrite = 
 }) {
   const [, refresh] = useState(0);
   const [options, setOptions] = useState<GrantOption[]>([]);
+  const [titles, setTitles] = useState(new Map<string, string>());
   const [problem, setProblem] = useState("");
   useEffect(() => subscribeArtifactPermissions(() => refresh((value: number) => value + 1)), []);
   useEffect(() => {
     let live = true;
     void findGrantOptions(host).then((found) => { if (live) setOptions(found); },
       (error) => { if (live) setProblem(errorMessage(error)); });
+    void hearthCardTitles(host).then((found) => { if (live) setTitles(found); }, () => {});
     return () => { live = false; };
   }, [host]);
   const grants = listArtifactPermissions(vaultKey);
@@ -77,7 +79,7 @@ export function ArtifactPermissionsSettingsSection({ vaultKey, host, canWrite = 
     {problem && <p role="alert" className="notice">{problem}</p>}
     {grouped.size === 0 ? <p className="instruction">{t("artifactPermissions.empty", "No artifact permissions have been granted in this vault.")}</p> :
       [...grouped].map(([artifactId, items]) => <section key={artifactId} className="artifact-permission-group">
-        <h3>{artifactId}</h3>
+        <h3>{titles.get(artifactId) ?? artifactId}</h3>
         <ul>{items.map((grant) => <li key={grant.capability}>
           <span>{capabilityName(grant.capability)}{grant.scopeLabel ? ` — ${grant.scopeLabel}` : ""}</span>
           <button type="button" onClick={() => revokeArtifactPermission(vaultKey, artifactId, grant.capability)}>

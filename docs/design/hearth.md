@@ -25,12 +25,13 @@ Use shared semantic fallbacks for other themes and for focus, interaction and st
 ## Layout and interactions
 
 - With cards, keep the mark, Hearth title, compact search and trailing settings control in a fixed header. Use 32 px top, 24 px horizontal and 28 px bottom padding on desktop. The search caps at 320 px and uses 32 px compact or 36 px comfortable height. Phone puts title, settings and More on one row and the tiles (Inbox, AI, Graph) above the cards; its search is the "Find a note" field above the dock, and the settings open as a bottom sheet. The canvas, light and embers run to the bottom edge; the search field and the dock float on them without a band of their own, and cards fade out just above the field (user, December 22, 2026). 16 px horizontal padding and 44–48 px targets.
-- At zero cards, center the large mark, title and search, preserving the top-right settings anchor. Settings remains the way to add or restore cards. Preserve focus when the first card is added or the last is removed.
+- At zero cards, center the large mark, title and search, preserving the top-right settings anchor. "Start with four cards" and "Choose cards" sit below the search (December 22, 2026); Settings offers the same later. Preserve focus when the first card is added or the last is removed.
 - Use Quick access search, recents and commands, including the actual configured shortcut and the existing Deep search destination. Anchor bounded results to the field without changing dashboard geometry. Handle empty, loading, no matches and failure, plus pointer, keyboard, touch and IME behavior.
-- Project the saved layout into a 12-column wide or 8-column medium grid using the workspace's actual width. Phone is one independently ordered scrolling column. Cards use 8 px gaps, 12 px radius and about 16 px padding. Default desktop geometry is a two-by-two grid.
+- Project the saved layout into a 12-column wide or 8-column medium grid using the workspace's actual width. Phone is one independently ordered scrolling column. Cards use 8 px gaps, 16 px radius (20 px on the phone) and 16 px padding. Default desktop geometry is a two-by-two grid.
 - Fixed is the desktop default. When insufficient space would hide a card, allow temporary vertical scrolling without persisting projected geometry. Explicit Scrollable mode permits vertical growth and keeps the header fixed. Preserve cards when switching modes and offer rearrangement when the fixed layout overflows.
-- Settings contains Add artifact, Edit layout, Scrollable dashboard, Ambient effects and Restore default layout. Show handles only while editing. Commit completed moves and resizes, support keyboard equivalents, cancel an active gesture on Escape and offer Undo. Phone reorders without resize. New cards append to phone order. Removing a card leaves its referenced note and any saved library definition intact. Preview and confirm a default restore that affects custom cards and preserve their recoverable source and state.
-- Card menus expose applicable source edit, configure, export, copy to note, copy to another vault, permissions, Save to My artifacts and Remove. Use the existing permission and preview paths. Display public sharing as Planned.
+- Settings contains Add a card, Edit layout, Scrollable dashboard, Ambient effects and Restore default layout. Show handles only while editing. Commit completed moves and resizes, support keyboard equivalents, cancel an active gesture on Escape and offer Undo. Phone reorders without resize. New cards append to phone order. Removing a card leaves its referenced note and any saved library definition intact. Preview and confirm a default restore that affects custom cards and preserve their recoverable source and state.
+- Card menus expose applicable source edit, configure, export, copy to note, copy to another vault, permissions, Save to My cards and Remove. Use the existing permission and preview paths. Display public sharing as Planned. On the phone the menu is a bottom sheet that Back closes; on the desktop it opens towards the side with room.
+- Messages (added, removed, restored, a card's own Undo) share one bar at the bottom that leaves after ten seconds unless it is hovered or focused. A failed restore keeps its dialog and shows the reason.
 
 ## Default cards and library
 
@@ -38,14 +39,40 @@ Seed a new Frostflake vault once. An intentionally empty dashboard stays empty. 
 
 | Starter | Behavior |
 | --- | --- |
-| Tasks | Open tasks across the vault, including undated, in All by default. Today, Upcoming and Overdue use local due dates. Optionally show completed. Toggle through the existing task plan and offer Undo. |
+| Tasks | Open tasks across the vault, including undated, in All by default. Today includes overdue work; Upcoming and Finished are separate views, on local due dates. Toggle through the existing task plan and offer Undo. |
 | Notes | Recent uses actual note opens. Frequent is planned to rank opens in a rolling 30-day window, breaking ties by recency. Keep raw history local and exclude unavailable notes. |
 | Quick capture | One input into the existing Inbox model. Keep the draft on failure or read-only refusal. Clear only when a revision-checked write succeeds. |
 | Daily note | Preview today's configured note. Open it or offer explicit creation if absent. Refresh on local date rollover or resume. A selected-note card remains a separate template. |
 
-Add artifact opens an accessible desktop dialog or mobile sheet, with search, Templates and My artifacts. Curated templates are the four starters, Pinned notes, selected Note, Habit tracker, Upcoming dates and Resurface a note. My artifacts uses independently reusable definitions. Re-add creates a new instance and defaults to clean state. Restoring a saved state snapshot is explicit and grants never travel. Start with vault-local library behavior once its storage contract is defined. Cross-vault personal history and library retention are open policy details. Explicit export/copy stays in scope through the normal permission and review paths.
+### Built-in cards (December 22, 2026)
 
-Import accepts local supported HTML or self-contained exports, validates them and previews metadata and requested access before creating a new instance. Library previews never execute guest code. Newly inserted first-party templates may run under existing permission rules. Synced, imported and agent-produced cards require Run. Use the existing agent entry with the card-making skill only when review and insertion work end to end. Until then, show Create with AI as Planned.
+Nine tiles under Add a card. Each does one thing, loads by itself and keeps its size when it reloads.
+
+| Card (template id) | Shows | A press can |
+| --- | --- | --- |
+| Tasks (`tasks`) | Up to eight tasks with due day and note; All, Today (with overdue), Upcoming, Finished | complete or reopen a task, open its note, open Tasks |
+| Daily note (`daily-note`) | The date and the first lines of today's note | open or create today's note, add one line to it |
+| Quick capture (`quick-capture`) | One field | save a note to Inbox |
+| Notes (`notes`) | Opened last, opened most | open a note |
+| This week (`upcoming`) | Seven days with marks for daily notes and due tasks, and the chosen day's list | move between weeks, complete a task, open a note |
+| Habits (`habit`, `habit-csv`) | Seven days and the streak of up to seven habits the person names | tick a day |
+| Pinned notes (`pinned-notes`) | Pinned notes in their order | open a note |
+| Note (`selected-note`) | The first lines of one note, picked from a searchable list | open the note |
+| Look back (`resurface`) | The daily note from a year, month or week ago, then older notes in an order that changes daily | open the note, show another |
+
+This week replaces Upcoming dates, which read dates only from the twelve notes opened last and so missed most of a vault. Habits asks for the names first and says what a tick writes: a property at the top of that day's note, or a row in a new `Attachments/habits.csv`. Its query covers 90 days.
+
+**Rules for a built-in card.**
+
+- It reads without a question and writes only after a press or Enter in the card. Opening Hearth, refreshing, scrolling and coming back never write to a note. Every write shows a message with Undo.
+- Its access is a fixed list per card (`hearth-builtin-access.ts`) and holds only while the code is byte for byte what the app ships and the card may run on this device. A Habits card is checked by generating it again from its own setup. Any other code, from an import, sync, an agent or Edit source, starts inert behind Run and asks for each kind of access once; after a no it asks again only when the person presses something in it.
+- An untouched built-in card from an earlier version shows the current version. That happens in memory; the saved file is not rewritten and an edited card is never replaced.
+- It names its parts with `data-ui` (list, row, check, chip, primary, field and so on). `artifact-dom.tsx` holds the allowlist and `hearth-cards.css` draws them with semantic tokens, so a card follows theme, density and phone sizes without CSS of its own.
+- Hearth asks open cards to read again after a change in the vault, on return to the app and at midnight, with a `refresh` event on the document. Unsent text is kept for the session.
+
+My cards uses independently reusable definitions. Re-add creates a new instance and defaults to clean state. Restoring a saved state snapshot is explicit and grants never travel. Cross-vault personal history and library retention are open policy details. Explicit export/copy stays in scope through the normal permission and review paths.
+
+Import accepts local supported HTML or self-contained exports, validates them and previews metadata and requested access before creating a new instance. Library previews never execute guest code. Newly inserted built-in cards run at once. Synced, imported and agent-produced cards require Run. Use the existing agent entry with the card-making skill only when review and insertion work end to end. Until then, show Create with AI as Planned.
 
 ## Implementation order and dependencies
 
@@ -114,7 +141,7 @@ one behaviour from the contract; Missing means not implemented.
 | Item | Status | Note |
 | --- | --- | --- |
 | Seed once; intentionally empty stays empty | Done | Seed plan writes starters once; empty layout is a valid saved state. |
-| Tasks starter (All/Today/Upcoming/Overdue, completed, toggle+undo) | Done | Guest presets map to the shared task query; toggle is revision-checked with undo. |
+| Tasks starter (All/Today/Upcoming/Finished, toggle+undo) | Done | Views map to the shared task query; completing uses the shared planner, so a repeating task keeps its next occurrence; revision-checked with undo. |
 | Notes starter Recent (actual opens) | Done | Recent opens recorded on the device and filtered to visible notes. |
 | Notes Frequent 30-day ranking, ties by recency | Done | Local 30-day window, count then recency; raw history stays on device. |
 | Quick capture into Inbox, draft kept on failure | Done | Create-only note plus Inbox metadata; text clears only after success. |
@@ -122,7 +149,7 @@ one behaviour from the contract; Missing means not implemented.
 | Selected-note card as separate template | Done | Configure dialog sets the note path; bounded preview via token. |
 | Pinned notes template | Done | Pinned list query with tokens; opens on click. |
 | Habit tracker template | Done | Rebuilt on the [artifact vault API](artifact-vault-api.md): setup chooses daily-note frontmatter or a declared `Attachments/habits.csv`; week strip and streaks read the vault, ticking writes `run:read`, no in-card habit data. |
-| Upcoming dates template | Done | Scans recent-note frontmatter date-like keys. |
+| This week (replaced Upcoming dates) | Done | Seven days of daily notes and due tasks from the whole vault. |
 | Resurface a note template | Done | Random recent note with Show another. |
 | Add artifact dialog/sheet with search | Done | Native dialog on desktop, sheet layout on phone; search filters both tabs. |
 | Templates tab: four starters + five curated templates | Done | All nine templates listed with not-executed source previews. |

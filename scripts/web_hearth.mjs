@@ -149,28 +149,24 @@ try {
   await noOverflow();
   // Daily rollover: the Daily card re-reads on resume (visibilitychange /
   // focus) without a reload, and never creates today's note by itself.
-  // Simulate the rollover by moving the bridge's notion of today forward
-  // is not possible from here (the host owns it); instead fire the resume
-  // events the page forwards and require the card to re-check: its
-  // "Check today" control disappears only after a successful query, and
-  // no daily note file may appear in the store from the refresh alone.
+  // The card reads by itself, so opening Hearth and coming back to it must
+  // leave the store exactly as it was.
   const dailyCard = hearth.getByRole("article", { name: "Daily note", exact: true });
-  const beforePaths = await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((p) => /Daily\//.test(p)));
-  await dailyCard.getByRole("button", { name: "Check today" }).click();
-  await dailyCard.getByText(/Loading today|has not been created|Open today/).first().waitFor().catch(() => {});
+  const beforePaths = await page.evaluate(() => window.pkmSpike.host.listPaths());
+  await dailyCard.getByRole("button", { name: "Create today’s note" }).waitFor();
   await page.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("focus"));
   });
   await page.waitForTimeout(600);
-  const afterPaths = await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((p) => /Daily\//.test(p)));
+  const afterPaths = await page.evaluate(() => window.pkmSpike.host.listPaths());
   assert.deepEqual(afterPaths, beforePaths, "resume refresh never creates today's note (explicit creation only)");
   await capture("desktop-home-dark");
   await settings();
   await hearth.getByRole("button", { name: /Scrollable dashboard/ }).click();
   await settings();
-  await option("Add artifact").click();
-  const library = hearth.getByRole("dialog", { name: "Add artifact" });
+  await option("Add a card").click();
+  const library = hearth.getByRole("dialog", { name: "Add a card" });
   await library.waitFor();
   await capture("desktop-library-dark");
   await library.locator('input[type="file"]').setInputFiles({ name: "Synthetic guest.html", mimeType: "text/html", buffer: Buffer.from(synthetic) });
@@ -301,7 +297,7 @@ try {
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
     async function openReadOnlySettings() {
-      const addButton = external.getByRole("button", { name: "Add artifact", exact: true });
+      const addButton = external.getByRole("button", { name: "Add a card", exact: true });
       if (!(await addButton.isVisible().catch(() => false))) {
         await external.getByLabel("Hearth settings", { exact: true }).click();
       }
@@ -312,15 +308,16 @@ try {
     await openReadOnlySettings();
     // A read-only vault must give the habit card a clear state, never a
     // stopped worker or a permission prompt for a write it cannot make.
-    await external.getByRole("button", { name: "Add artifact", exact: true }).click();
-    const externalLibrary = external.getByRole("dialog", { name: "Add artifact" });
-    await externalLibrary.locator('input[type="search"]').fill("Habit tracker · Daily notes");
-    await externalLibrary.locator("article").filter({ hasText: "Habit tracker · Daily notes" }).first()
-      .getByRole("button", { name: "Add", exact: true }).click();
-    const readOnlyHabit = external.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
+    await external.getByRole("button", { name: "Add a card", exact: true }).click();
+    const externalLibrary = external.getByRole("dialog", { name: "Add a card" });
+    await externalLibrary.getByRole("button", { name: "Add Habits", exact: true }).click();
+    const externalSetup = external.getByRole("dialog", { name: "Habits", exact: true });
+    await externalSetup.getByLabel("Habit 1", { exact: true }).fill("Read");
+    assert.equal(await externalSetup.getByText("In one table file").count(), 0, "a read-only vault offers no new file");
+    await externalSetup.getByRole("button", { name: "Add habits", exact: true }).click();
+    const readOnlyHabit = external.getByRole("article", { name: "Habits", exact: true });
     await readOnlyHabit.scrollIntoViewIfNeeded();
-    const runButton = readOnlyHabit.getByRole("button", { name: "Run artifact", exact: true });
-    if (await runButton.count()) await runButton.click();
+    assert.equal(await readOnlyHabit.getByRole("button", { name: "Run artifact", exact: true }).count(), 0, "a built-in card starts by itself");
     try {
       await readOnlyHabit.getByText("This vault is read-only", { exact: true }).waitFor();
     } catch (error) {
@@ -348,7 +345,6 @@ try {
     await vpage.evaluate(async () => {
       const enc = new TextEncoder();
       await window.pkmSpike.store.put("Templates/Daily.md", enc.encode("Daily {{date}}\n"));
-      await window.pkmSpike.store.put("Attachments/habits.csv", enc.encode("date,run:read\n"));
       const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
       localStorage.setItem("pkm-settings", JSON.stringify({ ...prior,
         dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "Templates/Daily.md", dailyCarryOver: false }));
@@ -357,48 +353,38 @@ try {
     await vpage.getByRole("button", { name: "Hearth", exact: true }).click();
     await vpage.waitForFunction(() => document.querySelector(".hearth")?.dataset.empty === "true");
     const vhearth = vpage.locator(".hearth");
-    async function addTemplate(title) {
+    async function addHabits(file) {
       await vpage.getByLabel("Hearth settings", { exact: true }).click();
-      await vhearth.getByRole("button", { name: "Add artifact", exact: true }).click();
-      const library = vhearth.getByRole("dialog", { name: "Add artifact" });
-      await library.waitFor();
-      await library.locator('input[type="search"]').fill(title);
-      await library.locator("article").filter({ hasText: title }).first()
-        .getByRole("button", { name: "Add", exact: true }).click();
-      await vhearth.getByRole("article", { name: title, exact: true }).waitFor();
-      // Artifacts now ask in the app instead of with a native confirm.
-      const prompt = vpage.locator("dialog.artifact-permission-dialog");
-      await prompt.waitFor();
-      prompts.push(await prompt.innerText());
-      await prompt.getByRole("button", { name: "Allow", exact: true }).click();
+      await vhearth.locator(".hearth-options").getByRole("button", { name: "Add a card", exact: true }).click();
+      await vhearth.getByRole("dialog", { name: "Add a card" }).getByRole("button", { name: "Add Habits", exact: true }).click();
+      const setup = vhearth.getByRole("dialog", { name: "Habits", exact: true });
+      await setup.getByLabel("Habit 1", { exact: true }).fill("Read");
+      if (file) await setup.getByText("In one table file").click();
+      await setup.getByRole("button", { name: "Add habits", exact: true }).click();
+      await vhearth.locator(`article[data-card="${file ? "habit-csv" : "habit"}"]`).waitFor();
     }
-    await addTemplate("Habit tracker · Daily notes");
-    await addTemplate("Habit tracker · CSV file");
+    await addHabits(false);
+    await addHabits(true);
     const days = await vpage.evaluate(() => {
       const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
       const now = new Date();
       return { today: iso(now), yesterday: iso(new Date(now.getTime() - 86_400_000)) };
     });
-    const dailyCard = vhearth.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
-    const csvCard = vhearth.getByRole("article", { name: "Habit tracker · CSV file", exact: true });
+    const dailyCard = vhearth.locator('article[data-card="habit"]');
+    const csvCard = vhearth.locator('article[data-card="habit-csv"]');
     await dailyCard.scrollIntoViewIfNeeded();
     for (const day of [days.today, days.yesterday]) {
-      await dailyCard.getByRole("button", { name: `Tick ${day}` }).click();
-      await dailyCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
+      await dailyCard.getByRole("button", { name: `Tick Read, ${day}` }).click();
+      await dailyCard.getByRole("button", { name: `Untick Read, ${day}` }).waitFor();
     }
     await dailyCard.getByText("Streak: 2 days").waitFor();
-    assert.ok(prompts.some((text) => text.includes("your daily notes") && text.includes("the dates you choose")
-      && !text.includes("run:read")),
-    `the daily-note permission prompt uses plain words: ${JSON.stringify(prompts)}`);
     await csvCard.scrollIntoViewIfNeeded();
     for (const day of [days.today, days.yesterday]) {
-      await csvCard.getByRole("button", { name: `Tick ${day}` }).click();
-      await csvCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
+      await csvCard.getByRole("button", { name: `Tick Read, ${day}` }).click();
+      await csvCard.getByRole("button", { name: `Untick Read, ${day}` }).waitFor();
     }
     await csvCard.getByText("Streak: 2 days").waitFor();
-    assert.ok(prompts.some((text) => text.includes("habits.csv") && text.includes("columns")
-      && !text.includes("run:read")),
-    `the CSV permission prompt names the plain path and columns: ${JSON.stringify(prompts)}`);
+    assert.deepEqual(prompts, [], "a built-in card never asks for permission");
     const exact = await vpage.evaluate(async (days) => {
       const host = window.pkmSpike.host;
       return {
@@ -407,13 +393,41 @@ try {
         csv: (await host.readNote("Attachments/habits.csv")).source,
       };
     }, days);
-    assert.deepEqual(exact.today, `---\n"run:read": true\n---\nDaily ${days.today}\n`);
-    assert.deepEqual(exact.yesterday, `---\n"run:read": true\n---\nDaily ${days.yesterday}\n`);
-    assert.deepEqual(exact.csv, `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
+    assert.deepEqual(exact.today, `---\nread: true\n---\nDaily ${days.today}\n`);
+    assert.deepEqual(exact.yesterday, `---\nread: true\n---\nDaily ${days.yesterday}\n`);
+    assert.deepEqual(exact.csv, `date,read\n${days.today},true\n${days.yesterday},true\n`);
     await vpage.reload();
     await dailyCard.getByText("Streak: 2 days").waitFor();
     await csvCard.getByText("Streak: 2 days").waitFor();
     await capture(`vault-api-habits-${values.store}`);
+
+    // The same card with one changed byte is somebody else's code: it starts
+    // inert, asks once in plain words, and a no is not asked again by itself.
+    const copies = await vpage.evaluate(async () => {
+      const host = window.pkmSpike.host;
+      return Promise.all((await host.hearthRead()).layout.cards.map(async (card) => [card.template, (await host.hearthCardRead(card.id)).source]));
+    });
+    for (const [template, source] of copies) {
+      const title = `Copied ${template}`;
+      await vpage.getByLabel("Hearth settings", { exact: true }).click();
+      await vhearth.locator(".hearth-options").getByRole("button", { name: "Add a card", exact: true }).click();
+      const copyLibrary = vhearth.getByRole("dialog", { name: "Add a card" });
+      await copyLibrary.locator('input[type="file"]').setInputFiles({ name: `${title}.html`, mimeType: "text/html",
+        buffer: Buffer.from(source.replace("No streak yet", "Not started")) });
+      await copyLibrary.getByRole("button", { name: "Add to Hearth", exact: true }).click();
+      const copied = vhearth.getByRole("article", { name: title, exact: true });
+      await copied.scrollIntoViewIfNeeded();
+      await copied.getByRole("button", { name: "Run artifact" }).click();
+      const prompt = vpage.locator("dialog.artifact-permission-dialog");
+      await prompt.waitFor();
+      const text = await prompt.innerText();
+      assert.ok(template === "habit" ? text.includes("your daily notes") && text.includes("the dates you choose")
+        : text.includes("habits.csv") && text.includes("columns"), `the prompt uses plain words: ${text}`);
+      await prompt.getByRole("button", { name: "Cancel", exact: true }).click();
+      await vpage.waitForTimeout(700);
+      assert.equal(await prompt.count(), 0, "a refused card does not ask again by itself");
+      assert.equal(await copied.getByRole("button", { name: /^(Tick|Untick)/ }).count(), 0, "a refused card shows nothing from the vault");
+    }
   } finally { await vaultContext.close(); }
 
   const safety = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });

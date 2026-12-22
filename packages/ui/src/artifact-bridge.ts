@@ -1,6 +1,8 @@
 import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHit, VaultTask } from "./host";
 import type { ArtifactAction, ArtifactQuery, ArtifactCapability } from "./artifact-permissions";
 import type { VaultManifest } from "./artifact-vault-api.ts";
+import { plainNotePreview } from "./artifact-note-preview.ts";
+import { foldCompletion } from "./tasks-model.ts";
 type VaultApiModule = typeof import("./artifact-vault-api.ts");
 
 /** Limits are deliberately small: bridge replies are delivered into a live frame. */
@@ -30,8 +32,8 @@ export type ArtifactBridgeOptions = {
   /** Workspace-owned destinations; guests only request these with a gesture. */
   onOpenTasks?: () => Promise<void> | void;
   onVaultChanged?: () => void;
-  /** Called after a successful action with an undo token (if available). */
-  onUndoAvailable?: (undo: () => Promise<unknown>) => void;
+  /** Called after a successful action with an undo token (if available) and the action it reverses. */
+  onUndoAvailable?: (undo: () => Promise<unknown>, action: ArtifactAction) => void;
   today?: () => string;
   dailySettings?: () => DailySettings;
 };
@@ -42,6 +44,7 @@ export type ArtifactBridgeReply = { id?: string | number; ok: true; data: unknow
 
 const queryNames = new Set<ArtifactQuery>([
   "tasks", "search", "recent-notes", "frequent-notes", "pinned-notes", "selected-note", "daily-note", "frontmatter", "base",
+  "daily-notes", "note-preview", "resurface-note",
   "daily-properties", "csv-rows",
 ]);
 const actionNames = new Set<ArtifactAction>([
@@ -90,6 +93,20 @@ function localDate(): string {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** The same day `months` earlier, or a week earlier for 0; a shorter month ends on its last day. */
+function earlierDay(today: string, months: number): string {
+  const [year, month, day] = today.split("-").map(Number);
+  if (!months) return new Date(Date.UTC(year, month - 1, day - 7)).toISOString().slice(0, 10);
+  const last = new Date(Date.UTC(year, month - months, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month - 1 - months, Math.min(day, last))).toISOString().slice(0, 10);
+}
+/** A small stable hash, only for ordering. */
+function mix(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
+  return hash >>> 0;
+}
 function inversePatch(source: string, patch: Patch): Patch {
   const sourceBytes = enc.encode(source), replacementBytes = enc.encode(patch.replacement);
   return { startByte: patch.startByte, endByte: patch.startByte + replacementBytes.length,
@@ -97,8 +114,8 @@ function inversePatch(source: string, patch: Patch): Patch {
 }
 
 function safeHit(hit: SearchHit) { return { title: clip(hit.title, 160), excerpt: clip(hit.excerpt, ARTIFACT_BRIDGE_LIMITS.excerpt) }; }
-function safeTask(task: VaultTask, token: string) {
-  return { token, text: clip(task.text, 500), status: task.status, due: task.due ?? null, priority: task.priority ?? null };
+function safeTask(task: VaultTask, token: string, note: { token: string; title: string } | null) {
+  return { token, note, text: clip(task.text, 500), status: task.status, due: task.due ?? null, priority: task.priority ?? null };
 }
 function randomToken(): string {
   const data = new Uint8Array(16);
@@ -123,7 +140,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   function rememberNote(path: string, source: ArtifactCapability) {
     if (!isNotePath(path)) throw new Error("This note is unavailable.");
     const token = randomToken(); noteTokens.set(token, { path, source });
-    if (noteTokens.size > ARTIFACT_BRIDGE_LIMITS.rows) noteTokens.delete(noteTokens.keys().next().value!);
+    if (noteTokens.size > ARTIFACT_BRIDGE_LIMITS.rows * 4) noteTokens.delete(noteTokens.keys().next().value!);
     return token;
   }
 
@@ -133,7 +150,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     return options.hasPermission(capability);
   }
   function vaultChanged() { try { options.onVaultChanged?.(); } catch { /* a notification cannot turn a completed write into a failure */ } }
-  function offerUndo(undo: () => Promise<unknown>) { try { options.onUndoAvailable?.(undo); } catch { /* writes remain successful if the UI cannot show Undo */ } }
+  function offerUndo(undo: () => Promise<unknown>, action: ArtifactAction) { try { options.onUndoAvailable?.(undo, action); } catch { /* writes remain successful if the UI cannot show Undo */ } }
   function rememberTask(task: VaultTask) {
     const token = randomToken(); taskTokens.set(token, task);
     // Keep only the most recent query's useful bounded working set.
@@ -156,6 +173,27 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     return notes.filter((note) => isNotePath(note.path) && available.has(note.path)).slice(0, ARTIFACT_BRIDGE_LIMITS.rows)
       .map((note) => ({ token: rememberNote(note.path, capability), title: clip(note.title, 160) }));
   }
+  /**
+   * Notes worth another look: daily notes from the same day a year, a month or
+   * a week ago, then the other notes in an order that changes once a day.
+   * Works from the file list alone and opens nothing.
+   */
+  async function resurfaceOrder(): Promise<{ path: string; reason: string | null }[]> {
+    const today = options.today?.() ?? localDate();
+    const recent = new Set((await options.recentNotes?.() ?? []).slice(0, 12).map((note) => note.path));
+    const paths = (await options.host.listPaths()).filter(isNotePath);
+    const available = new Set(paths);
+    const daily = (await options.host.listDailyNotes?.(undefined, 400, options.dailySettings?.()).catch(() => null))?.notes ?? [];
+    const dailyPaths = new Set(daily.map((note) => note.path));
+    const picks = ([["year", 12], ["month", 1], ["week", 0]] as const).flatMap(([reason, months]) => {
+      const day = earlierDay(today, months);
+      const note = daily.find((entry) => entry.date === day && isNotePath(entry.path) && available.has(entry.path));
+      return note ? [{ path: note.path, reason: reason as string | null }] : [];
+    });
+    const rest = paths.filter((path) => !dailyPaths.has(path) && !recent.has(path) && !/(?:^|\/)templates?\//i.test(path))
+      .map((path) => ({ path, order: mix(`${today}:${path}`) })).sort((a, b) => a.order - b.order || a.path.localeCompare(b.path));
+    return [...picks, ...rest.map(({ path }) => ({ path, reason: null }))];
+  }
   async function query(name: ArtifactQuery, args: Record<string, unknown>) {
     const capability: ArtifactCapability = `vault:query:${name}`;
     if (name === "daily-properties" || name === "csv-rows") {
@@ -177,7 +215,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!source) throw new Error("A task query is required.");
       if (!await allowed(capability, "Allow this artifact to query tasks?")) throw new Error("Permission denied.");
       const result = await options.host.queryTasks(normalizeTaskQuery(source), options.today?.());
-      return result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((task) => safeTask(task, rememberTask(task)));
+      return result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((task) => safeTask(task, rememberTask(task),
+        isNotePath(task.path) ? { token: rememberNote(task.path, capability), title: safeNoteTitle(task.path) } : null));
     }
     if (name === "search") {
       const text = boundedString(args.text, 300);
@@ -227,6 +266,35 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const preview = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
       return { exists: true, day, token: rememberNote(entry.path, capability), title: safeNoteTitle(entry.path), preview: clip(preview, ARTIFACT_BRIDGE_LIMITS.excerpt) };
     }
+    if (name === "daily-notes") {
+      if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
+      const from = boundedString(args.from, 10), to = boundedString(args.to, 10);
+      if (!from || !to || !DAY.test(from) || !DAY.test(to) || from > to) throw new Error("A valid date range is required.");
+      if (!await allowed(capability, "Allow this artifact to see which days have a daily note?")) throw new Error("Permission denied.");
+      const [page, paths] = await Promise.all([
+        options.host.listDailyNotes(undefined, 400, options.dailySettings?.()), options.host.listPaths(),
+      ]);
+      const available = new Set(paths);
+      return page.notes.filter((note) => note.date >= from && note.date <= to && isNotePath(note.path) && available.has(note.path))
+        .slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((note) => ({ day: note.date, token: rememberNote(note.path, capability) }));
+    }
+    if (name === "note-preview") {
+      const token = boundedString(args.token, 64);
+      const note = token ? noteTokens.get(token) : undefined;
+      if (!note || !options.hasPermission(note.source)) throw new Error("Choose a note from a query permission that is still enabled.");
+      if (!await allowed(capability, "Allow this artifact to read the first lines of its notes?")) throw new Error("Permission denied.");
+      const title = safeNoteTitle(note.path);
+      return { title, text: plainNotePreview((await options.host.readNote(note.path)).source, title) };
+    }
+    if (name === "resurface-note") {
+      const skip = args.skip === undefined ? 0 : args.skip;
+      if (typeof skip !== "number" || !Number.isInteger(skip) || skip < 0 || skip > 10_000) throw new Error("Invalid position.");
+      if (!await allowed(capability, "Allow this artifact to pick an older note from your vault?")) throw new Error("Permission denied.");
+      const picks = await resurfaceOrder();
+      if (!picks.length) return null;
+      const pick = picks[skip % picks.length];
+      return { token: rememberNote(pick.path, capability), title: safeNoteTitle(pick.path), reason: pick.reason, total: picks.length };
+    }
     if (name === "frontmatter") {
       const token = boundedString(args.token, 64);
       const note = token ? noteTokens.get(token) : undefined;
@@ -270,7 +338,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         ? await api.module.setDailyProperty(options.host, api.manifest, args, settings)
         : await api.module.upsertCsvRow(options.host, api.manifest, args);
       const { undo, ...data } = result;
-      if (undo) offerUndo(undo);
+      if (undo) offerUndo(async () => { const undone = await undo(); vaultChanged(); return undone; }, name);
       vaultChanged();
       return data;
     }
@@ -340,7 +408,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
             const undone = await options.host.deleteNote!({ path: saved.path, expectedRevision: saved.revision });
             vaultChanged();
             return undone;
-          });
+          }, name);
         }
         vaultChanged();
         return { captured: true, inboxFiled: true, token: rememberNote(saved.path, capability), title: safeNoteTitle(saved.path), undoAvailable: !!(
@@ -372,13 +440,16 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         throw new Error("The task query permission is no longer enabled.");
       }
       const token = boundedString(args.token, 64), task = token ? taskTokens.get(token) : undefined;
-      if (!task || !options.host.planTaskEdit) throw new Error("Choose a task returned by the tasks query.");
+      if (!task || !options.host.planTaskEdit && !options.host.planTaskCompletion) throw new Error("Choose a task returned by the tasks query.");
       const current = await options.host.readNote(task.path);
       if (current.revision !== task.revision) throw new Error("Task changed; query tasks again.");
-      const patch = await options.host.planTaskEdit(current.source, task, {
-        kind: "status", status: task.status === "done" || task.status === "cancelled" ? "open" : "done",
-        today: options.today?.() ?? localDate(),
-      });
+      const done = task.status !== "done" && task.status !== "cancelled", today = options.today?.() ?? localDate();
+      // The completion every surface shares: a repeating task also gets its
+      // next occurrence. Hosts without that planner only change the status.
+      const wire = options.host.planTaskCompletion ? await options.host.planTaskCompletion(current.source, task, done, today) : null;
+      const patch = options.host.planTaskCompletion
+        ? wire && foldCompletion({ startByte: wire.startByte, endByte: wire.endByte, replacement: wire.replacement }, wire.nextLine, current.source)[0]
+        : await options.host.planTaskEdit!(current.source, task, { kind: "status", status: done ? "done" : "open", today });
       if (!patch) return { changed: false };
       if (!await allowed(capability, `Allow this artifact to toggle “${clip(task.text, 120)}”?`)) throw new Error("Permission denied.");
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
@@ -388,7 +459,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         const undone = await options.host.editNote({ path: saved.path, revision: saved.revision, patches: [inverse] });
         vaultChanged();
         return undone;
-      });
+      }, name);
       vaultChanged();
       return { changed: true };
     }
@@ -406,7 +477,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         const undone = await options.host.editNote({ path: saved.path, revision: saved.revision, patches: [inverse] });
         vaultChanged();
         return undone;
-      });
+      }, name);
       vaultChanged();
       return { added: true };
     }
@@ -432,7 +503,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         const undone = await options.host.deleteNote!({ path: saved.path, expectedRevision });
         vaultChanged();
         return undone;
-      });
+      }, name);
     }
     vaultChanged();
       return { created: true, title, undoAvailable: !!(options.onUndoAvailable && options.host.deleteNote && saved.revision) };
@@ -452,7 +523,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
           if (!queryNames.has(input.name as ArtifactQuery)) throw new Error("Unknown query.");
           const allowedKeys: Record<ArtifactQuery, string[]> = {
             tasks: ["query"], search: ["text"], "recent-notes": [], "frequent-notes": [], "pinned-notes": [],
-            "selected-note": [], "daily-note": [], frontmatter: ["token"], base: ["name", "view"],
+            "selected-note": [], "daily-note": [], "daily-notes": ["from", "to"], "note-preview": ["token"], "resurface-note": ["skip"], frontmatter: ["token"], base: ["name", "view"],
             "daily-properties": ["from", "to", "keys"], "csv-rows": ["from", "to", "columns"],
           };
           if (Object.keys(args).some((key) => !allowedKeys[input.name as ArtifactQuery].includes(key))) throw new Error("Invalid query arguments.");

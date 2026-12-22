@@ -1,48 +1,65 @@
-<!doctype html><meta charset="utf-8"><main><h2>Daily note</h2><p id="status">Choose refresh to check today’s note.</p><div id="preview"></div><div id="actions"></div><button id="refresh" type="button">Check today</button></main><script>
+<!doctype html><meta charset="utf-8"><main id="card" aria-busy="true"><h2>Daily note</h2><div data-ui="date"><span id="number" data-ui="big"></span><span data-ui="stack"><span id="weekday" data-ui="title"></span><span id="month" data-ui="meta"></span></span><span data-ui="spacer"></span><button id="open" data-ui="link">Open</button></div><p id="preview" data-ui="lead" hidden></p><div id="entry" data-ui="entry" hidden><input id="line" type="text" data-ui="field" placeholder="Add a line to today" aria-label="Add a line to today"><button id="add" data-ui="primary">Add</button></div><p id="status" role="status" data-ui="empty" hidden></p></main><script>
 const $ = id => document.getElementById(id);
-const make = (tag, text, attrs = {}) => {
+const make = (tag, part, text, attrs = {}) => {
   const node = document.createElement(tag);
+  if (part) node.setAttribute("data-ui", part);
   for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
   if (text !== undefined) node.textContent = text;
   return node;
 };
-const button = (parent, text, handler, attrs = {}) => {
-  const node = make("button", text, attrs);
-  parent.appendChild(node);
-  if (handler) node.addEventListener("click", handler);
-  return node;
-};
-const line = (parent, text) => parent.appendChild(make("p", text));
-const clear = node => { node.textContent = ""; };
-const fail = (node, error) => { node.textContent = error && error.message ? error.message : "Unable to load this card."; };
-
-
-const status = $("status"), preview = $("preview"), actions = $("actions");
-let shownDay = null;
+const add = (parent, ...nodes) => { for (const node of nodes) parent.appendChild(node); return parent; };
+const button = (part, text, run, attrs) => { const node = make("button", part, text, attrs); node.addEventListener("click", run); return node; };
+const show = (node, yes) => { if (yes) node.removeAttribute("hidden"); else node.setAttribute("hidden", ""); };
+const say = text => { $("status").textContent = text; show($("status"), Boolean(text)); };
+const problem = error => say(error && error.message ? error.message : "This card could not load.");
+const open = token => () => { frostflake.action.openNote({ token }).catch(problem); };
+const ready = () => $("card").setAttribute("aria-busy", "false");
+let turn = 0;
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const at = day => { const [year, month, date] = day.split("-").map(Number); return new Date(year, month - 1, date, 12); };
+const iso = date => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+const today = () => iso(new Date());
+const plus = (day, days) => { const date = at(day); date.setDate(date.getDate() + days); return iso(date); };
+let exists = false;
 async function load() {
-  clear(preview); clear(actions); status.textContent = "Loading today’s note…";
+  const mine = ++turn;
   try {
-    const note = await frostflake.query.dailyNote({});
-    shownDay = note.day || shownDay;
-    status.textContent = note.exists ? "" : "Today’s note has not been created.";
-    if (note.preview) line(preview, note.preview);
-    if (note.exists) button(actions, "Open today’s note", () => frostflake.action.openDaily({}));
-    else button(actions, "Create today’s note", async () => {
-      try { await frostflake.action.createDaily({}); await load(); }
-      catch (error) { fail(status, error); }
-    });
-  } catch (error) { fail(status, error); }
+    const [note, writable] = await Promise.all([frostflake.query.dailyNote({}), frostflake.host.canWrite()]);
+    const text = note.exists ? (await frostflake.query.notePreview({ token: note.token })).text : "";
+    if (mine !== turn) return;
+    exists = note.exists;
+    const date = at(note.day);
+    $("number").textContent = String(date.getDate());
+    $("weekday").textContent = DAYS[date.getDay()];
+    $("month").textContent = MONTHS[date.getMonth()] + " " + date.getFullYear();
+    $("open").textContent = exists ? "Open" : "Create";
+    $("open").setAttribute("aria-label", exists ? "Open today’s note" : "Create today’s note");
+    show($("open"), exists || writable);
+    $("preview").textContent = text || (exists ? "Today’s note is still empty." : writable ? "Nothing written today yet." : "There is no note for today.");
+    show($("preview"), true); show($("entry"), writable);
+  } catch (error) { if (mine === turn) problem(error); }
+  ready();
 }
-$("refresh").addEventListener("click", load);
-// Keep the card on today without a reload: re-ask on resume. Asking only
-// reads (frostflake.query.dailyNote) — today's note is created solely by
-// the button above. A per-minute tick covers the rollover for cards
-// that stay open; the guest runtime may not offer timers (QuickJS dies
-// on setInterval), so register it only when present.
-function refreshIfRollover() { void load(); }
-if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", refreshIfRollover);
-if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("focus", refreshIfRollover);
-try { if (typeof setInterval === "function") setInterval(refreshIfRollover, 60000); } catch (error) { /* timers are best-effort here */ }
+$("open").addEventListener("click", () => {
+  (exists ? frostflake.action.openDaily({}) : frostflake.action.createDaily({})).catch(problem);
+});
+async function write() {
+  const line = $("line").value.trim();
+  if (!line) { say("Write something first."); return; }
+  say("Saving…");
+  try {
+    await frostflake.action.appendDaily({ line });
+    if ($("line").value.trim() === line) $("line").value = "";
+    say("Added to today’s note."); await load();
+  } catch (error) { problem(error); }
+}
+$("line").addEventListener("submit", write);
+$("line").addEventListener("input", () => { if ($("line").value) say(""); });
+$("add").addEventListener("click", write);
+// Asking only reads. Today's note is created by the buttons above, never by a refresh.
+document.addEventListener("refresh", load);
+void load();
 </script>
 <script type="application/json" data-frostflake-state="ndjson">
 </script>

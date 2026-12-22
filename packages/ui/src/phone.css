@@ -57,13 +57,33 @@
   .hearth[data-phone="true"] .hearth-toolbar .phone-icon { color: var(--hearth-ink); }
   .hearth[data-phone="true"][data-empty="true"] .hearth-toolbar { grid-area: auto; }
   .hearth[data-phone="true"][data-empty="true"] .phone-tiles { position: absolute; inset: auto var(--space-5) 0; z-index: 3; }
+  .hearth[data-phone="true"][data-empty="true"] .hearth-header { padding-bottom: calc(var(--phone-foot, 0px) + 112px); }
+  @media (max-height: 760px) {
+    .hearth[data-phone="true"][data-empty="true"] .hearth-header { gap: var(--space-3); }
+    .hearth[data-phone="true"][data-empty="true"] .hearth-brand img { width: 48px; height: 48px; }
+    .hearth[data-phone="true"][data-empty="true"] .hearth-start { gap: var(--space-3); }
+    .hearth[data-phone="true"][data-empty="true"] .hearth-start small { display: none; }
+  }
   .hearth[data-phone="true"]:has(.hearth-settings[open]) .phone-tiles { z-index: 0; }
   .phone-main:has(.hearth-settings[open]) { position: relative; z-index: 71; }
   .phone-shell .hearth .hearth-settings[open] .hearth-options {
     position: fixed; inset: auto 0 0; z-index: 71; width: auto; max-width: none; max-height: 80dvh; overflow: auto; padding: var(--space-4) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
     border-radius: 24px 24px 0 0; animation: phone-sheet-in var(--motion-slow) var(--ease-ui);
   }
+  .phone-shell .hearth .hearth-options button { min-height: 48px; font-size: 15px; }
   .phone-shell .hearth .hearth-settings[open] > summary::before { content: ""; position: fixed; inset: 0; z-index: 70; background: rgb(8 14 20 / 45%); cursor: default; }
+
+  /* A card's menu is the same bottom sheet, named after its card. */
+  .phone-main:has(.hearth-card-actions[open]) { position: relative; z-index: 71; }
+  .phone-shell .hearth:has(.hearth-card-actions[open]) .hearth-scroll { z-index: 71; -webkit-mask-image: none; mask-image: none; }
+  .phone-shell .hearth-card:has(.hearth-card-actions[open]) { z-index: 72; }
+  .phone-shell .hearth-card-actions[open] .hearth-card-actions__menu {
+    position: fixed; inset: auto 0 0; z-index: 73; width: auto; max-height: 80dvh !important; overflow: auto; padding: var(--space-4) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+    border-width: 0; border-radius: 24px 24px 0 0; animation: phone-sheet-in var(--motion-slow) var(--ease-ui);
+  }
+  .phone-shell .hearth-card-actions[open] > summary::before { content: ""; position: fixed; inset: 0; z-index: 72; background: rgb(8 14 20 / 45%); cursor: default; }
+  .phone-shell .hearth-card-actions__title { display: block; padding: var(--space-3) var(--space-3) var(--space-4); font-size: 16px; }
+  .phone-shell .hearth-card-actions__menu :is(button, .hearth-card-actions__planned) { min-height: 48px; padding: 0 var(--space-3); font-size: 15px; }
 
   /* ---------- explorer: the tree, with what kind to show at the bottom ---------- */
   .phone-shell .phone-list { display: flex; flex-direction: column; padding: 0 var(--space-3); overflow: hidden; }
@@ -200,5 +220,5 @@
 
 @keyframes phone-sheet-in { from { transform: translateY(100%); } }
 @keyframes phone-fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .phone-sheet, .note-sheet-backdrop, .hearth-options { animation: none !important; transition: none !important; } }
-:root[data-motion="reduce"] :is(.phone-sheet, .note-sheet-backdrop, .hearth-options) { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .phone-sheet, .note-sheet-backdrop, .hearth-options, .hearth-card-actions__menu { animation: none !important; transition: none !important; } }
+:root[data-motion="reduce"] :is(.phone-sheet, .note-sheet-backdrop, .hearth-options, .hearth-card-actions__menu) { animation: none !important; transition: none !important; }

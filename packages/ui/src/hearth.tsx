@@ -18,6 +18,9 @@ import { addCardGeometry, editRect, EMPTY_HEARTH, HEARTH_ROW, movePhoneCard, pho
 import { placeAddedCard, removeCardFromLayout } from "./hearth-layout-flow";
 import type { KnownVault, VaultHost } from "./welcome";
 import type { ArtifactRecord } from "./artifact-types";
+import { habitCardSource, NoteChooser } from "./hearth-setup";
+import { habitCsvHeader } from "./hearth-habit-template";
+import type { ArtifactAction } from "./artifact-permissions";
 import type { HearthCard, HearthGridRect, HearthLayout, HearthSnapshot } from "./hearth-types";
 import "./hearth.css";
 
@@ -37,7 +40,7 @@ const EMBERS: CSSProperties[] = Array.from({ length: 10 }, (_, index) => ({
   "--ember-static-y": `${10 + ((index * 17) % 80)}%`,
 } as CSSProperties));
 const label = {
-  add: t("hearth.add", "Add artifact"), settings: t("hearth.settings", "Hearth settings"),
+  add: t("hearth.add", "Add a card"), settings: t("hearth.settings", "Hearth settings"),
   edit: t("hearth.edit", "Edit layout"), scroll: t("hearth.scroll", "Scrollable dashboard"),
   ambient: t("hearth.ambient", "Ambient effects"), restore: t("hearth.restore", "Restore default layout"),
 };
@@ -95,6 +98,8 @@ function validNotePath(path: string): boolean {
   return /\.md$/i.test(path) && !path.includes("\\") && !path.split("/").some((part) => !part || part.startsWith("."));
 }
 
+function noteTitle(path: string): string { return (path.split("/").pop() ?? path).replace(/\.md$/i, ""); }
+
 function exportName(title: string): string {
   const name = title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().replace(/^[ _-]+/, "");
   return `${[...name].slice(0, 76).join("") || "artifact"}.artifact.html`;
@@ -141,6 +146,9 @@ export function Hearth(props: Props) {
   const [library, setLibrary] = useState(false);
   const [permissions, setPermissions] = useState(false);
   const [undo, setUndo] = useState<{ previous: HearthSnapshot; appliedRevision: string | null } | null>(null);
+  const [cardUndo, setCardUndo] = useState<{ text: string; run: () => Promise<unknown> } | null>(null);
+  const [held, setHeld] = useState(false);
+  const [pulse, setPulse] = useState(0);
   const [configure, setConfigure] = useState<{ card: HearthCard; path: string } | null>(null);
   const [targetCopy, setTargetCopy] = useState<{ card: HearthCard; target: string; vaults: KnownVault[] } | null>(null);
   const [copy, setCopy] = useState<{ path: string; title: string; source: string; profile?: string } | null>(null);
@@ -236,6 +244,26 @@ export function Hearth(props: Props) {
     if (restorePreview && !restoreDialog.current?.open) restoreDialog.current?.showModal();
   }, [restorePreview]);
 
+  // Cards read again when the person comes back to the app and when the day
+  // turns. Reading is all this does; no note is created or changed here.
+  useEffect(() => {
+    let last = Date.now(), day = new Date().toDateString();
+    const again = () => { last = Date.now(); day = new Date().toDateString(); setPulse((count) => count + 1); };
+    const back = () => { if (document.visibilityState === "visible" && Date.now() - last > 15_000) again(); };
+    const clock = window.setInterval(() => { if (new Date().toDateString() !== day) again(); }, 30_000);
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => { window.clearInterval(clock); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
+  }, []);
+  // The message with Undo leaves by itself, but not while someone reads it or arranges cards.
+  const said = Boolean(cardUndo || status || undo);
+  useEffect(() => {
+    if (!said || held || editing) return;
+    const timer = window.setTimeout(dismiss, 10_000);
+    return () => window.clearTimeout(timer);
+  }, [said, held, editing, cardUndo, status, undo]);
+  function dismiss() { setCardUndo(null); setStatus(""); setUndo(null); setHeld(false); }
+
   // Leaving Hearth stops every card worker; unmount is the leave path the
   // editor gives us (Quick access and other tabs unmount this shell).
   useEffect(() => {
@@ -271,7 +299,7 @@ export function Hearth(props: Props) {
     if (!snapshot || pending.current) throw new Error(t("hearth.busy", "Wait for the current Hearth change to finish."));
     pending.current = true;
     setBusy(true);
-    setError("");
+    setError(""); setStatus(""); setCardUndo(null);
     try {
       let saved: HearthSnapshot;
       if (persistent) {
@@ -303,19 +331,33 @@ export function Hearth(props: Props) {
   }
 
   async function add(definition: HearthAddItem, meta: HearthAddMeta) {
-    const placed = placeAddedCard(layout, { id: newId(), title: definition.title,
-      template: meta.source === "template" ? definition.id : undefined }, medium, availableRows);
+    const { setup } = meta;
+    const placed = placeAddedCard(layout, { id: newId(), title: setup?.title ?? definition.title,
+      template: meta.source !== "template" ? undefined : setup?.habitFile ? "habit-csv" : definition.id }, medium, availableRows);
     if (!placed) throw new Error(t("hearth.full", "This dashboard is full. Enable Scrollable dashboard or rearrange the cards."));
     const card = placed.card;
     if (definition.profile) card.profile = definition.profile;
+    if (setup?.notePath) card.notePath = setup.notePath;
+    let made = definition.source;
+    if (setup?.habits?.length) {
+      // The new file gets the next free name; an existing one is never touched.
+      const file = setup.habitFile ? await host.importAttachment!({ name: "habits.csv", folder: "Attachments",
+        bytes: new TextEncoder().encode(habitCsvHeader(setup.habits)) }) : undefined;
+      if (file && !file.path.startsWith("Attachments/")) throw new Error(t("hearth.habit.place", "The table file was saved as {path}, where cards cannot use it. Keep the ticks in daily notes instead.", { path: file.path }));
+      made = habitCardSource(setup.habits, file?.path);
+    }
     if (card.template) {
       candidates.current.add(card.id);
       if (persistent) rememberCandidates(vaultKey, [card.id]);
     }
     try {
-      const source = restoreCardState(definition.source, meta.restoreState);
+      const source = restoreCardState(made, meta.restoreState);
       await save(placed.layout, new Map([[card.id, source]]));
-      if (placed.scrollableEnabled) setStatus(t("hearth.scrollEnabledForAdd", "Scrollable dashboard enabled so every card stays reachable."));
+      setStatus(t("hearth.added", "{title} added.", { title: card.title }));
+      // Show the person what they just added, wherever it landed.
+      window.setTimeout(() => viewport.current?.querySelector(`[data-card-id="${CSS.escape(card.id)}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "instant" }), 50);
+      if (placed.scrollableEnabled && !phone) setStatus(t("hearth.scrollEnabledForAdd", "Scrollable dashboard enabled so every card stays reachable."));
       if (persistent && meta.source === "import") saveArtifactToLibrary(vaultKey, {
         id: card.id, title: definition.title, description: definition.description, source: definition.source, profile: definition.profile,
       });
@@ -330,6 +372,7 @@ export function Hearth(props: Props) {
   async function removeCard(card: HearthCard, source?: string) {
     try {
       await save(removeCardFromLayout(layout, card.id));
+      setStatus(t("hearth.removed", "{title} removed.", { title: card.title }));
       if (persistent && source && !card.template) saveArtifactToLibrary(vaultKey, {
         id: card.id, title: card.title, description: "", source, profile: card.profile === "preact-htm" ? card.profile : undefined,
       });
@@ -383,7 +426,7 @@ export function Hearth(props: Props) {
     };
     return <button type="button" className={`hearth-grip ${resize ? "resize" : "move"}`} aria-label={moveLabel} title={moveLabel}
       aria-description={t("hearth.arrowHelp", "Use the arrow keys to adjust the card.")} disabled={busy} onPointerDown={onPointerDown} onKeyDown={(event) => rectChange(event, card, rect, resize)}>
-      <Icon name={resize ? "square" : "dots"} />
+      {resize ? <span className="hearth-corner" aria-hidden="true" /> : <Icon name="grip" />}
     </button>;
   }
 
@@ -415,19 +458,43 @@ export function Hearth(props: Props) {
     if (persistent) rememberCandidates(vaultKey, ids);
     const parked = saveHearthRecovery(vaultKey, previous.layout, sources, Date.now());
     setRecoveryTick((tick) => tick + 1);
-    void save({ ...previous.layout, cards: next.layout.cards, scrollable: false }, next.sources).catch(() => {
-      for (const id of ids) {
-        candidates.current.delete(id);
-        if (persistent) removeCandidate(vaultKey, id);
-      }
-    }).then(() => {
+    void save({ ...previous.layout, cards: next.layout.cards, scrollable: false }, next.sources).then(() => {
       restoreDialog.current?.close();
       setRestorePreview(null);
       setStatus(parked
         ? t("hearth.restoredWithRecovery", "Default layout restored. Your previous cards are kept under {id} and can be brought back from Edit layout.", { id: parked.id })
         : t("hearth.restored", "Default layout restored."));
+    }, () => {
+      // Nothing was replaced: the dialog stays open and shows why.
+      for (const id of ids) {
+        candidates.current.delete(id);
+        if (persistent) removeCandidate(vaultKey, id);
+      }
     });
   }
+
+  /** From an empty Hearth nothing is replaced, so there is nothing to preview. */
+  function useStarters() {
+    if (!snapshot || busy || layout.cards.length) return;
+    const next = defaults(), ids = next.layout.cards.map((card) => card.id);
+    for (const id of ids) candidates.current.add(id);
+    if (persistent) rememberCandidates(vaultKey, ids);
+    void save({ ...layout, cards: next.layout.cards }, next.sources).then(() => setStatus(t("hearth.started", "Four cards to start with. Change them any time.")), () => {
+      for (const id of ids) { candidates.current.delete(id); if (persistent) removeCandidate(vaultKey, id); }
+    });
+  }
+
+  const offerCardUndo = useCallback((run: () => Promise<unknown>, action: ArtifactAction) => {
+    const text = action === "toggle-task" ? t("hearth.done.task", "Task updated.")
+      : action === "capture-inbox" ? t("hearth.done.capture", "Note captured.")
+        : action === "append-daily" ? t("hearth.done.daily", "Line added to today’s note.")
+          : action === "set-daily-property" || action === "upsert-csv-row" ? t("hearth.done.habit", "Habit saved.")
+            : t("hearth.done.other", "Note saved.");
+    // One message at a time: an older one must not come back when this one is used.
+    setStatus("");
+    setUndo(null);
+    setCardUndo({ text, run });
+  }, []);
 
   async function bringBackRecovery() {
     if (!snapshot || busy) return;
@@ -480,16 +547,16 @@ export function Hearth(props: Props) {
     }, () => { /* save() already surfaced the error; keep the snapshot. */ });
   }
 
-  async function configureNote() {
+  async function configureNote(chosen: string) {
     if (!configure) return;
-    const path = configure.path.trim();
+    const path = chosen.trim();
     setError("");
     try {
       if (path && (!validNotePath(path) || !(await host.listPaths()).includes(path))) {
         throw new Error(t("hearth.configureMissing", "Choose a Markdown note in this vault."));
       }
       await save({ ...layout, cards: layout.cards.map((card) => card.id === configure.card.id
-        ? { ...card, notePath: path || undefined } : card) });
+        ? { ...card, notePath: path || undefined, ...(path && (card.title === noteTitle(configure.path) || card.title === "Note" || card.title === "Selected note") ? { title: noteTitle(path) } : {}) } : card) });
       configureDialog.current?.close();
       setConfigure(null);
     } catch (failure) { setError(errorMessage(failure) || uiError()); }
@@ -517,9 +584,8 @@ export function Hearth(props: Props) {
     finally { setBusy(false); }
   }
 
-  async function copyToNote() {
+  async function copyToNote(path: string) {
     if (!copy || !persistent) return;
-    const path = copy.path.trim();
     if (!validNotePath(path)) {
       setError(t("hearth.copyPath", "Enter the path of a note in this vault."));
       return;
@@ -530,6 +596,7 @@ export function Hearth(props: Props) {
       await host.editNote({ path, revision: note.revision, patches: [{ startByte: end, endByte: end, replacement: artifactFence(copy.title, copy.source, copy.profile) }] });
       copyDialog.current?.close();
       setCopy(null);
+      setStatus(t("hearth.copied", "Copied to the end of {note}.", { note: noteTitle(path) }));
       props.onVaultChanged();
     } catch (failure) {
       setError(errorMessage(failure) || uiError());
@@ -553,7 +620,7 @@ export function Hearth(props: Props) {
       {!phone && <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh}
         shortcutLabel={props.shortcutLabel} onDeepSearch={props.onDeepSearch} />}
       <div className="hearth-toolbar">
-        {editing && <button className="hearth-text-button" onClick={() => setEditing(false)}>{t("hearth.done", "Done")}</button>}
+        {editing && <button type="button" className="hearth-done" onClick={() => setEditing(false)}>{t("hearth.done", "Done")}</button>}
         <details ref={settingsMenu} className="hearth-settings" onToggle={(event) => setOptions(event.currentTarget.open)} onBlur={(event) => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
         }} onKeyDown={(event) => {
@@ -579,22 +646,20 @@ export function Hearth(props: Props) {
         </details>
         {props.phoneParts?.menu}
       </div>
+      {loaded && !layout.cards.length && <div className="hearth-start">
+        <p>{t("hearth.emptyText", "A calm page for what you open every day.")}</p>
+        <div><button type="button" className="primary" disabled={busy || !snapshot} onClick={useStarters}>{t("hearth.useStarters", "Start with four cards")}</button>
+          <button type="button" className="hearth-quiet" onClick={() => setLibrary(true)}>{t("hearth.chooseCards", "Choose cards")}</button></div>
+        <small>{t("hearth.starterList", "Tasks, Notes, Quick capture and Daily note")}</small>
+      </div>}
     </header>
     <div className="hearth-notices">
-      {!persistent && loaded && <p role="status">{t("hearth.readOnly", "Read-only vault. Hearth changes are kept for this session.")}</p>}
+      {!persistent && loaded && <p role="status" className="hearth-quiet-note">{t("hearth.readOnly", "Read-only vault. Hearth changes are kept for this session.")}</p>}
       {fixedOverflow && editing && <p role="status">{t("hearth.scrollNotice", "Scroll to reach the other cards, or rearrange the dashboard.")}</p>}
       {editing && recovery && <p role="status">{t("hearth.recoveryKept", "Previous cards are kept under {id} ({count} cards). Open Edit layout to bring them back.", { id: recovery.id, count: recovery.cards.length })} <button type="button" disabled={busy || !snapshot} onClick={() => void bringBackRecovery()}>{t("hearth.bringBack", "Bring back previous cards ({id})", { id: recovery.id })}</button></p>}
-      {status && <p role="status">{status}</p>}
-      {!loaded && <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>}
+      {!loaded && <p role="status" className="hearth-quiet-note hearth-loading">{t("hearth.loading", "Loading Hearth…")}</p>}
       {error && <p role="alert">{error} <button type="button" onClick={() => { setError(""); setUndo(null); setRetry(retry + 1); }}>
         {t("hearth.reload", "Reload")}</button></p>}
-      {undo && <p role="status">{t("hearth.updated", "Hearth updated.")} <button type="button" disabled={busy}
-        onClick={() => {
-          if (snapshot?.revision !== undo.appliedRevision) {
-            setError(t("hearth.undoStale", "Hearth changed elsewhere. This layout change can no longer be undone safely."));
-            setUndo(null);
-          } else void save(undo.previous.layout, undefined, true).catch(() => {});
-        }}>{t("common.undo", "Undo")}</button></p>}
     </div>
     <div className="hearth-scroll" ref={viewport} data-editing={editing}>
       {props.phoneParts?.tiles}
@@ -614,7 +679,7 @@ export function Hearth(props: Props) {
             onCopyToVault={persistent && props.vaultSwitcher?.copyHearthArtifact ? () => pickVault(card) : undefined}
             onCopy={(source) => setCopy({ path: "", title: card.title, source, profile: typeof card.profile === "string" ? card.profile : undefined })} editing={editing}
             lifecycle={cardStates.get(card.id) ?? "running"} stopReason={cardStopReasons.get(card.id)}
-            onLifecycle={onLifecycle}
+            onLifecycle={onLifecycle} onUndo={offerCardUndo} refreshKey={`${refresh}:${pulse}`}
             controls={!editing ? null : phone ? <div className="hearth-phone-order">
               <button type="button" disabled={!index || busy} aria-label={t("hearth.earlier", "Move {title} earlier", { title: card.title })}
                 onClick={() => updateLayout(movePhoneCard(layout, card.id, -1))}><Icon name="arrowUp" /></button>
@@ -625,10 +690,27 @@ export function Hearth(props: Props) {
       </div>
       {editing && <button type="button" className="hearth-add" onClick={() => setLibrary(true)}><Icon name="plus" />{label.add}</button>}
     </div>
-    <HearthLibrary open={library} onClose={() => setLibrary(false)} vaultKey={vaultKey} templates={hearthTemplates} onAdd={add} />
+    <div className="hearth-toast" role="status" data-shown={said || undefined} onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+      {said && <><span>{cardUndo?.text || status || t("hearth.updated", "Hearth updated.")}</span>
+        {(cardUndo || undo) && <button type="button" disabled={busy} onClick={() => {
+          if (cardUndo) {
+            const { run } = cardUndo;
+            setCardUndo(null);
+            setError("");
+            void run().then(() => setStatus(t("hearth.undone", "Undone.")), (failure) => setError(errorMessage(failure) || uiError()));
+          } else if (undo && snapshot?.revision !== undo.appliedRevision) {
+            setError(t("hearth.undoStale", "Hearth changed elsewhere. This layout change can no longer be undone safely."));
+            setUndo(null);
+          } else if (undo) void save(undo.previous.layout, undefined, true).catch(() => {});
+        }}>{t("common.undo", "Undo")}</button>}
+        <button type="button" className="hearth-toast__close" aria-label={t("common.dismiss", "Dismiss")} onClick={dismiss}><Icon name="x" /></button></>}
+    </div>
+    <HearthLibrary open={library} onClose={() => setLibrary(false)} host={host} canWrite={persistent} phone={phone} recent={recent} vaultKey={vaultKey} templates={hearthTemplates} onAdd={add} />
     {permissions && <dialog ref={permissionDialog} className="hearth-dialog" onClose={() => setPermissions(false)} aria-label={t("hearth.permissions", "Artifact permissions")}>
       <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={props.canWrite} />
-      <button type="button" onClick={() => permissionDialog.current?.close()}>{t("common.close", "Close")}</button>
+      <p className="hearth-builtin-note">{t("hearth.builtInAccess", "Built-in cards are part of the app: they read what they show and write only when you press something. They need no permission here.")}</p>
+      <footer><button type="button" onClick={() => permissionDialog.current?.close()}>{t("common.close", "Close")}</button></footer>
     </dialog>}
     {restorePreview && <dialog ref={restoreDialog} className="hearth-dialog" onClose={() => setRestorePreview(null)} aria-label={t("hearth.restorePreview", "Restore default layout")}>
       <h2>{t("hearth.restorePreview", "Restore default layout")}</h2>
@@ -647,17 +729,14 @@ export function Hearth(props: Props) {
         </>;
       })()}
       {error && <p role="alert">{error}</p>}
-      <button type="button" disabled={busy} onClick={confirmRestore}>{t("hearth.restoreApply", "Restore default layout")}</button>
-      <button type="button" onClick={() => restoreDialog.current?.close()}>{t("common.cancel", "Cancel")}</button>
+      <footer><button type="button" onClick={() => restoreDialog.current?.close()}>{t("common.cancel", "Cancel")}</button>
+        <button type="button" className="primary" disabled={busy} onClick={confirmRestore}>{t("hearth.restoreApply", "Restore default layout")}</button></footer>
     </dialog>}
-    {configure && <dialog ref={configureDialog} className="hearth-dialog" onClose={() => setConfigure(null)} aria-label={t("hearth.configure", "Configure") }>
-      <form onSubmit={(event) => { event.preventDefault(); void configureNote(); }}>
-        <label>{t("hearth.notePath", "Note path")}<input autoFocus value={configure.path}
-          onChange={(event) => setConfigure({ ...configure, path: event.currentTarget.value })} /></label>
-        {error && <p role="alert">{error}</p>}
-        <button type="submit" disabled={busy}>{t("common.save", "Save")}</button>
-        <button type="button" onClick={() => configureDialog.current?.close()}>{t("common.cancel", "Cancel")}</button>
-      </form>
+    {configure && <dialog ref={configureDialog} className="hearth-dialog hearth-dialog--notes" onClose={() => setConfigure(null)} aria-label={t("hearth.chooseNote", "Choose a note")}>
+      <h2>{t("hearth.chooseNote", "Choose a note")}</h2>
+      {error && <p role="alert">{error}</p>}
+      <NoteChooser host={host} recent={recent} value={configure.path} onPick={(path) => { if (!busy) void configureNote(path); }} />
+      <footer><button type="button" onClick={() => configureDialog.current?.close()}>{t("common.cancel", "Cancel")}</button></footer>
     </dialog>}
     {targetCopy && <dialog ref={targetDialog} className="hearth-dialog" onClose={() => setTargetCopy(null)} aria-label={t("hearth.copyVault", "Copy to another vault")}>
       <form onSubmit={(event) => { event.preventDefault(); void copyToVault(); }}>
@@ -671,23 +750,24 @@ export function Hearth(props: Props) {
         <button type="button" onClick={() => targetDialog.current?.close()}>{t("common.cancel", "Cancel")}</button>
       </form>
     </dialog>}
-    {copy && <dialog ref={copyDialog} className="hearth-dialog" onClose={() => setCopy(null)} aria-label={t("hearth.copyNote", "Copy to note")}>
-      <form onSubmit={(event) => { event.preventDefault(); void copyToNote(); }}>
-        <label>{t("hearth.notePath", "Note path")}<input autoFocus required value={copy.path}
-          onChange={(event) => setCopy({ ...copy, path: event.currentTarget.value })} /></label>
-        {error && <p role="alert">{error}</p>}
-        <button type="submit">{t("hearth.insertArtifact", "Insert artifact at end")}</button>
-        <button type="button" onClick={() => copyDialog.current?.close()}>{t("common.cancel", "Cancel")}</button>
-      </form>
+    {copy && <dialog ref={copyDialog} className="hearth-dialog hearth-dialog--notes" onClose={() => setCopy(null)} aria-label={t("hearth.copyNote", "Copy to note")}>
+      <h2>{t("hearth.copyNote", "Copy to note")}</h2>
+      {error && <p role="alert">{error}</p>}
+      {copy.path ? <><p>{t("hearth.copyConfirm", "The card is added at the end of {note}. The rest of the note stays as it is.", { note: noteTitle(copy.path) })}</p>
+        <footer><button type="button" onClick={() => setCopy({ ...copy, path: "" })}>{t("common.back", "Back")}</button>
+          <button type="button" className="primary" autoFocus onClick={() => void copyToNote(copy.path)}>{t("hearth.insertArtifact", "Add to note")}</button></footer></>
+        : <><NoteChooser host={host} recent={recent} onPick={(path) => setCopy({ ...copy, path })} />
+          <footer><button type="button" onClick={() => copyDialog.current?.close()}>{t("common.cancel", "Cancel")}</button></footer></>}
     </dialog>}
   </section>;
 }
 
-function HearthItem({ card, host, session, props, style, persistent, onPermissions, onRemove, onCopy, onError, editing, controls, templateCandidate, onConfigure, onCopyToVault, onTemplateAutorun, lifecycle, stopReason, onLifecycle }: {
+function HearthItem({ card, host, session, props, style, persistent, onPermissions, onRemove, onCopy, onError, editing, controls, templateCandidate, onConfigure, onCopyToVault, onTemplateAutorun, lifecycle, stopReason, onLifecycle, onUndo, refreshKey }: {
   card: HearthCard; host: NoteHost; session: HearthSession; props: Props; style?: CSSProperties; persistent: boolean;
   onPermissions(): void; onRemove(source?: string): void | Promise<void>; onCopy(source: string): void; onError(reason: string): void;
   editing: boolean; controls: ReactNode; templateCandidate: boolean; onTemplateAutorun(): void; onConfigure?: () => void; onCopyToVault?: () => void | Promise<void>;
   lifecycle: CardLifecycleState; stopReason?: CardStopReason;
+  onUndo(run: () => Promise<unknown>, action: ArtifactAction): void; refreshKey: string;
   onLifecycle(id: string, event: "show" | "hide" | "heartbeat" | "restart"): void;
 }) {
   const article = useRef<HTMLElement>(null);
@@ -699,12 +779,25 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
   useEffect(() => {
     const node = article.current;
     if (!node) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      setVisible(entry.isIntersecting);
-      onLifecycle(card.id, entry.isIntersecting ? "show" : "hide");
-    }, { rootMargin: "100px" });
+    let timer = 0;
+    // A card just out of view keeps running for a moment: the phone's keyboard
+    // and cards that grow above it move it, and stopping it would drop focus.
+    const leave = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (node.contains(document.activeElement)) { leave(); return; }
+        setVisible(false);
+        onLifecycle(card.id, "hide");
+      }, 1_000);
+    };
+    const observer = new IntersectionObserver((entries) => {
+      window.clearTimeout(timer);
+      if (!entries[entries.length - 1].isIntersecting) { leave(); return; }
+      setVisible(true);
+      onLifecycle(card.id, "show");
+    }, { rootMargin: "300px" });
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => { window.clearTimeout(timer); observer.disconnect(); };
   }, [card.id, onLifecycle]);
   useEffect(() => {
     if (memory !== undefined || !host.hearthCardRead) return;
@@ -721,7 +814,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
   function useLatest(action: (current: string) => void) {
     void latestSource().then(action, (failure) => onError(errorMessage(failure) || uiError()));
   }
-  return <article ref={article} className="hearth-card" style={style} aria-label={card.title}>
+  return <article ref={article} className="hearth-card" data-card={card.template} data-card-id={card.id} style={style} aria-label={card.title}>
     <header className="hearth-card-head"><h2>{card.title}</h2>
       {availableSource !== undefined && <HearthCardActions vaultKey={props.vaultKey} artifactId={card.id} title={card.title} source={availableSource}
         profile={card.profile === "preact-htm" ? card.profile : undefined} revision={source?.revision} getSource={latestSource}
@@ -734,7 +827,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
         }}
         onExport={() => useLatest((current) => download(card.title, current))}
         onCopyToNote={persistent ? () => useLatest(onCopy) : undefined}
-        onPermissions={onPermissions} onCopyToVault={onCopyToVault} onConfigure={onConfigure} onRemove={() => { void latestSource().then(onRemove, () => onRemove()); }} />}
+        phone={props.phone} configureLabel={t("hearth.chooseNoteMenu", "Choose note")} onPermissions={onPermissions} onCopyToVault={onCopyToVault} onConfigure={onConfigure} onRemove={() => { void latestSource().then(onRemove, () => onRemove()); }} />}
       {problem && editing && <button type="button" onClick={() => { void onRemove(); }}>{t("hearth.remove", "Remove")}</button>}
     </header>
     {controls}
@@ -751,7 +844,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
       <HearthCardContent key={sourceVersion} host={host} card={card} source={memory} visible={visible && lifecycle !== "stopped"} onOpenNote={props.openNote}
         frequentNotes={props.frequent} selectedNotePath={typeof card.notePath === "string" ? card.notePath : props.selectedNotePath} onOpenTasks={props.openTasks}
         onVaultChanged={props.onVaultChanged} allowTemplateAutorun={templateCandidate} onTemplateAutorun={onTemplateAutorun}
-        ephemeralPermissions={!persistent}
+        ephemeralPermissions={!persistent} onUndo={onUndo} refreshKey={refreshKey}
         onHeartbeat={() => onLifecycle(card.id, "heartbeat")}
         onWatchdogTick={() => onLifecycle(card.id, "heartbeat")} />
     </div>}

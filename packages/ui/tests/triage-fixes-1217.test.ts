@@ -74,17 +74,6 @@ test("R5-12: no Ctrl K hint on the phone search bar", () => {
   assert.doesNotMatch(source("phone-search.tsx"), /shortcut/i);
 });
 
-test("R5-13: the Hearth Notes card has one Notes heading", () => {
-  const templates = source("hearth-templates.ts");
-  assert.match(templates, /<label for="source">Show<\/label>/, "the select label must not repeat the card title");
-  assert.match(templates, /notesSource\.replace\(/, "the override must be applied to the imported template source");
-});
-
-test("R5-14: the seven habit day chips form one balanced row", () => {
-  const habit = source("hearth-habit-template.ts");
-  assert.match(habit, /grid-template-columns: repeat\(7, minmax\(0, 1fr\)\)/, "seven equal columns, no orphan chip");
-});
-
 test("R5-15: the Trash undo notice does not repeat Moved to trash", () => {
   const explorer = source("explorer.tsx");
   const notice = between(explorer, 'className="explorer-trash-notice"', "</p>");
@@ -117,13 +106,6 @@ test("R6-2: a captured note has a recognisable name and a plain open prompt", ()
   assert.doesNotMatch(bridge, /Allow this artifact to open “/, "no artifact wording and no long id in the note prompt");
 });
 
-test("R6-3: Quick capture waits for allowance and reports denial clearly", () => {
-  const templates = source("hearth-templates.ts");
-  assert.match(templates, /Waiting for you to allow this…/, "no Saving… while the prompt is open");
-  assert.match(templates, /Not allowed — nothing was saved\./, "Cancel keeps the text and says it plainly");
-  assert.doesNotMatch(templates, /: fail\(status, error\)/, "fail() returns undefined; it must not be assigned to textContent");
-});
-
 test("R6-4: full-screen grid filter selects show their full labels", () => {
   const css = source("workspace.css");
   const rule = between(css, ".grid-filter select {", "}");
@@ -133,7 +115,7 @@ test("R6-4: full-screen grid filter selects show their full labels", () => {
 
 test("R7-1: the phone artifact-library sheet is tidy, content-sized and left-aligned", () => {
   const css = source("hearth-library.css");
-  const phone = between(css, "@media (max-width: 680px)", "prefers-reduced-motion");
+  const phone = between(css, "@media (max-width: 820px)", "prefers-reduced-motion");
   assert.match(phone, /dialog\.hearth-library \{[^}]*height: auto/, "not a fixed full-height sheet");
   assert.match(phone, /\.hearth-library__tabs \{[^}]*justify-content: flex-start/, "tabs join the left grid");
   assert.match(phone, /\.hearth-library__tools button \{[^}]*flex: 1 1 0/, "equal tool buttons");

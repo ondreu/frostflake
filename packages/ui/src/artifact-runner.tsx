@@ -1,8 +1,9 @@
+import "./hearth-cards.css";
 import { newId } from "./id.ts";
 import { createStableHeartbeat } from "./heartbeat-timer.ts";
 import type { ArtifactDomNode } from "./artifact-vm-types";
 import { useEffect, useRef, useState } from "react";
-import { artifactDomElements, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
+import { artifactBusy, artifactDomElements, artifactFields, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
 import { ARTIFACT_INLINE_MAX_BYTES, artifactSourceBytes } from "./artifact-runner-policy";
 import { startArtifactVm } from "./artifact-vm";
 import { loadArtifactProfile } from "./artifact-profile";
@@ -31,11 +32,30 @@ export type ArtifactRunnerProps = {
   onRequest?: (message: ArtifactBridgeRequest) => Promise<unknown>;
   onRun?: () => Promise<boolean> | boolean;
   autoRun?: boolean;
+  /** Changes when the vault or the day changed: the card is asked to read again. */
+  refreshKey?: string | number;
+  /** Keeps half-written text of this card while it is off screen or Hearth is closed. */
+  draftKey?: string;
 };
+
+/** Text typed into a card and not yet sent, for this session only. Never written anywhere. */
+const drafts = new Map<string, Map<string, string>>();
+const MAX_DRAFTS = 100;
+
+function keepDraft(key: string, field: string, value: string) {
+  const fields = drafts.get(key) ?? new Map<string, string>();
+  if (value) fields.set(field, value); else fields.delete(field);
+  drafts.delete(key);
+  if (fields.size) drafts.set(key, fields);
+  while (drafts.size > MAX_DRAFTS) drafts.delete(drafts.keys().next().value!);
+}
+
+/** Forget typed text when its vault closes. */
+export function clearArtifactDrafts() { drafts.clear(); }
 
 export function ArtifactRunner({
   source, byteLen, profile, title = t("artifact.html", "HTML artifact"), className = "", height, stateVersion, active = true, onRun,
-  onRequest, autoRun, onHeartbeat, onWatchdogTick,
+  onRequest, autoRun, onHeartbeat, onWatchdogTick, refreshKey, draftKey,
 }: ArtifactRunnerProps) {
   const [running, setRunning] = useState(Boolean(autoRun));
   // Auto-run is permission-derived by the host and may become true after the
@@ -52,6 +72,9 @@ export function ArtifactRunner({
   }, [autoRun]);
   const [attempt, setAttempt] = useState(0);
   const [snapshot, setSnapshot] = useState<ArtifactDomNode | null>(null);
+  // Between two workers of the same card (scrolled away and back) the last
+  // picture stays, but takes no input: its node ids belong to the old worker.
+  const [stale, setStale] = useState(false);
   const container = useRef<HTMLElement | null>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -84,10 +107,22 @@ export function ArtifactRunner({
     if (!running || !near || tooLarge || !active) return;
     let live = true;
     setFailure(false);
-    setSnapshot(null);
+    setStale(true);
+    const restore = new Map(draftKey ? drafts.get(draftKey) : undefined);
+    let latest: ArtifactDomNode | null = null;
+    let settled = false;
+    const settle = () => {
+      if (!live || !latest) return;
+      settled = true;
+      clearTimeout(patience);
+      setSnapshot(latest);
+      setStale(false);
+    };
+    const patience = setTimeout(settle, 3_000);
     const stop = () => {
       if (!live) return;
       live = false;
+      clearTimeout(patience);
       authorizedEvent.current = null;
       vm.current?.terminate();
       vm.current = null;
@@ -97,7 +132,21 @@ export function ArtifactRunner({
       if (!live) return;
       vm.current = startArtifactVm(parsed.scripts.join("\n;\n"), {
         initialDom: parsed.dom, profileSource,
-        onSnapshot: (tree) => { heartbeatCallback.current?.(); if (live) setSnapshot(tree); },
+        onSnapshot: (tree) => {
+          heartbeatCallback.current?.();
+          if (!live) return;
+          for (const field of artifactFields(tree)) {
+            const kept = restore.get(field.name);
+            restore.delete(field.name);
+            if (kept !== undefined && !field.value) {
+              vm.current?.dispatch({ type: "input", targetId: field.nodeId, gesture: false, eventId: "", value: kept });
+            } else if (draftKey) keepDraft(draftKey, field.name, field.value);
+          }
+          latest = tree;
+          // A restarted card keeps its last picture until it has something to show.
+          if (settled || !artifactBusy(tree)) settle();
+          else setSnapshot((previous) => previous ?? tree);
+        },
         onError: () => { if (live) setFailure(true); stop(); },
         onRequest: (message) => {
           if (!live) return;
@@ -134,8 +183,19 @@ export function ArtifactRunner({
     vm.current?.dispatch({ type: "statechange", targetId: "root", gesture: false, eventId: "" });
   }, [stateVersion]);
 
+  const lastRefresh = useRef(refreshKey);
+  useEffect(() => {
+    if (lastRefresh.current === refreshKey) return;
+    lastRefresh.current = refreshKey;
+    vm.current?.dispatch({ type: "refresh", targetId: "root", gesture: false, eventId: "" });
+  }, [refreshKey]);
+
   const send = (event: ArtifactDomEvent) => {
     if (!vm.current) return;
+    if (event.type === "input" && draftKey && event.value !== undefined) {
+      const field = artifactFields(snapshot).find((entry) => entry.nodeId === event.targetId);
+      if (field) keepDraft(draftKey, field.name, event.value);
+    }
     const id = newId();
     authorizedEvent.current = { id, expires: performance.now() + 1500 };
     vm.current.dispatch({ ...event, eventId: id, gesture: true });
@@ -157,8 +217,8 @@ export function ArtifactRunner({
         setRunning(true);
       });
     }}>{t("artifact.run", "Run artifact")}</button>}
-    {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto" }}>
-      {snapshot ? artifactDomElements(snapshot, send) : <p role="status">{t("artifact.starting", "Loading card…")}</p>}
+    {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto" }} inert={stale && snapshot !== null || undefined}>
+      {snapshot ? artifactDomElements(snapshot, send) : <p role="status" className="artifact-starting">{t("artifact.starting", "Loading card…")}</p>}
     </div>}
   </section>;
 }

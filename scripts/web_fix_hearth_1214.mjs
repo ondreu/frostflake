@@ -59,6 +59,24 @@ async function defaults(page) {
 function card(page, title) {
   return page.locator(".hearth").getByRole("article", { name: title, exact: true });
 }
+/** The built-in card with changed code: from then on it is an imported card. */
+async function importCopy(page, template, title, from, to) {
+  const source = await page.evaluate(async (template) => {
+    const host = window.pkmSpike.host;
+    const card = (await host.hearthRead()).layout.cards.find((entry) => entry.template === template);
+    return (await host.hearthCardRead(card.id)).source;
+  }, template);
+  assert.ok(source.includes(from), `the ${template} card no longer contains ${from}`);
+  await page.getByLabel("Hearth settings", { exact: true }).click();
+  await page.locator(".hearth-options").getByRole("button", { name: "Add a card", exact: true }).click();
+  const library = page.getByRole("dialog", { name: "Add a card" });
+  await library.locator('input[type="file"]').setInputFiles({ name: `${title}.html`, mimeType: "text/html", buffer: Buffer.from(source.replace(from, to)) });
+  await library.getByRole("button", { name: "Add to Hearth", exact: true }).click();
+  const copied = card(page, title);
+  await copied.scrollIntoViewIfNeeded();
+  await copied.getByRole("button", { name: "Run artifact" }).click();
+  return copied;
+}
 async function setSettings(page, change) {
   // The settings provider writes the settings it loaded once it mounts, which
   // is after window.pkmSpike appears; a write before that would be replaced.
@@ -197,28 +215,30 @@ try {
       const page = await openApp(context);
       await openHearth(page);
       await defaults(page);
-      const captureCard = card(page, "Quick capture");
+      const builtIn = card(page, "Quick capture");
+      await builtIn.getByPlaceholder("Write a quick note").fill("Straight to Inbox");
+      await builtIn.getByRole("button", { name: "Capture", exact: true }).click();
+      await builtIn.getByText("Saved to Inbox.", { exact: true }).waitFor();
+      assert.equal(await page.locator("dialog.artifact-permission-dialog").count(), 0, "the app's own card does not ask");
+      assert.equal(await builtIn.getByPlaceholder("Write a quick note").inputValue(), "", "a saved draft is cleared");
+
+      const captureCard = await importCopy(page, "quick-capture", "Copied capture", "Write something first.", "Write something.");
+      const prompt = page.locator("dialog.artifact-permission-dialog");
+      const captured = () => page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes("art project")));
       await captureCard.getByPlaceholder("Write a quick note").fill("My first note: art project ideas for class");
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
-      await page.waitForTimeout(600);
-      const before = await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes("art project")));
-      assert.deepEqual(before, [], "a refused capture must not create a note");
-      const kept = await captureCard.getByPlaceholder("Write a quick note").inputValue();
-      assert.equal(kept, "My first note: art project ideas for class", "the draft survives a refusal");
-      await captureCard.locator(".hearth-card-actions > summary").click();
-      await captureCard.getByRole("button", { name: "Permissions", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "Artifact permissions" });
-      await dialog.waitFor();
-      await capture(page, "quick-capture-permissions");
-      await dialog.getByRole("button", { name: /Allow.*Inbox/i }).click();
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await prompt.getByRole("button", { name: "Cancel", exact: true }).click();
+      await captureCard.getByText("Not allowed — nothing was saved.", { exact: true }).waitFor();
+      assert.deepEqual(await captured(), [], "a refused capture must not create a note");
+      assert.equal(await captureCard.getByPlaceholder("Write a quick note").inputValue(), "My first note: art project ideas for class", "the draft survives a refusal");
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
-      await page.waitForFunction(async () => (await window.pkmSpike.host.listPaths()).some((path) => path.includes("art project")), null, { timeout: 10_000 });
+      await prompt.getByRole("button", { name: "Allow", exact: true }).click();
       await captureCard.getByText("Saved to Inbox.", { exact: true }).waitFor();
+      assert.equal((await captured()).length, 1);
     } finally { await context.close(); }
   });
 
-  await check("item 6/F10: the Habit tracker grant UI can be used instead of a bare denial", async () => {
+  await check("item 6/F10: a copied Habits card can be granted under Permissions instead of a bare denial", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     try {
       const page = await openApp(context);
@@ -233,13 +253,13 @@ try {
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       await openHearth(page);
-      await page.getByLabel("Hearth settings", { exact: true }).click();
-      await page.locator(".hearth").getByRole("button", { name: "Add artifact", exact: true }).click();
-      const library = page.getByRole("dialog", { name: "Add artifact" });
-      await library.locator("input[type=search]").fill("Habit tracker · Daily notes");
-      await library.locator("article").filter({ hasText: "Habit tracker · Daily notes" }).first()
-        .getByRole("button", { name: "Add", exact: true }).click();
-      const habitCard = card(page, "Habit tracker · Daily notes");
+      await page.getByRole("button", { name: "Choose cards", exact: true }).click();
+      await page.getByRole("dialog", { name: "Add a card" }).getByRole("button", { name: "Add Habits", exact: true }).click();
+      await page.getByLabel("Habit 1", { exact: true }).fill("Read");
+      await page.getByRole("button", { name: "Add habits", exact: true }).click();
+      await card(page, "Habits").waitFor();
+      const habitCard = await importCopy(page, "habit", "Copied habits", "No streak yet", "Not started");
+      await page.locator("dialog.artifact-permission-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
       await habitCard.scrollIntoViewIfNeeded();
       await habitCard.locator(".hearth-card-actions > summary").click();
       await habitCard.getByRole("button", { name: "Permissions", exact: true }).click();
@@ -255,11 +275,11 @@ try {
         return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       });
       const grantsNow = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("frostflake-artifact-permissions:v1:")).map((key) => [key, localStorage.getItem(key)])));
-      await habitCard.getByRole("button", { name: `Tick ${today}` }).click();
+      await habitCard.getByRole("button", { name: `Tick Read, ${today}` }).click();
       await page.waitForTimeout(700);
       await page.waitForFunction(async (day) => {
         const source = (await window.pkmSpike.host.readNote(`Daily/${day}.md`)).source;
-        return source.includes("run:read");
+        return source.includes("read: true");
       }, today, { timeout: 10_000 });
     } finally { await context.close(); }
   });
@@ -349,8 +369,8 @@ try {
       page.on("pageerror", (error) => errors.push(error.message));
       await openHearth(page);
       await page.getByLabel("Hearth settings", { exact: true }).click();
-      await page.locator(".hearth").getByRole("button", { name: "Add artifact", exact: true }).click();
-      const library = page.getByRole("dialog", { name: "Add artifact" });
+      await page.locator(".hearth").getByRole("button", { name: "Add a card", exact: true }).click();
+      const library = page.getByRole("dialog", { name: "Add a card" });
       await library.locator('input[type="file"]').setInputFiles({ name: "No random UUID.html", mimeType: "text/html",
         buffer: Buffer.from('<!doctype html><button id="probe">Probe</button><script>document.getElementById("probe").addEventListener("click", () => { document.getElementById("probe").textContent = "Changed"; });</script>') });
       await library.getByRole("button", { name: "Add to Hearth", exact: true }).click();

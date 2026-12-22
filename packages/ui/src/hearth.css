@@ -40,6 +40,22 @@
   --hearth-on-ember: #211810;
   --hearth-tint: #d3753638;
 }
+/* Everything inside Hearth, its dialogs and its cards included, speaks in the
+   warm colours: shared components read these semantic tokens and nothing else. */
+.hearth[data-glacier="true"] {
+  --color-panel: var(--hearth-surface); --color-surface: var(--hearth-surface);
+  --color-surface-2: color-mix(in srgb, var(--hearth-ink) 6%, var(--hearth-surface));
+  --color-surface-3: color-mix(in srgb, var(--hearth-ember) 14%, var(--hearth-surface));
+  --color-surface-4: color-mix(in srgb, var(--hearth-ember) 22%, var(--hearth-surface));
+  --color-border: var(--hearth-border); --color-border-strong: var(--hearth-boundary);
+  --color-text: var(--hearth-ink); --color-text-muted: var(--hearth-muted);
+  --color-accent: var(--hearth-ember); --color-accent-hover: color-mix(in srgb, var(--hearth-ember) 88%, var(--hearth-ink));
+  --color-accent-ink: var(--hearth-ember); --color-accent-soft: color-mix(in srgb, var(--hearth-ember) 16%, var(--hearth-surface));
+  --color-on-accent: var(--hearth-on-ember); --color-focus: var(--hearth-ember);
+  --panel: var(--color-panel); --panel-2: var(--color-surface-2); --panel-3: var(--color-surface-3);
+  --line: var(--color-border); --line-2: var(--color-border-strong); --ink: var(--color-text); --ink-2: var(--color-text);
+  --muted: var(--color-text-muted); --faint: var(--color-text-muted); --accent: var(--color-accent); --accent-ink: var(--color-accent); --accent-soft: var(--color-accent-soft);
+}
 .glacier-shell .doc-scroll:has(.doc-inner > .hearth) { padding: 0; overflow: hidden; }
 .glacier-shell .doc-inner:has(> .hearth) { width: 100%; max-width: none; height: 100%; margin: 0; padding: 0; }
 .phone-main :is(.phone-tab, .phone-panel):has(> .hearth) { height: 100%; min-height: 0; padding: 0; overflow: hidden; }
@@ -221,7 +237,9 @@
 .hearth-notices { grid-row: 2; z-index: 2; align-self: start; }
 .hearth:not([data-empty="true"]) .hearth-notices { padding-inline: 24px; }
 .hearth[data-empty="true"] .hearth-notices { margin: 0 24px 16px; align-self: end; }
-.hearth-notices p { padding: 7px 10px; margin: 0 0 7px; color: var(--hearth-muted); border: 1px solid var(--hearth-border); border-radius: 8px; background: var(--hearth-surface); }
+.hearth-notices p { padding: 8px 12px; margin: 0 0 8px; color: var(--hearth-muted); border: 1px solid var(--hearth-border); border-radius: 12px; background: var(--hearth-surface); }
+.hearth-notices p[role="alert"] { border-color: var(--color-danger); color: var(--hearth-ink); }
+.hearth-notices p.hearth-quiet-note { padding: 0 0 12px; border: 0; background: none; }
 .hearth-notices button { border: 0; padding: 0 6px; background: transparent; color: var(--hearth-ember); font-weight: 650; }
 .hearth-scroll { grid-row: 3; min-height: 0; position: relative; overflow: auto; padding: 0 24px 24px; overscroll-behavior: contain; }
 .hearth-grid {
@@ -233,18 +251,19 @@
   align-items: stretch;
 }
 .hearth-card {
+  scroll-margin-block: 24px;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   position: relative;
   min-width: 0;
   min-height: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--hearth-border);
-  border-radius: 12px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--hearth-border) 62%, transparent);
+  border-radius: 16px;
   color: var(--hearth-ink);
   background: var(--hearth-surface);
 }
-.hearth-card-head { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
+.hearth-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 4px; }
 .hearth-card .hearth-card-head h2 { margin: 0; overflow-wrap: anywhere; color: var(--hearth-ink); font-size: 14px; font-weight: 650; }
 .hearth-card-body { min-height: 0; min-width: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--hearth-boundary) transparent; }
 .hearth-card-body::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -253,19 +272,31 @@
    buttons a third of a screen below the fold. */
 .hearth-card-body .artefact-frame { height: auto; max-height: none; }
 .hearth-card-body :is(.artifact-view,.artifact-runner) { margin: 0; border: 0; background: transparent; }
+/* Room beside the content for hover and focus, which scrolling would cut off. */
+.hearth-card-body { margin-inline: -8px; }
+.hearth-card-body > .artifact-view-embedded { padding-inline: 8px; }
+.hearth-card-body .artefact-frame { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; }
 .hearth-card-body .artifact-view > header { display: none; }
-.hearth-card-body .artifact-view-embedded main { display: flex; flex-direction: column; gap: 2px; }
+.hearth-card-body .artifact-view-embedded main { display: flex; flex-direction: column; }
+/* A field at the bottom of a card stays at the bottom, also in a tall one. */
+.hearth:not([data-phone="true"]) .hearth-card-body :is(.artifact-view-embedded, .artifact-runner, .artefact-frame) { display: flex; flex: 1 0 auto; flex-direction: column; min-height: 100%; }
+.hearth:not([data-phone="true"]) .hearth-card-body .artefact-frame > main { flex: 1 0 auto; }
+/* A long preview gives way to the line that adds to today; Open shows the rest. */
+.hearth:not([data-phone="true"]) .hearth-card-body .artefact-frame > main:has([data-ui="entry"]) { flex: 1 1 0; min-height: 124px; }
+.hearth:not([data-phone="true"]) .hearth-card-body [data-ui="lead"]:has(+ [data-ui="entry"]) { flex: 1 1 0; min-height: 20px; overflow: hidden; -webkit-mask-image: linear-gradient(to top, transparent, #000 14px); mask-image: linear-gradient(to top, transparent, #000 14px); }
 .hearth-card-body .artifact-view-embedded main > * { margin-block: 0; }
-.hearth-card-body .artefact-frame :is(button,select,input,textarea) { min-height: 0; }
-.hearth-card-body .artefact-frame button { height: 28px; padding: 3px 8px; font-size: 11.5px; }
-.hearth-card-body .artefact-frame select { height: 30px; padding: 2px 6px; }
-.hearth-card-body .artefact-frame textarea { height: 60px; min-height: 0; padding: 5px 8px; }
-.hearth-card-body .artefact-frame :is(label,p) { font-size: 11.5px; line-height: 1.3; }
+/* Controls of cards that bring no named parts of their own. */
+.hearth-card-body .artefact-frame :is(button,select,input,textarea):not([data-ui]) { min-height: 0; }
+.hearth-card-body .artefact-frame button:not([data-ui]) { height: 28px; padding: 3px 8px; font-size: 11.5px; }
+.hearth-card-body .artefact-frame select:not([data-ui]) { height: 30px; padding: 2px 6px; }
+.hearth-card-body .artefact-frame textarea { height: 60px; min-height: 60px; }
+.hearth-card-body .artefact-frame :is(label,p):not([data-ui]) { font-size: 11.5px; line-height: 1.3; }
 /* The card header already names the card; the template's own heading is a duplicate. */
 .hearth-card-body .artefact-frame > main > h2:first-child { display: none; }
 .hearth-card-status { margin-block: 8px; color: var(--hearth-muted); }
-.hearth-text-button, .hearth-add { background: var(--hearth-surface); color: var(--hearth-ink); border: 1px solid var(--hearth-boundary); border-radius: 8px; }
-.hearth-add { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; min-height: 36px; }
+.hearth-add { background: var(--hearth-surface); color: var(--hearth-ink); border: 1px solid var(--hearth-boundary); border-radius: 8px; }
+.hearth-add { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; min-height: 48px; border-style: dashed; border-radius: 16px; background: transparent; }
+.hearth-add:hover { background: color-mix(in srgb, var(--hearth-ember) 10%, transparent); }
 .hearth-scroll[data-editing="true"] .hearth-card { border: 1px dashed var(--hearth-ember); }
 .hearth-grip { position: absolute; touch-action: none; z-index: 1; background: var(--hearth-surface); }
 .hearth-grip.move { top: 7px; right: 38px; cursor: grab; }
@@ -273,7 +304,14 @@
 .hearth-phone-order { display: flex; position: absolute; right: 44px; top: 2px; }
 .hearth-phone-order button:disabled { opacity: .5; }
 .hearth-down { transform: rotate(180deg); }
-.hearth-dialog { width: min(470px, calc(100% - 32px)); max-height: min(85dvh, 640px); border-radius: 12px; border: 1px solid var(--color-border, var(--line)); background: var(--color-panel, var(--panel)); color: var(--color-text, var(--text)); padding: 20px; }
+.hearth-dialog { width: min(480px, calc(100% - 32px)); max-height: min(85dvh, 640px); border-radius: 18px; border: 1px solid var(--color-border, var(--line)); background: var(--color-panel, var(--panel)); color: var(--color-text, var(--text)); padding: 24px; font-size: var(--type-ui); line-height: 1.5; }
+.hearth-dialog h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: -.015em; }
+.hearth-dialog h3 { margin: 16px 0 4px; font-size: 13px; }
+.hearth-dialog ul:not([role]) { margin: 0; padding-inline-start: 18px; }
+.hearth-dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.hearth-dialog--notes[open] { display: flex; flex-direction: column; height: min(560px, 85dvh); }
+.hearth-dialog--notes > .hearth-notes { flex: 1; }
+.hearth-builtin-note { color: var(--hearth-muted); }
 .hearth-dialog form, .hearth-dialog label { display: grid; gap: 8px; }
 .hearth-dialog::backdrop { background: #0007; }
 .hearth-nav-mark { display: inline-block; width: 16px; height: 16px; background: currentColor; mask: var(--hearth-nav-mark) center / contain no-repeat; }
@@ -291,3 +329,53 @@
 .hearth[data-phone="true"] .hearth-card { min-height: 154px; grid-template-rows: auto 1fr; }
 .hearth[data-phone="true"] .hearth-scroll { padding: 0 16px 16px; }
 .hearth[data-phone="true"] .hearth-notices { padding-inline: 16px; margin-inline: 0; }
+/* ---------- first visit ---------- */
+.hearth-start { display: grid; justify-items: center; gap: 12px; text-align: center; color: var(--hearth-muted); }
+.hearth-start p { margin: 0; font-size: 15px; }
+.hearth-start small { font-size: var(--type-meta); }
+.hearth-start > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.hearth-start button { height: 40px; padding: 0 18px; font-size: 13px; font-weight: 650; }
+.hearth-start .primary { border: 0; }
+.hearth-quiet { background: none; box-shadow: inset 0 0 0 1px var(--hearth-boundary); }
+
+/* ---------- arranging ---------- */
+.hearth-done { height: 36px; background: var(--hearth-ember); color: var(--hearth-on-ember); font-weight: 650; }
+.hearth .hearth-done:hover { background: color-mix(in srgb, var(--hearth-ember) 88%, var(--hearth-ink)); }
+.hearth-scroll[data-editing="true"] .hearth-card-body { opacity: .5; }
+.hearth-corner { width: 10px; height: 10px; border: solid var(--hearth-boundary); border-width: 0 2px 2px 0; border-radius: 0 0 4px; }
+
+/* ---------- what just happened, with Undo ---------- */
+.hearth-toast { position: absolute; z-index: 5; left: 50%; bottom: 24px; display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(520px, calc(100% - 32px)); min-height: 44px; padding: 4px 4px 4px 16px; border-radius: 14px;
+  background: var(--hearth-ink); color: var(--hearth-surface); font-size: var(--type-ui); box-shadow: var(--shadow-float, 0 12px 32px #0003); translate: -50% 0; }
+.hearth-toast:not([data-shown]) { visibility: hidden; opacity: 0; pointer-events: none; }
+.hearth:has(:is(.hearth-settings, .hearth-card-actions)[open]) .hearth-toast { display: none; }
+.hearth-toast[data-shown] { animation: hearth-toast-in var(--motion-normal) var(--ease-ui); }
+.hearth-toast button { height: 36px; padding: 0 12px; background: none; color: inherit; font-weight: 700; }
+.hearth-toast button:hover:not(:disabled) { background: color-mix(in srgb, var(--hearth-surface) 16%, transparent); }
+.hearth-toast button:focus-visible { outline-color: var(--hearth-surface); }
+.hearth-toast .hearth-toast__close { width: 36px; padding: 0; }
+.hearth-toast .hearth-toast__close .icon { width: 14px; height: 14px; }
+@keyframes hearth-toast-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .hearth-toast[data-shown] { animation: none; } }
+:root[data-motion="reduce"] .hearth-toast[data-shown] { animation: none; }
+.hearth[data-phone="true"] .hearth-card { scroll-margin-bottom: 72px; }
+.hearth[data-phone="true"] .hearth-toast { bottom: calc(var(--phone-foot, 0px) + 8px); }
+.hearth[data-phone="true"] .hearth-toast button { height: 44px; }
+.hearth[data-phone="true"] .hearth-toast .hearth-toast__close { width: 44px; }
+.hearth[data-phone="true"] .hearth-start button { height: 48px; font-size: 15px; }
+.hearth[data-phone="true"] .hearth-card { min-height: 0; padding: 14px 16px; border-radius: 20px; }
+.hearth[data-phone="true"] .hearth-card .hearth-card-head h2 { font-size: 16px; }
+.hearth[data-phone="true"] .hearth-card-body { overflow: visible; }
+@media (max-width: 820px) {
+  dialog.hearth-dialog { position: fixed; inset: auto 0 0; width: 100%; max-width: none; max-height: 90dvh; margin: 0; border-width: 0; border-radius: 24px 24px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); font-size: 15px; }
+  dialog.hearth-dialog--notes[open] { height: 85dvh; }
+  .hearth-dialog footer button { min-height: 48px; font-size: 15px; flex: 1; }
+}
+
+/* A longer list fades out at the bottom edge until it is scrolled to its end. */
+@property --card-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll(self)) {
+  .hearth:not([data-phone="true"]) .hearth-card-body { -webkit-mask-image: linear-gradient(to top, transparent, #000 var(--card-fade)); mask-image: linear-gradient(to top, transparent, #000 var(--card-fade)); animation: hearth-card-fade linear both; animation-timeline: scroll(self); }
+}
+@keyframes hearth-card-fade { from { --card-fade: 28px; } 90% { --card-fade: 28px; } to { --card-fade: 0px; } }
+.hearth[data-phone="true"] .hearth-done { padding: 0 18px; height: 40px; border-radius: 999px; }

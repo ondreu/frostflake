@@ -336,6 +336,7 @@ thing at a time. Android and the mobile web share it. Styles: `phone.css`.
   Tasks, Daily. When Tasks or Daily is off, Inbox takes its place. Inbox, AI
   and Graph are tiles on Home. Nothing is without a way to it.
 - **Home**: Quick access (tiles, pinned notes, notes opened last) or Hearth.
+  In Hearth a card's ⋯ menu, Add a card and its setup are bottom sheets.
   The phone keeps its own choice, Quick access unless Hearth was chosen: Home
   → More → Home page, or Settings → Workspace on the phone. Hearth's cards stay
   saved either way. "Find a note" sits above the dock. More also has Settings,
