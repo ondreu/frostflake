@@ -324,7 +324,14 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   choices: set it up here, join another device, restore from the recovery kit.
   Only the desktop then asks how (local network or a server). Setup shows its
   steps. Below come Devices, with Add a device in the same card, and What syncs.
-  The device map, key fingerprints, own file rules, values by hand and details
+  With device-to-device
+  sync each other device has Remove, which asks first and offers the devices
+  that one added. A removal that could not be saved stays in the status card
+  until it is. On the desktop, "Outside your home network" follows: Off
+  (default) or Own relay. Own relay opens three steps (what you need and your
+  domain; the file and two commands for the server; paste the link, tested
+  before it counts) with a way straight to the last step for the next device.
+  Once on, it shows the relay's host and state, never the link. The device map, key fingerprints, own file rules, values by hand and details
   are folded.
 
 ## Mobile

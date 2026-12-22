@@ -18,24 +18,46 @@
 //! QUIC connection, so a relay or a man in the middle cannot pass a device
 //! proof from one connection to another.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use iroh::{
-    Endpoint, EndpointAddr, PublicKey, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr,
-    endpoint::{Connection, RecvStream, SendStream, presets},
+    Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
+    TransportAddr, Watcher,
+    endpoint::{Connection, Incoming, RecvStream, SendStream, presets},
     tls::CaTlsConfig,
 };
-use pkm_mesh::session::{AUTH_CAP, Conn, PRE_AUTH_CAP};
+use pkm_mesh::{
+    MemberKey,
+    session::{AUTH_CAP, Conn, PRE_AUTH_CAP},
+};
+use pkm_mesh_native::{
+    internet::{Internet, InternetConn, RelayState},
+    relay::RelayLink,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     runtime::Runtime,
+    sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc},
+    time::timeout,
 };
 
 /// The application protocol, so an endpoint never mistakes another
 /// iroh application for a device.
 pub const ALPN: &[u8] = b"pkm-mesh/1";
 const BINDING_LABEL: &[u8] = b"pkm-mesh session binding";
-const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a device that connected may take to open its stream.
+const STREAM_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a session waits for the other side's next bytes, as on the
+/// local network.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections from other devices at the same time, counted from the first
+/// packet to the end of the session; more are turned away. A key that is
+/// not a member cannot be turned away here: it may be one another device
+/// has just added.
+const MAX_INCOMING: usize = 32;
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 pub enum IrohError {
@@ -50,17 +72,62 @@ pub enum IrohError {
 /// Caddy's internal one), the certificates to trust instead of the public
 /// roots. The relay's certificate only protects connection metadata: the
 /// devices' traffic through it is end-to-end encrypted to their keys.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Relay {
     pub url: RelayUrl,
+    /// What the relay asks of its users (`pkm-relay`), if anything.
+    pub token: Option<String>,
     /// DER certificates; empty means the public web roots.
     pub ca: Vec<Vec<u8>>,
 }
 
+impl Relay {
+    /// The relay a link names, trusting `ca` (DER) or the public roots.
+    pub fn from_link(link: &RelayLink, ca: Vec<Vec<u8>>) -> Result<Self, IrohError> {
+        Ok(Self {
+            url: link
+                .url()
+                .parse()
+                .map_err(|_| IrohError::Bind("the relay's address is not a URL".into()))?,
+            token: Some(link.token().to_owned()),
+            ca,
+        })
+    }
+
+    fn map(&self) -> RelayMap {
+        match &self.token {
+            // Our own relay (`pkm-relay`) sits behind an HTTPS proxy and
+            // opens no UDP port for address discovery.
+            Some(token) => RelayConfig::new(self.url.clone(), None)
+                .with_auth_token(token)
+                .into(),
+            None => RelayMap::from(self.url.clone()),
+        }
+    }
+}
+
+/// Without the token.
+impl std::fmt::Debug for Relay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Relay")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A connection whose peer has opened its stream.
+struct Ready {
+    connection: Connection,
+    send: SendStream,
+    recv: RecvStream,
+    place: OwnedSemaphorePermit,
+}
+
 /// A device's endpoint: a runtime of its own, so callers stay blocking.
 pub struct Node {
-    runtime: Runtime,
+    runtime: Arc<Runtime>,
     endpoint: Endpoint,
+    ready: Mutex<mpsc::UnboundedReceiver<Ready>>,
     relay: Option<RelayUrl>,
 }
 
@@ -97,7 +164,7 @@ impl Node {
             .build()
             .map_err(|error| IrohError::Bind(error.to_string()))?;
         let relay_mode = match &relay {
-            Some(relay) => RelayMode::Custom(RelayMap::from(relay.url.clone())),
+            Some(relay) => RelayMode::Custom(relay.map()),
             None => RelayMode::Disabled,
         };
         let ca = match &relay {
@@ -128,9 +195,12 @@ impl Node {
                 .await
                 .map_err(|error| IrohError::Bind(error.to_string()))
         })?;
+        let (sender, ready) = mpsc::unbounded_channel();
+        runtime.spawn(take_connections(endpoint.clone(), sender));
         Ok(Self {
-            runtime,
+            runtime: Arc::new(runtime),
             endpoint,
+            ready: Mutex::new(ready),
             relay: relay.map(|relay| relay.url),
         })
     }
@@ -147,7 +217,7 @@ impl Node {
 
     /// Dials a device and opens the session's stream; the caller then runs
     /// the session as the initiator.
-    pub fn connect(&self, to: &Address) -> Result<IrohConn<'_>, IrohError> {
+    pub fn connect(&self, to: &Address) -> Result<IrohConn, IrohError> {
         let key = PublicKey::from_bytes(&to.key).map_err(|e| IrohError::Connect(e.to_string()))?;
         let mut addrs: Vec<TransportAddr> =
             to.direct.iter().copied().map(TransportAddr::Ip).collect();
@@ -157,47 +227,155 @@ impl Node {
         let addr = EndpointAddr::from_parts(key, addrs);
         self.runtime.block_on(async {
             // A member that is offline must not hold up the others.
-            let connection =
-                tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(addr, ALPN))
-                    .await
-                    .map_err(|_| IrohError::Connect("timed out".into()))?
-                    .map_err(|error| IrohError::Connect(error.to_string()))?;
+            let connection = timeout(CONNECT_TIMEOUT, self.endpoint.connect(addr, ALPN))
+                .await
+                .map_err(|_| IrohError::Connect("timed out".into()))?
+                .map_err(|error| IrohError::Connect(error.to_string()))?;
             let (send, recv) = connection
                 .open_bi()
                 .await
                 .map_err(|error| IrohError::Connect(error.to_string()))?;
-            IrohConn::new(&self.runtime, connection, send, recv)
+            IrohConn::new(&self.runtime, connection, send, recv, None)
                 .map_err(|error| IrohError::Connect(error.to_string()))
         })
     }
 
     /// Waits for a device to connect and open its stream; the caller then
     /// runs the session as the responder. Returns the peer's key too.
-    pub fn accept(&self) -> Result<(IrohConn<'_>, [u8; 32]), IrohError> {
-        self.runtime.block_on(async {
-            let incoming = self.endpoint.accept().await.ok_or(IrohError::Closed)?;
-            let connection = incoming
-                .await
-                .map_err(|error| IrohError::Accept(error.to_string()))?;
-            let peer = *connection.remote_id().as_bytes();
-            let (send, recv) = connection
-                .accept_bi()
-                .await
-                .map_err(|error| IrohError::Accept(error.to_string()))?;
-            let conn = IrohConn::new(&self.runtime, connection, send, recv)
-                .map_err(|error| IrohError::Accept(error.to_string()))?;
-            Ok((conn, peer))
-        })
+    pub fn accept(&self) -> Result<(IrohConn, [u8; 32]), IrohError> {
+        let ready = self
+            .runtime
+            .block_on(async { self.ready.lock().await.recv().await })
+            .ok_or(IrohError::Closed)?;
+        let peer = *ready.connection.remote_id().as_bytes();
+        let conn = IrohConn::new(
+            &self.runtime,
+            ready.connection,
+            ready.send,
+            ready.recv,
+            Some(ready.place),
+        )
+        .map_err(IrohError::Accept)?;
+        Ok((conn, peer))
     }
 
-    pub fn close(self) {
+    /// Ends every connection; a waiting [`Node::accept`] returns.
+    pub fn close(&self) {
         self.runtime.block_on(self.endpoint.close());
+    }
+
+    /// How the relay last answered. [`RelayState::Connecting`] without one.
+    pub fn relay_state(&self) -> RelayState {
+        let relays = self.endpoint.home_relay_status().get();
+        if relays.iter().any(|relay| relay.is_connected()) {
+            RelayState::Connected
+        } else if relays.iter().any(|r| r.auth_denied_reason().is_some()) {
+            RelayState::Refused
+        } else if relays.iter().any(|relay| relay.last_error().is_some()) {
+            RelayState::Unreachable
+        } else {
+            RelayState::Connecting
+        }
     }
 }
 
+/// Takes connections in, each on a task of its own: one that never
+/// finishes its handshake or never opens a stream keeps nobody else
+/// waiting, and is dropped after [`STREAM_TIMEOUT`].
+async fn take_connections(endpoint: Endpoint, ready: mpsc::UnboundedSender<Ready>) {
+    let places = Arc::new(Semaphore::new(MAX_INCOMING));
+    while let Some(incoming) = endpoint.accept().await {
+        let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
+            incoming.refuse();
+            continue;
+        };
+        let ready = ready.clone();
+        tokio::spawn(async move {
+            if let Ok(Some((connection, send, recv))) =
+                timeout(STREAM_TIMEOUT, open_stream(incoming)).await
+            {
+                let _ = ready.send(Ready {
+                    connection,
+                    send,
+                    recv,
+                    place,
+                });
+            }
+        });
+    }
+}
+
+async fn open_stream(incoming: Incoming) -> Option<(Connection, SendStream, RecvStream)> {
+    let connection = incoming.await.ok()?;
+    let (send, recv) = connection.accept_bi().await.ok()?;
+    Some((connection, send, recv))
+}
+
+impl Internet for Node {
+    fn accept(&self) -> Option<Box<dyn InternetConn>> {
+        loop {
+            match Node::accept(self) {
+                Ok((conn, _)) => return Some(Box::new(conn)),
+                Err(IrohError::Closed) => return None,
+                Err(_) => {}
+            }
+        }
+    }
+
+    fn connect(&self, device: MemberKey) -> Result<Box<dyn InternetConn>, String> {
+        let to = Address {
+            key: device.0,
+            relay: self.relay.clone(),
+            direct: Vec::new(),
+        };
+        match Node::connect(self, &to) {
+            Ok(conn) => Ok(Box::new(conn)),
+            Err(IrohError::Connect(error)) => Err(error),
+            Err(error) => Err(format!("{error:?}")),
+        }
+    }
+
+    fn relay(&self) -> RelayState {
+        self.relay_state()
+    }
+
+    fn close(&self) {
+        Node::close(self);
+    }
+}
+
+/// The certificates in a PEM file, for [`Relay::ca`].
+pub fn certificates(file: &std::path::Path) -> Result<Vec<Vec<u8>>, String> {
+    use rustls_pki_types::pem::PemObject;
+    rustls_pki_types::CertificateDer::pem_file_iter(file)
+        .and_then(|certs| certs.map(|cert| cert.map(|cert| cert.to_vec())).collect())
+        .map_err(|error| error.to_string())
+}
+
+/// Whether a relay answers and accepts the link's token, before the link
+/// is saved: [`RelayState::Connected`], `Refused` or `Unreachable`. It
+/// connects under a key made for this check, so the relay sees no device
+/// and a connection already in use is left alone.
+pub fn check_relay(relay: Relay) -> Result<RelayState, IrohError> {
+    let key = pkm_mesh::DeviceKey::generate().secret();
+    let any = SocketAddr::from(([0, 0, 0, 0], 0));
+    let node = Node::bind_with(key, any, Some(relay), true)?;
+    let started = std::time::Instant::now();
+    let state = loop {
+        match node.relay_state() {
+            state @ (RelayState::Connected | RelayState::Refused) => break state,
+            // One failed attempt may be a passing one; iroh tries again.
+            _ if started.elapsed() > CHECK_TIMEOUT => break RelayState::Unreachable,
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    node.close();
+    Ok(state)
+}
+
 /// One session's stream.
-pub struct IrohConn<'a> {
-    runtime: &'a Runtime,
+pub struct IrohConn {
+    runtime: Arc<Runtime>,
     // Kept open while the stream is used, and asked for its path.
     connection: Connection,
     send: SendStream,
@@ -209,26 +387,30 @@ pub struct IrohConn<'a> {
     /// itself grows only as bytes arrive (see `recv`), never in
     /// proportion to the announced length.
     cap: u64,
+    /// Its place among [`MAX_INCOMING`], for a connection from outside.
+    _place: Option<OwnedSemaphorePermit>,
 }
 
-impl<'a> IrohConn<'a> {
+impl IrohConn {
     fn new(
-        runtime: &'a Runtime,
+        runtime: &Arc<Runtime>,
         connection: Connection,
         send: SendStream,
         recv: RecvStream,
+        place: Option<OwnedSemaphorePermit>,
     ) -> Result<Self, String> {
         let mut binding = [0u8; 32];
         connection
             .export_keying_material(&mut binding, BINDING_LABEL, b"")
             .map_err(|error| format!("{error:?}"))?;
         Ok(Self {
-            runtime,
+            runtime: Arc::clone(runtime),
             connection,
             send,
             recv,
             binding,
             cap: PRE_AUTH_CAP,
+            _place: place,
         })
     }
 
@@ -236,7 +418,7 @@ impl<'a> IrohConn<'a> {
     pub fn finish(mut self) {
         let _ = self.send.finish();
         self.runtime.block_on(async {
-            let _ = self.send.stopped().await;
+            let _ = timeout(FINISH_TIMEOUT, self.send.stopped()).await;
         });
     }
 }
@@ -245,14 +427,29 @@ fn io(error: impl std::fmt::Display) -> std::io::Error {
     std::io::Error::other(error.to_string())
 }
 
-impl Conn for IrohConn<'_> {
+/// Fails a step the other side does not get on with.
+async fn within<T>(step: impl Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
+    timeout(IDLE_TIMEOUT, step)
+        .await
+        .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+impl InternetConn for IrohConn {
+    fn finish(self: Box<Self>) {
+        IrohConn::finish(*self);
+    }
+}
+
+impl Conn for IrohConn {
     fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
         let Self { runtime, send, .. } = self;
         runtime.block_on(async {
             send.write_all(&(message.len() as u64).to_be_bytes())
                 .await
                 .map_err(io)?;
-            send.write_all(message).await.map_err(io)?;
+            for part in message.chunks(64 * 1024) {
+                within(async { send.write_all(part).await.map_err(io) }).await?;
+            }
             send.flush().await.map_err(io)
         })
     }
@@ -263,7 +460,7 @@ impl Conn for IrohConn<'_> {
         } = self;
         let cap = *cap;
         runtime.block_on(async {
-            let length = recv.read_u64().await?;
+            let length = within(recv.read_u64()).await?;
             if length > cap {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -279,7 +476,7 @@ impl Conn for IrohConn<'_> {
             while remaining > 0 {
                 let want = usize::try_from(remaining.min(chunk.len() as u64))
                     .map_err(|_| std::io::ErrorKind::InvalidData)?;
-                let read = AsyncReadExt::read(recv, &mut chunk[..want]).await?;
+                let read = within(AsyncReadExt::read(recv, &mut chunk[..want])).await?;
                 if read == 0 {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
@@ -390,5 +587,72 @@ mod tests {
         let received = server.join().unwrap().unwrap();
         assert_eq!(received, expected);
         client_node.close();
+    }
+
+    /// One client that connects and then says nothing must not keep the
+    /// others from being accepted (before, `accept` waited for its stream).
+    #[test]
+    fn a_silent_client_does_not_keep_others_waiting() {
+        let server = test_node();
+        let address = server.address();
+        let silent = test_node();
+        let to = EndpointAddr::from_parts(
+            PublicKey::from_bytes(&address.key).unwrap(),
+            address.direct.iter().copied().map(TransportAddr::Ip),
+        );
+        let held = silent
+            .runtime
+            .block_on(silent.endpoint.connect(to, ALPN))
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                if let Ok((mut conn, _)) = server.accept() {
+                    let _ = tx.send(conn.recv());
+                }
+            });
+            let client = test_node();
+            let start = std::time::Instant::now();
+            let mut conn = client.connect(&address).unwrap();
+            conn.send(b"hello").unwrap();
+            let heard = rx.recv_timeout(Duration::from_secs(5));
+            server.close();
+            assert_eq!(heard.expect("the second client waits").unwrap(), b"hello");
+            // Connecting waits too when connections are taken one by one.
+            assert!(
+                start.elapsed() < STREAM_TIMEOUT / 2,
+                "{:?}",
+                start.elapsed()
+            );
+        });
+        drop(held);
+    }
+
+    /// Clients that only connect take at most [`MAX_INCOMING`] places, and
+    /// give them back: afterwards a device gets through again.
+    #[test]
+    fn silent_clients_are_limited_and_time_out() {
+        let server = test_node();
+        let address = server.address();
+        let silent = test_node();
+        let to = EndpointAddr::from_parts(
+            PublicKey::from_bytes(&address.key).unwrap(),
+            address.direct.iter().copied().map(TransportAddr::Ip),
+        );
+        let held: Vec<_> = silent.runtime.block_on(async {
+            let mut held = Vec::new();
+            for _ in 0..MAX_INCOMING {
+                held.push(silent.endpoint.connect(to.clone(), ALPN).await.unwrap());
+            }
+            held
+        });
+        let client = test_node();
+        assert!(client.connect(&address).is_err(), "every place is taken");
+        std::thread::sleep(STREAM_TIMEOUT);
+        let mut conn = client.connect(&address).unwrap();
+        conn.send(b"hello").unwrap();
+        let (mut other, _) = server.accept().unwrap();
+        assert_eq!(other.recv().unwrap(), b"hello");
+        drop(held);
     }
 }

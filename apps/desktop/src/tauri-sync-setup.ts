@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { RelayHost, RelayView } from "../../../packages/ui/src/relay-setup";
 import type {
   KitView, PairingStatus, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup";
@@ -16,6 +17,7 @@ export const tauriSyncSetup: SyncSetupHost = {
   cancelPairing: () => invoke("mesh_pairing_cancel"),
   findDevices: () => invoke<string[]>("mesh_find_devices"),
   join: (address, code, name) => invoke("mesh_join", { address, code, name }),
+  removeDevices: (fingerprints) => invoke("mesh_remove_devices", { fingerprints }),
   serverNeedsKit: () => invoke<boolean>("server_needs_kit"),
   serverNewKit: (passphrase = "") => invoke<KitView>("server_new_kit", { passphrase }),
   serverSetup: (address, setupCode, name, answers, restore) => invoke("server_setup", { server: address, setupCode, name, answers, restore }),
@@ -27,4 +29,10 @@ export const tauriSyncSetup: SyncSetupHost = {
   serverCancelPairing: () => invoke("server_pairing_cancel"),
   serverDevices: () => invoke<ServerDevice[]>("server_devices"),
   serverRemoveDevice: (device) => invoke("server_remove_device", { device }),
+};
+
+/** The path beyond the local network. The link holds the relay's token: it goes in, never out. */
+export const tauriRelay: RelayHost = {
+  relay: () => invoke<RelayView | null>("mesh_relay"),
+  setRelay: (link) => invoke("mesh_set_relay", { link }),
 };

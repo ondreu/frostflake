@@ -28,6 +28,7 @@ import { SettingsProvider, SettingsWorkspace, SetCard, useSettings } from "${ui}
 import { SyncSetup, ServerDevices, ServerAddDevice, AddDevice } from "${ui}/sync-setup.tsx";
 import { SyncStatusCard } from "${ui}/sync-page.tsx";
 import { SyncRules } from "${ui}/sync-rules.tsx";
+import { OutsideNetwork } from "${ui}/outside-network.tsx";
 import { DeviceMapView } from "${ui}/device-map.tsx";
 import { serverGlance, meshGlance } from "${ui}/sync-view.ts";
 const query = new URLSearchParams(location.search), state = query.get("state"), phone = query.has("phone");
@@ -45,11 +46,16 @@ const host = {
 const notes = { listPaths: async () => [], readText: async () => { throw new Error("none"); }, writeConfig: async () => {} };
 const base = { state: "idle", pending: false, last_success_seconds_ago: 120, last_error: null, retry_in_seconds: null, rewound: false };
 const now = 1000000, key = (c) => c.repeat(16);
-const map = { as_of: now, state: "running", last_round_at: now, next_round_at: null, devices: [
-  { name: "Desktop", fingerprint: key("a"), status: "this", added_by: null, last_session_at: null, sessions: 0, via: null, active: false },
-  { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", last_session_at: now - 40, sessions: 4, via: "lan", active: true },
-  { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", last_session_at: null, sessions: 0, via: null, active: false },
-  { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: "Desktop", last_session_at: now - 900000, sessions: 9, via: "lan", active: false }] };
+const map = { as_of: now, state: "running", this_removed: false, removal_unsaved: false, last_round_at: now, next_round_at: null, devices: [
+  { name: "Desktop", fingerprint: key("a"), status: "this", added_by: null, added: [], last_session_at: null, sessions: 0, via: null, active: false },
+  { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", added: [key("c")], last_session_at: now - 40, sessions: 4, via: "lan", active: true },
+  { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", added: [], last_session_at: null, sessions: 0, via: null, active: false },
+  { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: null, added: [], last_session_at: now - 900000, sessions: 9, via: "lan", active: false }] };
+let relay = query.has("relay") ? { host: "relay.example.com", state: query.get("relay") } : null;
+const relayHost = { relay: async () => relay, setRelay: async (link) => {
+  if (link === "bad") throw new Error("The relay answered but did not accept the link.");
+  relay = link === null ? null : { host: "relay.example.com", state: "connected" };
+} };
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
 const server = (change, extra = {}) => [h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), devices];
 const states = {
@@ -58,7 +64,10 @@ const states = {
   "server-ok": () => server({}),
   "server-offline": () => server({ state: "retrying", retry_in_seconds: 30, last_error: "The server refused the connection." },
     { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
-  mesh: () => [h(SyncStatusCard, { glance: meshGlance(map) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map }), h(AddDevice, { host }))],
+  mesh: () => [h(SyncStatusCard, { glance: meshGlance(map) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; } }), h(AddDevice, { host }))],
+  outside: () => [h(SetCard, { title: "Outside your home network" }, h(OutsideNetwork, { host: relayHost, refresh: 0 }))],
+  "mesh-unsaved": () => [h(SyncStatusCard, { glance: meshGlance({ ...map, removal_unsaved: true }) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, removal_unsaved: true }, onRemove: async () => {} }))],
+  "mesh-removed": () => [h(SyncStatusCard, { glance: meshGlance({ ...map, this_removed: true }) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, this_removed: true }, onRemove: async () => {} }))],
 };
 const sections = [{ id: "sync", name: "Sync", icon: "sync", render: () => h("div", { className: "sync-settings-view" }, ...states[state](), h(SyncRules, { host: notes })) }];
 function Open() { const { open } = useSettings(); return h("button", { onClick: () => open("sync") }, "open"); }
@@ -163,13 +172,84 @@ try {
     await tab.close();
 
     tab = await visit("mesh");
-    assert.equal(await tab.locator(".sync-glance h3").textContent(), "Synced with your devices");
+    assert.equal(await tab.locator(".sync-glance h3").textContent(), "Synced with 1 of 2 devices");
     assert.equal(await tab.locator(".map-picture").isVisible(), false, "the map is folded at first");
     await look(tab, "mesh");
     await tab.getByText("Device map and key fingerprints").click();
     await tab.locator(".map-picture").waitFor();
     assert.equal(await tab.locator(".device-keys .device-fingerprint").count(), 4);
     await look(tab, "mesh-map");
+    // Removing a device names what it does and offers the devices it added.
+    const removal = await visit("mesh");
+    assert.equal(await removal.getByRole("button", { name: /^Remove / }).count(), 2, "only other members can be removed");
+    await removal.getByRole("button", { name: "Remove Laptop" }).click();
+    const question = removal.getByRole("group", { name: "Remove Laptop?" });
+    await question.getByText("stay only there").waitFor();
+    assert.equal(await question.getByRole("checkbox", { name: "Remove Phone too" }).isChecked(), true);
+    const box = await question.getByRole("checkbox").boundingBox(), row = await question.locator(".sync-setup-choice").boundingBox();
+    assert.ok(box.width <= 24 && box.height <= 24 && box.x - row.x < 8 && row.height >= (phone ? 44 : 32), `${shell}: the checkbox sits in its row`);
+    await question.getByRole("button", { name: "Keep" }).scrollIntoViewIfNeeded();
+    await look(removal, "mesh-remove");
+    await question.getByRole("button", { name: "Remove device" }).click();
+    await question.waitFor({ state: "detached" });
+    assert.deepEqual(await removal.evaluate(() => window.removed), ["b".repeat(16), "c".repeat(16)]);
+    await removal.getByRole("button", { name: "Remove Laptop" }).click();
+    await question.getByRole("checkbox", { name: "Remove Phone too" }).uncheck();
+    await question.getByRole("button", { name: "Remove device" }).click();
+    await question.waitFor({ state: "detached" });
+    assert.deepEqual(await removal.evaluate(() => window.removed), ["b".repeat(16)], "an unticked device stays");
+    await removal.close();
+    const failing = await visit("mesh", "&fail");
+    await failing.getByRole("button", { name: "Remove Phone" }).click();
+    await failing.getByRole("button", { name: "Remove device" }).click();
+    await failing.getByRole("alert").filter({ hasText: "Try again." }).waitFor();
+    await failing.close();
+    // Beyond the home network: off at first; the wizard ends with a tested link.
+    const outside = await visit("outside");
+    assert.equal(await outside.getByRole("radio", { name: /^Off/ }).isChecked(), true, "off by default");
+    assert.equal(await outside.getByRole("radio").count(), 2, "only the own relay is offered");
+    await look(outside, "outside-off");
+    await outside.getByRole("radio", { name: /^Own relay/ }).click();
+    await choose(outside, "Cancel");
+    assert.equal(await outside.getByRole("radio", { name: /^Off/ }).isChecked(), true, "cancelling leaves it off");
+    await outside.getByRole("radio", { name: /^Own relay/ }).click();
+    await outside.getByLabel("Domain for the relay").fill("relay");
+    await choose(outside, "Continue");
+    await outside.getByRole("alert").filter({ hasText: "Enter a public name" }).waitFor();
+    await outside.getByLabel("Domain for the relay").fill("relay.example.com");
+    const tick = await outside.getByRole("checkbox", { name: "The Frostflake sync server already runs there" }).boundingBox();
+    assert.ok(tick.width <= 24 && tick.height <= 24, `${shell}: the checkbox keeps its size`);
+    await look(outside, "outside-server");
+    await choose(outside, "Continue");
+    assert.match(await outside.locator("pre").first().textContent(), /"serve", "relay\.example\.com"/);
+    await look(outside, "outside-start");
+    await outside.getByRole("button", { name: "I have the link" }).click();
+    const link = outside.getByLabel("Relay link");
+    assert.equal(await link.getAttribute("type"), "password", "the link is not shown");
+    await link.fill("bad");
+    await choose(outside, "Test and turn on");
+    await outside.getByRole("alert").filter({ hasText: "did not accept" }).waitFor();
+    await look(outside, "outside-link");
+    await link.fill("good");
+    await choose(outside, "Test and turn on");
+    await outside.getByText("Connected to relay.example.com").waitFor();
+    await look(outside, "outside-on");
+    await outside.getByRole("radio", { name: /^Off/ }).click();
+    await outside.getByText("Connected to relay.example.com").waitFor({ state: "detached" });
+    await outside.close();
+    const trouble = await visit("outside", "&relay=unreachable");
+    await trouble.getByText("does not answer").waitFor();
+    await look(trouble, "outside-trouble");
+    await trouble.close();
+    const removedSelf = await visit("mesh-removed");
+    assert.equal(await removedSelf.locator(".sync-glance h3").textContent(), "This device was removed");
+    assert.equal(await removedSelf.getByRole("button", { name: /^Remove / }).count(), 0);
+    await look(removedSelf, "mesh-removed");
+    await removedSelf.close();
+    const unsaved = await visit("mesh-unsaved");
+    assert.equal(await unsaved.locator(".sync-glance h3").textContent(), "The removal is not saved yet");
+    await look(unsaved, "mesh-unsaved");
+    await unsaved.close();
     // Pairing between devices, with the address help open.
     const pairing = await visit("mesh", "&pair=waiting");
     await pairing.getByText("The new device cannot find this one?").click();

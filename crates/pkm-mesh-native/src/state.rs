@@ -7,6 +7,8 @@
 //! - `mesh.log`: records appended and synced before anything leaves the
 //!   device; a record torn by a crash is cut off when opening.
 //! - `applied`: replaced atomically (written aside, synced, renamed).
+//! - `relay`: the link to the user's own relay, when one is set
+//!   ([`crate::relay`]); 0600 like the key.
 //! - `owner.lock`: held while a process has the device open, so two
 //!   processes (`pkm-mesh run` and `pkm-mcp --mesh`, say) never both
 //!   append to its log.
@@ -90,8 +92,13 @@ pub struct MeshState {
 
 /// `mesh.log`, and how much of the device's bytes it holds.
 struct Log {
+    dir: PathBuf,
     file: File,
     persisted: usize,
+    /// The device was compacted but the file was not rewritten yet, so the
+    /// file's bytes are not the start of the device's: only a rewrite may
+    /// follow, never an append.
+    outdated: bool,
     /// Framed size after the last compaction rewrite (0 = never). The
     /// auto-trigger fires only once the log has at least doubled past
     /// it (bug B2 churn rerun): rewriting the whole log on every flush
@@ -127,10 +134,23 @@ pub fn log_budget() -> usize {
 }
 
 impl Log {
+    /// Appends what the file does not hold yet, in order: a save that
+    /// failed earlier is made up for first.
     fn write(&mut self, device: &mut Device) -> io::Result<()> {
         device.sync();
+        if self.outdated {
+            return self.rewrite(device.bytes());
+        }
         let bytes = &device.bytes()[self.persisted..];
         if !bytes.is_empty() {
+            // A failed write may have left part of its bytes behind (a
+            // full disk). Only this process writes the file.
+            if self.file.metadata()?.len() > self.persisted as u64 {
+                self.file.set_len(self.persisted as u64)?;
+                // A handle that is not append-only writes at its position.
+                #[cfg(windows)]
+                io::Seek::seek(&mut self.file, io::SeekFrom::End(0))?;
+            }
             self.file.write_all(bytes)?;
             self.file.sync_all()?;
             self.persisted += bytes.len();
@@ -155,7 +175,8 @@ impl Log {
     /// successful first reopen — the append handle then pointed at
     /// whichever file the rename left behind, and `persisted` no
     /// longer matched the file).
-    fn rewrite(&mut self, dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn rewrite(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let dir = self.dir.as_path();
         let aside = dir.join(format!("{LOG}.new"));
         let _ = fs::remove_file(&aside);
         create_private(&aside, bytes)?;
@@ -167,9 +188,12 @@ impl Log {
         ));
         match fs::rename(&aside, dir.join(LOG)) {
             Ok(()) => {
-                sync_folder(dir)?;
+                // Until the new file is open and durable, a later save
+                // must rewrite again.
                 self.file = open_log(&dir.join(LOG))?;
+                sync_folder(dir)?;
                 self.persisted = bytes.len();
+                self.outdated = false;
             }
             Err(error) => {
                 // Rename failed: the old log is still there. Reopen the
@@ -177,7 +201,6 @@ impl Log {
                 // the file that survives, and drop the aside file.
                 let _ = fs::remove_file(&aside);
                 self.file = open_log(&dir.join(LOG))?;
-                self.persisted = self.file.metadata().map(|m| m.len() as usize).unwrap_or(0);
                 return Err(error);
             }
         }
@@ -216,7 +239,7 @@ fn private_folder(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn sync_folder(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_folder(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
@@ -224,7 +247,7 @@ fn sync_folder(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -305,8 +328,10 @@ impl MeshState {
             dir: dir.to_owned(),
             _owner: owner,
             log: Log {
+                dir: dir.to_owned(),
                 file,
                 persisted: 0,
+                outdated: false,
                 compacted_at: 0,
             },
             device,
@@ -343,8 +368,10 @@ impl MeshState {
             dir: dir.to_owned(),
             _owner: owner,
             log: Log {
+                dir: dir.to_owned(),
                 file,
                 persisted: kept,
+                outdated: false,
                 compacted_at: 0,
             },
             device,
@@ -367,6 +394,24 @@ impl MeshState {
         Ok(())
     }
 
+    /// Whether `mesh.log` holds everything this device knows.
+    pub fn is_saved(&self) -> bool {
+        !self.log.outdated && self.log.persisted == self.device.bytes().len()
+    }
+
+    /// Makes every save fail (`false`) or work again (`true`), as a full
+    /// disk does and stops doing.
+    #[cfg(test)]
+    pub(crate) fn saves_work(&mut self, work: bool) {
+        let path = self.dir.join(LOG);
+        self.log.file = if work {
+            open_log(&path)
+        } else {
+            File::open(&path)
+        }
+        .unwrap();
+    }
+
     /// Compacts the log now (bug B2): rewrites `mesh.log` as
     /// checkpoint + tail and drops non-live content from RAM. Safe to
     /// call any time the device is exclusively held (the state lock).
@@ -375,8 +420,8 @@ impl MeshState {
             .device
             .compact(0)
             .map_err(|error| StateError::Io(io::Error::other(format!("{error:?}"))))?;
-        let bytes = self.device.bytes().to_vec();
-        self.log.rewrite(&self.dir, &bytes)?;
+        self.log.outdated = true;
+        self.log.rewrite(self.device.bytes())?;
         self.log.compacted_at = size;
         Ok(size)
     }
@@ -393,6 +438,9 @@ impl MeshState {
     /// Takes edits made in the vault folder into the mesh and writes the
     /// mesh's view there, then saves what the folder now agrees with.
     pub fn reconcile(&mut self, vault: &Vault) -> Result<Report, StateError> {
+        // `save` below gets only what the reconcile adds; anything an
+        // earlier failed save left out must be in the file before it.
+        self.log.write(&mut self.device)?;
         let Self {
             log,
             device,
@@ -408,8 +456,12 @@ impl MeshState {
             Ok(())
         };
         let result = reconcile(device, applied, &VaultDisk(vault), &mut save);
-        // What the folder agrees with is saved even after a refused write.
-        self.save_applied()?;
+        // What the folder agrees with is saved even after a refused write,
+        // but never ahead of the log: after a restart, an edit marked as
+        // taken that the log does not hold would be overwritten.
+        if !matches!(result, Err(ReconcileError::Save(_))) {
+            self.save_applied()?;
+        }
         result.map_err(|error| match error {
             ReconcileError::Disk(error) => StateError::Vault(error),
             ReconcileError::Save(message) => StateError::Io(io::Error::other(message)),

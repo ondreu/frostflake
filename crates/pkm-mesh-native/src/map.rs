@@ -3,6 +3,7 @@
 //! device, and this device's last session with it; never full keys,
 //! addresses, relay URLs, or the state folder.
 
+use pkm_mesh::MemberKey;
 use serde::Serialize;
 
 use crate::{
@@ -22,6 +23,10 @@ pub struct MapDevice {
     /// The name of the device that admitted it; `None` for the first device
     /// (admitted by the recovery kit) and for removed devices.
     pub added_by: Option<String>,
+    /// Fingerprints of the members it admitted, directly or through one it
+    /// admitted: removing a stolen device offers to remove these too. Never
+    /// this device, nor anything that came in through this device.
+    pub added: Vec<String>,
     /// When this device last completed a session with it (Unix seconds).
     pub last_session_at: Option<u64>,
     pub sessions: u64,
@@ -39,6 +44,11 @@ pub struct DeviceMap {
     /// `starting` before the first round, `running`, or `error` when the
     /// last round could not read or write the vault folder.
     pub state: &'static str,
+    /// This device itself was removed: it gets nothing new and cannot add
+    /// or remove devices.
+    pub this_removed: bool,
+    /// A removal made on this device could not be saved yet.
+    pub removal_unsaved: bool,
     /// This device first, then members, then removed devices, each by name.
     pub devices: Vec<MapDevice>,
     pub last_round_at: Option<u64>,
@@ -50,6 +60,28 @@ pub const ACTIVE_MIN_SECONDS: u64 = 60;
 
 fn fingerprint(device: &DeviceView) -> String {
     device.key.hex()[..16].to_owned()
+}
+
+/// The members `device` admitted, following their own additions, without
+/// going through this device.
+fn added(status: &MeshStatus, device: MemberKey) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut admitters = vec![device];
+    while let Some(admitter) = admitters.pop() {
+        for view in &status.devices {
+            if view.status == DeviceStatus::Member
+                && view.added_by == Some(admitter)
+                && view.key != device
+                && !found.contains(&view.key)
+            {
+                found.push(view.key);
+                admitters.push(view.key);
+            }
+        }
+    }
+    let mut out: Vec<String> = found.iter().map(|key| key.hex()[..16].to_owned()).collect();
+    out.sort();
+    out
 }
 
 fn via(via: Via) -> &'static str {
@@ -90,6 +122,10 @@ pub fn device_map(status: &MeshStatus, now: u64, interval: u64) -> DeviceMap {
                     DeviceStatus::RemovedSelf => "removed",
                 },
                 added_by: device.added_by.map(name_of),
+                added: match device.status {
+                    DeviceStatus::Member => added(status, device.key),
+                    _ => Vec::new(),
+                },
                 last_session_at: last,
                 sessions: contact.map_or(0, |contact| contact.sessions),
                 via: contact.map(|contact| via(contact.via)),
@@ -118,6 +154,11 @@ pub fn device_map(status: &MeshStatus, now: u64, interval: u64) -> DeviceMap {
     DeviceMap {
         as_of: status.as_of,
         state,
+        removal_unsaved: status.removal_unsaved,
+        this_removed: status
+            .devices
+            .iter()
+            .any(|device| device.status == DeviceStatus::RemovedSelf),
         devices,
         last_round_at: status.last_round.as_ref().map(|round| round.at),
         next_round_at: status.next_round_at,

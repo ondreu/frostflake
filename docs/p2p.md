@@ -364,14 +364,31 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   is TLS keying material exported under `pkm-mesh session binding`.
 - `pkm-mesh-net run` (in `pkm-mesh-iroh`) is the internet counterpart of
   `pkm-mesh run`: each interval it dials every other member by key, through
-  the user's relay (`--relay URL [--relay-ca PEM]`) and at any
+  the user's relay (`--relay-link FILE` or `--relay URL`, `[--relay-ca PEM]`) and at any
   `--peer KEY@HOST:PORT`, and it accepts sessions all the time. Pairing
   stays on the local network (`pkm-mesh pair`). `docs/self-hosting.md`
-  shows the user's own `iroh-relay` with an allowlist of the vault's device
-  keys, so the relay serves no one else.
-- Next: Iris runs `iroh-relay` on the NAS and syncs the X13 and the NAS
-  through it; across two real networks the relay must be reachable from
-  the internet (a port forward, the user's decision).
+  shows the user's own relay (`pkm-relay`), which serves only devices with
+  its token.
+- In the desktop app (December 22) the running service has this path too,
+  off by default (Settings → Sync → Outside your home network; the plan is
+  `docs/design/p2p-internet.md`). `MeshService` knows only the `Internet`
+  interface (`pkm-mesh-native/src/internet.rs`); `pkm-mesh-iroh` implements
+  it, so `pkm-mesh` and `pkm-mcp` do not carry iroh. One service holds the
+  device and runs both paths. Each round syncs over the local network first,
+  then dials the members not met there, each on its own thread; one that
+  does not answer is tried less often, up to every five minutes. The
+  membership check of every session is unchanged. `pkm-mcp --mesh` has no
+  setting for it yet, so an always-on NAS still serves the local network only.
+- The relay's link (`https://HOST/#token=…`) is the file `relay` in the
+  device's private state folder (0600), never in `mesh.json`, status or
+  logs. The app shows the host and how the relay answers. Each device gets
+  the link by hand until pairing carries it.
+- Two defects fixed with it: a round dialed remembered local addresses with
+  no time limit and never forgot them, so a laptop away from home stalled
+  (now 3 seconds, and an address only heard of is forgotten until it
+  announces itself again); and the internet path waited for one client's
+  stream before accepting the next (now each on its own task, at most 32 at
+  once, 10 seconds to open a stream).
 
 ### Case and Unicode spellings (December 6)
 
@@ -511,6 +528,21 @@ narrowed the first wording, which claimed it unconditionally.
   `Device::admitted_by` lists the current members a device admitted,
   directly or through one it admitted, and the removal screen offers them
   (test `removing_a_stolen_device_can_also_remove_the_devices_it_admitted`).
+- In the app (Settings → Sync → Devices, December 21) each other member has
+  Remove. The question lists the devices it added, ticked, and
+  `Device::remove_each` removes exactly what stays ticked. This device is
+  never on that list, nor is anything that came in through it, so a device
+  can also remove the one that once admitted it, which the CLI's cascade
+  refuses. `MeshService::remove_devices` takes the fingerprints the map
+  shows, refuses the whole list if one does not name exactly one member,
+  tries to save before it answers, and starts a round. If the save fails the
+  removal counts in memory only: every round and session saves it first,
+  before anything newer, and the status card says "The removal is not saved
+  yet" until that works. Closing the app before then loses the removal. A
+  device that has not heard of a removal can still send the removed device
+  new changes; the question says so. A removed device says so in
+  its status card once it has heard. The app cannot yet add a removed
+  device back or restore a group from the recovery kit.
 - Where a key is still needed: anything that stores the vault for devices
   that are not members, such as the optional self-hosted server, hosted
   sync later, or an encrypted backup. Those keep the vault key of
