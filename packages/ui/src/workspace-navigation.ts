@@ -1,6 +1,6 @@
 import type { IconName } from "./icons";
 
-type TabLocation = { id: string; label: string; icon: IconName; path?: string; baseView?: number };
+type TabLocation = { id: string; label: string; icon: IconName; path?: string; baseView?: number; workbook?: { start: number; hash: string } };
 export type Tab = TabLocation & { history?: { entries: TabLocation[]; index: number } };
 
 export function historyTarget(tab: Tab, delta: number) {
@@ -10,12 +10,12 @@ export function historyTarget(tab: Tab, delta: number) {
 export function navigateTab(workspace: Workspace, target: Tab, index?: number): Workspace {
   const active = workspace.tabs.find((tab) => tab.id === workspace.active);
   if (!active) return activateTab(workspace, target);
-  if (index === undefined && !active.path && workspace.tabs.some((tab) => tab.path === target.path)) {
-    return activateTab(workspace, workspace.tabs.find((tab) => tab.path === target.path)!);
+  if (index === undefined && !active.path && workspace.tabs.some((tab) => tab.path === target.path && !tab.workbook)) {
+    return activateTab(workspace, workspace.tabs.find((tab) => tab.path === target.path && !tab.workbook)!);
   }
   const { history, ...location } = active;
   const { history: ignored, ...destination } = target;
-  if (index === undefined && location.path === destination.path) {
+  if (index === undefined && location.path === destination.path && !location.workbook) {
     const updated = history && {
       ...history,
       entries: history.entries.map((entry, at) => at === history.index ? destination : entry),

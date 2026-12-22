@@ -658,9 +658,7 @@ figure.mermaid {
 .embed-window > .embed-full::before { content: "\2922"; font-size: 15px; line-height: 1; }
 .embed-window:is(:hover, :focus-within) > .embed-full { opacity: .92; }
 @media (hover: none) { .embed-window > .embed-full { opacity: .92; } }
-.artefact-tools, .table-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
-.table-tools { flex-wrap: wrap; gap: 4px; }
-.table-tools button { white-space: nowrap; }
+.artefact-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
 .artefact-frame { display: block; width: 100%; height: 320px; border: 0; background: var(--panel); }
 
 /* Full screen: an overlay for an artefact frame or a Markdown table. */

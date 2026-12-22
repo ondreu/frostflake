@@ -131,14 +131,14 @@ test("finding 2: the artifact permission prompt overlays every Hearth card in th
   assert.match(rule, /translate\(-50%,\s*-50%\)/, "the prompt is centred inside the viewport");
 });
 
-test("finding 3: the fullscreen grid toolbar keeps its Calculate result in view", () => {
+test("finding 3: the workbook toolbar keeps its Calculate result in view", () => {
   const css = source("workspace.css");
-  const rule = /\.fullscreen \.grid-toolbar\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
-  assert.ok(rule, "the fullscreen toolbar needs its own non-scrolling layout");
-  assert.match(rule, /flex-wrap:\s*wrap/);
+  const rule = /\.markdown-grid \.workbook-toolbar\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+  assert.ok(rule, "the workbook toolbar needs its own non-scrolling layout");
+  assert.match(rule, /flex-wrap:\s*nowrap/);
   assert.match(rule, /overflow:\s*visible/, "the Calculate popup and status must not be clipped by a scroll container");
   assert.doesNotMatch(rule, /overflow-x:\s*auto/);
-  assert.match(rule, /flex-wrap:\s*wrap[^}]*overflow:\s*visible|overflow:\s*visible[^}]*flex-wrap:\s*wrap/);
+  assert.match(rule, /flex-wrap:\s*nowrap[^}]*overflow:\s*visible|overflow:\s*visible[^}]*flex-wrap:\s*nowrap/);
 });
 
 test("finding 4: an inserted table has empty headers so typed names are not concatenated", () => {

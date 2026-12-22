@@ -145,6 +145,9 @@ export class CellWriter {
   /** `rows` from the file, with what is still being saved on top. */
   over = (rows: Rows): Rows => this.waiting.reduce((now, { at, value }) => put(now, at, value), rows);
 
+  /** Everything written here so far is in the file, or known to have failed. */
+  settled = (): Promise<void> => this.queue;
+
   canUndo = () => this.done.length > 0;
 
   write(at: Position, before: string, value: string): Promise<void> {

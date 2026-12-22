@@ -19,6 +19,8 @@ pub enum Reference {
     Range(CellRef, CellRef),
     /// `B:D`: whole columns' body rows; 0-based columns as written.
     Columns(u32, u32),
+    /// A cell or range qualified by a workbook sheet name.
+    Sheet(String, Box<Reference>),
     /// `[Name]` (`this_row` false) or `[@Name]` (true); `]]` already read
     /// as `]`.
     Header { name: String, this_row: bool },

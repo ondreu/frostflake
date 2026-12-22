@@ -89,7 +89,7 @@ async function fullGrid(page) {
   // The bar shows with the pointer over the table.
   await page.locator(".preview .note-table").first().hover();
   await page.getByRole("button", { name: "Open in Grid", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Table" });
+  const dialog = page.getByRole("region", { name: "Workbook" });
   await dialog.waitFor();
   return dialog;
 }

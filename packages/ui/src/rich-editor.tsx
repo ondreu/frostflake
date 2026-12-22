@@ -521,13 +521,9 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   if (unit) {
     if (kind === "table") {
       body = (
-        <TableGrid unit={unit} tableUnits={view.units.filter((candidate) => candidate.kind === "table")}
-          text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
-          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell} onCellsEdit={view.editCells}
-          waitForTableWrites={view.waitForTableWrites}
-          onStructure={view.canWrite ? view.structure : undefined}
-          onPlanEdit={view.canWrite ? view.planTable : undefined}
-          onUndo={view.undo} onRedo={view.redo} embedPlace={embeds(0, cellEmbed)} />
+        <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
+          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
+          onPlanEdit={view.canWrite ? view.planTable : undefined} embedPlace={embeds(0, cellEmbed)} />
       );
     } else if (kind === "callout") {
       body = <EmbedPlaceContext.Provider value={embeds(unit.start, exactEmbed)}>
@@ -535,7 +531,9 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       </EmbedPlaceContext.Provider>;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
       body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start} unitHash={unit.hash}
-        canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted} />;
+        canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted}
+        openWorkbook={/^ {0,3}(?:`{3,}|~{3,})\s*csv[ \t]*(?:\r?\n|$)/i.test(text(unit.start, unit.end))
+          && view.parts.openWorkbook ? () => view.parts.openWorkbook?.(unit) : undefined} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -4019,7 +4017,7 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
   const phone = useIsMobile();
-  const { host, note, canWrite, vaultKey, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
+  const { host, note, canWrite, vaultKey, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh, onOpenWorkbook } = props;
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   /** Lost text belongs to one note; a different note must not inherit the banner. */
@@ -4321,6 +4319,10 @@ export default function RichEditor(props: PreviewProps) {
       follow: (target) => void follow(target),
       openPath,
       taskRefresh,
+      openWorkbook: onOpenWorkbook ? (unit) => {
+        void controller.waitForTableWrites().then(() => host.readNote(note.path)).then((saved) =>
+          onOpenWorkbook(saved, { start: unit.start, hash: unit.hash }), (error) => onStatus(errorMessage(error)));
+      } : undefined,
       /** Block conversions plan their own patches; record them so Ctrl+Z works. */
       applyPatches: canWrite ? (patches) => controller.applyExternalPatches(patches) : undefined,
       onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
@@ -4362,7 +4364,7 @@ export default function RichEditor(props: PreviewProps) {
     changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
     openSource: openBlockSource,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook]);
 
   useEffect(() => {
     if (!mermaidVisual?.pending) return;

@@ -19,6 +19,7 @@ use crate::{Cell, Table};
 /// columns 0-based, both inclusive. `rows.0 > rows.1` is empty.
 #[derive(Clone, Copy)]
 struct Rect {
+    sheet: usize,
     rows: (u32, u32),
     columns: (u32, u32),
 }
@@ -41,6 +42,7 @@ impl Rect {
 
 /// A formula cell: where it is and its syntax tree.
 struct Formula {
+    sheet: usize,
     row: u32,
     column: u32,
     expr: Expr,
@@ -58,11 +60,54 @@ struct Sheet {
     formula_at: Vec<Vec<Option<usize>>>,
     /// Lower-cased header name to its column; `None` when two share it.
     names: HashMap<String, Option<u32>>,
+}
+
+struct Workbook {
+    sheets: Vec<Sheet>,
+    names: HashMap<String, Option<usize>>,
     formulas: Vec<Formula>,
     results: Vec<Option<Value>>,
 }
 
-pub(crate) fn recalculate(table: &Table) -> Vec<Vec<Option<Value>>> {
+struct Evaluation<'a> {
+    workbook: &'a Workbook,
+    sheet: usize,
+}
+
+pub(crate) fn recalculate_workbook(tables: &[(&str, &Table)]) -> Vec<Vec<Vec<Option<Value>>>> {
+    let mut formulas = Vec::new();
+    let mut names = HashMap::new();
+    let sheets = tables
+        .iter()
+        .enumerate()
+        .map(|(index, (name, table))| {
+            if !name.is_empty() {
+                names
+                    .entry(name.to_lowercase())
+                    .and_modify(|found| *found = None)
+                    .or_insert(Some(index));
+            }
+            build_sheet(table, index, &mut formulas)
+        })
+        .collect();
+    let mut workbook = Workbook {
+        sheets,
+        names,
+        results: vec![None; formulas.len()],
+        formulas,
+    };
+    workbook.run();
+    let mut out: Vec<Vec<Vec<Option<Value>>>> = tables
+        .iter()
+        .map(|(_, table)| table.rows.iter().map(|row| vec![None; row.len()]).collect())
+        .collect();
+    for (formula, result) in workbook.formulas.iter().zip(workbook.results) {
+        out[formula.sheet][formula.row as usize - 2][formula.column as usize] = result;
+    }
+    out
+}
+
+fn build_sheet(table: &Table, sheet: usize, formulas: &mut Vec<Formula>) -> Sheet {
     let width = table.header.len();
     let format = table.format;
     let mut names: HashMap<String, Option<u32>> = HashMap::new();
@@ -72,7 +117,6 @@ pub(crate) fn recalculate(table: &Table) -> Vec<Vec<Option<Value>>> {
             .and_modify(|found| *found = None)
             .or_insert(Some(column as u32));
     }
-    let mut formulas = Vec::new();
     let mut plain = Vec::with_capacity(table.rows.len());
     let mut formula_at = Vec::with_capacity(table.rows.len());
     for (index, row) in table.rows.iter().enumerate() {
@@ -84,6 +128,7 @@ pub(crate) fn recalculate(table: &Table) -> Vec<Vec<Option<Value>>> {
                 Cell::Formula(text) => {
                     at[column] = Some(formulas.len());
                     formulas.push(Formula {
+                        sheet,
                         row: index as u32 + 2,
                         column: column as u32,
                         expr: crate::parser::parse(text),
@@ -94,7 +139,7 @@ pub(crate) fn recalculate(table: &Table) -> Vec<Vec<Option<Value>>> {
         plain.push(values);
         formula_at.push(at);
     }
-    let mut sheet = Sheet {
+    Sheet {
         format,
         width: width as u32,
         last_row: table.rows.len() as u32 + 1,
@@ -106,16 +151,7 @@ pub(crate) fn recalculate(table: &Table) -> Vec<Vec<Option<Value>>> {
         plain,
         formula_at,
         names,
-        results: vec![None; formulas.len()],
-        formulas,
-    };
-    sheet.run();
-    let mut out: Vec<Vec<Option<Value>>> =
-        table.rows.iter().map(|row| vec![None; row.len()]).collect();
-    for (formula, result) in sheet.formulas.iter().zip(sheet.results) {
-        out[formula.row as usize - 2][formula.column as usize] = result;
     }
-    out
 }
 
 /// An evaluated operand: one value or a rectangle of cells.
@@ -126,13 +162,17 @@ enum Operand {
 
 type Outcome<T> = Result<T, ErrorKind>;
 
-impl Sheet {
+impl Workbook {
     fn run(&mut self) {
         let edges: Vec<Vec<usize>> = (0..self.formulas.len())
             .map(|index| {
                 let mut out = Vec::new();
                 let formula = &self.formulas[index];
-                self.dependencies(&formula.expr, formula.row, &mut out);
+                Evaluation {
+                    workbook: self,
+                    sheet: formula.sheet,
+                }
+                .dependencies(&formula.expr, formula.row, &mut out);
                 out.sort_unstable();
                 out.dedup();
                 out
@@ -145,8 +185,12 @@ impl Sheet {
                     Value::Error(ErrorKind::Cycle)
                 } else {
                     let formula = &self.formulas[index];
-                    let value = match self.eval(&formula.expr, formula.row) {
-                        Ok(operand) => self.scalar(operand),
+                    let evaluation = Evaluation {
+                        workbook: self,
+                        sheet: formula.sheet,
+                    };
+                    let value = match evaluation.eval(&formula.expr, formula.row) {
+                        Ok(operand) => evaluation.scalar(operand),
                         Err(error) => Value::Error(error),
                     };
                     match value {
@@ -163,7 +207,9 @@ impl Sheet {
             }
         }
     }
+}
 
+impl Evaluation<'_> {
     /// The formula cells `expr` reads, statically.
     fn dependencies(&self, expr: &Expr, row: u32, out: &mut Vec<usize>) {
         match expr {
@@ -171,7 +217,8 @@ impl Sheet {
                 if let Ok(rect) = self.resolve(reference, row) {
                     for (row, column) in rect.cells() {
                         if row >= 2
-                            && let Some(index) = self.formula_at[row as usize - 2][column as usize]
+                            && let Some(index) = self.workbook.sheets[rect.sheet].formula_at
+                                [row as usize - 2][column as usize]
                         {
                             out.push(index);
                         }
@@ -193,26 +240,43 @@ impl Sheet {
     }
 
     fn resolve(&self, reference: &Reference, row: u32) -> Outcome<Rect> {
-        let in_table =
-            |cell: &CellRef| cell.column < self.width && cell.row >= 1 && cell.row <= self.last_row;
+        let (sheet, reference) = match reference {
+            Reference::Sheet(name, reference) => (
+                self.workbook
+                    .names
+                    .get(&name.to_lowercase())
+                    .copied()
+                    .flatten()
+                    .ok_or(ErrorKind::Ref)?,
+                &**reference,
+            ),
+            _ => (self.sheet, reference),
+        };
+        let target = &self.workbook.sheets[sheet];
+        let in_table = |cell: &CellRef| {
+            cell.column < target.width && cell.row >= 1 && cell.row <= target.last_row
+        };
         match reference {
             Reference::Cell(cell) if in_table(cell) => Ok(Rect {
+                sheet,
                 rows: (cell.row, cell.row),
                 columns: (cell.column, cell.column),
             }),
             Reference::Range(first, second) if in_table(first) && in_table(second) => Ok(Rect {
+                sheet,
                 rows: (first.row.min(second.row), first.row.max(second.row)),
                 columns: (
                     first.column.min(second.column),
                     first.column.max(second.column),
                 ),
             }),
-            Reference::Columns(first, second) if (*first).max(*second) < self.width => Ok(Rect {
-                rows: (2, self.last_row),
+            Reference::Columns(first, second) if (*first).max(*second) < target.width => Ok(Rect {
+                sheet,
+                rows: (2, target.last_row),
                 columns: ((*first).min(*second), (*first).max(*second)),
             }),
             Reference::Header { name, this_row } => {
-                let column = self
+                let column = target
                     .names
                     .get(&name.trim().to_lowercase())
                     .copied()
@@ -221,9 +285,10 @@ impl Sheet {
                 let rows = if *this_row {
                     (row, row)
                 } else {
-                    (2, self.last_row)
+                    (2, target.last_row)
                 };
                 Ok(Rect {
+                    sheet,
                     rows,
                     columns: (column, column),
                 })
@@ -232,23 +297,25 @@ impl Sheet {
         }
     }
 
-    fn cell(&self, row: u32, column: u32) -> Value {
+    fn cell(&self, sheet: usize, row: u32, column: u32) -> Value {
+        let target = &self.workbook.sheets[sheet];
         if row == 1 {
-            return self.header[column as usize].clone();
+            return target.header[column as usize].clone();
         }
         let index = row as usize - 2;
-        match self.formula_at[index][column as usize] {
+        match target.formula_at[index][column as usize] {
             // Dependencies come first; a missing result is only possible
             // on a cycle, which the graph already marked.
-            Some(formula) => self.results[formula]
+            Some(formula) => self.workbook.results[formula]
                 .clone()
                 .unwrap_or(Value::Error(ErrorKind::Cycle)),
-            None => self.plain[index][column as usize].clone(),
+            None => target.plain[index][column as usize].clone(),
         }
     }
 
     fn range_values(&self, rect: Rect) -> impl Iterator<Item = Value> + '_ {
-        rect.cells().map(|(row, column)| self.cell(row, column))
+        rect.cells()
+            .map(move |(row, column)| self.cell(rect.sheet, row, column))
     }
 
     /// One value from an operand: a one-cell range is its cell, a larger
@@ -257,7 +324,7 @@ impl Sheet {
         match operand {
             Operand::Value(value) => value,
             Operand::Range(rect) if rect.height() == 1 && rect.width() == 1 => {
-                self.cell(rect.rows.0, rect.columns.0)
+                self.cell(rect.sheet, rect.rows.0, rect.columns.0)
             }
             Operand::Range(_) => Value::Error(ErrorKind::Value),
         }
@@ -282,9 +349,13 @@ impl Sheet {
             Expr::Error(error) => return Err(*error),
             Expr::Ref(reference) => {
                 let rect = self.resolve(reference, row)?;
-                return Ok(match reference {
+                let local = match reference {
+                    Reference::Sheet(_, inner) => &**inner,
+                    _ => reference,
+                };
+                return Ok(match local {
                     Reference::Cell(_) | Reference::Header { this_row: true, .. } => {
-                        Operand::Value(self.cell(rect.rows.0, rect.columns.0))
+                        Operand::Value(self.cell(rect.sheet, rect.rows.0, rect.columns.0))
                     }
                     _ => Operand::Range(rect),
                 });
@@ -338,7 +409,10 @@ impl Sheet {
     fn text(&self, value: &Value) -> Outcome<String> {
         match value {
             Value::Error(error) => Err(*error),
-            value => Ok(crate::render(value, &self.format)),
+            value => Ok(crate::render(
+                value,
+                &self.workbook.sheets[self.sheet].format,
+            )),
         }
     }
 

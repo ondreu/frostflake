@@ -349,12 +349,13 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
 }
 
 /** A CSV/TSV code block in a note: a table like a CSV attachment, with the grid one click away. */
-export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = false, onStatus, onConverted }: {
+export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = false, onStatus, onConverted, openWorkbook }: {
   host: NoteHost; notePath: string; unitStart: number;
   /** Changes with the block's text, so that a change made elsewhere shows. */
   unitHash?: string; canWrite?: boolean; onStatus: (status: string) => void;
   /** Adopts the saved snapshot so the converted table shows without a reload. */
   onConverted?: (saved: Snapshot) => void;
+  openWorkbook?: () => void;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
   const [index, setIndex] = useState<number | undefined>(undefined);
@@ -397,7 +398,7 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
       (error) => onStatus(errorMessage(error)),
     );
   };
-  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={follow} blockIndex={index}
+  return <CsvTable host={host} note={note} canWrite={canWrite} onNote={follow} blockIndex={index} openWorkbook={openWorkbook}
     menu={canWrite ? [{ id: "to-markdown", icon: "table", label: t("csv.toMarkdown", "Convert back to Markdown table"), run: convertBack }] : []}
     grid={(status) => <SheetView host={host} note={note} canWrite={canWrite} blockIndex={index} onNote={follow} onStatus={status}
       onConvertBack={convertBack} />} />;

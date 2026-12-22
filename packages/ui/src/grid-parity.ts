@@ -78,6 +78,21 @@ export function displayedOrder(rows: string[][], view: View): number[] {
   return [0, ...sorted];
 }
 
+/** The row a sorted or filtered view keeps active: a hidden one gives way to the next one shown, or to the last. */
+export function shownRow(shown: readonly number[], row: number): number {
+  if (shown.includes(row)) return row;
+  const below = shown.filter((index) => index > row);
+  return below.length ? Math.min(...below) : Math.max(0, ...shown);
+}
+
+/** Does a change on the rows as they are shown, from the row `top` of the table, and gives its cells back in table rows. */
+export function onShownRows<T extends Position>(rows: string[][], shown: readonly number[], top: number,
+  change: (rows: string[][], top: number) => T[]): T[] {
+  const at = shown.indexOf(top);
+  if (at < 0) return [];
+  return change(shown.map((index) => rows[index] ?? []), at).map((cell) => ({ ...cell, row: shown[cell.row] }));
+}
+
 export function matches(value: string, filter: { mode: FilterMode; query: string }): boolean {
   const query = filter.query.trim().toLocaleLowerCase();
   if (!query) return true;
@@ -179,7 +194,7 @@ export function pasteCells(target: Bounds, at: Position, pasted: string[][]): Po
 }
 
 /** A key press that moves the active cell; Shift extends the range instead. */
-export function moveFocus(at: Position, key: string, mods: { shift: boolean; jump: boolean }, bounds: Bounds): Position | null {
+export function moveFocus(at: Position, key: string, mods: { shift: boolean }, bounds: Bounds): Position | null {
   const lastRow = Math.max(0, bounds.rows - 1);
   const lastColumn = Math.max(0, bounds.columns - 1);
   const clamp = (row: number, column: number): Position => ({
@@ -194,13 +209,31 @@ export function moveFocus(at: Position, key: string, mods: { shift: boolean; jum
   };
   const step = steps[key];
   if (!step) return null;
-  if (mods.jump) {
-    if (key === "ArrowLeft") return clamp(at.row, 0);
-    if (key === "ArrowRight") return clamp(at.row, lastColumn);
-    if (key === "ArrowUp") return clamp(0, at.column);
-    return clamp(lastRow, at.column);
-  }
   return clamp(at.row + step[0], at.column + step[1]);
+}
+
+/**
+ * Ctrl/Cmd+arrow: to the end of the filled cells ahead, else to the next filled
+ * cell, else to the edge of the data. Empty cells past the data are never the goal.
+ */
+export function jumpEdge(rows: string[][], at: Position, key: string): Position | null {
+  const steps: Record<string, [number, number]> = {
+    ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0],
+  };
+  const step = steps[key];
+  if (!step) return null;
+  const used = usedBounds(rows);
+  const vertical = step[0] !== 0;
+  const by = step[0] + step[1];
+  const from = vertical ? at.row : at.column;
+  const last = by < 0 ? 0 : (vertical ? used.rows : used.columns) - 1;
+  const filled = (index: number) => (vertical ? rows[index]?.[at.column] : rows[at.row]?.[index])?.trim() ? true : false;
+  const inside = (index: number) => by < 0 ? index >= last : index <= last;
+  if (!inside(from + by)) return at;
+  let next = from + by;
+  if (filled(from) && filled(next)) while (inside(next + by) && filled(next + by)) next += by;
+  else while (inside(next + by) && !filled(next)) next += by;
+  return vertical ? { row: next, column: at.column } : { row: at.row, column: next };
 }
 
 /** Ctrl/Cmd+Home/End go to the first/last used cell, not just the row edge. */

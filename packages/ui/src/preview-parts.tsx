@@ -7,12 +7,10 @@ import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
-import { nextInNoteCell, tableTabIndex } from "./grid";
-import { planExpandedTable } from "./grid-growth";
-import { FullScreen } from "./fullscreen";
+import { nextInNoteCell } from "./grid";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
-import { GRID_TOOLS, filteredRowIndices, inPlaceCellEditable, selectsCell, inferColumnType, sortedRowIndices } from "./grid-tools";
+import { inPlaceCellEditable, selectsCell } from "./grid-tools";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, MediaFrame, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
@@ -22,7 +20,6 @@ import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import { pageOf } from "./embed-edit";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
-import type { TableOp } from "./edit-map";
 import { csvFromTableFence, noteEol } from "./csv-fence";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
 import { artifactFence, fenceKind } from "./fence-info";
@@ -38,7 +35,6 @@ import type { Anchor } from "./preview";
 import { calloutByte, calloutSource } from "./callouts";
 
 const PdfNoteEmbed = lazy(() => import("./pdf-embed"));
-const MarkdownGrid = lazy(() => import("./markdown-grid").then((module) => ({ default: module.MarkdownGrid })));
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -61,6 +57,7 @@ export type PartsContext = {
   mermaid?: MermaidParts;
   /** Table→CSV conversion writes outside the Tiptap transaction; the open note must adopt it. */
   onConverted?: (saved: Snapshot) => void;
+  openWorkbook?: (unit: Unit) => void;
 };
 
 /** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
@@ -694,17 +691,10 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, onCellsEdit, waitForTableWrites, onPlanEdit, onUndo, onRedo, embedPlace = null }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, embedPlace = null }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
-  tableUnits?: Unit[];
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
-  onCellsEdit: (unit: Unit, cells: { row: number; column: number; value: string }[]) => Promise<void>;
-  waitForTableWrites?: () => Promise<void>;
-  /** Table structure edits (add or remove a row or column); shown only when given. */
-  onStructure?: (unit: Unit, op: TableOp) => void;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
-  onUndo?: () => void;
-  onRedo?: () => void;
   /** What may be done with an embed in a cell, by its bytes in the note. */
   embedPlace?: EmbedPlace | null;
 }): ReactNode {
@@ -712,25 +702,11 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
   const cellOpen = useRef(false);
   const cellToken = useRef(0);
-  const [fullscreen, setFullscreen] = useState(false);
-  const [sheetRef, setSheetRef] = useState<{ start: number; hash: string } | null>(null);
-  const [sheetVersion, setSheetVersion] = useState(0);
   /** The open structure menu: of a row, of a column, or of both for a cell. */
   const [menu, setMenu] = useState<{ row?: number; column?: number; at: MenuPoint } | null>(null);
   const dragging = useRef<{ kind: "row" | "column"; from: number } | null>(null);
   const [drop, setDrop] = useState<{ kind: "row" | "column"; to: number } | null>(null);
   const [convert, setConvert] = useState<Unit | null>(null);
-  const [noteSuggest, setNoteSuggest] = useState<{ paths: string[]; tags: string[] }>({ paths: [], tags: [] });
-  useEffect(() => {
-    if (!fullscreen) return;
-    let live = true;
-    const paths = typeof ctx.host.listPaths === "function" ? ctx.host.listPaths().catch(() => [] as string[]) : Promise.resolve([] as string[]);
-    const tags = typeof ctx.host.tagTree === "function"
-      ? ctx.host.tagTree().then((tree) => tree.tags.map((tag) => tag.name)).catch(() => [] as string[])
-      : Promise.resolve([] as string[]);
-    void Promise.all([paths, tags]).then(([paths, tags]) => { if (live) setNoteSuggest({ paths, tags }); });
-    return () => { live = false; };
-  }, [fullscreen, ctx.host]);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
     // A blur from the cell just left must not close the one Tab just opened.
@@ -840,35 +816,7 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
     }
   }
 
-  /** The full-screen grid may grow the Markdown table into empty spreadsheet cells atomically. */
-  async function writeGridCells(target: Unit, cells: { row: number; column: number; value: string }[]) {
-    const columns = target.cells[0]?.length ?? 0;
-    const grows = cells.some((cell) => cell.row >= target.cells.length || cell.column >= columns);
-    if (!grows || !ctx.applyPatches || typeof ctx.host.planTableEdit !== "function") return onCellsEdit(target, cells);
-    await waitForTableWrites?.();
-    const note = await ctx.host.readNote(ctx.notePath);
-    const units = await ctx.host.blocks(note.source);
-    const current = units.find((candidate) => candidate.kind === "table"
-      && (candidate.start === target.start || candidate.hash === target.hash));
-    if (!current) throw new Error(t("grid.changed", "The table changed. Review the current cells and try again."));
-    const shape = { rows: current.cells.length, columns: current.cells[0]?.length ?? 0 };
-    const patch = await planExpandedTable(note.source, { start: current.start, end: current.end }, shape,
-      cells.map(({ row, column, value }) => ({ at: { row, column }, value })),
-      (source, range, edit) => ctx.host.planTableEdit!(source, range, edit),
-      async (source, start) => (await ctx.host.blocks(source)).find((candidate) => candidate.kind === "table" && candidate.start === start)?.cells ?? null);
-    if (!patch) return;
-    if (!await ctx.applyPatches([patch])) throw new Error("save failed");
-  }
-
   const rows = unit.cells;
-  const tables = tableUnits ?? [unit];
-  const activeSheet = sheetRef ? tableTabIndex(tables, sheetRef) : tableTabIndex(tables, unit);
-  const sheet = activeSheet >= 0 ? tables[activeSheet] : null;
-  useEffect(() => {
-    if (fullscreen && sheet && sheetRef && (sheet.start !== sheetRef.start || sheet.hash !== sheetRef.hash)) {
-      setSheetRef({ start: sheet.start, hash: sheet.hash });
-    }
-  }, [fullscreen, sheet?.start, sheet?.hash, sheetRef]);
   const head = rows[0] ?? [];
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
@@ -943,12 +891,13 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
     </span>;
   }
   const withHandles = canWrite && !!onPlanEdit;
-  const openGrid = () => { setSheetRef({ start: unit.start, hash: unit.hash }); setFullscreen(true); };
+  /** The Grid is a tab of its own; a table shown from another note has none. */
+  const openGrid = ctx.openWorkbook && (() => ctx.openWorkbook?.(unit));
   const tableItems: PopItem[] = canWrite ? [{ id: "formula", icon: "code", label: t("grid.addFormula", "Add formula"), run: () => setConvert(unit) }] : [];
   return (
     <div className="note-table">
       <EmbedBar name={t("grid.table", "Table")} className="above"
-        buttons={[{ label: t("table.openGrid", "Open in Grid"), icon: "table", text: t("table.grid", "Grid"), run: openGrid }]} items={tableItems} />
+        buttons={openGrid ? [{ label: t("table.openGrid", "Open in Grid"), icon: "table", text: t("table.grid", "Grid"), run: openGrid }] : []} items={tableItems} />
       {convert && <div className="banner" role="dialog" aria-label="Convert table">
         <p>Formulas need a CSV table. Convert this table?</p>
         <button type="button" className="secondary" data-convert-block
@@ -986,41 +935,10 @@ export function TableGrid({ unit, tableUnits, text, canWrite, ctx, onCellEdit, o
         onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onMouseDown={(event) => event.preventDefault()}>
         {([["row", t("table.row", "Row"), "list", (at: MenuPoint) => setMenu({ row: cell.row, at })],
           ["column", t("table.column", "Column"), "board", (at: MenuPoint) => setMenu({ column: cell.column, at })],
-          ["grid", t("table.grid", "Grid"), "table", openGrid]] as const).map(([id, label, icon, run]) =>
+          ...(openGrid ? [["grid", t("table.grid", "Grid"), "table", openGrid] as const] : [])] as const).map(([id, label, icon, run]) =>
           <button key={id} type="button" data-table-dock={id} onClick={(event) => run(event.currentTarget.getBoundingClientRect())}><Icon name={icon} />{label}</button>)}
         <button type="button" data-table-dock="formula" onClick={() => setConvert(unit)}><Icon name="code" />{t("table.formula", "Formula")}</button>
       </div>, document.body)}
-      {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
-        <Suspense fallback={<p role="status">{t("grid.loading", "Loading table…")}</p>}>
-        {sheet ? <MarkdownGrid key={sheetVersion} rows={sheet.cells.map((row) => row.map((cell) => text(cell.start, cell.end)))}
-          markdown={text(sheet.start, sheet.end)} canWrite={canWrite}
-          sheets={tables.map((table, index) => ({ label: table.cells[0]?.map((cell) => text(cell.start, cell.end).trim()).filter(Boolean).join(" · ")
-            || t("grid.tableNumber", "Table {number}", { number: index + 1 }) }))}
-          activeSheet={activeSheet} onSheetChange={(index) => {
-            const target = tables[index];
-            if (target) { setSheetRef({ start: target.start, hash: target.hash }); setSheetVersion((value) => value + 1); }
-          }}
-          waitForWrites={waitForTableWrites}
-          notePaths={noteSuggest.paths} tags={noteSuggest.tags}
-          onFormula={canWrite ? () => { setFullscreen(false); setConvert(sheet); } : undefined}
-          render={({ row, column }) => <InlineView nodes={sheet.cells[row]?.[column]?.inline ?? []} ctx={ctx} />}
-          edit={({ row, column }, value) => writeGridCells(sheet, [{ row, column, value }])}
-          verifyEdits={async (cells) => {
-            const note = await ctx.host.readNote(ctx.notePath);
-            const units = await ctx.host.blocks(note.source);
-            const current = units.find((candidate) => candidate.kind === "table" && candidate.start === sheet.start);
-            return cells.every(({ at, value }) => {
-              const target = current?.cells[at.row]?.[at.column];
-              return !!target && sliceBytes(note.source, target.start, target.end) === value;
-            });
-          }}
-          editCells={(cells) => writeGridCells(sheet, cells.map(({ at, value }) => ({ ...at, value })))}
-          plan={onPlanEdit && ((edit) => onPlanEdit(sheet, edit))}
-          undo={onUndo} redo={onRedo}
-          exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
-          : <p role="alert">{t("grid.tableMoved", "This table changed or moved. Close the grid and open it again.")}</p>}
-        </Suspense>
-      </FullScreen>}
     </div>
   );
 }

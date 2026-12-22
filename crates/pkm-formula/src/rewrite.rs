@@ -136,7 +136,7 @@ impl Ctx<'_> {
             }
             // Header references follow their header/row by name; a
             // structural edit never rewrites them.
-            Reference::Header { .. } => {}
+            Reference::Header { .. } | Reference::Sheet(..) => {}
         }
     }
 
@@ -523,17 +523,17 @@ fn find_range_span(
 fn find_reference(formula: &str, needle: &str, taken: &[(usize, usize, String)]) -> Option<usize> {
     let bytes = formula.as_bytes();
     let mut i = 0;
-    let mut in_string = false;
+    let mut quote = None;
     let mut in_header = false;
     while i < bytes.len() {
         let b = bytes[i];
-        if in_string {
-            if b == b'"' {
-                if bytes.get(i + 1) == Some(&b'"') {
+        if let Some(marker) = quote {
+            if b == marker {
+                if bytes.get(i + 1) == Some(&marker) {
                     i += 2;
                     continue;
                 }
-                in_string = false;
+                quote = None;
             }
             i += 1;
             continue;
@@ -550,9 +550,28 @@ fn find_reference(formula: &str, needle: &str, taken: &[(usize, usize, String)])
             continue;
         }
         match b {
-            b'"' => {
-                in_string = true;
+            b'"' | b'\'' => {
+                quote = Some(b);
                 i += 1;
+            }
+            b'!' => {
+                i += 1;
+                for corner in 0..2 {
+                    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                        i += 1;
+                    }
+                    while bytes.get(i).is_some_and(u8::is_ascii_alphanumeric) {
+                        i += 1;
+                    }
+                    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                        i += 1;
+                    }
+                    if corner == 0 && bytes.get(i) == Some(&b':') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
             }
             b'[' => {
                 in_header = true;
@@ -560,9 +579,10 @@ fn find_reference(formula: &str, needle: &str, taken: &[(usize, usize, String)])
             }
             _ => {
                 let end = i + needle.len();
-                if end <= bytes.len()
-                    && i + needle.len() <= formula.len()
-                    && formula[i..end].eq_ignore_ascii_case(needle)
+                if formula
+                    .get(i..end)
+                    .is_some_and(|text| text.eq_ignore_ascii_case(needle))
+                    && !formula[end..].trim_start().starts_with('!')
                     && !covers(taken, i, end)
                     && is_token_start(formula, i)
                     && is_token_end(formula, end)

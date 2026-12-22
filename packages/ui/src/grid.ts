@@ -123,6 +123,22 @@ export function acceptSuggestion(value: string, item: Pick<GridSuggestion, "inse
 
 /** The furthest cell the user has reached in the flat grid (by keyboard, click or scrolling). */
 export type GridReach = { row: number; column: number };
+export const GRID_COLUMN_WIDTH = 120;
+
+/** Keep a column at the far edge so a viewport that fits exactly can still scroll. */
+export function gridViewportColumns(width: number, columnWidths: Readonly<Record<number, number>>): number {
+  if (width <= 0) return 0;
+  let columns = 0;
+  for (let remaining = width; remaining >= 0 && columns < GRID_MAX_COLUMNS; columns += 1) {
+    remaining -= columnWidths[columns] ?? GRID_COLUMN_WIDTH;
+  }
+  return columns;
+}
+
+/** Keep a row at the far edge so a viewport that fits exactly can still scroll. */
+export function gridViewportRows(height: number, rowHeight: number): number {
+  return rowHeight > 0 ? Math.min(GRID_MAX_ROWS, Math.max(0, Math.floor(height / rowHeight) + 1)) : 0;
+}
 
 /**
  * Spreadsheet cells shown in the flat grid: the used range plus empty space

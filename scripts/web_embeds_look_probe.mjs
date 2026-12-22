@@ -298,11 +298,16 @@ async function run(phone, dark) {
     await table.getByRole("button", { name: "Row 2", exact: true }).dragTo(table.locator("[data-cell='1:1']"));
     await page.waitForFunction(() => document.querySelector(".note-table tbody tr").textContent.includes("15. 12."));
   });
-  await check("the Grid is one click away and unchanged", async () => {
+  const workbook = page.getByRole("region", { name: "Workbook", exact: true });
+  const closeWorkbook = () => (phone ? workbook.getByRole("button", { name: "Close grid", exact: true })
+    : page.getByRole("button", { name: /^Close Grid:/ })).click();
+  await check("the Grid is one click away, in its own tab", async () => {
     if (!phone) await table.hover();
     await table.getByRole("button", { name: "Open in Grid", exact: true }).click();
-    await page.locator("dialog[open] .markdown-grid").waitFor();
-    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await workbook.getByRole("grid").waitFor();
+    await shot("workbook");
+    await closeWorkbook();
+    await table.waitFor();
     if (!phone) { await table.hover(); }
     await more(table);
     await item("Add formula").click();
@@ -354,6 +359,19 @@ async function run(phone, dark) {
     await page.keyboard.press("Escape");
     sheets = SHEETS.replace("Šroub,4\n", "Šroub,6\nHadice,1\n");
     await same(page, "Sheets.md", sheets);
+  });
+  await check("the Grid of a CSV block opens in its own tab with what was typed just before", async () => {
+    await fence.locator("[data-csv-cell='2:1']").click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("7");
+    if (!phone) await fence.hover();
+    await fence.getByRole("button", { name: "Open in Grid", exact: true }).click();
+    await workbook.getByRole("grid").waitFor();
+    await workbook.locator('[data-grid-cell="B3"]').filter({ hasText: "7" }).waitFor();
+    sheets = sheets.replace("Šroub,6\n", "Šroub,7\n");
+    await same(page, "Sheets.md", sheets);
+    await closeWorkbook();
+    await sheet.waitFor();
   });
   await check("the Grid of a CSV opens over the note and shows what was typed", async () => {
     if (!phone) await sheet.hover();

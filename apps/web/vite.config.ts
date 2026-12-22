@@ -4,7 +4,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
-import { inOfflineShell } from "./src/offline-shell.ts";
+import { inOfflineShell, isOnDemandWorkbookAsset } from "./src/offline-shell.ts";
 
 /**
  * The Content Security Policy of the built app. The page holds the vault,
@@ -74,16 +74,19 @@ function offlineShell(): Plugin {
       walk(outDir);
       const hash = createHash("sha256");
       const urls: string[] = [];
+      const onDemand: string[] = [];
       for (const file of files.sort()) {
         const path = relative(outDir, file).split(sep).join("/");
-        if (!inOfflineShell(path)) continue;
+        const lazy = isOnDemandWorkbookAsset(path);
+        if (!lazy && !inOfflineShell(path)) continue;
         const bytes = readFileSync(file);
-        hash.update(path).update(bytes);
-        urls.push(path);
+        hash.update(lazy ? "on-demand:" : "precache:").update(path).update(bytes);
+        (lazy ? onDemand : urls).push(path);
       }
       writeFileSync(join(outDir, "sw-manifest.json"), JSON.stringify({
         version: hash.digest("hex").slice(0, 16),
         urls,
+        onDemand,
       }));
     },
   };
@@ -106,7 +109,7 @@ export default defineConfig({
   build: { target: "es2022", assetsInlineLimit: 0 },
   plugins: [contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
-  resolve: { dedupe: ["pdfjs-dist", "react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
+  resolve: { dedupe: ["exceljs", "marked", "pdfjs-dist", "react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
   server: {
     headers: { "Content-Security-Policy": "frame-ancestors 'none'" },
     fs: { allow: ["../.."] },

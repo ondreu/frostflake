@@ -2,6 +2,15 @@
 // Decorative by default: give the button around an icon an accessible name.
 
 const paths = {
+  arrowDown: "M12 5v14 M6 13l6 6 6-6",
+  arrowLeft: "M19 12H5 M11 6l-6 6 6 6",
+  arrowRight: "M5 12h14 M13 6l6 6-6 6",
+  filter: "M4 5h16l-6 7v5l-4 2v-7z",
+  copy: "M9 8h11v12H9z M15 8V4H4v12h5",
+  paste: "M9 5H5v15h14V5h-4 M9 3h6v5H9z",
+  upload: "M5 15v5h14v-5 M12 16V4 M7 9l5-5 5 5",
+  download: "M5 15v5h14v-5 M12 4v12 M7 11l5 5 5-5",
+  resize: "M3 8v8 M21 8v8 M6 12h12 M9 9l-3 3 3 3 M15 9l3 3-3 3",
   arrowUp: "M12 19V5 M6 11l6-6 6 6",
   chat: "M4 5h16v12H9l-5 4z M8 10h8 M8 13h5",
   minus: "M6 12h12",

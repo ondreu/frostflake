@@ -8,7 +8,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_sheets.wasm")
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the sheets module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_xlsx_export", "pkm_template_from_fields", "pkm_base_view_edit", "pkm_csv_block", "pkm_csv_block_edit", "pkm_table_to_csv_block", "pkm_csv_block_to_table", "pkm_csv_to_markdown_table"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_workbook_formulas", "pkm_xlsx_export", "pkm_template_from_fields", "pkm_base_view_edit", "pkm_csv_block", "pkm_csv_block_edit", "pkm_table_to_csv_block", "pkm_csv_block_to_table", "pkm_csv_to_markdown_table"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -45,6 +45,15 @@ const formulaCsv = "Qty,Price,Total\n2,3,=A2*B2\n";
 const [formulaCode, formulaBytes] = call("pkm_sheet_formulas", formulaCsv);
 assert.equal(formulaCode, 0);
 assert.deepEqual(JSON.parse(decode(formulaBytes)), { values: [[null, null, null], [null, null, "6"]] });
+
+const [workbookCode, workbookBytes] = call("pkm_workbook_formulas", JSON.stringify([
+  { name: "Costs", rows: [["Item", "Amount"], ["Apple", "2"], ["Pear", "3"]], formulas: false },
+  { name: "Totals", rows: [["Total"], ["=SUM('Costs'!B2:B3)"]], formulas: true },
+]));
+assert.equal(workbookCode, 0);
+assert.deepEqual(JSON.parse(decode(workbookBytes)), {
+  values: [[[null, null], [null, null], [null, null]], [[null], ["5"]]],
+});
 
 // XLSX carries the shown values and the formula text.
 const [xlsxCode, xlsx] = call("pkm_xlsx_export", JSON.stringify({
@@ -124,4 +133,4 @@ const [backCode, backBytes] = call("pkm_csv_block_to_table", editedNote, JSON.st
 assert.equal(backCode, 0);
 assert.equal(JSON.parse(decode(backBytes)).replacement, "| name | qty |\n| --- | --- |\n| Pump | 6 |\n");
 
-console.log("web_sheets_abi: sheets, XLSX, templates and Base view edits OK");
+console.log("web_sheets_abi: sheets, workbook formulas, XLSX, templates and Base view edits OK");

@@ -11,7 +11,7 @@
 //   node scripts/web_sw_manifest_headers.mjs [distDir]
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +73,16 @@ const types = {
 export async function checkManifest(dist, caddyfile = join(root, "deploy/web/Caddyfile")) {
   const manifest = JSON.parse(await readFile(join(dist, "sw-manifest.json"), "utf8"));
   assert.ok(Array.isArray(manifest.urls) && manifest.urls.length > 0, "sw-manifest.json must list the precached URLs");
+  const deferred = manifest.onDemand ?? [];
+  const excelChunks = (await readFile(join(dist, "index.html"), "utf8")).match(/assets\/(?:exceljs\.min|grid-excel)-[\w-]+\.js/g) ?? [];
+  assert.deepEqual(excelChunks, [], "the HTML must not preload Excel");
+  assert.ok(deferred.every((path) => !manifest.urls.includes(path)), "optional scripts stay out of precache");
+  const assets = await readdir(join(dist, "assets")).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return [];
+  });
+  const excelAssets = assets.filter((name) => /^(?:exceljs\.min|grid-excel)-[\w-]+\.js$/.test(name)).map((name) => `assets/${name}`);
+  for (const asset of excelAssets) assert.ok(deferred.includes(asset), `${asset} must be listed only for on-demand loading`);
   const caddyText = await readFile(caddyfile, "utf8");
   const rules = parseCaddyHeaders(caddyText);
   assert.ok(rules.byPath.get("/signed-out.html")?.["clear-site-data"], "the Caddyfile control must keep Clear-Site-Data on /signed-out.html");
@@ -90,7 +100,7 @@ export async function checkManifest(dist, caddyfile = join(root, "deploy/web/Cad
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    for (const url of manifest.urls) {
+    for (const url of [...manifest.urls, ...deferred]) {
       const pathname = `/${String(url).replace(/^\.?\//, "")}`;
       assert.notEqual(pathname, "/signed-out.html", "the offline shell must never precache the signed-out page");
       const response = await fetch(`${base}${pathname}`);

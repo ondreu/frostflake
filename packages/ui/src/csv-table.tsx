@@ -16,7 +16,7 @@ const FIRST_ROWS = 10;
 /** Beyond this the note would crawl; the Grid shows the rest. */
 const MOST_ROWS = 200;
 
-export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu = [], grid }: {
+export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu = [], grid, openWorkbook }: {
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
@@ -28,6 +28,8 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   menu?: PopItem[];
   /** The Grid itself, shown over the note. */
   grid: (onStatus: (status: string) => void) => ReactNode;
+  /** Opens the table in the Grid's own tab instead, where it has one. */
+  openWorkbook?: () => void;
 }) {
   const [rows, setRows] = useState<string[][] | null>(null);
   const [values, setValues] = useState<(string | null)[][]>([]);
@@ -155,7 +157,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   return <div className="note-table csv-table" data-csv-table={blockIndex ?? name} contentEditable={false}>
     {name && <div className="embed-head"><b>{name}</b><small>{t("csv.rows", "{count} rows", { count: body })}</small></div>}
     <EmbedBar name={label} className={name ? "" : "above"} items={menu}
-      buttons={[{ label: t("table.openGrid", "Open in Grid"), icon: "table", text: t("table.grid", "Grid"), run: () => setLarge(true) }]} />
+      buttons={[{ label: t("table.openGrid", "Open in Grid"), icon: "table", text: t("table.grid", "Grid"), run: openWorkbook ? () => void writer.settled().then(openWorkbook) : () => setLarge(true) }]} />
     <div className="table-body" data-adding={adding ? "" : undefined}>
       <div className="u-table"><table ref={table}>
         <thead>{line(0)}</thead>

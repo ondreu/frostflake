@@ -2190,7 +2190,7 @@ async function scenario(kind, url, workspace) {
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await openGrid(page);
-  const tableView = page.getByRole("dialog", { name: "Table" });
+  const tableView = page.getByRole("region", { name: "Workbook" });
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
   assert.equal(await fullGrid.getAttribute("aria-readonly"), "false");
@@ -2202,7 +2202,7 @@ async function scenario(kind, url, workspace) {
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
   assert.equal(await fullGrid.locator("input").count(), 0, "the cell bar is the single cell editor");
   assert.equal(await tableView.getByRole("textbox", { name: "Cell contents" }).isEditable(), true);
-  await tableView.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: /^Close Grid:/ }).click();
   await tableView.waitFor({ state: "detached" });
   // A Markdown value beginning with '=' is literal text, and navigation must
   // retain the destination's contents. Enter at the end adds a row.
@@ -2219,12 +2219,11 @@ async function scenario(kind, url, workspace) {
   assert.ok(withRow.startsWith("\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n"));
   assert.ok(withRow.endsWith("\r\nAfter.\r\n"));
   await openGrid(page);
-  const formulaGrid = page.getByRole("dialog", { name: "Table", exact: true });
+  const formulaGrid = page.getByRole("region", { name: "Workbook", exact: true });
   await formulaGrid.locator('[data-grid-cell="B3"]').click();
   await formulaGrid.getByRole("textbox", { name: "Cell contents" }).fill("=2+2");
   await formulaGrid.getByText("Markdown tables store this as text. Formulas work in CSV.").waitFor();
   await formulaGrid.getByRole("button", { name: "Convert to CSV", exact: true }).click();
-  await formulaGrid.waitFor({ state: "detached" });
   const conversion = page.getByRole("dialog", { name: "Convert table" });
   await conversion.waitFor();
   await conversion.getByRole("button", { name: "Cancel" }).click();
@@ -3746,7 +3745,7 @@ async function objects(kind, url) {
     // Create an object straight from the chosen type: one note, title
     // selected for rename, no title/frontmatter form in between.
     await settings.getByRole("button", { name: "Close settings" }).click();
-    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "Choose what to create", exact: true }).click();
     await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Book", exact: true }).click();
     await page.locator('.note-header[data-path="Books/New Book.md"]').waitFor({ state: "attached" });
     assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0,
@@ -3826,7 +3825,7 @@ async function objects(kind, url) {
     const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const bare = await openPage(fresh, url, kind);
     assert.deepEqual(Object.keys(await exportStore(bare)), []);
-    assert.equal(await bare.getByRole("button", { name: "New object", exact: true }).count(), 0);
+    assert.equal(await bare.getByRole("button", { name: "Choose what to create", exact: true }).count(), 0);
     await bare.getByRole("button", { name: "Settings" }).click();
     const bareSettings = bare.getByRole("region", { name: "Settings" });
     await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();
@@ -3841,7 +3840,7 @@ async function objects(kind, url) {
     assert.match(created["Books/Book.base"].toString("utf8"), /type == "Book"/);
     assert.equal(created[".frostflake/types.json"], undefined);
     await bareSettings.getByRole("button", { name: "Close settings" }).click();
-    await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).waitFor();
+    await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "Choose what to create", exact: true }).waitFor();
     assert.deepEqual(bare.errors, []);
     await fresh.close();
     report.objects.push({ requested: kind, store: page.store.kind });
@@ -4472,7 +4471,7 @@ async function markdownGrid(kind, url) {
     await page.reload();
     await openNote(page, path, "preview");
     await openGrid(page);
-    const dialog = page.getByRole("dialog", { name: "Table", exact: true });
+    const dialog = page.getByRole("region", { name: "Workbook", exact: true });
     const table = dialog.getByRole("grid", { name: "Table" });
     await table.locator('[data-grid-cell="A2"]').click();
     await page.keyboard.press("Shift+ArrowRight");
@@ -4495,13 +4494,19 @@ async function markdownGrid(kind, url) {
     await dialog.waitFor();
     // Markdown tables have no formula bar and no recalculation button.
     assert.equal(await dialog.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
-    const downloadPending = page.waitForEvent("download");
-    await dialog.getByLabel("Export", { exact: true }).click();
-    await dialog.getByRole("button", { name: "Export Markdown" }).click();
-    const download = await downloadPending;
+    const exportMenu = dialog.locator('summary[aria-label="Export"]');
+    if (await exportMenu.isVisible()) await exportMenu.click();
+    else {
+      await dialog.locator('summary[aria-label="More"]').click();
+      await dialog.locator(".grid-menu-section > summary").getByText("Export", { exact: true }).click();
+    }
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      dialog.getByRole("button", { name: "Export Markdown", exact: true }).click(),
+    ]);
     assert.equal(download.suggestedFilename(), "table.md");
     assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 |\r\n");
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: /^Close Grid:/ }).click();
     await dialog.waitFor({ state: "detached" });
     const firstBodyRow = page.locator('.preview .u-table tbody tr').first();
     await firstBodyRow.hover();

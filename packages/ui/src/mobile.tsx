@@ -487,7 +487,7 @@ export function MarkdownToolbar() {
 
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
-      if ((event.target as HTMLElement | null)?.tagName === "TEXTAREA") setVisible(true);
+      if (event.target instanceof HTMLElement && event.target.matches("textarea[data-markdown-source]")) setVisible(true);
     };
     const onBlur = () => {
       // Keep the toolbar while a toolbar button takes the pointer (the
@@ -495,7 +495,7 @@ export function MarkdownToolbar() {
       // and the tools are reachable with Tab).
       window.setTimeout(() => {
         const active = document.activeElement as HTMLElement | null;
-        if (active?.tagName !== "TEXTAREA" && !toolbar.current?.contains(active)) setVisible(false);
+        if (!active?.matches("textarea[data-markdown-source]") && !toolbar.current?.contains(active)) setVisible(false);
       }, 0);
     };
     document.addEventListener("focusin", onFocus);

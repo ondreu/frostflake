@@ -376,7 +376,7 @@ async function captureMatrix() {
           // The bar shows with the pointer over the table.
           await app.locator(".note-table").first().hover();
           await app.locator(".note-table").first().getByRole("button", { name: "Open in Grid", exact: true }).click();
-          await app.getByRole("dialog", { name: "Table", exact: true }).waitFor();
+          await app.getByRole("region", { name: "Workbook", exact: true }).waitFor();
           const name = `${width}x${height}-${theme}-${density}-grid`;
           await noOverflow(app, name);
           await app.screenshot({ path: join(evidence, `${name}-app.png`), animations: "disabled" });
