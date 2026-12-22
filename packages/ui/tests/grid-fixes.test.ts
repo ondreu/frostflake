@@ -46,10 +46,8 @@ test("Markdown tables use hairline token borders and the 8px outer radius", () =
 
 test("editing a table cell edits in place and never swaps in a sized input", () => {
   const cell = tableCellSource();
-  expectMatch(cell, /inPlaceCellEditable\(true, canWrite\)/, "in-place editable cell helper");
-  expectMatch(src("grid-tools.ts"), /contentEditable:\s*editing && canWrite/, "helper edits the cell itself");
+  expectMatch(cell, /cellEditor\(/, "the cell's own text turns editable");
   expectNoMatch(cell, /cell-input/, "no replacement input");
-  expectMatch(cell, /\{cell\?\.draft \?\? ""\}/, "React owns the draft text node");
 });
 
 test("the full-grid toolbar spans the pane and offers the designed tools", async () => {

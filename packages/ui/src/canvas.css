@@ -55,7 +55,9 @@
 .canvas-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .88em; padding: .1em .3em;
   border-radius: 4px; background: color-mix(in oklab, var(--ink) 7%, transparent); }
 .canvas-md pre { padding: 8px 10px; border-radius: 8px; background: color-mix(in oklab, var(--ink) 6%, transparent); overflow: hidden; }
-.canvas-md pre code { padding: 0; background: none; }
+.canvas-md :is(ul, ol):has(+ :is(ul, ol)) { margin-bottom: 0; }
+.canvas-md pre { font: inherit; }
+.canvas-md pre code { padding: 0; background: none; line-height: 1.5; }
 .canvas-md a, .canvas-md .wikilink { color: var(--color-accent-ink); }
 .canvas-md .wikilink { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .canvas-md img { max-width: 100%; height: auto; border-radius: 6px; }
@@ -185,7 +187,7 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-card-editor .preview .unit.k-rule { margin: 0; }
 
 /* The formatting toolbar of the card being edited, beside it on the board. */
-.canvas-formatbar { position: absolute; z-index: 6; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); visibility: hidden;
+.canvas-formatbar { position: absolute; z-index: 6; box-sizing: border-box; width: min(480px, 100% - 16px); visibility: hidden;
   padding: 4px 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-lg, var(--shadow)); }
 .canvas-formatbar:empty { padding: 0; border: 0; }
 .canvas-formatbar .format-stack { position: static; margin: 0; padding: 0; background: none; }

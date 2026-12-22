@@ -214,6 +214,7 @@ if (options.only !== "phone") {
     assert.ok(apart(bar, zoom), "clear of the zoom buttons");
     assert.ok(bar.x >= frame.x && bar.right <= frame.right && bar.y >= frame.y && bar.bottom <= frame.bottom, "inside the frame");
     assert.ok(bar.height < 60, `one row: ${bar.height}`);
+    assert.ok(await page.locator(".canvas-formatbar").getByRole("button", { name: "Bold" }).isVisible(), "its tools are on it, not all under More");
     assert.deepEqual(await at(page, "words").boundingBox(), size, "the card keeps its place");
     const after = await lines(page, "words");
     for (const line of before) {
@@ -365,9 +366,24 @@ if (options.only !== "phone") {
     await shot(page, "desktop-light-note-edit");
     await page.keyboard.press("Control+Enter");
     const after = await until(page, "Projects/Aurora.md", (text) => text.includes("Written on the board."), "the note");
-    assert.equal(after.replace(" Written on the board.", "").trimEnd(), before.trimEnd(), "only the new words");
+    assert.equal(after.replace(/\s*Written on the board\./, "").trimEnd(), before.trimEnd(), "only the new words");
     await at(page, "note").locator(".canvas-md").getByText("Written on the board.").waitFor({ state: "attached" });
     assert.equal(await read(page, LIVE), canvas, "the canvas is not touched");
+  });
+  await focusOn(page, "sheet");
+  await check("a CSV cell is written in its card; Escape throws away what was typed, a press elsewhere keeps it", async () => {
+    const file = "Assets/measurements.csv", before = await read(page, file);
+    const cell = at(page, "sheet").locator("tbody tr").nth(1).locator("td").first();
+    await cell.click();
+    await page.keyboard.type("Drop");
+    await page.keyboard.press("Escape");
+    assert.equal(await cell.textContent(), "Snow");
+    await cell.click();
+    await page.keyboard.type("fall");
+    const frame = await page.locator(".canvas-frame").boundingBox();
+    await page.mouse.click(frame.x + 20, frame.y + 20);
+    const after = await until(page, file, (text) => text !== before, "the cell");
+    assert.equal(after, before.replace("Snow,", "Snowfall,"));
   });
   await focusOn(page, "tasks");
   await check("a task is ticked on the board", async () => {

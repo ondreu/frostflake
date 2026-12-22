@@ -71,9 +71,24 @@ tabs), context, and the agent dock under the context panel.
 
 - **Tabs.** Notes, canvases, bases, the graph, tasks, settings, and the
   agent chat open as tabs. Open tabs are per device.
-- **Editor toolbar** (notes): block type, bold, italic, strikethrough,
-  inline code; H2, H3, quote; list, task, task query; link, table, image,
-  Mermaid diagram; undo, redo; full screen; more.
+- **Editor toolbar** (notes; user, December 22): calm, one row, nothing in it
+  moves with the caret. Everything that dresses words is on it: bold, italic,
+  strikethrough, highlight, inline code, link, clear formatting, comment on
+  the selection; undo, redo. It never has two rows: what a narrow panel has no
+  room for goes into More, the least used first. Blocks are in its two menus: Block style (text,
+  headings 1–6, lists, task, quote) and Insert (table, image or file, embed,
+  All blocks… for the slash menu with everything else).
+- **Blocks** (user, December 22). A note is edited as blocks. Selecting text in
+  one block is ordinary text selection; a selection that reaches another block,
+  by dragging or with Shift and the arrows, takes whole blocks. Delete, copy,
+  cut, move (Alt+Up/Down or the handle), indent and "turn into" act on all of
+  them. Ctrl/⌘ A selects the block, pressed again the note. On a phone, Select
+  block in the style sheet turns the bar into block tools.
+- **No Markdown in sight** (user, December 22). Outside Source the note shows
+  no Markdown, HTML tags or entities, block ids or closing heading marks; the
+  bytes stay as they are, and an edit changes only the bytes it touches.
+- **Nothing moves on a click** (user, December 22). A click only places the
+  caret. A table cell is edited where it stands, with its formatting shown.
 - **Table "Grid" button** opens the table in the full-screen grid. It stands in
   the bar at the table's top right; Tab in the last cell adds a row.
 - **Images, files and embeds in a note** (user, December 21) show only their
@@ -84,7 +99,7 @@ tabs), context, and the agent dock under the context panel.
   as a new version. It reads the versions sync already keeps (the server keeps
   every version; the mesh keeps append-only logs), not git.
 - **Markdown as you type** (user, December 10). Markdown typed in the rich
-  editor becomes structure: `### ` makes a level-3 heading, and `- `, `1. `,
+  editor becomes structure as it is typed: `### ` makes a level-3 heading, and `- `, `1. `,
   `> `, `- [ ] `, and a code fence work the same way. The bytes are what
   was typed; the rendered node follows the reparse.
 - **Slash menu** (user request, December 10). `/` opens a filterable menu at
@@ -311,9 +326,25 @@ Obsidian `%%…%%` comments stay out of the note text, with a dotted anchor. On 
 ### Canvas
 
 JSON Canvas files (`.canvas`), as Obsidian reads them: file, text, link, and
-group nodes, labelled edges between side ports. Tools: select, pan, connect,
-add file, add group, add text. Clicking a card edits its note in the context
-panel.
+group nodes, labelled edges between side ports. Fields Frostflake does not
+know are kept.
+
+- **Editing.** Double-click, Enter or the pencil edits a text card or a note
+  card in place; a note card saves in the note's own file. The formatting
+  toolbar floats outside the card (above it, below it without room, never
+  under the zoom buttons) and on phones sits at the foot of the screen. The
+  card and every line in it keep their place when editing starts.
+- **Edges.** Either end of a selected edge has a handle; near an end the edge
+  itself can be taken too. Dropped on another card or side it moves there as
+  one change with one Undo. Dropped on nothing, or on Escape, it glides back
+  and nothing is written.
+- **Live cards.** A file card shows the same view of its file as an embed in a
+  note: base, note, CSV table, drawing, PDF, picture, sound, video, web page,
+  another canvas (as a picture). A text card that holds only a `tasks`,
+  `base` or `hearth` fence is that view; a `hearth` fence holds the card's id
+  and its name, and other apps show it as code. Contents take the pointer only
+  while their card is the one selected, so the board still pans and zooms over
+  them. Contents load when their card comes near the frame at a readable size.
 
 ### Objects
 

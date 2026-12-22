@@ -129,7 +129,12 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
         onKeyDown={(event: KeyboardEvent<HTMLTableCellElement>) => {
           event.stopPropagation();
           if (selectsCell(event)) return;
-          if (event.key === "Escape") { event.preventDefault(); setCell(null); }
+          if (event.key === "Escape") {
+            event.preventDefault();
+            // The element stays for the closed cell, so what was typed is taken out of it here.
+            event.currentTarget.textContent = before;
+            setCell(null);
+          }
           else if (event.key === "Enter" || event.key === "Tab") {
             event.preventDefault();
             close(event.currentTarget);
