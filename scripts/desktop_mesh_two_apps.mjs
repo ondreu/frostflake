@@ -280,7 +280,18 @@ try {
   for (const window of [first, second]) {
     assert.equal(await window.run("return document.querySelectorAll('.outside-network input[type=radio]')[0].checked"), true, "off by default");
     await window.run("document.querySelectorAll('.outside-network input[type=radio]')[1].click()");
-    await window.click(await window.button("I already have a link"));
+    // The device list above may grow just then and move the button away from
+    // the click. Clicking again is harmless: the button goes with its step.
+    for (let attempt = 1; ; attempt += 1) {
+      await window.click(await window.button("I already have a link"));
+      try {
+        await window.untilWithin(20, "return document.querySelector('.outside-network input[type=password]') !== null");
+        break;
+      } catch (error) {
+        if (attempt === 3) throw error;
+        console.log(`two-app: the link step did not open, click ${attempt}: ${error.message}`);
+      }
+    }
     if (window === first) {
       await window.fill(".outside-network input[type=password]", link.slice(0, -1));
       await window.click(await window.button("Test and turn on"));
