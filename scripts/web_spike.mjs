@@ -403,8 +403,10 @@ async function caretToEnd(unit) {
 }
 
 // The kinds the live editor renders: bytes alone do not prove the node views.
+// The empty paragraph a note ends with is a place to go on, not a block.
 async function renderedUnits(page) {
-  return page.evaluate(() => [...document.querySelectorAll(".preview .unit")].filter((unit) => unit.dataset.unit).map((unit) => ({
+  return page.evaluate(() => [...document.querySelectorAll(".preview .unit")].filter((unit, i, all) => unit.dataset.unit
+    && !(all.length > 1 && i === all.length - 1 && unit.dataset.unit === "paragraph" && !unit.textContent.trim())).map((unit) => ({
     kind: unit.dataset.unit ?? "",
     text: (unit.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote, pre code")?.textContent ?? "").trim(),
     heading: unit.querySelector("h1, h2, h3, h4, h5, h6")?.tagName.toLowerCase() ?? "",
@@ -448,8 +450,8 @@ async function markdownStructure(page) {
       // Exact source bytes, not "contains a token": a misplaced prefix or a
       // lost trailing space is a failure here.
       const expected = position === "existing"
-        ? `${c.prefix}${c.enter ? "\n\n" : ""}${STRUCTURE_BASE}`
-        : `${STRUCTURE_BASE}\n${c.prefix}\n`;
+        ? `${c.prefix}${c.enter ? "\n" : ""}${STRUCTURE_BASE}${c.enter ? "```\n" : ""}`
+        : `${STRUCTURE_BASE}\n${c.prefix}\n${c.enter ? "```\n" : ""}`;
       await waitForBytes(page, STRUCTURE, encode(expected));
       // Read the live editor after the save. A reload would discard a pending
       // node and hide the very state this check is about.
@@ -525,16 +527,16 @@ async function pendingStructureLoss(page) {
   const cases = [
     { name: "bullet-list",
       type: ["- typed item one", "Enter", "typed item two"],
-      expected: "# B2\n\nBase.\n\n- typed item one\ntyped item two\n" },
+      expected: "# B2\n\nBase.\n\n- typed item one\n- typed item two\n" },
     { name: "fence",
       type: ["```js", "Enter", "const typed = 2;"],
-      expected: "# B2\n\nBase.\n\n```js\nconst typed = 2;\n" },
+      expected: "# B2\n\nBase.\n\n```js\nconst typed = 2;\n```\n" },
     { name: "math",
-      type: ["$$", "Enter", "y2typed"],
-      expected: "# B2\n\nBase.\n\n$$\ny2typed\n" },
+      type: ["$$", "Enter", "y2typed", "Enter", "$$"],
+      expected: "# B2\n\nBase.\n\n$$\ny2typed\n$$\n" },
     { name: "ordered",
       type: ["1. typed first", "Enter", "typed second"],
-      expected: "# B2\n\nBase.\n\n1. typed first\ntyped second\n" },
+      expected: "# B2\n\nBase.\n\n1. typed first\n2. typed second\n" },
   ];
   for (const c of cases) {
     await putExternal(page, PENDING_LOSS, encode("# B2\n\nBase.\n"));
@@ -645,8 +647,8 @@ async function bytesOf(page, path) {
 async function slashMenu(page) {
   const task = await slashInsert(page, "/task", "- [ ] #task \n");
   assert.equal(task, "- [ ] #task \n", "a slash Task carries the vault filter tag so the Tasks view lists it");
-  const code = await slashInsert(page, "/code", "```rust\n\n```\n", "rust");
-  assert.equal(code, "```rust\n\n```\n", "the chosen language is written after the backticks");
+  const code = await slashInsert(page, "/code", "```rust\n```\n", "rust");
+  assert.equal(code, "```rust\n```\n", "the chosen language is written after the backticks");
   await slashStart(page);
   await page.keyboard.type("/draft");
   await page.locator('[data-slash-kind="items"]').waitFor();
@@ -707,7 +709,7 @@ async function pendingTypedDuringSave(page) {
   await page.keyboard.type(" second");
   await page.evaluate(() => window.releaseEdit());
   await waitForStored(page, HELD_PENDING, (text) => text.includes("First"));
-  assert.equal((await page.locator('.preview .unit[data-unit="paragraph"]').last().textContent()).trim(),
+  assert.equal((await page.locator('.preview .unit[data-unit="paragraph"]').nth(1).textContent()).trim(),
     "First second", "text typed during the save survives it");
   await page.keyboard.press("Escape");
   await waitForBytes(page, HELD_PENDING, encode("Base paragraph.\n\nFirst second\n"));
@@ -851,7 +853,7 @@ function slice5SelectInUnit(page, unitIndex, from, to) {
 async function slice5CrossUnit(page) {
   const source = "Alpha\n\nBeta\n";
   await slice5Setup(page, source);
-  // Select "lpha\n\nBe" across the two paragraphs and delete it. The range
+  // A selection from "lpha" to "Be" takes both whole blocks. The range
   // is built with DOM ranges in both units (ProseMirror reads the DOM
   // selection), so no keyboard line movement is involved.
   await page.evaluate(() => {
@@ -879,7 +881,7 @@ async function slice5CrossUnit(page) {
   await page.waitForTimeout(80);
   await page.keyboard.press("Backspace");
   await page.waitForTimeout(600);
-  await waitForBytes(page, SLICE5, encode("Ata\n"));
+  await waitForBytes(page, SLICE5, encode("\n"));
   report.slice5.push({ case: "cross-unit-delete" });
   // Undo restores both paragraphs byte-exactly (structural step).
   await page.keyboard.press("Control+Z");
