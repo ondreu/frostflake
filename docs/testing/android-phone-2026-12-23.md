@@ -27,8 +27,20 @@ What the keyboards send is taken from the events they are known to send: no keyb
 
 ## In the emulator
 
-Not verified yet. Without hardware acceleration the WebView of the Android 16 image stops while it loads one of its own pictures, before the app's page appears. The caret, Gboard, the toolbar's slide, moving a block, Back and the status bar are therefore untried in Android itself.
+Android 16, app built from `28a03b2`, in a session container without hardware acceleration.
+
+What was seen: the app starts, opens the synthetic vault and draws Home. Nothing more.
+
+![Home in Android 16](android-phone-2026-12-23/android-home.png)
+
+**None of the fixes is confirmed there.** Android was too slow to give the app's window focus, so no touch reached it. Not tried: the caret, typing on Gboard, the toolbar's slide, moving a block, Back. Hearth was opened, but Android showed no status bar, so it proves nothing.
+
+- WebView crashed at first because the emulator's software processor computes `phaddd` and its relatives wrongly when both operands are the same register, which breaks WebView's checksums. Corrected in a private copy of the emulator; not a fault of the app.
+- The build had longer time limits in private copies of wry and tao, because of the slow emulator. They are not in the repository.
+- Seen on the way, not changed: while a vault is still opening, Home calls it "Read-only" and leaves out Inbox. Here that lasted at least several seconds.
+
+An emulator with hardware acceleration, or a phone, is needed for the rest.
 
 ## Not tried on a real phone
 
-Everything above.
+Everything above. In particular: Gboard, Samsung Keyboard and SwiftKey (only their known events were simulated), how smoothly the toolbar slides, the vibration when a block is picked up, the phone's own long-press menu, and an iPhone.
