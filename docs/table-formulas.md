@@ -307,11 +307,15 @@ byte-identical. A formula that does not parse is left alone entirely
   survivors); a range whose every cell is deleted becomes `#REF!`.
   A whole-column reference to the deleted column becomes `#REF!`;
   one spanning it shrinks.
-- **Move / sort**: every reference is remapped to its cell's new
-  address, so a formula moved with its row keeps reading the same
-  cells, and a range keeps naming the same cells (its corners are
-  re-normalized). Sort remaps by the same permutation that reorders
-  the rows.
+- **Move**: a reference to one cell follows it. A range follows its
+  block: a line moved within it stays in it, one moved out leaves it,
+  and one moved in between its lines joins it.
+- **Sort**: a reference to one cell follows it. A range whose lines are
+  still side by side after the sort follows them; one whose lines were
+  sorted apart is left as it was, as in a spreadsheet, and so names the
+  cells now in that place.
+- A range that begins in the header row keeps that corner through every
+  row edit; only its other end moves.
 
 `[Name]` and `[@Name]` are never rewritten: they follow their header
 and row by name through every structural edit, which is why they

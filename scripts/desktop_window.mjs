@@ -370,7 +370,7 @@ try {
   assert.equal(await window.run("return document.querySelector('[data-row=\"1\"][data-column=\"2\"]').textContent"), 'Use "new" seals');
   const target = await window.css('[data-row="2"][data-column="2"]');
   await window.click(target);
-  await window.type(target, "\uE007");
+  await window.type(target, "\uE032");
   const field = await window.css("[data-grid-cell='C3'] input, [data-grid-cell='C3'] textarea");
   await window.type(field, "Spare; check\uE007");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");

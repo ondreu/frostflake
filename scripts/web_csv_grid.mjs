@@ -309,6 +309,43 @@ await check("a change made elsewhere is not overwritten by the open cell", deskt
   assert.equal(await source(page), lines(start[0], start[1], "New,1,1,1", ...start.slice(2)));
 });
 
+/** The note's first table in the Grid's own tab, with a value typed into B2 and not yet entered. */
+async function typedInGrid(page) {
+  await page.locator(".csv-table").hover();
+  await page.locator(".csv-table").getByRole("button", { name: /Grid/ }).click();
+  await cell(page, "B2").waitFor();
+  await cell(page, "B2").dblclick();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("77");
+}
+for (const [when, arrives] of [["only in the file", false], ["also in the app", true]]) {
+  await check(`in the Grid of a note a cell changed elsewhere is not overwritten by what was typed: ${when}`, desktop, notePath, note, async (page, shot) => {
+    await typedInGrid(page);
+    const elsewhere = note.replace("**Pump**,2", "**Pump**,99");
+    if (arrives) {
+      await page.evaluate(async ([path, text]) => {
+        const now = await window.pkmSpike.host.readNote(path);
+        await window.pkmSpike.host.editNote({ path, revision: now.revision, patches: [{ startByte: 0, endByte: new TextEncoder().encode(now.source).length, replacement: text }] });
+        window.dispatchEvent(new Event("focus"));
+      }, [notePath, elsewhere]);
+      await page.waitForTimeout(700);
+    } else await put(page, notePath, elsewhere);
+    await page.keyboard.press("Enter");
+    await page.locator(".workbook-view", { hasText: "Your edit was not saved" }).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await source(page, notePath), elsewhere, "the other change stays");
+    await shot(`workbook-conflict-${arrives ? "app" : "file"}`);
+  });
+}
+await check("closing the other tabs, or the page, keeps what is typed in the Grid", desktop, notePath, note, async (page) => {
+  await typedInGrid(page);
+  const asked = await page.evaluate(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; });
+  const first = page.getByRole("tab", { name: "Trip" }).first();
+  await first.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Close others" }).click();
+  await saved(page, (text) => text.includes("**Pump**,77"), notePath);
+  assert.ok(asked, "the page asks before it goes");
+});
 await check("the table in a note has the handles, menus and keys of a Markdown table", desktop, notePath, note, async (page, shot) => {
   const table = page.locator(".csv-table");
   await table.locator("strong", { hasText: "Pump" }).waitFor();

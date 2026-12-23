@@ -121,6 +121,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   const press = useRef<{ touch: boolean; done: boolean } | null>(null);
   const stopDrag = useRef<(() => void) | null>(null);
   const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true));
+  /** Writes not yet in the file. */
+  const saving = useRef(0);
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
   /** The block copied last, so that its formulas shift when it is pasted here. */
@@ -233,8 +235,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   function trackEdit(run: () => void | Promise<void>) {
     const edits = lastEdits.current;
     const failed = () => { restoreDraft(edits); return false; };
+    saving.current += 1;
     try { pendingEdit.current = Promise.resolve(run()).then(() => true, failed); }
     catch { pendingEdit.current = Promise.resolve(failed()); }
+    void pendingEdit.current.finally(() => { saving.current -= 1; });
   }
   /** Cells changed by a rule pass after this edit, in existing editCells batches. */
   function conditionalCells(cells: CellWrite[]): CellWrite[] {
@@ -309,6 +313,29 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     const value = csv ? done.value : flattenCellText(done.value);
     if (value !== fromStored(rows[done.at.row]?.[done.at.column] ?? "")) writeAt(done.at, value);
   }
+  /** Enters what is typed, and says whether anything is still on its way to the file. */
+  const leave = useRef<() => boolean>(() => false);
+  leave.current = () => {
+    commitDraft();
+    const long = popout && popout.draft !== fromStored(rows[popout.at.row]?.[popout.at.column] ?? "");
+    return saving.current > 0 || !!long;
+  };
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (!leave.current()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const hide = () => { leave.current(); };
+    window.addEventListener("beforeunload", guard);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      window.removeEventListener("beforeunload", guard);
+      window.removeEventListener("pagehide", hide);
+      // Taken off the page without a blur: what was typed is still entered.
+      leave.current();
+    };
+  }, []);
   function cancelDraft() {
     const left = draftNow.current;
     // Leaving a draft that could not be saved gives it up.

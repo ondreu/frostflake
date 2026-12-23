@@ -61,22 +61,38 @@ impl std::fmt::Display for SheetError {
     }
 }
 
-/// The delimiter that splits the first line into the most fields, outside
+/// The first row without its quoted cells; it goes on over the line breaks in
+/// them. A quote opens a cell only at its start, and one that no other closes
+/// is a plain character, so its line ends the row.
+fn first_row(source: &str) -> String {
+    let mut open = String::new();
+    let mut quoted = false;
+    let mut before = None;
+    for c in source.chars() {
+        match c {
+            '"' if quoted => quoted = false,
+            // Also the second quote of an escaped pair, which goes on.
+            '"' if matches!(before, None | Some('"' | ',' | ';' | '\t' | '\u{feff}')) => {
+                quoted = true;
+            }
+            '\n' if !quoted => return open,
+            _ if !quoted => open.push(c),
+            _ => {}
+        }
+        before = Some(c);
+    }
+    if quoted {
+        source.lines().next().unwrap_or("").to_owned()
+    } else {
+        open
+    }
+}
+
+/// The delimiter that splits the first row into the most fields, outside
 /// quotes; comma when none appears.
 fn detect(source: &str) -> char {
-    let first = source.lines().next().unwrap_or("");
-    let count = |delimiter: char| {
-        let mut quoted = false;
-        first
-            .chars()
-            .filter(|&c| {
-                if c == '"' {
-                    quoted = !quoted;
-                }
-                !quoted && c == delimiter
-            })
-            .count()
-    };
+    let first = first_row(source);
+    let count = |delimiter: char| first.chars().filter(|&c| c == delimiter).count();
     let mut best = (',', count(','));
     for delimiter in [';', '\t'] {
         let found = count(delimiter);
@@ -815,5 +831,18 @@ mod tests {
             r#"{"start_byte":2,"end_byte":3,"replacement":"c d"}"#
         );
         assert_eq!(cell_edit_json("a,b\n", 0, 1, "b"), "null");
+    }
+
+    #[test]
+    fn the_delimiter_is_found_past_a_quoted_line_break() {
+        assert_eq!(detect("\"a\nb\";Qty\r\n1;2\r\n"), ';');
+        assert_eq!(detect("\u{feff}\"a\n, b\"\tQty\n1\t2\n"), '\t');
+        assert_eq!(detect("\"say \"\"a\nb\"\"\";Qty;c\n1,2,3,4\n"), ';');
+        // A quote inside a word, or one never closed, opens nothing.
+        assert_eq!(detect("5\" pipe;Qty\na,b,c\n"), ';');
+        assert_eq!(detect("\"pipe;Qty\na,b,c,d\n"), ';');
+        let source = "\"a\nb\";Qty\r\n1;2\r\n";
+        let text = parse(source).unwrap().insert_column(source, 1);
+        assert_eq!(text, "\"a\nb\";;Qty\r\n1;;2\r\n");
     }
 }

@@ -1161,7 +1161,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   color: var(--color-text-secondary); font-size: var(--type-meta); }
 .grid-column-description output { margin-inline-start: auto; }
 .markdown-grid .sheet-grid tr.sheet-head td:has(.grid-column-trigger) { padding-inline-end: var(--space-10); }
-.grid-column-trigger { position: absolute; inset: 3px 4px 3px auto; display: inline-flex; align-items: center; justify-content: center;
+.markdown-grid .sheet-grid .grid-column-trigger { position: absolute; inset: 3px 4px 3px auto; min-height: 0; display: inline-flex; align-items: center; justify-content: center;
   min-width: 24px; min-height: 0; padding: 0 var(--space-1); gap: var(--space-1); background: var(--color-surface);
   color: var(--color-text-secondary); border: 1px solid var(--color-border); box-shadow: none; border-radius: var(--radius-control); }
 .grid-column-trigger .icon { width: 12px; height: 12px; }
@@ -1221,7 +1221,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   .workbook-toolbar .icobtn { min-width: 44px; min-height: 44px; }
   .workbook-toolbar .grid-action-menu button { min-height: 44px; }
   .markdown-grid .sheet-grid tr.sheet-head td { height: 44px; }
-  .grid-column-trigger { min-width: 38px; inset-block: 0; }
+  .markdown-grid .sheet-grid .grid-column-trigger { min-width: 38px; inset-block: 0; background: none; border-color: transparent; }
   .grid-column-popover > button { min-height: 44px; }
   .grid-column-filter input[type="search"] { font-size: 16px; }
   .grid-sheet-tabs button { min-height: 44px; }
