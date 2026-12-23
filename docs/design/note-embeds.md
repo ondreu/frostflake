@@ -21,8 +21,8 @@ change: every write goes through the path it used before.
 | --- | --- | --- | --- | --- |
 | Markdown table | the table | edits the cell | Grid | Add formula |
 | CSV file or block | name, row count, first ten rows, "Show all" | edits the cell; a formula opens the Grid | Grid | Open file, open elsewhere; block: Convert back to Markdown table |
-| Image | the image | large over the note, arrows go through the note's images | Enlarge, Open file | Small, Medium, Full width, Original size, Open file, open elsewhere, Show as a link |
-| PDF | name, "2 of 12", the page | the page large | page steps, Enlarge | Open file, open elsewhere, Show as a link |
+| Image | the image | the file's own tab, arrows go through the note's images | View larger, Annotate | Small, Medium, Full width, Original size, Open file, open elsewhere, Show as a link |
+| PDF | name, "2 of 12", the page | the file's own tab at that page | page steps, View larger, Annotate | Open file, open elsewhere, Show as a link |
 | Sound | one row with play and position | plays | | Speed, Open file, open elsewhere, Show as a link |
 | Video | the player | plays | Open file | sizes as an image, Speed |
 | Other file | tag, name, size | the name opens it | open elsewhere | Open file, Show as a link |

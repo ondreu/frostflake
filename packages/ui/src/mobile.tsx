@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentSheetBody, AgentWorkspace, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
 import { onOpenAi, onOpenAiBeside } from "./ai-open";
 import { useAiVisible } from "./ai-view";
@@ -8,6 +8,7 @@ import { activeDock, splitDock } from "./dock";
 import { writePhoneHome, type HomeView } from "./home-choice";
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
+import { keepScroll } from "./keep-scroll";
 import { Icon, type IconName } from "./icons";
 import { phoneHistory } from "./phone-history.ts";
 import { HOME, opened, toNote as noteMove, type MobileScreen, type Seen } from "./phone-way.ts";
@@ -145,6 +146,20 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   const renamed = useRef(new Map<string, string>());
   // The note a panel was opened over; choosing that same note goes back to it.
   const under = useRef<string | undefined>(undefined);
+
+  const scroller = useRef<HTMLDivElement>(null);
+  /** Where each document was left; Back returns there. */
+  const offsets = useRef(new Map<string, number>());
+  const inNote = nav.view === "note";
+  const place = useRef({ path: docPath, inNote });
+  useLayoutEffect(() => {
+    const before = place.current;
+    place.current = { path: docPath, inNote };
+    const box = scroller.current;
+    const returned = before.path === docPath ? inNote && !before.inNote : loading.current === docPath;
+    if (!box || !docPath || !returned) return;
+    return keepScroll(box, offsets.current.get(docPath) ?? 0);
+  }, [docPath, inNote]);
 
   function apply(next: Nav) {
     navRef.current = next;
@@ -337,7 +352,10 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
               {status && <p className="status phone-status" role="status">{status}</p>}
               {topRight}
             </div>
-            <div className="doc-scroll" onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 56)}><div className="doc-inner">{children}</div></div>
+            <div className="doc-scroll" ref={scroller} onScroll={(event) => {
+              setScrolled(event.currentTarget.scrollTop > 56);
+              if (doc.current) offsets.current.set(doc.current, event.currentTarget.scrollTop);
+            }}><div className="doc-inner">{children}</div></div>
             <MarkdownToolbar onPhoto={phone.sourcePhoto} />
             {phone.create && <div className="phone-above"><button type="button" className="phone-find phone-create" onClick={phone.create.run}>
               <Icon name="plus" />{phone.create.label}</button></div>}

@@ -84,3 +84,14 @@ test("a checkbox's mark changes alone", () => {
   assert.equal(changedEmbed("[ ]", { mark: "/" }), "[/]");
   assert.equal(changedEmbed("[link]", { mark: "/" }), null);
 });
+
+test("another file takes the place of the embed's own, and its words, size and title stay", () => {
+  const to = (token: string, target: string, inCell = false) => changedEmbed(token, { target }, inCell);
+  assert.equal(to("![[Files/photo.jpg|300]]", "Files/photo (edited).jpg"), "![[Files/photo (edited).jpg|300]]");
+  assert.equal(to("![[photo.jpg]]", "photo (edited).jpg"), "![[photo (edited).jpg]]");
+  assert.equal(to("![[photo.jpg\\|300]]", "photo (edited).jpg", true), "![[photo (edited).jpg\\|300]]");
+  assert.equal(to("![The $& door|300](img/a(1).png \"a (title)\")", "img/a%20%28edited%29.png"), "![The $& door|300](img/a%20%28edited%29.png \"a (title)\")");
+  assert.equal(to("![x](<my photo.png>)", "my%20photo%20%28edited%29.png"), "![x](my%20photo%20%28edited%29.png)");
+  assert.equal(to("![x](a.png)", "b c.png"), null, "an address with a space would no longer be an image");
+  assert.equal(to("![[a.png]]", "b|c.png"), null);
+});

@@ -369,7 +369,7 @@ Tasks: ${await tasks.innerText()}`);
           const paths = await page.evaluate(() => window.pkmSpike.store.list());
           const wrapper = paths.includes("Moved PDF wrapper.md") ? "Moved PDF wrapper" : "PDF Wrapper";
           await chooseFile(page, wrapper, `${wrapper}.md`);
-          const canvas = page.locator(".file-object-preview canvas");
+          const canvas = page.locator(".file-object-preview canvas[data-pdf-page]"); // drawn, not only there
           await canvas.waitFor();
           assert.equal(await canvas.evaluate((surface) => surface.getContext("2d").getImageData(40, 60, 1, 1).data[0]), 0);
           await chooseFile(page, "Audio Wrapper", "Audio Wrapper.md");
@@ -383,7 +383,7 @@ Tasks: ${await tasks.innerText()}`);
           });
           await chooseFile(page, "Beta", "Beta.md");
           await page.locator(".preview").getByText("Standalone.pdf", { exact: true }).click();
-          await page.locator(".att-view canvas:visible").waitFor();
+          await page.locator(".att-view .annotate-page canvas:visible").first().waitFor();
           await page.keyboard.press("Alt+ArrowLeft");
           await page.locator('.note-header[data-path="Beta.md"]:visible').waitFor();
           await page.locator(".preview").getByText("Standalone.wav", { exact: true }).click();

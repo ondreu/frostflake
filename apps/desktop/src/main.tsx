@@ -21,7 +21,8 @@ import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults,
 import { openLinksWith } from "../../../packages/ui/src/external-links.ts";
 import { nativePaste } from "../../../packages/ui/src/menu-clipboard.ts";
 import { setSystemLocale } from "../../../packages/ui/src/date-format.ts";
-import { WindowBar } from "./window-bar";
+import { mayLeave } from "../../../packages/ui/src/open-files";
+import { askBeforeClosing, WindowBar } from "./window-bar";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import { RecoveryPanel } from "./recovery-panel";
 import "../../../packages/ui/src/tokens.css";
@@ -66,6 +67,7 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
     dialog.current?.showModal();
   }, [confirming]);
   async function changePermission() {
+    if (!await mayLeave()) return;
     setError("");
     setSaving(true);
     try {
@@ -86,7 +88,7 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
           : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
         <div className="vault-settings-actions">
           {external && vault.id && <button type="button" className="secondary" onClick={() => setConfirming(true)}>{settingLabel}</button>}
-          <button type="button" className="secondary" onClick={() => void Promise.resolve(tauriVaults.showWelcome!()).catch((problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
+          <button type="button" className="secondary" onClick={() => void mayLeave().then((leave) => leave ? tauriVaults.showWelcome!() : undefined).catch((problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
         </div>
         {!confirming && error && <p role="alert">{error}</p>}
       </section>
@@ -115,6 +117,7 @@ function App({ vault, mobile, joining, nativeChrome }: {
   vault: VaultInfo; mobile: boolean; joining: boolean; nativeChrome: boolean;
 }) {
   const syncChanges = useSyncChanges();
+  useEffect(() => mobile ? undefined : askBeforeClosing(), [mobile]);
   return (
   <Editor host={tauriHost} subtitle={vault.name} vaultKey={vault.id ?? vault.path} vaultLocation={vault.path}
     vaultSwitcher={mobile ? mobileVaults : tauriVaults} onVaultOpened={() => window.location.reload()}

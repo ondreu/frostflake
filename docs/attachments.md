@@ -287,3 +287,29 @@ each entry).
   `[[doc.docx]]` displayed "No file named “doc.docx” yet." while the same file
   opened from the explorer. This is recorded for the coding session, not fixed
   here.
+
+## Annotations (December 23, 2026)
+
+What the person sees is in [ui-spec.md](ui-spec.md) under "Annotations".
+
+- **Writing.** `replaceAttachment` replaces a whole file only while its SHA-256
+  is still the one that was read (`readAttachment`); otherwise it returns the
+  typed `conflict` and writes nothing. The native vault keeps a local snapshot
+  first (`Vault::replace_attachment`).
+- **Pictures.** The marks, the crop and the original's name are stored in the
+  edited file: an `iTXt` chunk in PNG, an `APP9` segment in JPEG. A blurred part
+  is stored as a place, never as the pixels it hides. If the original is moved
+  or missing, the edited picture is the new base and the page says so.
+- **Blur** keeps the rounded average colours of large blocks. For a secret,
+  cropping it away is stronger.
+- **PDFs.** pdf.js appends the annotations as an incremental update; notes are
+  then turned into standard `/Text` annotations in the appended part only.
+- **Same family.** The file as it is now and the new bytes must both be a
+  picture, or both a PDF: a note is refused even at its right revision
+  (`not_replaceable`), in the browser and in the native vault.
+- **Unsaved marks** live in `open-files.ts`, not in the page that draws them, so
+  they outlast it. `embed-places.ts` finds the picture's place in the note's
+  text and changes it by the normal revision-checked edit, whether the note is
+  open or not; when the place is not certain, nothing is written.
+- **Code.** `file-tab.tsx` and `file-opening.tsx` load with the app;
+  `picture-page.tsx` and `pdf-page.tsx` load when a file opens.

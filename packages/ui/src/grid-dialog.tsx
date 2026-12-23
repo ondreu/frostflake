@@ -6,8 +6,8 @@ import { topLayer } from "./pop-menu";
 type Choice = { id: string; label: string; run: () => void };
 
 /** A question before the table changes: Cancel, other ways, and one primary button last. */
-export function GridDialog({ label, title, children, choices, primary, onClose }: {
-  label: string; title: string; children: ReactNode; choices?: Choice[]; primary: Choice; onClose: () => void;
+export function GridDialog({ label, title, children, choices, primary, cancel, onClose }: {
+  label: string; title: string; children?: ReactNode; choices?: Choice[]; primary: Choice; cancel?: string; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   // Once: when open, this dialog is the top layer itself.
@@ -33,7 +33,7 @@ export function GridDialog({ label, title, children, choices, primary, onClose }
       <h2>{title}</h2>
       {children}
       <div className="grid-dialog-actions">
-        <button type="button" className="ghost" onClick={onClose}>{t("common.cancel", "Cancel")}</button>
+        <button type="button" className="ghost" onClick={onClose}>{cancel ?? t("common.cancel", "Cancel")}</button>
         {choices?.map((choice) => button(choice, "secondary"))}
         {button(primary, "primary")}
       </div>

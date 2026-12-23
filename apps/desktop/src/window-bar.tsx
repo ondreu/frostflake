@@ -2,6 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useState } from "react";
 import { Icon } from "../../../packages/ui/src/icons";
 import { t } from "../../../packages/ui/src/i18n";
+import { mayLeave, unsavedFiles, watchFiles } from "../../../packages/ui/src/open-files";
 
 export function WindowBar() {
   const window = getCurrentWindow();
@@ -27,4 +28,30 @@ export function WindowBar() {
         aria-label={label} title={label} onClick={() => run(action)}><Icon name={icon} /></button>)}
     </header>
   );
+}
+
+/**
+ * Closing the window asks about marks on pictures and PDFs that no file has
+ * yet. It is listened for only while there are such marks, so a window
+ * without them closes as it always did.
+ */
+export function askBeforeClosing(): () => void {
+  const window = getCurrentWindow();
+  let listening: Promise<() => void> | null = null;
+  const look = () => {
+    if (unsavedFiles().length && !listening) {
+      listening = window.onCloseRequested(async (event) => {
+        event.preventDefault();
+        if (await mayLeave()) await window.destroy();
+      });
+      listening.catch(() => undefined);
+    } else if (!unsavedFiles().length && listening) {
+      const heard = listening;
+      listening = null;
+      void heard.then((stop) => stop(), () => undefined);
+    }
+  };
+  look();
+  const stop = watchFiles(look);
+  return () => { stop(); void listening?.then((end) => end(), () => undefined); };
 }
