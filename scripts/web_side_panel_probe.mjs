@@ -78,6 +78,13 @@ async function seed(page, phone = false) {
     try { localStorage.setItem("pkm-settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("pkm-settings") ?? "{}"), mode: "dark" })); }
     catch { /* Private mode: the default theme stays. */ }
   });
+  // The properties stand in the panel for who chose it; the default is under the title.
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem("pkm-properties-below", "1");
+      localStorage.setItem("pkm-settings", JSON.stringify({ propertyPlacement: "side", ...JSON.parse(localStorage.getItem("pkm-settings") ?? "{}") }));
+    } catch { /* Private mode: the default stays. */ }
+  });
   await page.goto(url);
   await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
   await page.evaluate(async (entries) => {

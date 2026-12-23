@@ -130,9 +130,6 @@ const noCore: Core = {
   properties() {
     throw new Error("the sync worker does not edit notes");
   },
-  search() {
-    throw new Error("the sync worker does not search notes");
-  },
   async queryBase() {
     throw new Error("the sync worker does not evaluate bases");
   },
@@ -214,16 +211,22 @@ const noCore: Core = {
   async movedNote() {
     throw new Error("the sync worker does not list conflicts");
   },
-  indexClear() {
-    throw new Error("the sync worker does not index notes");
+  findUpdate() {
+    throw new Error("the sync worker does not search notes");
   },
-  indexUpsert() {
-    throw new Error("the sync worker does not index notes");
+  find() {
+    throw new Error("the sync worker does not search notes");
   },
-  indexRemove() {
-    throw new Error("the sync worker does not index notes");
+  findChoices() {
+    throw new Error("the sync worker does not search notes");
   },
-  indexSearch() {
+  findPassages() {
+    throw new Error("the sync worker does not search notes");
+  },
+  findWords() {
+    throw new Error("the sync worker does not search notes");
+  },
+  findMeaning() {
     throw new Error("the sync worker does not search notes");
   },
   planAttachment() {

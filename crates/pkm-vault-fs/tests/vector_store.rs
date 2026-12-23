@@ -53,7 +53,7 @@ fn open(vault: &Path, index: &Path) -> (Vault, Arc<Counting>, usize) {
     let embedder = Arc::new(Counting {
         documents: AtomicUsize::new(0),
     });
-    let mut opened = Vault::open(vault).unwrap();
+    let opened = Vault::open(vault).unwrap();
     opened.set_embedder(embedder.clone());
     let loaded = opened.persist_vectors(index).unwrap();
     (opened, embedder, loaded)

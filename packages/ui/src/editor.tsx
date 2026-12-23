@@ -1,5 +1,5 @@
 import { appMenu } from "./menu-targets";
-import { canRename } from "./context-menu-model.ts";
+import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
@@ -26,7 +26,7 @@ import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
-import { isArtifactPath, newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
+import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer } from "./attachments";
@@ -70,6 +70,7 @@ import { hearthUsage, recordNoteOpen } from "./hearth-history";
 import type { VaultHost } from "./welcome";
 import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
+import { SearchModelSettings } from "./search-model-card";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
@@ -384,7 +385,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   /** A query carried into Deep search from Hearth's anchored results. */
-  const [deepSearchQuery, setDeepSearchQuery] = useState<string | undefined>(undefined);
+  /** What Deep search was asked to look for; a new request starts it afresh. */
+  const [deepSearch, setDeepSearch] = useState({ query: "", again: 0 });
   const [note, setNote] = useState<Snapshot>();
   // The phone's "Links & info" sheet closes when another note opens.
   useEffect(() => setNoteSheet(false), [note?.path]);
@@ -640,7 +642,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canWrite && host.importAttachment) switcherCommands.push(
     { id: "new-artifact", label: t("objects.newArtifact", "New artifact"), icon: "artifact", run: () => void newFileObject("artifact") },
   );
-  if (canWrite && objectShell && host.importAttachment) switcherCommands.push(
+  if (canWrite && host.importAttachment) switcherCommands.push(
     { id: "new-table", label: t("objects.newTable", "New table"), icon: "table", run: () => void newFileObject("table") },
     { id: "new-canvas", label: t("objects.newCanvas", "New canvas"), icon: "canvas", run: () => void newFileObject("canvas") },
   );
@@ -650,13 +652,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canWrite && note && objectShell && host.previewBulkChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
     { id: "merge-object", label: t("bulk.mergeCommand", "Merge with another object…"), icon: "link", run: () => setMerging(true) },
   );
-  if (canWrite && !objectShell) switcherCommands.push(
-    { id: "new-canvas", label: t("canvas.newPrepared", "New canvas · Prepared"), icon: "canvas",
-      run: () => setStatus(t("canvas.notConnected", "Canvas creation is prepared; the host method is not connected yet.")) },
-    { id: "new-base", label: t("bases.newPrepared", "New base · Prepared"), icon: "table",
-      run: () => setStatus(t("bases.notConnected", "Base creation is prepared; define an object type in Settings → Objects for now.")) },
-  );
-
   /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
   async function newDrawingIn(folder: string) {
     try {
@@ -668,12 +663,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
-  /** A new table, canvas or artifact: created like a dropped file; an object notebook puts it in its own folder. */
+  /** A new table, canvas or artifact: created like a dropped file. An object notebook puts it in its own folder, a folder notebook beside its notes at the top. */
   async function newFileObject(kind: "table" | "canvas" | "artifact") {
     if (!host.importAttachment) return;
     try {
       const seed = newFileSeed(kind);
-      const created = await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name });
+      const created = await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name, ...(objectShell ? {} : { folder: "" }) });
       await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));
@@ -684,7 +679,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function newEntry(entry: NewEntry) {
     if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type, template: entry.template }); return; }
     if (entry.kind === "newType") { setAddingType(true); return; }
-    if (entry.kind === "drawing") { void newDrawingIn("Drawings"); return; }
+    if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : settingsState.excalidrawFolder || "Excalidraw"); return; }
     void newFileObject(entry.kind);
   }
 
@@ -742,6 +737,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       label: t("grid.workspaceTab", "Grid: {note}", { note: noteName(saved.path) }),
       workbook,
     });
+  }
+
+  function searchDeeper(query: string) {
+    setDeepSearch(({ again }) => ({ query, again: again + 1 }));
+    selectView(SEARCH);
   }
 
   function selectView(tab: Tab) {
@@ -1309,9 +1309,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return <Hearth key={vaultKey} host={host} vaultKey={vaultKey ?? ""} vaultSwitcher={vaultSwitcher} canWrite={canWrite} phone={mobile} phoneParts={parts}
       refresh={filesVersion} recent={[...new Set([...recent, ...usage.recent])]} frequent={usage.frequent} selectedNotePath={note?.path}
       commands={switcherCommands} session={hearthSession.current.state} shortcutLabel={shortcutLabel}
-      onDeepSearch={(text) => { setDeepSearchQuery(text); selectView(SEARCH); }}
+      onDeepSearch={searchDeeper}
       defaultSession={Boolean(externalVault && !canWrite)}
-      openNote={(path) => { void openPath(path); if (path === activeTab.path) parts?.showNote(); }}
+      openNote={(path, at) => { void openPath(path, at); if (path === activeTab.path) parts?.showNote(); }}
       openTasks={() => selectView(TASKS)}
       onVaultChanged={refreshFiles} />;
   }
@@ -1324,7 +1324,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const noteTab = activeTab.workbook ? workspace.tabs.find((tab) => tab.path === activeTab.path && !tab.workbook) ?? activeTab : activeTab;
   const phonePanels: MobilePanel[] = [
     { id: "search", label: t("search.submit", "Search"), render: (showNote, back) => <MobileSearch host={host} back={back} recent={recent}
-      typeOf={switcherType} commands={switcherCommands} open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
+      typeOf={switcherType} commands={switcherCommands} open={(path, at) => { void openPath(path, at); if (path === activeTab.path) showNote(); }}
+      onDeepSearch={(query) => { searchDeeper(query); showNote(); }} /> },
     ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: (path?: string) => void) => (
         <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
           onRestored={(path) => afterTrashRestore(path, showNote)}
@@ -1420,6 +1421,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
   const objectEntries = () => newMenuEntries(canCreateObject ? objects.types : [], lastObjectType(),
     { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType }, t);
+  /** What a folder notebook can make beside notes. */
+  const fileEntries = () => newFileEntries({ drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
   async function sourcePhoto(insert: (text: string) => Promise<boolean>) {
     const native = phoneNative();
     if (!native || !note) return;
@@ -1438,6 +1441,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       ...(host.addTask ? [{ id: "task", label: t("tasks.new", "New task"), icon: "tasks" as const, disabled: busy, onSelect: () => openTaskDialog() }] : []),
       ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), disabled: busy,
         onSelect: () => setCreating({ type: type.name }) })) : []),
+      ...fileEntries().map((entry) => ({ id: entryId(entry), label: entry.label, icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) })),
     ];
   const phoneInbox = inboxStatus.enabled && canCapture;
   const overviewType = objectShell && base?.base ? objects.types.find((type) => type.base === base.base) : undefined;
@@ -1513,7 +1517,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }).catch((error) => setStatus(errorMessage(error))),
       tab: ({ id, path }) => {
         const type = objectShell && objects.types.some((entry) => entry.template === path);
-        const can = canWrite && !busy && canRename(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
+        const can = canWrite && !busy && movesAsNote(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
         return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote && /\.md$/i.test(path) ? organise(path, id, "delete") : undefined };
       },
       say: setStatus,
@@ -1543,7 +1547,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     // Until the host has said which kind of notebook this is, a click would make an untyped note in an object notebook.
     return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
-      disabled={busy || !canWrite || notebook === null} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
+      disabled={busy || !canWrite || notebook === null} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} files={fileEntries()} onEntry={newEntry} />;
   }
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
@@ -1559,10 +1563,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
+      mobileTitle={searchOn ? SEARCH.label : graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
         : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}
@@ -1660,7 +1664,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onNewType={canCreateObject && host.createObjectType ? () => setAddingType(true) : undefined}
             onMoved={(moved, from) => {
               setWorkspace((current) => retargetWorkspace(current, from, moved.path));
-              if (note?.path === from) { setNote(moved); setAttachment(null); }
+              if (note?.path === from && "source" in moved) { setNote(moved); setAttachment(null); }
+              setAttachment((current) => current?.path === from ? { ...current, path: moved.path } : current);
               setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
               refreshFiles();
               setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
@@ -1673,7 +1678,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               // document-head undo bar stays for deletes started in the editor.
               setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
               refreshFiles();
-              if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(activeTab.id); }
+              if (note?.path === path) setNote(undefined);
+              if ((shownAttachment ?? note)?.path === path) { setAttachment(null); void removeTab(activeTab.id); }
             }}
             open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
           {recent.length > 0 && !mobile && (
@@ -1873,12 +1879,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onOpenTemplate={(path) => { void openPath(path); }} />}
           </>,
         }] : []),
+        ...(host.searchModel ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
+          render: () => <SearchModelSettings host={host} /> }] : []),
         ...(settings?.(context) ?? []),
       ]}
       probe={(
         <>
           {switching && <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} shortcutLabel={shortcutLabel}
-            onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
+            onClose={() => setSwitching(false)} onOpen={(next, at) => void openPath(next, at)}
+            onDeepSearch={(query) => { setSwitching(false); searchDeeper(query); }} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
@@ -2010,7 +2019,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onOpen={(next) => void openBeside(next, true)} onSummary={setGraphSummary} />
       </div>}
       {workspace.tabs.some((tab) => tab.id === SEARCH.id) && <div hidden={!searchOn}>
-        <DeepSearch key={deepSearchQuery ?? ""} host={host} initialQuery={deepSearchQuery} open={(next) => void openPath(next)} />
+        <DeepSearch key={deepSearch.again} host={host} initialQuery={deepSearch.query} active={searchOn} recent={recent} typeOf={switcherType}
+          refresh={filesVersion} open={(next, at) => void openPath(next, at)} />
         {searchExtras && capabilities.search && <details className="search-extra">
           <summary>{t("search.citations", "Search with citations")}</summary>{searchExtras(context)}
         </details>}
@@ -2018,7 +2028,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {aiOn && <AgentWorkspace {...agentProps} />}
       {hearthOn && !mobile && renderHearth()}
       {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
-        refresh={filesVersion} onOpen={(next) => void openPath(next)} actions={<div className="quick-actions">
+        typeOf={switcherType} refresh={filesVersion} onOpen={(next, at) => void openPath(next, at)} onDeepSearch={searchDeeper} actions={<div className="quick-actions">
           {newButton()}
           <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>
         </div>} />}

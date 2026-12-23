@@ -33,7 +33,8 @@ async function attempt(rig, title, run) {
 
 const picked = cases.filter((each) => (!only || only.test(each.name)) && (name === "chromium" || !/\bime\b/.test(each.name)));
 async function typing(shard) {
-  const mine = picked.filter((_each, i) => i % PAGES === shard);
+  // The pages share one clipboard, so the cases that use it run on one page, one after another.
+  const mine = picked.filter((each, i) => (/paste\(|ControlOrMeta\+[cxv]/.test(each.run) ? 0 : i % PAGES) === shard);
   if (!mine.length) return;
   const path = (i) => `c${String(i).padStart(3, "0")}.md`;
   const rig = await Rig.open(browser, url, Object.fromEntries(mine.map((each, i) => [path(i), each.src])));

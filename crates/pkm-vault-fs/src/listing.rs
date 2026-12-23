@@ -77,13 +77,13 @@ pub enum ListKind {
     Notes,
 }
 
-fn is_markdown(name: &str) -> bool {
+pub(crate) fn is_markdown(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-fn is_base(name: &str) -> bool {
+pub(crate) fn is_base(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("base"))

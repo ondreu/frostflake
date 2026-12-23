@@ -7,12 +7,6 @@
 export const TRASH_FOLDER = ".trash";
 export const TRASH_META_FOLDER = ".trash-meta";
 
-const MOVABLE = /\.(md|csv|tsv|base|canvas|excalidraw|html)$/i;
-
-export function isMovablePath(path: string): boolean {
-  return MOVABLE.test(path);
-}
-
 function fold(path: string): string {
   return path.toLowerCase();
 }
@@ -124,7 +118,7 @@ export function rawTrashEntries(
 ): RawTrashEntry[] {
   const out: RawTrashEntry[] = [];
   for (const path of paths) {
-    if (!isTrashPath(path) || !isMovablePath(path)) continue;
+    if (!isTrashPath(path)) continue;
     const name = path.slice(path.lastIndexOf("/") + 1);
     if (name.startsWith(".")) continue;
     out.push({ trashPath: path, name, deletedAtMs: modified.get(path) ?? 0 });

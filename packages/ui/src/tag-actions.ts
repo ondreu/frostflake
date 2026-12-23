@@ -1,4 +1,4 @@
-// Shared, pure helpers for the tag explorer, tag rename and semantic search.
+// Shared, pure helpers for the tag explorer and tag rename.
 // Hosts and the UI use the same shapes, so a preview is always the plan an
 // apply call receives.
 
@@ -50,13 +50,4 @@ export function renameSummary(preview: TagRenamePreview): {
   const text = `${paths.length} ${paths.length === 1 ? "note" : "notes"} will be updated` +
     (skipped.length ? `; ${skipped.length} skipped` : "") + ".";
   return { updated: paths.length, paths, skipped, text };
-}
-
-/**
- * Semantic ranking needs the local embedding model. When a hybrid search
- * comes back with a lexical ranking, say so instead of implying the model ran.
- */
-export function semanticFallback(ranking: string | undefined, mode: string): boolean {
-  if (mode !== "hybrid") return false;
-  return !ranking?.startsWith("hybrid-");
 }

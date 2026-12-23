@@ -332,15 +332,6 @@ fn collect_trash(root: &Path, dir: &Path, out: &mut Vec<TrashEntry>) -> Result<(
         if name.starts_with('.') {
             continue;
         }
-        let Some(ext) = Path::new(&name).extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        if !crate::MOVABLE_EXTENSIONS
-            .iter()
-            .any(|k| ext.eq_ignore_ascii_case(k))
-        {
-            continue;
-        }
         let relative = path
             .strip_prefix(root)
             .map_err(|_| VaultError::InvalidTrashPath)?

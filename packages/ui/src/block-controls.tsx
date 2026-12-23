@@ -1,21 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { anchorFloating } from "./menu-anchor";
 import { EMBED_HEIGHTS, blockMenu, type BlockFacts } from "./block-menu-model";
 import type { BlockId, BlockKindTarget, BlockPlan } from "./host";
 
-const transforms: { kind: BlockKindTarget; key: string; label: string }[] = [
-  { kind: "paragraph", key: "paragraph", label: t("block.paragraph", "Text") },
-  { kind: { heading: 1 }, key: "heading:1", label: t("block.heading1", "Heading 1") },
-  { kind: { heading: 2 }, key: "heading:2", label: t("block.heading2", "Heading 2") },
-  { kind: { heading: 3 }, key: "heading:3", label: t("block.heading3", "Heading 3") },
-  { kind: { heading: 4 }, key: "heading:4", label: t("block.heading4", "Heading 4") },
-  { kind: "bulletList", key: "bulletList", label: t("block.bullets", "Bulleted list") },
-  { kind: "numberedList", key: "numberedList", label: t("block.numbers", "Numbered list") },
-  { kind: "task", key: "task", label: t("block.checkbox", "Checkbox") },
-  { kind: "quote", key: "quote", label: t("block.quote", "Quote") },
-  { kind: "codeFence", key: "codeFence", label: t("block.code", "Code block") },
+const transforms: { kind: BlockKindTarget; key: string; label: string; icon: IconName }[] = [
+  { kind: "paragraph", key: "paragraph", label: t("block.paragraph", "Text"), icon: "type" },
+  { kind: { heading: 1 }, key: "heading:1", label: t("block.heading1", "Heading 1"), icon: "type" },
+  { kind: { heading: 2 }, key: "heading:2", label: t("block.heading2", "Heading 2"), icon: "type" },
+  { kind: { heading: 3 }, key: "heading:3", label: t("block.heading3", "Heading 3"), icon: "type" },
+  { kind: { heading: 4 }, key: "heading:4", label: t("block.heading4", "Heading 4"), icon: "type" },
+  { kind: "bulletList", key: "bulletList", label: t("block.bullets", "Bulleted list"), icon: "list" },
+  { kind: "numberedList", key: "numberedList", label: t("block.numbers", "Numbered list"), icon: "list" },
+  { kind: "task", key: "task", label: t("block.checkbox", "Checkbox"), icon: "checkbox" },
+  { kind: "quote", key: "quote", label: t("block.quote", "Quote"), icon: "panel" },
+  { kind: "codeFence", key: "codeFence", label: t("block.code", "Code block"), icon: "code" },
 ];
 
 type Props = {
@@ -123,9 +123,9 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
     items[next].focus();
   }
 
-  const item = (id: string, label: string, run: () => void, disabled = false, danger = false) => (
+  const item = (id: string, icon: IconName, label: string, run: () => void, disabled = false, danger = false, more = false) => (
     <button key={id} type="button" role="menuitem" className={danger ? "block-menu-item danger" : "block-menu-item"}
-      disabled={disabled} onClick={run}>{label}</button>
+      disabled={disabled} onClick={run}><Icon name={icon} className={id === "back" ? "block-menu-back" : ""} /><span>{label}</span>{more && <Icon name="chevron" />}</button>
   );
 
   return (
@@ -143,27 +143,27 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
       {open && <div ref={menu} className="block-menu" role="menu" aria-label={t("block.options", "Block options")}
         style={at ? { left: at.left, top: at.top } : { visibility: "hidden" }} onKeyDown={keys}>
         {turning ? <>
-          {item("back", `‹ ${t("block.turnInto", "Turn into")}`, () => setTurning(false))}
-          {transforms.filter(({ key }) => key !== current).map(({ kind, key, label }) =>
-            item(`turn-${key}`, label, () => apply({ op: "transform", unit, kind })))}
+          {item("back", "chevron", t("block.turnInto", "Turn into"), () => setTurning(false))}
+          {transforms.filter(({ key }) => key !== current).map(({ kind, key, label, icon }) =>
+            item(`turn-${key}`, icon, label, () => apply({ op: "transform", unit, kind })))}
         </> : entries.map((entry, index) => {
           switch (entry.id) {
-            case "turnInto": return item("turnInto", `${t("block.turnInto", "Turn into")} ›`, () => setTurning(true));
-            case "makeTask": return item("makeTask", t("block.makeTask", "Make it a task"), () => { close(false); onMakeTask?.(); }, !onMakeTask);
-            case "duplicate": return item("duplicate", t("block.duplicate", "Duplicate"), () => apply({ op: "duplicate", units: [unit] }));
-            case "moveUp": return item("moveUp", t("block.moveUp", "Move up"), () => up && apply({ op: "move", units: [unit], before: up }), !up);
-            case "moveDown": return item("moveDown", t("block.moveDown", "Move down"),
+            case "turnInto": return item("turnInto", "type", t("block.turnInto", "Turn into"), () => setTurning(true), false, false, true);
+            case "makeTask": return item("makeTask", "tasks", t("block.makeTask", "Make it a task"), () => { close(false); onMakeTask?.(); }, !onMakeTask);
+            case "duplicate": return item("duplicate", "copy", t("block.duplicate", "Duplicate"), () => apply({ op: "duplicate", units: [unit] }));
+            case "moveUp": return item("moveUp", "arrowUp", t("block.moveUp", "Move up"), () => up && apply({ op: "move", units: [unit], before: up }), !up);
+            case "moveDown": return item("moveDown", "arrowDown", t("block.moveDown", "Move down"),
               () => down !== undefined && apply({ op: "move", units: [unit], before: down }), down === undefined);
-            case "copyLink": return item("copyLink", t("block.copyLink", "Copy link"), () => { close(); onCopyLink?.(); }, !onCopyLink);
-            case "clearFormatting": return item("clearFormatting", t("format.clear", "Clear formatting"),
+            case "copyLink": return item("copyLink", "link", t("block.copyLink", "Copy link"), () => { close(); onCopyLink?.(); }, !onCopyLink);
+            case "clearFormatting": return item("clearFormatting", "eraser", t("format.clear", "Clear formatting"),
               () => { close(false); onClearFormatting?.(); }, !onClearFormatting);
-            case "editSource": return item("editSource", t("block.editSource", "Edit source"), () => { close(false); onSource?.(); }, !onSource);
+            case "editSource": return item("editSource", "code", t("block.editSource", "Edit source"), () => { close(false); onSource?.(); }, !onSource);
             case "height": {
               const label = EMBED_HEIGHTS.find(({ value }) => value === entry.value)?.label ?? String(entry.value);
-              return item(`height-${index}`, t("block.height", "Height: {size}", { size: t(`block.height${label}`, label) }),
+              return item(`height-${index}`, "resize", t("block.height", "Height: {size}", { size: t(`block.height${label}`, label) }),
                 () => { close(); onHeight?.(entry.value); }, !onHeight);
             }
-            case "delete": return item("delete", t("block.delete", "Delete block"), () => apply({ op: "delete", units: [unit] }), false, true);
+            case "delete": return item("delete", "trash", t("block.delete", "Delete block"), () => apply({ op: "delete", units: [unit] }), false, true);
           }
         })}
       </div>}

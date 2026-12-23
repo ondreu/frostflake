@@ -75,10 +75,11 @@ async function waitForBytes(page, path, wanted) {
 }
 
 async function importFixture(page) {
-  const explorer = dockExplorer(page);
-  if (await explorer.count()) await explorer.click();
-  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
-  await page.getByText("Imported the synthetic fixture.").waitFor();
+  await page.evaluate(async (files) => {
+    for (const [path, text] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+  }, fixture);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
 }
 
 function dockExplorer(page) {
@@ -279,7 +280,7 @@ try {
   const best = await accentHit.boundingBox();
   assert.ok(best.y + best.height <= fieldBox.y + 1 && best.y + best.height > fieldBox.y - 40, "the best result sits right above the field");
   await page.getByLabel("Search notes").fill("Zoë");
-  const bodyHit = page.locator(".mobile-search-hit").first();
+  const bodyHit = page.locator(".mobile-search-hit").filter({ has: page.locator("mark", { hasText: "Zoë" }) }).first();
   await bodyHit.waitFor();
   assert.match(await bodyHit.textContent(), /2026-12-05/);
   await page.getByRole("button", { name: "Back" }).click();

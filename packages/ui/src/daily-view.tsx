@@ -167,8 +167,11 @@ function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onR
 }
 
 /** One day of the outliner: its date, and the note read when the section is drawn, editable in place. */
-function DaySection({ host, canWrite, entry, today, onStatus, onRecovery, openPath }: Omit<Callbacks, "onCreated"> & {
+function DaySection({ host, canWrite, entry, today, toolbar, onActive, onStatus, onRecovery, openPath }: Omit<Callbacks, "onCreated"> & {
   host: NoteHost; canWrite: boolean; entry: DailyNoteEntry; today: string;
+  /** The column's one toolbar; null while it serves another day. */
+  toolbar: HTMLElement | null;
+  onActive: (path: string) => void;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
@@ -180,7 +183,8 @@ function DaySection({ host, canWrite, entry, today, onStatus, onRecovery, openPa
     return () => { live = false; };
   }, [host, entry.path]);
   return (
-    <section className="daily-day day-block" data-date={entry.date} data-path={entry.path} aria-label={dayLabel(entry.date)}>
+    <section className="daily-day day-block" data-date={entry.date} data-path={entry.path} aria-label={dayLabel(entry.date)}
+      onFocus={() => onActive(entry.path)} onPointerDown={() => onActive(entry.path)}>
       <header className="day-head">
         <h2 className="day-date">{dayLabel(entry.date)}</h2>
         <span className="day-meta">{dayKicker(entry.date, today)}</span>
@@ -188,7 +192,7 @@ function DaySection({ host, canWrite, entry, today, onStatus, onRecovery, openPa
       {error && <p className="instruction" role="alert">{error}</p>}
       {!note && !error && <p className="instruction">Loading…</p>}
       {note && (
-        <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+        <Preview key={note.path} host={host} note={note} canWrite={canWrite} toolbarTarget={toolbar}
           onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
       )}
     </section>
@@ -209,6 +213,9 @@ function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openP
   const latest = useRef({ onCreated, settings });
   latest.current = { onCreated, settings };
   const sentinel = useRef<HTMLDivElement>(null);
+  // One toolbar stands over the whole column and works for the day that is written in.
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
+  const [active, setActive] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -272,10 +279,13 @@ function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openP
     );
   }
   if (!entries) return <p className="instruction" role="status">Opening the daily notes…</p>;
+  const shownDay = entries.some((entry) => entry.path === active) ? active : entries[0]?.path;
   return (
     <div className="daily-outliner" aria-label="Daily notes">
+      <div className="daily-toolbar" ref={setToolbar} />
       {entries.map((entry) => (
         <DaySection key={entry.path} host={host} canWrite={canWrite} entry={entry} today={today}
+          toolbar={entry.path === shownDay ? toolbar : null} onActive={setActive}
           onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
       ))}
       {error && <p className="instruction" role="alert">{error}</p>}

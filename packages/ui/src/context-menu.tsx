@@ -12,7 +12,7 @@ import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus } from 
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
-import { noteLabel } from "./phone-search";
+import { noteLabel } from "./search-view.ts";
 import { t } from "./i18n";
 
 // The app's one right-click menu. What is under the pointer decides what is in
@@ -42,6 +42,7 @@ type Menu = {
 const ICONS: Record<string, IconName | undefined> = {
   open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", delete: "trash",
   newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+  closeOthers: "x", closeToRight: "arrowRight", undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "checkbox",
 };
 const CONTROLS = "button, summary, label, select, option, a, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='slider'], [role='separator'], input[type='checkbox'], input[type='radio'], input[type='range'], input[type='color'], input[type='file']";
 
@@ -175,9 +176,10 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const { explorerNote: note, explorerFolder: folder } = row.dataset;
     const known = folder === undefined || row.dataset.noteCount === undefined ? NaN : Number(row.dataset.noteCount);
     const path = note ?? folder ?? "";
-    const items = explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", explorerCaps(Number.isFinite(known) ? known : null))
+    const caps = explorerCaps(Number.isFinite(known) ? known : null);
+    const items = explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", caps)
       .filter((item) => note === undefined || (item.id === "openBeside" ? !sheet && /\.md$/i.test(path)
-        : item.id === "rename" ? canRename(path) : item.id !== "delete" || canTrash(path)));
+        : item.id === "rename" ? canRename(path, caps.hasFolderWrite) : item.id !== "delete" || canTrash(path, caps.hasFolderWrite)));
     const undo = explorerRoot()?.dataset.explorerUndoLabel;
     const groups = [of(items, (id) => send("pkm-explorer-command", { command: id, path }), true),
       ...(undo ? [[{ id: "explorerUndo", icon: "undo" as const, label: undo, run: send("pkm-explorer-undo") }]] : [])];
@@ -338,10 +340,10 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
       aria-haspopup={entry.items && "menu"} aria-expanded={entry.items && openId === entry.id} className={entry.danger ? "danger" : undefined}
       onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
       onClick={() => entry.items ? setOpenId(openId === entry.id ? null : entry.id) : choose(entry.run)}>
-      <span className="menu-entry-label"><span>{entry.label}</span>
+      <span className="menu-entry-label">{entry.mark ?? <Icon name={entry.icon ?? ICONS[entry.id] ?? "dots"} />}<span className="menu-words">{entry.label}</span>
         {entry.shortcut && <kbd className="menu-shortcut">{entry.shortcut}</kbd>}
-        {entry.checked && <Icon name="check" />}
-        {entry.items && <Icon name="chevron" className={openId === entry.id ? "menu-open" : ""} />}</span>
+        {entry.checked && <Icon name="check" className="menu-end" />}
+        {entry.items && <Icon name="chevron" className={openId === entry.id ? "menu-end menu-open" : "menu-end"} />}</span>
     </button>
     {entry.items && openId === entry.id && <div role="group" className="menu-nested" aria-label={entry.label}>{groupsOf(entry.items).flat().map(button)}</div>}
   </Fragment>;

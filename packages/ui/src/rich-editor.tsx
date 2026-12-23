@@ -1331,9 +1331,26 @@ class NoteController {
   }
 
   /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
+  /** Embeds a file of the vault at a place in the note, or at the caret. */
+  dropFile(path: string, at?: number): void {
+    if (!this.env.canWrite) return;
+    if (at !== undefined) {
+      const { state, view } = this.editor;
+      view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at))));
+    }
+    this.insertFormatted(`![[${path.replace(/\.md$/i, "")}]]`, true);
+  }
+
   private drop(view: EditorView, event: DragEvent): boolean {
     // A block dragged by its handle: the note's own drop moves it.
     if (event.dataTransfer?.types.includes("application/x-frostflake-block")) return true;
+    // A file from the Explorer is shown where it was let go, once. Its path is there as text too, for other apps.
+    const own = event.dataTransfer?.getData("application/x-frostflake-path");
+    if (own) {
+      event.preventDefault();
+      this.dropFile(own, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+      return true;
+    }
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length) {
       // A dropped link (from a browser or a file manager): insert its text,
@@ -5399,9 +5416,10 @@ export default function RichEditor(props: PreviewProps) {
       onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault(); }}
       onDrop={(event) => {
         const path = event.dataTransfer.getData("application/x-frostflake-path");
-        if (!path) return;
+        // In the text the editor has taken it already.
+        if (!path || event.defaultPrevented) return;
         event.preventDefault();
-        controller.insertFormatted(`![[${path}]]`, true);
+        controller.dropFile(path);
       }}>
       {blockDrop && <span className="block-drop-indicator" style={blockDrop} aria-hidden="true" />}
       {conflict && (

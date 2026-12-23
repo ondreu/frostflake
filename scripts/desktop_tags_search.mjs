@@ -55,8 +55,10 @@ class Window {
   }
   async goTo(path) {
     await this.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
-    await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
-    await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
+    await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='Find a note']\")");
+    await this.type(await this.css("dialog.switcher input[aria-label='Find a note']"), `${path}\uE007`);
+    // Enter opens what the search answers; until then the dialog stays.
+    await this.until("return !document.querySelector('dialog.switcher[open]')");
   }
 }
 
@@ -149,8 +151,8 @@ try {
   await window.until("return !!document.querySelector('[data-tag=\"notes\"]')");
 
   await window.click(await window.css(".deep-open"));
-  await window.click(await window.button("Semantic"));
-  await window.until("return document.body.innerText.includes('No local model here. Showing keyword results instead.')");
+  await window.type(await window.css(".deep-search input[aria-label='Search notes']"), "crystal");
+  await window.until("return document.querySelector('.deep-search-results section[data-by=\"words\"] .deep-hit mark') !== null");
   // Explorer mode persists by design. Leave Files selected so later harnesses
   // sharing this webview profile start from the default explorer view.
   await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Files').click()");

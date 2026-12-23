@@ -1,4 +1,6 @@
 //! Revision-checked folder operations and their private recovery journal.
+//! A file that is no note, such as a picture or a PDF, moves and goes to the
+//! Trash the same way: it is a tree of one entry.
 
 use pkm_retrieval::link_update::{LinkEdit, LinkProblem};
 use schemars::JsonSchema;
@@ -114,6 +116,34 @@ fn parent_and_name(path: &str) -> (&str, &str) {
 #[cfg(windows)]
 const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
 
+/// Files that have their own revision-checked move and delete (`batch.rs`),
+/// which know the note in them.
+fn has_own_move(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|kind| {
+            ["md", "csv", "canvas", "base", "excalidraw"]
+                .iter()
+                .any(|own| kind.eq_ignore_ascii_case(own))
+        })
+}
+
+fn extension(path: &str) -> Option<String> {
+    Some(Path::new(path).extension()?.to_str()?.to_lowercase())
+}
+
+fn is_canvas(path: &str) -> bool {
+    extension(path).as_deref() == Some("canvas")
+}
+
+fn file_revision(directory: &Dir, name: &OsStr) -> io::Result<String> {
+    let mut file = read_file(directory, name)?;
+    let mut digest = Sha256::new();
+    io::copy(&mut file, &mut digest)?;
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 fn tree_identity(directory: &Dir) -> io::Result<(u64, u64)> {
     let metadata = directory.dir_metadata()?;
     Ok((metadata.dev(), metadata.ino()))
@@ -215,6 +245,33 @@ impl Vault {
         Ok(Some(directory))
     }
 
+    /// The folder and name of a file at exactly this spelling.
+    fn exact_file<'path>(&self, path: &'path str) -> io::Result<Option<(Dir, &'path OsStr)>> {
+        let (parent, name) = parent_and_name(path);
+        let name = OsStr::new(name);
+        let Some(directory) = self.exact_tree(parent)? else {
+            return Ok(None);
+        };
+        for entry in directory.entries()? {
+            let entry = entry?;
+            if entry.file_name() == name {
+                return Ok(entry.file_type()?.is_file().then_some((directory, name)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Which folder or file on the disk stands at `path`.
+    fn entry_identity(&self, path: &str) -> io::Result<Option<(u64, u64)>> {
+        if let Some((directory, name)) = self.exact_file(path)? {
+            let metadata = read_file(&directory, name)?.metadata()?;
+            return Ok(Some((metadata.dev(), metadata.ino())));
+        }
+        self.exact_tree(path)?
+            .map(|directory| tree_identity(&directory))
+            .transpose()
+    }
+
     fn folder_inventory(&self, path: &str) -> Result<Vec<FolderEntry>, VaultError> {
         fn walk(
             directory: &Dir,
@@ -252,18 +309,28 @@ impl Vault {
                     let child_dir = directory.open_dir_nofollow(&name)?;
                     walk(&child_dir, &child, entries)?;
                 } else if kind.is_file() {
-                    let mut file = read_file(directory, &name)?;
-                    let mut digest = Sha256::new();
-                    io::copy(&mut file, &mut digest)?;
                     entries.push(FolderEntry {
                         path: child,
-                        revision: Some(format!("{:x}", digest.finalize())),
+                        revision: Some(file_revision(directory, &name)?),
                     });
                 } else {
                     return Err(invalid("symlink or special entry in folder"));
                 }
             }
             Ok(())
+        }
+        if let Some((directory, name)) = self.exact_file(path)? {
+            #[cfg(windows)]
+            {
+                use cap_std::fs::MetadataExt as _;
+                if directory.symlink_metadata(name)?.file_attributes() & HIDDEN_OR_SYSTEM != 0 {
+                    return Err(invalid("hidden or system file"));
+                }
+            }
+            return Ok(vec![FolderEntry {
+                path: path.into(),
+                revision: Some(file_revision(&directory, name)?),
+            }]);
         }
         let directory = self.exact_tree(path)?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "source folder does not exist")
@@ -281,7 +348,13 @@ impl Vault {
         Ok(entries)
     }
 
+    /// The notes of the vault and the paths of all its files.
     pub(crate) fn folder_documents(&self) -> Result<LinkInputs, VaultError> {
+        self.link_documents(false)
+    }
+
+    /// The same, with the canvases among the notes when asked for them.
+    fn link_documents(&self, canvases: bool) -> Result<LinkInputs, VaultError> {
         let mut notes = BTreeMap::new();
         let mut paths = Vec::new();
         visit_files(
@@ -291,16 +364,18 @@ impl Vault {
             false,
             &mut |directory, name, path| {
                 paths.push(path.to_owned());
-                if Path::new(name)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-                {
+                let canvas = canvases && is_canvas(path);
+                if canvas || extension(path).as_deref() == Some("md") {
                     let mut file = read_file(directory, OsStr::new(name))?;
                     let mut bytes = Vec::new();
                     Read::by_ref(&mut file)
                         .take(crate::MAX_NOTE_BYTES + 1)
                         .read_to_end(&mut bytes)?;
                     if bytes.len() as u64 > crate::MAX_NOTE_BYTES {
+                        // A canvas the app cannot open has no cards it shows.
+                        if canvas {
+                            return Ok(());
+                        }
                         return Err(VaultError::TooLarge {
                             size: bytes.len() as u64,
                             limit: crate::MAX_NOTE_BYTES,
@@ -361,11 +436,16 @@ impl Vault {
             Err(error) if missing(&error) => BTreeSet::new(),
             Err(error) => return Err(error.into()),
         };
+        // A file keeps its extension: `Plan (2).png`.
+        let (stem, ending) = match leaf.rfind('.') {
+            Some(dot) if dot > 0 && self.exact_file(from)?.is_some() => leaf.split_at(dot),
+            _ => (leaf, ""),
+        };
         for number in 1_u64.. {
             let candidate = if number == 1 {
                 leaf.to_owned()
             } else {
-                format!("{leaf} ({number})")
+                format!("{stem} ({number}){ending}")
             };
             if !existing.contains(&path_key(&candidate)) {
                 if !valid_folder_path(&candidate) {
@@ -390,6 +470,13 @@ impl Vault {
         }
         self.check_write(Path::new(from))?;
         let entries = self.folder_inventory(from)?;
+        let is_file = matches!(entries.as_slice(), [entry] if entry.revision.is_some());
+        if is_file
+            && (has_own_move(from)
+                || target.is_some_and(|target| extension(target) != extension(from)))
+        {
+            return Err(invalid("not a file this operation moves"));
+        }
         let mut links = Vec::new();
         let mut problems = Vec::new();
         let mut notes = Documents::new();
@@ -415,12 +502,12 @@ impl Vault {
             }
             let collisions = self.folder_collisions(from, target)?;
             if collisions.is_empty() {
-                (notes, paths) = self.folder_documents()?;
-                let sources = notes
+                (notes, paths) = self.link_documents(true)?;
+                let (canvases, sources): (Vec<_>, Vec<_>) = notes
                     .iter()
                     .map(|(p, s)| (p.clone(), s.clone()))
-                    .collect::<Vec<_>>();
-                let plan = plan_folder_links(&sources, &paths, from, target);
+                    .partition(|(path, _)| is_canvas(path));
+                let plan = plan_folder_links(&sources, &canvases, &paths, from, target);
                 problems = plan.problems;
                 for edit in plan.edits {
                     let original = folder_destination(&edit.path, target, from);
@@ -523,7 +610,7 @@ impl Vault {
                 });
             }
         }
-        let identity = tree_identity(&self.exact_tree(&plan.from)?.ok_or_else(stale)?)?;
+        let identity = self.entry_identity(&plan.from)?.ok_or_else(stale)?;
         let transaction = Transaction {
             receipt: FolderReceipt {
                 id: format!("{:016x}", crate::staging::random()),
@@ -626,7 +713,7 @@ impl Vault {
         observed: Option<LinkInputs>,
     ) -> Result<FolderReceipt, VaultError> {
         if self.folder_inventory(&tx.receipt.from)? != tx.before
-            || tree_identity(&self.exact_tree(&tx.receipt.from)?.ok_or_else(stale)?)? != tx.identity
+            || self.entry_identity(&tx.receipt.from)? != Some(tx.identity)
         {
             return Err(stale());
         }
@@ -655,7 +742,7 @@ impl Vault {
                         observed.insert(change.path.clone(), after.clone());
                     }
                 }
-                if self.folder_documents()? != (observed, paths) {
+                if self.link_documents(true)? != (observed, paths) {
                     return Err(stale());
                 }
             }
@@ -709,10 +796,9 @@ impl Vault {
     }
 
     fn tree_at(&self, path: &str, identity: (u64, u64)) -> Result<Option<bool>, VaultError> {
-        self.exact_tree(path)?
-            .map(|directory| tree_identity(&directory).map(|current| current == identity))
-            .transpose()
-            .map_err(Into::into)
+        Ok(self
+            .entry_identity(path)?
+            .map(|current| current == identity))
     }
 
     fn recover_folder_locked(&self, store: &BatchStore) -> Result<(), VaultError> {
@@ -935,9 +1021,16 @@ mod tests {
         assert_eq!(plan.to, ".trash/Old (2)");
         let receipt = vault.apply_folder(&plan).unwrap();
         assert!(root.path().join(".trash/Old (2)/Sub/Empty").is_dir());
+        let mut listed: Vec<_> = vault
+            .list_trash()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.original_path)
+            .collect();
+        listed.sort();
         assert_eq!(
-            vault.list_trash().unwrap()[0].original_path,
-            "Old/Sub/Branch.md"
+            listed,
+            ["OLD/keep.bin", "Old/Sub/Branch.md", "Old/Sub/blob.bin"]
         );
         assert_eq!(
             fs::read(root.path().join(".trash/Old (2)/Sub/blob.bin")).unwrap(),
@@ -946,7 +1039,7 @@ mod tests {
         vault.undo_folder(&receipt.id).unwrap();
         assert!(root.path().join("Old/Sub/Empty").is_dir());
         assert!(!root.path().join(".trash/Old (2)").exists());
-        assert!(vault.list_trash().unwrap().is_empty());
+        assert_eq!(vault.list_trash().unwrap().len(), 1);
         assert_eq!(
             fs::read(root.path().join(".trash/OLD/keep.bin")).unwrap(),
             [1]
@@ -1068,7 +1161,8 @@ mod tests {
         let root = Path::new(&root);
         let vault = Vault::open_with_batch_state(root.join("vault"), root.join("state")).unwrap();
         let target = std::env::var("PKM_FOLDER_CRASH_TARGET").unwrap();
-        let plan = vault.plan_folder(movement("Old", &target)).unwrap();
+        let from = std::env::var("PKM_FOLDER_CRASH_FROM").unwrap_or_else(|_| "Old".into());
+        let plan = vault.plan_folder(movement(&from, &target)).unwrap();
         vault.apply_folder(&plan).unwrap();
         panic!("folder crash point did not fire");
     }
@@ -1118,6 +1212,172 @@ mod tests {
                 fs::read(root.join("Old/Sub/blob.bin")).unwrap(),
                 [0, 255, 7]
             );
+        }
+    }
+
+    const PICTURE: [u8; 5] = [0x89, b'P', 0, 255, 7];
+    const CARD: &str = r#"{"nodes":[{"id":"a","type":"file","file":"Assets/pic.png","x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
+    const EMBED: &str = "\u{feff}![[pic.png|200]]\r\n![p](Assets/pic.png)\r\n";
+
+    fn pictures(root: &Path) {
+        fs::create_dir_all(root.join("Assets")).unwrap();
+        fs::create_dir(root.join("Dest")).unwrap();
+        fs::write(root.join("Assets/pic.png"), PICTURE).unwrap();
+        fs::write(root.join("Home.md"), EMBED).unwrap();
+        fs::write(root.join("Map.canvas"), CARD).unwrap();
+    }
+
+    fn unchanged(root: &Path) {
+        assert_eq!(fs::read(root.join("Assets/pic.png")).unwrap(), PICTURE);
+        assert_eq!(fs::read(root.join("Home.md")).unwrap(), EMBED.as_bytes());
+        assert_eq!(fs::read(root.join("Map.canvas")).unwrap(), CARD.as_bytes());
+    }
+
+    #[test]
+    fn a_picture_is_renamed_with_its_links_and_undo_restores_exact_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        pictures(root.path());
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        for target in ["Assets/sea.png", "Dest/pic.png", "Assets/PIC.png"] {
+            let plan = vault
+                .plan_folder(movement("Assets/pic.png", target))
+                .unwrap();
+            assert_eq!((plan.entries.len(), plan.problems.len()), (1, 0));
+            let receipt = vault.apply_folder(&plan).unwrap();
+            assert_eq!(fs::read(root.path().join(target)).unwrap(), PICTURE);
+            assert!(vault.exact_file("Assets/pic.png").unwrap().is_none());
+            let home = fs::read_to_string(root.path().join("Home.md")).unwrap();
+            // Links are read without regard to case, so that rename leaves them.
+            let written = if target == "Assets/PIC.png" {
+                "Assets/pic.png"
+            } else {
+                target
+            };
+            assert!(home.contains(&format!("![p]({written})")), "{home}");
+            assert_eq!(
+                fs::read_to_string(root.path().join("Map.canvas")).unwrap(),
+                CARD.replace("Assets/pic.png", target)
+            );
+            vault.undo_folder(&receipt.id).unwrap();
+            unchanged(root.path());
+        }
+    }
+
+    #[test]
+    fn a_deleted_picture_is_listed_in_the_trash_and_comes_back() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        pictures(root.path());
+        fs::create_dir(root.path().join(".trash")).unwrap();
+        fs::write(root.path().join(".trash/pic.png"), b"older").unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        let delete = || {
+            let plan = vault
+                .plan_folder(FolderAction::Delete {
+                    path: "Assets/pic.png".into(),
+                })
+                .unwrap();
+            vault.apply_folder(&plan).unwrap()
+        };
+        let receipt = delete();
+        assert_eq!(receipt.to, ".trash/pic (2).png");
+        assert_eq!(
+            fs::read(root.path().join(".trash/pic.png")).unwrap(),
+            b"older"
+        );
+        vault.undo_folder(&receipt.id).unwrap();
+        unchanged(root.path());
+
+        let receipt = delete();
+        assert!(!root.path().join("Assets/pic.png").exists());
+        let listed = vault.list_trash().unwrap();
+        let entry = listed
+            .iter()
+            .find(|entry| entry.trash_path == receipt.to)
+            .unwrap();
+        assert_eq!(entry.original_path, "Assets/pic.png");
+        assert_eq!(
+            vault.restore_from_trash(&receipt.to).unwrap().path,
+            "Assets/pic.png"
+        );
+        unchanged(root.path());
+    }
+
+    #[test]
+    fn a_file_move_refuses_notes_new_kinds_taken_names_and_changed_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        pictures(root.path());
+        fs::write(root.path().join("Dest/pic.png"), b"other").unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        assert!(
+            vault
+                .plan_folder(movement("Home.md", "Dest/Home.md"))
+                .is_err()
+        );
+        assert!(
+            vault
+                .plan_folder(movement("Assets/pic.png", "Assets/pic.md"))
+                .is_err()
+        );
+        let taken = vault
+            .plan_folder(movement("Assets/pic.png", "Dest/pic.png"))
+            .unwrap();
+        assert_eq!(taken.collisions, ["Dest/pic.png"]);
+        assert!(vault.apply_folder(&taken).is_err());
+        unchanged(root.path());
+
+        let plan = vault
+            .plan_folder(movement("Assets/pic.png", "Assets/sea.png"))
+            .unwrap();
+        fs::write(root.path().join("Assets/pic.png"), b"edited elsewhere").unwrap();
+        assert!(vault.apply_folder(&plan).is_err());
+        assert_eq!(
+            fs::read(root.path().join("Assets/pic.png")).unwrap(),
+            b"edited elsewhere"
+        );
+        assert_eq!(
+            fs::read(root.path().join("Home.md")).unwrap(),
+            EMBED.as_bytes()
+        );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn an_interrupted_picture_move_rolls_back() {
+        for (point, target) in [
+            ("folder_link_written", "Dest/pic.png"),
+            ("folder_case_staged", "Assets/PIC.png"),
+            ("folder_renamed", "Dest/pic.png"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().join("vault");
+            let state = directory.path().join("state");
+            fs::create_dir(&root).unwrap();
+            fs::create_dir(&state).unwrap();
+            pictures(&root);
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "folders::tests::folder_crash_driver",
+                    "--nocapture",
+                ])
+                .env("PKM_FOLDER_CRASH_ROOT", directory.path())
+                .env("PKM_FOLDER_CRASH_FROM", "Assets/pic.png")
+                .env("PKM_FOLDER_CRASH_TARGET", target)
+                .env("PKM_TEST_CRASH_AT", point)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains(&format!("aborting at crash point {point}")),
+                "{stderr}"
+            );
+            let vault = Vault::open_with_batch_state(&root, &state).unwrap();
+            vault.recover_folder_operations().unwrap();
+            assert!(vault.exact_file(target).unwrap().is_none());
+            unchanged(&root);
         }
     }
 }

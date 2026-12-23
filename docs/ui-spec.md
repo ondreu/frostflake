@@ -86,7 +86,7 @@ event itself (the canvas, tasks).
 | Collapse | Sidebar becomes a rail of icons. |
 | **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). In an object notebook the one **New** button opens a list of types, each with a line about what it holds, then a table, a drawing, a canvas and **New type**. |
 | Home button (Hearth / Quick access) | Exactly one button beside Search, chosen in Settings → Workspace: Hearth by default, or Quick access when selected. It opens that home; the other is not offered as a second shortcut. Quick access itself holds recent notes and a searchable file and command list, and Ctrl/⌘ K still opens its command palette from any workspace. |
-| Search (magnifier) | Opens Deep search with vault filters. The native local model supplies semantic ranking when available. Browser semantic search is planned. |
+| Search (magnifier) | Opens Deep search ("Search" below). |
 | Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
 | Tasks | The tasks view, with the open count. |
 | Daily | Today's daily note; its title says the date. |
@@ -320,6 +320,41 @@ under the box and is still there after a look elsewhere.
 Agents capture with the MCP tool `capture` and read the rules with
 `vault_rules`.
 
+### Search
+
+Decided with the user on December 23, 2026.
+
+**One search.** The field on Hearth, the switcher (Ctrl/⌘ K, Quick access), the
+phone and Deep search ask the same index and list the same notes in the same
+order. One row is one note, with its folder or type, and the passage that
+matched with the words marked. A click opens the note at that passage; a note
+found by its name or a property opens at its beginning.
+
+**What it searches.** Names, headings, text, tags and properties. `#tag` and
+`key:value` (`key:"two words"`) narrow it and mix with words. Accents and case
+do not matter, and the last word may be unfinished. When no note has every
+word, those with some of them follow under **Has some of the words**.
+
+**Deep search.** A field, how to search (**Words and meaning**, **Words**,
+**Meaning**), and filters for type, tag, folder and date (changed or created;
+the last days, this year or a range). The filters offer what the vault has,
+with counts. Results stand under **Found by words** or **Found by meaning**, so
+it is always plain which it was. It searches while one types.
+
+**Hearth** shows its results in a window of up to 720 by 640 pixels over the
+cards, which do not move.
+
+**The model.** Search by meaning needs a small model on the device. Deep search
+offers it once, saying what it is for, how big it is and that nothing leaves
+the device. **Not now** is remembered; choosing Meaning shows the offer again.
+The download shows progress, can be stopped, and is used only when its SHA-256
+is the pinned one. Settings → Search shows its state and size and removes it.
+Everything else works without it. A web session on another's computer has no
+model, as nothing may be stored there.
+
+**Large vaults.** Typing never waits for the search. While notes are still
+being read, results come from what is read and a line says how many remain.
+
 ### Tasks
 
 Decided with the user on December 22, 2026; the journey and its reasons are in
@@ -408,7 +443,8 @@ days, Today and the Editor/Outliner switch.
   wheel, a drag or a swipe only looks. The month is that of the day in the
   middle. Pressing a day opens it.
 - **Editor** (default): one day.
-- **Outliner** (optional, Settings → Daily notes): every daily note in one
+- **Outliner** (optional, Settings → Daily notes; one toolbar over the column,
+  for the day written in): every daily note in one
   column, newest on top, each day editable in place.
 - **Carry-over** (optional, off by default): unfinished tasks of the last
   daily note are copied into today's note when it is created.
@@ -613,7 +649,9 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   Trash and Sync.
 - **Explorer**: the tree with Files / Tags / Databases at the bottom. New
   folder, base, drawing and import are in More. A long press opens a row's
-  actions in a sheet. An object notebook shows its types as tiles with counts;
+  actions in a sheet. Every file can be renamed, moved and deleted, a picture
+  or a PDF like a note: links, properties and canvas cards follow it, Undo
+  brings it back, and Trash lists it. An object notebook shows its types as tiles with counts;
   kinds without a file are folded. A type's list has "New <type>" at the bottom.
 - **Note**: the title appears in the top line once it has scrolled away,
   beside the save and sync state. The bottom bar has Back, AI (Search while no
@@ -632,7 +670,8 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
 - **AI on a note**: a sheet with the note attached; Full screen goes to the AI
   screen and back returns to the note. Changes still ask first.
 - **Search**: the field is on the keyboard and the best result right above it;
-  one row per note, matches marked, then commands (`/` lists them all).
+  one row per note, matches marked, then commands (`/` lists them all). The
+  filter button opens Deep search with what was typed.
 - **Add**: with an Inbox, quick capture in one field; unsent text stays on the
   device until it is saved. Below it, the other things to create. Without an
   Inbox the button opens that list.

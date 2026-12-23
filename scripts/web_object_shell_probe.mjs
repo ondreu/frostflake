@@ -290,7 +290,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
       await page.getByRole("combobox").last().fill("Byte check");
       const option = page.getByRole("option", { name: /Byte check/ }).first();
       await option.waitFor();
-      assert.equal(await option.locator("[data-object-type]").textContent(), "Task", `${label}: switcher shows the type`);
+      assert.equal(await option.locator(".found-where").textContent(), "Task", `${label}: switcher shows the type`);
       await page.getByRole("combobox").last().fill("Task");
       await page.waitForTimeout(300);
       assert.equal(await page.locator('li[role="option"][title^="Templates/"]').count(), 0, `${label}: no templates in the switcher`);

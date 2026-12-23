@@ -10,7 +10,7 @@ export type PageGroup = { id: string; name: string; pages: readonly string[] };
 
 export const PAGE_GROUPS: readonly PageGroup[] = [
   { id: "look", name: t("settings.group.look", "Look & writing"), pages: ["appearance", "workspace", "editor"] },
-  { id: "notes", name: t("settings.group.notes", "Notes"), pages: ["daily", "tasks", "inbox", "objects", "files"] },
+  { id: "notes", name: t("settings.group.notes", "Notes"), pages: ["daily", "tasks", "inbox", "objects", "files", "search"] },
   { id: "vault", name: t("settings.group.vault", "This vault"), pages: ["vault", "sync", "safety"] },
   { id: "privacy", name: t("settings.group.privacy", "AI & privacy"), pages: ["ai", "privacy"] },
   { id: "other", name: t("settings.group.other", "More"), pages: [] },
@@ -40,7 +40,7 @@ const vault = t("settings.scope.vault", "Saved in this vault");
 /** Where a page's settings are kept; a page whose cards differ says it on the cards. */
 export const PAGE_SCOPE: Readonly<Record<string, string>> = {
   appearance: device, workspace: device, editor: device, files: device,
-  ai: device,
+  ai: device, search: device,
   objects: vault,
 };
 export const SCOPE = { device, vault } as const;
@@ -114,6 +114,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "ai", label: t("ai.searcher", "Search service"), words: "tavily exa searxng duckduckgo key" },
   { page: "ai", label: t("ai.typing", "Show it writing in the note"), words: "cursor caret animation" },
   { page: "ai", label: t("ai.attach", "Send the open note"), words: "attach context share" },
+  { page: "search", label: t("searchModel.model", "Search model"), words: "meaning semantic local download remove embedding similar deep search" },
   { page: "privacy", label: t("settings.loadRemote", "Load remote content (images and web embeds)"), words: "internet tracking youtube external" },
   { page: "privacy", label: t("artifactPermissions.askAgain", "Ask again when code changes"), words: "artifact permissions grants" },
   { page: "about", label: t("settings.about.source", "Source code"), words: "github license agpl" },

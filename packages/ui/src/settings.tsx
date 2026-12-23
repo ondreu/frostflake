@@ -102,7 +102,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", lightTheme: "", darkTheme: "", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, ...DEFAULT_DATE_FORMATS, bodySize: 15, lineWidth: 760,
-  density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side", objectProperties: "below",
+  density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "below", objectProperties: "below",
   home: "hearth", hearthAmbient: true,
   noteFont: "sans", lineSpacing: "normal", blockSpacing: "normal", caretBlink: "soft", caretMotion: "smooth", spellcheck: true, reduceMotion: false,
   canvasWheel: "scroll",
@@ -117,6 +117,8 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 const KEY = "pkm-settings";
+/** The default place of properties has moved below the title on this device. */
+const PROPERTIES_BELOW = "pkm-properties-below";
 
 const NOTE_FONTS: Record<string, string> = {
   serif: 'Charter, "Iowan Old Style", Georgia, "Noto Serif", "Liberation Serif", serif', mono: "var(--font-mono)",
@@ -132,6 +134,8 @@ function load(defaults: Partial<Settings>): Settings {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
     if (saved && typeof saved === "object") {
       const { desktopHome, phoneHome, ...preferences } = saved;
+      // Every setting is written together, so an old "side" says nothing about a choice. It moves below once; what is picked after that stays.
+      if (!localStorage.getItem(PROPERTIES_BELOW) && preferences.propertyPlacement === "side") preferences.propertyPlacement = "below";
       const home = [preferences.home, desktopHome, phoneHome].find((value) => value === "hearth" || value === "quick");
       return { ...base, ...preferences, home: home ?? base.home };
     }
@@ -228,6 +232,7 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
   useEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(settings));
+      localStorage.setItem(PROPERTIES_BELOW, "1");
       window.dispatchEvent(new Event("pkm-settings-changed"));
     } catch { /* private mode: not kept */ }
   }, [settings]);

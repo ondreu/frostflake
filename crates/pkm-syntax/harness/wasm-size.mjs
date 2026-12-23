@@ -38,15 +38,17 @@ const WEB_BROTLI_CAP = 570_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);
+// The model runtime is some 20 MB; quality 11 takes minutes on it and 9 seconds.
+const quality = basename(path) === "pkm_model.wasm" ? 9 : 11;
 const brotli = brotliCompressSync(bytes, {
   params: {
     [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_GENERIC,
-    [constants.BROTLI_PARAM_QUALITY]: 11,
+    [constants.BROTLI_PARAM_QUALITY]: quality,
   },
 });
 const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length;
 const report = [
-  "| Release module | Raw bytes | Brotli bytes (quality 11) | WASM imports |",
+  `| Release module | Raw bytes | Brotli bytes (quality ${quality}) | WASM imports |`,
   "| --- | ---: | ---: | ---: |",
   `| ${basename(path)} | ${bytes.length} | ${brotli.length} | ${imports} |`,
 ].join("\n");
@@ -137,7 +139,14 @@ const ATTACHMENTS_BROTLI_CAP = 95_000;
 // 387,098 Brotli bytes, fetched only when someone previews an import. The
 // cap is that plus ~5%. WEB_BROTLI_CAP above is unchanged.
 const IMPORT_BROTLI_CAP = 407_000;
+// The runtime of the local embedding model (tract and the tokenizer). It is not
+// part of the app: it is fetched only after someone chose to download the model
+// for search by meaning, and the size they are told includes it. Measured in a
+// session container on December 23, 2026: about 3.02 MB at quality 9. The cap is
+// that plus ~5%, so the download can not grow unseen.
+const MODEL_BROTLI_CAP = 3_180_000;
 const CAPS = {
+  "pkm_model.wasm": MODEL_BROTLI_CAP,
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,

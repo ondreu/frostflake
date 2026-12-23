@@ -1,12 +1,14 @@
 import type { BulkChange, BulkPlan, ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
 import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
-import { noteSearch } from "./note-search.ts";
+import { noteSearch, noticing } from "./note-search.ts";
+import { searchModel } from "./search-model.ts";
+import { removeVectors } from "./search-vectors.ts";
+import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { noteTexts } from "./note-texts.ts";
-import { LARGE_VAULT } from "./vault-questions.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type VaultRules } from "../../../packages/ui/src/host.ts";
-import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
+import { loadSheets, localNow, modelRuntime, type Core, type DetectionRequest } from "./core.ts";
 import { DEFAULT_RETENTION } from "./snapshots.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { convertLine, recoverConversion } from "./convert-task.ts";
@@ -878,7 +880,7 @@ const RELEASE_AFTER_MS = 60_000;
 
 /** A note host backed by browser storage and the shared core compiled to WebAssembly. */
 export function browserHost(
-  core: Core, store: NoteStore, onWrite: () => void = () => {}, attachments: AttachmentSource = {},
+  core: Core, files: NoteStore, onWrite: () => void = () => {}, attachments: AttachmentSource = {},
   pendingSync?: () => {
     pendingConflicts(): Promise<PendingConflict[]>;
     resolvePending(path: string, choice: string): Promise<boolean>;
@@ -892,6 +894,20 @@ export function browserHost(
   /** Private local history, opened per vault; null in the server session. */
   snapshots: WebSnapshotStore | null = null,
 ): NoteHost {
+  // What is written here must be found by the next search.
+  const store = noticing(files, () => desk.stale());
+  const desk = noteSearch(files, draftVaultId);
+  const model = draftVaultId === null ? null : searchModel(desk, draftVaultId, {
+    runtime: modelRuntime(),
+    start: () => new Worker(new URL("./model-worker.ts", import.meta.url), { type: "module" }),
+    forget: removeVectors,
+    // One each on a phone or a small laptop: reading must not be felt.
+    workers: (navigator.hardwareConcurrency ?? 2) >= 8 ? 2 : 1,
+  });
+  // The vault is read ahead, so that the first search has its answer.
+  if (draftVaultId !== null && typeof Worker !== "undefined") setTimeout(() => void desk.search(searchRequest("")).catch(() => undefined), 0);
+  // A model that is here reads the notes on its own, once the vault is open.
+  if (model) setTimeout(() => void model.status().catch(() => undefined), 3_000);
   /**
    * The persistent draft side store (WEX-01/WEX-02), opened lazily beside
    * the vault store and never inside it. Null in server mode, whose
@@ -961,9 +977,6 @@ export function browserHost(
     return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
   };
   const allNotes = noteTexts(store);
-  const searchAside = store.sharedByName ? noteSearch(store.name) : null;
-  /** Once large, a vault is not counted again for each question. */
-  let large = false;
   type NoteTasks = { path: string; revision: string; tasks: VaultTask[]; properties?: Record<string, unknown> };
   /** Tasks by note, read again only when the note or the filter tag changed. */
   const taskCache = new Map<string, NoteTasks & { filter: string }>();
@@ -1370,10 +1383,25 @@ export function browserHost(
       // The same link plan the desktop batch move applies, planned by the
       // shared core over the store's notes: every inbound link is
       // rewritten in its own style, or nothing is written.
+      // A sheet, base, canvas or drawing is no note: it moves as a folder of
+      // one file does, with the links and canvas cards that lead to it.
+      if (!/\.md$/i.test(path) && folders.planFolder && folders.moveFolder) {
+        // The answer is a text; a picture is refused before anything moves, not after.
+        await store.read(path);
+        const plan = await folders.planFolder({ kind: "move", path, new_path: newPath });
+        const [{ revision: current }] = plan.entries;
+        if (current !== revision) throw { kind: "conflict", current_revision: current };
+        if (plan.collisions.length > 0) throw failed("exists", `${newPath} already exists.`);
+        if (plan.problems.length > 0) {
+          const problem = plan.problems[0];
+          throw failed("link_problems", `The file could not be moved: a link in ${problem.path || "a note"} cannot keep its meaning (${problem.reason}).`);
+        }
+        await folders.moveFolder(plan);
+        const done = await store.read(newPath);
+        return snapshot(newPath, done.bytes, done.revision);
+      }
       const { notes, files } = await vaultForMove();
-      // A saved base, sheet or drawing is a vault file but not a note: it has
-      // no Markdown links to rewrite. Rename it with the same revision check,
-      // so the Explorer's inline rename works on every file it shows.
+      // A store without folder writes renames the file alone.
       if (!notes.some((note) => note.path === path) && files.includes(path)) {
         const current = await store.read(path);
         if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
@@ -1525,11 +1553,9 @@ export function browserHost(
       for (const entry of raw) {
         const resolved = await resolveTrash(entry.trashPath, entry.name, entry.deletedAtMs);
         if (!resolved.originalPath) continue;
-        let revision = "";
-        try {
-          revision = (await store.read(entry.trashPath)).revision;
-        } catch { continue; }
-        out.push({ ...resolved, revision });
+        // By its bytes: a picture has no text the core could read.
+        const bytes = await store.readBytes(entry.trashPath).catch(() => null);
+        if (bytes) out.push({ ...resolved, revision: await sha256(bytes) });
       }
       return out;
     },
@@ -1540,11 +1566,15 @@ export function browserHost(
       const meta = await trashMetaFor(trashPath);
       const originalPath = meta?.original_path ?? originalPathFor(trashPath);
       if (!originalPath) throw failed("invalid_trash_path", "That file is not in the trash.");
-      const taken = await store.list();
-      const target = restoreTargetFor(originalPath, taken);
+      // Folders take a name too; not every store refuses a file in the place of one.
+      const nodes = store.withFolders ? await store.withFolders((session) => session.inventory())
+        : (await store.list()).map((path) => ({ path, directory: false }));
+      const target = restoreTargetFor(originalPath, nodes.map(({ path }) => path));
+      const blocked = nodes.find(({ path, directory }) => !directory && target.toLowerCase().startsWith(`${path.toLowerCase()}/`));
+      if (blocked) throw failed("restore_failed", `The file could not be restored: ${blocked.path} is in the place of its folder.`);
       const isTaken = target !== originalPath;
       try {
-        await store.renameIf(trashPath, target, core.revision(bytes));
+        await store.renameIf(trashPath, target, await sha256(bytes));
       } catch (error) {
         throw failed("restore_failed", `The note could not be restored: ${describe(error)}`);
       }
@@ -1560,7 +1590,7 @@ export function browserHost(
       const bytes = await store.readBytes(trashPath);
       if (!bytes) throw failed("not_found", "That trashed file is gone.");
       try {
-        await store.removeIf(trashPath, core.revision(bytes));
+        await store.removeIf(trashPath, await sha256(bytes));
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted forever: ${describe(error)}`);
       }
@@ -1588,14 +1618,9 @@ export function browserHost(
         .filter((path) => /\.(md|base|csv|canvas|excalidraw|artifact\.html)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
         .sort();
     },
-    async search(query, criteria, cursor) {
-      if (searchAside && (large ||= (await store.list()).length > LARGE_VAULT)) {
-        const page = await searchAside(query, criteria ?? null, cursor ?? null, 20);
-        if (page) return page;
-      }
-      const notes = await allNotes();
-      return core.search(notes, query, criteria ?? null, cursor ?? null, 20);
-    },
+    search: (query, criteria, cursor, recent) => desk.search(searchRequest(query, criteria, cursor, recent)),
+    searchChoices: () => desk.choices(),
+    ...(model ? { searchModel: model } : {}),
     async tagNotes(tag) {
       const notes = (await allNotes()).map(({ path, source }) => ({ path, source }));
       try {

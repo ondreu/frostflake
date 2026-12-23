@@ -170,7 +170,7 @@ async function notebook(page, name) {
 }
 /** The shortcut does nothing until the app has drawn itself. */
 async function palette(page) {
-  const box = page.getByPlaceholder("Type a file name");
+  const box = page.getByPlaceholder("Search names, text, #tags, key:value");
   await eventually(async () => {
     if (await box.isVisible()) return true;
     await page.keyboard.press("Control+k");
@@ -180,7 +180,7 @@ async function palette(page) {
 }
 async function command(page, name, option) {
   await palette(page);
-  await page.getByPlaceholder("Type a file name").fill(`/${name}`);
+  await page.getByPlaceholder("Search names, text, #tags, key:value").fill(`/${name}`);
   await page.getByRole("option", { name: option }).first().click();
 }
 async function workspace(page) {
@@ -450,7 +450,7 @@ const places = [
       const ws = await workspace(page);
       for (let n = 1; n <= 8; n++) { await send(ws, `Message number ${n}`); await answered(ws, `I heard: Message number ${n}`); }
       await palette(page);
-      await page.getByPlaceholder("Type a file name").fill("Plan");
+      await page.getByPlaceholder("Search names, text, #tags, key:value").fill("Plan");
       await page.getByRole("option", { name: /Plan/ }).first().click();
       const dock = page.locator(".agent-dock");
       await dock.waitFor();

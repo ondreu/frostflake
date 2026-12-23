@@ -6705,7 +6705,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview moving or deleting a folder tree. Returns entries, link edits, problems, collisions, and revision.",
+        description = "Preview moving or deleting a folder tree, or one file that is no note (a picture, a PDF). Returns entries, link edits, problems, collisions, and revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_folder(

@@ -72,7 +72,7 @@ try {
   await page.waitForFunction(() => window.pkmSpike);
 
   await page.keyboard.press("Control+k");
-  await page.locator("dialog.switcher input[aria-label='File name']").fill("Notes/Small.md");
+  await page.locator("dialog.switcher input[aria-label='Find a note']").fill("Notes/Small.md");
   await page.keyboard.press("Enter");
   await page.locator('.note-header[data-path="Notes/Small.md"]').waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null);

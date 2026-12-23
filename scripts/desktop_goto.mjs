@@ -21,7 +21,7 @@ export const SHORTCUT_SCRIPT =
   "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }))";
 /** The switcher's dialog only carries `open` after its own mount effect. */
 export const SWITCHER_OPEN_SCRIPT =
-  "return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")";
+  "return !!document.querySelector(\"dialog.switcher[open] input[aria-label='Find a note']\")";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** Navigation can replace the document between WebDriver commands. */

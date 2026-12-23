@@ -19,7 +19,7 @@
   color: var(--hearth-ink);
 }
 .hearth[data-glacier="true"] {
-  --hearth-canvas: #e8e4de;
+  --hearth-canvas: var(--color-canvas);
   --hearth-surface: #fffaf2;
   --hearth-border: #bcae9e;
   --hearth-boundary: #887464;
@@ -27,7 +27,7 @@
   --hearth-muted: #665244;
   --hearth-ember: #94451e;
   --hearth-on-ember: #fffaf2;
-  --hearth-tint: #e3a15c17;
+  --hearth-tint: #f0964a40;
 }
 .hearth[data-glacier="true"][data-dark="true"] {
   --hearth-canvas: var(--color-canvas);
@@ -206,9 +206,13 @@
 .hearth .switcher-anchored .switcher-field input:focus-visible { outline: none; }
 .hearth .switcher-anchored .switcher-results {
   position: absolute;
-  inset: calc(100% + 7px) 0 auto;
+  inset-block-start: calc(100% + 7px);
+  inset-inline-start: 50%;
   z-index: 2;
-  max-height: min(245px, 35vh);
+  /* Wider than the field: a name, its folder and two lines of the passage. */
+  width: min(720px, calc(100vw - 2 * var(--panel-gap)));
+  max-height: min(640px, 72vh);
+  translate: -50% 0;
   overflow: auto;
   padding: var(--space-2);
   border: 1px solid var(--hearth-border);
