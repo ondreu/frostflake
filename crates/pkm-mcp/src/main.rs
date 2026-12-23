@@ -1927,6 +1927,16 @@ struct MoveNote {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct FindBrokenLinks {
+    /// Only notes and canvases under this folder; the whole vault without it.
+    folder: Option<String>,
+    /// next_cursor of the previous page.
+    cursor: Option<String>,
+    /// Links per page (default 50, at most 200).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct CreateBase {
     /// Path of the new file, relative to the vault root, ending in .base.
     /// Its folder must exist and the path must be free.
@@ -5265,6 +5275,27 @@ impl Server {
             Err(error) => vault_result(Err::<Value, _>(error)),
         };
         if dry_run { result } else { self.written(result) }
+    }
+
+    #[tool(
+        description = "Find broken links: wikilinks, embeds, relative Markdown links and canvas file cards that name no file, resolved as Obsidian resolves them. Each has the file holding it (path), the link as written, its target, line and byte range, ordered by path and position, a page at a time (limit 50 by default, at most 200; pass next_cursor to continue), with total for all pages. folder restricts which notes are checked, not where their links may lead. Links into folders this client may not read are listed too. Headings and block anchors are not checked. Read-only; fix a link with edit_note.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn find_broken_links(
+        &self,
+        Parameters(input): Parameters<FindBrokenLinks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.broken_links(
+                input.folder.as_deref(),
+                input.cursor.as_deref(),
+                input.limit.unwrap_or(50).clamp(1, 200),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Broken link task failed", None))?;
+        vault_result(result)
     }
 
     #[tool(

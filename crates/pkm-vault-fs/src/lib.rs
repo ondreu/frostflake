@@ -120,7 +120,9 @@ pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
-pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink, read_window};
+pub use note_info::{
+    Backlink, BrokenLinkPage, NoteMetadata, NoteRange, ResolvedLink, read_window,
+};
 pub use objects::{
     BaseOutcome, ObjectCreate, PROPERTY_TYPES_PATH, RenamePreview, TypeReceipt,
     check_property_type_kind,

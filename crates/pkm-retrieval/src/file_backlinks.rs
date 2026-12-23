@@ -108,6 +108,90 @@ fn resolve(resolver: &LinkResolver, source: &str, link: &Link) -> Option<String>
     None
 }
 
+/// What a Markdown link's target may end in to count as a link to a vault
+/// file, besides the extensions the vault itself holds.
+const LINKED_EXTENSIONS: [&str; 24] = [
+    "md", "csv", "tsv", "canvas", "base", "excalidraw", "html", "txt", "json", "png", "jpg",
+    "jpeg", "gif", "svg", "webp", "pdf", "mp3", "mp4", "m4a", "wav", "webm", "docx", "xlsx",
+    "zip",
+];
+
+/// A link, embed, or canvas file card that names no file of the vault.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct BrokenTarget {
+    /// The note or canvas that holds it.
+    pub path: String,
+    /// The link as written; for a canvas card, its `file` value.
+    pub link: String,
+    pub target: String,
+    /// The line it is on, from 1.
+    pub line: usize,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+/// Finds broken links in notes and canvases against one set of vault files.
+pub struct BrokenLinks {
+    resolver: LinkResolver,
+    files: std::collections::HashSet<String>,
+    extensions: Vec<String>,
+}
+
+impl BrokenLinks {
+    /// `paths` is every vault file the caller may read, attachments included.
+    pub fn new(paths: &[String]) -> Self {
+        let mut extensions: Vec<String> = LINKED_EXTENSIONS.map(str::to_owned).to_vec();
+        extensions.extend(paths.iter().filter_map(|path| {
+            std::path::Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_lowercase)
+        }));
+        extensions.sort();
+        extensions.dedup();
+        Self {
+            resolver: LinkResolver::new(paths.iter().cloned()),
+            files: paths.iter().map(|path| path.to_lowercase()).collect(),
+            extensions,
+        }
+    }
+
+    /// The links of the note `path` that resolve to no file, in order. A
+    /// link within the note and a template placeholder are not broken.
+    pub fn in_note(&self, path: &str, source: &str) -> Vec<BrokenTarget> {
+        let extensions: Vec<&str> = self.extensions.iter().map(String::as_str).collect();
+        metadata::links_to(source, &extensions)
+            .into_iter()
+            .filter(|link| !link.target.is_empty() && !link.target.contains("{{"))
+            .filter(|link| resolve(&self.resolver, path, link).is_none())
+            .map(|link| broken(path, source, link.target, link.start_byte, link.end_byte))
+            .collect()
+    }
+
+    /// The file cards of the canvas `path` whose file is not there, by the
+    /// exact path or one differing only in case. A file that is no canvas
+    /// has none.
+    pub fn in_canvas(&self, path: &str, source: &str) -> Vec<BrokenTarget> {
+        pkm_core::canvas::file_references(source)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|card| !self.files.contains(&card.file.to_lowercase()))
+            .map(|card| broken(path, source, card.file, card.start, card.end))
+            .collect()
+    }
+}
+
+fn broken(path: &str, source: &str, target: String, start: usize, end: usize) -> BrokenTarget {
+    BrokenTarget {
+        path: path.to_owned(),
+        link: source[start..end].to_owned(),
+        target,
+        line: 1 + source[..start].matches('\n').count(),
+        start_byte: start,
+        end_byte: end,
+    }
+}
+
 /// The links from `notes` (`(path, text)`; files that are not `.md` notes are
 /// skipped) to the vault file `target`. `paths` is every vault file the
 /// caller may read, attachments included: link names resolve against them.

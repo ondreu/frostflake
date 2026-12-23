@@ -697,3 +697,72 @@ async fn create_base_and_edit_base_keep_every_other_byte() {
     assert!(after.contains("limit: 5"), "{after:?}");
     assert_eq!(after.replace("    limit: 5\r\n", ""), mine);
 }
+
+#[tokio::test]
+async fn find_broken_links_lists_only_links_that_lead_nowhere() {
+    let note = "\u{feff}# Kniha\r\n[[Here]] ![[pic.png]] [ok](sub/There.md) [[#Kniha]]\r\n[[Pryč]] and ![[gone.pdf]]\r\n[web](https://example.com/x.md) `[[in code]]`\r\n";
+    let board = "{\"nodes\":[{\"id\":\"a\",\"type\":\"file\",\"file\":\"Notes/Here.md\",\"x\":0,\"y\":0,\"width\":1,\"height\":1},{\"id\":\"b\",\"type\":\"file\",\"file\":\"Notes/Old.md\",\"x\":0,\"y\":0,\"width\":1,\"height\":1}],\"edges\":[]}";
+    let fixture = Fixture::new(&[
+        ("Notes/A.md", note),
+        ("Notes/Here.md", "here\n"),
+        ("Notes/sub/There.md", "there\n"),
+        ("Notes/pic.png", "png"),
+        ("Boards/B.canvas", board),
+    ]);
+    let mut client = fixture.client(false).await;
+    let found = client.ok("find_broken_links", json!({})).await;
+    assert_eq!(found["total"], 3, "{found}");
+    let targets: Vec<&str> = found["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| link["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(targets, ["Notes/Old.md", "Pryč", "gone.pdf"]);
+    assert_eq!(found["links"][1]["line"], 3);
+    assert_eq!(found["links"][1]["link"], "[[Pryč]]");
+    assert!(found["next_cursor"].is_null());
+
+    let mut cursor = Value::Null;
+    let mut paged = Vec::new();
+    loop {
+        let mut arguments = json!({"limit": 1});
+        if !cursor.is_null() {
+            arguments["cursor"] = cursor.clone();
+        }
+        let page = client.ok("find_broken_links", arguments).await;
+        assert_eq!(page["total"], 3);
+        paged.extend(page["links"].as_array().unwrap().clone());
+        cursor = page["next_cursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    assert_eq!(paged.as_slice(), found["links"].as_array().unwrap().as_slice());
+
+    let folder = client
+        .ok("find_broken_links", json!({"folder": "Boards"}))
+        .await;
+    assert_eq!(folder["total"], 1);
+    for (arguments, code, name) in [
+        (json!({"folder": "Nowhere"}), "folder_not_found", "Nowhere"),
+        (json!({"cursor": "x"}), "invalid_cursor", "cursor"),
+    ] {
+        assert_eq!(
+            client
+                .refused_naming("find_broken_links", arguments, &[name])
+                .await,
+            code
+        );
+    }
+
+    let mut vault = fixture.vault();
+    vault
+        .set_scopes(Some(FolderScope::new(&["Boards"]).unwrap()), None)
+        .unwrap();
+    let mut scoped = Client::connect(Server::new(vault, false, None, None)).await;
+    let code = scoped
+        .refused_naming("find_broken_links", json!({"folder": "Notes"}), &["Notes"])
+        .await;
+    assert_eq!(code, "out_of_scope");
+}

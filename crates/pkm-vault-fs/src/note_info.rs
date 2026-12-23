@@ -5,6 +5,7 @@ use std::ops::Range;
 use serde::Serialize;
 
 use pkm_retrieval::backlink_context::BacklinkContext;
+use pkm_retrieval::file_backlinks::{BrokenLinks, BrokenTarget};
 use pkm_retrieval::metadata::{self, Frontmatter, Link};
 
 use crate::search::visit_notes;
@@ -172,6 +173,111 @@ impl Vault {
             text: source[lines].to_owned(),
         };
         Ok((note, range))
+    }
+}
+
+/// One page of the broken links of the vault or a folder of it.
+#[derive(Debug, Serialize)]
+pub struct BrokenLinkPage {
+    pub links: Vec<BrokenTarget>,
+    /// Every broken link found under the folder, on all pages.
+    pub total: usize,
+    /// Pass back to get the next page; absent on the last.
+    pub next_cursor: Option<String>,
+}
+
+impl Vault {
+    /// The links and canvas cards under `folder` (the whole vault without
+    /// one) that name no file this client can read, by note path and
+    /// position, `limit` to a page. Targets resolve as Obsidian resolves
+    /// them, against every readable file.
+    pub fn broken_links(
+        &self,
+        folder: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<BrokenLinkPage, VaultError> {
+        let after = cursor
+            .map(|cursor| {
+                let (byte, path) = cursor.split_once(':').ok_or(VaultError::InvalidCursor)?;
+                let byte: usize = byte.parse().map_err(|_| VaultError::InvalidCursor)?;
+                Ok::<_, VaultError>((path.to_owned(), byte))
+            })
+            .transpose()?;
+        let files = self.list_files()?;
+        let folder = folder.unwrap_or("").trim_matches('/');
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        if !prefix.is_empty() && !files.iter().any(|path| path.starts_with(&prefix)) {
+            if !self.can_read_path(folder) {
+                return Err(VaultError::OutOfScope);
+            }
+            if !self
+                .root
+                .symlink_metadata(folder)
+                .is_ok_and(|metadata| metadata.is_dir())
+            {
+                return Err(VaultError::Attachment {
+                    code: "folder_not_found",
+                    message: format!("the folder {folder:?} does not exist"),
+                });
+            }
+        }
+        let finder = BrokenLinks::new(&files);
+        let mut links = Vec::new();
+        let mut total = 0;
+        let mut more = false;
+        for path in files.iter().filter(|path| path.starts_with(&prefix)) {
+            let extension = std::path::Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_ascii_lowercase);
+            let canvas = match extension.as_deref() {
+                Some("md") => false,
+                Some("canvas") => true,
+                _ => continue,
+            };
+            let (directory, name) = self.movable_location(std::path::Path::new(path))?;
+            let Some(parsed) = self.cached_note_links(&directory, name, path)? else {
+                continue;
+            };
+            let found = if canvas {
+                finder.in_canvas(path, &parsed.source)
+            } else {
+                finder.in_note(path, &parsed.source)
+            };
+            total += found.len();
+            for link in found {
+                // Pages are cut by position, so a later change to another
+                // note does not shift them.
+                let seen = after.as_ref().is_some_and(|(at, byte)| {
+                    (link.path.as_str(), link.start_byte) <= (at.as_str(), *byte)
+                });
+                if seen {
+                    continue;
+                }
+                if links.len() < limit {
+                    links.push(link);
+                } else {
+                    more = true;
+                }
+            }
+        }
+        let next_cursor = more
+            .then(|| {
+                links
+                    .last()
+                    .map(|link: &BrokenTarget| format!("{}:{}", link.start_byte, link.path))
+            })
+            .flatten();
+        Ok(BrokenLinkPage {
+            links,
+            total,
+            next_cursor,
+        })
     }
 }
 
