@@ -1161,7 +1161,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   color: var(--color-text-secondary); font-size: var(--type-meta); }
 .grid-column-description output { margin-inline-start: auto; }
 .markdown-grid .sheet-grid tr.sheet-head td:has(.grid-column-trigger) { padding-inline-end: var(--space-10); }
-.markdown-grid .sheet-grid .grid-column-trigger { position: absolute; inset: 3px 4px 3px auto; min-height: 0; display: inline-flex; align-items: center; justify-content: center;
+.markdown-grid .sheet-grid .grid-column-trigger { position: absolute; inset: 3px 4px 3px auto; height: auto; display: inline-flex; align-items: center; justify-content: center;
   min-width: 24px; min-height: 0; padding: 0 var(--space-1); gap: var(--space-1); background: var(--color-surface);
   color: var(--color-text-secondary); border: 1px solid var(--color-border); box-shadow: none; border-radius: var(--radius-control); }
 .grid-column-trigger .icon { width: 12px; height: 12px; }

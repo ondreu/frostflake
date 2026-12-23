@@ -110,6 +110,8 @@ async function swipe(page, from, to) {
 }
 
 await check("typing shows in the cell and in the bar, and there is no Edit button", desktop, file, lines(...start), async (page, shot) => {
+  const [button, head] = [await page.locator(".grid-column-trigger").first().boundingBox(), await cell(page, "A1").boundingBox()];
+  assert.ok(button.y >= head.y && button.y + button.height <= head.y + head.height, "the column button fits its cell");
   await cell(page, "A3").click();
   await page.keyboard.type("Fan2");
   assert.equal(await cell(page, "A3").locator("input").inputValue(), "Fan2");
