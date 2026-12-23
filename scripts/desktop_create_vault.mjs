@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The user's create-vault path: create a vault from inside an already open
 // vault (Settings → Vault → Switch vault… → New notebook) with the
-// organization customized to para/1/2, both with starter content on and off,
+// organization customized to para/1/2, without example files,
 // plus the same create from the welcome screen. Extra parents cover a
 // symlinked path, a non-ASCII folder and an already synced open vault.
 //
@@ -107,7 +107,7 @@ async function launch({ pick, vault, extraArgs = [], extraEnv = [], binary = des
   return new Window(session);
 }
 
-async function create(window, { name, starter, fromWelcome = false }) {
+async function create(window, { name, fromWelcome = false }) {
   if (!fromWelcome) {
     await window.click(await window.css(".side-foot button[aria-label='Settings']"));
     await window.click(await window.find("xpath",
@@ -122,30 +122,21 @@ async function create(window, { name, starter, fromWelcome = false }) {
   await window.click(await window.button("Choose a folder…"));
   await window.until("return document.querySelector('.welcome-location') !== null");
   assert.equal(await window.run("return !!document.querySelector('.welcome-profile, .welcome-slider')"), false);
-  const checked = await window.run("return document.querySelector('.welcome-starter input')?.checked");
-  if (checked !== starter) await window.click(await window.css(".welcome-starter input"));
-  await window.until(`return document.querySelector('.welcome-starter input')?.checked === ${starter}`);
+  assert.equal(await window.run("return !!document.querySelector('form.welcome-card input[type=checkbox]')"), false, "no example files are offered");
   await window.click(await window.button("Create notebook"));
   await window.until(`return document.querySelector('header .subtitle')?.textContent === ${JSON.stringify(name)}`);
 }
 
-async function verify(window, { target, name, starter }) {
+async function verify(window, { target, name }) {
   const seeded = await files(target);
   const marker = JSON.parse(Buffer.from(seeded[".frostflake/notebook.json"], "hex").toString("utf8"));
   assert.deepEqual(marker, { version: 1, kind: "objects" });
-  if (starter) {
-    assert.ok(seeded["Notes/Start here.md"], `starter note in ${target}: ${Object.keys(seeded)}`);
-    assert.ok(seeded["Templates/Person.md"], `object type definitions in ${target}`);
-    assert.ok(Object.keys(seeded).some((path) => path.startsWith("Daily/")), `daily note in ${target}`);
-    const layout = JSON.parse(Buffer.from(seeded[".frostflake/home/layout.json"], "hex").toString("utf8"));
-    assert.deepEqual(layout.cards.map(({title}) => title), ["Tasks", "Notes", "Quick capture", "Daily note"]);
-    for (const { id } of layout.cards) assert.ok(seeded[`.frostflake/home/cards/${id}.html`]);
-    await window.until("return document.querySelectorAll('.hearth .hearth-card').length === 4");
-  } else {
-    assert.ok(seeded["Templates/Note.md"]);
-    assert.ok(Object.keys(seeded).every((path) => path === ".frostflake/notebook.json" || path === ".obsidian/types.json"
-      || path.startsWith("Templates/") || path.startsWith("Views/")), "starter content off keeps only notebook definitions");
-  }
+  assert.ok(seeded["Templates/Note.md"] && seeded["Templates/Person.md"], `object type definitions in ${target}`);
+  assert.ok(Object.keys(seeded).every((path) => /^(\.frostflake|\.obsidian|Templates|Views)\//.test(path)), `no example files in ${target}: ${Object.keys(seeded)}`);
+  const layout = JSON.parse(Buffer.from(seeded[".frostflake/home/layout.json"], "hex").toString("utf8"));
+  assert.deepEqual(layout.cards.map(({title}) => title), ["Tasks", "Notes", "Quick capture", "Daily note"]);
+  for (const { id } of layout.cards) assert.ok(seeded[`.frostflake/home/cards/${id}.html`]);
+  await window.until("return document.querySelectorAll('.hearth .hearth-card').length === 4");
   const canonical = await realpath(target);
   const current = await window.invoke("current_vault");
   assert.equal(current.ok?.path && await realpath(current.ok.path), canonical, JSON.stringify(current));
@@ -167,42 +158,42 @@ try {
   await writeFile(join(first, "Kept note.md"), "# Kept\n\nDo not touch this note.\n");
   const keptBefore = await files(first);
 
-  // 1. Starter content ON, from inside the open vault.
+  // 1. From inside the open vault.
   let pick = places;
   let window = await launch({ pick, vault: first });
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Notesa'");
-  const second = join(places, "Created with starter");
-  await create(window, { name: "Created with starter", starter: true });
-  await verify(window, { target: second, name: "Created with starter", starter: true });
+  const second = join(places, "Created first");
+  await create(window, { name: "Created first" });
+  await verify(window, { target: second, name: "Created first" });
   assert.deepEqual(await files(first), keptBefore, "the previously open vault is untouched");
 
-  // 2. Starter content OFF, again from inside an open vault.
+  // 2. Again, from inside the vault just made.
   window = await launch({ pick, vault: second });
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Created with starter'");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Created first'");
   const third = join(places, "Created empty");
-  await create(window, { name: "Created empty", starter: false });
-  await verify(window, { target: third, name: "Created empty", starter: false });
+  await create(window, { name: "Created empty" });
+  await verify(window, { target: third, name: "Created empty" });
 
   // 3. The same create from the welcome screen (no vault named on launch).
   window = await launch({ pick });
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Created empty'");
-  await create(window, { name: "Created from welcome", starter: true });
-  await verify(window, { target: join(places, "Created from welcome"), name: "Created from welcome", starter: true });
+  await create(window, { name: "Created from welcome" });
+  await verify(window, { target: join(places, "Created from welcome"), name: "Created from welcome" });
 
   if (extras) {
     // 4. A symlinked parent path (/home -> /var/home style).
     const link = join(workspace, "home");
     await symlink(places, link, "dir");
     window = await launch({ pick: link, vault: third });
-    await create(window, { name: "Through symlink", starter: true });
-    await verify(window, { target: join(link, "Through symlink"), name: "Through symlink", starter: true });
+    await create(window, { name: "Through symlink" });
+    await verify(window, { target: join(link, "Through symlink"), name: "Through symlink" });
 
     // 5. A non-ASCII parent folder.
     const accented = join(workspace, "Stažené");
     await mkdir(accented);
     window = await launch({ pick: accented, vault: third });
-    await create(window, { name: "Non ASCII parent", starter: false });
-    await verify(window, { target: join(accented, "Non ASCII parent"), name: "Non ASCII parent", starter: false });
+    await create(window, { name: "Non ASCII parent" });
+    await verify(window, { target: join(accented, "Non ASCII parent"), name: "Non ASCII parent" });
 
     // 6. An XDG Videos folder reached through a symlinked /home-style prefix.
     const realHome = join(workspace, "realhome");
@@ -211,8 +202,8 @@ try {
     await symlink(realHome, join(workspace, "xdg-home"), "dir");
     const viaHome = join(workspace, "xdg-home", "Videos");
     window = await launch({ pick: viaHome, vault: third, extraEnv: [["XDG_VIDEOS_DIR", videos]] });
-    await create(window, { name: "Videos via home", starter: true });
-    await verify(window, { target: join(viaHome, "Videos via home"), name: "Videos via home", starter: true });
+    await create(window, { name: "Videos via home" });
+    await verify(window, { target: join(viaHome, "Videos via home"), name: "Videos via home" });
 
     // 7. The same flow through a FUSE-mounted AppImage, when one is supplied
     // and the host actually exposes /dev/fuse. The headless rig has neither,
@@ -225,13 +216,13 @@ try {
       }
       if (await access("/dev/fuse").then(() => true, () => false)) {
         window = await launch({ pick: places, vault: first, binary: appImage });
-        await create(window, { name: "FUSE AppImage", starter: true });
-        await verify(window, { target: join(places, "FUSE AppImage"), name: "FUSE AppImage", starter: true });
+        await create(window, { name: "FUSE AppImage" });
+        await verify(window, { target: join(places, "FUSE AppImage"), name: "FUSE AppImage" });
       }
     }
   }
 
-  console.log(`Desktop create-vault checks passed: from an open vault with starter on and off, `
+  console.log(`Desktop create-vault checks passed: from an open vault, twice, `
     + `from the welcome screen${extras ? ", through symlinked, non-ASCII and XDG Videos parents" : ""}.`);
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});

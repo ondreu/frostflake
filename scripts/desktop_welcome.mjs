@@ -162,9 +162,7 @@ try {
   await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   // The new vault is seeded from the shared core plan (T6): every file the
   // plan names is on disk with the plan's bytes. The plan itself is checked
-  // byte for byte in the Rust tests; here the date is the machine's today,
-  // so the comparison is against the plan for today (read back from the
-  // daily note the seed wrote).
+  // byte for byte in the Rust tests.
   {
     const seeded = await files(target);
     const expectedPaths = [
@@ -178,17 +176,11 @@ try {
       "Views/Notes.base", "Views/People.base", "Views/Projects.base", "Views/Meetings.base",
       "Views/Books.base", "Views/Ideas.base", "Views/Tasks.base",
       "Views/Inbox.base", "Views/Daily.base", "Views/Files.base",
-      "Notes/Start here.md", "Inbox/Welcome capture.md", "Projects/Atlas.md",
-      "People/Ada Example.md", "Tasks/Plan the week.md",
     ];
     assert.deepEqual(
-      Object.keys(seeded).filter((path) => !path.startsWith("Daily/")).sort(),
+      Object.keys(seeded).sort(),
       expectedPaths.sort(),
     );
-    const startHere = Buffer.from(seeded["Notes/Start here.md"], "hex").toString("utf8");
-    assert.ok(startHere.includes("Welcome to your new vault"), "starter note seeded");
-    const dailyPath = Object.keys(seeded).find((path) => path.startsWith("Daily/"));
-    assert.match(dailyPath, /^Daily\/\d{4}-\d{2}-\d{2}\.md$/, "today's daily note seeded");
     assert.ok(!seeded[".frostflake/types.json"], "definitions live in templates now");
     for (const name of ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"]) {
       const template = Buffer.from(seeded[`Templates/${name}.md`], "hex").toString("utf8");

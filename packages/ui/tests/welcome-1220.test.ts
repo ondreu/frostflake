@@ -36,14 +36,14 @@ test("Open a folder opens existing Markdown files", () => {
     "opening a folder never seeds or creates a notebook");
 });
 
-test("The create form keeps a name, a location and the starter-notes checkbox", () => {
+test("The create form keeps a name and a location, and offers no example files", () => {
   const welcome = source("welcome.tsx");
   const form = body(welcome, "function CreateVault(", "function WelcomeChoice(");
   assert.match(form, /value=\{name\}/, "the name field stays");
   assert.match(form, /welcome-vaultName|welcome\.vaultName/, "the Name label stays");
   assert.match(form, /welcome-where/, "the desktop location picker stays");
   assert.match(form, /welcome\.createSubmit", "Create notebook"/, "the plain create button stays");
-  assert.match(form, /type="checkbox"/, "Include starter notes stays");
+  assert.doesNotMatch(form, /type="checkbox"|starter/, "a new notebook holds no example files");
   assert.match(form, /host\.onProgress\?\.\("creating"\)/, "creation progress stays");
   assert.match(form, /host\.onProgress\?\.\("error"\)/, "creation failure stays");
 });
@@ -52,7 +52,7 @@ test("Creating a notebook writes the object marker through the shared seed plan"
   const host = readFileSync(new URL("../../../apps/web/src/vault-host.ts", import.meta.url), "utf8");
   assert.match(host, /core\.seedPlan\(today, true,/, "the web host asks for the object seed");
   const rust = readFileSync(new URL("../../../crates/pkm-vault-fs/src/seed.rs", import.meta.url), "utf8");
-  assert.match(rust, /fn seed_object_notebook\(&self, starter_content: bool\)/, "the native host has the object seed");
+  assert.match(rust, /fn seed_object_notebook\(&self, guide: bool\)/, "the native host has the object seed");
 });
 
 test("Welcome renders before core or template WASM is loaded", () => {
@@ -84,4 +84,13 @@ test("The recent notebooks list stays", () => {
   const welcome = source("welcome.tsx");
   assert.match(welcome, /welcome\.recentVaults/, "recent notebooks remain on the welcome screen");
   assert.match(welcome, /className="welcome-vault"/, "each recent notebook opens from the list");
+});
+
+test("The example files are in the Guide only, which is made once and opened after that", () => {
+  assert.equal(WELCOME_COPY.guide, "Guide");
+  const welcome = source("welcome.tsx");
+  const guide = body(welcome, "async function openGuide()", "async function openOther()");
+  assert.match(guide, /vaults\?\.find\([\s\S]*await open\(there\.location\)[\s\S]*guide: true/, "one that is there opens; else it is made");
+  const web = readFileSync(new URL("../../../apps/web/src/vault-host.ts", import.meta.url), "utf8");
+  assert.match(web, /core\.seedPlan\(today, true, [^)]*guide/, "only the Guide asks the core for its files");
 });

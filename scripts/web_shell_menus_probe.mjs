@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exampleNotebook } from "./example_notes.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const option = (name) => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
@@ -63,9 +64,9 @@ async function open(options = {}, settings = {}, objects = false) {
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
   await page.evaluate(async ([files, objects]) => {
     const put = (path, text) => window.pkmSpike.store.put(path, new TextEncoder().encode(text));
-    if (objects) for (const file of await window.pkmSpike.core.seedPlan("2026-12-23", true, true)) await put(file.path, file.source);
+    if (objects) for (const file of objects) await put(file.path, file.source);
     else for (const [path, text] of Object.entries(files)) await put(path, text);
-  }, [seed, objects]);
+  }, [seed, objects && await exampleNotebook(page, "2026-12-23")]);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
   await page.locator(options.isMobile ? ".phone-shell" : `nav[aria-label="${objects ? "Objects" : "Files"}"]`).waitFor();
@@ -155,7 +156,7 @@ await check("New is whole in the narrowest left panel", async () => {
   await narrow("notes");
   // With object types the button says more and has an arrow beside it.
   const type = await page.evaluate(async () => {
-    const file = (await window.pkmSpike.core.seedPlan("2026-12-23", true, true)).find(({ path }) => path === "Templates/Person.md");
+    const file = (await window.pkmSpike.core.seedPlan("2026-12-23", true)).find(({ path }) => path === "Templates/Person.md");
     await window.pkmSpike.store.put(file.path, new TextEncoder().encode(file.source));
     return file.path;
   });

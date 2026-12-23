@@ -16,7 +16,7 @@ pub struct SeedFile {
 pub fn seed_plan(today: &str) -> Vec<SeedFile> {
     let mut files: Vec<SeedFile> = vec![SeedFile {
         path: ".frostflake/tasks.json".into(),
-        bytes: b"{\"filter\":\"#task\"}\n".to_vec(),
+        bytes: TASK_SETTING.to_vec(),
     }];
     let set = crate::default_types();
     for kind in set.types() {
@@ -135,43 +135,131 @@ pub fn object_notebook_files(types: &[crate::ObjectType]) -> Vec<SeedFile> {
     files
 }
 
-/// The object notebook's mandatory marker and, when selected, starter files.
-pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
-    use crate::notebook::NotebookKind;
+/// What a new object notebook holds: its marker, types, views and task
+/// setting, and no page. The Guide notebook adds pages that show how the app
+/// works, with made-up objects and files of every kind.
+pub fn object_seed_plan(today: &str, guide: bool) -> Vec<SeedFile> {
     let mut files = object_notebook_files(crate::object_notebook_types().types());
-    if starter_content {
-        for mut file in seed_plan(today) {
-            let path = file.path.as_str();
-            match path {
-                "Start here.md" => {
-                    file.path = NotebookKind::Objects.file_path(path, Some("Notes"));
-                    let text =
-                        with_today(START_HERE, today).replacen("---\n", "---\ntype: Note\n", 1);
-                    file.bytes = text.into_bytes();
-                }
-                "Inbox/Welcome capture.md" => {
-                    file.bytes = with_today(WELCOME_CAPTURE, today)
-                        .replace(
-                            "inbox: welcome",
-                            "type: Inbox item\nprocessed: false\nprocessed_to:",
-                        )
-                        .into_bytes();
-                }
-                _ if path.starts_with("Daily/") => {
-                    file.bytes
-                        .splice(..0, b"---\ntype: Daily\n---\n".iter().copied());
-                }
-                ".frostflake/tasks.json"
-                | "Projects/Atlas.md"
-                | "People/Ada Example.md"
-                | "Tasks/Plan the week.md" => {}
-                _ => continue,
-            }
-            files.push(file);
-        }
+    files.push(SeedFile {
+        path: ".frostflake/tasks.json".into(),
+        bytes: TASK_SETTING.to_vec(),
+    });
+    if guide {
+        files.extend(GUIDE.iter().map(|(path, text)| SeedFile {
+            path: with_today(path, today),
+            bytes: with_today(text, today).into_bytes(),
+        }));
     }
     files
 }
+
+const TASK_SETTING: &[u8] = b"{\"filter\":\"#task\"}\n";
+
+/// The Guide notebook's own files. Everybody and everything in them is made
+/// up. `{{TODAY}}` stands for the day the notebook is made.
+const GUIDE: &[(&str, &str)] = &[
+    // The left panel shows where to start, whatever page the app opens on.
+    (
+        ".frostflake/pinned.json",
+        "{\n  \"pinned\": [\n    \"Notes/Start here.md\"\n  ]\n}\n",
+    ),
+    ("Notes/Start here.md", include_str!("guide/start-here.md")),
+    (
+        "Notes/Write and format.md",
+        include_str!("guide/write-and-format.md"),
+    ),
+    (
+        "Notes/Objects and types.md",
+        include_str!("guide/objects-and-types.md"),
+    ),
+    (
+        "Notes/Lists that work like tables.md",
+        include_str!("guide/lists-that-work-like-tables.md"),
+    ),
+    (
+        "Notes/Tables and sheets.md",
+        include_str!("guide/tables-and-sheets.md"),
+    ),
+    (
+        "Notes/Drawings, canvases and artifacts.md",
+        include_str!("guide/drawings-canvases-and-artifacts.md"),
+    ),
+    (
+        "Notes/Find your way.md",
+        include_str!("guide/find-your-way.md"),
+    ),
+    (
+        "Notes/Days, tasks and Inbox.md",
+        include_str!("guide/days-tasks-and-inbox.md"),
+    ),
+    (
+        "Notes/Nothing gets lost.md",
+        include_str!("guide/nothing-gets-lost.md"),
+    ),
+    ("Daily/{{TODAY}}.md", include_str!("guide/daily.md")),
+    (
+        "Inbox/Welcome capture.md",
+        include_str!("guide/welcome-capture.md"),
+    ),
+    ("Projects/Atlas.md", include_str!("guide/atlas.md")),
+    (
+        "Projects/Seed library.md",
+        include_str!("guide/seed-library.md"),
+    ),
+    (
+        "People/Ada Example.md",
+        include_str!("guide/ada-example.md"),
+    ),
+    (
+        "People/Ben Example.md",
+        include_str!("guide/ben-example.md"),
+    ),
+    (
+        "Books/The Slow Garden.md",
+        include_str!("guide/the-slow-garden.md"),
+    ),
+    (
+        "Books/Soil and Patience.md",
+        include_str!("guide/soil-and-patience.md"),
+    ),
+    (
+        "Meetings/{{TODAY}} Garden planning.md",
+        include_str!("guide/garden-planning.md"),
+    ),
+    ("Ideas/Swap shelf.md", include_str!("guide/swap-shelf.md")),
+    (
+        "Tasks/Plan the week.md",
+        include_str!("guide/plan-the-week.md"),
+    ),
+    (
+        "Files/Seed packet.svg.md",
+        include_str!("guide/seed-packet.md"),
+    ),
+    (
+        "Attachments/Seed packet.svg",
+        include_str!("guide/seed-packet.svg"),
+    ),
+    (
+        "Templates/Reading notes.md",
+        include_str!("guide/reading-notes.md"),
+    ),
+    (
+        "Tables/Garden budget.csv",
+        include_str!("guide/garden-budget.csv"),
+    ),
+    (
+        "Drawings/Garden plan.excalidraw.md",
+        include_str!("guide/garden-plan.excalidraw.md"),
+    ),
+    (
+        "Canvases/Garden map.canvas",
+        include_str!("guide/garden-map.canvas"),
+    ),
+    (
+        "Artifacts/Watering counter.artifact.html",
+        include_str!("guide/watering-counter.artifact.html"),
+    ),
+];
 
 /// A saved view the Book overview starts with.
 const READ_THIS_YEAR: &str = "  - type: table

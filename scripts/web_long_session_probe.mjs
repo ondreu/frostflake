@@ -4,7 +4,7 @@
 //
 // Playwright Chromium with a persistent profile (OPFS lives on disk), a built
 // apps/web/dist served exactly like scripts/web_ui_slice2.mjs. Creates a
-// browser notebook with the app's own starter notes through the welcome UI,
+// browser notebook from the app's own Guide through the welcome UI,
 // then runs a realistic 12-minute loop: open notes, type into the editor
 // (autosave), switch Files/Objects/Hearth/Tasks/Views, create a note, rename
 // one, move one by drag, and idle 60 s now and then.
@@ -333,10 +333,9 @@ try {
   });
 
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "New notebook" }).waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: "New notebook" }).click();
-  await page.getByLabel("Name").fill(`Repro ${options.tag}`);
-  await page.getByRole("button", { name: "Create notebook" }).click();
+  // The Guide has notes to open; a new notebook has none.
+  await page.locator('.welcome-choice', { hasText: "Guide" }).waitFor({ timeout: 30000 });
+  await page.locator('.welcome-choice', { hasText: "Guide" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store), null, { timeout: 30000 });
   const seed = await page.evaluate(() => ({
     kind: window.pkmSpike.store.kind,
@@ -383,7 +382,7 @@ try {
     summary.stepCycles = cycle;
     const target = paths[(cycle * 3) % Math.max(1, paths.length)];
     await step(`c${cycle}/toObjects`, () => toObjects(page));
-    await step(`c${cycle}/open`, () => openNote(page, target ?? "Start here.md"));
+    await step(`c${cycle}/open`, () => openNote(page, target ?? "Notes/Start here.md"));
     await step(`c${cycle}/type`, async () => {
       const editor = page.locator(".ProseMirror:visible").first();
       await editor.click({ timeout: 4000 });

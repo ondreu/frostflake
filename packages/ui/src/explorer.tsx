@@ -16,7 +16,7 @@ import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBro
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 import type { NotebookKind } from "./host";
-import { isArtifactPath, panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
+import { isArtifactPath, panelModes, resolvePanelMode, type FileKind, type PanelMode } from "./object-shell-model.ts";
 
 // Objects (object notebooks) and Databases (folder notebooks) load on demand.
 const NewBaseDialog = lazy(() => import("./base-new").then((module) => ({ default: module.NewBaseDialog })));
@@ -930,7 +930,7 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, onNewObject, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, files, onFiles, onNewObject, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
   /** The notebook's kind: an object notebook shows Objects only; null while the host answers. */
   notebook?: NotebookKind | null;
@@ -947,6 +947,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   /** Creates a drawing in a folder; absent when the host cannot create drawings. */
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
+  /** Object notebooks: the list of files that is open, and opens one. */
+  files?: FileKind;
+  onFiles?: (kind: FileKind) => void;
   /** Object notebooks: makes an object of a type, or a new type. */
   onNewObject?: (type: string) => void;
   onNewType?: () => void;
@@ -1065,7 +1068,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
       <section className="explorer object-shell" aria-label={t("objects.title", "Objects")}>
         {tools && <div className="explorer-head">{tools}</div>}
         <Suspense fallback={<p className="tree-note" role="status">{t("objects.loading", "Loading objects…")}</p>}>
-          <ObjectsPanel host={host} types={objects ?? []} current={current} open={open} refresh={refresh}
+          <ObjectsPanel host={host} types={objects ?? []} current={current} open={open} files={files} onFiles={(kind) => { if (!disabled) onFiles?.(kind); }} refresh={refresh}
             canWrite={canWrite && !disabled} onImported={onImported} onNew={onNewObject} onNewType={onNewType} />
         </Suspense>
       </section>

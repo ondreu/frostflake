@@ -156,8 +156,8 @@ test("keyboard range focus preserves its anchor while plain focus updates both e
 
 test("a range paste starts at the selection's top-left cell", () => {
   const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
-  assert.match(grid, /pasteCells\(target, \{ row: top, column: block\.left \}/);
-  assert.match(grid, /block\.top \+ pasted\.length\)\), columns: bounds\.columns \}, block\.top\)/);
+  assert.match(grid, /pasteCells\(target, \{ row: top, column: block\.left \}, tiled\)/);
+  assert.match(grid, /block\.top \+ tiled\.length\)\), columns: bounds\.columns \}, block\.top\)/);
 });
 
 test("in a sorted or filtered view changes go to the rows shown and to no other", () => {

@@ -6,6 +6,7 @@ import { Icon, iconFor } from "./icons";
 import { useNotebook } from "./notebook-kind";
 import { createdObjectSentence, createdSentence, directCreateRequest, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
 import type { NewEntry } from "./object-shell-model.ts";
+import { objectName, templatesOf, typeWord } from "./object-props.ts";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -185,13 +186,15 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
  * selected, and its frontmatter keys are filled in the normal properties card.
  * All writes go through the revision-checked host path.
  */
-export function NewObjectDialog({ host, types, initialType, template, canWrite, onClose, onCreated }: {
+export function NewObjectDialog({ host, types, initialType, template, ask = false, canWrite, onClose, onCreated }: {
   host: NoteHost;
   types: ObjectType[];
   /** A chosen type creates at once; null first offers the compact type menu. */
   initialType: string | null;
   /** Another template of the type to start from. */
   template?: string;
+  /** Asks which template when the type has more than one. */
+  ask?: boolean;
   canWrite: boolean;
   onClose: () => void;
   /** Called with the receipt once the object exists; the caller opens it. */
@@ -215,7 +218,11 @@ export function NewObjectDialog({ host, types, initialType, template, canWrite, 
     return () => { closing.current = true; element?.close?.(); };
   }, []);
 
-  async function createDirect(chosen: ObjectType | undefined = type) {
+  /** The type whose templates are offered. */
+  const [asking, setAsking] = useState<string | null>(null);
+  const offered = types.find((candidate) => candidate.name === (asking ?? (ask && !template ? typeName : "")) && candidate.templates?.length);
+
+  async function createDirect(chosen: ObjectType | undefined = type, from = template) {
     if (!chosen || !host.createObject || busy || !canWrite || started.current === chosen.name) return;
     started.current = chosen.name;
     setBusy(true);
@@ -223,7 +230,7 @@ export function NewObjectDialog({ host, types, initialType, template, canWrite, 
     try {
       const paths = await host.listPaths?.() ?? [];
       const request = directCreateRequest(chosen, paths);
-      const receipt = await host.createObject(template ? { ...request, template } : request);
+      const receipt = await host.createObject(from ? { ...request, template: from } : request);
       selectCreatedTitle(request.title, document, window, (fn) => { requestAnimationFrame(fn); });
       onCreated(receipt, objectNotebook ? createdObjectSentence(receipt) : createdSentence(receipt));
     } catch (error) {
@@ -237,11 +244,11 @@ export function NewObjectDialog({ host, types, initialType, template, canWrite, 
 
   // The types can arrive after the dialog opens: create once one is available.
   useEffect(() => {
-    if (initialType && type) void createDirect();
+    if (initialType && type && !offered) void createDirect();
   }, [type?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const label = t("workspace.newObject", "New object");
-  const title = t("objects.createdHint", "Choose a type to create it now, then fill in its details in the note.");
+  const title = offered ? t("objects.chooseTemplate", "Choose what the new {type} starts from.", { type: typeWord(offered) }) : t("objects.createdHint", "Choose a type to create it now, then fill in its details in the note.");
   return (
     <dialog ref={dialog} className="new-object" aria-label="New object"
       onClose={() => { if (!closing.current) onClose(); }}
@@ -251,11 +258,19 @@ export function NewObjectDialog({ host, types, initialType, template, canWrite, 
         <p className="instruction">{title}</p>
         <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>
       </header>
-      {initialType === null ? (
+      {offered ? (
+        <div className="new-object-fields" role="menu" aria-label={t("objects.templates", "Templates")}>
+          {templatesOf(offered).map((path, index) => (
+            <button key={path} type="button" role="menuitem" data-start-from={path} autoFocus={index === 0} disabled={!canWrite || busy} onClick={() => { void createDirect(offered, path); }}>
+              <Icon name={iconFor(offered.icon)} /><span>{objectName(path)}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span>
+            </button>
+          ))}
+        </div>
+      ) : initialType === null ? (
         <div className="new-object-fields" role="menu" aria-label={t("objects.types", "Object types")}>
           {types.map((candidate) => (
             <button key={candidate.name} type="button" role="menuitem" tabIndex={-1}
-              disabled={!canWrite || busy} onClick={() => { void createDirect(candidate); }}>
+              disabled={!canWrite || busy} onClick={() => { if (candidate.templates?.length) setAsking(candidate.name); else void createDirect(candidate); }}>
               <Icon name={iconFor(candidate.icon)} /><span>{candidate.name}</span>
             </button>
           ))}

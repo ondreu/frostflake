@@ -1,0 +1,57 @@
+{
+	"nodes": [
+		{
+			"id": "group",
+			"type": "group",
+			"x": -40,
+			"y": -60,
+			"width": 700,
+			"height": 400,
+			"label": "Garden"
+		},
+		{
+			"id": "hello",
+			"type": "text",
+			"text": "# Garden map\n\nDrag cards, and pull an arrow from the edge of one to another.",
+			"x": 0,
+			"y": 0,
+			"width": 280,
+			"height": 160
+		},
+		{
+			"id": "atlas",
+			"type": "file",
+			"file": "Projects/Atlas.md",
+			"x": 360,
+			"y": 0,
+			"width": 280,
+			"height": 300
+		},
+		{
+			"id": "idea",
+			"type": "file",
+			"file": "Ideas/Swap shelf.md",
+			"x": 0,
+			"y": 200,
+			"width": 280,
+			"height": 120
+		}
+	],
+	"edges": [
+		{
+			"id": "one",
+			"fromNode": "hello",
+			"fromSide": "right",
+			"toNode": "atlas",
+			"toSide": "left"
+		},
+		{
+			"id": "two",
+			"fromNode": "idea",
+			"fromSide": "right",
+			"toNode": "atlas",
+			"toSide": "left",
+			"label": "next"
+		}
+	]
+}

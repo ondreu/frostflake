@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cellSelection, fillTarget, selectedCells, selectionGrip, selectionRange, selectLine, totalPlan } from "../src/grid-selection.ts";
+import { cellSelection, fillTarget, selectedCells, selectionGrip, selectionRange, selectLine, tilePasted, totalPlan, travelCells } from "../src/grid-selection.ts";
 
 const used = { rows: 4, columns: 3 };
 const start = cellSelection({ row: 1, column: 1 });
@@ -42,4 +42,23 @@ test("a total is offered an empty cell, never one of the numbers it adds", () =>
   assert.deepEqual(totalPlan(rows, block).offer, { row: 4, column: 1 }, "it goes past filled cells below the block");
   const across = { ...block, active: { row: 1, column: 0 }, extent: { row: 1, column: 1 } };
   assert.deepEqual(totalPlan(rows, across).offer, { row: 1, column: 2 });
+});
+
+test("a paste repeats over a selection that is a whole number of times as large, and nowhere else", () => {
+  const block = (rows: number, columns: number) => ({ top: 2, bottom: 1 + rows, left: 1, right: columns });
+  assert.deepEqual(tilePasted([["a"]], block(3, 1)), [["a"], ["a"], ["a"]]);
+  assert.deepEqual(tilePasted([["a", "b"]], block(2, 4)), [["a", "b", "a", "b"], ["a", "b", "a", "b"]]);
+  assert.deepEqual(tilePasted([["a"], ["b"]], block(3, 1)), [["a"], ["b"]], "three rows are not twice two");
+  assert.deepEqual(tilePasted([["a"], ["b"]], block(1, 1)), [["a"], ["b"]], "one cell takes all of it");
+  assert.deepEqual(tilePasted([["a"], ["b", "c"]], block(4, 2)), [["a"], ["b", "c"]], "a ragged block goes in as it is");
+});
+
+test("arrows go one cell, Ctrl to the edge of the words, and never off the table", () => {
+  const rows = [["a", "b", ""], ["c", "", ""], ["d", "e", "f"]];
+  const go = (row: number, column: number, key: string, ctrl = false) => travelCells(rows, { row, column }, key, { shift: false, ctrl, page: 10 }, { rows: 3, columns: 3 });
+  assert.deepEqual(go(0, 0, "ArrowDown"), { row: 1, column: 0 });
+  assert.deepEqual(go(0, 0, "ArrowUp"), { row: 0, column: 0 });
+  assert.deepEqual(go(0, 0, "ArrowDown", true), { row: 2, column: 0 });
+  assert.deepEqual(go(1, 2, "PageDown"), { row: 2, column: 2 });
+  assert.equal(go(0, 0, "q"), null);
 });

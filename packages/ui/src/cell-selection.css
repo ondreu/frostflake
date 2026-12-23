@@ -1,0 +1,53 @@
+/* Selected cells of a table in a note or a base: the Grid's look on tables that keep their own. */
+[data-at][data-picked] { background: var(--color-accent-soft); }
+.bv-table tr[data-path] > :is(td, th)[data-picked] { background: var(--color-accent-soft); }
+.bv-table tr[data-path] > :is(td, th)[data-active-cell], [data-at][data-active-cell] { background: var(--color-surface); }
+.bv-table tr[data-path] > td[data-at] { position: relative; }
+[data-at]:focus-visible { outline: 0; }
+/* A cell that has the focus without a selection still shows it. */
+[data-at]:focus-visible:not([data-edge]) { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+/* The frame of the selection, and of where a drag would put it. */
+[data-at][data-edge] { --t: 0; --b: 0; --l: 0; --r: 0; box-shadow: inset 0 var(--t) var(--color-focus), inset 0 var(--b) var(--color-focus),
+  inset var(--l) 0 var(--color-focus), inset var(--r) 0 var(--color-focus); }
+.bv-table [data-at][data-edge] { overflow: clip; overflow-clip-margin: 7px; }
+[data-at][data-edge~="top"] { --t: 2px; }
+[data-at][data-edge~="bottom"] { --b: -2px; }
+[data-at][data-edge~="left"] { --l: 2px; }
+[data-at][data-edge~="right"] { --r: -2px; }
+[data-at][data-goal]::before { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; border: 0 dashed var(--color-accent-ink);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+[data-at][data-goal~="top"]::before { border-top-width: 2px; }
+[data-at][data-goal~="bottom"]::before { border-bottom-width: 2px; }
+[data-at][data-goal~="left"]::before { border-left-width: 2px; }
+[data-at][data-goal~="right"]::before { border-right-width: 2px; }
+table[data-selecting] { cursor: cell; -webkit-user-select: none; user-select: none; }
+button.cell-fill { position: absolute; right: -4px; bottom: -4px; z-index: 6; width: 9px; height: 9px; min-width: 0; min-height: 0; padding: 0;
+  border: 1px solid var(--color-surface); border-radius: 0; box-shadow: none; background: var(--color-focus); cursor: crosshair; touch-action: none; }
+/* The last column has no room beside it, so the handle stays inside. */
+.note-table [data-at] > button.cell-fill { right: 0; bottom: 0; }
+@media (pointer: coarse) {
+  /* The phone makes every button tall; this one stays a dot. */
+  button.cell-fill { width: 14px; height: 14px; min-width: 0 !important; min-height: 0 !important; border-width: 2px; border-radius: 50%; }
+  /* A finger needs more room than the dot shows. */
+  button.cell-fill::after { content: ""; position: absolute; inset: -14px; }
+}
+
+.cell-tools { position: fixed; z-index: 70; inset: auto auto var(--space-6) 50%; transform: translateX(-50%); display: flex; align-items: center; gap: var(--space-2);
+  max-width: calc(100vw - 32px); padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--elevation-dialog); }
+/* The notice of a base stands at the same place. */
+body:has(.bv-toast) > .cell-tools { bottom: 136px; }
+.cell-tools > span { padding-inline: var(--space-3); color: var(--color-text-secondary); font-size: var(--type-ui); overflow-wrap: anywhere; }
+.cell-tools button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-control);
+  background: none; box-shadow: none; color: var(--color-text); font-size: var(--type-ui); white-space: nowrap; }
+.cell-tools button:hover { background: var(--color-surface-2); }
+.cell-tools .icon { width: 16px; height: 16px; }
+.cell-tools [data-cells="undo"] { color: var(--color-accent-ink); font-weight: 600; }
+@media (hover: none) {
+  .cell-tools, body:has(.bv-toast) > .cell-tools { inset: auto 0 max(var(--keyboard-inset, 0px), 0px); transform: none; flex-wrap: wrap; gap: 0; max-width: none;
+    padding: var(--space-2) var(--space-2) max(var(--space-2), var(--safe-bottom)); border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
+  .cell-tools > span { flex: 1 0 100%; padding-block: var(--space-1); text-align: center; }
+  .cell-tools button { flex: 1; display: grid; justify-items: center; gap: var(--space-1); min-height: 48px; padding: var(--space-2) var(--space-1); font-size: var(--type-meta); }
+  .cell-tools .icon { width: 20px; height: 20px; }
+  /* The bars under it give way; they keep their room, so that no line moves. */
+  body:has(> .cell-tools) .phone-shell :is(.phone-bar, .phone-foot) { visibility: hidden; }
+}

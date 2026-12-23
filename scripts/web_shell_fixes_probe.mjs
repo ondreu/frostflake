@@ -114,6 +114,9 @@ async function rename(page, path, title, commit) {
   else await input.press(commit);
 }
 
+/** Example.base in the list of views in the main area. */
+const inList = (page) => page.locator('.base-view button.base-open[title="Example.base"]');
+
 const browser = await browserType.launch({ executablePath: process.env.FROSTFLAKE_PROBE_BROWSER || undefined });
 const failures = [];
 try {
@@ -139,13 +142,13 @@ try {
         }
       }
       try {
-        await check("6 Welcome shows two choices with one short line each", async () => {
+        await check("6 Welcome shows three choices with one short line each", async () => {
           await page.goto(origin);
           const choices = page.locator(".welcome-choices .welcome-choice");
           await choices.last().waitFor();
-          assert.equal(await choices.count(), 2);
+          assert.equal(await choices.count(), 3);
           assert.deepEqual(await choices.locator("small").allTextContents(),
-            ["Start fresh, with objects or your own folders.", "Open an existing Markdown folder."]);
+            ["Start fresh, with objects or your own folders.", "Open an existing Markdown folder.", "A notebook that shows how the app works, to try things in."]);
           assert.equal(await page.locator(".welcome-head p, .quiet-welcome footer, .welcome-hint").count(), 0);
         });
 
@@ -168,9 +171,12 @@ try {
           const objects = page.getByRole("navigation", { name: "Objects", exact: true });
           if (!await objects.locator('[data-object-row="views"]').isVisible()) await objects.locator('details[data-fold="files"] > summary').click();
           await objects.locator('[data-object-row="views"]').click();
-          await objects.locator('[data-open-path="Example.base"]').waitFor();
-          await objects.getByRole("button", { name: "All objects" }).click();
-          if (phone) await page.locator(".phone-dock").getByRole("button", { name: "Home", exact: true }).click();
+          await inList(page).waitFor();
+          if (!phone) await page.getByRole("button", { name: "Hearth", exact: true }).first().click();
+          else {
+            await page.locator(".phone-pill").getByRole("button", { name: "Back", exact: true }).click();
+            await page.locator(".phone-dock").getByRole("button", { name: "Home", exact: true }).click();
+          }
         });
 
         await check("3 one setting controls Home and new desktop tabs", async () => {
@@ -208,11 +214,13 @@ try {
             const objects = page.getByRole("navigation", { name: "Objects", exact: true });
             if (!await objects.locator('[data-object-row="views"]').isVisible()) await objects.locator('details[data-fold="files"] > summary').click();
             await objects.locator('[data-object-row="views"]').click();
-            await objects.locator('[data-open-path="Example.base"]').click();
+            await inList(page).click();
             await page.locator('[data-workspace-tab="file:Example.base"][data-active=true]').waitFor();
+            // Back leads to the list of views, then to the note it was opened from.
+            await page.keyboard.press("Alt+ArrowLeft");
+            await inList(page).waitFor();
             await page.keyboard.press("Alt+ArrowLeft");
             await page.locator('.note-header[data-path="Alpha.md"]:visible').waitFor();
-            await objects.getByRole("button", { name: "All objects" }).click();
           }
         });
 
@@ -306,13 +314,12 @@ try {
             const objects = page.getByRole("navigation", { name: "Objects", exact: true });
             if (!await objects.locator('[data-object-row="views"]').isVisible()) await objects.locator('details[data-fold="files"] > summary').click();
             await objects.locator('[data-object-row="views"]').click();
-            await objects.locator('[data-open-path="Example.base"]').click();
+            await inList(page).click();
             await page.locator(".base-title [data-document-title]").click();
             const baseTitle = page.getByRole("textbox", { name: "Title", exact: true });
             await baseTitle.fill("Moved base");
             await baseTitle.press("Enter");
             await page.locator(".base-title").getByText("Moved base", { exact: true }).waitFor();
-            await objects.getByRole("button", { name: "All objects" }).click();
           }
         });
 

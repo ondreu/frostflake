@@ -3,16 +3,17 @@ import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef
 import { flushSync } from "react-dom";
 import { acceptSuggestion, columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach, type GridSuggestion } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
-import { clipboardCells, clipboardHtml, clipboardMarkdown, readGridClipboard } from "./grid-clipboard";
+import { blockLines, clipboardCells, readGridClipboard, writeGridClipboard } from "./grid-clipboard";
 import { CellBar, closeMenu, csvText, FieldHelp, GridMenu, GridMenuItem, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { GridDialog } from "./grid-dialog";
 import { closeFormula, functionHint, isFormula, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "./grid-formula";
 import { GridRow, type RowLook } from "./grid-row";
-import { cellSelection, fillTarget, selectionGrip, selectedCells, selectionRange, selectLine, totalPlan, type GridSelection, type TotalPlan } from "./grid-selection";
+import { followCells } from "./cell-drag";
+import { cellSelection, fillTarget, selectionGrip, selectedCells, selectionRange, selectLine, tilePasted, totalPlan, travelCells, type GridSelection, type TotalPlan } from "./grid-selection";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
-  gridCommand, inRange, joinCellComments, jumpEdge, jumpFocus, moveFocus, normalizeRange, onShownRows, pasteCells,
+  gridCommand, inRange, joinCellComments, normalizeRange, onShownRows, pasteCells,
   rangeCells, shownRow, splitCellComments, toTsv, unescapeCell, usedBounds,
   type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Stat,
 } from "./grid-parity";
@@ -594,11 +595,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     const shown = viewActive ? shownRows.map((index) => rows[index] ?? []) : rows;
     const at = viewActive ? { row: Math.max(0, shownRows.indexOf(from.row)), column: from.column } : from;
     const limit = viewActive ? { rows: Math.max(1, shownRows.length), columns: shape.columns } : bounds;
-    const page = Math.max(1, viewport.rows - 1) * (key === "PageUp" ? -1 : 1);
-    const next = ctrl && (key === "Home" || key === "End") ? jumpFocus(key, usedBounds(shown))
-      : key === "End" ? { row: at.row, column: used.columns - 1 }
-        : key === "PageUp" || key === "PageDown" ? { row: Math.max(0, Math.min(limit.rows - 1, at.row + page)), column: at.column }
-          : (ctrl ? jumpEdge(shown, at, key) : null) ?? moveFocus(at, key, { shift }, limit);
+    const next = travelCells(shown, at, key, { shift, ctrl, page: viewport.rows - 1 }, limit);
     return next && viewActive ? { row: shownRows[next.row] ?? from.row, column: next.column } : next;
   }
 
@@ -617,55 +614,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   /** Follows a drag from cell to cell, scrolling at the edges. `end` gets the last cell, or null when the pointer never left its place or Escape ended it. */
   function follow(event: PointerEvent, over: (at: GridPosition) => void, end: (at: GridPosition | null, clicked: boolean) => void) {
     stopDrag.current?.();
-    const { pointerId, clientX, clientY } = event;
-    let [x, y, moved] = [clientX, clientY, false];
-    let last: GridPosition | null = null;
-    const look = () => {
-      const next = cellAt(x, y);
-      if (!next || (next.row === last?.row && next.column === last.column)) return;
-      last = next;
-      over(next);
-    };
-    const move = (next: globalThis.PointerEvent) => {
-      if (next.pointerId !== pointerId) return;
-      [x, y] = [next.clientX, next.clientY];
-      moved ||= Math.hypot(x - clientX, y - clientY) > 3;
-      if (moved) look();
-    };
-    const timer = window.setInterval(() => {
-      const box = scroller.current;
-      if (!box || !moved) return;
-      const edge = box.getBoundingClientRect();
-      const step = (value: number, from: number, to: number) => value < from + 16 ? -16 : value > to - 16 ? 16 : 0;
-      const [left, top] = [box.scrollLeft, box.scrollTop];
-      box.scrollBy(step(x, edge.left, edge.right), step(y, edge.top, edge.bottom));
-      if (left !== box.scrollLeft || top !== box.scrollTop) look();
-    }, 40);
-    const finish = (done: boolean) => {
-      window.clearInterval(timer);
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", key, true);
+    stopDrag.current = followCells(event, { scrollers: () => scroller.current ? [scroller.current] : [], cellAt, over, end: (at, clicked) => {
       stopDrag.current = null;
       onEditing?.(draftNow.current !== null);
       setGoal(null);
       setLineGoal(null);
-      end(done && moved ? last : null, done && !moved);
-    };
-    const up = (next: globalThis.PointerEvent) => { if (next.pointerId === pointerId) finish(true); };
-    const cancel = (next: globalThis.PointerEvent) => { if (next.pointerId === pointerId) finish(false); };
-    const key = (next: globalThis.KeyboardEvent) => {
-      if (next.key !== "Escape") return;
-      next.preventDefault();
-      next.stopPropagation();
-      finish(false);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", key, true);
-    stopDrag.current = () => finish(false);
+      end(at, clicked);
+    } });
     onEditing?.(true);
   }
   /** `from` is the cell of the selection that is held, `pressed` the one under the pointer. */
@@ -891,13 +846,16 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     const from = copied.current;
     // Formulas copied here shift with the copy; those from elsewhere stay as written.
     const own = csv && from !== null && from.text === toTsv(pasted) ? from : null;
-    const put = (target: Bounds, top: number) => pasteCells(target, { row: top, column: block.left }, pasted).map((at) => {
-      const value = pasted[at.row - top]?.[at.column - block.left] ?? "";
-      return { ...at, value: own ? shiftFormula(value, block.top - own.row, block.left - own.column) : toStored(csv ? value : flattenCellText(value)) };
+    const tiled = tilePasted(pasted, block);
+    const put = (target: Bounds, top: number) => pasteCells(target, { row: top, column: block.left }, tiled).map((at) => {
+      const value = tiled[at.row - top]?.[at.column - block.left] ?? "";
+      // Each repeat of the block shifts as if it was pasted by itself.
+      const [down, right] = [at.row - top, at.column - block.left].map((by, axis) => by - by % (axis ? pasted[0].length : pasted.length));
+      return { ...at, value: own ? shiftFormula(value, block.top + down - own.row, block.left + right - own.column) : toStored(csv ? value : flattenCellText(value)) };
     });
     // In a sorted or filtered view the lines go to the rows shown one under another, never to a hidden one.
     const cells = viewActive ? onShownRows(rows, shownRows, block.top, (shown, top) => put({ rows: shown.length, columns: bounds.columns }, top))
-      : put({ rows: Math.min(GRID_MAX_ROWS, Math.max(bounds.rows, block.top + pasted.length)), columns: bounds.columns }, block.top);
+      : put({ rows: Math.min(GRID_MAX_ROWS, Math.max(bounds.rows, block.top + tiled.length)), columns: bounds.columns }, block.top);
     const batch = cells.map(({ row, column, value }) => ({ at: { row, column }, value }));
     if (!canWrite || !batch.length) return;
     commitCells(conditionalCells(batch));
@@ -930,22 +888,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
         return;
       }
       if (!oneBlock()) return;
-      const lines: string[][] = [];
-      for (let row = block.top; row <= block.bottom; row += 1) {
-        const line: string[] = [];
-        for (let column = block.left; column <= block.right; column += 1) {
-          line.push(fromStored(rows[row]?.[column] ?? ""));
-        }
-        lines.push(line);
-      }
-      if (format === "html") {
-        await navigator.clipboard.write([new ClipboardItem({
-          "text/html": new Blob([clipboardHtml(lines, block.top === 0)], { type: "text/html" }),
-          "text/plain": new Blob([toTsv(lines)], { type: "text/plain" }),
-        })]);
-      } else {
-        await navigator.clipboard.writeText(format === "markdown" ? clipboardMarkdown(lines) : toTsv(lines));
-      }
+      const lines = blockLines(rows, block, fromStored);
+      await writeGridClipboard(navigator.clipboard, lines, format, block.top === 0);
       // What was cut is moved, so its formulas stay as they are; a copy shifts them.
       copied.current = mode === "copy" && csv ? { text: toTsv(lines), row: block.top, column: block.left } : null;
       if (mode === "cut") writeCells(rangeCells(block).map((at) => ({ at, value: "" })));

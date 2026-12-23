@@ -36,6 +36,10 @@ fn notebook(root: &Path) -> Vault {
     write("Templates/Book.md", BOOK);
     write("Templates/Paper.md", PAPER);
     write(
+        "Templates/Story.md",
+        "---\ntype: Book\nauthor: A teller\nfrostflake:\n  template: true\n---\n# {{title}}\n\nA story.\n",
+    );
+    write(
         "Books/Dune.md",
         "\u{feff}---\r\ntype: Book\r\nauthor: Herbert # him\r\nodd:   1\r\n---\r\nSand é.\r\n",
     );
@@ -106,6 +110,19 @@ fn every_change() -> Vec<BulkChange> {
             add: Vec::new(),
         },
         merge_objects(Some(Pick::Keep)),
+        BulkChange::RenameProperty {
+            key: "author".into(),
+            to: "written_by".into(),
+        },
+        BulkChange::ChangeKind {
+            key: "author".into(),
+            kind: pkm_objects::PropertyKind::List,
+            target: None,
+        },
+        BulkChange::DefaultTemplate {
+            name: "Book".into(),
+            template: Some("Templates/Story.md".into()),
+        },
     ]
 }
 
@@ -361,4 +378,31 @@ fn ten_thousand_objects() {
         );
         assert!(tree(dir.path()) == before);
     }
+}
+
+#[test]
+fn a_new_object_starts_from_the_default_template() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = notebook(dir.path());
+    let vars = BTreeMap::new();
+    let make = |title: &str, template: Option<&str>| {
+        let now = "2026-12-23T10:00:00+01:00";
+        let made = vault.create_object_from(title, "Book", title, now, &vars, template);
+        fs::read_to_string(dir.path().join("vault").join(made.unwrap().path)).unwrap()
+    };
+    assert!(!make("One", None).contains("A story."));
+    let choose = BulkChange::DefaultTemplate {
+        name: "Book".into(),
+        template: Some("Templates/Story.md".into()),
+    };
+    let plan = vault.preview_bulk_change(&choose).unwrap();
+    vault.apply_bulk_change(&choose, &plan.id).unwrap();
+    let set = vault.object_types().unwrap();
+    let book = set.get("Book").unwrap();
+    assert_eq!(book.default_template.as_deref(), Some("Templates/Story.md"));
+    let two = make("Two", None);
+    assert!(two.contains("A story.") && two.contains("author: A teller"));
+    assert!(!two.contains("default"), "the mark stays in the template");
+    // The type's own template can still be asked for by name.
+    assert!(!make("Three", Some("Templates/Book.md")).contains("A story."));
 }

@@ -7,7 +7,11 @@ import { fileColumn } from "./base-model.ts";
 import { undoPatches } from "./history.ts";
 
 /** One change to take back: the bytes to put back, valid at `revision`. */
-export type UndoStep = { path: string; revision: string; patch: Patch };
+export type UndoStep = {
+  path: string; revision: string; patch: Patch;
+  /** The open note keeps its own history, so it takes its change back itself; false when it has changed since. */
+  own?: () => Promise<boolean>;
+};
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -167,6 +171,7 @@ export async function undoSteps(host: NoteHost, steps: readonly UndoStep[]): Pro
 
 /** Takes back one write. False when the file has changed since: then nothing is written. */
 export async function undoWrite(host: NoteHost, step: UndoStep): Promise<boolean> {
+  if (step.own) return step.own();
   try {
     const now = await host.readNote(step.path);
     if (now.revision !== step.revision) return false;

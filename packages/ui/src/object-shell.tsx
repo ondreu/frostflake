@@ -5,7 +5,8 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { NewBaseDialog } from "./base-new";
 import { useIsMobile } from "./mobile";
-import { databaseRows, objectFileTitle, objectRows, type DatabaseRow, type ObjectRow } from "./object-shell-model.ts";
+import { savedFileBase } from "./file-bases.ts";
+import { databaseRows, objectFileTitle, objectRows, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
 
 // The left panel of an object notebook (Objects: one row per type, then the
 // file kinds) and of a folder notebook's Databases mode. Loaded on demand:
@@ -25,12 +26,14 @@ function usePaths(host: NoteHost, refresh: number): { paths: string[] | null; er
 
 const isOpen = (id: string) => { try { return localStorage.getItem(`pkm-objects-${id}`) === "open"; } catch { return false; } };
 
-/** Objects of an object notebook. A type row opens its view; a file kind lists its files here. */
-export function ObjectsPanel({ host, types, current, open, refresh, canWrite, onImported, onNew, onNewType }: {
+/** Objects of an object notebook. A type row opens its view; so does a file kind. */
+export function ObjectsPanel({ host, types, current, open, files: shown, onFiles, refresh, canWrite, onImported, onNew, onNewType }: {
   host: NoteHost;
   types: ObjectType[];
   current?: string;
   open: (path: string) => void;
+  /** The list of files that is open, and opens one. */
+  files?: FileKind; onFiles: (kind: FileKind) => void;
   refresh: number;
   canWrite: boolean;
   /** Makes an object of the type; makes a type. */
@@ -40,14 +43,14 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
   onImported?: (message: string) => void;
 }) {
   const { paths, error } = usePaths(host, refresh);
-  const [drilled, setDrilled] = useState<string | null>(null);
   const [missing, setMissing] = useState<ObjectType | null>(null);
   const [problem, setProblem] = useState("");
   const [creating, setCreating] = useState(false);
   const [dropping, setDropping] = useState(false);
   const rows = objectRows(types, paths ?? [], t);
-  const opened = rows.find((row) => row.id === drilled);
-  const here = (row: ObjectRow) => row.kind === "type" && row.type.base === current;
+  /** A base a person saved for a kind of file; without one the app's own list opens. */
+  const saved = (row: ObjectRow) => row.type?.base ?? (row.kind === "files" ? savedFileBase(row.id, paths ?? [], types.map((type) => type.base)) : undefined);
+  const here = (row: ObjectRow) => (row.kind === "files" && row.id === shown) || (current !== undefined && saved(row) === current);
   const typeRows = rows.filter((row) => row.kind === "type");
   // A type without an object waits in a fold, unless it is open or nothing else would show.
   const waiting = (row: ObjectRow) => !!paths && row.count === 0 && !here(row);
@@ -58,11 +61,11 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
   const emptyFiles = rows.filter((row) => row.kind === "files" && waiting(row));
 
   const list = (items: ObjectRow[]) => <ul className="tree">{items.map((row) => {
-    const target = row.type?.base;
-    const on = target !== undefined && target === current;
+    const target = saved(row);
+    const on = here(row);
     return <li key={row.id} className="object-item" data-kind={row.kind}>
       <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind}
-        data-base={target} data-open-path={target} aria-current={on} onClick={() => choose(row)}>
+        data-base={target} data-open-path={target} data-open-list={target || row.kind !== "files" ? undefined : `files:${row.id}`} aria-current={on} onClick={() => choose(row)}>
         <Icon name={iconFor(row.icon)} /><span>{row.label}</span>
         {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
       </button>
@@ -103,10 +106,10 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
   }
 
   function choose(row: ObjectRow) {
-    if (row.kind === "type") { void openType(row.type); return; }
     if (row.type) { void openType(row.type); return; }
     setMissing(null);
-    setDrilled(row.id);
+    const base = saved(row);
+    if (base) open(base); else onFiles(row.id as FileKind);
   }
 
   async function drop(event: DragEvent<HTMLElement>) {
@@ -147,28 +150,11 @@ export function ObjectsPanel({ host, types, current, open, refresh, canWrite, on
       }}
       onDragLeave={() => setDropping(false)}
       onDrop={(event) => void drop(event)}>
-      {!opened && <>
         <h2 className="cap object-kind-head">{t("objects.title", "Objects")}</h2>
         {list(filled)}
         {onNewType && canWrite && <button type="button" className="row object-new-type" data-new-type onClick={onNewType}><Icon name="plus" /><span>{t("objects.newTypeTitle", "New type")}</span></button>}
         {fold("files", t("objects.tablesAndFiles", "Tables and files"), files.reduce((sum, row) => sum + row.count, 0), files)}
         {fold("empty", t("objects.empty", "Empty · {count}", { count: empty.length + emptyFiles.length }), 0, empty, emptyFiles)}
-      </>}
-      {opened && opened.kind === "files" && <section aria-label={opened.label}>
-        <button type="button" className="row tree-row object-back" onClick={() => setDrilled(null)}>
-          <Icon name="chevron" className="back-icon" /><span>{t("objects.allObjects", "All objects")}</span>
-        </button>
-        <h3 className="cap object-kind-head">{opened.label}</h3>
-        {opened.paths.length === 0 && <p className="tree-note">{t("objects.noneOfKind", "Nothing here yet.")}</p>}
-        <ul className="tree">
-          {opened.paths.map((path) => <li key={path}>
-            <button type="button" className="row tree-row" data-open-path={path} title={objectFileTitle(path)}
-              aria-current={path === current} onClick={() => open(path)}>
-              <Icon name={iconFor(opened.icon)} /><span>{objectFileTitle(path)}</span>
-            </button>
-          </li>)}
-        </ul>
-      </section>}
       {missing && <p className="tree-note" role="status">
         {t("objects.noBaseYet", "{name} has no list yet.", { name: missing.name })}
         {host.ensureObjectBase && canWrite && <> <button type="button" className="secondary" disabled={creating}

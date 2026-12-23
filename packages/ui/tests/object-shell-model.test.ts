@@ -161,3 +161,9 @@ test("the switcher names each object's type and hides templates", async () => {
   assert.equal(objectTypeLabel("Attachments/a.pdf", [note]), "File");
   assert.equal(objectTypeLabel("Templates/Task.md", [task]), null);
 });
+
+test("a template made the default is what New starts from, and the type's own one is offered beside it", () => {
+  const book = { ...type("Book", "Books"), template: "Templates/Book.md", templates: ["Templates/Novel.md"], default_template: "Templates/Novel.md" };
+  const entries = newMenuEntries([book], null, { drawing: false, files: false });
+  assert.deepEqual(entries.map((entry) => [entry.label, entry.kind === "type" ? entry.template : ""]), [["Book", undefined], ["Book, basic", "Templates/Book.md"]]);
+});

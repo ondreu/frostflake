@@ -41,7 +41,8 @@ type Props = {
 };
 
 const within = (pairs: [number, number][] | undefined, column: number) => pairs?.some(([from, to]) => column >= from && column <= to) ?? false;
-function edges(box: RowLook["block"], column: number): string | undefined {
+/** The sides of a block that a cell of this row draws. */
+export function edges(box: RowLook["block"], column: number): string | undefined {
   if (!box || column < box.left || column > box.right) return undefined;
   return [box.top && "top", box.bottom && "bottom", column === box.left && "left", column === box.right && "right"].filter(Boolean).join(" ") || "inside";
 }

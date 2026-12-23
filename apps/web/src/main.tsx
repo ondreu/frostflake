@@ -34,9 +34,9 @@ function loadCoreOnce(): Promise<Core> {
 
 // The notebook seed loads on demand after the first screen has painted.
 const lazyCore = {
-  seedPlan: async (today: string, objects?: boolean, starterContent?: boolean) => {
+  seedPlan: async (today: string, objects?: boolean, guide?: boolean) => {
     bootStage("starters");
-    return (await loadCoreOnce()).seedPlan(today, objects, starterContent);
+    return (await loadCoreOnce()).seedPlan(today, objects, guide);
   },
 } as unknown as Core;
 
