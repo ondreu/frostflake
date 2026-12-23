@@ -366,7 +366,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     if (name === "capture-inbox") {
       const text = boundedString(args.text, 4_000)?.trim();
-      if (!text || !options.host.createNote || !options.host.planPropertyEdit) {
+      if (!text || !options.host.captureNote) {
         throw new Error("Inbox capture is unavailable or empty.");
       }
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
@@ -375,51 +375,21 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const createdAt = new Date().toISOString();
       const unique = `${createdAt.slice(11, 19).replace(/:/g, "-")}-${randomToken().slice(0, 6)}`;
       const title = captureTitle(text, createdAt, unique);
-      // The Inbox view groups by property, but the file also belongs in
-      // Inbox: a note captured from a card must be easy to find on disk.
-      const receipt = await options.host.createNote({ title, folder: "Inbox", body: text });
-      const initial = await options.host.readNote(receipt.path);
-      const token = rememberNote(receipt.path, capability);
-      if (receipt.revision && initial.revision !== receipt.revision) {
-        vaultChanged();
-        return { captured: true, inboxFiled: false, token, title: safeNoteTitle(receipt.path), undoAvailable: false,
-          warning: "The new note changed before it could be added to Inbox, so it was left untouched." };
+      // The same capture as everywhere else, so the vault's own Inbox rule holds for it.
+      const { path, revision: written } = await options.host.captureNote({ title, body: text, source: "hearth" });
+      vaultChanged();
+      const { deleteNote } = options.host;
+      // Only the text the artifact wrote goes back: another window may have changed it since.
+      const revision = written && deleteNote && await options.host.readNote(path).then((note) => note.revision === written, () => false) ? written : null;
+      if (deleteNote && revision) {
+        offerUndo(async () => {
+          const undone = await deleteNote.call(options.host, { path, expectedRevision: revision });
+          vaultChanged();
+          return undone;
+        }, name);
       }
-      try {
-        const patch = await options.host.planPropertyEdit(initial.source, { set: { inbox: "hearth", created: createdAt } });
-        const saved = patch
-          ? await options.host.editNote({ path: initial.path, revision: initial.revision, patches: [patch] })
-          : initial;
-        vaultChanged();
-        if (options.host.deleteNote && receipt.revision && initial.revision === receipt.revision) {
-          offerUndo(async () => {
-            const undone = await options.host.deleteNote!({ path: saved.path, expectedRevision: saved.revision });
-            vaultChanged();
-            return undone;
-          }, name);
-        }
-        vaultChanged();
-        return { captured: true, inboxFiled: true, token: rememberNote(saved.path, capability), title: safeNoteTitle(saved.path), undoAvailable: !!(
-          options.onUndoAvailable && options.host.deleteNote && receipt.revision && initial.revision === receipt.revision
-        ) };
-      } catch (error) {
-        if (options.host.deleteNote && receipt.revision && initial.revision === receipt.revision) {
-          try {
-            await options.host.deleteNote({ path: receipt.path, expectedRevision: receipt.revision });
-            vaultChanged();
-            throw error;
-          } catch (rollbackError) {
-            if (rollbackError === error) throw error;
-            vaultChanged();
-            return { captured: true, inboxFiled: false, token, title: safeNoteTitle(receipt.path), undoAvailable: false,
-              warning: "The capture note changed while Inbox was being updated. It was kept to protect your edits." };
-          }
-        }
-        vaultChanged();
-        return { captured: true, inboxFiled: false, token, title: safeNoteTitle(receipt.path), undoAvailable: false,
-          warning: error instanceof Error ? `The capture note was saved, but Inbox metadata could not be added: ${clip(error.message, 180)}`
-            : "The capture note was saved, but Inbox metadata could not be added." };
-      }
+      return { captured: true, inboxFiled: true, token: rememberNote(path, capability), title: safeNoteTitle(path),
+        undoAvailable: !!(options.onUndoAvailable && revision) };
     }
     if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
     if (name === "toggle-task") {

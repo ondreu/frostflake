@@ -395,7 +395,26 @@ export type InsertTemplateReceipt = { path: string; revision: string; cursor_byt
 export type CaptureNoteRequest = { folder?: string; title: string; body: string; source: string; tags?: string[] };
 
 /** What one processed capture came back as: where it is now, and whether it is processed. */
-export type ProcessedReceipt = { path: string; revision: string; processed: boolean };
+export type ProcessedReceipt = {
+  path: string; revision: string; processed: boolean;
+  /** Where it waits when it went to the Trash. */
+  trash_path?: string;
+};
+
+/** One thing a note can have, in the user's own rules: a place, a property (any value without one), or a tag. */
+export type RuleCondition = { folder: string } | { property: string; value?: string } | { tag: string };
+/** `new`: with `any`, the condition that new notes get. */
+export type VaultRule = { match: "all" | "any"; conditions: RuleCondition[]; new?: number };
+/** What finishing a capture does: where it goes, and a property it gets. */
+export type InboxDone = { to: "stay" | "trash" | "folder"; folder?: string; set?: { property: string; value: string } };
+export type InboxRules = { rule?: VaultRule; done?: InboxDone };
+export type DailyRule = { rule: VaultRule; format: string };
+/** The vault's `.frostflake/rules.json`. What is missing works as in a vault without rules. */
+export type VaultRules = { version: 1; inbox?: InboxRules; daily?: DailyRule };
+/** The part of the rules one settings page saves; `daily: null` takes the rule away. */
+export type RuleChange = { inbox: InboxRules } | { daily: DailyRule | null };
+/** What a rule finds: notes, those that match but are finished, those that match but name no day, and the next daily note's path. */
+export type RulePreview = { count: number; finished: number; undated: number; paths: string[]; next: string | null };
 
 /** One capture of the Inbox listing, as `listInbox` returns it. */
 export type InboxEntry = { path: string; source: string; created: string; preview: string };
@@ -711,7 +730,11 @@ export type VaultTaskSettings = {
 export type QuickTask = { text: string; fields: TaskFields; tags: string[] };
 
 /** What a new task has besides its words. Dates may be words (`tomorrow`). */
-export type NewTaskDetails = { fields?: TaskFields; tags?: string[]; status?: string };
+export type NewTaskDetails = {
+  fields?: TaskFields; tags?: string[]; status?: string;
+  /** More text, kept under the task: indented below its line, or in the note of a task that has one. */
+  under?: string;
+};
 
 /** What turning a task into an object wrote: the object, and the note that now links to it. */
 export type ConvertedTask = {
@@ -1093,6 +1116,10 @@ export interface NoteHost {
    * belongs to MCP only.
    */
   addTask?(text: string, target?: string, dailySettings?: DailySettings, details?: NewTaskDetails): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
+  /** Makes a task as a note of its own. A name in use gets a number. Optional like `convertTask`. */
+  addTaskNote?(text: string, details?: NewTaskDetails): Promise<NoteReceipt>;
+  /** Changes the tag that makes a checkbox a task ("": every checkbox is one). No note is changed. */
+  saveTaskFilter?(filter: string): Promise<void>;
   /**
    * The byte patch for a task edit, planned by the shared core against
    * `source` (the note at the task's revision); null when nothing changes.
@@ -1180,26 +1207,26 @@ export interface NoteHost {
    */
   listInbox?(): Promise<InboxGroup[]>;
   /**
-   * Processes one capture at its revision: `flag` adds `processed:
-   * true`, `replace` sets `inbox: processed`, `move` moves it to
-   * `folder`, `archive` moves it there and then flags it. Every act is
-   * revision-checked and writes nothing on refusal. Optional like
-   * `captureNote`.
+   * Finishes one capture at its revision: `done` does what the vault's own
+   * setting says, `flag` adds `processed: true`, `replace` sets `inbox:
+   * processed`, `move` moves it to `folder` (made when missing), `archive`
+   * moves it there and then flags it. Every act is revision-checked and
+   * writes nothing on refusal. Optional like `captureNote`.
    */
   processInboxNote?(path: string, revision: string, mode: string, folder?: string): Promise<ProcessedReceipt>;
   /**
-   * Turns one capture into a task (its first body line appended to
-   * `target`, or today's daily note), then flags it processed. A
-   * capture with no usable line refuses with `empty_capture_body`.
-   * `dailySettings` is the caller's effective settings (see `addTask`).
-   * Optional like `captureNote`.
+   * The user's own rules in this vault. Throws `{code: "invalid_rules"}`
+   * when the file cannot be read. Optional: without it the settings pages
+   * offer no rules.
    */
-  turnCaptureIntoTask?(path: string, revision: string, target?: string, dailySettings?: DailySettings): Promise<ProcessedReceipt>;
+  vaultRules?(): Promise<VaultRules>;
   /**
-   * Moves one capture's body into an existing note (one append patch),
-   * then flags it processed. Optional like `captureNote`.
+   * Saves one part of the rules and keeps the rest; no note is changed. A
+   * rule new notes could not follow is refused with `{code, message}`.
    */
-  moveCaptureIntoNote?(path: string, revision: string, targetPath: string): Promise<ProcessedReceipt>;
+  saveVaultRules?(change: RuleChange): Promise<VaultRules>;
+  /** What the rules would find, before they are saved. `day` is the one `next` names. */
+  previewVaultRule?(change: RuleChange, settings: DailySettings, day: string): Promise<RulePreview>;
   /**
    * The vault's object types from `.frostflake/types.json`; `types` is empty
    * when the vault declares none. Optional: a host without objects leaves it

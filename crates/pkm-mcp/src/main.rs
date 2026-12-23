@@ -1010,7 +1010,9 @@ struct Capture {
     /// Where the capture came from: one word of letters, digits, and `-`,
     /// such as `agent`, `mobile`, or `webclip`. Default `agent`.
     source: Option<String>,
-    /// The vault folder for the note, created when missing. Default `Inbox`.
+    /// The vault folder for the note, created when missing. Default: where
+    /// this vault's own Inbox rule says (see vault_rules), else `Inbox`. An
+    /// object notebook keeps its captures in one place and ignores this.
     folder: Option<String>,
     /// Tags for the frontmatter.
     tags: Option<Vec<String>>,
@@ -1030,8 +1032,9 @@ struct ProcessInbox {
     path: String,
     /// The capture's revision, as list_inbox/read_note returned it.
     revision: String,
-    /// flag, replace, move, or archive.
-    mode: String,
+    /// Omit it to do what this vault's own setting says (see vault_rules;
+    /// flag without one). Or one of flag, replace, move, archive, trash.
+    mode: Option<String>,
     /// For move/archive: the folder the capture goes to (default
     /// Inbox/Processed); created when missing.
     folder: Option<String>,
@@ -4500,15 +4503,14 @@ impl Server {
             .collect(),
             tags: input.tags.clone().unwrap_or_default(),
             status: input.status.clone(),
+            under: None,
         };
         let result = tokio::task::spawn_blocking(move || {
             // MCP only: omitted settings follow the vault's detected
             // convention (the documented behaviour for an agent in an
             // external vault's own structure). The app UI always passes
             // its effective settings instead.
-            let daily = vault
-                .detected_daily_settings()
-                .unwrap_or_else(|| vault.daily_settings());
+            let daily = agent_daily(&vault);
             vault.add_task_fields(
                 &text,
                 target.as_deref(),
@@ -4524,7 +4526,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Open the daily note of a day, creating it when it does not exist. date is YYYY-MM-DD; settings set the folder (default \"Daily\"), the moment-style path format (YYYY, MM, DD, ddd, dddd, MMM, MMMM; default \"YYYY-MM-DD\"), an optional template note path, and carry_over (the unfinished tasks of the latest earlier daily note are copied under \"## Carried over\"). Creation goes through the same shared batch write path as apply_batch and create_note; an existing note comes back with created false and is never changed. A missing template folder or file is a typed error (template_folder_missing, template_missing); without writes a missing note is read_only. Returns the note's path and whether it was created.",
+        description = "Open the daily note of a day, creating it when it does not exist. date is YYYY-MM-DD; settings set the folder (default \"Daily\"), the moment-style path format (YYYY, MM, DD, ddd, dddd, MMM, MMMM; default \"YYYY-MM-DD\"), an optional template note path, and carry_over (the unfinished tasks of the latest earlier daily note are copied under \"## Carried over\"). Without settings the vault's own daily-note rule decides (see vault_rules), else its detected convention. Creation goes through the same shared batch write path as apply_batch and create_note; an existing note comes back with created false and is never changed. A missing template folder or file is a typed error (template_folder_missing, template_missing); without writes a missing note is read_only. Returns the note's path and whether it was created.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -4539,21 +4541,14 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let writable = self.allow_write;
         let result = tokio::task::spawn_blocking(move || {
-            vault.daily_note(
-                &input.date,
-                // MCP only: omitted settings follow the vault's detected
-                // convention (see Vault::detected_daily_settings).
-                &input.settings.map_or_else(
-                    || {
-                        vault
-                            .detected_daily_settings()
-                            .unwrap_or_else(|| vault.daily_settings())
-                    },
-                    |s| s.settings(),
-                ),
-                input.now.as_deref(),
-                writable,
-            )
+            let (date, now) = (&input.date, input.now.as_deref());
+            match input.settings {
+                // Settings an agent names are followed to the letter.
+                Some(settings) => vault.daily_note_under(date, &settings.settings(), now, writable),
+                // MCP only: omitted settings follow the vault's own rule,
+                // else its detected convention.
+                None => vault.daily_note(date, &agent_daily(&vault), now, writable),
+            }
         })
         .await
         .map_err(|_| ErrorData::internal_error("Daily note task failed", None))?;
@@ -4561,7 +4556,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the daily notes of the daily-notes settings' folder, newest first, as vault paths. Files that are not daily notes of the format are skipped. Pass next from the previous page to continue; it marks a position, so added or removed notes do not invalidate it. Paths per page 1-100 (default 100).",
+        description = "List the daily notes, newest first: those of the settings' folder, or without settings those the vault's own rule finds (see vault_rules), else its detected convention, as vault paths. Files that are not daily notes of the format are skipped. Pass next from the previous page to continue; it marks a position, so added or removed notes do not invalidate it. Paths per page 1-100 (default 100).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_daily_notes(
@@ -4570,22 +4565,12 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            vault
-                .list_daily_notes(
-                    // MCP only: omitted settings follow the vault's
-                    // detected convention (see Vault::detected_daily_settings).
-                    &input.settings.map_or_else(
-                        || {
-                            vault
-                                .detected_daily_settings()
-                                .unwrap_or_else(|| vault.daily_settings())
-                        },
-                        |s| s.settings(),
-                    ),
-                    input.cursor.as_deref(),
-                    input.limit.unwrap_or(100),
-                )
-                .map(|page| json!({"paths": page.paths(), "next": page.next}))
+            let (cursor, limit) = (input.cursor.as_deref(), input.limit.unwrap_or(100));
+            match input.settings {
+                Some(settings) => vault.list_daily_notes_under(&settings.settings(), cursor, limit),
+                None => vault.list_daily_notes(&agent_daily(&vault), cursor, limit),
+            }
+            .map(|page| json!({"paths": page.paths(), "next": page.next}))
         })
         .await
         .map_err(|_| ErrorData::internal_error("Daily note list task failed", None))?;
@@ -4593,7 +4578,19 @@ impl Server {
     }
 
     #[tool(
-        description = "List the vault's unprocessed inbox captures, grouped by source: the same definition and order as the apps' Inbox view (a note whose `inbox` property names a source other than `processed` and which carries no `processed: true`), newest first inside each group, groups by their newest note. Each note carries its path, source, `created`, and a one-line preview. Only notes in this client's read scope appear. Read-only.",
+        description = "The user's own rules in this vault, from `.frostflake/rules.json`: which notes are in the Inbox (inbox.rule) and are daily notes (daily.rule, daily.format), and what finishing a capture does (inbox.done). A rule has conditions (a folder, a property with an optional value, or a tag) and match all or any; new notes get all of them, or with any the one numbered new. capture, list_inbox, process_inbox, daily_note, list_daily_notes and add_task follow these rules by themselves. A part that is missing works as in a vault without rules. The user changes them in Settings. Read-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vault_rules(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.rules())
+            .await
+            .map_err(|_| ErrorData::internal_error("Rules read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "List the vault's unprocessed inbox captures, grouped by source: the same definition and order as the apps' Inbox view (the vault's own rule when it has one, see vault_rules; else a note whose `inbox` property names a source other than `processed` and which carries no `processed: true`), newest first inside each group, groups by their newest note. Each note carries its path, source, `created`, and a one-line preview. Only notes in this client's read scope appear. Read-only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_inbox(&self) -> Result<CallToolResult, ErrorData> {
@@ -4605,10 +4602,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Process one inbox capture at `path`, still at `revision`: mode `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, and whether it is processed. Writing needs --allow-write and a batch journal.",
+        description = "Process one inbox capture at `path`, still at `revision`: without a mode it does what the vault's own setting says (see vault_rules); mode `trash` moves it to the Trash, `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, whether it is processed, and trash_path when it went to the Trash (restore_from_trash brings it back). Writing needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = false,
             open_world_hint = false
         )
@@ -4635,7 +4632,7 @@ impl Server {
             vault.process_inbox_note(
                 &input.path,
                 &input.revision,
-                &input.mode,
+                input.mode.as_deref().unwrap_or("done"),
                 input.folder.as_deref().unwrap_or(""),
                 writable,
             )
@@ -4879,7 +4876,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Capture a note into the inbox: create `<folder>/<title>.md` (folder default Inbox, created when missing) with frontmatter `title`, `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        description = "Capture a note into the inbox: create `<folder>/<title>.md` (folder default Inbox, created when missing) with frontmatter `title`, `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, or as the vault's own Inbox rule asks (see vault_rules), then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -4928,11 +4925,29 @@ impl Server {
                 "message": "The title has no name to make a file from.",
             })));
         }
-        let folder = folder
-            .as_deref()
-            .unwrap_or("Inbox")
-            .trim()
-            .trim_matches('/');
+        let tags: Vec<String> = tags
+            .unwrap_or_default()
+            .into_iter()
+            .map(|tag| tag.trim().to_owned())
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        let now = now.unwrap_or_else(utc_now);
+        let planned = self.vault.plan_capture(
+            folder.as_deref(),
+            &pkm_rules::NewCapture {
+                title: &title,
+                body: &body,
+                source: &source,
+                created: &now,
+                tags: &tags,
+            },
+        );
+        let folder = match planned {
+            Ok(plan) => plan.folder,
+            Err(error) => {
+                return rejected_as_error(vault_result(Err::<serde_json::Value, _>(error)));
+            }
+        };
         let relative = if folder.is_empty() {
             format!("{name}.md")
         } else {
@@ -4944,16 +4959,8 @@ impl Server {
                 "message": error.to_string(),
             })));
         }
-        let folder = folder.to_owned();
-        let tags: Vec<String> = tags
-            .unwrap_or_default()
-            .into_iter()
-            .map(|tag| tag.trim().to_owned())
-            .filter(|tag| !tag.is_empty())
-            .collect();
         let vault = Arc::clone(&self.vault);
         let batch_id = batch_id.unwrap_or_else(capture_batch_id);
-        let now = now.unwrap_or_else(utc_now);
         let result = tokio::task::spawn_blocking(move || {
             capture_note(
                 &vault,
@@ -7847,6 +7854,15 @@ struct CaptureWrite<'a> {
     body: &'a str,
 }
 
+/// The daily settings an agent works with when it names none: the vault's
+/// detected convention, else its defaults. A rule of the vault's own is laid
+/// over them by the vault.
+fn agent_daily(vault: &Vault) -> pkm_daily::DailySettings {
+    vault
+        .detected_daily_settings()
+        .unwrap_or_else(|| vault.daily_settings())
+}
+
 /// Makes one capture through the batch path: a fresh name on a collision,
 /// the shared frontmatter serializer, and the audit reason.
 fn capture_note(
@@ -7871,9 +7887,17 @@ fn capture_note(
         let fingerprint =
             pkm_vault_fs::batch_fingerprint(&(title, body, source, folder, tags, number))?;
         let created = vault.batch_time(&attempt_id, &fingerprint, now)?;
-        let text = pkm_inbox::render_capture(title, body, source, &created, tags)
-            .map_err(VaultError::Capture)?;
-        let text = vault.with_new_dates(text, &created)?;
+        let plan = vault.plan_capture(
+            Some(folder),
+            &pkm_rules::NewCapture {
+                title,
+                body,
+                source,
+                created: &created,
+                tags,
+            },
+        )?;
+        let text = vault.with_new_dates(plan.source, &created)?;
         let file = if number == 1 {
             format!("{name}.md")
         } else {

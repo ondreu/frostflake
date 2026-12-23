@@ -3,7 +3,7 @@ import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPla
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
@@ -284,10 +284,10 @@ export const tauriHost: NoteHost = {
   listInbox: () => invoke<InboxGroup[]>("list_inbox"),
   processInboxNote: (path, revision, mode, folder) =>
     invoke<ProcessedReceipt>("process_inbox_note", { request: { path, revision, mode, folder: folder ?? null } }),
-  turnCaptureIntoTask: (path, revision, target, dailySettings) =>
-    invoke<ProcessedReceipt>("turn_capture_into_task", { request: { path, revision, target: target ?? null, now: null, dailySettings: dailySettings ?? null } }),
-  moveCaptureIntoNote: (path, revision, targetPath) =>
-    invoke<ProcessedReceipt>("move_capture_into_note", { request: { path, revision, targetPath } }),
+  vaultRules: () => invoke<VaultRules>("vault_rules"),
+  saveVaultRules: (change) => invoke<VaultRules>("save_vault_rules", { change }),
+  previewVaultRule: (change, settings, day) => invoke<RulePreview>("preview_vault_rule", { change, settings, day }),
+  saveTaskFilter: (filter) => invoke<void>("save_task_filter", { filter }),
   objectTypes: () => invoke<ObjectTypes>("object_types"),
   objectTemplateFile: (path) => invoke("object_template_file", { path }),
   createObjectType: (request) => invoke("create_object_type", { request }),
@@ -650,6 +650,7 @@ export const tauriHost: NoteHost = {
     invoke<TasksQueryResult>("query_tasks", { source, today: today ?? null, path: path ?? null }),
   addTask: (text, target, dailySettings, details) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
     "add_task", { request: { text, target: target ?? null, dailySettings: dailySettings ?? null, ...details } }),
+  addTaskNote: (text, details) => invoke<NoteReceipt>("add_task_note", { request: { text, ...details } }),
   convertTask: (task, id) => invoke<ConvertedTask>("convert_task", { path: task.path, revision: task.revision, line: task.line, id }),
   async listComments(source) {
     return JSON.parse(await invoke<string>("note_comments", { source })) as Comment[];

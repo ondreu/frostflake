@@ -11,7 +11,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_workflows.was
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the workflows module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_graph", "pkm_similar_pairs", "pkm_file_backlinks", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_graph", "pkm_similar_pairs", "pkm_file_backlinks", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_rules_call", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -289,4 +289,16 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   assert.ok(plan.files.some((f) => f.path === "Daily/2026-12-11.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.equal(call("pkm_seed_plan", {})[0], 5);
 }
+// The user's own rules: read, preview and a capture that follows them.
+{
+  const rules = JSON.stringify({ version: 1, inbox: { rule: { match: "any", conditions: [{ tag: "inbox" }] } } });
+  const [status, plan] = call("pkm_rules_call", { rules, request: { op: "capture", objects: false, folder: null, title: "Idea", body: "", source: "app", created: "2026-12-23T10:00:00", tags: [] } });
+  assert.equal(status, 0);
+  assert.equal(plan.folder, "Inbox");
+  assert.match(plan.source, /tags: \[inbox\]/);
+  const [refused, problem] = call("pkm_rules_call", { rules: "{", request: { op: "read" } });
+  assert.notEqual(refused, 0);
+  assert.equal(problem.code, "invalid_rules");
+}
+
 console.log("Web workflows ABI passed: Bases as native, daily notes, object types and creation, conventions, tags, graph, attachment backlinks, similar pairs, conflicts, seed plan; no Markdown recalculation; no imports");

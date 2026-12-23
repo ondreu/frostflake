@@ -277,7 +277,7 @@ fn omitted_settings_use_defaults_explicit_settings_use_the_convention() -> Resul
 fn capture_creates_the_mcp_bytes_and_never_overwrites() -> Result<()> {
     let (root, _state, vault) = fixture()?;
     let first = vault.capture_note(
-        "In",
+        Some("In"),
         "Pump check",
         "Photograph it.\n",
         "mobile",
@@ -287,7 +287,7 @@ fn capture_creates_the_mcp_bytes_and_never_overwrites() -> Result<()> {
     assert_eq!(first.path, "In/Pump check.md");
     // Same title again: a fresh user action takes the next free name.
     let second = vault.capture_note(
-        "In",
+        Some("In"),
         "Pump check",
         "Photograph it.\n",
         "mobile",

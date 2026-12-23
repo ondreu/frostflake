@@ -48,7 +48,9 @@ test("every stored setting has a control", () => {
   const block = /export type Settings = \{([\s\S]*?)\n\};/.exec(settings)![1]!;
   const keys = [...block.matchAll(/^  (\w+): /gm)].map((match) => match[1]!);
   assert.ok(keys.length >= 32, `read ${keys.length} settings`);
-  for (const key of keys) assert.match(sources, new RegExp(`update\\(\\{[^}]*\\b${key}\\b`), `nothing changes ${key}`);
+  // From before a vault had its own rules: its rule cards start with these.
+  const starts = ["inboxProcessing", "inboxFolder", "dailyFolder", "dailyFormat"];
+  for (const key of keys.filter((name) => !starts.includes(name))) assert.match(sources, new RegExp(`update\\(\\{[^}]*\\b${key}\\b`), `nothing changes ${key}`);
 });
 
 test("saved settings keep their storage key and win over defaults", () => {

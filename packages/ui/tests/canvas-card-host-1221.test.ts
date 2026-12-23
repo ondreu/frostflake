@@ -50,7 +50,7 @@ const WRITERS = [
   "writeArtifactState", "hearthWrite", "hearthCardWrite", "hearthArtifactWrite",
   "putDraft", "clearDraft", "draftTombstone",
   "moveNote", "renameNote", "deleteNote", "restoreFromTrash", "deleteForever",
-  "captureNote", "processInboxNote", "turnCaptureIntoTask", "moveCaptureIntoNote",
+  "captureNote", "processInboxNote", "saveVaultRules", "saveTaskFilter", "addTaskNote",
   "createObject", "createNote", "insertTemplate", "importAttachment", "importPaths", "replaceAttachment",
   "importFolder", "createObjectType", "updateObjectType", "renameObjectType",
   "removeObjectType", "adoptObjectCandidate", "setPropertyType", "saveObjectTypes",

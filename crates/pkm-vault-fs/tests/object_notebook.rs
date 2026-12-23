@@ -303,7 +303,7 @@ fn captures_have_the_inbox_item_shape_in_object_notebooks() {
     let (_root, _state, vault) = fixture();
     let made = vault
         .capture_note(
-            "Other",
+            Some("Other"),
             "Read notes",
             "Some text",
             "test",

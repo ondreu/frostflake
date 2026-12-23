@@ -3949,6 +3949,7 @@ dependencies = [
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
+ "pkm-rules",
  "pkm-sync-native",
  "pkm-vault-fs",
  "rmcp",
@@ -4088,6 +4089,19 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "yaml-rust2",
+]
+
+[[package]]
+name = "pkm-rules"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-daily",
+ "pkm-inbox",
+ "pkm-objects",
+ "pkm-retrieval",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4288,6 +4302,7 @@ dependencies = [
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
+ "pkm-rules",
  "pkm-sync",
  "pkm-syntax",
  "pkm-template",
@@ -4326,6 +4341,7 @@ dependencies = [
  "pkm-daily",
  "pkm-objects",
  "pkm-retrieval",
+ "pkm-rules",
  "pkm-template",
  "serde",
  "serde_json",

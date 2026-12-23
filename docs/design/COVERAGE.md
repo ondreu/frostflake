@@ -261,3 +261,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Shell, menus, settings and Daily evidence (December 23, 2026)
 
 `node scripts/web_shell_menus_probe.mjs --shots DIR` uses the app as a first-time user on synthetic vaults at 1280×800 and 412×915: both side panels frame by frame, "New" in the narrowest panel, every focus ring in a note, Daily, Tasks, Graph and Settings, dropdowns in both themes and as a sheet on the phone, both date forms, About, the menu of a text, link, image, table, file, folder, tab, field and empty place with every entry pressed, the day strip, the start and an object vault. `scripts/desktop_menus.mjs` checks Paste from the menu and the start in the real Linux window. Not tried on a real phone.
+
+## Inbox, tasks and daily notes by the vault's own rules (December 23, 2026)
+
+`node scripts/web_rules_probe.mjs --shots DIR` sets and uses the rules as a person does, in a folder notebook (desktop light, phone dark) and an object notebook (desktop dark, phone light) at 1440×900 and 390×844: the Inbox rule with its count and list, what a finished capture does, a new capture, the check, Convert to a task line, a task's own note, a note and an object, Append, Trash, the daily rule and the task tag. It takes 11 pictures of each, compares every note after each Undo, and checks that no screen scrolls sideways and no control covers another. Not tried on a real phone.
