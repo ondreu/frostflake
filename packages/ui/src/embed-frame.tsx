@@ -3,6 +3,7 @@ import { fileSize } from "./attachment-info";
 import { errorMessage, type NoteHost } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
+import { embedMenus } from "./menu-targets";
 import { PopMenu, type MenuPoint, type PopItem } from "./pop-menu";
 import type { EmbedShape } from "./embed-edit";
 import type { Inline } from "./units";
@@ -43,7 +44,14 @@ export function EmbedBar({ name, buttons = [], items, className = "" }: {
   className?: string;
 }) {
   const [at, setAt] = useState<MenuPoint | null>(null);
-  return <span className={`embed-bar ${className}`} contentEditable={false} data-open={at ? "" : undefined}
+  // The right-click menu on what the bar stands in offers the same.
+  const bar = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const embed = bar.current?.parentElement;
+    if (embed) embedMenus.set(embed, () => [
+      ...buttons.filter(({ label }) => !items.some((item) => item !== "-" && item.label === label)).map(({ label, icon, run }): PopItem => ({ id: label, label, icon, run })), "-", ...items]);
+  });
+  return <span ref={bar} className={`embed-bar ${className}`} contentEditable={false} data-open={at ? "" : undefined}
     onClick={(event) => event.stopPropagation()}>
     {buttons.map((button) => <button key={button.label} type="button" className={button.text ? "icobtn worded" : "icobtn"}
       aria-label={button.label} title={button.label} onClick={button.run}>

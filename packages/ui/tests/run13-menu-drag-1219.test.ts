@@ -8,7 +8,7 @@ import * as model from "../src/explorer-model.ts";
 
 test("run13-3: a tab menu advertises no Delete shortcut; the Explorer note row keeps its real one", () => {
   const tab = menu.tabMenuItems("document", {
-    canWrite: true, hasRename: true, hasTrash: true, hasPin: false,
+    hasRename: true, hasTrash: true, hasReveal: true,
     othersCount: 1, rightCount: 1,
   });
   assert.equal(tab.find((entry) => entry.id === "close")?.shortcut, undefined,
@@ -17,24 +17,20 @@ test("run13-3: a tab menu advertises no Delete shortcut; the Explorer note row k
     "Delete on a tab closes it, so it cannot advertise Trash");
   const row = menu.explorerMenuItems("note", {
     canWrite: true, hasDrawing: false, hasBeside: true, noteCount: 0,
-    hasFolderWrite: false, hasDuplicate: false,
+    hasFolderWrite: false, hasRename: true, hasTrash: true,
   });
   assert.equal(row.find((entry) => entry.id === "delete")?.shortcut, "Delete",
     "the Explorer handles Delete on a focused row");
 });
 
-test("run13-4: the editing group is rows, divided from the app group and into two groups", () => {
-  assert.equal(typeof menu.editingMenuGroups, "function", "the menu model owns the editing rows");
-  const groups = menu.editingMenuGroups({ undoLabel: "Undo delete", editorFocus: false });
-  assert.deepEqual(groups.map((group) => group.map((row) => row.label)), [
-    ["Undo delete", "Redo"],
-    ["Cut", "Copy", "Paste", "Select all"],
-  ], "every command owns one accessible row, in two divided groups");
-  assert.deepEqual(groups[0].map((row) => row.id), ["explorerUndo", "redo"]);
-  assert.deepEqual(menu.editingMenuGroups({ undoLabel: "", editorFocus: false })[0].map((row) => row.id),
-    ["redo"], "no Explorer undo and no editor: hide Undo instead of showing a dead command");
-  assert.deepEqual(menu.editingMenuGroups({ undoLabel: "", editorFocus: true })[0].map((row) => row.id),
-    ["undo", "redo"], "inside an editor Undo keeps its text meaning");
+test("run13-4: a text menu is rows in two groups, and only of what can be done now", () => {
+  const facts = { pastes: true, editable: true, selected: true, readable: true, canUndo: true, canRedo: true, hasText: true };
+  const rows = (over: Partial<menu.TextFacts> = {}) => menu.textMenuGroups({ ...facts, ...over }).map((group) => group.map((row) => row.label));
+  assert.deepEqual(rows(), [["Undo", "Redo"], ["Cut", "Copy", "Paste", "Select all"]]);
+  assert.deepEqual(rows({ canUndo: false, canRedo: false, selected: false }), [["Paste", "Select all"]], "nothing to undo and nothing selected");
+  assert.deepEqual(rows({ editable: false, canUndo: false, canRedo: false }), [["Copy", "Select all"]], "text that is only read");
+  assert.deepEqual(rows({ pastes: false, canUndo: false, canRedo: false }), [["Cut", "Copy", "Select all"]], "no Paste where the app cannot read the clipboard");
+  assert.deepEqual(rows({ readable: false, canUndo: false, canRedo: false }), [["Paste", "Select all"]], "a password is never copied");
 });
 
 test("run13-12: the Explorer undo names the last action and disappears with none", () => {

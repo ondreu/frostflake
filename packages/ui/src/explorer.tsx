@@ -344,8 +344,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       });
       onDeleted?.(path, result.trashPath);
       void load(parentFolder(path));
-    } catch {
-      // The shell keeps the error text; a refused delete changes nothing.
+    } catch (error) {
+      // A refused delete changes nothing, and says so.
+      onImported?.(errorMessage(error));
     } finally {
       setDeleting(null);
     }
@@ -602,7 +603,6 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       case "rename": if (isFolderPath(path) && hasFolderWrite) startFolderRename(path); else startRename(path); break;
       case "copyPath": void navigator.clipboard?.writeText(path); break;
       case "delete": if (isFolderPath(path) && hasFolderWrite) void beginFolderOp("delete", path); else void deleteFromRow(path); break;
-      case "duplicate": onImported?.(t("explorer.duplicateUnavailable", "This host cannot duplicate a note yet.")); break;
       case "newNote": void createNoteIn(target); break;
       case "newNoteHere": void createNoteIn(path); break;
       case "newNoteFromTemplate": setTemplateFolder(target); break;
@@ -783,7 +783,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   const caps: ExplorerMenuCaps = {
     canWrite: editable, hasDrawing: !!newDrawing, hasBeside: !!openBeside,
-    noteCount: 0, hasFolderWrite, hasDuplicate: false,
+    noteCount: 0, hasFolderWrite, hasRename: !!host.renameNote, hasTrash: !!host.deleteNote,
   };
   const canImport = !!host.importFolder && editable;
   const newMenu = <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing} hasBase={!!host.createBaseFile}

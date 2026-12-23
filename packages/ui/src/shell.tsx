@@ -7,6 +7,8 @@ import { t } from "./i18n";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
+import { milliseconds } from "./motion.ts";
+import "./panels.css";
 import { LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
 const LIMITS = { side: [180, 380], ai: [20, 80] } as const;
@@ -64,7 +66,7 @@ export type ShellProps = {
   mobileStatus?: string;
   settingsSections?: SettingsSection[];
   /** Lets an ancestor use the real close callback from inside SettingsProvider. */
-  settingsBridge?: { current: { close?: () => void } };
+  settingsBridge?: { current: { open?: () => void; close?: () => void } };
   initialSettings?: string;
   vaultKey?: string;
   probe?: ReactNode;
@@ -91,11 +93,13 @@ export function Shell(props: ShellProps) {
 }
 
 /** Inside the provider: publish the real close callback for an ancestor. */
-function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: { close?: () => void } } }) {
-  const { close: closeSettings } = useSettings();
+function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: { open?: () => void; close?: () => void } } }) {
+  const { open: openSettings, close: closeSettings } = useSettings();
   useEffect(() => {
-    if (settingsBridge) settingsBridge.current.close = closeSettings;
-  }, [settingsBridge, closeSettings]);
+    if (!settingsBridge) return;
+    settingsBridge.current.open = () => openSettings();
+    settingsBridge.current.close = closeSettings;
+  }, [settingsBridge, openSettings, closeSettings]);
   return null;
 }
 
@@ -143,6 +147,17 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   // The AI dock has its own open state: alone it takes the whole right column.
   // While nothing can answer there is no AI dock at all (user, December 21).
   const column = rightColumn(showContext, aiAvailable && (narrowContext ? narrowOpen === "ai" : layout.aiOpen));
+
+  // While a panel opens or closes, what is wider than it for that moment is clipped.
+  const app = useRef<HTMLDivElement>(null);
+  const settled = useRef(false);
+  useLayoutEffect(() => {
+    const root = app.current;
+    if (!root || !settled.current) { settled.current = true; return; }
+    root.dataset.moving = "";
+    const timer = window.setTimeout(() => { delete root.dataset.moving; }, milliseconds(getComputedStyle(root).getPropertyValue("--motion-slow")));
+    return () => window.clearTimeout(timer);
+  }, [showSide, column]);
 
   useEffect(() => {
     const resize = () => setWidth(window.innerWidth);
@@ -254,17 +269,19 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const settingsLabel = t("settings.title", "Settings");
   const style = { "--side-w": `${sideWidth}px`, "--ctx-w": `${rightWidth}px`, "--ai-height": `${layout.ai}%` } as CSSProperties;
   return (
-    <div className="app glacier-shell" data-resizing={dragging ?? undefined} style={style}>
+    <div ref={app} className="app glacier-shell" data-resizing={dragging ?? undefined} style={style}>
       <nav ref={sidePanel} className={`side panel${showSide ? "" : " rail"}`} aria-label={t("workspace.vaultNavigation", "Vault")}>
         <header className="vault-row">
           {top}
           <button type="button" className="icobtn side-control" aria-expanded={showSide}
             title={sidebarAction} aria-label={sidebarAction} onClick={toggleSide}><Icon name="panel" /></button>
         </header>
-        <div className="side-top" hidden={!showSide}>{sidebarTop}</div>
-        <div className="side-pinned" hidden={!showSide || !sidebarTop2}>{sidebarTop2}</div>
-        <div className="side-scroll" hidden={!showSide}>{sidebar}</div>
-        <div className="side-bottom" hidden={!showSide}>{sidebarBottom}</div>
+        <div className="side-open" hidden={!showSide} inert={!showSide}>
+          <div className="side-top">{sidebarTop}</div>
+          <div className="side-pinned" hidden={!sidebarTop2}>{sidebarTop2}</div>
+          <div className="side-scroll">{sidebar}</div>
+          <div className="side-bottom">{sidebarBottom}</div>
+        </div>
         {!showSide && <div className="side-rail-actions">{railActions}</div>}
         {!showSide && <button type="button" className="rail-space" aria-label={sidebarAction} onClick={toggleSide} />}
         <div className="side-foot">
@@ -299,7 +316,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
       {context !== undefined && (
         <div ref={right} hidden={contextHidden || !!shown} className={`right-col${column === "rail" ? " right-collapsed" : ""}${column === "ai" ? " ai-alone" : ""}`}>
           {column !== "rail" && !narrowContext && grip(widthKind, t("workspace.resizeContext", "Resize context panel"), rightWidth)}
-          <aside className="ctx panel" aria-label={contextTitle} hidden={!showContext}>
+          <aside className="ctx panel" aria-label={contextTitle} hidden={!showContext} inert={!showContext}>
             <div className="ctx-head"><h2>{contextTitle}</h2><div className="context-control">
               {contextCustomise && <button type="button" ref={customiseButton} className="icobtn"
                 aria-label={t("panel.customise", "Customise panel…")} title={t("panel.customise", "Customise panel…")}

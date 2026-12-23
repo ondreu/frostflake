@@ -111,7 +111,7 @@ try {
     return names.sort();
   });
   async function openWizard() {
-    await page.goto(url);
+    await page.goto(`${url}?welcome=1`);
     await page.getByRole("button", { name: "Import notes…" }).click();
     await page.getByRole("heading", { name: "Import notes" }).waitFor();
   }
@@ -138,7 +138,7 @@ try {
   }
 
   // --- Fresh browser, folder pick: preview is read-only, run writes a new vault.
-  await page.goto(url);
+  await page.goto(`${url}?welcome=1`);
   await mkdir(join(scratch, "Imported notes", "Docs"), { recursive: true });
   await mkdir(join(scratch, "Imported notes", "Notes"), { recursive: true });
   const id = "0123456789abcdef0123456789abcdef";
@@ -219,14 +219,14 @@ try {
   }
 
   // --- Pre-existing vault: its bytes stay untouched and its name is refused.
-  await page.goto(url);
+  await page.goto(`${url}?welcome=1`);
   await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Notebook");
   await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store));
   await page.evaluate(async () => window.pkmSpike.store.put("Journal/Old.md", new TextEncoder().encode("keep me\r\n")));
   const oldBytes = await page.evaluate(async () => [...(await window.pkmSpike.store.read("Journal/Old.md")).bytes]);
-  await page.goto(url);
+  await page.goto(`${url}?welcome=1`);
   await openWizard();
   await chooseFolder(join(scratch, "Imported notes"));
   await page.getByLabel("Name of the new notebook").fill("Notebook");
@@ -240,7 +240,7 @@ try {
   assert.deepEqual(await page.evaluate(async () => [...(await window.pkmSpike.store.read("Journal/Old.md")).bytes]), oldBytes);
 
   // --- Notion ZIP via Choose ZIP…; malformed ZIP creates no vault.
-  await page.goto(url);
+  await page.goto(`${url}?welcome=1`);
   const zipPath = join(scratch, "export.zip");
   await writeFile(zipPath, storedZip([
     [`Export/Page ${id}.md`, "# ZIP page\n"],
@@ -322,7 +322,7 @@ try {
   assert.match(await page.locator("[data-import-destination]").textContent(), /“Race notes”/);
   const pageB = await context.newPage();
   pageB.on("pageerror", (error) => errors.push(error.stack ?? error.message));
-  await pageB.goto(url);
+  await pageB.goto(`${url}?welcome=1`);
   await pageB.getByRole("button", { name: "New notebook" }).click();
   await pageB.getByLabel("Name", { exact: true }).fill("Race notes");
   await pageB.getByRole("button", { name: "Create notebook" }).click();

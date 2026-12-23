@@ -11,7 +11,9 @@ export type VaultInfo = { id: string | null; name: string; path: string; kind: "
 /** What the running build can do; mobile hides the folder picker.
  * `native_window_chrome` means the window manager refused borderless mode, so
  * the app must not draw its own title bar. */
-export type PlatformInfo = { mobile: boolean; folder_picker: boolean; native_window_chrome: boolean };
+export type PlatformInfo = { mobile: boolean; folder_picker: boolean; native_window_chrome: boolean;
+  /** The locale the system writes dates in, as it names it (`cs_CZ.UTF-8`); null where the webview knows best. */
+  date_locale: string | null };
 
 export const setVaultWritable = (writable: boolean) => invoke<VaultInfo>("set_vault_writable", { writable });
 
@@ -29,6 +31,15 @@ export const setDefaultVaultFolder = (folder: string) => invoke<void>("set_defau
 /** Closes the open vault (stopping its sync) for the welcome screen. */
 export const closeVault = () => invoke<void>("close_vault");
 
+/** Closes the open vault and starts over on the welcome screen. */
+async function showWelcome(): Promise<void> {
+  await closeVault();
+  sessionStorage.setItem("pkm-welcome", "1");
+  const next = new URL(location.href);
+  next.searchParams.set("welcome", "1");
+  location.assign(next);
+}
+
 /** Vaults on the desktop: folders, the system's picker, `vaults.json` in app config. */
 export const tauriVaults: VaultHost = {
   listVaults: () => invoke<KnownVault[]>("known_vaults"),
@@ -44,6 +55,7 @@ export const tauriVaults: VaultHost = {
   async openFolder(location) {
     await invoke("open_vault", { folder: location });
   },
+  showWelcome,
   forgetVault: (location) => invoke("forget_vault", { folder: location }),
   join(parent, name) {
     const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
@@ -62,6 +74,7 @@ export const mobileVaults: VaultHost = {
   createVault: tauriVaults.createVault,
   copyHearthArtifact: tauriVaults.copyHearthArtifact,
   openFolder: tauriVaults.openFolder,
+  showWelcome,
   forgetVault: tauriVaults.forgetVault,
   forgetDeletes: true,
   join: tauriVaults.join,

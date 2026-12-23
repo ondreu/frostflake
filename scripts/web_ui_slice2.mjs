@@ -181,7 +181,7 @@ try {
     assert.equal(entries.find((entry) => entry.id === "pin"), undefined, "no pin without tab pin support");
     assert.equal(entries.find((entry) => entry.id === "close").shortcut, "",
       "Close shows no shortcut: the app does not handle Ctrl+W");
-    assert.equal(entries.find((entry) => entry.id === "rename").shortcut, "F2");
+    assert.equal(entries.find((entry) => entry.id === "rename").shortcut, "", "F2 renames a row of the Explorer, not a tab");
     assert.equal(entries.find((entry) => entry.id === "delete").shortcut, "",
       "Delete on a tab closes it, so Trash cannot advertise that key");
     assert.ok(!entries.some((entry) => /Ctrl\+W|Cmd\+W/i.test(entry.shortcut)), "no browser-conflicting Ctrl+W");

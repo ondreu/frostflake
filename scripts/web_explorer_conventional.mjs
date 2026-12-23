@@ -134,9 +134,9 @@ try {
   };
   await check("right-click menus list note, folder and empty-area entries", async () => {
     assert.deepEqual(await menuIds('[data-explorer-note="Inbox/Target.md"]'),
-      ["open", "openBeside", "rename", "duplicate", "copyPath", "delete"]);
+      ["open", "rename", "copyPath", "delete"], "nothing is listed that this app cannot do");
     const folder = await menuIds('[data-explorer-folder="Inbox"]');
-    assert.deepEqual(folder, ["newNoteHere", "newFolderHere", "newDrawing", "rename", "delete"]);
+    assert.deepEqual(folder, ["newNoteHere", "newFolderHere", "newDrawing", "copyPath", "rename", "delete"]);
     assert.deepEqual(await menuIds("[data-explorer-empty]"), ["newNote", "newFolder", "newDrawing"]);
   });
 

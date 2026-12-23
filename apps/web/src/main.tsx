@@ -9,6 +9,8 @@ import { Welcome, type VaultHost } from "../../../packages/ui/src/welcome.tsx";
 import { setImportHost } from "../../../packages/ui/src/import-host.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { webImportHost } from "./import-host.ts";
+import { bootChoice, lastFolder, WELCOME_URL, type LastFolder } from "./boot-choice.ts";
+import { restoreDirectory } from "./directory-fs.ts";
 import { VaultList } from "./vaults.ts";
 import { webVaultHost } from "./vault-host.ts";
 import { bootDone, bootReady, bootStage } from "./boot-ui.ts";
@@ -52,6 +54,7 @@ async function mountVault(): Promise<void> {
     bootStage("error");
     root.render(<main><h1>Frostflake</h1>
       <p role="alert">{t("app.boot.error", "Could not open Frostflake. Try again.")}</p>
+      <p><a href={WELCOME_URL}>{t("app.boot.choose", "Choose a vault")}</a></p>
     </main>);
     throw error;
   }
@@ -80,13 +83,50 @@ const host: VaultHost = {
   onProgress: (stage) => { if (stage === "error") bootDone(); else bootStage("creating"); },
 };
 
+/**
+ * Opens the folder used last. A browser may want to ask again before it lets
+ * the app read a folder, and it asks only after a click; false when the
+ * folder cannot be opened any more.
+ */
+async function reopenFolder(folder: LastFolder): Promise<boolean> {
+  const kept = await restoreDirectory(folder.id);
+  // The browser numbers its folders again in each page, so the name must match too.
+  if (!kept || kept.name !== folder.name) return false;
+  const handle = kept.handle as FileSystemDirectoryHandle & {
+    queryPermission?: (options: { mode: "read" }) => Promise<PermissionState>;
+    requestPermission?: (options: { mode: "read" }) => Promise<PermissionState>;
+  };
+  const show = async () => {
+    history.replaceState(history.state, "", `?dir=${encodeURIComponent(folder.id)}`);
+    await mountVault();
+  };
+  if ((await handle.queryPermission?.({ mode: "read" }) ?? "granted") === "granted") {
+    await show();
+    return true;
+  }
+  root.render(<main className="reopen-folder"><h1>{folder.name}</h1>
+    <p>{t("app.boot.folder", "Your browser asks again before Frostflake can read this folder.")}</p>
+    <p><button type="button" autoFocus onClick={() => void handle.requestPermission?.({ mode: "read" })
+      .then((answer) => { if (answer === "granted") void show(); })}>{t("app.boot.openFolder", "Open the folder")}</button></p>
+    <p><a href={WELCOME_URL}>{t("app.boot.choose", "Choose a vault")}</a></p>
+  </main>);
+  bootReady();
+  requestAnimationFrame(bootDone);
+  return true;
+}
+
 async function start(): Promise<void> {
-  // An unknown vault id still shows the welcome screen, as before.
-  const requested = params.get("vault");
-  if ((requested !== null && vaults.get(requested)) || params.has("dir") || params.has("store")) {
+  const choice = bootChoice(params, vaults, lastFolder(localStorage));
+  if (choice.open === "vault") {
+    history.replaceState(history.state, "", `?vault=${choice.id}`);
     await mountVault();
     return;
   }
+  if (choice.open === "address") {
+    await mountVault();
+    return;
+  }
+  if (choice.open === "folder" && await reopenFolder(choice.folder)) return;
   root.render(<SettingsProvider>
     <Welcome host={host} onOpened={() => {}} />
   </SettingsProvider>);

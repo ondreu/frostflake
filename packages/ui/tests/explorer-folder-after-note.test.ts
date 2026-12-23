@@ -5,7 +5,7 @@ import { t } from "../src/i18n.ts";
 
 const caps = {
   canWrite: true, hasDrawing: false, hasBeside: false,
-  noteCount: 1, hasFolderWrite: false, hasDuplicate: false,
+  noteCount: 1, hasFolderWrite: false, hasRename: true, hasTrash: true,
 };
 const noteOf = (plan: ReturnType<typeof copy.planNewFolder>): string =>
   "note" in plan ? plan.note : assert.fail(JSON.stringify(plan));
@@ -31,18 +31,12 @@ test("R11 finding 2: a raw core name collision becomes plain folder wording", ()
   assert.doesNotMatch(sentence, /equivalent_exists|nothing was written|item note|type_error/);
 });
 
-test("R11 finding 4: disabled folder actions explain themselves in the menu row", async () => {
+test("R11 finding 4: folder actions the host cannot do are not offered, and the rest keep their keys", async () => {
   const model = await import("../src/context-menu-model.ts");
   const items = model.explorerMenuItems("folder", caps);
-  const rename = items.find((item) => item.id === "rename");
-  const removal = items.find((item) => item.id === "delete");
-  assert.equal(rename?.disabled, true);
-  assert.equal(removal?.disabled, true);
-  assert.match(rename?.hint ?? "", /not available yet/i, "the reason is visible, not hover-only");
-  assert.match(removal?.hint ?? "", /not available yet/i);
-  // The same rows become live once the host proves every folder method.
+  assert.equal(items.some((item) => item.id === "rename" || item.id === "delete"), false);
+  // The same rows are there once the host proves every folder method.
   const enabled = model.explorerMenuItems("folder", { ...caps, hasFolderWrite: true });
-  assert.equal(enabled.find((item) => item.id === "rename")?.disabled, false);
-  assert.equal(enabled.find((item) => item.id === "delete")?.disabled, false);
+  assert.ok(enabled.some((item) => item.id === "rename"));
   assert.equal(enabled.find((item) => item.id === "delete")?.shortcut, "Delete");
 });

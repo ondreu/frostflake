@@ -13,7 +13,7 @@ const hostWithFolders = {
 };
 const caps = (over: Partial<menu.ExplorerMenuCaps> = {}): menu.ExplorerMenuCaps => ({
   canWrite: true, hasDrawing: false, hasBeside: false, noteCount: 3,
-  hasFolderWrite: false, hasDuplicate: false, ...over,
+  hasFolderWrite: false, hasRename: true, hasTrash: true, ...over,
 });
 const plan = (over: Record<string, unknown> = {}) => ({
   action: { kind: "move", path: "Projects/Alpha", new_path: "Archive/Alpha" },
@@ -36,14 +36,10 @@ test("folder menu entries are enabled only when every folder method exists and t
     delete partial[missing];
     assert.equal(model.folderWriteAvailable(true, partial), false, `${missing} is required`);
   }
-  const enabled = menu.explorerMenuItems("folder", caps({ hasFolderWrite: true }));
-  assert.equal(enabled.find((item) => item.id === "rename")?.disabled, false);
-  assert.equal(enabled.find((item) => item.id === "delete")?.disabled, false);
-  assert.equal(enabled.find((item) => item.id === "rename")?.hint, undefined,
-    "an enabled action has no stale 'not available yet' hint");
-  const readOnly = menu.explorerMenuItems("folder", caps({ canWrite: false, hasFolderWrite: false }));
-  assert.match(readOnly.find((item) => item.id === "rename")?.hint ?? "", /read-only/i);
-  assert.equal(readOnly.find((item) => item.id === "delete")?.disabled, true);
+  const offered = (over: Partial<menu.ExplorerMenuCaps>) => menu.explorerMenuItems("folder", caps(over)).map((item) => item.id).filter((id) => id === "rename" || id === "delete");
+  assert.deepEqual(offered({ hasFolderWrite: true }), ["rename", "delete"]);
+  assert.deepEqual(offered({ hasFolderWrite: false }), []);
+  assert.deepEqual(offered({ canWrite: false, hasFolderWrite: true }), []);
 });
 
 test("folder collisions block the apply and name the occupying folder or note", () => {
