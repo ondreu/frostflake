@@ -307,23 +307,24 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .switcher-deep:hover { background: var(--accent-softer); }
 .open-note .actions button { flex: 1; }
 
-/* Sections in the context panel (search, batch, recovery, sync, ...). */
+/* Sections in the context panel (search, batch, recovery, sync, ...). A note
+   open in the panel is a note: none of this is for what it holds. */
 .ctx section, .side section { padding: var(--space-3) 0 var(--space-4); }
 .ctx section + section { border-top: 1px solid var(--line); }
-.ctx section h2, .side section h2 {
+.ctx section h2:not(:where(.preview *)), .side section h2:not(:where(.preview *)) {
   display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-3);
   font-size: var(--type-label); letter-spacing: .08em; text-transform: uppercase;
   color: var(--color-text-muted); font-weight: 600;
 }
-.ctx section form, .ctx section > div { display: grid; gap: var(--space-3); }
-.ctx p { margin: 0 0 var(--space-3); font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
-.ctx ul, .ctx ol { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-3); font-size: 12px; }
-.ctx li { overflow-wrap: anywhere; }
-.ctx dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); margin: var(--space-3) 0; font-size: 11.5px; }
-.ctx dt { color: var(--faint); }
-.ctx dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
-.ctx a { color: var(--accent-ink); }
-.ctx details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.ctx section form, .ctx section > div:not(:where(.preview)) { display: grid; gap: var(--space-3); }
+.ctx p:not(:where(.preview *)) { margin: 0 0 var(--space-3); font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.ctx ul:not(:where(.preview *)), .ctx ol:not(:where(.preview *)) { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-3); font-size: 12px; }
+.ctx li:not(:where(.preview *)) { overflow-wrap: anywhere; }
+.ctx dl:not(:where(.preview *)) { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); margin: var(--space-3) 0; font-size: 11.5px; }
+.ctx dt:not(:where(.preview *)) { color: var(--faint); }
+.ctx dd:not(:where(.preview *)) { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.ctx a:not(:where(.preview *)) { color: var(--accent-ink); }
+.ctx details summary:not(:where(.preview *)) { cursor: pointer; font-size: 12px; color: var(--muted); }
 .search-context, .search-ranking { color: var(--muted); font-size: 11px; }
 .search-results p { white-space: pre-wrap; }
 .batch-items code { display: block; }
@@ -606,6 +607,12 @@ figure.mermaid {
 .fullscreen { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
 .fullscreen-bar { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--line); background: var(--panel); }
 .fullscreen-bar h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
+/* In a window over the app instead of in its place; a phone has no room around it. */
+@media (min-width: 781px) {
+  .fullscreen.fullscreen-window { inset: 0; margin: auto; width: min(1280px, 92vw); height: min(860px, 88dvh); overflow: hidden;
+    border: 1px solid var(--color-border); border-radius: 16px; box-shadow: var(--elevation-popover); }
+  .fullscreen-window::backdrop { background: color-mix(in srgb, var(--brand-dark) 45%, transparent); }
+}
 .fullscreen-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-5); }
 .artefact-full-frame { display: block; width: 100%; height: 100%; border: 0; border-radius: var(--r-card); background: var(--panel); }
 .fullscreen-table { height: 100%; }

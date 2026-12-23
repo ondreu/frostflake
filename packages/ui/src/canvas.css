@@ -19,6 +19,7 @@
   user-select: none; -webkit-user-select: none;
 }
 .canvas-frame:focus-visible { box-shadow: inset 0 0 0 2px var(--color-focus); }
+.canvas-frame[data-panning], .canvas-frame[data-panning] * { cursor: grabbing; }
 .canvas-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
 /* Cards. */
@@ -101,11 +102,6 @@
 .canvas-picture .drawing-picture > svg { width: 100%; height: 100%; max-height: none; }
 .canvas-picture .drawing-edit { display: none; }
 .canvas-text pre { margin: 0; }
-.canvas-mini { display: block; width: 100%; height: 100%; }
-.canvas-mini rect { fill: var(--panel); stroke: var(--card, var(--line-2, var(--line))); stroke-width: 3; }
-.canvas-mini .group rect { fill: color-mix(in oklab, var(--card, var(--ink)) 6%, transparent); }
-.canvas-mini text { fill: var(--ink); font-size: 24px; }
-.canvas-mini path { fill: none; stroke: color-mix(in oklab, var(--ink) 45%, transparent); stroke-width: 4; }
 /* A window opened from a card stays in the window, not in the zoomed board. */
 .canvas-plane .bv-toast { position: static; }
 .canvas-file-only { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; text-align: center; }
@@ -124,8 +120,9 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-web { height: 100%; display: flex; flex-direction: column; margin: 0; }
 .canvas-web .web-embed-frame { flex: 1; min-height: 0; }
 
-/* Groups: a tinted area with its label above the top-left corner. */
-.canvas-node.group { border: 1.5px solid var(--card-line); background: color-mix(in oklab, var(--ink) 3%, transparent); }
+/* Groups: a tinted area with its label above the top-left corner. A group's
+   dots and corners stay in its own layer, so they never cover a card. */
+.canvas-node.group { isolation: isolate; border: 1.5px solid var(--card-line); background: color-mix(in oklab, var(--ink) 3%, transparent); }
 .canvas-node.group.colored { background: color-mix(in oklab, var(--card) 8%, transparent); }
 .canvas-group-bg { position: absolute; inset: 0; border-radius: inherit; opacity: .9; pointer-events: none; }
 .canvas-group-label { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; padding: 2px 10px;
@@ -231,16 +228,21 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-tool .icon { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .canvas-tool-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line); }
 .canvas-swatches { display: flex; gap: 4px; padding: 0 4px; }
-.canvas-swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
-.canvas-swatch[aria-pressed="true"] { border-color: var(--ink); }
-.canvas-swatch.none { background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%), var(--panel); border-color: var(--line-2, var(--line)); }
-.canvas-swatch.none[aria-pressed="true"] { border-color: var(--ink); }
-.canvas-swatch.c1 { background: var(--hue-red, #E5484D); }
-.canvas-swatch.c2 { background: var(--hue-orange, #E8833A); }
-.canvas-swatch.c3 { background: var(--hue-yellow, #D6A11F); }
-.canvas-swatch.c4 { background: var(--hue-green, #3E9B4F); }
-.canvas-swatch.c5 { background: var(--hue-cyan, #2A9DB0); }
-.canvas-swatch.c6 { background: var(--hue-purple, #8E5BD9); }
+/* The circle is drawn in the button, whatever size the button has to be for a finger. */
+.canvas-swatch { --swatch: var(--panel); position: relative; flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; min-width: 0; min-height: 0;
+  padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; cursor: pointer; }
+.canvas-swatch::before { content: ""; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; background: var(--swatch); border: 2px solid transparent; background-clip: border-box; }
+.canvas-swatch[aria-pressed="true"]::before { border-color: var(--ink); }
+.pop-menu button > .canvas-swatch { flex: none; width: 20px; height: 20px; }
+.canvas-swatch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+.canvas-swatch.none::before { background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%), var(--panel); border-color: var(--line-2, var(--line)); }
+.canvas-swatch.none[aria-pressed="true"]::before { border-color: var(--ink); }
+.canvas-swatch.c1 { --swatch: var(--hue-red, #E5484D); }
+.canvas-swatch.c2 { --swatch: var(--hue-orange, #E8833A); }
+.canvas-swatch.c3 { --swatch: var(--hue-yellow, #D6A11F); }
+.canvas-swatch.c4 { --swatch: var(--hue-green, #3E9B4F); }
+.canvas-swatch.c5 { --swatch: var(--hue-cyan, #2A9DB0); }
+.canvas-swatch.c6 { --swatch: var(--hue-purple, #8E5BD9); }
 .canvas-label-field { width: 12em; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line-2, var(--line)); background: var(--panel); color: var(--ink); }
 
 .canvas-pickers { position: absolute; z-index: 6; left: 50%; bottom: 68px; }
@@ -270,6 +272,11 @@ span.canvas-file { color: var(--muted); cursor: default; }
   .phone-doc .canvas-view { position: absolute; inset: calc(64px + env(safe-area-inset-top)) 0 0; height: auto; min-height: 0; }
   .canvas-view { min-height: 0; }
   .canvas-tool { width: 44px; height: 44px; }
+  /* The colors take a row of their own under the buttons, each as large as a finger needs. */
+  .canvas-selbar { flex-wrap: wrap; width: max-content; max-width: calc(100% - 16px); box-sizing: border-box; }
+  .canvas-selbar .canvas-swatches { flex: 1 0 100%; justify-content: space-between; gap: 0; padding: 0; }
+  .canvas-selbar .canvas-swatch { width: 44px; height: 44px; }
+  .canvas-selbar .canvas-swatch::before { width: 28px; height: 28px; }
   .canvas-toolbar { bottom: calc(16px + var(--phone-dock-height, 0px)); max-width: calc(100% - 24px); overflow-x: auto; }
   .canvas-pickers { bottom: calc(76px + var(--phone-dock-height, 0px)); }
   .canvas-live-list button { min-height: 44px; }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   MIN_CARD, NOTHING, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, facing,
-  gridSpacing, nearestSide, nodeAt, parseCanvas, rectSelect, resizeBox, snapMove, snapResize, type CanvasNode,
+  gridSpacing, groupsInOrder, nearestSide, wheelZoom, nodeAt, parseCanvas, rectSelect, resizeBox, snapMove, snapResize, type CanvasNode,
 } from "../src/canvas.ts";
 
 const FIXTURES = new URL("../../../crates/pkm-core/tests/fixtures/canvas/", import.meta.url);
@@ -21,7 +21,7 @@ test("an edge's stored sides are drawn as stored, even when other sides face bet
   const edge = { fromSide: "bottom" as const, toSide: "top" as const };
   assert.deepEqual(edgeSides(edge, a, b), { fromSide: "bottom", toSide: "top" });
   // The path leaves a's bottom middle and reaches b's top middle.
-  assert.match(edgeGeometry(a, b, edge.fromSide, edge.toSide).path, /^M 50 50 C .* 450 0$/);
+  assert.match(edgeGeometry(a, b, edge.fromSide, edge.toSide).path, /^M 50 50 .* L 450 0$/);
 });
 
 test("an edge without stored sides gets the facing sides for drawing only", () => {
@@ -139,6 +139,29 @@ test("the card under a point is the top card, then a group", () => {
   assert.equal(nodeAt(nodes, { x: 25, y: 25 }, "b")?.id, "a");
   assert.equal(nodeAt(nodes, { x: 400, y: 400 })?.id, "g");
   assert.equal(nodeAt(nodes, { x: 900, y: 900 }), undefined);
+});
+
+test("a group never hides one that stands in it, whatever their order in the file", () => {
+  const nodes = [group("small", 100, 100, 200, 200), group("large", 0, 0, 500, 500), text("a", 120, 120)];
+  assert.equal(nodeAt(nodes, { x: 290, y: 290 })?.id, "small");
+  assert.deepEqual(groupsInOrder(nodes).map((node) => node.id), ["large", "small"]);
+});
+
+test("an edge let go on a card's dot, just outside the card, lands on the card and not on its group", () => {
+  const nodes = [group("g", 0, 0, 500, 500), text("a", 100, 100)];
+  assert.equal(nodeAt(nodes, { x: 96, y: 125 }, undefined, 10)?.id, "a");
+  assert.equal(nodeAt(nodes, { x: 80, y: 125 }, undefined, 10)?.id, "g");
+});
+
+test("one notch of a mouse wheel zooms by a tenth, in every browser's units, and a pinch follows the fingers", () => {
+  for (const event of [{ deltaY: -100, deltaMode: 0 }, { deltaY: -120, deltaMode: 0 }, { deltaY: -3, deltaMode: 1 }]) {
+    for (const pinch of [false, true]) {
+      const factor = wheelZoom(event, pinch);
+      assert.ok(factor > 1.05 && factor < 1.15, `${JSON.stringify(event)}: ${factor}`);
+      assert.ok(Math.abs(factor * wheelZoom({ ...event, deltaY: -event.deltaY }, pinch) - 1) < 1e-9, "back again");
+    }
+  }
+  assert.ok(Math.abs(wheelZoom({ deltaY: -4, deltaMode: 0 }, true) - Math.exp(0.04)) < 1e-9);
 });
 
 test("the background grid keeps its dots at least 12 px apart and scales with zoom", () => {

@@ -1866,7 +1866,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onStatus={setStatus} />
       )}
       {workspace.tabs.some((tab) => tab.id === GRAPH.id) && <div hidden={!graphOn}>
-        <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
+        <GraphView host={host} current={note?.path ?? null} beside={beside?.path} refresh={filesVersion}
           onOpen={(next) => void openBeside(next, true)} onSummary={setGraphSummary} />
       </div>}
       {workspace.tabs.some((tab) => tab.id === SEARCH.id) && <div hidden={!searchOn}>
