@@ -431,7 +431,7 @@ fn refuses_a_destination_with_dot_parts() {
             .join("Imported"),
     ];
     for target in cases {
-        let error = plan_import(&source, &target).err().expect("refused");
+        let error = plan_import(&source, &target).expect_err("refused");
         assert!(error.to_string().contains(".."), "{error}");
         assert!(!source.join("Imported").exists());
     }
@@ -473,18 +473,16 @@ fn apply_refuses_dot_parts_and_a_symlinked_parent_inside_the_source() {
         let outside = root.path().join("outside");
         fs::create_dir_all(&outside).unwrap();
         symlink(&outside, source.join("escape")).unwrap();
-        let error = plan_import(&source, &source.join("escape").join("Imported"))
-            .err()
-            .expect("refused");
+        let error =
+            plan_import(&source, &source.join("escape").join("Imported")).expect_err("refused");
         assert!(error.to_string().contains("source"), "{error}");
         assert!(!outside.join("Imported").exists());
         // A symlinked parent outside the source that points into it is refused.
         let elsewhere = root.path().join("elsewhere");
         fs::create_dir_all(&elsewhere).unwrap();
         symlink(&source, elsewhere.join("into")).unwrap();
-        let error = plan_import(&source, &elsewhere.join("into").join("Imported"))
-            .err()
-            .expect("refused");
+        let error =
+            plan_import(&source, &elsewhere.join("into").join("Imported")).expect_err("refused");
         assert!(error.to_string().contains("source"), "{error}");
         assert!(!source.join("Imported").exists());
     }

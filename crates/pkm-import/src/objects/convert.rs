@@ -778,6 +778,18 @@ pub(crate) fn convert(
         },
     });
     let edits = by_path(&links);
+    let moved_texts: Vec<(&str, &str)> = texts.iter().chain(&canvases).copied().collect();
+    let link_problems = plan::named_problems(&links, &moved_texts, &|path| {
+        moved
+            .get(path)
+            .map_or_else(|| path.to_owned(), |to| (*to).to_owned())
+    });
+    if !link_problems.is_empty() {
+        notices
+            .entry("links")
+            .or_default()
+            .extend(link_problems.iter().cloned());
+    }
 
     let renamed: BTreeSet<String> = renames
         .iter()
@@ -931,9 +943,11 @@ pub(crate) fn convert(
         limits: source::limits(),
         files: prepared.iter().map(|item| item.file.clone()).collect(),
         broken_links: broken_targets(&links),
+        link_problems,
         report_path,
         choices: Some(choices.clone()),
         objects: Some(objects),
+        resume: false,
     };
     Ok((plan, prepared))
 }

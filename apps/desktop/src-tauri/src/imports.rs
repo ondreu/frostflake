@@ -49,7 +49,7 @@ async fn apart<T: Send + 'static>(
 pub async fn suggest_import(source: String, destination: String) -> Result<Value, String> {
     let (probe, suggestions) = apart(move || {
         let from = Path::new(&source);
-        pkm_import::check_destination(from, Path::new(&destination))?;
+        pkm_import::check_destination_path(from, Path::new(&destination))?;
         pkm_import::suggest(from)
     })
     .await?;

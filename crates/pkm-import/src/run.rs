@@ -46,15 +46,31 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
     }
     let failed =
         |error: io::Error| ImportError(format!("could not create the destination: {error}"));
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(failed)?;
+    let resume = fresh.resume;
+    if resume {
+        // Only a folder that holds the start of this very plan is finished;
+        // anything else is a refusal, never a merge or a delete.
+        if !plan::stopped_at(&prepared, source, target)? {
+            return Err(ImportError(format!(
+                "destination already exists: {}",
+                target.display()
+            )));
+        }
+    } else {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(failed)?;
+        }
+        // Not `create_dir_all`: a folder someone made meanwhile is not ours.
+        fs::create_dir(target).map_err(failed)?;
     }
-    // Not `create_dir_all`: a folder someone made meanwhile is not ours.
-    fs::create_dir(target).map_err(failed)?;
     let mut failures = Vec::new();
     for item in &prepared {
         let destination = &item.file.destination;
         let full = target.join(destination);
+        if resume && full.symlink_metadata().is_ok() {
+            // Already written by the stopped run, byte for byte.
+            continue;
+        }
         let result = full
             .parent()
             .map_or(Ok(()), fs::create_dir_all)

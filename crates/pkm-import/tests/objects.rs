@@ -1002,7 +1002,7 @@ fn notes_in_one_folder_with_their_properties_stay_one_type() {
     let people = holders[0];
     assert_eq!(people.sure.len(), 6, "{people:#?}");
     assert!(
-        people.name == "Lide" || people.name == "People",
+        people.name == "Lide" || people.name == "Person",
         "{people:#?}"
     );
     let (_, plan, _) = as_suggested(&source);

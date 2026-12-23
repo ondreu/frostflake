@@ -115,6 +115,30 @@ pub(crate) fn broken_targets(links: &TreeLinks) -> Vec<String> {
         .collect()
 }
 
+/// Names every link that cannot follow its file: where it is after the move
+/// and the link as written. `texts` maps a path before the move to its text.
+pub(crate) fn named_problems(
+    links: &TreeLinks,
+    texts: &[(&str, &str)],
+    moved: &dyn Fn(&str) -> String,
+) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for problem in &links.plan.problems {
+        let link = texts
+            .iter()
+            .find(|(path, _)| moved(path) == problem.path)
+            .and_then(|(_, text)| text.get(problem.start_byte..problem.end_byte));
+        let line = match link {
+            Some(link) if !link.is_empty() => format!("{}: {link}", problem.path),
+            _ => problem.path.clone(),
+        };
+        if !named.contains(&line) {
+            named.push(line);
+        }
+    }
+    named
+}
+
 /// Build the plan and the exact bytes a run would write from one snapshot.
 pub(crate) fn build(
     source: &str,
@@ -236,6 +260,10 @@ fn keep(source: &str, target: &str, snapshot: &Snapshot) -> (ImportPlan, Vec<Pre
         counter += 1;
         report_path = format!("_Import report {counter}.md");
     }
+    let moved_texts: Vec<(&str, &str)> = notes.iter().chain(&canvases).copied().collect();
+    let link_problems = named_problems(&links, &moved_texts, &|path| {
+        moved.get(path).cloned().unwrap_or_else(|| path.to_owned())
+    });
     let plan = ImportPlan {
         source: source.to_owned(),
         destination: target.to_owned(),
@@ -245,9 +273,11 @@ fn keep(source: &str, target: &str, snapshot: &Snapshot) -> (ImportPlan, Vec<Pre
         limits: source::limits(),
         files: prepared.iter().map(|item| item.file.clone()).collect(),
         broken_links: broken_targets(&links),
+        link_problems,
         report_path,
         choices: None,
         objects: None,
+        resume: false,
     };
     (plan, prepared)
 }
@@ -259,6 +289,79 @@ fn split_path_ext(path: &str) -> (&str, &str) {
     (&path[..name + stem.len()], ext)
 }
 
+/// A destination with `.` or `..` parts hides where it really lands.
+#[cfg(feature = "native")]
+fn has_dot_parts(target: &std::path::Path) -> bool {
+    let raw = target.as_os_str().to_string_lossy();
+    raw.split(['/', '\\'])
+        .any(|part| part == "." || part == "..")
+}
+
+/// The real target and every existing parent must stay outside the source,
+/// symlinks included.
+#[cfg(feature = "native")]
+fn check_real_paths(source: &std::path::Path, target: &std::path::Path) -> Result<(), ImportError> {
+    let Ok(canonical_source) = source.canonicalize() else {
+        return Ok(());
+    };
+    let inside = || ImportError("destination is inside the source".to_owned());
+    let mut existing = target.to_path_buf();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            let mut real_target = real;
+            for part in rest.iter().rev() {
+                real_target.push(part);
+            }
+            if real_target.starts_with(&canonical_source) {
+                return Err(inside());
+            }
+            break;
+        }
+        let Some(name) = existing.file_name().map(std::ffi::OsStr::to_os_string) else {
+            break;
+        };
+        rest.push(name);
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = if parent.as_os_str().is_empty() {
+            std::path::PathBuf::from(".")
+        } else {
+            parent.to_path_buf()
+        };
+    }
+    let mut parent = target.parent();
+    while let Some(folder) = parent {
+        let folder = if folder.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            folder
+        };
+        if let Ok(real) = folder.canonicalize()
+            && real.starts_with(&canonical_source)
+        {
+            return Err(inside());
+        }
+        parent = folder.parent();
+    }
+    Ok(())
+}
+
+/// Check where a destination points without refusing an existing folder.
+#[cfg(feature = "native")]
+pub fn check_destination_path(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(), ImportError> {
+    if has_dot_parts(target) {
+        return Err(ImportError(
+            "destination must not contain . or ..".to_owned(),
+        ));
+    }
+    check_real_paths(source, target)
+}
+
 /// Check the destination rules before any source is read or any write is
 /// attempted. The undo of an import is deleting this one new folder, so an
 /// existing folder is always a refusal, never a merge.
@@ -267,49 +370,136 @@ pub fn check_destination(
     source: &std::path::Path,
     target: &std::path::Path,
 ) -> Result<(), ImportError> {
+    check_destination_path(source, target)?;
     if target.symlink_metadata().is_ok() {
         return Err(ImportError(format!(
             "destination already exists: {}",
             target.display()
         )));
     }
-    if let Ok(canonical_source) = source.canonicalize() {
-        // The nearest folder that exists decides, so a missing parent inside
-        // the source is refused as well.
-        let mut parent = target.parent();
-        while let Some(folder) = parent {
-            let folder = if folder.as_os_str().is_empty() {
-                std::path::Path::new(".")
-            } else {
-                folder
-            };
-            if let Ok(canonical) = folder.canonicalize() {
-                if canonical.starts_with(&canonical_source) {
-                    return Err(ImportError("destination is inside the source".to_owned()));
-                }
-                break;
-            }
-            parent = folder.parent();
-        }
-    }
     Ok(())
 }
 
-/// Build a read-only import plan. Nothing is written.
+#[cfg(feature = "native")]
+fn bytes_match(planned: &Prepared, source: &std::path::Path, at: &std::path::Path) -> bool {
+    if planned.copy {
+        let from = source.join(&planned.file.source);
+        match (std::fs::File::open(from), std::fs::File::open(at)) {
+            (Ok(mut from), Ok(mut at)) => {
+                use std::io::Read;
+                let mut left = [0u8; 64 * 1024];
+                let mut right = [0u8; 64 * 1024];
+                loop {
+                    match (from.read(&mut left), at.read(&mut right)) {
+                        (Ok(0), Ok(0)) => return true,
+                        (Ok(a), Ok(b)) if a == b && left[..a] == right[..b] => {}
+                        _ => return false,
+                    }
+                }
+            }
+            _ => false,
+        }
+    } else {
+        std::fs::read(at).is_ok_and(|bytes| bytes == planned.bytes)
+    }
+}
+
+/// Whether `target` holds exactly the start of this plan and nothing else:
+/// some planned files with the same bytes, their folders, and no report.
+#[cfg(feature = "native")]
+pub(crate) fn stopped_at(
+    prepared: &[Prepared],
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<bool, ImportError> {
+    let planned: HashMap<&str, &Prepared> = prepared
+        .iter()
+        .map(|item| (item.file.destination.as_str(), item))
+        .collect();
+    let mut seen_file = false;
+    let mut stack: Vec<(std::path::PathBuf, String)> = vec![(target.to_path_buf(), String::new())];
+    while let Some((folder, prefix)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return Ok(false);
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return Ok(false);
+            };
+            let Ok(kind) = entry.file_type() else {
+                return Ok(false);
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return Ok(false);
+            };
+            let relative = if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                let prefix_match = format!("{relative}/");
+                if !prepared
+                    .iter()
+                    .any(|item| item.file.destination.starts_with(&prefix_match))
+                {
+                    return Ok(false);
+                }
+                stack.push((path, relative));
+            } else if kind.is_file() {
+                let Some(item) = planned.get(relative.as_str()) else {
+                    return Ok(false);
+                };
+                if !bytes_match(item, source, &path) {
+                    return Ok(false);
+                }
+                seen_file = true;
+            } else {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(seen_file)
+}
+
+/// Build a read-only import plan. Nothing is written. An existing folder is
+/// refused unless it is the start of an import of this same source that
+/// stopped before its report; that plan is marked to be finished.
 #[cfg(feature = "native")]
 pub fn plan_import(
     source: &std::path::Path,
     target: &std::path::Path,
     choices: Option<&Choices>,
 ) -> Result<(ImportPlan, Vec<Prepared>), ImportError> {
-    check_destination(source, target)?;
+    check_destination_path(source, target)?;
     let snapshot = source::read_source(source)?;
-    build(
+    let (mut plan, prepared) = build(
         &source.to_string_lossy(),
         &target.to_string_lossy(),
         &snapshot,
         choices,
-    )
+    )?;
+    match target.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_dir() => {
+            if !stopped_at(&prepared, source, target)? {
+                return Err(ImportError(format!(
+                    "destination already exists: {}",
+                    target.display()
+                )));
+            }
+            plan.resume = true;
+        }
+        Ok(_) => {
+            return Err(ImportError(format!(
+                "destination already exists: {}",
+                target.display()
+            )));
+        }
+        Err(_) => {}
+    }
+    Ok((plan, prepared))
 }
 
 /// Skips of a run beside those of its plan.

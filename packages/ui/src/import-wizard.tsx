@@ -9,7 +9,7 @@ import {
 } from "./import-draft";
 import {
   UNAVAILABLE, changeLines, doneText, foundSummary, noteCount, noticeText, reasonText, safeDestination, skipLines,
-  type ImportHost, type Preview, type RunResult, type Skip, type Suggested,
+  stoppedImport, type ImportHost, type Preview, type RunResult, type Skip, type Suggested,
 } from "./import-model";
 import { kindLabel, PROPERTY_KINDS, type PropertyKind } from "./objects-model";
 import "./import-wizard.css";
@@ -207,6 +207,8 @@ function Summary({ preview }: { preview: Preview }) {
       <Fold title={t("import.skipped", "Left out")} items={skipLines(plan.skipped.filter((skip) => !lost(skip)))} />
       <Fold title={t("import.broken", "Links that already lead nowhere")} items={plan.broken_links}
         lead={t("import.brokenHint", "They stay as they are written.")} />
+      {!objects && <Fold title={t("import.linkProblems", "Links that need a look")} items={plan.link_problems ?? []}
+        lead={t("import.linkProblemsHint", "They stay as they are written.")} />}
       <Fold title={t("import.limits", "Limits")} items={plan.limits} />
     </div>
   );
@@ -311,6 +313,13 @@ export function ImportWizard({ host, onClose, onDone }: {
     else onClose();
   }
 
+  function startOver() {
+    setMessage("");
+    setPreview(null);
+    setDestination("");
+    setStep("source");
+  }
+
   const titles: Record<Step, string> = {
     source: t("import.title", "Import notes"),
     types: t("import.typesTitle", "What your notes are"),
@@ -319,6 +328,7 @@ export function ImportWizard({ host, onClose, onDone }: {
     done: t("import.doneTitle", "Your notes are in"),
   };
   const failed = run?.skipped.filter((skip) => skip.reason.startsWith("write failed")) ?? [];
+  const stopped = preview?.plan?.resume ? stoppedImport() : null;
 
   return (
     <form className="welcome-card import-wizard" onSubmit={next} aria-labelledby="import-heading" data-import-wizard data-step={step}>
@@ -353,6 +363,9 @@ export function ImportWizard({ host, onClose, onDone }: {
       </>}
       {step === "preview" && preview && <>
         <p className="instruction" data-import-destination>{t("import.previewIntro", "Into the new notebook “{name}”. Nothing is written until you import.", { name: preview.plan?.destination ?? "" })}</p>
+        {stopped && <div className="import-section" role="status" data-import-stopped>
+          <p>{stopped.notice}</p>
+        </div>}
         <Summary preview={preview} />
       </>}
       {step === "running" && <>
@@ -373,7 +386,13 @@ export function ImportWizard({ host, onClose, onDone }: {
           {t("import.continue", "Continue")}</button>}
         {step === "types" && found && <button type="button" className="ghost" disabled={!!working}
           onClick={() => setDraft(draftOf(found.suggestions))}>{t("import.reset", "Start over")}</button>}
-        {step === "preview" && <button type="submit" className="primary" disabled={!preview?.plan}>
+        {step === "preview" && stopped && <>
+          <button type="submit" className="primary" disabled={!host || !!working}>
+            {stopped.finish}</button>
+          <button type="button" className="secondary" disabled={!!working} onClick={startOver}>
+            {stopped.startOver}</button>
+        </>}
+        {step === "preview" && !stopped && <button type="submit" className="primary" disabled={!preview?.plan}>
           {t("import.run", "Import")}</button>}
         {step === "done" && run && (host?.open && onDone
           ? <button type="button" className="primary" onClick={() => void host.open!(run.destination).then(onDone, (error) => setMessage(errorMessage(error)))}>

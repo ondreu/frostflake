@@ -19,10 +19,18 @@ suggest the same types and make the same plan.
 2. The person answers with **choices**: which suggestion becomes which type.
 3. `plan_objects(source, destination, choices)` (or `plan_import` to keep the
    notes as they are) returns the exact plan: every file, its place, every
-   change in it, and what is left out. Nothing is written.
+   change in it, and what is left out. Nothing is written. Links that cannot
+   follow what they point at are named in the plan and in the report.
 4. `run_import(plan)` plans once more and refuses when anything differs from
    the plan the person saw, then writes into a destination that must not exist
    yet. Undo is deleting the new notebook.
+
+A destination with `.` or `..` parts is refused, and so is any destination
+whose real path, or an existing parent's real path (symlinks included), is
+inside the source. If an import stops partway, its folder holds some planned
+files and no report; the preview marks it to be finished, and running the
+plan writes only the missing files. Anything else in that folder is left as
+it is and the import refuses; nothing is deleted.
 
 ## How a type is found
 

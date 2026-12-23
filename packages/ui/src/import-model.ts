@@ -20,8 +20,8 @@ export type Probe = { source: string; kind: SourceKind; counts: Counts; skipped:
 export type Plan = {
   source: string; destination: string; kind: SourceKind; counts: Counts;
   skipped: Skip[]; limits: string[]; files: PlannedFile[];
-  broken_links: string[]; report_path: string;
-  choices?: Choices; objects?: ObjectsPlan;
+  broken_links: string[]; link_problems?: string[]; report_path: string;
+  choices?: Choices; objects?: ObjectsPlan; resume?: boolean;
 };
 export type Preview = { probe: Probe; plan?: Plan };
 export type RunResult = {
@@ -179,6 +179,16 @@ export function noticeText(kind: string): [title: string, detail: string] {
 
 export const UNAVAILABLE = t("import.unavailable",
   "Import is not available in this app build.");
+
+/** Plain words for a folder an earlier import stopped in. */
+export function stoppedImport() {
+  return {
+    notice: t("import.stopped",
+      "An earlier import into this folder stopped before it finished. You can finish it, or start over with another folder. Nothing is deleted."),
+    finish: t("import.finish", "Finish the import"),
+    startOver: t("import.startOver", "Start over"),
+  };
+}
 
 export function doneText(run: RunResult): string {
   return t("import.doneSummary", "{notes} and {files} are in the new notebook “{name}”. The report in it lists every change. To undo the import, delete the notebook.", {

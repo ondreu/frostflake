@@ -338,6 +338,14 @@ pub fn render(
             out.push_str(&format!("- `[[{link}]]`\n"));
         }
     }
+    out.push_str("\n## Links that need a look\n\n");
+    if plan.link_problems.is_empty() {
+        out.push_str("None.\n");
+    } else {
+        for line in &plan.link_problems {
+            out.push_str(&format!("- `{line}`\n"));
+        }
+    }
     out.push_str("\n## Named limits\n\n");
     for limit in &plan.limits {
         out.push_str(&format!("- {limit}\n"));
