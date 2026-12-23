@@ -60,6 +60,8 @@ export type Settings = {
   propertyPlacement: "side" | "below" | "hidden";
   /** The same choice in an object notebook, where the properties belong to the object's page. */
   objectProperties: "side" | "below" | "hidden";
+  /** What a mouse wheel does on a canvas; with Ctrl it always zooms. */
+  canvasWheel: "scroll" | "zoom";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
   /** Show the Inbox view and its sidebar row. */
@@ -94,6 +96,7 @@ export const DEFAULT_SETTINGS: Settings = {
   density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side", objectProperties: "below",
   home: "hearth", hearthAmbient: true,
   noteFont: "sans", lineSpacing: "normal", blockSpacing: "normal", caretBlink: "soft", caretMotion: "smooth", spellcheck: true, reduceMotion: false,
+  canvasWheel: "scroll",
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
@@ -657,6 +660,7 @@ function EditorPage() {
   const gap = t("settings.blockSpacing", "Block spacing"), blink = t("settings.caretBlink", "Caret blink"), glide = t("settings.caretMotion", "Caret movement");
   const placement = t("properties.placement", "Properties placement");
   const dates = t("settings.relativeDates", "Relative dates"), spelling = t("settings.spellcheck", "Check spelling");
+  const wheel = t("settings.canvasWheel", "Mouse wheel on a canvas");
   return <>
     <SetCard title={t("settings.card.text", "Note text")}>
       <Row title={font}>
@@ -724,6 +728,14 @@ function EditorPage() {
       </Row>
       <Row title={spelling} hint={t("settings.spellcheckHint", "Underline misspelled words, where your browser or device offers it.")}>
         <Toggle label={spelling} on={settings.spellcheck} onChange={(spellcheck) => update({ spellcheck })} />
+      </Row>
+    </SetCard>
+    <SetCard title={t("settings.card.canvas", "Canvas")}>
+      <Row title={wheel} hint={t("settings.canvasWheelHint", "With Ctrl held the wheel always zooms, and with Shift it always scrolls sideways.")}>
+        <Choice label={wheel} value={settings.canvasWheel} onChange={(canvasWheel) => update({ canvasWheel })} options={[
+          { value: "scroll", label: t("settings.canvasWheel.scroll", "Scrolls") },
+          { value: "zoom", label: t("settings.canvasWheel.zoom", "Zooms") },
+        ]} />
       </Row>
     </SetCard>
   </>;

@@ -242,7 +242,6 @@ async function mermaidUndo(space) {
   await window.until("return document.querySelector('[data-mermaid-visual]') !== null");
   await window.click(await window.css("[data-mermaid-visual]"));
   await window.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
-  await window.click(await window.css(".mermaid-editor [data-mermaid-panel]"));
   await window.until("return document.querySelectorAll('.mermaid-editor [data-mermaid-node]').length > 0");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((n) => n.dataset.mermaidNode)"), ["A", "B"]);
   await window.click(await window.css(".mermaid-editor [data-mermaid-add]"));

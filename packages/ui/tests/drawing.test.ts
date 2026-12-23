@@ -57,6 +57,16 @@ test("a scene is parsed for the editor, and shown in the app's theme with the fi
   assert.equal(parseScene(JSON.stringify({ elements: [] })).source, DEFAULT_SCENE_SOURCE);
 });
 
+test("new shapes start as architect, solid, bold and round, unless the file says otherwise; the file is not told", () => {
+  const scene = parseScene(SCENE);
+  const { appState } = initialScene(scene, "light");
+  assert.deepEqual([appState.currentItemRoughness, appState.currentItemFillStyle, appState.currentItemStrokeStyle, appState.currentItemStrokeWidth, appState.currentItemRoundness],
+    [0, "solid", "solid", 2, "round"]);
+  assert.equal(initialScene({ ...scene, appState: { currentItemRoughness: 2 } }, "light").appState.currentItemRoughness, 2);
+  const saved = sceneForSave(scene, { elements: scene.elements, appState, files: {} });
+  assert.equal(Object.keys(saved.appState as object).some((key) => key.startsWith("currentItem")), false);
+});
+
 test("a save keeps the file's theme and deleted elements, and takes the background from Excalidraw", () => {
   const scene = parseScene(SCENE);
   const current = {

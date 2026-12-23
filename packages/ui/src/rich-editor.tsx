@@ -4624,7 +4624,9 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
       const box = root.current?.getBoundingClientRect();
       if (!box || !view.hasFocus() || !editor.state.selection.empty) { setAt(null); return; }
       const coords = view.coordsAtPos(editor.state.selection.head);
-      setAt({ left: coords.left - box.left, top: coords.top - box.top, height: Math.max(1, coords.bottom - coords.top) });
+      // On a zoomed canvas the note is drawn at another size than it is laid out in.
+      const zoom = box.width / (root.current!.offsetWidth || box.width) || 1;
+      setAt({ left: (coords.left - box.left) / zoom, top: (coords.top - box.top) / zoom, height: Math.max(1, (coords.bottom - coords.top) / zoom) });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
     editor.on("selectionUpdate", schedule);
@@ -5071,7 +5073,8 @@ export default function RichEditor(props: PreviewProps) {
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
-  const showCard = base !== null && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
+  // A canvas's text card is no note: it has none.
+  const showCard = base !== null && !host.cardOnly && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
   // An object's page: its type's properties, in place, and what links to it.
   const objectType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
   const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties}
@@ -5108,11 +5111,11 @@ export default function RichEditor(props: PreviewProps) {
   // On a phone the note must read first: the properties stay reachable behind
   // one chip under the title, which opens them in a bottom sheet.
   const propertyCount = properties?.properties?.length ?? 0;
-  // A note whose first shown block is a level-1 heading reads that heading as
-  // its title: the in-note properties go right under it.
+  // A note whose first shown block is a heading, of any level, reads that
+  // heading as its title: the in-note properties go right under it.
   const firstEntry = controller.entries.findIndex((entry) => entry.unit !== null);
   const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
-  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
+  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading"
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phoneType = phone ? declaredObjectType : null;
   const phoneChips = phone && !objectPage && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
@@ -5396,7 +5399,7 @@ export default function RichEditor(props: PreviewProps) {
         </Suspense>}
         {objectType && !host.cardOnly && <ObjectLinks host={host} path={note.path} type={objectType} types={props.objects!.types} refresh={taskRefresh} canWrite={canWrite} onOpen={(path) => openPath(path)} onStatus={onStatus} />}
       </InlineContext.Provider></ViewContext.Provider>
-      {/* The note's title (its first # heading) stays above the properties. */}
+      {/* The note's title (the heading it starts with) stays above the properties. */}
       {titleBlock && propertyCard && !propertiesInSide && (!phone || objectPage) && createPortal(
         <div className="block-controls props-after-title" contentEditable={false}>
           {objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}

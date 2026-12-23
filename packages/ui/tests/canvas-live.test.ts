@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { curvePoint, looseEdgeCurve, reconnectChange, reconnected } from "../src/canvas.ts";
+import { curvePoint, edgeCurve, looseEdgeCurve, reconnectChange, reconnected } from "../src/canvas.ts";
 import { fileCardSize, hearthFence, hearthText, soleFence, TASKS_TEXT } from "../src/canvas-embed.ts";
 import { inSight, toolbarPlace } from "../src/canvas-place.ts";
 import { watchedHost } from "../src/canvas-card-host.ts";
@@ -47,12 +47,12 @@ test("a loose edge keeps its other end on its card and its direction", () => {
   const card = { x: 0, y: 0, width: 100, height: 100 };
   const point = { x: 400, y: 300 };
   const to = looseEdgeCurve(card, "right", "to", point), from = looseEdgeCurve(card, "right", "from", point);
-  assert.deepEqual([to[0], to[1], to[6], to[7]], [100, 50, 400, 300]);
-  assert.deepEqual([from[0], from[1], from[6], from[7]], [400, 300, 100, 50]);
+  assert.deepEqual([to[0], to[1], to[10], to[11]], [100, 50, 400, 300]);
+  assert.deepEqual([from[0], from[1], from[10], from[11]], [400, 300, 100, 50]);
 });
 
 test("a handle stands on the curve, a set way from its end and never past the middle", () => {
-  const line: [number, number, number, number, number, number, number, number] = [0, 0, 100, 0, 200, 0, 300, 0];
+  const line = edgeCurve({ x: -100, y: -50, width: 100, height: 100 }, { x: 300, y: -50, width: 100, height: 100 });
   assert.ok(Math.abs(curvePoint(line, "from", 20).x - 20) < 0.5);
   assert.ok(Math.abs(curvePoint(line, "to", 20).x - 280) < 0.5);
   assert.ok(Math.abs(curvePoint(line, "from", 900).x - 150) < 0.5);

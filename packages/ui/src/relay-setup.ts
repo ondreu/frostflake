@@ -10,6 +10,11 @@ export type RelayView = {
   state: "connecting" | "connected" | "refused" | "unreachable" | "failed";
 };
 
+/** The project's relay (`PUBLIC_HOST` in pkm-mesh-native). */
+export const PUBLIC_RELAY = "relay.frostflake.dev";
+/** Given to `setRelay` in place of a link to choose it. */
+export const USE_PUBLIC_RELAY = "public";
+
 export interface RelayHost {
   /** `null` when this device syncs on the local network only. */
   relay(): Promise<RelayView | null>;
@@ -81,6 +86,8 @@ export const linkCommand = "docker compose exec relay pkm-relay /data link";
 /** How the relay is doing, in one line, and what to do about it. */
 export function relayLine(view: RelayView): { tone: "ok" | "busy" | "trouble"; text: string } {
   const host = view.host ?? "";
+  if (host === PUBLIC_RELAY && (view.state === "refused" || view.state === "failed")) return { tone: "trouble",
+    text: t("sync.relay.publicFull", "The Frostflake relay cannot take this device right now. Sync on your home network still works.") };
   switch (view.state) {
     case "connected": return { tone: "ok", text: t("sync.relay.connected", "Connected to {host}", { host }) };
     case "connecting": return { tone: "busy", text: t("sync.relay.connecting", "Connecting to {host}…", { host }) };
