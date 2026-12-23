@@ -63,10 +63,10 @@ function vault(source: string) {
 }
 function table(source: string, blockIndex?: number) {
   const { file, host, snapshot, elsewhere } = vault(source);
-  const seen = { rows: [] as string[][], unsaved: [] as Unsaved[], place: null as CellPlace | null };
+  const seen = { rows: [] as string[][], unsaved: [] as Unsaved[], place: null as CellPlace | null, written: [] as boolean[] };
   const writer = new CellWriter(host, { note: snapshot(), blockIndex }, {
     show: (change) => { seen.rows = change(seen.rows); },
-    saved: (place) => { seen.place = place; },
+    saved: (place, written) => { seen.place = place; seen.written.push(written); },
     unsaved: (all) => { seen.unsaved = all; },
   });
   return { file, elsewhere, seen, writer, load: (rows: string[][]) => { seen.rows = rows; } };
@@ -208,6 +208,17 @@ test("an older version of the note that comes late does not take the table back"
   await writer.undo();
   assert.equal(file.source, "part,count\nseal,2\nbolt,5\n");
   assert.deepEqual(seen.unsaved, []);
+});
+
+test("only a write that went through counts as saved", async () => {
+  const { elsewhere, seen, writer, load } = table(CSV);
+  load(ROWS);
+  elsewhere("seal,2", "seal,9");
+  await writer.cells([{ at: { row: 1, column: 1 }, value: "6" }], ROWS);
+  assert.equal(seen.unsaved.length, 1);
+  assert.deepEqual(seen.written, [false], "the latest version is shown, but nothing was saved");
+  await writer.cells([{ at: { row: 2, column: 1 }, value: "5" }], seen.rows);
+  assert.deepEqual(seen.written, [false, true]);
 });
 
 test("a cell still being saved is checked against the version it was typed over", async () => {

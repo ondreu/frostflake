@@ -211,7 +211,12 @@ type Done = { at: Position; before: string; after: string; rows: Rows; text: { b
 export class CellWriter {
   private host: CellHost;
   private place: CellPlace;
-  private view: { show: (change: (rows: Rows) => Rows) => void; saved: (place: CellPlace) => void; unsaved: (all: Unsaved[]) => void };
+  private view: {
+    show: (change: (rows: Rows) => Rows) => void;
+    /** The file holds `place`; `written` is false when a write failed and the latest version is only followed. */
+    saved: (place: CellPlace, written: boolean) => void;
+    unsaved: (all: Unsaved[]) => void;
+  };
   private queue: Promise<void> = Promise.resolve();
   private waiting: { at: Position; value: string }[] = [];
   /** After a failed write, what the file holds where a later write in the queue expects the failed value. */
@@ -305,7 +310,7 @@ export class CellWriter {
         this.place = place;
         this.known.add(place.note.revision);
         this.view.unsaved([...this.problems.values()]);
-        this.view.saved(place);
+        this.view.saved(place, true);
       } catch (error) {
         this.waiting = this.waiting.filter((wait) => !waits.includes(wait));
         await this.failed({ ...all[0], error, undo: false, count: all.length });
@@ -338,7 +343,7 @@ export class CellWriter {
   private async took(place: CellPlace) {
     this.follow(place);
     this.known.add(place.note.revision);
-    this.view.saved(place);
+    this.view.saved(place, true);
     const rows = await readRows(this.host, place);
     this.view.show(() => this.over(rows));
   }
@@ -400,7 +405,7 @@ export class CellWriter {
     this.place = place;
     this.known.add(this.place.note.revision);
     if (this.problems.delete(key(at))) this.view.unsaved([...this.problems.values()]);
-    this.view.saved(this.place);
+    this.view.saved(this.place, true);
     return previous;
   }
 
@@ -415,7 +420,7 @@ export class CellWriter {
     if (place.note.revision !== this.place.note.revision) {
       this.follow(place);
       this.known.add(place.note.revision);
-      this.view.saved(place);
+      this.view.saved(place, false);
     }
     this.view.show(() => this.over(rows));
   }
