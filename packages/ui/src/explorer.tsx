@@ -13,7 +13,7 @@ import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBro
   folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
   folderUndoCall, folderWriteAvailable, undoAfterWrite, type ListingState, type ExplorerUndo,
   type ExplorerRow, type ExplorerSelection, type FolderOp, type FolderPlanView } from "./explorer-model.ts";
-import type { ExplorerMenuCaps } from "./context-menu-model.ts";
+import { movesAsNote, type ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 import type { NotebookKind } from "./host";
 import { isArtifactPath, panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
@@ -27,6 +27,9 @@ const DatabasesList = lazy(() => import("./object-shell").then((module) => ({ de
 // folder at a time. Which folders are open is kept on this device.
 
 type Listing = ListingState<FolderEntry>;
+
+/** A file after its move; one that is no text, such as a picture, has only its path. */
+type MovedFile = Snapshot | { path: string };
 
 // A listing that survived a successful load is kept per host for the lifetime
 // of the page. Switching files -> objects -> files remounts Explorer; without
@@ -73,7 +76,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
    * refreshes (closing an open tab for it). */
   onDeleted?: (path: string, trashPath?: string) => void;
   /** A note was moved or renamed in the tree: retarget open tabs. */
-  onMoved?: (moved: Snapshot, from: string) => void;
+  onMoved?: (moved: MovedFile, from: string) => void;
   /** The panel owns Undo, so Ctrl+Z and the menu work wherever focus is. */
   onUndoChange?: (undo: ExplorerUndo | null) => void;
   /** Named Undo shown in the Explorer's context menu; empty means no action. */
@@ -335,6 +338,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   /** Moves a row's file to the trash at its current revision. */
   async function deleteFromRow(path: string) {
+    if (movesWhole(path)) { await beginFolderOp("delete", path); return; }
     if (!host.deleteNote || !editable || deleting) return;
     setDeleting(path);
     try {
@@ -360,6 +364,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
     const plan = movePath(path, folder, taken);
     if ("error" in plan) { onImported?.(plan.error); return; }
+    if (movesWhole(path)) { await beginFolderOp("move", path, plan.path); return; }
     try {
       const moved = await withDrawingSaved(path, async (saved) =>
         host.moveNote!(path, (saved ?? await host.readNote(path)).revision, plan.path));
@@ -373,6 +378,12 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     } catch (error) {
       onImported?.(errorMessage(error));
     }
+  }
+
+  /** A picture, a PDF and any other file that is no note: no note's move
+   *  reads it, so it takes the path of a folder, as a tree of one file. */
+  function movesWhole(path: string): boolean {
+    return hasFolderWrite && !movesAsNote(path);
   }
 
   function isFolderPath(path: string): boolean {
@@ -419,33 +430,34 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
   }
 
+  /** A file after its move; one that is no text has only its path. */
+  const movedFile = (path: string): Promise<MovedFile> => host.readNote(path).catch(() => ({ path }));
+
   /** One apply for all three folder operations. Tabs and drafts use the same
    *  note-move callbacks a single note rename uses; no second tab path. */
   async function applyFolderPlan(plan: FolderPlan, op: FolderOp, held: Map<string, NoteDraft>) {
     const apply = op === "delete" ? host.deleteFolder : op === "rename" ? host.renameFolder : host.moveFolder;
     if (!apply) return;
     setMaking(true);
+    const file = plan.entries.length === 1 && plan.entries[0].revision !== null && plan.entries[0].path === plan.from;
     try {
       const receipt: FolderReceipt = await withFolderSaved(plan.from, op === "delete" ? null : plan.to, () => apply(plan));
       const moves = noteMoves(plan);
       if (op === "delete") {
         for (const { from } of moves) onDeleted?.(from);
       } else {
-        for (const { from, to } of moves) {
-          try { onMoved?.(await host.readNote(to), from); }
-          catch { /* A non-note file has no tab to retarget. */ }
-        }
+        for (const { from, to } of moves) onMoved?.(await movedFile(to), from);
         await moveDrafts(held, moves);
       }
-      onUndoChange?.({ kind: `folder-${op}`, path: plan.from, from: plan.from, to: plan.to,
+      onUndoChange?.({ kind: `folder-${op}`, file, path: plan.from, from: plan.from, to: plan.to,
         receiptId: receipt.id, entries: moves });
       setInline(null);
-      setSelection({ kind: "folder", path: op === "delete" ? parentFolder(plan.from) : plan.to });
+      setSelection(op === "delete" ? { kind: "folder", path: parentFolder(plan.from) } : { kind: file ? "note" : "folder", path: plan.to });
       setExpanded((all) => new Set([...all, parentFolder(plan.from), parentFolder(plan.to)]));
       void load(parentFolder(plan.from));
       if (op !== "delete") void load(parentFolder(plan.to));
       if (op === "delete") {
-        onImported?.(t("explorer.folderTrashed", "Moved folder {folder} and its {count} notes to Trash.",
+        onImported?.(file ? t("note.trashed", "Moved {path} to the trash.", { path: plan.from }) : t("explorer.folderTrashed", "Moved folder {folder} and its {count} notes to Trash.",
           { folder: plan.from.slice(plan.from.lastIndexOf("/") + 1), count: folderNoteCount(plan) }));
       } else {
         onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: plan.to }));
@@ -575,6 +587,13 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
     const plan = renameTitle(value, inline.path);
     if ("error" in plan) { setInlineProblem(plan.error); return; }
+    if (movesWhole(inline.path)) {
+      const name = inline.path.slice(inline.path.lastIndexOf("/") + 1);
+      const to = `${inline.path.slice(0, -name.length)}${plan.title}${name.includes(".") ? name.slice(name.lastIndexOf(".")) : ""}`;
+      if (to === inline.path) { setInline(null); return; }
+      await beginFolderOp("rename", inline.path, to, setInlineProblem);
+      return;
+    }
     if (!host.renameNote) return;
     setMaking(true);
     setInlineProblem("");
@@ -956,7 +975,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   /** A file was moved to the trash from a row (see `Explorer`). */
   onDeleted?: (path: string, trashPath?: string) => void;
   /** A note was moved or renamed in the tree. */
-  onMoved?: (moved: Snapshot, from: string) => void;
+  onMoved?: (moved: MovedFile, from: string) => void;
 }) {
   const [stored, setMode] = useState<string | null>(loadMode);
   // On the desktop the New control sits on the heading's line.
@@ -967,7 +986,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   const undoRef = useRef(undo);
   undoRef.current = undo;
   const undoing = useRef(false);
-  const undoLabel = explorerUndoLabel(undo?.kind ?? null);
+  const undoLabel = explorerUndoLabel(undo?.kind ?? null, undo?.file);
   const objectShell = notebook === "objects";
   const modes = panelModes(notebook, !!host.tagTree);
   const mode = resolvePanelMode(stored, modes);
@@ -995,12 +1014,11 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
           for (const entry of action.entries ?? []) {
             if (!entry.to.startsWith(receipt.from)) continue;
             const back = receipt.to + entry.to.slice(receipt.from.length);
-            try { onMoved?.(await host.readNote(back), entry.to); }
-            catch { /* A non-note file has no tab to retarget. */ }
+            onMoved?.(await host.readNote(back).catch((): MovedFile => ({ path: back })), entry.to);
           }
         }
         onImported?.(t("explorer.folderUndone", "{label}: {path}.",
-          { label: explorerUndoLabel(action.kind), path: receipt.to }));
+          { label: explorerUndoLabel(action.kind, action.file), path: receipt.to }));
         return;
       }
       if (action.kind === "delete" && host.restoreFromTrash && action.trashPath) {

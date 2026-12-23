@@ -580,7 +580,9 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   Trash and Sync.
 - **Explorer**: the tree with Files / Tags / Databases at the bottom. New
   folder, base, drawing and import are in More. A long press opens a row's
-  actions in a sheet. An object notebook shows its types as tiles with counts;
+  actions in a sheet. Every file can be renamed, moved and deleted, a picture
+  or a PDF like a note: links, properties and canvas cards follow it, Undo
+  brings it back, and Trash lists it. An object notebook shows its types as tiles with counts;
   kinds without a file are folded. A type's list has "New <type>" at the bottom.
 - **Note**: the title appears in the top line once it has scrolled away,
   beside the save and sync state. The bottom bar has Back, AI (Search while no

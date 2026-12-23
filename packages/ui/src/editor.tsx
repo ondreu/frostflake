@@ -1,5 +1,5 @@
 import { appMenu } from "./menu-targets";
-import { canRename } from "./context-menu-model.ts";
+import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
@@ -1508,7 +1508,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }).catch((error) => setStatus(errorMessage(error))),
       tab: ({ id, path }) => {
         const type = objectShell && objects.types.some((entry) => entry.template === path);
-        const can = canWrite && !busy && canRename(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
+        const can = canWrite && !busy && movesAsNote(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
         return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote && /\.md$/i.test(path) ? organise(path, id, "delete") : undefined };
       },
       say: setStatus,
@@ -1655,7 +1655,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onNewType={canCreateObject && host.createObjectType ? () => setAddingType(true) : undefined}
             onMoved={(moved, from) => {
               setWorkspace((current) => retargetWorkspace(current, from, moved.path));
-              if (note?.path === from) { setNote(moved); setAttachment(null); }
+              if (note?.path === from && "source" in moved) { setNote(moved); setAttachment(null); }
+              setAttachment((current) => current?.path === from ? { ...current, path: moved.path } : current);
               setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
               refreshFiles();
               setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
@@ -1668,7 +1669,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               // document-head undo bar stays for deletes started in the editor.
               setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
               refreshFiles();
-              if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(activeTab.id); }
+              if (note?.path === path) setNote(undefined);
+              if (note?.path === path || shownAttachment?.path === path) { setAttachment(null); void removeTab(activeTab.id); }
             }}
             open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
           {recent.length > 0 && !mobile && (

@@ -65,8 +65,9 @@ test("a folder's and an empty place's menu hold only what works", () => {
   assert.deepEqual(menu.explorerMenuItems("page", caps()), []);
 });
 
-test("a picture or a PDF offers no rename and no delete: the hosts refuse both", () => {
-  for (const path of ["Plan.md", "Costs.csv", "Books.base", "Map.canvas"]) assert.ok(menu.canRename(path) && menu.canTrash(path), path);
-  for (const path of ["Bed.png", "Scan.pdf", "Bird.mp3"]) assert.ok(!menu.canRename(path) && !menu.canTrash(path), path);
-  assert.deepEqual([menu.canRename("Bed.svg"), menu.canTrash("Bed.svg")], [false, true]);
+test("a picture or a PDF is renamed and deleted where the host writes folders", () => {
+  for (const path of ["Plan.md", "Bed.png", "Scan.pdf", "Bird.mp3"]) assert.ok(menu.canRename(path, true) && menu.canTrash(path, true), path);
+  for (const path of ["Plan.md", "Costs.csv", "Books.base", "Map.canvas"]) assert.ok(menu.canRename(path, false) && menu.canTrash(path, false), path);
+  for (const path of ["Bed.png", "Scan.pdf", "Bird.mp3"]) assert.ok(!menu.canRename(path, false) && !menu.canTrash(path, false), path);
+  assert.deepEqual([menu.canRename("Bed.svg", false), menu.canTrash("Bed.svg", false)], [false, true]);
 });

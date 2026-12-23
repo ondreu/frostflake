@@ -15,6 +15,7 @@ const inside = (path: string, folder: string) => path === folder || path.startsW
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const mapped = (path: string, from: string, to: string) => inside(path, from) ? to + path.slice(from.length) : path;
 const visible = (path: string) => path.split("/").every((component) => !component.startsWith("."));
+const extension = (path: string) => /[^/]\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
 const stale = () => Object.assign(new Error("The folder changed while it was being reviewed."), { kind: "failed", code: "stale_revision" });
 
 function destinationCollisions(nodes: FolderNode[], from: string, to: string): string[] {
@@ -28,7 +29,13 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
   if (!core.validFolderPath(from)) throw new Error("The source folder path is invalid.");
   const nodes = (await session.inventory()).sort((a, b) => compare(a.path, b.path));
   const indexed = new Map(nodes.map((entry) => [entry.path, entry]));
-  if (!indexed.get(from)?.directory) throw new Error("The source folder is missing.");
+  const source = indexed.get(from);
+  if (!source) throw new Error("The source folder is missing.");
+  // A file that is no note, such as a picture or a PDF, is a tree of one entry.
+  // A note has its own move, which also rewrites the links in it.
+  if (!source.directory && (/\.md$/i.test(from) || (action.kind === "move" && extension(action.new_path) !== extension(from)))) {
+    throw new Error("This operation does not move that file.");
+  }
   const bytes = new Map<string, Uint8Array>();
   const entries: FolderPlanEntry[] = [];
   const names = new Set<string>();
@@ -55,30 +62,34 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
     if (!core.validFolderPath(to) || to === from || folded(to).startsWith(`${folded(from)}/`)) {
       throw new Error("The destination folder path is invalid.");
     }
-    if (parent(to) && !indexed.get(parent(to))?.directory) throw new Error("The destination parent is missing.");
+    if (source.directory && parent(to) && !indexed.get(parent(to))?.directory) throw new Error("The destination parent is missing.");
     collisions = destinationCollisions(nodes, from, to);
     if (collisions.length === 0) {
       paths = nodes.filter((entry) => !entry.directory && visible(entry.path)).map((entry) => entry.path);
-      const notes = [];
-      for (const path of paths.filter((path) => /\.md$/i.test(path))) {
+      const notes: { path: string; source: string }[] = [];
+      const canvases: typeof notes = [];
+      for (const path of paths.filter((path) => /\.(md|canvas)$/i.test(path))) {
         const value = bytes.get(path) ?? await session.readBytes(path);
         if (!value) throw stale();
         observed.push([path, await sha256(value)]);
         try {
-          notes.push({ path, source: decoder.decode(value) });
+          (/\.md$/i.test(path) ? notes : canvases).push({ path, source: decoder.decode(value) });
           bytes.set(path, value);
         } catch { /* Non-UTF-8 files have no text links. */ }
       }
-      const result = core.planFolderLinks(notes, paths, from, to);
+      const result = core.planFolderLinks(notes, paths, from, to, canvases);
       links = result.edits;
       problems = result.problems;
     }
   } else {
     if (indexed.get(".trash")?.directory === false) throw new Error("The Trash path is occupied.");
     const leaf = from.slice(from.lastIndexOf("/") + 1);
+    // A file keeps its extension: `Plan (2).png`.
+    const dot = source.directory ? -1 : leaf.lastIndexOf(".");
+    const [stem, ending] = dot > 0 ? [leaf.slice(0, dot), leaf.slice(dot)] : [leaf, ""];
     let name = leaf;
     for (let count = 2; destinationCollisions(nodes, from, `.trash/${name}`).length; count += 1) {
-      name = `${leaf} (${count})`;
+      name = `${stem} (${count})${ending}`;
     }
     if (!core.validFolderPath(name)) throw new Error("The Trash destination name is too long.");
     to = `.trash/${name}`;
@@ -117,6 +128,11 @@ async function apply(
   // its last child moves away. The OPFS parent already exists.
   const sourceParent = parent(from);
   if (sourceParent) changes.set(sourceParent, { path: sourceParent, before: "directory", after: "directory" });
+  // A single file may go to a folder that is yet to be made.
+  const known = new Set(nodes.filter((node) => node.directory).map((node) => node.path));
+  for (let folder = parent(to); plan.action.kind === "move" && folder && !known.has(folder); folder = parent(folder)) {
+    changes.set(folder, { path: folder, before: null, after: "directory" });
+  }
   const deletedAt = Date.now();
   for (const entry of plan.entries) {
     const before = entry.revision === null ? "directory" : bytes.get(entry.path);

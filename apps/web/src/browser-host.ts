@@ -1337,10 +1337,23 @@ export function browserHost(
       // The same link plan the desktop batch move applies, planned by the
       // shared core over the store's notes: every inbound link is
       // rewritten in its own style, or nothing is written.
+      // A sheet, base, canvas or drawing is no note: it moves as a folder of
+      // one file does, with the links and canvas cards that lead to it.
+      if (!/\.md$/i.test(path) && folders.planFolder && folders.moveFolder) {
+        const plan = await folders.planFolder({ kind: "move", path, new_path: newPath });
+        const [{ revision: current }] = plan.entries;
+        if (current !== revision) throw { kind: "conflict", current_revision: current };
+        if (plan.collisions.length > 0) throw failed("exists", `${newPath} already exists.`);
+        if (plan.problems.length > 0) {
+          const problem = plan.problems[0];
+          throw failed("link_problems", `The file could not be moved: a link in ${problem.path || "a note"} cannot keep its meaning (${problem.reason}).`);
+        }
+        await folders.moveFolder(plan);
+        const done = await store.read(newPath);
+        return snapshot(newPath, done.bytes, done.revision);
+      }
       const { notes, files } = await vaultForMove();
-      // A saved base, sheet or drawing is a vault file but not a note: it has
-      // no Markdown links to rewrite. Rename it with the same revision check,
-      // so the Explorer's inline rename works on every file it shows.
+      // A store without folder writes renames the file alone.
       if (!notes.some((note) => note.path === path) && files.includes(path)) {
         const current = await store.read(path);
         if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
@@ -1492,11 +1505,9 @@ export function browserHost(
       for (const entry of raw) {
         const resolved = await resolveTrash(entry.trashPath, entry.name, entry.deletedAtMs);
         if (!resolved.originalPath) continue;
-        let revision = "";
-        try {
-          revision = (await store.read(entry.trashPath)).revision;
-        } catch { continue; }
-        out.push({ ...resolved, revision });
+        // By its bytes: a picture has no text the core could read.
+        const bytes = await store.readBytes(entry.trashPath).catch(() => null);
+        if (bytes) out.push({ ...resolved, revision: await sha256(bytes) });
       }
       return out;
     },
@@ -1511,7 +1522,7 @@ export function browserHost(
       const target = restoreTargetFor(originalPath, taken);
       const isTaken = target !== originalPath;
       try {
-        await store.renameIf(trashPath, target, core.revision(bytes));
+        await store.renameIf(trashPath, target, await sha256(bytes));
       } catch (error) {
         throw failed("restore_failed", `The note could not be restored: ${describe(error)}`);
       }
@@ -1527,7 +1538,7 @@ export function browserHost(
       const bytes = await store.readBytes(trashPath);
       if (!bytes) throw failed("not_found", "That trashed file is gone.");
       try {
-        await store.removeIf(trashPath, core.revision(bytes));
+        await store.removeIf(trashPath, await sha256(bytes));
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted forever: ${describe(error)}`);
       }

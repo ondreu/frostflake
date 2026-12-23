@@ -176,9 +176,10 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const { explorerNote: note, explorerFolder: folder } = row.dataset;
     const known = folder === undefined || row.dataset.noteCount === undefined ? NaN : Number(row.dataset.noteCount);
     const path = note ?? folder ?? "";
-    const items = explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", explorerCaps(Number.isFinite(known) ? known : null))
+    const caps = explorerCaps(Number.isFinite(known) ? known : null);
+    const items = explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", caps)
       .filter((item) => note === undefined || (item.id === "openBeside" ? !sheet && /\.md$/i.test(path)
-        : item.id === "rename" ? canRename(path) : item.id !== "delete" || canTrash(path)));
+        : item.id === "rename" ? canRename(path, caps.hasFolderWrite) : item.id !== "delete" || canTrash(path, caps.hasFolderWrite)));
     const undo = explorerRoot()?.dataset.explorerUndoLabel;
     const groups = [of(items, (id) => send("pkm-explorer-command", { command: id, path }), true),
       ...(undo ? [[{ id: "explorerUndo", icon: "undo" as const, label: undo, run: send("pkm-explorer-undo") }]] : [])];

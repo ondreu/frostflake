@@ -488,6 +488,36 @@ fn other_targets(source: &str) -> Vec<(usize, usize)> {
 /// and the cards of canvases. Links are read as Obsidian reads them, so a
 /// Markdown link that names a note without its folder also counts.
 pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
+    plan_links(tree, None)
+}
+
+/// Plans the move of one file of any kind, such as a picture or a PDF: every
+/// link, embed, property, HTML target and canvas card that leads to `from`
+/// follows it, also one that names the file without its folder. Nothing else
+/// is touched. `files` are the paths of all files that are neither a note nor
+/// a canvas.
+pub fn plan_file_links(
+    notes: &[(&str, &str)],
+    canvases: &[(&str, &str)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    plan_links(
+        &TreeMove {
+            notes,
+            canvases,
+            files,
+            added: &[],
+            moved: &|path| if path == from { to } else { path }.to_owned(),
+        },
+        Some((from, to)),
+    )
+    .plan
+}
+
+/// `only` limits the plan to what the move of that one file changes.
+fn plan_links(tree: &TreeMove<'_>, only: Option<(&str, &str)>) -> TreeLinks {
     let moved = tree.moved;
     let before_paths: Vec<&str> = tree
         .notes
@@ -554,6 +584,14 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
     for &(path, source) in tree.canvases {
         found.push((path, source, raw_wikilinks(source, 0)));
     }
+    if let Some((from, to)) = only {
+        for (path, _, links) in &mut found {
+            links.retain(|link| {
+                find(path, link).as_deref() == Some(from)
+                    || after.resolve(path, link).as_deref() == Some(to)
+            });
+        }
+    }
     for (path, _, links) in &found {
         for link in links {
             if link.target.is_empty() || find(path, link).is_some() {
@@ -594,6 +632,9 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             else {
                 continue;
             };
+            if only.is_some_and(|(from, _)| old != from) {
+                continue;
+            }
             let to = moved(old);
             let new_path = moved(path);
             let new_folder = folder(&new_path);
@@ -604,9 +645,24 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             push(path, start, start + raw.len(), raw, inserted);
         }
     }
+    let mut arriving = Vec::new();
     for &(path, source) in tree.canvases {
         for card in pkm_core::canvas::file_references(source).unwrap_or_default() {
-            if let Some(old) = known(&card.file) {
+            let old = known(&card.file);
+            if let Some((from, to)) = only
+                && old != Some(from)
+            {
+                if old.is_none() && card.file.to_lowercase() == to.to_lowercase() {
+                    arriving.push(LinkProblem {
+                        path: path.to_owned(),
+                        start_byte: card.start,
+                        end_byte: card.end,
+                        reason: "would_resolve_elsewhere".into(),
+                    });
+                }
+                continue;
+            }
+            if let Some(old) = old {
                 let to = moved(old);
                 if to != card.file {
                     push(
@@ -620,6 +676,7 @@ pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
             }
         }
     }
+    result.plan.problems.extend(arriving);
     result
         .plan
         .edits
@@ -647,15 +704,57 @@ pub fn folder_destination(path: &str, from: &str, to: &str) -> String {
     }
 }
 
-/// Resolves all links against one before and one after tree. Sequential
-/// single-file plans would resolve links against intermediate trees.
+/// Plans the links of a folder that moves with everything in it, or of one
+/// file that is no note (`from` is then one of `paths`). Resolves all links
+/// against one before and one after tree. Sequential single-file plans would
+/// resolve links against intermediate trees.
 pub fn plan_folder_links(
     notes: &[(String, String)],
+    canvases: &[(String, String)],
     paths: &[String],
     from: &str,
     to: &str,
 ) -> LinkPlan {
-    plan_moved_links(notes, paths, &|path| folder_destination(path, from, to))
+    if paths.iter().any(|path| path == from) {
+        let notes: Vec<_> = notes
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        let canvases: Vec<_> = canvases
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        let texts: std::collections::HashSet<&str> = notes
+            .iter()
+            .chain(&canvases)
+            .map(|(path, _)| *path)
+            .collect();
+        let files: Vec<_> = paths
+            .iter()
+            .filter(|path| !texts.contains(path.as_str()))
+            .cloned()
+            .collect();
+        return plan_file_links(&notes, &canvases, &files, from, to);
+    }
+    let moved = |path: &str| folder_destination(path, from, to);
+    let mut plan = plan_moved_links(notes, paths, &moved);
+    let moves = paths
+        .iter()
+        .map(|path| (path.clone(), moved(path)))
+        .filter(|(before, after)| before != after)
+        .collect();
+    let cards = plan_moved_cards(canvases, paths, &moves);
+    plan.edits
+        .extend(cards.edits.into_iter().map(|edit| LinkEdit {
+            path: moved(&edit.path),
+            ..edit
+        }));
+    plan.problems
+        .extend(cards.problems.into_iter().map(|problem| LinkProblem {
+            path: moved(&problem.path),
+            ..problem
+        }));
+    plan
 }
 
 /// The same for any set of files that move at once: `moved` gives each path
