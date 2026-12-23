@@ -2009,8 +2009,10 @@ class NoteController {
    * The map of a block whose bytes a save only moved. A block that reads as before can still hold a map
    * joined from another one or cut short ("thre", an "e" joined to it, an "e" deleted): it gets its own again.
    */
-  private keptMap({ map, unit }: LiveBlock, node: PMNode, was: Uint8Array, delta: number): CharMap | null {
-    if (!map || !unit) return null;
+  private keptMap(entry: Entry, { map, unit }: LiveBlock, node: PMNode, was: Uint8Array, delta: number): CharMap | null {
+    if (!unit) return null;
+    // A task's panel has no map. Made a line of text during the save (`lines`), it needs one to keep its hidden signs.
+    if (!map) return entry.kind === "text" ? shiftMap(this.build(unit as Unit, was, true)!.entry.map!, delta) : null;
     const own = map.text.length === node.content.size && map.left[0] >= unit.start && map.right[map.text.length] <= unit.end;
     const kept = own ? map : this.build(unit as Unit, was)?.entry.map;
     return kept ? shiftMap(kept, delta) : null;
@@ -2040,7 +2042,7 @@ class NoteController {
       }
       wrote.push({ start: at.start, end: Math.max(at.end, at.start + 1), entry, node, same: block.clean ? entry.unit!.hash : null });
       // From the map as it was saved: a split or join made since is in `log`, and must not count twice.
-      entry.map = at.map ?? (at.delta !== undefined ? this.keptMap(block, node, was, at.delta) : null);
+      entry.map = at.map ?? (at.delta !== undefined ? this.keptMap(entry, block, node, was, at.delta) : null);
       entry.lead = null;
       entry.raw = undefined;
       entry.base = node.content;

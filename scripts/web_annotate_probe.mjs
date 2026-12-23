@@ -1047,10 +1047,24 @@ async function tabChecks(session) {
     await tool(page, "draw");
     await drag(page, page1(page, 2), [[0.2, 0.3], [0.5, 0.35], [0.7, 0.3]]);
     await page.locator('[data-pdf-mark="ink"]').waitFor({ state: "attached" });
+    // The end of page 1 is still in view: the number is that of the page being read, from the first moment.
+    await page.locator('[data-page="2"]').evaluate((sheet) => {
+      let box = sheet.parentElement;
+      while (box.scrollTop === 0) box = box.parentElement;
+      box.scrollTop -= 40;
+    });
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator(".annotate-at input").inputValue(), "2");
     await noteTab(page, "Both.md").click();
     await page.locator(".preview .ProseMirror").waitFor();
+    await page.evaluate(() => {
+      window.numbers = [];
+      window.numberWatch = new MutationObserver(() => { const at = document.querySelector(".annotate-at input"); if (at) window.numbers.push(at.value); });
+      window.numberWatch.observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
     await tabOf(page, "Files/manual.pdf").locator(".workspace-tab-label").click();
     await page.locator('[data-page="2"] [data-pdf-mark="ink"]').waitFor({ state: "attached" });
+    assert.deepEqual([...new Set(await page.evaluate(() => { window.numberWatch.disconnect(); return window.numbers; }))], ["2"], "the number does not jump");
     assert.equal(await page.locator(".annotate-at input").inputValue(), "2");
     await page.setViewportSize({ width: 1024, height: 800 });
     await settled(page, page1(page, 2));

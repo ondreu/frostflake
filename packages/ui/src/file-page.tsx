@@ -163,7 +163,7 @@ export function useAnchor(file: { anchor: Anchor | null }, scroller: RefObject<H
       if (all[middle].getBoundingClientRect().bottom <= box.top) low = middle + 1; else high = middle;
     }
     const page = all[low].getBoundingClientRect();
-    if (page.height) file.anchor = { page: low, down: (box.top - page.top) / page.height, across: (box.left + box.width / 2 - page.left) / page.width };
+    if (page.height) file.anchor = { ...file.anchor, page: low, down: (box.top - page.top) / page.height, across: (box.left + box.width / 2 - page.left) / page.width };
   }, [file, scroller]);
   useLayoutEffect(() => {
     const box = scroller.current;
