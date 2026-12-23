@@ -2,18 +2,14 @@ import { useEffect, useState } from "react";
 import { errorMessage, type DeletedEntry, type NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { formatTimestamp } from "./display-copy";
+import { dateTime } from "./date-format.ts";
 import { displayDeletedRow, mergeDeleted } from "./deleted-model";
 
 // Vault-level Recently deleted: `.trash/` entries plus private snapshot
 // tombstones, including files removed outside the app. Internal bookkeeping
 // paths are hidden and a restore re-reads the list so nothing is left over.
 
-function when(ms: number): string {
-  if (!ms) return "";
-  // The app's language is English; the machine's locale must not leak in.
-  return formatTimestamp(ms);
-}
+const when = (ms: number): string => ms ? dateTime(ms) : "";
 
 export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
   host: NoteHost;

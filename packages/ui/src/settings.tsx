@@ -7,13 +7,19 @@ import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { readPhoneHome, writePhoneHome } from "./home-choice";
-import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
+import { AboutPage } from "./about-page";
+import { DEFAULT_DAILY_APP_SETTINGS, todayString } from "./daily-model";
+import { DEFAULT_DATE_FORMATS, dateChoices, dateIn, setDateFormats, SYSTEM_DATE, type DateStyle } from "./date-format.ts";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { CustomiseSections } from "./panel-sections";
 import { ACCENTS, CANVASES, HEX, THEMES, themeFor, themeVariables, type Palette } from "./theme";
 import { comboKeys, groupPages, PAGE_SCOPE, fold, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
 import { URGENT_DAYS, type GroupBy, type SortKey } from "./tasks-model";
+import { keepRingsWhole } from "./focus-rings.ts";
+import { startThemedLists } from "./themed-lists.ts";
 import "./settings.css";
+import "./themed-lists.css";
+import "./focus-rings.css";
 
 // App settings: kept on this device (app config), never in the vault.
 
@@ -42,6 +48,9 @@ export type Settings = {
   uiSize: 13 | 15 | 17;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
   relativeDates: boolean;
+  /** Forms from date-format.ts: how dates are written, "system" for the locale's own. */
+  shortDate: string;
+  longDate: string;
   bodySize: 14 | 15 | 16 | 18;
   lineWidth: number;
   /** The typeface of note text; code keeps the monospaced one. */
@@ -92,7 +101,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  mode: "system", theme: "default", lightTheme: "", darkTheme: "", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
+  mode: "system", theme: "default", lightTheme: "", darkTheme: "", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, ...DEFAULT_DATE_FORMATS, bodySize: 15, lineWidth: 760,
   density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side", objectProperties: "below",
   home: "hearth", hearthAmbient: true,
   noteFont: "sans", lineSpacing: "normal", blockSpacing: "normal", caretBlink: "soft", caretMotion: "smooth", spellcheck: true, reduceMotion: false,
@@ -192,6 +201,8 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
   const applied = useRef<string[]>([]);
+  // Before the children draw: every date below is written through it.
+  setDateFormats(settings);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -223,6 +234,12 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
   useEffect(() => {
     try { if (lineKey) localStorage.setItem(lineKey, lineMode); } catch { /* device storage unavailable */ }
   }, [lineKey, lineMode]);
+
+  // Two helpers every screen of every app has: dropdowns in the theme's colours, and focus rings nothing cuts.
+  useEffect(() => {
+    const stop = [startThemedLists(), keepRingsWhole()];
+    return () => { for (const end of stop) end(); };
+  }, []);
 
   const value = useMemo<SettingsContext>(() => ({
     settings,
@@ -551,18 +568,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
             {section === "files" && <FilesPage />}
             {section === "inbox" && <InboxPage />}
             {section === "keyboard" && <KeyboardPage />}
-            {section === "about" && (
-              <SetCard title={t("app.name", "Frostflake")}>
-                <Row title={t("settings.about.source", "Source code")}
-                  hint={t("settings.about.sourceHint", "Read Frostflake's source in the public repository. The link opens in your browser.")}>
-                  <a className="about-source-link" href="https://github.com/ondreu/frostflake"
-                    target="_blank" rel="noopener noreferrer">
-                    {t("settings.about.source", "Source code")}
-                  </a>
-                </Row>
-                <p className="about-license">{t("settings.about.license", "License: AGPL-3.0-or-later")}</p>
-              </SetCard>
-            )}
+            {section === "about" && <AboutPage />}
           </div></div>
         </section>
       </>}
@@ -598,6 +604,21 @@ function WorkspacePage({ children }: { children?: ReactNode }) {
     </SetCard>
     {children}
   </>;
+}
+
+/** The forms of one style, each shown as today would be written. */
+function DateRow({ style, title, hint }: { style: DateStyle; title: string; hint: string }) {
+  const { settings, update } = useSettings();
+  const field = style === "short" ? "shortDate" : "longDate";
+  const today = todayString();
+  const known = dateChoices(style);
+  return <Row title={title} hint={hint}>
+    <select aria-label={title} value={known.includes(settings[field]) ? settings[field] : SYSTEM_DATE}
+      onChange={({ currentTarget: { value } }) => { if (style === "short") update({ shortDate: value }); else update({ longDate: value }); }}>
+      {known.map((id) => <option key={id} value={id}>{id === SYSTEM_DATE
+        ? t("settings.dates.system", "System: {date}", { date: dateIn(style, id, today) }) : dateIn(style, id, today)}</option>)}
+    </select>
+  </Row>;
 }
 
 function AppearancePage() {
@@ -638,6 +659,10 @@ function AppearancePage() {
           shadows: DEFAULT_SETTINGS.shadows,
         })}>{t("settings.resetColors", "Reset colors")}</button>
       </div>
+    </SetCard>
+    <SetCard title={t("settings.card.dates", "Dates")}>
+      <DateRow style="short" title={t("settings.dates.short", "Short date")} hint={t("settings.dates.shortHint", "In lists, tasks and tables. System follows your device's region.")} />
+      <DateRow style="long" title={t("settings.dates.long", "Long date")} hint={t("settings.dates.longHint", "Above a day's note and in calendars. File names keep their own format.")} />
     </SetCard>
     <SetCard title={t("settings.card.size", "Size and movement")}>
       <Row title={spacing} hint={t("settings.densityHint", "How much room is between controls and rows.")}>

@@ -69,7 +69,7 @@ test("a folder that has not been read says so instead of counting 0 notes", () =
   assert.equal(knownNoteCount(listings, "Empty"), 0);
   const all = new Map(listings).set("A/B", { entries: [{ kind: "note", path: "A/B/2.md" }], next: null } as never);
   assert.equal(knownNoteCount(all, "A"), 2);
-  const label = (noteCount: number | null) => explorerMenuItems("folder", { canWrite: true, hasDrawing: true, hasBeside: true, noteCount, hasFolderWrite: true, hasDuplicate: true })
+  const label = (noteCount: number | null) => explorerMenuItems("folder", { canWrite: true, hasDrawing: true, hasBeside: true, noteCount, hasFolderWrite: true, hasRename: true, hasTrash: true })
     .find((item) => item.id === "delete")!.label;
   assert.equal(label(null), "Delete folder");
   assert.equal(label(2), "Delete folder · 2 note(s)");

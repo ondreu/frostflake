@@ -1,0 +1,26 @@
+/* The side panels open and close in one movement: the width glides, what
+   leaves fades out at its own width, and what comes fades in. What a panel
+   is (open or not) is right from the first frame; only its look catches up. */
+.side-open { display: flex; flex: 1; flex-direction: column; gap: inherit; min-height: 0; min-width: calc(var(--side-w) - 2 * var(--space-3) - 2px); }
+.glacier-shell .ctx { min-width: var(--ctx-w); }
+.glacier-shell .right-col { min-width: 0; }
+.glacier-shell .right-col > :is(.agent-dock, .ai-alone-head) { min-width: var(--ctx-w); }
+.glacier-shell :is(.side, .right-col) { transition-duration: var(--motion-slow); }
+
+.side-open, .glacier-shell .ctx {
+  transition: opacity var(--motion-slow) var(--ease-ui), display var(--motion-slow) allow-discrete;
+}
+/* On its way out: over the rail that takes its place, and out of reach. */
+.side-open[hidden], .glacier-shell .ctx[hidden] { position: absolute; z-index: 1; opacity: 0; pointer-events: none; }
+.side-open[hidden] { inset-inline-start: var(--space-3); max-height: calc(100% - 96px); overflow: hidden; }
+.glacier-shell .ctx[hidden] { inset: 0 auto 0 0; }
+@starting-style {
+  .side-open:not([hidden]), .glacier-shell .ctx:not([hidden]) { opacity: 0; }
+}
+.side-rail-actions, .rail-space, .right-rail { animation: fade-in var(--motion-slow) var(--ease-ui); }
+/* Clipped only while it moves: a focus ring at the panel's edge stays whole. */
+.glacier-shell[data-moving] .side { overflow: clip; }
+.glacier-shell[data-moving] .panel-grip { visibility: hidden; }
+
+/* "New" is never cut: the buttons beside it go to the next line first. */
+.create-row > .new-object-row { flex: 1 0 max-content; max-width: 100%; margin: 0; }

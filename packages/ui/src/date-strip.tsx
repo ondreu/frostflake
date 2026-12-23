@@ -1,57 +1,148 @@
-import { useEffect, useRef } from "react";
-import { dayLabel } from "./daily-model.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { addDays, dayLabel } from "./daily-model.ts";
+import { monthYear } from "./date-format.ts";
 import { t } from "./i18n.ts";
-import { buildDateStrip, stripTargetIndex } from "./daily-strip-model.ts";
+import { Icon } from "./icons.tsx";
+import { stillness } from "./motion.ts";
+import { buildDateStrip, stripAnchor, wheelDays } from "./daily-strip-model.ts";
+import "./date-strip.css";
 
-// The Daily view's compass: a horizontally scrollable date strip with today
-// centred and days that have a note marked. Swipe on touch, wheel or drag on
-// desktop. Selecting a day is the only way to navigate; nothing is created here.
+// The Daily view's compass: a strip of days with the month and year of the
+// day in its middle. The arrows, and the arrow keys, open the day before or
+// after and the strip glides along by that one day; a wheel, a drag or a
+// swipe only looks. Nothing is created here.
 
 export function DateStrip({ day, today, notedDays, onDay }: {
   day: string; today: string; notedDays: string[]; onDay: (day: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const days = buildDateStrip(day, today, notedDays);
-  const drag = useRef<{ x: number; left: number } | null>(null);
+  const [anchor, setAnchor] = useState(day);
+  /** The day in the middle of the strip, wherever it was scrolled to. */
+  const [middle, setMiddle] = useState(day);
+  const goal = useRef(day);
+  const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
+  const dragged = useRef(false);
+  const days = buildDateStrip(anchor, day, today, notedDays);
+  // One day of the strip takes the Tab key: the chosen one, or the one in the middle when that is far away.
+  const tabStop = days.some((entry) => entry.isSelected) ? day : middle;
 
+  const item = (which: string) => scroller.current?.querySelector<HTMLElement>(`[data-date="${which}"]`);
+  function centre(which: string, glide: boolean) {
+    const area = scroller.current, one = item(which);
+    if (!area || !one) return;
+    goal.current = which;
+    const left = area.scrollLeft + one.getBoundingClientRect().left - area.getBoundingClientRect().left - (area.clientWidth - one.offsetWidth) / 2;
+    area.scrollTo({ left, behavior: glide && !stillness() ? "smooth" : "instant" });
+  }
+  function inMiddle(): string | undefined {
+    const area = scroller.current, first = area?.firstElementChild as HTMLElement | null, second = first?.nextElementSibling as HTMLElement | null;
+    if (!area || !first || !second) return undefined;
+    const start = first.getBoundingClientRect(), step = second.getBoundingClientRect().left - start.left;
+    const box = area.getBoundingClientRect();
+    const index = Math.round((box.left + box.width / 2 - start.left - start.width / 2) / step);
+    return (area.children[index] as HTMLElement | undefined)?.dataset.date;
+  }
+
+  // The chosen day comes to the middle by gliding. When it is not within the
+  // days at hand, they are laid anew: first with the strip where it was, if
+  // that day is still among them, so that the glide goes on.
+  const drawn = useRef(false);
+  const middleNow = useRef(day);
+  useLayoutEffect(() => {
+    goal.current = day;
+    const next = stripAnchor(anchor, day);
+    if (next !== anchor) setAnchor(next);
+    else centre(day, drawn.current);
+    drawn.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day]);
+  useLayoutEffect(() => {
+    const to = goal.current, from = middleNow.current;
+    if (from !== to && item(from)) { centre(from, false); centre(to, true); } else centre(to, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor]);
+
+  // The strip gets its width after the first draw, and another with the window.
+  useEffect(() => {
+    const area = scroller.current;
+    if (!area || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => centre(goal.current, false));
+    watch.observe(area);
+    return () => watch.disconnect();
+  }, []);
+
+  // A listener of its own: React's wheel listeners cannot keep the page from scrolling.
   useEffect(() => {
     const area = scroller.current;
     if (!area) return;
-    const index = stripTargetIndex(day, days);
-    const item = area.querySelectorAll<HTMLElement>("button")[index];
-    if (item) {
-      const relative = item.getBoundingClientRect().left - area.getBoundingClientRect().left;
-      area.scrollLeft += relative - (area.clientWidth - item.clientWidth) / 2;
-    }
-    // The day and the set of noted days are the only reasons to recentre.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, today, notedDays.join("|")]);
+    let left = 0;
+    const turn = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      const moved = wheelDays(left, event.deltaMode === 0 ? event.deltaY : event.deltaY * 40);
+      left = moved.left;
+      if (moved.days) centre(addDays(goal.current, moved.days) ?? goal.current, true);
+    };
+    area.addEventListener("wheel", turn, { passive: false });
+    return () => area.removeEventListener("wheel", turn);
+  }, []);
 
+  // Resting: what was swiped or dragged to is where the next step starts,
+  // and near the end more days are laid out around it.
+  const rest = useRef(0);
+  useEffect(() => () => window.clearTimeout(rest.current), []);
+  function scrolled() {
+    const now = inMiddle();
+    if (now) { middleNow.current = now; setMiddle(now); }
+    window.clearTimeout(rest.current);
+    rest.current = window.setTimeout(() => {
+      const still = inMiddle();
+      if (!still || drag.current) return;
+      goal.current = still;
+      setAnchor(stripAnchor(anchor, still));
+    }, 140);
+  }
+
+  const step = (count: number) => { const next = addDays(day, count); if (next) onDay(next); };
+  const before = t("daily.previousDay", "Previous day"), after = t("daily.nextDay", "Next day");
   return (
     <div className="date-strip-wrap">
-      <div className="date-strip" role="group" aria-label={t("daily.dateStrip", "Dates")} ref={scroller}
-        onWheel={(event) => {
-          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY;
+      <p className="date-strip-month">{monthYear(middle)}</p>
+      <button type="button" className="icobtn date-strip-step" data-step="back" aria-label={before} title={before} onClick={() => step(-1)}><Icon name="chevron" /></button>
+      <div className="date-strip" role="group" aria-label={t("daily.dateStrip", "Dates")} ref={scroller} onScroll={scrolled}
+        onKeyDown={(event) => {
+          const count = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+          const next = count && addDays(day, count);
+          if (!next || event.altKey || event.ctrlKey || event.metaKey) return;
+          event.preventDefault();
+          onDay(next);
+          requestAnimationFrame(() => item(next)?.focus({ preventScroll: true }));
         }}
         onPointerDown={(event) => {
           // No pointer capture: it retargets the following click to the strip
           // and a day button would never receive it with a real mouse.
-          if (event.pointerType === "mouse") {
-            drag.current = { x: event.clientX, left: event.currentTarget.scrollLeft };
+          if (event.pointerType === "mouse" && event.button === 0) {
+            drag.current = { x: event.clientX, left: event.currentTarget.scrollLeft, moved: false };
           }
         }}
         onPointerMove={(event) => {
-          if (drag.current && event.buttons) {
-            event.currentTarget.scrollLeft = drag.current.left - (event.clientX - drag.current.x);
-          }
+          const held = drag.current;
+          if (!held || !event.buttons || (!held.moved && Math.abs(event.clientX - held.x) < 4)) return;
+          held.moved = true;
+          event.currentTarget.dataset.dragging = "";
+          event.currentTarget.scrollLeft = held.left - (event.clientX - held.x);
         }}
-        onPointerUp={() => { drag.current = null; }}
-        onPointerLeave={() => { drag.current = null; }}
-        onPointerCancel={() => { drag.current = null; }}>
+        onClickCapture={(event) => {
+          // Letting go of a drag over a day does not open that day.
+          if (dragged.current) { event.preventDefault(); event.stopPropagation(); }
+        }}
+        onPointerUp={(event) => { drop(event.currentTarget); }}
+        onPointerLeave={(event) => { drop(event.currentTarget); }}
+        onPointerCancel={(event) => { drop(event.currentTarget); }}>
         {days.map((entry) => (
           <button key={entry.day} type="button" className="date-strip-day" data-date={entry.day}
             data-noted={entry.hasNote || undefined} aria-pressed={entry.isSelected}
-            aria-current={entry.isToday ? "date" : undefined}
+            tabIndex={entry.day === tabStop ? 0 : -1} aria-current={entry.isToday ? "date" : undefined}
             aria-label={`${dayLabel(entry.day)}${entry.hasNote ? `, ${t("daily.hasNote", "has a note")}` : ""}`}
             title={dayLabel(entry.day)} onClick={() => onDay(entry.day)}>
             <span className="ds-weekday">{entry.weekday}</span>
@@ -60,6 +151,17 @@ export function DateStrip({ day, today, notedDays, onDay }: {
           </button>
         ))}
       </div>
+      <button type="button" className="icobtn date-strip-step" data-step="on" aria-label={after} title={after} onClick={() => step(1)}><Icon name="chevron" /></button>
     </div>
   );
+
+  function drop(area: HTMLElement) {
+    if (!drag.current) return;
+    const moved = drag.current.moved;
+    drag.current = null;
+    delete area.dataset.dragging;
+    dragged.current = moved;
+    window.setTimeout(() => { dragged.current = false; });
+    if (moved) centre(inMiddle() ?? goal.current, true);
+  }
 }

@@ -269,7 +269,7 @@ try {
     await seed("empty");
     await cdp.send("Network.emulateNetworkConditions", NETWORKS[net]);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
-    await page.goto(base, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await page.goto(`${base}?welcome=1`, { waitUntil: "domcontentloaded", timeout: 90000 });
     await page.waitForFunction(() => window.__ffProbe?.hits?.welcome, null, { timeout: 90000 });
     await page.getByRole("button", { name: "New notebook" }).click();
     await page.getByLabel("Name").fill(`Perf ${Date.now() % 100000}`);

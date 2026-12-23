@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type S
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { showMenuFor } from "./menu-targets";
 
 // A picture or a page, large, over the note. The note stays where it was:
 // Escape, Close or a click beside the picture returns to it.
@@ -46,7 +47,7 @@ export function MediaViewer({ name, index, total, onStep, onClose, children }: {
   const stop = (event: SyntheticEvent) => event.stopPropagation();
   return createPortal(
     <dialog ref={dialog} className="media-viewer" aria-modal="true" aria-label={name} onKeyDown={onKey}
-      onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={stop} onPointerDown={stop} onContextMenu={stop}>
+      onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={stop} onPointerDown={stop} onContextMenu={(event) => showMenuFor(event)}>
       <header>
         <b>{name}</b>
         {total > 1 && <span data-viewer-count>{t("viewer.count", "{index} of {total}", { index: index + 1, total })}</span>}

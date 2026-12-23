@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { shortDate, weekday } from "./date-format.ts";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { anchorFloating } from "./menu-anchor";
@@ -99,8 +100,9 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
   );
   const dayHint = (id: string) => {
     const day = itemDay(id, new Date());
-    return day === null ? undefined
-      : new Intl.DateTimeFormat("en", { weekday: id === "today" || id === "tomorrow" ? "short" : undefined, month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(day));
+    if (day === null) return undefined;
+    const iso = new Date(day).toISOString().slice(0, 10);
+    return id === "today" || id === "tomorrow" ? `${weekday(iso, "short")}, ${shortDate(iso, false)}` : shortDate(iso, false);
   };
   const picker = state.kind === "languages";
   const templatePicker = state.kind === "templates";
