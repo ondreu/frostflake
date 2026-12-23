@@ -3680,7 +3680,7 @@ async function createImport(kind, url) {
     });
     await page.reload();
     await page.locator('nav[aria-label="Files"]').waitFor();
-    await page.locator('button[title="Media note.md"]').click();
+    await page.locator('nav[aria-label="Files"] button[title="Media note.md"]').click();
     // The loop above embedded loop1..10 PDFs in the previous note, and the
     // preview still holds them while this note loads; scope the waits to
     // this note's own embeds (the strict-mode locator otherwise matches
