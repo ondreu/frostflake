@@ -5,8 +5,8 @@ import * as baseWrite from "../src/base-write.ts";
 import type { NoteHost, Patch } from "../src/host.ts";
 import { applyPatch, createRow, inversePatch, undoWrite, writeProperty, writeView } from "../src/base-write.ts";
 
-/** Notes in memory with the hosts' revision check; `meanwhile` runs before each write. */
-function memory(files: Record<string, string>, meanwhile?: () => void) {
+/** Notes in memory with the hosts' revision check; `meanwhile` runs before each write, `stamp` adds what a save writes by itself. */
+function memory(files: Record<string, string>, meanwhile?: () => void, stamp = (source: string) => source) {
   const writes: string[] = [];
   const revision = (path: string) => `${path}@${files[path]}`;
   const line = (source: string, key: string, value: string): Patch | null => {
@@ -21,9 +21,9 @@ function memory(files: Record<string, string>, meanwhile?: () => void) {
     editNote: async ({ path, revision: seen, patches }: { path: string; revision: string; patches: Patch[] }) => {
       meanwhile?.();
       if (seen !== revision(path)) throw { kind: "conflict" };
-      files[path] = patches.reduce(applyPatch, files[path]);
+      files[path] = stamp(patches.reduce(applyPatch, files[path]));
       writes.push(path);
-      return { path, revision: revision(path) };
+      return { path, revision: revision(path), source: files[path] };
     },
     planPropertyEdit: async (source: string, edit: { set?: Record<string, unknown> }) => {
       const [[key, value]] = Object.entries(edit.set!);
@@ -46,7 +46,7 @@ test("a patch and its opposite give back the exact text, byte order mark and all
   const patch = { startByte: start, endByte: start + Buffer.byteLength("Čeká"), replacement: "Hotovo ✓" };
   const after = applyPatch(NOTE, patch);
   assert.equal(after, NOTE.replace("Čeká", "Hotovo ✓"));
-  assert.equal(applyPatch(after, inversePatch(NOTE, patch)), NOTE);
+  assert.equal(applyPatch(after, inversePatch(NOTE, patch, after)), NOTE);
 });
 
 test("a property write is undone to the exact text; the same value writes nothing", async () => {
@@ -58,6 +58,19 @@ test("a property write is undone to the exact text; the same value writes nothin
   writes.length = 0;
   assert.equal(await writeProperty(host, "a.md", { set: { status: "Čeká" } }), null);
   assert.deepEqual(writes, []);
+});
+
+test("undoing a property hits its own bytes when the save also wrote a date above it", async () => {
+  const dated = "---\nupdated:\nstatus: Čeká\n---\n";
+  let first = true;
+  const { host, files } = memory({ "a.md": dated }, undefined, (source) => {
+    if (!first) return source;
+    first = false;
+    return source.replace("updated:", "updated: 2026-12-22T10:00:00+01:00");
+  });
+  const step = await writeProperty(host, "a.md", { set: { status: "Hotovo" } });
+  assert.equal(await undoWrite(host, step!), true);
+  assert.equal(files["a.md"], dated.replace("updated:", "updated: 2026-12-22T10:00:00+01:00"));
 });
 
 test("a change made meanwhile is kept: the edit is planned again on the newer text", async () => {
@@ -137,7 +150,7 @@ function viewMemory(source: string, meanwhile?: (files: Record<string, string>) 
       if (seen !== revision(path)) throw { kind: "conflict" };
       files[path] = patches.reduce(applyPatch, files[path]);
       writes.push(path);
-      return { path, revision: revision(path) };
+      return { path, revision: revision(path), source: files[path] };
     },
     planBaseViewEdit: async (current: string, edit: { view: number; op?: string; name?: string }) => plan(current, edit),
   } as unknown as NoteHost;

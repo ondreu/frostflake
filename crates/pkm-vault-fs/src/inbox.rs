@@ -152,6 +152,7 @@ impl Vault {
         } else {
             (folder.trim().trim_matches('/'), text)
         };
+        let text = self.with_new_dates(text, &now)?;
         let mut number = 1usize;
         loop {
             let path = pkm_inbox::capture_path(folder, &name, number);

@@ -389,6 +389,12 @@ impl Vault {
             .filter(|value| value.name != original_name)
             .cloned()
             .collect();
+        // A caller that lists the properties without saying who keeps the
+        // dates does not take them away from the app.
+        for property in &mut next.properties {
+            property.auto |= property.kind == PropertyKind::Date
+                && pkm_objects::dates::keeps(&before, &property.key);
+        }
         types.push(next.clone());
         validate_type_set(&types)?;
         let receipt = TypeReceipt {
@@ -988,7 +994,7 @@ impl Vault {
             let inferred = self
                 .infer_property_type(&property.key)
                 .map(str::to_owned)
-                .unwrap_or_else(|| property_kind_registry_word(property.kind).to_owned());
+                .unwrap_or_else(|| property.registry_word().to_owned());
             updates.push((property.key.clone(), inferred));
         }
         Ok(updates)
@@ -1356,13 +1362,14 @@ impl Vault {
             ObjectError::PropertyKind(detail) => object_kind_error(detail),
             other => object_error(other.code(), other.to_string()),
         })?;
+        let source = self.with_new_dates(planned.source, &now)?;
         let request = BatchRequest {
             batch_id: batch_id.to_owned(),
             items: vec![BatchItem {
                 item_id: "object".into(),
                 path: planned.path,
                 operation: BatchOperation::Create {
-                    source: planned.source,
+                    source,
                     create_folders: true,
                 },
             }],

@@ -9,6 +9,7 @@
  * one RFC 4180 row when the key is new. The `iris/csv-tables` row work is an
  * overlap to reuse later; see docs/design/artifact-vault-api.md.
  */
+import { undoPatches } from "./history.ts";
 import type { ArtifactCapability } from "./artifact-permissions.ts";
 import type { DailySettings, Json, NoteHost, Patch } from "./host.ts";
 
@@ -157,10 +158,6 @@ function assertCsvScope(hostScope: Extract<VaultScope, { type: "csv-file" }>, pa
     throw new Error("That file is outside the attachments scope.");
   }
 }
-function inversePatch(source: string, patch: Patch): Patch {
-  return { startByte: patch.startByte, endByte: patch.startByte + bytes(patch.replacement),
-    replacement: new TextDecoder().decode(enc.encode(source).slice(patch.startByte, patch.endByte)) };
-}
 function applyPatch(source: string, patch: Patch): string {
   const data = enc.encode(source);
   return new TextDecoder().decode(concatBytes(data.subarray(0, patch.startByte), enc.encode(patch.replacement), data.subarray(patch.endByte)));
@@ -274,7 +271,7 @@ export async function setDailyProperty(
   const patch = await host.planPropertyEdit(current.source, { set: { [key]: input.value as Json } });
   if (!patch) return { day, key, created, changed: false, undoAvailable: false };
   const saved = await host.editNote({ path, revision: current.revision, patches: [patch] });
-  const inverse = inversePatch(current.source, patch);
+  const [inverse] = undoPatches(current.source, [patch], saved.source);
   return { day, key, created, changed: true, undoAvailable: true,
     undo: async () => { const restored = await host.editNote({ path, revision: saved.revision, patches: [inverse] }); return restored; } };
 }
@@ -388,7 +385,7 @@ export async function upsertCsvRow(
   if (!patches.length) return { key, created: false, changed: false, undoAvailable: false };
   const saved = await host.editNote({ path: scope.path, revision: snapshot.revision,
     patches: [...patches].sort((a, b) => a.startByte - b.startByte) });
-  const inverses = patches.map((patch) => inversePatch(original, patch)).reverse();
+  const inverses = patches.map((patch) => undoPatches(original, [patch], applyPatch(original, patch))[0]).reverse();
   let revision = saved.revision;
   return { key, created: rowIndex < 0, changed: true, undoAvailable: true, undo: async () => {
     for (const inverse of inverses) revision = (await host.editNote({ path: scope.path, revision, patches: [inverse] })).revision;

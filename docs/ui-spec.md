@@ -402,6 +402,18 @@ In an object notebook (user, December 22):
   is added to and removed from every object and template of the type. Removing
   one that is filled in lists the notes and what they lose. Every change has
   Undo.
+- **Created and Updated** are filled in by the app. **New type** lists both, with
+  × to leave one out; in **Edit type** either can be removed. **Add dates kept by
+  Frostflake…** there, and **Add dates to the types you have…** in Settings, show
+  what changes first; an object that does not say when it was made gets an empty
+  Created.
+- **Split and merge** are under **More** in **Edit type**: **Split into two
+  types…** by a tag, a property or a folder, **Merge into another type…** with a
+  row for each property. Selecting objects offers **New type from these…** and,
+  for two, **Merge the two…**; a note's menu has **Merge with another object…**.
+  Each window says in plain words how many objects change and names them, asks
+  about every value that differs, and has one Undo. Open notes follow objects
+  that move.
 - **A template** has one title, which says "The name of the new <type> goes
   here"; the template's own name is in the chip above it ("Book template ·
   Novel"). The text keeps `{{title}}`; only its look changes.

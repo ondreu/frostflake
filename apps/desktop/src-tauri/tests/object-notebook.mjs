@@ -74,7 +74,15 @@ exec ${quote(binary)} ${quote(vault)} --allow-write
   assert.equal(await readFile(path, "utf8"), original.replace("---\r\nOriginal", "score: 3\r\n---\r\nOriginal"));
   await invoke("undo_schema_change", { id: receipt.id });
   assert.equal(await readFile(path, "utf8"), original);
-  console.log("desktop object notebook: schema preview, apply and byte-exact Undo passed");
+  const change = { action: "add_dates", types: ["Note"], keys: ["created", "updated"] };
+  const bulk = await invoke("preview_bulk_change", { change });
+  assert.deepEqual(bulk.objects, ["Notes/One.md"]);
+  assert.equal(await readFile(path, "utf8"), original);
+  await invoke("apply_bulk_change", { change, id: bulk.id });
+  assert.equal(await readFile(path, "utf8"), original.replace("---\r\nOriginal", "created:\r\nupdated:\r\n---\r\nOriginal"));
+  await invoke("undo_bulk_change", { id: bulk.id });
+  assert.equal(await readFile(path, "utf8"), original);
+  console.log("desktop object notebook: schema and bulk preview, apply and byte-exact Undo passed");
 } finally {
   if (session) await request("DELETE", `/session/${session}`);
   // WebKit can still be writing its shader cache after the session closes.

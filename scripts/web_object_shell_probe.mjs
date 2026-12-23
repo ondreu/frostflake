@@ -262,7 +262,10 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await picker.getByRole("searchbox").fill("Atlas");
     await picker.locator('[data-pick-path="Projects/Atlas.md"]').click();
     await inbox.getByText("Added Follow up to Atlas.").waitFor();
-    const atlasAfter = await text(page, "Projects/Atlas.md");
+    // Adding to Atlas is an edit of it, so its Updated is written with it.
+    const dated = await text(page, "Projects/Atlas.md");
+    assert.equal(dated.match(/^updated: 20.*\n/gm)?.length, 1, `${label}: Atlas says when it was changed`);
+    const atlasAfter = dated.replace(/^updated: 20.*\n/m, atlasBefore.match(/^updated:.*\n/m)?.[0] ?? "");
     assert.ok(atlasAfter.startsWith(atlasBefore), `${label}: Atlas kept its bytes`);
     assert.equal(atlasAfter.slice(atlasBefore.length), `\n## ${today}\n\nFollow up\nCall the vendor about Atlas.\n`);
     assert.match(await text(page, follow.path), /processed_to: "?\[\[Projects\/Atlas\]\]"?\n/);
