@@ -103,3 +103,37 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
     let _ = fs::remove_file(target.join(PART));
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gives some bytes and then fails, as a source that goes away does.
+    struct Breaks(bool);
+
+    impl io::Read for Breaks {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if std::mem::replace(&mut self.0, true) {
+                return Err(io::Error::other("gone"));
+            }
+            out[..4].copy_from_slice(b"half");
+            Ok(4)
+        }
+    }
+
+    #[test]
+    fn a_file_gets_its_name_only_when_it_is_whole() {
+        let target = std::env::temp_dir().join(format!("pkm-import-place-{}", std::process::id()));
+        fs::create_dir(&target).unwrap();
+        let path = target.join("One.md");
+        assert!(place(&target, &path, &mut Breaks(false)).is_err());
+        assert!(!path.exists(), "nothing half-written under its name");
+        assert_eq!(fs::read(target.join(PART)).unwrap(), b"half");
+        place(&target, &path, &mut &b"whole"[..]).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"whole");
+        assert!(!target.join(PART).exists());
+        assert!(place(&target, &path, &mut &b"other"[..]).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"whole", "never replaced");
+        fs::remove_dir_all(&target).unwrap();
+    }
+}
