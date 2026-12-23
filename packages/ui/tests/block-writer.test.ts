@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildUnit, type CharMap } from "../src/edit-map.ts";
-import { barsEscaped, planDocument, sliceMap, type LiveBlock } from "../src/block-writer.ts";
+import { barsEscaped, emptyLinesAgree, emptyLinesBetween, planDocument, sliceMap, type LiveBlock } from "../src/block-writer.ts";
 import { applyPatches } from "../src/history.ts";
 
 // Plain-text notes only: every shape of Markdown is tried against the real
@@ -179,4 +179,47 @@ test("the markers of a quote's quote are not text", () => {
     const a = /[-#] |```/.test(source.split("\n")[0]) && !source.includes("#") && !source.includes("```") ? 2 : 1;
     assert.equal(quoted(source, "Z", a), source.replace(/a(?=\r?\n)/, "aZ"));
   }
+});
+
+/** The blocks of a note with its empty lines, as the note editor holds them. */
+function lined(source: string) {
+  const bytes = encoder.encode(source);
+  const { blocks } = note(source);
+  const all = blocks.flatMap((block, i) => [
+    ...Array.from({ length: i ? emptyLinesBetween(bytes, blocks[i - 1].unit!, block.unit!) : 0 }, () => fresh("paragraph", "", "")), block]);
+  return { bytes, blocks: all, write: () => applyPatches(source, planDocument(bytes, blocks.map((block) => block.unit!), all, true).patches) };
+}
+
+test("empty lines between blocks stay in the note, in its own line ending", () => {
+  const made = lined("one\r\n\r\ntwo\r\n");
+  assert.ok(emptyLinesAgree(made.bytes, made.blocks));
+  made.blocks.splice(1, 0, fresh("paragraph", "", ""), fresh("paragraph", "", ""));
+  assert.ok(!emptyLinesAgree(made.bytes, made.blocks));
+  assert.equal(made.write(), "one\r\n\r\n\r\n\r\ntwo\r\n");
+});
+
+test("empty lines that are there are shown, and go when they are deleted", () => {
+  const made = lined("one\n\n\n\ntwo\n\nthree\n");
+  assert.equal(made.blocks.length, 5);
+  assert.equal(made.write(), "one\n\n\n\ntwo\n\nthree\n");
+  made.blocks.splice(1, 1);
+  assert.equal(made.write(), "one\n\n\ntwo\n\nthree\n");
+  made.blocks.splice(1, 1);
+  assert.equal(made.write(), "one\n\ntwo\n\nthree\n");
+});
+
+test("an empty line between new blocks and items is kept, one at the end is only a place to type", () => {
+  const made = lined("- a\n- b\n");
+  made.blocks.splice(1, 0, fresh("paragraph", "", ""));
+  made.blocks.push(fresh("paragraph", "", ""));
+  assert.equal(made.write(), "- a\n\n\n- b\n");
+  made.blocks.push(fresh("paragraph", "", "c"), fresh("paragraph", "", ""));
+  assert.equal(made.write(), "- a\n\n\n- b\n\n\nc\n");
+});
+
+test("a place to type between two blocks is no empty line of the note", () => {
+  const made = lined("one\n\ntwo\n");
+  made.blocks.splice(1, 0, { ...fresh("paragraph", "", ""), place: true });
+  assert.ok(emptyLinesAgree(made.bytes, made.blocks));
+  assert.equal(made.write(), "one\n\ntwo\n");
 });
