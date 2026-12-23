@@ -10,6 +10,8 @@
 //! same rules serve desktop, web, Android, and MCP.
 
 mod block;
+pub mod dates;
+pub mod join;
 pub mod notebook;
 pub mod schema;
 pub mod seed;
@@ -84,6 +86,9 @@ pub struct Property {
     /// The highest rating a number property shows as stars.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stars: Option<u8>,
+    /// The app keeps this value itself: `created` or `updated` (see [`dates`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 impl Property {
@@ -97,6 +102,15 @@ impl Property {
         if !valid_hints(self.kind, None, self.stars) {
             self.stars = None;
         }
+        self.auto &= self.kind == PropertyKind::Date && dates::DATES.contains(&&*self.key);
+    }
+
+    /// The word this property gets in the vault-wide registry.
+    pub fn registry_word(&self) -> &'static str {
+        if self.auto {
+            return "datetime";
+        }
+        schema::property_kind_registry_word(self.kind)
     }
 }
 
@@ -1103,7 +1117,7 @@ fn empty_text(kind: PropertyKind) -> &'static str {
     }
 }
 
-fn json_text(value: &Json) -> String {
+pub fn json_text(value: &Json) -> String {
     match value {
         Json::String(text) => text.clone(),
         Json::Number(number) => number.to_string(),
@@ -1112,6 +1126,10 @@ fn json_text(value: &Json) -> String {
         Json::Null => String::new(),
         other => other.to_string(),
     }
+}
+
+fn is_date_time(text: &str) -> bool {
+    !is_date(text) && is_iso_date(text) && !text.contains(char::is_whitespace)
 }
 
 fn empty_line(key: &str, kind: PropertyKind, eol: &str) -> String {
@@ -1129,7 +1147,13 @@ fn yaml_line(key: &str, value: &Json, eol: &str) -> String {
     match value {
         Json::String(text) => {
             line.push(' ');
-            line.push_str(&yaml_scalar(text));
+            // Obsidian shows a date and time only when it stands without
+            // quotes, and YAML reads it back as the same text.
+            if is_date_time(text) {
+                line.push_str(text);
+            } else {
+                line.push_str(&yaml_scalar(text));
+            }
             line.push_str(eol);
         }
         Json::Number(number) => {
@@ -1185,6 +1209,11 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
     } else {
         kind.view.columns.iter().map(String::as_str).collect()
     };
+    // The dates the app keeps stay out of the way until someone adds them.
+    let columns: Vec<&str> = columns
+        .into_iter()
+        .filter(|column| !dates::keeps(kind, column))
+        .collect();
     let choice = kind.properties.iter().find(|property| {
         property
             .choices
@@ -1486,10 +1515,14 @@ pub fn default_types() -> TypeSet {
         },
     ];
     let _ = property;
-    TypeSet {
+    let mut set = TypeSet {
         version: VERSION,
         types,
+    };
+    for kind in &mut set.types {
+        dates::add_dates(kind, &dates::DATES);
     }
+    set
 }
 
 /// Built-in definitions installed in a new object notebook.
@@ -1535,6 +1568,7 @@ pub fn object_notebook_types() -> TypeSet {
         });
     }
     for kind in &mut set.types {
+        dates::add_dates(kind, &dates::DATES);
         kind.base = notebook::NotebookKind::Objects.type_base(kind);
     }
     set
@@ -1641,7 +1675,7 @@ pub fn definition_yaml(kind: &ObjectType) -> String {
 }
 
 /// The maps of the `frostflake:` block that describe single properties.
-pub(crate) const SECTIONS: [&str; 3] = ["links", "choices", "stars"];
+pub(crate) const SECTIONS: [&str; 4] = ["links", "choices", "stars", "auto"];
 
 /// What `property` says in one of the [`SECTIONS`], as inline YAML.
 pub(crate) fn section_value(section: &str, property: &Property, own_type: &str) -> Option<String> {
@@ -1654,6 +1688,7 @@ pub(crate) fn section_value(section: &str, property: &Property, own_type: &str) 
             format!("[{}]", items.join(", "))
         }),
         "stars" => property.stars.map(|stars| stars.to_string()),
+        "auto" => (property.auto && property.kind == PropertyKind::Date).then(|| "true".into()),
         _ => None,
     }
 }
@@ -1795,6 +1830,7 @@ fn compact_definition(
             preset,
             choices: None,
             stars: None,
+            auto: false,
         });
     }
     if let Some(links) = get("links").and_then(|value| value.as_hash()) {
@@ -1816,6 +1852,7 @@ fn compact_definition(
                     preset: None,
                     choices: None,
                     stars: None,
+                    auto: false,
                 });
             }
         }
@@ -1850,6 +1887,30 @@ fn compact_definition(
         {
             property.stars = stars;
             property.kind = PropertyKind::Number;
+        }
+    }
+    for (key, value) in hints("auto") {
+        if value.as_bool() != Some(true) || !dates::DATES.contains(&&*key) {
+            continue;
+        }
+        // The value is the app's to write, so a template's own value (often
+        // `{{date}}`, which is no YAML text) is not a preset.
+        match properties.iter_mut().find(|property| property.key == key) {
+            Some(property) if property.target.is_some() => {}
+            Some(property) => {
+                property.auto = true;
+                property.kind = PropertyKind::Date;
+                property.preset = None;
+            }
+            None => properties.push(DefinitionProperty {
+                key,
+                kind: PropertyKind::Date,
+                target: None,
+                preset: None,
+                choices: None,
+                stars: None,
+                auto: true,
+            }),
         }
     }
     Definition {
@@ -1905,6 +1966,7 @@ pub struct DefinitionProperty {
     pub preset: Option<yaml_rust2::Yaml>,
     pub choices: Option<Vec<String>>,
     pub stars: Option<u8>,
+    pub auto: bool,
 }
 
 impl Definition {
@@ -1944,6 +2006,7 @@ impl Definition {
                     default: property.preset.as_ref().map(yaml_to_json),
                     choices: property.choices.clone(),
                     stars: property.stars,
+                    auto: property.auto,
                 })
                 .collect(),
             view: BaseView::default(),
@@ -2136,8 +2199,13 @@ type: Note
 frostflake:
   plural: Notes
   icon: file
+  auto:
+    created: true
+    updated: true
 status: active
 tags: []
+created:
+updated:
 ---
 # {{title}}
 
@@ -2151,10 +2219,15 @@ type: Person
 frostflake:
   plural: People
   icon: user
+  auto:
+    created: true
+    updated: true
 organization:
 roles: []
 met:
 active: true
+created:
+updated:
 ---
 # {{title}}
 
@@ -2172,10 +2245,15 @@ frostflake:
     lead: Person
   choices:
     status: [Todo, In progress, Done]
+  auto:
+    created: true
+    updated: true
 status: Todo
 due:
 completed: false
 lead:
+created:
+updated:
 ---
 # {{title}}
 
@@ -2191,9 +2269,14 @@ type: Meeting
 frostflake:
   plural: Meetings
   icon: calendar
+  auto:
+    created: true
+    updated: true
 held_on: {{date}}
 attendees: []
 location:
+created:
+updated:
 ---
 # {{title}}
 
@@ -2218,10 +2301,15 @@ frostflake:
     status: [To read, Reading, Read]
   stars:
     rating: 5
+  auto:
+    created: true
+    updated: true
 author:
 status: To read
 rating:
 finished:
+created:
+updated:
 ---
 # {{title}}
 
@@ -2239,8 +2327,13 @@ frostflake:
   icon: lightbulb
   choices:
     status: [new, exploring, done]
+  auto:
+    created: true
+    updated: true
 status: new
 tags: []
+created:
+updated:
 ---
 # {{title}}
 
@@ -2258,10 +2351,15 @@ frostflake:
   icon: check
   links:
     project: Project
+  auto:
+    created: true
+    updated: true
 status: Todo
 due:
 priority:
 project:
+created:
+updated:
 ---
 # {{title}}
 

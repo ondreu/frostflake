@@ -1074,6 +1074,10 @@ struct CreateType {
     properties: Option<Vec<TypeProperty>>,
     /// The body template text under the generated frontmatter.
     body: Option<String>,
+    /// The dates the app keeps for each object: created (written once) and
+    /// updated (written when the object is edited). Both when omitted; an
+    /// empty list for neither.
+    dates: Option<Vec<String>>,
     /// Preview only: write nothing.
     dry_run: Option<bool>,
 }
@@ -1898,6 +1902,52 @@ struct ApplySchemaChange {
     change: serde_json::Value,
     /// The ID returned by preview_schema_change.
     id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PreviewBulkChange {
+    /// One of:
+    /// {"action":"add_dates","types":["Book"],"keys":["created","updated"]}
+    /// gives existing types the dates the app keeps; objects keep the values
+    /// they have and the others stay empty.
+    /// {"action":"split_type","from":"Book","name":"Novel","plural":"Novels",
+    /// "select":SELECT} makes a new type with the same properties and gives it
+    /// the selected objects. SELECT is {"by":"paths","paths":[...]},
+    /// {"by":"tag","tag":"sf"}, {"by":"property","key":"status",
+    /// "value":"Read"} (no value: any value) or {"by":"folder","folder":"A"}.
+    /// {"action":"merge_types","from":"Paper","into":"Book",
+    /// "mapping":{"writer":"author"},"add":["journal"]} ends `from`. `add`
+    /// lists properties `into` gets too. Everything else stays in the notes.
+    /// {"action":"merge_objects","keep":"A.md","other":"B.md",
+    /// "choices":{"author":"keep"}} joins the second object to the first,
+    /// redirects links to it and moves it to the Trash. Every property in
+    /// the preview's `differences` needs a choice: keep, other, or both
+    /// (lists). Ask the user which; do not choose for them.
+    change: serde_json::Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ApplyBulkChange {
+    /// The same change passed to the preview.
+    change: serde_json::Value,
+    /// The ID returned by preview_bulk_change.
+    id: String,
+    /// True only after the user has seen what the preview says and agreed.
+    user_approved: bool,
+}
+
+/// How many paths of a bulk change an answer lists; the counts are complete.
+const BULK_LISTED: usize = 50;
+
+fn bulk_change(value: serde_json::Value) -> Result<pkm_vault_fs::BulkChange, ErrorData> {
+    serde_json::from_value(value)
+        .map_err(|error| ErrorData::invalid_params(format!("Invalid bulk change: {error}"), None))
+}
+
+fn bulk_receipt(receipt: pkm_vault_fs::ObjectOperationReceipt) -> serde_json::Value {
+    let count = receipt.files.len();
+    let files: Vec<_> = receipt.files.into_iter().take(BULK_LISTED).collect();
+    json!({"id": receipt.id, "file_count": count, "files": files})
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3420,6 +3470,8 @@ impl Server {
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_folder");
             tool_router.remove_route("undo_folder");
+            tool_router.remove_route("undo_bulk_change");
+            tool_router.remove_route("apply_bulk_change");
             tool_router.remove_route("undo_type_change");
             tool_router.remove_route("apply_type_change");
             tool_router.remove_route("undo_schema_change");
@@ -5128,7 +5180,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create an object type: writes its generated template (frontmatter with type:, the frostflake definition block, preset values and the body) into the vault's templates folder and its .base beside the plural folder. The folder defaults to the plural of the name. dry_run writes nothing and previews the paths. Properties: key, kind (text, number, date, checkbox, list, link), optional target for links, optional preset (a fixed default pre-filled per object).",
+        description = "Create an object type: writes its generated template (frontmatter with type:, the frostflake definition block, preset values and the body) into the vault's templates folder and its .base beside the plural folder. The folder defaults to the plural of the name. dry_run writes nothing and previews the paths. Properties: key, kind (text, number, date, checkbox, list, link), optional target for links, optional preset (a fixed default pre-filled per object). Every type also gets the dates created and updated, which the app writes itself, unless dates says otherwise.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5146,13 +5198,20 @@ impl Server {
             ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
-        let kind = type_kind_from(
+        let mut kind = type_kind_from(
             input.name,
             input.plural,
             input.icon,
             input.properties,
             input.body,
         );
+        match &input.dates {
+            Some(keys) => {
+                let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+                pkm_objects::dates::add_dates(&mut kind, &keys);
+            }
+            None => pkm_objects::dates::add_dates(&mut kind, &pkm_objects::dates::DATES),
+        }
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
@@ -5237,6 +5296,7 @@ impl Server {
                             .choices
                             .or_else(|| known(&property.key)?.choices.clone()),
                         stars: property.stars.or_else(|| known(&property.key)?.stars),
+                        auto: false,
                         key: property.key,
                         kind: match property.kind.as_str() {
                             "number" => pkm_objects::PropertyKind::Number,
@@ -6543,6 +6603,101 @@ impl Server {
     }
 
     #[tool(
+        description = "Preview a change to many objects without writing: add dates to types, split a type, merge two types, or merge two objects. Returns the plan ID, how many files change, the differences to choose between, and notices about what stays. Show these to the user before applying.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_bulk_change(
+        &self,
+        Parameters(input): Parameters<PreviewBulkChange>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let change = bulk_change(input.change)?;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let plan = vault.preview_bulk_change(&change)?;
+            let files: Vec<_> = plan
+                .files
+                .iter()
+                .take(BULK_LISTED)
+                .map(|file| {
+                    let what = match (&file.to, &file.expected_revision) {
+                        (Some(_), _) => "moved",
+                        (None, None) => "created",
+                        _ => "changed",
+                    };
+                    json!({"path": file.path, "change": what, "to": file.to})
+                })
+                .collect();
+            Ok(json!({
+                "id": plan.id,
+                "decided": plan.decided(),
+                "object_count": plan.objects.len(),
+                "objects": plan.objects.iter().take(BULK_LISTED).collect::<Vec<_>>(),
+                "file_count": plan.files.len(),
+                "files": files,
+                "links_redirected": plan.links,
+                "differences": plan.differences,
+                "notice_count": plan.notices.len(),
+                "notices": plan.notices.iter().take(BULK_LISTED).collect::<Vec<_>>(),
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Apply a previewed bulk change by its plan ID, all of it or nothing. Only call this after the user has seen the preview and explicitly approved it; requires user_approved=true. Requires --allow-write.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn apply_bulk_change(
+        &self,
+        Parameters(input): Parameters<ApplyBulkChange>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        if !input.user_approved {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"approval_required","message":"Show the user the preview and ask before applying."}),
+            ));
+        }
+        let change = bulk_change(input.change)?;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .apply_bulk_change(&change, &input.id)
+                .map(bulk_receipt)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Undo a bulk change by its receipt ID. Refused as a whole when one of its files changed since. Requires --allow-write.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn undo_bulk_change(
+        &self,
+        Parameters(input): Parameters<UndoFolder>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+            ));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.undo_bulk_change(&input.id).map(bulk_receipt)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
         description = "Preview moving or deleting a folder tree. Returns entries, link edits, problems, collisions, and revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -7603,6 +7758,7 @@ fn type_kind_from(
                 default: property.preset,
                 choices: property.choices,
                 stars: property.stars,
+                auto: false,
             })
             .collect(),
         view: Default::default(),
@@ -7708,6 +7864,7 @@ fn capture_note(
         let created = vault.batch_time(&attempt_id, &fingerprint, now)?;
         let text = pkm_inbox::render_capture(title, body, source, &created, tags)
             .map_err(VaultError::Capture)?;
+        let text = vault.with_new_dates(text, &created)?;
         let file = if number == 1 {
             format!("{name}.md")
         } else {
@@ -9241,6 +9398,73 @@ mod tests {
         );
         assert!(undone["id"].as_str().unwrap().ends_with("-undo"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn bulk_mcp_needs_approval_and_every_choice() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault.seed_object_notebook(false).unwrap();
+        std::fs::create_dir(root.path().join("Notes")).unwrap();
+        let (one, two) = (
+            root.path().join("Notes/One.md"),
+            root.path().join("Notes/Two.md"),
+        );
+        let before = "---\ntype: Note\nmood: calm\n---\nFirst\n";
+        fs_write(&one, before);
+        fs_write(&two, "---\ntype: Note\nmood: loud\n---\nSecond\n");
+        let writer = Server::new(vault, true, None, None);
+        let merge = |choices: serde_json::Value| {
+            json!({"action": "merge_objects",
+            "keep": "Notes/One.md", "other": "Notes/Two.md", "choices": choices})
+        };
+        let preview = async |change: serde_json::Value| {
+            structured(
+                &writer
+                    .preview_bulk_change(call_params::<PreviewBulkChange>(
+                        json!({"change": change}),
+                    ))
+                    .await
+                    .unwrap(),
+            )
+        };
+        let apply = async |change: serde_json::Value, id: &serde_json::Value, approved: bool| {
+            structured(
+                &writer
+                    .apply_bulk_change(call_params::<ApplyBulkChange>(
+                        json!({"change": change, "id": id, "user_approved": approved}),
+                    ))
+                    .await
+                    .unwrap(),
+            )
+        };
+        let open = preview(merge(json!({}))).await;
+        assert_eq!(open["decided"], false);
+        assert_eq!(open["differences"][0]["key"], "mood");
+        let refused = apply(merge(json!({})), &open["id"], true).await;
+        assert_eq!(refused["error"], "undecided", "{refused}");
+        let chosen = merge(json!({"mood": "other"}));
+        let ready = preview(chosen.clone()).await;
+        assert_eq!(ready["decided"], true);
+        let refused = apply(chosen.clone(), &ready["id"], false).await;
+        assert_eq!(refused["error"], "approval_required");
+        assert_eq!(std::fs::read_to_string(&one).unwrap(), before);
+        let applied = apply(chosen, &ready["id"], true).await;
+        assert_eq!(applied["id"], ready["id"], "{applied}");
+        assert!(!two.exists());
+        assert!(root.path().join(".trash/Notes/Two.md").exists());
+        let text = std::fs::read_to_string(&one).unwrap();
+        assert!(
+            text.contains("mood: loud") && text.ends_with("First\n\nSecond\n"),
+            "{text}"
+        );
+        writer
+            .undo_bulk_change(call_params::<UndoFolder>(json!({"id": applied["id"]})))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&one).unwrap(), before);
+        assert!(two.exists() && !root.path().join(".trash/Notes/Two.md").exists());
     }
 
     #[tokio::test]

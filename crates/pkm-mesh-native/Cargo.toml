@@ -8,6 +8,7 @@ description = "The serverless mesh on desktop and Android: vault folders through
 
 [dependencies]
 getrandom = "0.3"
+netdev = { version = "0.48", default-features = false }
 pkm-core = { path = "../pkm-core" }
 pkm-mesh = { path = "../pkm-mesh" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
@@ -18,4 +19,5 @@ snow = "0.10.3"
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
+pkm-objects = { path = "../pkm-objects" }
 tempfile = "3"

@@ -31,7 +31,7 @@ fn relay(runtime: &Runtime) -> (Server, Relay) {
     drop(free);
     let url = format!("http://{listen}/");
     let server = runtime
-        .block_on(pkm_relay::start(listen, &url, TOKEN.into()))
+        .block_on(pkm_relay::start(listen, &url, Some(TOKEN.into())))
         .unwrap();
     let relay = Relay {
         url: url.parse().unwrap(),

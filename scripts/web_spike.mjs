@@ -2490,6 +2490,8 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Property name").fill("status");
   await page.getByLabel("Property value").fill("open");
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  // The click starts the save; the form shows it a moment later.
+  await page.waitForFunction(() => [...document.querySelectorAll("input")].some((input) => input.disabled && input.value === "status"));
   assert.equal(await page.getByLabel("Property name").isDisabled(), true, "the add form is busy while the save is held");
   assert.equal(await page.getByRole("button", { name: "Add", exact: true }).isDisabled(), true, "Add is disabled while the save is held");
   await page.evaluate(() => window.releaseEdit());
@@ -2804,13 +2806,14 @@ async function seeded(kind, url) {
     }
 
     // Keep the entire folder-notebook plan pinned independently of Welcome.
+    // Its seven starting types keep `created` and `updated`.
     const folderPlan = await page.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20"));
     const folderHash = createHash("sha256");
     for (const { path, source } of folderPlan.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "b8a052869bf7219bee02600f473e67482ea4c34df314678a4b7b952dd9515e1c");
+    assert.equal(folderHash.digest("hex"), "99d37718b8f302ba7d820fc9f8d250e14000345c3df9f6b4cd2887937f9d25b4");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {
@@ -3797,8 +3800,8 @@ async function objects(kind, url) {
     await settings2.getByRole("button", { name: "Edit Book" }).click();
     const bookForm = settings2.getByRole("form", { name: "Edit Book" });
     await bookForm.getByRole("button", { name: "Add a property" }).click();
-    await bookForm.getByLabel("Property 3 key").fill("rating");
-    await bookForm.getByLabel("Property 3 kind").selectOption("number");
+    await bookForm.getByLabel("Property 5 key").fill("rating");
+    await bookForm.getByLabel("Property 5 kind").selectOption("number");
     await bookForm.getByRole("button", { name: "Save type" }).click();
     await waitForSavedType(page, settings2, "Book");
     assert.match(await storeText("Templates/Book.md"), /\nrating:\n/);
@@ -4297,7 +4300,6 @@ async function mermaidEditor(kind, url) {
     await figures.first().locator(".diagram-options summary").click();
     await figures.first().getByRole("button", { name: "Edit diagram" }).click();
     const editor = page.locator(".mermaid-editor");
-    await editor.locator("[data-mermaid-panel]").click();
     await editor.locator("[data-mermaid-node]").first().waitFor();
     assert.deepEqual(await editor.locator("[data-mermaid-node]").evaluateAll(
       (nodes) => nodes.map((node) => node.dataset.mermaidNode)), ["A", "B", "C"]);
@@ -4393,7 +4395,6 @@ async function mermaidEditor(kind, url) {
     // Every other kind of diagram opens in the same editor.
     await figures.nth(1).locator(".diagram-options summary").click();
     await figures.nth(1).getByRole("button", { name: "Edit diagram" }).click();
-    await editor.locator("[data-mermaid-panel]").click();
     await editor.locator('[data-mermaid-part="message"] > .mermaid-row').click();
     await editor.locator('[data-mermaid-field="label"]').fill("hello");
     await editor.locator('[data-mermaid-field="label"]').press("Enter");

@@ -179,6 +179,30 @@ async function run({ name, width, height, dark = false, still = false }) {
       }
       await page.waitForTimeout(700);
       assert.deepEqual(await places(), first, `${name}: nothing moves with reduced motion`); checks += 1;
+
+      // At rest nothing is drawn, and a new theme is still seen by itself.
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(2000);
+      await page.evaluate(() => {
+        window.drawn = 0;
+        const { clearRect } = CanvasRenderingContext2D.prototype;
+        CanvasRenderingContext2D.prototype.clearRect = function (...args) { window.drawn += 1; return clearRect.apply(this, args); };
+      });
+      await page.waitForTimeout(1600);
+      ok(await page.evaluate(() => window.drawn) === 0, `${name}: a graph at rest is not drawn again`);
+      const paper = () => page.evaluate(() => getComputedStyle(document.querySelector(".graph-canvas")).getPropertyValue("--color-text"));
+      const old = await paper();
+      await page.emulateMedia({ colorScheme: dark ? "light" : "dark" });
+      await page.waitForTimeout(1800);
+      ok(await paper() !== old, `${name}: the theme changed`);
+      ok(await page.evaluate(() => {
+        const canvas = document.querySelector(".graph-canvas");
+        const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+        const seen = new Set();
+        for (let at = 0; at < data.length; at += 4) if (data[at + 3] === 255) seen.add(`${data[at]},${data[at + 1]},${data[at + 2]}`);
+        return window.drawn > 0 && [...document.querySelectorAll(".graph-legend button i")].every((dot) =>
+          seen.has(getComputedStyle(dot).backgroundColor.match(/\d+/g).slice(0, 3).join(",")));
+      }), `${name}: the graph wears the new theme`);
     }
     assert.deepEqual(errors, []);
   } finally { await context.close(); }

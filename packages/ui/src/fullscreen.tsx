@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { t } from "./i18n";
 
 // A full-screen view over the app: an artefact frame or a Markdown table.
@@ -9,11 +9,19 @@ import { t } from "./i18n";
 // reach the note unit around the button that opened it (which would start
 // an edit).
 
-export function FullScreen({ title, onClose, children, edgeToEdge = false }: {
+/** Whether a press is on the backdrop, which counts as the dialog itself. */
+function beside(event: PointerEvent<HTMLDialogElement>) {
+  const box = event.currentTarget.getBoundingClientRect();
+  return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+}
+
+export function FullScreen({ title, onClose, children, edgeToEdge = false, window: windowed = false }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   edgeToEdge?: boolean;
+  /** A window over the app, which stays in sight around it; a press beside it closes it. */
+  window?: boolean;
 }) {
   const close = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -38,9 +46,10 @@ export function FullScreen({ title, onClose, children, edgeToEdge = false }: {
   }
 
   return (
-    <dialog ref={dialog} aria-modal="true" aria-label={title} className={edgeToEdge ? "fullscreen fullscreen-grid" : "fullscreen"}
+    <dialog ref={dialog} aria-modal="true" aria-label={title} className={`fullscreen${edgeToEdge ? " fullscreen-grid" : ""}${windowed ? " fullscreen-window" : ""}`}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
-      onKeyDown={onKeyDown} onClick={(event: MouseEvent) => event.stopPropagation()}>
+      onKeyDown={onKeyDown} onClick={(event: MouseEvent) => event.stopPropagation()}
+      onPointerDown={(event) => { if (windowed && event.target === event.currentTarget && beside(event)) onClose(); }}>
       <header className="fullscreen-bar">
         <h2>{title}</h2>
         <button ref={close} type="button" className="secondary" onClick={onClose}>{t("common.close", "Close")}</button>

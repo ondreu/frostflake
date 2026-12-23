@@ -1178,6 +1178,14 @@ impl Vault {
         let mut items = Vec::with_capacity(request.items.len());
         let reason = request.reason.as_deref();
         let alone = alone_rule(&request.items);
+        // Later items name the revision an earlier one planned, so only a
+        // note's last edit may add the object's `updated`.
+        let last_edit: std::collections::HashMap<String, usize> = request
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (item.path.clone(), index))
+            .collect();
         for (index, item) in request.items.into_iter().enumerate() {
             let prior = &journal.entries[index];
             let recovered = match prior {
@@ -1446,6 +1454,13 @@ impl Vault {
                         }
                     }
                     Ok(prepared) => {
+                        let edited = matches!(prepared, Prepared::Edit { .. })
+                            && last_edit.get(&item.path) == Some(&index);
+                        let (prepared, stamped) = if edited {
+                            self.stamp_prepared(&item.path, prepared)
+                        } else {
+                            (prepared, None)
+                        };
                         let after_revision = prepared.revision();
                         // The bytes this item replaces, captured before the
                         // write so a later undo restores them byte-exactly.
@@ -1488,15 +1503,20 @@ impl Vault {
                             Option::clone,
                         );
                         match applied {
-                            Ok(recovery_id) => BatchOutcome::Applied {
-                                revision: after_revision,
-                                recovery_id,
-                                link_conflicts: Vec::new(),
-                                tag_conflicts: Vec::new(),
-                                skipped_notes: Vec::new(),
-                                broken_links: Vec::new(),
-                                trash_path: None,
-                            },
+                            Ok(recovery_id) => {
+                                if edited {
+                                    self.edit_sessions.saved(&item.path, stamped);
+                                }
+                                BatchOutcome::Applied {
+                                    revision: after_revision,
+                                    recovery_id,
+                                    link_conflicts: Vec::new(),
+                                    tag_conflicts: Vec::new(),
+                                    skipped_notes: Vec::new(),
+                                    broken_links: Vec::new(),
+                                    trash_path: None,
+                                }
+                            }
                             Err(error) if error.is_sync_failed() => return Err(error),
                             Err(error) => item.failure(error),
                         }
@@ -1535,6 +1555,41 @@ impl Vault {
             items,
             now: journal.now,
         })
+    }
+
+    /// A planned edit with the object's `updated` folded in, when this is
+    /// the first save of an editing session (see `edit_sessions`).
+    fn stamp_prepared(&self, path: &str, prepared: Prepared) -> (Prepared, Option<String>) {
+        let Prepared::Edit {
+            base,
+            start,
+            end,
+            replacement,
+            ..
+        } = &prepared
+        else {
+            return (prepared, None);
+        };
+        let stamped = self.read_note(path).ok().and_then(|current| {
+            let edit = self.stamp_edit(path, current.source(), &(*start..*end), replacement)?;
+            let note = current
+                .apply_edit(*base, edit.range.clone(), &edit.replacement)
+                .ok()?;
+            Some((note, edit))
+        });
+        match stamped {
+            Some((note, edit)) => (
+                Prepared::Edit {
+                    note,
+                    base: *base,
+                    start: edit.range.start,
+                    end: edit.range.end,
+                    replacement: edit.replacement,
+                },
+                Some(edit.time),
+            ),
+            None => (prepared, None),
+        }
     }
 
     fn batch_recovery_id(

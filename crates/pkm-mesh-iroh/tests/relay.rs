@@ -12,7 +12,7 @@ use pkm_mesh::{
     Device, RecoveryKit, connect,
     session::{NoSave, run},
 };
-use pkm_mesh_iroh::{Address, Node, Relay};
+use pkm_mesh_iroh::{Address, Node, Relay, check_relay};
 
 /// The user's own relay, as `iroh-relay` would run on their NAS.
 fn own_relay(runtime: &tokio::runtime::Runtime) -> (Server, Relay) {
@@ -173,4 +173,31 @@ fn a_session_knows_whether_it_runs_through_the_relay() {
         relayed
     });
     assert!(!relayed);
+}
+
+/// The project's relay asks for no token; the app sends its placeholder.
+#[test]
+fn an_open_relay_takes_a_device_without_a_token_of_its_own() {
+    use pkm_mesh_native::{
+        internet::RelayState,
+        relay::{PUBLIC, RelayLink},
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_server, url, ca) = runtime.block_on(async {
+        let (certs, server_config) = self_signed_tls_certs_and_config();
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("https://{}/", listener.local_addr().unwrap());
+        let mut config = pkm_relay::open_config((Ipv4Addr::LOCALHOST, 0).into(), &url).unwrap();
+        config.relay.as_mut().unwrap().tls = Some(
+            TlsConfig::from_https_listener(listener, CertConfig::Manual { server_config }).unwrap(),
+        );
+        let ca: Vec<_> = certs.iter().map(|cert| cert.to_vec()).collect();
+        (Server::spawn(config).await.unwrap(), url, ca)
+    });
+    let relay = Relay {
+        url: url.parse().unwrap(),
+        token: Some(RelayLink::parse(PUBLIC).unwrap().token().to_owned()),
+        ca,
+    };
+    assert_eq!(check_relay(relay).unwrap(), RelayState::Connected);
 }

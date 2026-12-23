@@ -78,3 +78,6 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-warn { color: var(--color-danger); font-weight: 600; }
 .type-change .type-fresh { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); color: var(--color-text-secondary); }
 .type-change .type-fresh .prop-check { flex: none; margin: 0; }
+.type-dates li { gap: var(--space-3); min-height: var(--row-height); padding-inline-start: var(--space-2); }
+.type-dates li > button { flex: none; justify-content: center; min-height: 0; padding: 0; }
+@media (pointer: coarse) { .type-dates li > button { min-height: var(--target-touch); } }

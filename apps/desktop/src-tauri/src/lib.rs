@@ -528,6 +528,44 @@ async fn undo_type_change(
 }
 
 #[tauri::command]
+async fn preview_bulk_change(
+    session: tauri::State<'_, Session>,
+    change: pkm_vault_fs::BulkChange,
+) -> Result<pkm_vault_fs::BulkPlan, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.preview_bulk_change(&change)).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn apply_bulk_change(
+    session: tauri::State<'_, Session>,
+    change: pkm_vault_fs::BulkChange,
+    id: String,
+) -> Result<pkm_vault_fs::ObjectOperationReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.apply_bulk_change(&change, &id)).await?;
+    open.wrote();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn undo_bulk_change(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<pkm_vault_fs::ObjectOperationReceipt, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || vault.undo_bulk_change(&id)).await?;
+    open.wrote();
+    Ok(result)
+}
+
+#[tauri::command]
 async fn list_recoveries(
     session: tauri::State<'_, Session>,
 ) -> Result<Vec<RecoverySummary>, CommandError> {
@@ -1084,6 +1122,7 @@ fn type_kind_from_request(
                         stars: item
                             .get("stars")
                             .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                        auto: item.get("auto").and_then(|value| value.as_bool()) == Some(true),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1135,7 +1174,14 @@ async fn create_object_type(
         .get("dry_run")
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    let kind = type_kind_from_request(&request)?;
+    let mut kind = type_kind_from_request(&request)?;
+    match request.get("dates").and_then(|value| value.as_array()) {
+        Some(keys) => {
+            let keys: Vec<&str> = keys.iter().filter_map(|key| key.as_str()).collect();
+            pkm_objects::dates::add_dates(&mut kind, &keys);
+        }
+        None => pkm_objects::dates::add_dates(&mut kind, &pkm_objects::dates::DATES),
+    }
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
@@ -5049,6 +5095,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         notebook_kind,
         find_file_wrapper,
         undo_type_change,
+        preview_bulk_change,
+        apply_bulk_change,
+        undo_bulk_change,
         apply_type_change,
         preview_type_change,
         undo_schema_change,

@@ -42,7 +42,11 @@ const watch = (page, what, selector) => page.evaluate(([kind, at]) => {
   window.watching = true;
   const read = () => {
     const element = document.querySelector(at);
-    if (element && kind === "path") seen.push((element.getAttribute("d").match(/-?[\d.]+/g) ?? []).map(Number));
+    if (element && kind === "path") seen.push([0, 0.25, 0.5, 0.75, 1].flatMap((part) => {
+      // Places along it: how many numbers describe the line depends on its bends.
+      const point = element.getPointAtLength(element.getTotalLength() * part);
+      return [point.x, point.y];
+    }));
     else if (element) { const box = element.getBoundingClientRect(); seen.push([box.left, box.top]); }
     if (window.watching) requestAnimationFrame(read);
   };

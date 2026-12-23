@@ -2,12 +2,29 @@
 //! the `iroh-relay` library behind an HTTPS proxy, open only to devices
 //! that send its token. It forwards encrypted data between devices that
 //! are connected at the same time and stores nothing but the token.
+//!
+//! The project's own relay runs the same program with [`open_config`]: it
+//! serves every device, within limits.
 
-use std::{fs, io, io::Write, net::SocketAddr, path::Path, sync::Arc};
+mod memory;
 
-use iroh_relay::server::{
-    Access, AccessControl, ClientRequest, RelayConfig, RelayUrls, Server, ServerConfig,
+use std::{
+    collections::HashMap,
+    fs, io,
+    io::Write,
+    net::SocketAddr,
+    num::NonZeroU32,
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
+
+use iroh_base::EndpointId;
+use iroh_relay::server::{
+    Access, AccessControl, ClientRateLimit, ClientRequest, ConnectionId, RelayConfig, RelayUrls,
+    Server, ServerConfig,
+};
+pub use memory::Counted;
 use subtle::ConstantTimeEq;
 
 const TOKEN_FILE: &str = "token";
@@ -35,6 +52,168 @@ impl AccessControl for TokenRequired {
     }
 }
 
+/// What an open relay allows.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Most connections at once, in all.
+    pub total: usize,
+    /// Most connections from one address. A household shares an address; a
+    /// device holds one connection.
+    pub each: usize,
+    /// What one connection may send, on average and in one go.
+    pub bytes_per_second: NonZeroU32,
+    pub burst: NonZeroU32,
+    /// The memory at which every device is disconnected and none admitted
+    /// until it is free again. `iroh-relay` queues up to 32 MiB for each
+    /// device that reads slowly and bounds only each queue, not their sum.
+    /// Counted only in a program whose allocator is [`Counted`].
+    pub memory: usize,
+}
+
+/// Between two looks at the memory every connection can add its burst and
+/// what it sends meanwhile, so the relay stays under
+/// 96 + 200 * (0.25 + 0.05) = 156 MiB, below the 256 MiB it is given.
+pub const OPEN: Limits = Limits {
+    total: 200,
+    each: 32,
+    bytes_per_second: NonZeroU32::new(1 << 20).unwrap(),
+    burst: NonZeroU32::new(256 << 10).unwrap(),
+    memory: 96 << 20,
+};
+const LOOK_EVERY: Duration = Duration::from_millis(50);
+/// The proxy in front (a Cloudflare Tunnel) names the device's address here.
+/// The relay must be reachable through it only, or anyone could write it.
+const ADDRESS_HEADER: &str = "cf-connecting-ip";
+
+/// Who is connected to an open relay, in memory only.
+struct Seats<Id> {
+    total: usize,
+    each: usize,
+    taken: Mutex<HashMap<Id, (EndpointId, String)>>,
+}
+
+impl<Id: Eq + std::hash::Hash> Seats<Id> {
+    fn new(total: usize, each: usize) -> Self {
+        Self {
+            total,
+            each,
+            taken: Mutex::default(),
+        }
+    }
+
+    fn take(&self, id: Id, device: EndpointId, address: &str) -> bool {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let same = taken.values().filter(|(_, other)| other == address).count();
+        let free = taken.len() < self.total && same < self.each;
+        if free {
+            taken.insert(id, (device, address.to_owned()));
+        }
+        free
+    }
+
+    fn leave(&self, id: &Id) {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        taken.remove(id);
+    }
+
+    fn devices(&self) -> Vec<EndpointId> {
+        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        taken.values().map(|(device, _)| *device).collect()
+    }
+}
+
+/// Admits every device while there is room.
+struct Open {
+    seats: Seats<ConnectionId>,
+    memory: usize,
+}
+
+impl Open {
+    fn crowded(&self) -> bool {
+        memory::held() >= self.memory
+    }
+}
+
+/// Without the addresses.
+impl std::fmt::Debug for Open {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Open")
+    }
+}
+
+impl AccessControl for Open {
+    async fn on_connect(&self, request: &ClientRequest) -> Access {
+        let address = request.headers().get(ADDRESS_HEADER);
+        let address = address.and_then(|value| value.to_str().ok()).unwrap_or("");
+        let device = request.endpoint_id();
+        if !self.crowded() && self.seats.take(request.connection_id(), device, address) {
+            Access::Allow
+        } else {
+            Access::Deny {
+                reason: Some("the relay is full".into()),
+            }
+        }
+    }
+
+    fn on_disconnect(&self, _: EndpointId, connection: ConnectionId) {
+        self.seats.leave(&connection);
+    }
+}
+
+/// [`config`] for a relay that serves everyone, within limits. [`start_open`]
+/// also watches the memory.
+pub fn open_config(listen: SocketAddr, url: &str) -> Result<ServerConfig, String> {
+    Ok(open_parts(listen, url, OPEN)?.0)
+}
+
+fn open_parts(
+    listen: SocketAddr,
+    url: &str,
+    limits: Limits,
+) -> Result<(ServerConfig, Arc<Open>), String> {
+    let mut config = config(listen, url, String::new())?;
+    let open = Arc::new(Open {
+        seats: Seats::new(limits.total, limits.each),
+        memory: limits.memory,
+    });
+    if let Some(relay) = &mut config.relay {
+        relay.access = open.clone();
+        let mut limit = ClientRateLimit::new(limits.bytes_per_second);
+        limit.max_burst_bytes = Some(limits.burst);
+        relay.limits.client_rx = Some(limit);
+    }
+    Ok((config, open))
+}
+
+/// Runs a relay with [`open_config`] and keeps its memory under the limit.
+pub async fn start_open(listen: SocketAddr, url: &str, limits: Limits) -> Result<Server, String> {
+    let (config, open) = open_parts(listen, url, limits)?;
+    let server = Server::spawn(config)
+        .await
+        .map_err(|error| error.to_string())?;
+    if let Some(service) = server.relay_service().cloned() {
+        tokio::spawn(async move {
+            let mut told = false;
+            loop {
+                tokio::time::sleep(LOOK_EVERY).await;
+                let crowded = open.crowded();
+                if crowded {
+                    // Again at every look: a device admitted just before the
+                    // limit may not have been there to disconnect yet.
+                    for device in open.seats.devices() {
+                        service.clients().disconnect(device, None);
+                    }
+                    if !told {
+                        eprintln!("pkm-relay: memory limit reached, disconnecting all devices");
+                    }
+                }
+                told = crowded;
+            }
+        });
+    }
+    Ok(server)
+}
+
 /// The relay on `listen` over plain HTTP; `url` is the address devices use,
 /// served by the HTTPS proxy in front. It must be exactly theirs: they prove
 /// their keys for that address.
@@ -50,9 +229,13 @@ pub fn config(listen: SocketAddr, url: &str, token: String) -> Result<ServerConf
     Ok(config)
 }
 
-/// Runs a relay with [`config`].
-pub async fn start(listen: SocketAddr, url: &str, token: String) -> Result<Server, String> {
-    Server::spawn(config(listen, url, token)?)
+/// Runs a relay with [`config`], or [`start_open`] without a token.
+pub async fn start(listen: SocketAddr, url: &str, token: Option<String>) -> Result<Server, String> {
+    let config = match token {
+        Some(token) => config(listen, url, token)?,
+        None => return start_open(listen, url, OPEN).await,
+    };
+    Server::spawn(config)
         .await
         .map_err(|error| error.to_string())
 }
@@ -68,7 +251,9 @@ pub fn read_token(dir: &Path) -> io::Result<Option<String>> {
         Ok(text) => {
             let token = text.trim();
             // An empty or cut token would let anyone in.
-            if token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            // The app sends 64 zeros to the open relay, so they are no secret.
+            let known = token.bytes().all(|byte| byte == b'0');
+            if token.len() == 64 && !known && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 Ok(Some(token.to_owned()))
             } else {
                 Err(io::Error::new(
@@ -109,6 +294,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_open_relay_has_limited_room_and_frees_it() {
+        let seats = Seats::new(3, 2);
+        let device = iroh_base::SecretKey::from_bytes(&[7; 32]).public();
+        assert!(seats.take(1, device, "a") && seats.take(2, device, "a"));
+        assert!(!seats.take(3, device, "a"), "one address has two seats");
+        assert!(seats.take(4, device, "b"));
+        assert!(!seats.take(5, device, "c"), "three seats in all");
+        seats.leave(&3);
+        assert!(
+            !seats.take(6, device, "c"),
+            "a refused one had no seat to give back"
+        );
+        seats.leave(&1);
+        assert!(seats.take(7, device, "c"));
+        let config = open_config(([127, 0, 0, 1], 0).into(), "https://relay.example.com/").unwrap();
+        assert!(config.relay.unwrap().limits.client_rx.is_some());
+    }
+
+    #[test]
     fn the_token_is_private_kept_and_replaced() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(read_token(dir.path()).unwrap(), None);
@@ -129,5 +333,10 @@ mod tests {
         // Never open to everyone because of a damaged file.
         fs::write(dir.path().join(TOKEN_FILE), "").unwrap();
         assert!(read_token(dir.path()).is_err());
+        fs::write(dir.path().join(TOKEN_FILE), "0".repeat(64)).unwrap();
+        assert!(
+            read_token(dir.path()).is_err(),
+            "what the app sends to every open relay"
+        );
     }
 }

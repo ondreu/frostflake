@@ -4,6 +4,7 @@
 
 import type { BaseResult, BaseViewEdit, Json, NoteHost, Patch, PropertyEdit } from "./host";
 import { fileColumn } from "./base-model.ts";
+import { undoPatches } from "./history.ts";
 
 /** One change to take back: the bytes to put back, valid at `revision`. */
 export type UndoStep = { path: string; revision: string; patch: Patch };
@@ -16,14 +17,8 @@ export function applyPatch(source: string, patch: Patch): string {
   return decoder.decode(bytes.slice(0, patch.startByte)) + patch.replacement + decoder.decode(bytes.slice(patch.endByte));
 }
 
-/** The patch that turns the result back into `source`. */
-export function inversePatch(source: string, patch: Patch): Patch {
-  return {
-    startByte: patch.startByte,
-    endByte: patch.startByte + encoder.encode(patch.replacement).length,
-    replacement: decoder.decode(encoder.encode(source).slice(patch.startByte, patch.endByte)),
-  };
-}
+/** The patch that takes `patch` back from the saved text. */
+export const inversePatch = (source: string, patch: Patch, saved: string): Patch => undoPatches(source, [patch], saved)[0];
 
 const isConflict = (error: unknown) => (error as { kind?: string } | null)?.kind === "conflict";
 const conflictError = () => ({ kind: "failed", code: "conflict", message: "The file keeps changing; try again." });
@@ -43,7 +38,7 @@ async function write(
     if (!patch) return null;
     try {
       const saved = await host.editNote({ path, revision: latest.revision, patches: [patch] });
-      return { path, revision: saved.revision, patch: inversePatch(latest.source, patch) };
+      return { path, revision: saved.revision, patch: inversePatch(latest.source, patch, saved.source) };
     } catch (error) {
       if (!isConflict(error)) throw error;
       if (attempt >= 2) throw conflictError();

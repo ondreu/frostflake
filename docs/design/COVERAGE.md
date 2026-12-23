@@ -90,6 +90,7 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 | mermaid-view.tsx | SVG renderer and error handling; visual editor remains planned. Invalid source must stay editable. |
 | explorer.tsx | Files/Objects; Tags disabled. Preserve tree expansion, drawing creation and object navigation. |
 | object-page.tsx, object-chip.tsx, type-editor.tsx, type-change.tsx | Objects (December 22): properties under the title, relations, type panel, warning before a property goes, type change of many. Both themes at 1440x900, 1280x720, 412x915 and 360x800 in `scripts/web_objects_probe.mjs`. |
+| bulk-change.tsx, bulk-change.css, type-editor.tsx | Dates and bulk changes of objects (December 22): dates in New type and Edit type, add dates, split a type, merge types, merge two objects, each with its preview and Undo. Clicked through on desktop and phone in both themes by `scripts/web_objects_probe.mjs`, which compares every byte after Undo. |
 | new-object.tsx | Typed property form, type picker, Create/Cancel, disabled/busy states; single-column picker must not discard form. |
 | context-panel.tsx | Context link rows and related notes; preserve link navigation and excerpts. |
 | switcher.tsx | Quick access workspace plus Ctrl/⌘ K command palette with files, body hits and commands. Deep search has a dedicated workspace. |

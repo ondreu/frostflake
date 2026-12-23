@@ -886,7 +886,11 @@ try {
     });
     assert.equal(stored, wantedDraft,
       "the draft survived the app restart and was saved");
-    await restarted.until(`return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')`);
+    await restarted.until(`return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')`).catch(async (error) => {
+      // Seen once in CI: the file had the draft and the window did not. Say what it showed.
+      console.log("restart draft, window:", await restarted.run("return JSON.stringify({ text: document.querySelector('.preview')?.textContent, status: document.querySelector('[role=status]')?.textContent, path: document.querySelector('.note-header')?.textContent })"));
+      throw error;
+    });
     console.log("wex02 desktop restart: draft restored and saved");
     await rm(join(vault, draftPath));
   }
@@ -1094,7 +1098,6 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.click(await emptyWindow.css("[data-mermaid-visual]"));
   await emptyWindow.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
   // The node list renders after the add button, once the core model arrives: wait for it, then check it.
-  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-panel]"));
   await emptyWindow.until("return document.querySelectorAll('.mermaid-editor [data-mermaid-node]').length > 0");
   assert.deepEqual(await emptyWindow.run("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((node) => node.dataset.mermaidNode)"), ["A", "B"]);
   await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-add]"));
@@ -1335,7 +1338,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // The core refuses a key with a space, in words, and writes nothing.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 4 key']", "bad key");
+  await setValue("input[aria-label='Property 6 key']", "bad key");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
   await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
     document.querySelector(".settings-workspace [role=alert]")?.textContent ?? "")`);
@@ -1396,8 +1399,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 4 key']", "rating");
-  await setValue("select[aria-label='Property 4 kind']", "number");
+  await setValue("input[aria-label='Property 6 key']", "rating");
+  await setValue("select[aria-label='Property 6 kind']", "number");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
   await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
   assert.match(await readFile(templatePath, "utf8"), /\nrating:\n/);

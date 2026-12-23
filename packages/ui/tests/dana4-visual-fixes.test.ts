@@ -73,6 +73,6 @@ test("R13: section caps use the semantic label type token", () => {
   const cap = /\.cap\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
   assert.match(cap, /font-size:\s*var\(--type-label\)/, "cap must scale from the design token");
   assert.doesNotMatch(cap, /font-size:\s*9\.5px/);
-  const sectionTitle = /\.ctx section h2, \.side section h2 \{[^}]*\}/.exec(css)?.[0] ?? "";
+  const sectionTitle = /\.ctx section h2[^,{]*, \.side section h2[^,{]* \{[^}]*\}/.exec(css)?.[0] ?? "";
   assert.match(sectionTitle, /font-size:\s*var\(--type-label\)/, "specific section-title rule also overrides .cap");
 });

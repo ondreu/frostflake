@@ -81,6 +81,8 @@ rest1() {
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_tasks_probe.mjs
+  node scripts/web_long_note_probe.mjs
+  node scripts/web_large_search_probe.mjs
   node scripts/web_large_graph_probe.mjs --notes 1200
   node scripts/web_large_graph_probe.mjs --notes 1200 --phone
 }
@@ -123,6 +125,7 @@ rest2() {
   node scripts/web_tables_grid_probe.mjs "$@"
   node scripts/web_canvas_probe.mjs
   node scripts/web_canvas_live_probe.mjs
+  node scripts/web_boards_probe.mjs
   node scripts/web_embeds_look_probe.mjs "$@"
   node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_inbox_look_probe.mjs

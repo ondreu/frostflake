@@ -4,7 +4,7 @@ import { filterGraph, folderOf, type FilterState } from "./graph-filters";
 import type { Simulation } from "./graph-force";
 import type { FarSimulation } from "./graph-far";
 import {
-  DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, fitCamera, forcesOf, groupOf, keepPlace, readLook, zoomAt,
+  DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
   type Camera, type GraphColor, type GraphLook, type GraphNames, type LookSlider,
 } from "./graph-look";
 import { Icon } from "./icons";
@@ -26,10 +26,12 @@ const edgeOpacity = (score: number) => score <= 0.3 ? 0 : Math.min(0.7, score - 
 const STOPS = 200;
 type Point = { x: number; y: number };
 
-export function GraphView({ host, current, refresh, onOpen, onSummary }: {
+export function GraphView({ host, current, beside = null, refresh, onOpen, onSummary }: {
   host: NoteHost;
   /** The open note, the centre of the local graph. */
   current: string | null;
+  /** The note open in the side panel, marked in the graph. */
+  beside?: string | null;
   refresh: number;
   onOpen: (path: string) => void;
   onSummary?: (summary: { notes: number; links: number; similar: number }) => void;
@@ -64,6 +66,24 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const followRef = useRef(true);
   const legendRef = useRef<HTMLDivElement | null>(null);
   const dirtyRef = useRef(true);
+  const fadesUntil = useRef(0);
+  // The canvas takes its colours from the page, which says nothing when they change.
+  useEffect(() => {
+    const changed = () => { fadesUntil.current = performance.now() + 1500; };
+    changed();
+    const seen = new MutationObserver(changed);
+    seen.observe(document.documentElement, { attributes: true });
+    seen.observe(document.body, { attributes: true });
+    seen.observe(document.head, { childList: true, subtree: true, characterData: true });
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    scheme.addEventListener("change", changed);
+    document.fonts?.addEventListener("loadingdone", changed);
+    return () => {
+      seen.disconnect();
+      scheme.removeEventListener("change", changed);
+      document.fonts?.removeEventListener("loadingdone", changed);
+    };
+  }, []);
   const { settings } = useSettings();
   const dark = useDarkMode();
   /** Where a button sends the camera; the picture glides there. */
@@ -73,6 +93,10 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const dragRef = useRef<{ pointer: number; index: number; x: number; y: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);
   const panRef = useRef<{ pointer: number; x: number; y: number; camera: Camera } | null>(null);
+  /** Whether the last press was a finger's. */
+  const touchRef = useRef(false);
+  /** The note the last tap showed. */
+  const tappedRef = useRef<number | null>(null);
   /** Where the last press on the empty stage began, to tell a tap from a pan. */
   const pannedRef = useRef<Point | null>(null);
   const pointersRef = useRef(new Map<number, Point>());
@@ -90,6 +114,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     setGraph(null);
     setError("");
     setHover(null);
+    tappedRef.current = null;
     host.graph(centre, depth).then(
       (next) => { if (live) { setGraph(next); setError(""); } },
       (problem) => { if (live) { setGraph(null); setError(errorMessage(problem)); } },
@@ -101,7 +126,8 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     if (!host.similarPairs || !look.similar) return;
     let active = true;
     setSimilarError("");
-    void host.similarPairs(4, 150).then((result) => {
+    // Among the most similar notes many are linked: to show the others, more are asked for.
+    void host.similarPairs(look.unlinked ? 20 : 4, look.unlinked ? 2000 : 150).then((result) => {
       if (active) setPairs(result);
     }, (problem) => {
       if (!active) return;
@@ -109,7 +135,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
       setSimilarError(errorMessage(problem));
     });
     return () => { active = false; };
-  }, [host, refresh, look.similar]);
+  }, [host, refresh, look.similar, look.unlinked]);
 
   const filters = useMemo<FilterState>(() => ({
     tags: tagFilter, folders: folderFilter, orphans: !look.lonely, attachments: !look.attachments, ghosts: look.ghosts,
@@ -121,14 +147,18 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const similar = useMemo(() => {
     if (!graph || !look.similar) return [];
     const byName = new Map(graph.nodes.map((node, index) => [node.id, index]));
-    return pairs.flatMap((pair) => {
+    const found = pairs.flatMap((pair) => {
       const source = byName.get(pair.a);
       const target = byName.get(pair.b);
       const value = edgeOpacity(pair.score);
       return source === undefined || target === undefined || value === 0 ? []
         : [{ source, target, opacity: value }];
     });
-  }, [graph, pairs, look.similar]);
+    // Best first, so these are the closest.
+    return look.unlinked ? withoutLinks(found, graph.edges).slice(0, 150) : found;
+  }, [graph, pairs, look.similar, look.unlinked]);
+  /** The links that are drawn. */
+  const links = useMemo(() => graph && look.links ? graph.edges : [], [graph, look.links]);
   const groups = useMemo(() => graph?.nodes.map((node) => groupOf(node, look.color)) ?? [], [graph, look.color]);
   const slots = useMemo(() => {
     if (colorsRef.current.by !== look.color) colorsRef.current = { by: look.color, known: new Map() };
@@ -139,21 +169,21 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   const neighbours = useMemo(() => {
     const near = new Set<number>();
     if (hover === null || !graph) return near;
-    for (const { source, target } of graph.edges) {
+    for (const { source, target } of [...links, ...similar]) {
       if (source === hover) near.add(target);
       if (target === hover) near.add(source);
     }
     return near;
-  }, [graph, hover]);
+  }, [graph, links, similar, hover]);
 
   // What the animation reads; a new value is drawn on the next frame.
-  const viewRef = useRef({ look, hover, neighbours, similar, groups, slots, shownGroup });
-  viewRef.current = { look, hover, neighbours, similar, groups, slots, shownGroup };
-  useEffect(() => { dirtyRef.current = true; }, [look, hover, similar, slots, shownGroup, settings, dark]);
+  const viewRef = useRef({ look, hover, neighbours, links, similar, groups, slots, shownGroup, beside });
+  viewRef.current = { look, hover, neighbours, links, similar, groups, slots, shownGroup, beside };
+  useEffect(() => { dirtyRef.current = true; }, [look, hover, links, similar, slots, shownGroup, beside, settings, dark]);
 
   useEffect(() => {
-    if (graph) onSummary?.({ notes: graph.nodes.length, links: graph.edges.length, similar: similar.length });
-  }, [graph, similar.length, onSummary]);
+    if (graph) onSummary?.({ notes: graph.nodes.length, links: links.length, similar: similar.length });
+  }, [graph, links.length, similar.length, onSummary]);
 
   const { repulsion, linkLength, linkStrength, gravity } = look;
   useEffect(() => {
@@ -168,6 +198,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     let cancelled = false;
     let frame = 0;
     let drawnAt = 0;
+    let ratio = devicePixelRatio;
     let seen: DOMRect | null = null;
     let settling = false;
     simRef.current = null;
@@ -175,7 +206,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
     let far: FarSimulation | null = null;
     let ready = !large;
     setArranging(large);
-    Promise.all([large ? import("./graph-far") : import("./graph-force"), import("./graph-draw")]).then(([engine, { drawGraph, noteRadius }]) => {
+    Promise.all([large ? import("./graph-far") : import("./graph-force"), import("./graph-draw")]).then(([engine, { drawGraph }]) => {
       if (cancelled) return;
       const places = placesRef.current;
       const kept = graph.nodes.filter((node) => places.has(node.id)).length;
@@ -229,21 +260,25 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
           settling = !near && step < 1;
           if (near || step === 1) goalRef.current = null;
         } else settling = false;
-        // At rest a frame twice a second is enough to follow a theme change.
-        if (!moving && !resized && !settling && !dirtyRef.current && now - drawnAt < 500) return;
+        // At rest nothing is drawn: a large graph costs a phone its battery.
+        // A new theme fades in, so it is followed for a moment.
+        const fading = now < fadesUntil.current && now - drawnAt > 100;
+        if (!moving && !resized && !settling && !dirtyRef.current && !fading && ratio === devicePixelRatio) return;
+        ratio = devicePixelRatio;
         dirtyRef.current = false;
         drawnAt = now;
         const camera = cameraRef.current;
         const view = viewRef.current;
         drawGraph(canvas, {
-          graph, at: sim.nodes, similar: view.similar, look: view.look, camera, current,
+          graph: { nodes: graph.nodes, edges: view.links }, at: sim.nodes, similar: view.similar, look: view.look, camera, current, beside: view.beside,
           slots: view.groups.map((group) => group === null ? -1 : view.slots.get(group) ?? -1),
           active: view.hover, near: view.neighbours,
           faint: (index) => view.shownGroup !== null && view.groups[index] !== view.shownGroup,
           width: rect.width, height: rect.height,
         });
         svg.setAttribute("viewBox", `${camera.x} ${camera.y} ${camera.size} ${camera.size}`);
-        const reach = (matchMedia("(pointer: coarse)").matches ? 18 : 12) * camera.size / Math.min(rect.width, rect.height);
+        const px = camera.size / Math.min(rect.width, rect.height);
+        const finger = matchMedia("(pointer: coarse)").matches;
         sim.nodes.forEach((node, index) => {
           const place = places.get(node.id);
           if (place) { place.x = node.x; place.y = node.y; } else places.set(node.id, { x: node.x, y: node.y });
@@ -251,7 +286,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
           if (!hit) return;
           hit.setAttribute("cx", String(node.x));
           hit.setAttribute("cy", String(node.y));
-          hit.setAttribute("r", String(Math.max(reach, noteRadius(node.degree, view.look))));
+          hit.setAttribute("r", String(reachOf(node.degree, view.look, px, large, finger)));
           hit.setAttribute("data-x", String(Math.round(node.x)));
           hit.setAttribute("data-y", String(Math.round(node.y)));
         });
@@ -273,17 +308,17 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   }, [graph, current]);
   const shownStops = hover === null || stops.length === graph?.nodes.length || stops.includes(hover) ? stops : [...stops, hover];
 
-  function nearestTo(event: { clientX: number; clientY: number }, reach: number): number | null {
+  function noteUnder(event: { clientX: number; clientY: number }, finger = touchRef.current): number | null {
     const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect) return null;
-    const point = toWorld(event);
-    let nearest: number | null = null;
-    let best = reach * cameraRef.current.size / Math.min(rect.width, rect.height);
-    simRef.current?.nodes.forEach((node, index) => {
-      const distance = Math.hypot(node.x - point.x, node.y - point.y);
-      if (distance < best) { best = distance; nearest = index; }
-    });
-    return nearest;
+    if (!rect || !simRef.current) return null;
+    return noteAt(simRef.current.nodes, toWorld(event), look, cameraRef.current.size / Math.min(rect.width, rect.height), finger);
+  }
+  /** A click or a tap on a note. A finger cannot hover: its first tap shows the note and its links, the next one opens it. */
+  function press(index: number) {
+    const first = touchRef.current && tappedRef.current !== index;
+    tappedRef.current = index;
+    setHover(index);
+    if (!first && graph && !graph.nodes[index].ghost) onOpen(graph.nodes[index].id);
   }
   function toWorld(event: { clientX: number; clientY: number }, view = cameraRef.current) {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -342,9 +377,9 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
       aria-valuetext={`${look[key]} %`} onChange={(event) => change({ [key]: Number(event.currentTarget.value) })} />
     <output>{look[key]} %</output>
   </label>;
-  const check = (key: "ghosts" | "similar" | "lonely" | "attachments" | "arrows", label: string, disabled = false) =>
+  const check = (key: "ghosts" | "links" | "similar" | "unlinked" | "lonely" | "attachments" | "arrows", label: string, disabled = false) =>
     <label className="check"><input type="checkbox" checked={look[key] && !disabled} disabled={disabled}
-      onChange={(event) => { change({ [key]: event.currentTarget.checked }); setHover(null); }} />{label}</label>;
+      onChange={(event) => { change({ [key]: event.currentTarget.checked }); setHover(null); tappedRef.current = null; }} />{label}</label>;
   function choice<T extends string>(label: string, value: T, options: [T, string][], pick: (value: T) => void) {
     return <div className="graph-choice"><span>{label}</span><div className="seg" role="group" aria-label={label}>
       {options.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => pick(id)}>{name}</button>)}
@@ -407,6 +442,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
       {(hasStage || customizing) && <div className="graph-body">
       {graph && hasStage && (
         <div className="graph-stage" ref={stageRef}
+          onPointerDownCapture={(event) => { touchRef.current = event.pointerType === "touch"; }}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             if (event.target instanceof Element && event.target.closest(".graph-node, .graph-legend")) return;
@@ -441,8 +477,9 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
               return;
             }
             if (dragRef.current?.pointer === event.pointerId) return;
-            const nearest = nearestTo(event, 22);
-            if (nearest !== hover) setHover(nearest);
+            if (event.pointerType === "touch") return;
+            const under = event.target instanceof Element && event.target.closest(".graph-legend") ? null : noteUnder(event, false);
+            if (under !== hover) setHover(under);
           }}
           onPointerUp={(event) => {
             pointersRef.current.delete(event.pointerId);
@@ -450,34 +487,38 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
             panRef.current = null;
           }}
           onPointerCancel={(event) => { pointersRef.current.delete(event.pointerId); pinchRef.current = null; panRef.current = null; }}
-          onPointerLeave={() => { if (!dragRef.current) setHover(null); }}
+          onPointerLeave={(event) => { if (!dragRef.current && event.pointerType !== "touch") setHover(null); }}
           onClick={(event) => {
-            // A finger does not hover, so in a large graph a note may have no element to tap.
-            if (stops.length === graph.nodes.length || event.target !== svgRef.current && event.target !== event.currentTarget) return;
+            // In a large graph a note may have no element of its own to press.
+            if (event.target !== svgRef.current && event.target !== event.currentTarget) return;
             const pan = pannedRef.current;
             if (pan && Math.hypot(event.clientX - pan.x, event.clientY - pan.y) >= 4) return;
-            const index = nearestTo(event, 18);
-            if (index !== null && !graph.nodes[index].ghost) onOpen(graph.nodes[index].id);
+            const index = noteUnder(event);
+            if (index !== null) press(index);
+            else { tappedRef.current = null; setHover(null); }
           }}>
           {arranging && !engineFailed && <p className="instruction graph-arranging" role="status">{t("graph.arranging", "Arranging {count} notes…", { count: graph.nodes.length })}</p>}
           <canvas className="graph-canvas" ref={canvasRef} aria-hidden="true" />
           <svg className="graph graph-hits" ref={svgRef}
             role="group" aria-label={t("graph.description", "Graph of {notes} notes and {links} links",
-              { notes: graph.nodes.length, links: graph.edges.length })}>
+              { notes: graph.nodes.length, links: links.length })}>
             {shownStops.map((index) => {
               const node = graph.nodes[index];
               const dim = hover !== null && hover !== index && !neighbours.has(index);
-              const classes = ["graph-node", node.ghost ? "ghost" : "", node.id === current ? "current" : "", dim ? "dim" : ""]
+              const classes = ["graph-node", node.ghost ? "ghost" : "", node.id === current ? "current" : "", node.id === beside ? "beside" : "", dim ? "dim" : ""]
                 .filter(Boolean).join(" ");
               return <circle key={node.id} ref={(element) => { hitsRef.current[index] = element; }}
                 className={classes} data-id={node.id}
                 role={node.ghost ? undefined : "button"} tabIndex={node.ghost ? undefined : 0}
                 aria-label={node.ghost ? t("graph.ghostName", "{name}, not created yet", { name: node.name })
-                  : t("graph.openNode", "Open {name}", { name: node.name })}
+                  : node.id === beside ? t("graph.besideNode", "{name}, open in the side panel", { name: node.name })
+                    : t("graph.openNode", "Open {name}", { name: node.name })}
                 onPointerDown={(event) => {
                   if (event.button !== 0) return;
                   event.stopPropagation();
-                  dragRef.current = { pointer: event.pointerId, index, x: event.clientX, y: event.clientY, moved: false };
+                  // Where circles overlap the topmost has the press; the note is the one nearest to it.
+                  const held = noteUnder(event) ?? index;
+                  dragRef.current = { pointer: event.pointerId, index: held, x: event.clientX, y: event.clientY, moved: false };
                   draggedRef.current = false;
                   event.currentTarget.setPointerCapture(event.pointerId);
                 }}
@@ -489,21 +530,25 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
                   followRef.current = false;
                   dirtyRef.current = true;
                   const point = toWorld(event);
-                  simRef.current?.pin(index, point.x, point.y);
+                  simRef.current?.pin(drag.index, point.x, point.y);
                 }}
                 onPointerUp={(event) => {
                   const drag = dragRef.current;
                   if (drag?.pointer !== event.pointerId) return;
                   draggedRef.current = drag.moved;
-                  if (drag.moved) letGo(index);
+                  if (drag.moved) letGo(drag.index);
                   dragRef.current = null;
                 }}
-                onPointerCancel={() => { if (dragRef.current?.moved) letGo(index); dragRef.current = null; }}
-                onFocus={() => setHover(index)}
-                onBlur={() => setHover(null)}
-                onClick={() => {
-                  if (node.ghost || draggedRef.current) { draggedRef.current = false; return; }
-                  onOpen(node.id);
+                onPointerCancel={() => { if (dragRef.current?.moved) letGo(dragRef.current.index); dragRef.current = null; }}
+                onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setHover(index); }}
+                onBlur={() => {
+                  // Only its own mark: a press on another note moves the focus before the click arrives there.
+                  setHover((shown) => shown === index ? null : shown);
+                  if (tappedRef.current === index) tappedRef.current = null;
+                }}
+                onClick={(event) => {
+                  if (draggedRef.current) { draggedRef.current = false; return; }
+                  press(event.detail === 0 ? index : noteUnder(event) ?? index);
                 }}
                 onKeyDown={(event) => {
                   if (node.ghost) return;
@@ -529,15 +574,17 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
         <fieldset><legend>{t("graph.look", "Look")}</legend>
           {choice<GraphColor>(t("graph.colorBy", "Color by"), look.color, [["folder", t("graph.byFolder", "Folder")],
             ["tag", t("graph.byTag", "Tag")], ["none", t("graph.byNothing", "None")]], (color) => { change({ color }); setPicked(null); })}
-          {choice<GraphNames>(t("graph.names", "Names"), look.names, [["auto", t("graph.namesAuto", "Auto")],
+          {choice<GraphNames>(t("graph.names", "Names"), look.names, [["auto", t("graph.namesAuto", "Zoomed in")],
             ["all", t("graph.namesAll", "All")], ["hover", t("graph.namesHover", "On hover")]], (names) => change({ names }))}
           {slider("noteSize", t("graph.noteSize", "Note size"))}
           {slider("linkWidth", t("graph.linkWidth", "Link width"))}
           {check("arrows", t("graph.arrows", "Arrows on links"))}
         </fieldset>
         <fieldset><legend>{t("graph.show", "Show")}</legend>
+          {check("links", t("graph.links", "Links between notes"))}
           {check("similar", host.similarPairs ? t("graph.similar", "Similar notes")
             : t("graph.similarUnavailable", "Similar notes unavailable on this host"), !host.similarPairs)}
+          {check("unlinked", t("graph.unlinked", "Only similar but not linked"), !host.similarPairs || !look.similar)}
           {check("ghosts", t("graph.ghosts", "Notes not created yet"))}
           {check("lonely", t("graph.lonely", "Notes without links"))}
           {check("attachments", t("graph.attachments", "Attachments"))}

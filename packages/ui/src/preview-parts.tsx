@@ -37,6 +37,7 @@ import type { Anchor } from "./preview";
 import { calloutByte, calloutSource } from "./callouts";
 
 const PdfNoteEmbed = lazy(() => import("./pdf-embed"));
+const CanvasEmbed = lazy(() => import("./canvas-picture"));
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -405,10 +406,10 @@ export function BaseEmbed({ host, path, view, ctx, own = false }: {
 type FoundEmbed =
   | { path: string; mime: string }
   | { path: string; kind: "file"; inApp: boolean }
-  | { path: string; kind: "note" | "base" | "artifact" | "pdf" | "media" | "sheet"; heading?: string; block?: string; mime?: string }
+  | { path: string; kind: "note" | "base" | "artifact" | "pdf" | "media" | "sheet" | "canvas"; heading?: string; block?: string; mime?: string }
   | "missing" | null;
 
-/** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
+/** An embed (`![[target]]`): an image, drawing, canvas, note or base inline; anything else stays a link. */
 export function EmbedSpan({ host, from, target, label, width, height, follow, open, editBaseProperty, canWrite = false }: {
   host: NoteHost;
   from: string;
@@ -464,14 +465,14 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
             }
           }
         }
-        // A bare `.base` name does not get an implicit `.md` from the link
-        // resolver; look for the base in the note's folder as Obsidian does.
-        if (/\.base$/i.test(target)) {
+        // A bare `.base` or `.canvas` name does not get an implicit `.md` from the
+        // link resolver; look in the note's folder as Obsidian does.
+        if (/\.(base|canvas)$/i.test(target)) {
           const folder = from.split("/").slice(0, -1).join("/");
           for (const candidate of [target, folder && `${folder}/${target}`]) {
             const exists = await host.readText(candidate).then(() => true, () => false);
             if (exists) {
-              if (live) setFound({ path: candidate, kind: "base" });
+              if (live) setFound({ path: candidate, kind: /\.canvas$/i.test(candidate) ? "canvas" : "base" });
               return;
             }
           }
@@ -492,6 +493,10 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
       }
       if (/\.(csv|tsv)$/i.test(link.path)) {
         setFound({ path: link.path, kind: "sheet" });
+        return;
+      }
+      if (/\.canvas$/i.test(link.path)) {
+        setFound({ path: link.path, kind: "canvas" });
         return;
       }
       if (/\.base$/i.test(link.path)) {
@@ -522,6 +527,11 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   }, [host, from, target]);
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "sheet") {
     return <CsvFileEmbed host={host} path={found.path} canWrite={canWrite} open={open} />;
+  }
+  if (found !== null && typeof found === "object" && "kind" in found && found.kind === "canvas") {
+    return <Suspense fallback={<span className="att-pending">{label}</span>}>
+      <CanvasEmbed host={host} path={found.path} label={label} width={width} onOpen={() => open(found.path)} />
+    </Suspense>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
     return <ArtifactView host={host} path={found.path} selection={{ kind: "file" }} />;
@@ -657,18 +667,19 @@ function TagChip({ tag }: { tag: string }) {
   return useHiddenTag()(tag) ? null : <span className="u-tag">#{tag}</span>;
 }
 
-/** Set around a link that is all its line says: a task's own note then shows as a panel. */
-export const SoleLinkContext = createContext(false);
+/** Draws a link given whether it is all its line says: a task's own note then shows as a panel. Null: it never is. */
+export const SoleLinkContext = createContext<((draw: (alone: boolean) => ReactNode) => ReactNode) | null>(null);
 
 /** A link to a note. One to a task's own note is that task, and can be ticked where it stands. */
 function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx: PartsContext }) {
   const store = useTaskStore();
-  const alone = useContext(SoleLinkContext);
+  const sole = useContext(SoleLinkContext);
   const task = useMemo(() => store && linkedObject(node.target, store.tasks), [store, node.target]);
   if (store && task && task.path !== ctx.notePath) {
     const canWrite = store.canWrite && !!ctx.canWrite;
-    return alone ? <TaskPanel task={task} actions={store.actions} canWrite={canWrite} linked />
+    const draw = (alone: boolean) => alone ? <TaskPanel task={task} actions={store.actions} canWrite={canWrite} linked />
       : <TaskInline task={task} label={node.label === node.target ? task.text : node.label} canWrite={canWrite} open={() => store.open(task)} />;
+    return sole ? sole(draw) : draw(false);
   }
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
   return <button type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}>

@@ -276,7 +276,19 @@ impl PairingHost {
             if target.is_ipv4() {
                 socket.set_broadcast(true)?;
             }
-            beacon = Some((socket, target));
+            // A phone may not hear broadcasts, but it hears an answer to its
+            // own call. A port that is taken only costs that second way.
+            let calls = discovery::is_broadcast(target)
+                .then(|| discovery::socket(target.port()).ok())
+                .flatten();
+            if let Some(calls) = &calls {
+                calls.set_nonblocking(true)?;
+            }
+            beacon = Some(Beacon {
+                socket,
+                target,
+                calls,
+            });
         }
         let deadline = Instant::now() + lifetime;
         let worker_shared = Arc::clone(&shared);
@@ -331,26 +343,45 @@ fn set_status(shared: &HostShared, status: PairingStatus) {
     *shared.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
 }
 
+/// How a waiting member is found: it calls every second and answers calls.
+struct Beacon {
+    socket: UdpSocket,
+    target: SocketAddr,
+    calls: Option<UdpSocket>,
+}
+
 fn run_host(
     shared: Arc<HostShared>,
     listener: TcpListener,
     code: String,
     deadline: Instant,
-    beacon_socket: Option<(UdpSocket, SocketAddr)>,
+    found_by: Option<Beacon>,
     port: u16,
 ) {
     let mut next_beacon = Instant::now();
+    let packet = beacon(pairing_instance(), port);
     loop {
         if shared.cancelled.load(Ordering::SeqCst) || Instant::now() >= deadline {
             set_status(&shared, PairingStatus::Ended);
             return;
         }
-        if let Some((socket, target)) = &beacon_socket
-            && Instant::now() >= next_beacon
-        {
-            let packet = beacon(pairing_instance(), port);
-            let _ = socket.send_to(&packet, *target);
-            next_beacon = Instant::now() + Duration::from_secs(1);
+        if let Some(found_by) = &found_by {
+            if Instant::now() >= next_beacon {
+                let _ = discovery::send(&found_by.socket, &packet, found_by.target);
+                next_beacon = Instant::now() + Duration::from_secs(1);
+            }
+            if let Some(calls) = &found_by.calls {
+                let mut buffer = [0u8; 64];
+                // At most a few in each turn, so calls never hold up pairing.
+                for _ in 0..16 {
+                    let Ok((length, from)) = calls.recv_from(&mut buffer) else {
+                        break;
+                    };
+                    if &buffer[..length] == CALL {
+                        let _ = found_by.socket.send_to(&packet, from);
+                    }
+                }
+            }
         }
         match listener.accept() {
             Ok((stream, _)) => {
@@ -615,9 +646,20 @@ pub(crate) fn addresses_for(host: &str, port: u16) -> Vec<String> {
     {
         return vec![SocketAddr::new(ip, port).to_string()];
     }
-    primary_lan_ip()
-        .map(|ip| vec![SocketAddr::new(ip, port).to_string()])
-        .unwrap_or_default()
+    let primary = primary_lan_ip();
+    // With a VPN on, the usual route leaves from an address the other device
+    // cannot reach, so every local network's address is shown.
+    let mut own: Vec<IpAddr> = discovery::networks()
+        .into_iter()
+        .map(|(address, _)| IpAddr::V4(address))
+        .collect();
+    if own.is_empty() {
+        own.extend(primary);
+    }
+    own.sort_by_key(|ip| Some(*ip) != primary);
+    own.into_iter()
+        .map(|ip| SocketAddr::new(ip, port).to_string())
+        .collect()
 }
 
 pub(crate) fn primary_lan_ip() -> Option<IpAddr> {
@@ -635,6 +677,10 @@ pub(crate) fn primary_lan_ip() -> Option<IpAddr> {
 pub const BEACON: usize = 8 + 1 + 8 + 2;
 const BEACON_PREFIX: &[u8; 8] = b"pkm-pair";
 const BEACON_VERSION: u8 = 1;
+
+/// What a newcomer calls out; a waiting member answers with its beacon. It
+/// says nothing about the device that calls.
+const CALL: &[u8] = b"pkm-seek\x01";
 
 /// Pairing beacons use an instance that is deliberately not the service's
 /// discovery instance, so a member and a newcomer in one process (tests)
@@ -665,34 +711,53 @@ pub fn decode_beacon(datagram: &[u8], own_instance: u64) -> Option<u16> {
     (port != 0).then_some(port)
 }
 
-/// Waits for pairing beacons on `port`, returning each sender's address
-/// with the listener port from its packet.
+/// Calls for waiting members on `port` and listens for their beacons,
+/// returning each sender's address with the listener port from its packet.
 pub fn find_pairing(port: u16, wait: Duration) -> io::Result<Vec<SocketAddr>> {
+    find_pairing_at(SocketAddr::from((Ipv4Addr::BROADCAST, port)), wait)
+}
+
+/// [`find_pairing`] with the address the calls go to.
+pub fn find_pairing_at(to: SocketAddr, wait: Duration) -> io::Result<Vec<SocketAddr>> {
     if wait.is_zero() {
         return Ok(Vec::new());
     }
-    let socket = crate::discovery::socket(port)?;
+    let calling = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    calling.set_broadcast(true)?;
+    // Hearing beacons needs the shared port; answers to calls do not.
+    let shared = discovery::socket(to.port()).ok();
+    let sockets: Vec<&UdpSocket> = shared.iter().chain([&calling]).collect();
+    for socket in &sockets {
+        socket.set_nonblocking(true)?;
+    }
     let deadline = Instant::now() + wait;
     let own = crate::discovery::instance();
     let mut found = BTreeSet::new();
     let mut buffer = [0u8; 64];
+    let mut next_call = Instant::now();
+    let mut called = shared.is_some();
     while Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let timeout = remaining
-            .min(Duration::from_millis(250))
-            .max(Duration::from_millis(1));
-        socket.set_read_timeout(Some(timeout))?;
-        match socket.recv_from(&mut buffer) {
-            Ok((length, from)) => {
+        if Instant::now() >= next_call {
+            match discovery::send(&calling, CALL, to) {
+                Ok(()) => called = true,
+                // Neither way works, so nothing could ever be found.
+                Err(error) if !called => return Err(error),
+                Err(_) => {}
+            }
+            next_call = Instant::now() + Duration::from_millis(500);
+        }
+        for socket in &sockets {
+            // A refused earlier call may show up here on Windows; it is no answer.
+            while let Ok((length, from)) = socket.recv_from(&mut buffer) {
                 if let Some(listener_port) = decode_beacon(&buffer[..length], own) {
                     found.insert(SocketAddr::new(from.ip(), listener_port));
                 }
+                if Instant::now() >= deadline {
+                    break;
+                }
             }
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock
-                    || error.kind() == io::ErrorKind::TimedOut => {}
-            Err(error) => return Err(error),
         }
+        thread::sleep(Duration::from_millis(25));
     }
     Ok(found.into_iter().collect())
 }

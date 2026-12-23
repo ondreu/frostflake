@@ -337,6 +337,8 @@ fn define(
                 stars: shipped
                     .and_then(|property| property.stars)
                     .filter(|_| small && kind_of == PropertyKind::Number),
+                // The app keeps dates only where the person says so.
+                auto: false,
             });
         }
         if known.properties.is_empty() {

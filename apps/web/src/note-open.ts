@@ -197,24 +197,49 @@ export async function opfsFileCount(name: string): Promise<number> {
   }
 }
 
+/** Runs `one` for each item, at most `width` at a time. */
+export async function eachAtOnce<T>(items: readonly T[], width: number, one: (item: T, index: number) => Promise<void>): Promise<void> {
+  let at = 0;
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, async () => {
+    while (at < items.length) {
+      const index = at++;
+      await one(items[index], index);
+    }
+  }));
+}
+
+/** For long work on the page's thread: await it at each step, and the page draws and takes keys every 30 ms. */
+export function breather(clock: () => number = () => performance.now()): () => Promise<void> | undefined {
+  let since = clock();
+  return () => clock() - since < 30 ? undefined
+    : new Promise((resolve) => setTimeout(() => { since = clock(); resolve(); }));
+}
+
+/** Asked one by one, 10,000 files take the browser some 4 s; this many at a time, under 1 s. */
+export const FILES_AT_ONCE = 32;
+
 /** Files still present in a store tree; entries that vanish are skipped. */
 export async function visibleFiles(root: FileSystemDirectoryHandle): Promise<{ path: string; file: File }[]> {
-  const found: { path: string; file: File }[] = [];
+  const listed: { path: string; handle: FileSystemFileHandle }[] = [];
   const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind === "directory") {
         await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
       } else if (!isBrowserSwapFile(name)) {
-        try {
-          found.push({ path: `${prefix}${name}`, file: await (handle as FileSystemFileHandle).getFile() });
-        } catch (error) {
-          // Gone between listing and reading: skip it, keep the rest of the vault.
-          if (!isMissingFile(error)) throw error;
-        }
+        listed.push({ path: `${prefix}${name}`, handle: handle as FileSystemFileHandle });
       }
     }
   };
   await walk(root, "");
+  const found: { path: string; file: File }[] = [];
+  await eachAtOnce(listed, FILES_AT_ONCE, async ({ path, handle }) => {
+    try {
+      found.push({ path, file: await handle.getFile() });
+    } catch (error) {
+      // Gone between listing and reading: skip it, keep the rest of the vault.
+      if (!isMissingFile(error)) throw error;
+    }
+  });
   return found.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 

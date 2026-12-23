@@ -1,0 +1,25 @@
+/* Changes to many objects at once. Loaded with its windows. */
+.bulk-change { width: min(420px, 100%); min-width: min(340px, 100%); }
+.bv-sheet .bulk-change { width: 100%; }
+.bulk-change > fieldset, .bulk-ask { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
+.bulk-change p, .bulk-change h3 { margin: 0; }
+.bulk-change h3 { font-size: var(--type-ui); font-weight: 600; }
+.bulk-change label:not(.bulk-check) { display: grid; gap: var(--space-2); min-width: 0; color: var(--color-text-secondary); font-size: var(--type-meta); }
+.bulk-change label > :is(input:not([type="checkbox"], [type="radio"]), select) { width: 100%; min-width: 0; }
+.bulk-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.bulk-check { display: flex; align-items: center; gap: var(--space-3); min-height: 28px; min-width: 0; }
+.bulk-check span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.bulk-check small, .bulk-two small { color: var(--color-text-muted); font-size: var(--type-meta); }
+.bulk-check input { flex: none; }
+.bulk-check input[type="radio"] { appearance: auto; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; border: 0; accent-color: var(--color-accent-strong); }
+.bulk-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-3); max-height: 30dvh; overflow: auto; }
+.bulk-effect { display: grid; gap: var(--space-3); min-height: 44px; align-content: start; overflow-wrap: anywhere; }
+.bulk-names ul { display: flex; flex-wrap: wrap; gap: var(--space-2); max-height: 24dvh; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.bulk-names li { max-width: 100%; padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--color-surface-2); overflow-wrap: anywhere; font-size: var(--type-meta); }
+.bulk-two { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--space-3); }
+.bulk-two span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.bulk-ask { padding-top: var(--space-3); border-top: 1px solid var(--color-border); gap: 0; }
+.bulk-ask legend { float: left; width: 100%; padding: 0; color: var(--color-text-secondary); font-size: var(--type-meta); }
+.bulk-found { max-height: 44dvh; overflow: auto; }
+.bulk-found button { justify-content: flex-start; width: 100%; }
+@media (pointer: coarse) { .bulk-check { min-height: 44px; } }

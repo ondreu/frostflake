@@ -82,3 +82,12 @@ test("rollback restores originals before removing installed copies", () => {
   assert.deepEqual(rollback.map((change) => change.path), ["Notes/Kept", "Notes/Gone.md", "Notes/Shared.md"]);
   assert.equal(rollback[2].before instanceof Uint8Array ? "bytes" : "other", "bytes");
 });
+
+test("every operation on the notebook is checked file by file, folder moves are not", () => {
+  const nonce = "0".repeat(32);
+  for (const kind of ["schema", "type", "bulk", "file", "task"]) {
+    assert.equal(folder.isNotebookOperation(`${kind}-${"a".repeat(64)}-${nonce}`), true, kind);
+    assert.equal(folder.isNotebookOperation(`${kind}-${"a".repeat(64)}-${nonce}-undo`), true, kind);
+  }
+  assert.equal(folder.isNotebookOperation(id), false);
+});

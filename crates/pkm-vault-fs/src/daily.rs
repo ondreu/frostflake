@@ -98,7 +98,8 @@ impl Vault {
         let time = format!("{:02}:{:02}", clock.hour, clock.minute);
         let plan = pkm_daily::plan_daily_note(settings, date, &time, template.as_deref(), &earlier)
             .map_err(VaultError::Daily)?;
-        let created = self.create_daily_note(&path, &plan.source)?;
+        let source = self.with_new_dates(plan.source, &now)?;
+        let created = self.create_daily_note(&path, &source)?;
         Ok(DailyNoteReceipt { path, created })
     }
 

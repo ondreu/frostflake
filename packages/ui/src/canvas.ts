@@ -205,29 +205,125 @@ const OUT: Record<Side, { x: number; y: number }> = {
   top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 },
 };
 
-/** A curve: its start, its two handles and its end, as x and y in turn. */
-export type Curve = [number, number, number, number, number, number, number, number];
+/**
+ * The way of an edge, all in right angles: its two ends, a short way straight
+ * out of each card, and the two bends between, as x and y in turn. Always as
+ * many points, so one way can glide into another.
+ */
+export type Curve = [number, number, number, number, number, number, number, number, number, number, number, number];
 
-/** The curve of an edge, leaving each node straight out of its side. */
+/** How far an edge goes straight out of a card before it may turn, in canvas units. */
+const STUB = 28;
+/** How round the corner of an edge is, in canvas units. */
+const ROUND = 8;
+
+type End = Point & { side?: Side; box?: Rect };
+
+/**
+ * The way between two ends. Of the few ways with two bends it takes the one
+ * that turns back on neither end, crosses neither card, and is then the
+ * plainest and shortest.
+ */
+function route(from: End, to: End): Curve {
+  const [out, into] = [from.side ? OUT[from.side] : undefined, to.side ? OUT[to.side] : undefined];
+  // Cards that face each other closely share the room between them.
+  const ahead = out && into && out.x === -into.x && out.y === -into.y ? (to.x - from.x) * out.x + (to.y - from.y) * out.y : 0;
+  const stub = ahead > 0 ? Math.min(STUB, ahead / 2) : STUB;
+  const p = out ? { x: from.x + out.x * stub, y: from.y + out.y * stub } : { x: from.x, y: from.y };
+  const q = into ? { x: to.x + into.x * stub, y: to.y + into.y * stub } : { x: to.x, y: to.y };
+  const boxes = [from.box, to.box].filter((box): box is Rect => !!box);
+  /** Where a line across may stand: midway, in the gap between the cards, at either end, or around both. */
+  const places = (axis: "x" | "y", size: "width" | "height") => {
+    const found = [(p[axis] + q[axis]) / 2, p[axis], q[axis]];
+    if (boxes.length) {
+      found.push(Math.min(...boxes.map((box) => box[axis])) - STUB, Math.max(...boxes.map((box) => box[axis] + box[size])) + STUB);
+    }
+    if (boxes.length === 2) {
+      const [first, second] = boxes[0][axis] <= boxes[1][axis] ? boxes : [boxes[1], boxes[0]];
+      const end = first[axis] + first[size];
+      if (second[axis] > end) found.push((end + second[axis]) / 2);
+    }
+    return found;
+  };
+  const ways: [Point, Point][] = [
+    ...places("x", "width").map((x): [Point, Point] => [{ x, y: p.y }, { x, y: q.y }]),
+    ...places("y", "height").map((y): [Point, Point] => [{ x: p.x, y }, { x: q.x, y }]),
+  ];
+  let best = ways[0], least = Infinity;
+  for (const way of ways) {
+    const points = [from, p, ...way, q, to];
+    let cost = 0, before: Point | undefined;
+    for (let at = 1; at < points.length; at += 1) {
+      const [a, b] = [points[at - 1], points[at]];
+      const step = { x: Math.sign(b.x - a.x), y: Math.sign(b.y - a.y) };
+      if (!step.x && !step.y) continue;
+      cost += Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+      if (before) {
+        if (step.x === -before.x && step.y === -before.y) cost += 1e6;
+        else if (step.x !== before.x || step.y !== before.y) cost += 20;
+      }
+      before = step;
+      for (const box of boxes) {
+        if (Math.max(a.x, b.x) > box.x + 1 && Math.min(a.x, b.x) < box.x + box.width - 1
+          && Math.max(a.y, b.y) > box.y + 1 && Math.min(a.y, b.y) < box.y + box.height - 1) cost += 1e4;
+      }
+    }
+    if (cost < least - 0.5) [best, least] = [way, cost];
+  }
+  return [from.x, from.y, p.x, p.y, best[0].x, best[0].y, best[1].x, best[1].y, q.x, q.y, to.x, to.y];
+}
+
+/** The way of an edge, leaving each node straight out of its side. */
 export function edgeCurve(from: Rect, to: Rect, fromSide?: Side, toSide?: Side): Curve {
   const start = fromSide ?? facing(from, to);
   const end = toSide ?? facing(to, from);
-  const a = anchor(from, start);
-  const b = anchor(to, end);
-  const reach = Math.max(40, Math.min(240, Math.hypot(b.x - a.x, b.y - a.y) / 2));
-  return [a.x, a.y, a.x + OUT[start].x * reach, a.y + OUT[start].y * reach,
-    b.x + OUT[end].x * reach, b.y + OUT[end].y * reach, b.x, b.y];
+  return route({ ...anchor(from, start), side: start, box: from }, { ...anchor(to, end), side: end, box: to });
 }
 
-/** A curve as an SVG path, and its middle for the label. */
-export function drawCurve([ax, ay, bx, by, cx, cy, dx, dy]: Curve): { path: string; middle: { x: number; y: number } } {
-  return {
-    path: `M ${ax} ${ay} C ${bx} ${by}, ${cx} ${cy}, ${dx} ${dy}`,
-    middle: { x: 0.125 * ax + 0.375 * bx + 0.375 * cx + 0.125 * dx, y: 0.125 * ay + 0.375 * by + 0.375 * cy + 0.125 * dy },
-  };
+/** The corners of a way: its points without those that stand on a straight line or on one another. */
+function corners(curve: Curve): Point[] {
+  const found: Point[] = [];
+  for (let at = 0; at < curve.length; at += 2) {
+    const next = { x: curve[at], y: curve[at + 1] };
+    const last = found[found.length - 1];
+    if (last && Math.hypot(next.x - last.x, next.y - last.y) < 0.01) continue;
+    const before = found[found.length - 2];
+    if (before && Math.abs((last.x - before.x) * (next.y - last.y) - (last.y - before.y) * (next.x - last.x)) < 0.01) found.pop();
+    found.push(next);
+  }
+  return found;
 }
 
-/** An edge as an SVG path, and the middle of the curve for the label. */
+/** A point `out` along a line of corners. */
+function pointAlong(points: Point[], out: number): Point {
+  let left = out;
+  for (let at = 1; at < points.length; at += 1) {
+    const [a, b] = [points[at - 1], points[at]];
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length >= left && length) return { x: a.x + (b.x - a.x) * left / length, y: a.y + (b.y - a.y) * left / length };
+    left -= length;
+  }
+  return points[points.length - 1];
+}
+const lengthOf = (points: Point[]) =>
+  points.reduce((sum, point, at) => (at ? sum + Math.hypot(point.x - points[at - 1].x, point.y - points[at - 1].y) : 0), 0);
+
+/** A way as an SVG path with slightly rounded corners, and its middle for the label. */
+export function drawCurve(curve: Curve): { path: string; middle: Point } {
+  const points = corners(curve);
+  let path = `M ${points[0].x} ${points[0].y}`;
+  for (let at = 1; at < points.length; at += 1) {
+    const [a, corner, b] = [points[at - 1], points[at], points[at + 1]];
+    if (!b) { path += ` L ${corner.x} ${corner.y}`; break; }
+    const [before, after] = [Math.hypot(corner.x - a.x, corner.y - a.y), Math.hypot(b.x - corner.x, b.y - corner.y)];
+    const round = Math.min(ROUND, before / 2, after / 2);
+    path += ` L ${corner.x + (a.x - corner.x) * round / before} ${corner.y + (a.y - corner.y) * round / before}`
+      + ` Q ${corner.x} ${corner.y} ${corner.x + (b.x - corner.x) * round / after} ${corner.y + (b.y - corner.y) * round / after}`;
+  }
+  return { path, middle: pointAlong(points, lengthOf(points) / 2) };
+}
+
+/** An edge as an SVG path, and the middle of its way for the label. */
 export function edgeGeometry(from: Rect, to: Rect, fromSide?: Side, toSide?: Side) {
   return drawCurve(edgeCurve(from, to, fromSide, toSide));
 }
@@ -314,17 +410,14 @@ export function connectChange(id: string, fromNode: string, fromSide: Side, toNo
   return { op: "connect", edge: { id, fromNode, fromSide, toNode, toSide } };
 }
 
-/** The curve from one side of a card to a free point, for an edge being drawn. */
-export function pendingEdgeCurve(from: Rect, fromSide: Side, to: Point, toSide?: Side): Curve {
-  const a = anchor(from, fromSide);
-  const reach = Math.max(30, Math.min(200, Math.hypot(to.x - a.x, to.y - a.y) / 2));
-  const end = toSide ? { x: to.x + OUT[toSide].x * reach, y: to.y + OUT[toSide].y * reach } : to;
-  return [a.x, a.y, a.x + OUT[fromSide].x * reach, a.y + OUT[fromSide].y * reach, end.x, end.y, to.x, to.y];
+/** The way from one side of a card to a free point, for an edge being drawn. */
+export function pendingEdgeCurve(from: Rect, fromSide: Side, to: Point, toSide?: Side, toBox?: Rect): Curve {
+  return route({ ...anchor(from, fromSide), side: fromSide, box: from }, { x: to.x, y: to.y, side: toSide, box: toBox });
 }
 
 /** A path from one side of a card to a free point, for an edge being drawn. */
-export function pendingEdgePath(from: Rect, fromSide: Side, to: Point, toSide?: Side): string {
-  return drawCurve(pendingEdgeCurve(from, fromSide, to, toSide)).path;
+export function pendingEdgePath(from: Rect, fromSide: Side, to: Point, toSide?: Side, toBox?: Rect): string {
+  return drawCurve(pendingEdgeCurve(from, fromSide, to, toSide, toBox)).path;
 }
 
 export type EdgeEnd = "from" | "to";
@@ -350,30 +443,15 @@ export function reconnected<E extends EdgeEnds>(edge: E, end: EdgeEnd, node: str
 export function looseEdgeCurve(kept: Rect, keptSide: Side, end: EdgeEnd, point: Point): Curve {
   const curve = pendingEdgeCurve(kept, keptSide, point);
   if (end === "to") return curve;
-  const [ax, ay, bx, by, cx, cy, dx, dy] = curve;
-  return [dx, dy, cx, cy, bx, by, ax, ay];
+  const [ax, ay, bx, by, cx, cy, dx, dy, ex, ey, fx, fy] = curve;
+  return [fx, fy, ex, ey, dx, dy, cx, cy, bx, by, ax, ay];
 }
 
-/** A point on a curve, `out` canvas units along it from one end (never past its middle). */
+/** A point on an edge, `out` canvas units along it from one end (never past its middle). */
 export function curvePoint(curve: Curve, end: EdgeEnd, out: number): Point {
-  const at = (part: number): Point => {
-    const t = end === "from" ? part : 1 - part;
-    const s = 1 - t;
-    const mix = (a: number, b: number, c: number, d: number) => s ** 3 * a + 3 * s * s * t * b + 3 * s * t * t * c + t ** 3 * d;
-    return { x: mix(curve[0], curve[2], curve[4], curve[6]), y: mix(curve[1], curve[3], curve[5], curve[7]) };
-  };
-  let [last, gone] = [at(0), 0];
-  for (let step = 1; step <= 32; step += 1) {
-    const next = at(step / 64);
-    const length = Math.hypot(next.x - last.x, next.y - last.y);
-    if (gone + length >= out) {
-      const part = length ? (out - gone) / length : 0;
-      return { x: last.x + (next.x - last.x) * part, y: last.y + (next.y - last.y) * part };
-    }
-    gone += length;
-    last = next;
-  }
-  return last;
+  const points = corners(curve);
+  if (end === "to") points.reverse();
+  return pointAlong(points, Math.min(out, lengthOf(points) / 2));
 }
 
 /** An alignment line shown while dragging: vertical (`x`) or horizontal (`y`) at `at`, from `from` to `to`. */
@@ -563,14 +641,39 @@ export function deleteChanges(selection: Selection, edges: CanvasEdge[]): Canvas
   return changes;
 }
 
-/** The top-most card at a point: a card over a group, later in the file over earlier. */
-export function nodeAt(nodes: CanvasNode[], point: Point, except?: string): CanvasNode | undefined {
-  const inside = (node: CanvasNode) => node.id !== except && point.x >= node.x && point.x <= node.x + node.width &&
-    point.y >= node.y && point.y <= node.y + node.height;
-  const cards = nodes.filter((node) => node.type !== "group" && inside(node));
-  if (cards.length) return cards[cards.length - 1];
-  const groups = nodes.filter((node) => node.type === "group" && inside(node));
-  return groups[groups.length - 1];
+/**
+ * The groups as they are drawn: a larger one under a smaller, whatever their
+ * order in the file, so a group never hides one that stands in it.
+ */
+export function groupsInOrder<N extends CanvasNode>(nodes: N[]): N[] {
+  return nodes.filter((node) => node.type === "group").sort((a, b) => b.width * b.height - a.width * a.height);
+}
+
+/**
+ * The top-most card at a point: a card over a group, later in the file over
+ * earlier, and the smallest group. A card within `reach` of the point comes
+ * before the group around it: its connection dots stand half outside it.
+ */
+export function nodeAt(nodes: CanvasNode[], point: Point, except?: string, reach = 0): CanvasNode | undefined {
+  const inside = (node: CanvasNode, by = 0) => node.id !== except && point.x >= node.x - by && point.x <= node.x + node.width + by &&
+    point.y >= node.y - by && point.y <= node.y + node.height + by;
+  const cards = nodes.filter((node) => node.type !== "group");
+  return cards.filter((node) => inside(node)).pop() ?? (reach ? cards.filter((node) => inside(node, reach)).pop() : undefined)
+    ?? groupsInOrder(nodes).filter((node) => inside(node)).pop();
+}
+
+/** One step of the zoom buttons and keys. */
+export const ZOOM_STEP = 1.1;
+
+/**
+ * How much one wheel event zooms. A notch of a mouse wheel (about 100 px, or
+ * 3 lines) is one step; a trackpad pinch (`pinch`) sends many small events
+ * that follow the fingers.
+ */
+export function wheelZoom(event: { deltaY: number; deltaMode: number }, pinch: boolean): number {
+  const pixels = event.deltaY * (event.deltaMode === 1 ? 100 / 3 : event.deltaMode === 2 ? 300 : 1);
+  if (pinch && event.deltaMode === 0 && Math.abs(pixels) < 50) return Math.exp(-Math.max(-20, Math.min(20, pixels)) * 0.01);
+  return ZOOM_STEP ** (-Math.max(-300, Math.min(300, pixels)) / 100);
 }
 
 /** The grid's on-screen spacing at `scale`: doubled until dots are at least 12 px apart. */

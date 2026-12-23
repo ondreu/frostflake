@@ -3,10 +3,10 @@
 
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
-import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
+import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, isNotebookOperation, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
 import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
-import { isBrowserSwapFile, isMissingFile, isStaleHandleError, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
+import { eachAtOnce, FILES_AT_ONCE, isBrowserSwapFile, isMissingFile, isStaleHandleError, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
 
@@ -23,6 +23,10 @@ export interface NoteStore {
   withFolders?<T>(run: (session: FolderSession) => Promise<T>): Promise<T>;
   list(): Promise<string[]>;
   read(path: string): Promise<StoredNote>;
+  /** Several files at once, in the order asked; null for one that could not be read. */
+  readMany?(paths: string[]): Promise<(StoredNote | null)[]>;
+  /** The files are the browser's own, so a worker can open the same store by `name`. */
+  readonly sharedByName?: boolean;
   /** Unconditional import of exact bytes, used for fixtures and external changes. */
   put(path: string, bytes: Uint8Array): Promise<void>;
   remove(path: string): Promise<void>;
@@ -104,11 +108,14 @@ async function readGeneration(directory: FileSystemDirectoryHandle, name: string
 export class OpfsStore implements NoteStore {
   readonly kind = "opfs";
   readonly withFolders?: NonNullable<NoteStore["withFolders"]>;
+  readonly sharedByName: boolean;
 
   constructor(
     private root: FileSystemDirectoryHandle, private core: Core, readonly name: string,
     private folderState?: OpfsFolderState,
   ) {
+    // Without the journal's state this is a folder the user picked.
+    this.sharedByName = folderState !== undefined;
     if (folderState && "locks" in navigator) {
       this.withFolders = (run) => this.vaultLock("exclusive", async () => {
         await this.recoverFolder();
@@ -158,8 +165,19 @@ export class OpfsStore implements NoteStore {
     }
   }
 
-  private async parent(path: string, create: boolean) {
+  private async parent(path: string, create: boolean, known?: Map<string, Promise<FileSystemDirectoryHandle>>) {
     const parts = segments(path);
+    if (known) {
+      let folder = "";
+      let at = Promise.resolve(this.root);
+      for (const part of parts.slice(0, -1)) {
+        folder += `${part}/`;
+        const from = at;
+        at = known.get(folder) ?? from.then((directory) => directory.getDirectoryHandle(part));
+        known.set(folder, at);
+      }
+      return { directory: await at, name: parts[parts.length - 1] };
+    }
     let directory = this.root;
     for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part, { create });
     return { directory, name: parts[parts.length - 1] };
@@ -296,11 +314,11 @@ export class OpfsStore implements NoteStore {
         if (!sameValue(await this.folderValue(change.path), change.before)) {
           throw new Error("The folder changed during the operation.");
         }
-        if (!/^(schema|type|file|task)-/.test(transaction.receipt.id) || !sameValue(change.before, change.after)) {
+        if (!isNotebookOperation(transaction.receipt.id) || !sameValue(change.before, change.after)) {
           await this.writeFolderValue(change.path, change.after);
         }
       }
-      if (/^(schema|type|file|task)-/.test(transaction.receipt.id)) {
+      if (isNotebookOperation(transaction.receipt.id)) {
         for (const change of writes) {
           if (!sameValue(await this.folderValue(change.path), change.after)) {
             throw new Error("A file changed during the notebook operation.");
@@ -315,8 +333,8 @@ export class OpfsStore implements NoteStore {
     await this.saveFolderRecord(FOLDER_PENDING_FILE, null);
   }
 
-  private async readUnlocked(path: string): Promise<StoredNote> {
-    const { directory, name } = await this.parent(path, false);
+  private async readUnlocked(path: string, known?: Map<string, Promise<FileSystemDirectoryHandle>>): Promise<StoredNote> {
+    const { directory, name } = await this.parent(path, false, known);
     const file = await readFileOrMissing(
       () => directory.getFileHandle(name).then((handle) => handle.getFile()), path,
     );
@@ -341,6 +359,29 @@ export class OpfsStore implements NoteStore {
 
   read(path: string) {
     return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.readUnlocked(path)))), readRetry);
+  }
+
+  /**
+   * Like `read` for each path, under one shared vault lock and with each folder
+   * opened once. A few hundred paths a call, so a folder operation waiting for
+   * the vault gets its turn between two calls.
+   */
+  async readMany(paths: string[]): Promise<(StoredNote | null)[]> {
+    const found = new Array<StoredNote | null>(paths.length).fill(null);
+    const again: number[] = [];
+    await this.lock(async () => {
+      const known = new Map<string, Promise<FileSystemDirectoryHandle>>();
+      await eachAtOnce(paths, FILES_AT_ONCE, async (path, index) => {
+        try {
+          found[index] = await noteLock(path, () => this.readUnlocked(path, known));
+        } catch (error) {
+          if (!isMissingFile(error)) again.push(index);
+        }
+      });
+    });
+    // A handle that went stale or a file that was busy: the careful way, one by one.
+    for (const index of again) found[index] = await this.read(paths[index]).catch(() => null);
+    return found;
   }
 
   put(path: string, bytes: Uint8Array) {
@@ -539,7 +580,7 @@ export class IndexedDbStore implements NoteStore {
   private commitFolder(transaction: FolderWrite) {
     // All folder changes and the receipt commit as one IndexedDB transaction.
     return this.transaction<void>("readwrite", (store, done, fail) => {
-      const objectOperation = /^(schema|type|file|task)-/.test(transaction.receipt.id);
+      const objectOperation = isNotebookOperation(transaction.receipt.id);
       const commit = () => {
         for (const { path, before, after } of transaction.changes) {
           if (objectOperation && sameValue(before, after)) continue;

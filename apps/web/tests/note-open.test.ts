@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as noteOpenModule from "../src/note-open.ts";
-import { describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
+import { breather, describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
 
 const rawBrowserText = "A requested file or directory could not be found at the time an operation was processed.";
 const missing = () => new DOMException(rawBrowserText, "NotFoundError");
@@ -136,4 +136,17 @@ test("a browser storage error is described in plain English with the next step",
   assert.doesNotMatch(shown, /NotFoundError|DOMException|requested file or directory|not_found/);
   assert.match(shown, /file/i);
   assert.match(shown, /refresh|reload/i);
+});
+
+test("long work lets the page go on every 30 ms and not at each step", async () => {
+  let now = 0;
+  const breathe = breather(() => now);
+  assert.equal(breathe(), undefined);
+  now = 29;
+  assert.equal(breathe(), undefined);
+  now = 31;
+  const pause = breathe();
+  assert.ok(pause instanceof Promise);
+  await pause;
+  assert.equal(breathe(), undefined);
 });

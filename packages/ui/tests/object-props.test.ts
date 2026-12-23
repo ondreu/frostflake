@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BaseResult, ObjectType, SchemaChangePlan } from "../src/host.ts";
 import {
-  changedObjects, countOf, draftOf, incoming, lostValues, mentionQuery, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, relationsOf, typedChoices, typeNameOf,
+  changedObjects, countOf, draftOf, incoming, lostValues, mentionQuery, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, relationsOf, shownPair, shownValue, typedChoices, typeNameOf,
 } from "../src/object-props.ts";
 
 const type = (name: string, plural: string, properties: ObjectType["properties"] = [], extra: Partial<ObjectType> = {}): ObjectType => ({
@@ -120,4 +120,18 @@ test("links from a property show on the other object, apart from plain mentions"
   const { relations, mentions } = relationsOf(result, "People/Karel Čapek.md", person, [person, book]);
   assert.deepEqual(relations[0].items.map((item) => [item.name, item.note]), [["Krakatit", "To read"], ["R.U.R.", "Read"]]);
   assert.deepEqual(mentions.map((item) => item.name), ["Club"]);
+});
+
+test("dates in a warning or a choice read as everywhere else", () => {
+  const year = new Date().getFullYear();
+  assert.equal(shownValue(`${year}-06-30`), "30 Jun");
+  assert.equal(shownValue("1965-08-01"), "1 Aug 1965");
+  assert.equal(shownValue(`${year}-06-30T10:15:00+02:00`), "30 Jun, 10:15");
+  assert.equal(shownValue(["1965-08-01", "x"]), "1 Aug 1965, x");
+  for (const text of ["2026-13-01", "2026-02-30", "2026-06-30 or so", "2026-06-30Tea"]) assert.equal(shownValue(text), text);
+  assert.deepEqual(shownPair(`${year}-06-30`, "Herbert"), ["30 Jun", "Herbert"]);
+  // Two values that would look the same are shown as written.
+  const [one, two] = [`${year}-06-30T10:15:01Z`, `${year}-06-30T10:15:09Z`];
+  assert.deepEqual(shownPair(one, two), [one, two]);
+  assert.deepEqual(shownPair(1, "1"), ["1", '"1"']);
 });

@@ -4005,8 +4005,10 @@ name = "pkm-mesh-native"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "netdev",
  "pkm-core",
  "pkm-mesh",
+ "pkm-objects",
  "pkm-vault-fs",
  "serde",
  "serde_json",
@@ -4020,6 +4022,7 @@ dependencies = [
 name = "pkm-objects"
 version = "0.1.0"
 dependencies = [
+ "pkm-syntax",
  "pkm-template",
  "serde",
  "serde_json",
@@ -4053,7 +4056,10 @@ dependencies = [
 name = "pkm-relay"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "getrandom 0.3.4",
+ "iroh-base",
+ "iroh-dns",
  "iroh-relay",
  "subtle",
  "tempfile",

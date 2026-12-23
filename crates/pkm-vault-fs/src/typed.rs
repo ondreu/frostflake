@@ -188,16 +188,19 @@ impl Vault {
             }
             return Ok(NewNote {
                 path: plan.path,
-                source: plan.source,
+                source: self.with_new_dates(plan.source, now)?,
                 metadata: Vec::new(),
                 missing_required: Vec::new(),
             });
         }
         let error = |error: ProfileError| type_error(item_id, error.code(), error.to_string());
         let additions = Additions::from_json(metadata, body).map_err(error)?;
-        self.profile
+        let mut note = self
+            .profile
             .new_note_with(note_type, title, local_time(now)?, &additions)
-            .map_err(error)
+            .map_err(error)?;
+        note.source = self.with_new_dates(note.source, now)?;
+        Ok(note)
     }
 
     /// Replaces every `create_note` item with the plain create it stands
@@ -340,6 +343,7 @@ impl Vault {
                     .replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
             }
         }
+        planned.source = self.with_new_dates(planned.source, &now)?;
         // A fresh batch id per call: a resend of MCP's create_note replays
         // its journal, but this host create is a new user action — a second
         // one must refuse `exists`, never silently succeed.
