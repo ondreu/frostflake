@@ -60,17 +60,6 @@ export function plainSnippet(source: string, limit = 140): string {
   return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-/** Dates in the app's language (English), never the machine's locale. */
-export function formatTimestamp(ms: number, locale = "en", timeZone?: string): string {
-  if (!Number.isFinite(ms)) return "";
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(locale, {
-    year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
-    ...(timeZone ? { timeZone } : {}),
-  }).format(date);
-}
-
 /**
  * A folder comes into existence with a file: plan the first note in it.
  * Names are one plain segment, so no path can escape the vault.

@@ -1,4 +1,5 @@
 import type { CustomTaskStatus, NoteHost, Patch, TaskPriority, VaultTags, VaultTask } from "./host";
+import { monthYear, shortDate, weekday } from "./date-format.ts";
 import { t } from "./i18n.ts";
 import type { Inline, Unit } from "./units";
 
@@ -17,8 +18,6 @@ export const URGENT_DAYS = 2;
 export const WEEK_DAYS = 7;
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** A Date's local calendar day as YYYY-MM-DD. */
 export function localDate(date: Date): string {
@@ -183,11 +182,8 @@ export function dateLabel(iso: string, today: string): string {
   if (days === 0) return "Today";
   if (days === -1) return "Yesterday";
   if (days === 1) return "Tomorrow";
-  const number = dayNumber(iso)!;
-  const date = new Date(number * 86_400_000);
-  if (days > 1 && days <= WEEK_DAYS - 1) return `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()}`;
-  const text = `${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}`;
-  return date.getUTCFullYear() === +today.slice(0, 4) ? text : `${text}, ${date.getUTCFullYear()}`;
+  if (days > 1 && days <= WEEK_DAYS - 1) return `${weekday(iso, "short")} ${+iso.slice(8)}`;
+  return shortDate(iso, iso.slice(0, 4) !== today.slice(0, 4));
 }
 
 /** The same day after a word: "Done yesterday". */
@@ -462,11 +458,11 @@ export function monthDays(year: number, month: number): string[] {
 }
 
 export function monthName(year: number, month: number): string {
-  return `${new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", { month: "long", timeZone: "UTC" })} ${year}`;
+  return monthYear(`${year}-${String(month).padStart(2, "0")}-01`);
 }
 
 export function weekdayName(iso: string): string {
-  return WEEKDAYS[new Date(`${iso}T00:00:00Z`).getUTCDay()] ?? "";
+  return weekday(iso, "short");
 }
 
 /** The next Saturday; next week's when today is one. */

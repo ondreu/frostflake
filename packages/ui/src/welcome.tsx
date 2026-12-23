@@ -1,3 +1,4 @@
+import { AppContextMenu } from "./context-menu";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
@@ -53,6 +54,8 @@ export interface VaultHost {
   copyHearthArtifact?(cardId: string, targetId: string, fileName: string): Promise<void>;
   /** Opens a known vault, or any other folder read-only. */
   openFolder(location: string): Promise<void>;
+  /** Leaves the open vault for the welcome screen, where vaults are made, opened and removed. */
+  showWelcome?(): void | Promise<void>;
   /** Removes a vault from the list; see `forgetDeletes`. */
   forgetVault(location: string): Promise<void>;
   /**
@@ -294,6 +297,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           </section>
         </div>}
       </div>
+      <AppContextMenu />
       <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
         onClick={() => update({ welcomeSnow: !settings.welcomeSnow })}>{t("welcome.snowfall", "Snowfall")}</button>
     </main>

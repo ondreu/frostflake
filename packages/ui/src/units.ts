@@ -4,6 +4,7 @@
 // against the original bytes, and bytes outside it stay as they were.
 //
 // Self-contained (only types are imported) so `node --test` runs it directly.
+import { shortDate } from "./date-format.ts";
 import type { VaultTask } from "./host";
 
 export type UnitKind =
@@ -450,9 +451,5 @@ export function relativeDate(iso: string, today: Date): string {
     const text = new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(days, "day");
     return text[0].toUpperCase() + text.slice(1);
   }
-  const date = new Date(Date.UTC(year, month - 1, day));
-  const sameYear = year === today.getFullYear();
-  return new Intl.DateTimeFormat("en", {
-    month: "short", day: "numeric", year: sameYear ? undefined : "numeric", timeZone: "UTC",
-  }).format(date);
+  return shortDate(iso, year !== today.getFullYear());
 }

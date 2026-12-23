@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { t } from "../src/i18n.ts";
 import {
-  cardTitle, cellParts, formatTimestamp, lostPhoneGuidance, movedToTrashUndo,
+  cardTitle, cellParts, lostPhoneGuidance, movedToTrashUndo,
   phoneSetupHint, planNewFolder, plainSnippet,
 } from "../src/display-copy.ts";
 
@@ -31,14 +31,6 @@ test("a card snippet is short plain text with frontmatter and code removed", () 
   const source = "---\ntags: [daily]\ntitle: Café\n---\n\n# Today\n\nMet [[Ada]] at 10.\n\n```js\nconst x = 1;\n```\n\nDone.";
   assert.equal(plainSnippet(source), "Today Met Ada at 10. Done.");
   assert.ok(plainSnippet("word ".repeat(80), 20).endsWith("…"));
-});
-
-test("trash dates follow the app language, not the machine locale", () => {
-  const when = Date.UTC(2026, 11, 14, 20, 13, 46);
-  const shown = formatTimestamp(when, "en", "UTC");
-  assert.match(shown, /^December 14, 2026/);
-  assert.doesNotMatch(shown, /prosinec|14\./);
-  assert.equal(formatTimestamp(Number.NaN, "en", "UTC"), "");
 });
 
 test("a new folder is planned from a plain name and creates a note to exist", () => {

@@ -156,7 +156,7 @@ async function start({ phone = false, oldChats = false } = {}) {
     localStorage.setItem("pkm-settings", JSON.stringify({ ...(dark ? { mode: "dark" } : {}), ...(comfortable ? { density: "comfortable" } : {}) }));
   }, { dark: values.dark, comfortable: values.comfortable, old: oldChats ? OLD_CHAT : null,
     config: { provider: "openai", baseUrl: LOCAL, model: "probe-model", writeMode: "confirm", attachOpenNote: false, shareMode: "never", shareAddress: LOCAL } });
-  await page.goto(url);
+  await page.goto(`${url}?welcome=1`);
   await notebook(page, "Garden");
   return { context, page, errors, log };
 }
@@ -214,7 +214,7 @@ const places = [
       let ws = await workspace(page);
       await send(ws, "Only for the garden");
       await answered(ws, "I heard: Only for the garden");
-      await page.goto(url);
+      await page.goto(`${url}?welcome=1`);
       await notebook(page, "Kitchen");
       ws = await workspace(page);
       assert.equal(await ws.getByText("Only for the garden").count(), 0, "the other vault's chat is not here");

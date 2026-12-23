@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   OUTLINER_PAGE, addDays, adoptedDailySettings, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay,
   mergeDailyPage, shouldOpenDailyNote, todayString, wordCount, type DetectedDailyConvention,
@@ -6,11 +6,12 @@ import {
 import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, type Snapshot } from "./host";
 import { Icon } from "./icons";
 import { DateStrip } from "./date-strip.tsx";
-import { OutlinerView } from "./outliner-view.tsx";
 import { openTaskDialog } from "./task-dialog.tsx";
 import { Preview, type Anchor } from "./preview";
 import { Row, SetCard, Toggle, useSettings } from "./settings";
 import { t } from "./i18n";
+import { useDailySettings } from "./ai-daily";
+import { useNotebook } from "./notebook-kind";
 import { useTemplates } from "./templates";
 
 // The Daily view: one note per day. The editor shows one day with the note's
@@ -63,9 +64,8 @@ function Problem({ message }: { message: string }) {
 }
 
 /** One day in the editor: opens its note, creating today's when missing; other missing days are offered, not minted. */
-function DayEditor({ host, canWrite, day, settings, today, outline, onInfo, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
+function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
   host: NoteHost; canWrite: boolean; day: string; settings: DailySettings; today: string;
-  outline?: boolean;
   onInfo: (info: DailyInfo | null) => void;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
@@ -156,10 +156,8 @@ function DayEditor({ host, canWrite, day, settings, today, outline, onInfo, onSt
         <p className="crumbs daily-kicker">{dayKicker(day, today)}</p>
         <h1>{dayLabel(day)}</h1>
       </header>
-      {outline
-        ? <OutlinerView host={host} note={note} canWrite={canWrite} onNote={setNote} onStatus={onStatus} />
-        : <Preview key={note.path} host={host} note={note} canWrite={canWrite}
-          onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />}
+      <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+        onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
     </article>
   );
 }
@@ -303,9 +301,10 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   inlineStatus?: boolean;
 }) {
   const { settings: app, update } = useSettings();
-  const settings = useMemo(() => dailySettings(app), [app]);
+  const settings = useDailySettings();
+  // Until the vault has said what it is, no note is made: its settings depend on it.
+  const known = useNotebook() !== null;
   const [status, setStatus] = useState("");
-  const [outlineMode, setOutlineMode] = useState(false);
   const [notedDays, setNotedDays] = useState<string[]>([]);
   const outliner = app.dailyOutliner;
   const onStatus = useCallback((text: string) => { setStatus(text); callbacks.onStatus(text); },
@@ -355,7 +354,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
     // Detection runs once per mount; the device settings are the baseline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
-  const awaitingChoice = !conventionDone && (!conventionChecked || convention !== null);
+  const awaitingChoice = !known || !conventionDone && (!conventionChecked || convention !== null);
 
   function useConvention() {
     if (!convention) return;
@@ -387,10 +386,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
           </>
         )}
         <div className="daily-switch" role="group" aria-label="Daily view">
-          <button type="button" aria-pressed={!outliner && !outlineMode}
-            onClick={() => { update({ dailyOutliner: false }); setOutlineMode(false); }}>Editor</button>
-          <button type="button" aria-pressed={!outliner && outlineMode}
-            onClick={() => { update({ dailyOutliner: false }); setOutlineMode(true); }}>Outline</button>
+          <button type="button" aria-pressed={!outliner} onClick={() => update({ dailyOutliner: false })}>Editor</button>
           <button type="button" aria-pressed={outliner} onClick={() => update({ dailyOutliner: true })}>Outliner</button>
         </div>
       </header>
@@ -427,7 +423,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
           : outliner
             ? <Outliner host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
             : <DayEditor key={day} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
-              outline={outlineMode} onInfo={onInfo} {...shown} />}
+              onInfo={onInfo} {...shown} />}
       </div>
     </section>
   );
@@ -459,7 +455,8 @@ export function DailySettingsSection({ host }: { host: NoteHost }) {
   const templateListId = "daily-template-options";
   const { settings, update } = useSettings();
   const [problem, setProblem] = useState("");
-  const core = dailySettings(settings);
+  const objects = useNotebook() === "objects";
+  const core = dailySettings(settings, objects);
   const key = dailySettingsKey(core);
 
   useEffect(() => {
@@ -485,11 +482,11 @@ export function DailySettingsSection({ host }: { host: NoteHost }) {
         <input aria-label="Daily note file name format" value={settings.dailyFormat} placeholder="YYYY-MM-DD"
           onChange={(event) => update({ dailyFormat: event.currentTarget.value })} />
       </Row>
-      <Row title={t("settings.daily.template", "Template note")} hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
+      {!objects && <Row title={t("settings.daily.template", "Template note")} hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
         <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md" list={templateListId}
           onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />
         <datalist id={templateListId}>{(templates?.templates ?? []).map((template) => <option key={template.path} value={template.path} />)}</datalist>
-      </Row>
+      </Row>}
       <Row title={t("settings.daily.outliner", "Outliner")} hint="Show every daily note in one column, newest on top, each day editable in place.">
         <Toggle label="Outliner" on={settings.dailyOutliner} onChange={(dailyOutliner) => update({ dailyOutliner })} />
       </Row>

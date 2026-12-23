@@ -1,0 +1,54 @@
+// What stands where in the app, for the right-click menu. The menu knows only
+// the element under the pointer; the part that drew it says here what can be
+// done with it. Weak: an element that is gone takes its entries with it.
+
+import type { FormatMark } from "./format-bar";
+import type { PopItem } from "./pop-menu";
+
+/** What a drawn wiki link can become. */
+export const linkShapes = new WeakMap<Element, () => Exclude<PopItem, "-">[]>();
+
+/** An embed (an image, a file, a table) and everything its own bar offers. */
+export const embedMenus = new WeakMap<Element, () => PopItem[]>();
+
+/** A note's text: only what can be done at this moment is there. */
+export type TextMenu = {
+  canWrite: boolean;
+  undo?: () => void;
+  redo?: () => void;
+  selectAll: () => void;
+  mark: (name: FormatMark) => void;
+  active: readonly FormatMark[];
+  comment?: () => void;
+};
+export const textMenus = new WeakMap<Element, () => TextMenu>();
+
+/** Lets the app's menu open from a surface that keeps its events to itself (the viewer over a note's table). */
+export const openMenu: { current: ((event: MouseEvent) => void) | null } = { current: null };
+export function showMenuFor(event: { stopPropagation(): void; nativeEvent: MouseEvent }): void {
+  event.stopPropagation();
+  openMenu.current?.(event.nativeEvent);
+}
+
+export type TabRef = { id: string; path: string };
+
+/** The open vault's own part; null on the welcome screen. */
+export type AppMenu = {
+  /** An empty place of the app. */
+  empty: () => PopItem[];
+  /** Only there when a second page fits beside the first. */
+  openBeside?: (path: string) => void;
+  openLinkBeside?: (target: string) => void;
+  tab: (tab: TabRef) => { rename?: () => void; remove?: () => void };
+  say: (message: string) => void;
+};
+export const appMenu: { current: AppMenu | null } = { current: null };
+
+/** The first element upwards from `from` that a part has spoken for. */
+export function spokenFor<T>(parts: WeakMap<Element, T>, from: Element | null): T | undefined {
+  for (let at = from; at; at = at.parentElement) {
+    const found = parts.get(at);
+    if (found) return found;
+  }
+  return undefined;
+}

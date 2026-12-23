@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor";
@@ -16,7 +17,10 @@ import { tauriHost } from "./tauri-host";
 import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
 import { startPhoneShell } from "./phone-shell";
 import { listenForFileDrop } from "./drop";
-import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
+import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
+import { openLinksWith } from "../../../packages/ui/src/external-links.ts";
+import { nativePaste } from "../../../packages/ui/src/menu-clipboard.ts";
+import { setSystemLocale } from "../../../packages/ui/src/date-format.ts";
 import { WindowBar } from "./window-bar";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import { RecoveryPanel } from "./recovery-panel";
@@ -24,6 +28,7 @@ import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/phone.css";
+import "../../../packages/ui/src/motion.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 
@@ -81,12 +86,7 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
           : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
         <div className="vault-settings-actions">
           {external && vault.id && <button type="button" className="secondary" onClick={() => setConfirming(true)}>{settingLabel}</button>}
-          <button type="button" className="secondary" onClick={() => void closeVault().then(() => {
-            sessionStorage.setItem("pkm-welcome", "1");
-            const next = new URL(location.href);
-            next.searchParams.set("welcome", "1");
-            location.assign(next);
-          }, (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
+          <button type="button" className="secondary" onClick={() => void Promise.resolve(tauriVaults.showWelcome!()).catch((problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
         </div>
         {!confirming && error && <p role="alert">{error}</p>}
       </section>
@@ -159,15 +159,20 @@ if (joining || welcomeRequested) {
   url.searchParams.delete("welcome");
   history.replaceState(history.state, "", url);
 }
+// The system webview opens no window for a link of its own.
+openLinksWith(document, (address) => tauriHost.openUrl(address));
+nativePaste.current = () => invoke<boolean>("paste");
 void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
+  setSystemLocale(platform.date_locale);
   let vault = current;
   if (platform.mobile) {
+    // Android has no such command and keeps its own way to paste.
+    nativePaste.current = null;
     startPhoneNative();
     startPhoneShell();
-    if (!vault) void collectCaptures().catch(() => undefined);
   }
   // Open the most recent vault at launch; the welcome screen is for none.
-  if (!vault && !platform.mobile && !joining && !welcomeRequested) {
+  if (!vault && !joining && !welcomeRequested) {
     try {
       const known = await tauriVaults.listVaults();
       if (known[0]) {
@@ -176,6 +181,7 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
       }
     } catch { /* fall through to the welcome screen */ }
   }
+  if (!vault && platform.mobile) void collectCaptures().catch(() => undefined);
   root.render(vault
   ? <App vault={vault} mobile={platform.mobile} joining={joining}
       nativeChrome={platform.native_window_chrome} />

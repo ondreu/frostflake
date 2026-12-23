@@ -13,17 +13,21 @@ test("Settings lists an About section in the shared section list", () => {
   assert.match(source, /section === "about"/, "the shared Settings body must render the About section");
 });
 
+const about = readFileSync(new URL("../src/about-page.tsx", import.meta.url), "utf8");
+
 test("About exposes a keyboard-focusable Source code link with a safe target", () => {
-  const start = source.indexOf('section === "about"');
-  assert.ok(start >= 0, "About body must exist before its link can be checked");
-  const about = source.slice(start, start + 1200);
-  assert.match(about, /href="https:\/\/github\.com\/ondreu\/frostflake"/,
-    "the Source link must point at the project's repository exactly");
-  assert.match(about, /target="_blank"/, "the Source link opens outside the app");
-  assert.match(about, /rel="[^"]*\bnoopener\b[^"]*"/, "the Source link must use a safe rel");
-  assert.match(about, /<a\b[^>]*href="https:\/\/github\.com\/ondreu\/frostflake"/,
-    "the link must be a plain anchor, which is focusable without a tab index");
+  assert.match(about, /<a\b[^>]*href="https:\/\/github\.com\/ondreu\/frostflake" target="_blank" rel="[^"]*\bnoopener\b[^"]*"/,
+    "a plain anchor to the project's repository exactly, focusable without a tab index, that opens outside the app");
   assert.match(about, /t\("settings\.about\.source",\s*"Source code"\)/,
     "the link needs a stable i18n key with a clear English label");
   assert.match(about, /AGPL-3\.0-or-later/, "the About section must show the license name");
+});
+
+test("About says what the app is for, where it comes from, and how to reach its makers", () => {
+  assert.match(about, /assets\/brand\/frostflake\.svg/, "the logo is the master, not a copy");
+  assert.match(about, /Preserve your thoughts\. Crystallize your knowledge\./);
+  assert.match(about, /"Built with love in the EU"/);
+  assert.match(about, /"Report a bug"/);
+  assert.match(about, /"Suggest a feature"/);
+  assert.match(about, /\$\{REPOSITORY\}\/issues\/new\?/, "both open a new issue in the project's repository");
 });

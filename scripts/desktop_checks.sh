@@ -102,6 +102,8 @@ rest2_scripts() {
   node scripts/desktop_sync.mjs "$desktop" target/debug
   step "desktop welcome"
   node scripts/desktop_welcome.mjs "$desktop"
+  step "desktop menus and start"
+  node scripts/desktop_menus.mjs "$desktop"
   step "desktop panic log"
   node scripts/desktop_panic_log.mjs "$desktop"
 }

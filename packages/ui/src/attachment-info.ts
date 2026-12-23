@@ -1,5 +1,6 @@
 import type { BacklinkContext, FileBacklink } from "./host.ts";
 import type { FileKind } from "./tree.ts";
+import { dateTime } from "./date-format.ts";
 import { t } from "./i18n.ts";
 
 /** A plain name for an attachment's kind: "PNG image", "PDF", "Audio (MP3)", … */
@@ -36,10 +37,7 @@ export function fileSize(bytes: number, locale?: string): string {
 }
 
 /** A modification time (ms since the epoch) as a short local date and time. */
-export function modifiedTime(ms: number, locale?: string): string {
-  if (!Number.isFinite(ms)) return "";
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ms));
-}
+export const modifiedTime = (ms: number): string => dateTime(ms);
 
 /** One note's links to a file, as the panel's backlink rows show them. */
 export type FileBacklinkRow = { path: string; name: string; folder: string; contexts: BacklinkContext[] };

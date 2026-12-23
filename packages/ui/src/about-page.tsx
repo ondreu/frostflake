@@ -1,0 +1,37 @@
+import { t } from "./i18n";
+import { Row, SetCard } from "./settings";
+import mark from "../../../assets/brand/frostflake.svg?raw";
+
+const REPOSITORY = "https://github.com/ondreu/frostflake";
+/** A new issue with a few headings to fill in; nothing about the person, the device or the notes goes along. */
+const issue = (title: string, body: string) =>
+  `${REPOSITORY}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+const BUG = issue("Bug: ", "**What happened**\n\n\n**What I expected**\n\n\n**How to make it happen again**\n\n1. \n\n**Where** (web, Linux, Android; version)\n\n");
+const FEATURE = issue("Idea: ", "**What I want to do**\n\n\n**What would help**\n\n");
+
+/** Settings → About: who the app is, and the way to its source and its issues. */
+export function AboutPage() {
+  const source = t("settings.about.source", "Source code"), bug = t("settings.about.bug", "Report a bug"), feature = t("settings.about.feature", "Suggest a feature");
+  return <>
+    <section className="about-hero" aria-label={t("app.name", "Frostflake")}>
+      <span className="about-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: mark }} />
+      <h3>{t("app.name", "Frostflake")}</h3>
+      <p className="about-motto">{t("app.motto", "Preserve your thoughts. Crystallize your knowledge.")}</p>
+    </section>
+    <SetCard>
+      <Row title={source} hint={t("settings.about.sourceHint", "Everything Frostflake is made of, on GitHub.")}>
+        <a className="about-source-link" href="https://github.com/ondreu/frostflake" target="_blank" rel="noopener noreferrer">{source}</a>
+      </Row>
+      <Row title={bug} hint={t("settings.about.issueHint", "Opens a public form on GitHub. Leave your notes and passwords out of it.")}>
+        <a className="about-source-link" href={BUG} target="_blank" rel="noopener noreferrer">{bug}</a>
+      </Row>
+      <Row title={feature} hint={t("settings.about.featureHint", "Also public, on GitHub.")}>
+        <a className="about-source-link" href={FEATURE} target="_blank" rel="noopener noreferrer">{feature}</a>
+      </Row>
+    </SetCard>
+    <footer className="about-foot">
+      <p>{t("settings.about.love", "Built with love in the EU")}</p>
+      <p className="about-license">{t("settings.about.license", "License: AGPL-3.0-or-later")}</p>
+    </footer>
+  </>;
+}

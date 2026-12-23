@@ -61,8 +61,9 @@ import { liftBlock } from "./block-lift";
 import { followDrag, gapAt, gapLine } from "./drop-gap";
 import { keyboardHeight } from "./phone-insets";
 import { softEnter } from "./soft-enter";
-import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
+import { useDailySettings } from "./ai-daily";
 import { UndoStack, applyPatches } from "./history";
+import { textMenus } from "./menu-targets";
 import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
 import { CellEditor, type CellTools } from "./cell-editor";
 import type { Anchor, PreviewProps } from "./preview";
@@ -4139,7 +4140,7 @@ class NoteController {
   }
 
   /** Ctrl+A: the text of the block first, then all blocks of the note. */
-  private selectAll(): boolean {
+  selectAll(): boolean {
     const { state, view } = this.editor;
     const { selection, doc } = state;
     const { $from, $to } = selection;
@@ -4692,6 +4693,7 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
 
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
+  const daily = useDailySettings();
   const phone = useIsMobile();
   const { host, note, canWrite, vaultKey, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh, onOpenWorkbook } = props;
   const aiHere = useSyncExternalStore(subscribeChat, () => chatState().conversations.length > 0, () => false);
@@ -4855,7 +4857,7 @@ export default function RichEditor(props: PreviewProps) {
       // A day that has no note yet gets one, in the place the daily notes go.
       const day = found ? null : dateLink(target.split("#")[0]);
       if (day && host.dailyNote && canWrite && !host.cardOnly) {
-        openPath((await host.dailyNote(day, dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings }))).path);
+        openPath((await host.dailyNote(day, daily)).path);
         return;
       }
       if (!found) {
@@ -5380,6 +5382,14 @@ export default function RichEditor(props: PreviewProps) {
       setCommentSelection(selection);
     } : undefined,
   };
+  // The right-click menu on the text: through the editor's own functions, as the bar does it.
+  useEffect(() => {
+    if (root.current) textMenus.set(root.current, () => ({
+      canWrite: canWrite && !!base, selectAll: () => controller.selectAll(), mark: formatActions.mark, active: controller.marksAtSelection(),
+      undo: canWrite && controller.canUndo() ? formatActions.undo : undefined, redo: canWrite && controller.canRedo() ? formatActions.redo : undefined,
+      comment: controller.commentSelection() ? formatActions.comment : undefined,
+    }));
+  });
   const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
   const atToolbar = (bar: ReactNode) => props.toolbarTarget === undefined ? bar : props.toolbarTarget && createPortal(bar, props.toolbarTarget);
   const chosen = controller.chosen();

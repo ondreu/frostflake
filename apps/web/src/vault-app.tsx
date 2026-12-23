@@ -36,6 +36,7 @@ import { DefaultFolderSection } from "../../../packages/ui/src/vault-location.ts
 import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
 import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool.tsx";
 import { BackupGuidance } from "../../../packages/ui/src/backup-guidance.tsx";
+import { rememberFolder, WELCOME_URL } from "./boot-choice.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { persistenceState, requestPersistence } from "./persistence.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
@@ -154,8 +155,8 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
       <section className="vault-about">
         <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
         <p className="instruction">{detail}</p>
-        {vault && (
-          <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
+        {(vault || directory) && (
+          <button type="button" className="secondary" onClick={() => location.assign(WELCOME_URL)}>
             Switch vault…
           </button>
         )}
@@ -353,6 +354,7 @@ export async function startVaultApp(options: { root: Root; core?: Core; onReady?
   } catch (error) {
     root.render(<main><h1>Frostflake</h1>
       <p role="alert">This browser does not allow local note storage here.</p>
+      <p><a href={WELCOME_URL}>{t("app.boot.choose", "Choose a vault")}</a></p>
     </main>);
     throw error;
   }
@@ -381,6 +383,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   if (dirId && !directory) {
     root.render(<main><h1>Frostflake</h1>
       <p role="alert">That folder is no longer open in this tab. Choose the folder again to see its notes.</p>
+      <p><a href={WELCOME_URL}>{t("app.boot.choose", "Choose a vault")}</a></p>
     </main>);
     return;
   }
@@ -392,6 +395,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   // `?store=` opens the spike's store, for the automated checks.
   const legacy = params.get("store");
   const vault = legacy === null ? vaults.touch(params.get("vault") ?? "") : null;
+  if (directory) rememberFolder(localStorage, directory);
   const openedDirectory = directory ? await directoryStore(directory, core) : null;
   const { store: rawStore, fallbackReason } = directory
     ? { store: canWriteDirectory ? openedDirectory! : readOnlyStore(openedDirectory!), fallbackReason: null }
@@ -408,6 +412,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
       <main>
         <h1>Frostflake</h1>
         <p role="alert">{t(recovery.key, recovery.defaultText, { kind: "OPFS" })}</p>
+        <p><a href={WELCOME_URL}>{t("app.boot.choose", "Choose a vault")}</a></p>
       </main>,
     );
     return;
@@ -462,7 +467,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   root.render(
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? directory?.id ?? `spike-${store.kind}`}
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
-      vaultSwitcher={vault ? webVaultHost(vaults, undefined, core, vault) : undefined}
+      vaultSwitcher={vault || directory ? webVaultHost(vaults, undefined, core, vault ?? undefined) : undefined}
       sidebar={legacy !== null ? (context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} /> : undefined}
       status={(context) => (
         <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />

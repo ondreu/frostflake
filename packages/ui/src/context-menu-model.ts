@@ -12,15 +12,12 @@ export type ExplorerMenuCaps = {
   noteCount: number | null;
   /** Only true when the host can rename/delete a whole folder atomically. */
   hasFolderWrite: boolean;
-  /** Only true when the host has a safe, link-aware duplicate. */
-  hasDuplicate: boolean;
+  hasRename: boolean;
+  hasTrash: boolean;
 };
 export type ExplorerMenuItem = {
   id: string;
   label: string;
-  disabled: boolean;
-  /** Visible reason for a disabled row, instead of a hover-only tooltip. */
-  hint?: string;
   /** Only shown when the app really handles the shortcut (no browser conflicts). */
   shortcut?: string;
 };
@@ -57,106 +54,118 @@ export function menuPlacement(
   return { left, top, maxHeight, scrollable: natural > maxHeight + 0.5 };
 }
 
+// Every entry of every menu works: what the app, the vault or this very place
+// does not allow is not listed at all.
+
 export type TabMenuKind = "document" | "view";
 export type TabMenuCaps = {
-  canWrite: boolean;
   hasRename: boolean;
   hasTrash: boolean;
-  hasPin: boolean;
+  /** The Explorer is there to show the file in. */
+  hasReveal: boolean;
   othersCount: number;
   rightCount: number;
 };
 
-/** Tab menu entries. View tabs have no file path, so the file actions do not
- *  apply and are absent; a pin action is only possible when tabs support it. */
+/** Tab menu entries. View tabs have no file path, so the file actions do not apply. */
 export function tabMenuItems(kind: TabMenuKind, caps: TabMenuCaps): ExplorerMenuItem[] {
   const entries: ExplorerMenuItem[] = [
     // No Delete shortcut here: on a focused tab the app's Delete key closes
     // the tab, and the browser owns Ctrl+W. Neither belongs on this row.
-    { id: "close", label: t("tab.close", "Close"), disabled: false },
+    { id: "close", label: t("tab.close", "Close") },
   ];
-  if (caps.othersCount > 0) entries.push({ id: "closeOthers", label: t("tab.closeOthers", "Close others"), disabled: false });
-  if (caps.rightCount > 0) entries.push({ id: "closeToRight", label: t("tab.closeToRight", "Close to the right"), disabled: false });
+  if (caps.othersCount > 0) entries.push({ id: "closeOthers", label: t("tab.closeOthers", "Close others") });
+  if (caps.rightCount > 0) entries.push({ id: "closeToRight", label: t("tab.closeToRight", "Close to the right") });
   if (kind !== "document") return entries;
-  entries.push({ id: "copyPath", label: t("common.copyPath", "Copy path"), disabled: false });
-  entries.push({ id: "reveal", label: t("tab.reveal", "Reveal in Explorer"), disabled: false });
-  const readOnly = t("common.readOnly", "The vault is read-only.");
-  entries.push({ id: "rename", label: t("common.rename", "Rename"),
-    disabled: !caps.canWrite || !caps.hasRename,
-    hint: !caps.canWrite ? readOnly : !caps.hasRename ? t("explorer.notAvailableYet", "Not available yet") : undefined,
-    shortcut: "F2" });
-  entries.push({ id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"),
-    disabled: !caps.canWrite || !caps.hasTrash,
-    hint: !caps.canWrite ? readOnly : !caps.hasTrash ? t("explorer.notAvailableYet", "Not available yet") : undefined,
-  });
-  if (caps.hasPin) entries.push({ id: "pin", label: t("tab.pin", "Pin tab"), disabled: false });
+  entries.push({ id: "copyPath", label: t("common.copyPath", "Copy path") });
+  if (caps.hasReveal) entries.push({ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") });
+  if (caps.hasRename) entries.push({ id: "rename", label: t("common.rename", "Rename") });
+  if (caps.hasTrash) entries.push({ id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)") });
   return entries;
 }
 
-/** The generic editing group. Each command is one row, and Undo is either the
- *  Explorer's named action or the editor's own text Undo — never a dead entry
- *  shown in an Explorer with nothing to undo. */
-export type MenuRow = { id: string; label: string };
-export function editingMenuGroups(input: { undoLabel: string; editorFocus: boolean }): MenuRow[][] {
-  const undo: MenuRow[] = input.undoLabel
-    ? [{ id: "explorerUndo", label: input.undoLabel }]
-    : input.editorFocus ? [{ id: "undo", label: t("common.undo", "Undo") }] : [];
+export type LinkMenuKind = "internal" | "external";
+
+/** A link's menu. Opening one reuses the renderer's own handler. */
+export function linkMenuItems(kind: LinkMenuKind, hasBeside: boolean): ExplorerMenuItem[] {
+  if (kind === "external") return [
+    { id: "openLink", label: t("embed.openBrowser", "Open in browser") },
+    { id: "copyLink", label: t("link.copyAddress", "Copy address") },
+  ];
   return [
-    [...undo, { id: "redo", label: t("common.redo", "Redo") }],
+    { id: "openLink", label: t("link.open", "Open link") },
+    ...(hasBeside ? [{ id: "openLinkBeside", label: t("link.openBeside", "Open link beside") }] : []),
+    { id: "copyLink", label: t("link.copyLink", "Copy link") },
+  ];
+}
+
+export type TextFacts = {
+  editable: boolean;
+  /** The app can read the clipboard here. */
+  pastes: boolean;
+  /** Some of its text is selected. */
+  selected: boolean;
+  /** What is selected may be put on the clipboard: not a password. */
+  readable: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  hasText: boolean;
+};
+
+/** Text, in groups: a note's, a field's, or text that is only shown. */
+export function textMenuGroups(facts: TextFacts): ExplorerMenuItem[][] {
+  const copy = facts.selected && facts.readable;
+  return [
     [
-      { id: "cut", label: t("common.cut", "Cut") },
-      { id: "copy", label: t("common.copy", "Copy") },
-      { id: "paste", label: t("common.paste", "Paste") },
-      { id: "selectAll", label: t("common.selectAll", "Select all") },
+      ...(facts.canUndo ? [{ id: "undo", label: t("common.undo", "Undo") }] : []),
+      ...(facts.canRedo ? [{ id: "redo", label: t("common.redo", "Redo") }] : []),
     ],
-  ];
+    [
+      ...(copy && facts.editable ? [{ id: "cut", label: t("common.cut", "Cut") }] : []),
+      ...(copy ? [{ id: "copy", label: t("common.copy", "Copy") }] : []),
+      ...(facts.editable && facts.pastes ? [{ id: "paste", label: t("common.paste", "Paste") }] : []),
+      ...(facts.hasText ? [{ id: "selectAll", label: t("common.selectAll", "Select all") }] : []),
+    ],
+  ].filter((group) => group.length > 0);
 }
 
-/** The editor's link menu. Opening a link reuses the renderer's own handler;
- *  no new data operation is introduced. */
-export function linkMenuItems(): ExplorerMenuItem[] {
-  return [
-    { id: "openLink", label: t("link.open", "Open link"), disabled: false },
-    { id: "openLinkBeside", label: t("link.openBeside", "Open link beside"), disabled: false },
-    { id: "copyLink", label: t("link.copyLink", "Copy link"), disabled: false },
-  ];
-}
+/** Files the hosts can rename: those they plan links for. A picture or a PDF is refused. */
+export const canRename = (path: string): boolean => /\.(md|csv|base|canvas|excalidraw)$/i.test(path);
+/** Files they can move to the Trash: those they can read as text, which the revision check needs. */
+export const canTrash = (path: string): boolean => canRename(path) || /\.(tsv|html|svg|txt|json)$/i.test(path);
 
-/** Disabled entries are shown, not hidden: a read-only vault still explains
- *  what it could do with editing rights. */
 export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps): ExplorerMenuItem[] {
-  const editable = caps.canWrite;
+  const write = caps.canWrite;
+  const copyPath = { id: "copyPath", label: t("common.copyPath", "Copy path") };
   if (kind === "note") return [
-    { id: "open", label: t("common.open", "Open"), disabled: false },
-    { id: "openBeside", label: t("explorer.openBeside", "Open beside"), disabled: !caps.hasBeside,
-      hint: caps.hasBeside ? undefined : t("explorer.notAvailableYet", "Not available yet") },
-    { id: "rename", label: t("common.rename", "Rename"), disabled: !editable },
-    { id: "duplicate", label: t("explorer.duplicate", "Duplicate"), disabled: !editable || !caps.hasDuplicate,
-      hint: editable && !caps.hasDuplicate ? t("explorer.notAvailableYet", "Not available yet") : undefined },
-    { id: "copyPath", label: t("common.copyPath", "Copy path"), disabled: false },
-    { id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"), disabled: !editable,
-      shortcut: "Delete" },
+    { id: "open", label: t("common.open", "Open") },
+    ...(caps.hasBeside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open beside") }] : []),
+    ...(write && caps.hasRename ? [{ id: "rename", label: t("common.rename", "Rename"), shortcut: "F2" }] : []),
+    copyPath,
+    ...(write && caps.hasTrash ? [{ id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"), shortcut: "Delete" }] : []),
   ];
-  const readOnly = t("common.readOnly", "The vault is read-only.");
-  const unavailable = t("explorer.notAvailableYet", "Not available yet");
+  const drawing = write && caps.hasDrawing ? [{ id: "newDrawing", label: t("explorer.newDrawing", "New drawing") }] : [];
   if (kind === "folder") return [
-    { id: "newNoteHere", label: t("explorer.newNoteHere", "New note here"), disabled: !editable },
-    { id: "newFolderHere", label: t("files.newFolder", "New folder"), disabled: !editable },
-    { id: "newDrawing", label: t("explorer.newDrawing", "New drawing"), disabled: !editable || !caps.hasDrawing },
-    { id: "rename", label: t("common.rename", "Rename"), disabled: !editable || !caps.hasFolderWrite,
-      hint: !editable ? readOnly : !caps.hasFolderWrite ? unavailable : undefined, shortcut: "F2" },
-    { id: "delete", label: caps.noteCount === null ? t("explorer.deleteFolder", "Delete folder")
-      : t("explorer.deleteFolderCount", "Delete folder · {count} note(s)", { count: caps.noteCount }),
-      disabled: !editable || !caps.hasFolderWrite, shortcut: "Delete",
-      hint: !editable ? readOnly : !caps.hasFolderWrite ? unavailable : undefined },
+    ...(write ? [
+      { id: "newNoteHere", label: t("explorer.newNoteHere", "New note here") },
+      { id: "newFolderHere", label: t("files.newFolder", "New folder") },
+    ] : []),
+    ...drawing,
+    copyPath,
+    ...(write && caps.hasFolderWrite ? [
+      { id: "rename", label: t("common.rename", "Rename"), shortcut: "F2" },
+      { id: "delete", label: caps.noteCount === null ? t("explorer.deleteFolder", "Delete folder")
+        : t("explorer.deleteFolderCount", "Delete folder · {count} note(s)", { count: caps.noteCount }), shortcut: "Delete" },
+    ] : []),
   ];
-  if (kind === "empty") return [
-    { id: "newNote", label: t("explorer.newNote", "New note"), disabled: !editable },
-    { id: "newFolder", label: t("files.newFolder", "New folder"), disabled: !editable },
-    { id: "newDrawing", label: t("explorer.newDrawing", "New drawing"), disabled: !editable || !caps.hasDrawing },
+  if (kind === "empty" && write) return [
+    { id: "newNote", label: t("explorer.newNote", "New note") },
+    { id: "newFolder", label: t("files.newFolder", "New folder") },
+    ...drawing,
   ];
   return [];
 }
+
 /**
  * How long after a context menu opens a scroll is taken to be the browser
  * bringing the right-clicked row into view (focus on pointerdown), not the

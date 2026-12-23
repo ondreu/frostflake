@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { Popover, boxOf } from "./base-popover";
-import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model.ts";
+import { useDailySettings } from "./ai-daily";
 import { errorMessage, type NoteHost, type QuickTask, type TaskFields, type VaultTask } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -180,6 +180,7 @@ export function QuickAdd({ start, autoFocus = false, roomy = false, onAdded }: {
 }) {
   const store = useTaskStore();
   const { settings } = useSettings();
+  const daily = useDailySettings();
   const [raw, setRaw] = useState("");
   const [read, setRead] = useState<{ raw: string; task: QuickTask } | null>(null);
   const [chosen, setChosen] = useState<TaskChange>(start ?? {});
@@ -216,7 +217,7 @@ export function QuickAdd({ start, autoFocus = false, roomy = false, onAdded }: {
       // The last keys may not have been read yet.
       const words = read?.raw === raw ? read.task : await host!.quickTask?.(raw, today) ?? null;
       const { text, details } = draftDetails(quickDraft(raw, words, chosen, literal));
-      const { path } = await host!.addTask!(text, undefined, dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings }), details);
+      const { path } = await host!.addTask!(text, undefined, daily, details);
       clear();
       window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path } }));
       taskNotice({ text: addedTo(path, true) });
