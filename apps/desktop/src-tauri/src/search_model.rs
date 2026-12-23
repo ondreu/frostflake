@@ -244,13 +244,19 @@ impl SearchModel {
             Arc::clone(&held.stop)
         };
         self.done.store(0, Ordering::Relaxed);
-        let result = pkm_embed::install(&MODEL, cache, fetch, |done| {
+        let mut result = pkm_embed::install(&MODEL, cache, fetch, |done| {
             self.done.store(done, Ordering::Relaxed);
             !stop.load(Ordering::Relaxed)
         });
         {
             let mut held = self.held();
             held.state = ModelState::Missing;
+            // Cancelled after the last file got its name: it goes again, and is not loaded.
+            if result.is_ok() && stop.load(Ordering::Relaxed) {
+                result = pkm_embed::uninstall(&MODEL, cache)
+                    .map_err(InstallError::Io)
+                    .and(Err(InstallError::Stopped));
+            }
             held.error = match &result {
                 Ok(()) | Err(InstallError::Stopped) => None,
                 Err(InstallError::WrongFile(_)) => Some("wrong_file"),

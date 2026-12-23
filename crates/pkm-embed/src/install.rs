@@ -79,6 +79,10 @@ pub fn install(
             }
             out.sync_all()?;
             drop(out);
+            // The check and the write to the disk take a moment, too.
+            if !progress(done + received) {
+                return Err(InstallError::Stopped);
+            }
             fs::rename(&partial, &target)?;
             Ok(())
         })();
@@ -192,7 +196,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(heard, [1, 2, 3, 4, 5]);
+        // Each file is heard once more before it gets its name.
+        assert_eq!(heard, [1, 2, 3, 3, 4, 5, 5]);
         assert_eq!(TINY.bytes(), 5);
         crate::verify_cache(&TINY, cache.path()).unwrap();
         // A second call finds both files and asks for none.
@@ -256,6 +261,21 @@ mod tests {
             |_| false,
         );
         assert!(matches!(stopped, Err(InstallError::Stopped)));
+        // Stopped after the last byte, while the file is checked and written.
+        let mut calls = 0;
+        let late = install(
+            &TINY,
+            cache.path(),
+            |url, send| {
+                assert!(send(served(url)));
+                Ok(())
+            },
+            |_| {
+                calls += 1;
+                calls == 1
+            },
+        );
+        assert!(matches!(late, Err(InstallError::Stopped)));
         assert_eq!(
             names(cache.path()),
             ["0123456789abcdef", "onnx", "test--tiny"]

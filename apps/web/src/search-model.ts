@@ -176,17 +176,28 @@ export function searchModel(desk: Desk, vault: string, parts: ModelParts): Searc
         const before = done;
         blobs.push(await fetchChecked(file, control.signal, (received) => { done = Math.min(total, before + received); }, parts.get));
       }
-      if (control.signal.aborted) throw new Stopped();
+      const stopped = () => { if (control.signal.aborted) throw new Stopped(); };
+      stopped();
       // Nothing is kept before every file has passed its check.
       try {
         const cache = await caches.open(MODEL_CACHE);
-        for (const [at, file] of files.entries()) await cache.put(file.url, new Response(blobs[at]));
-      } catch {
+        for (const [at, file] of files.entries()) {
+          await cache.put(file.url, new Response(blobs[at]));
+          stopped();
+        }
+      } catch (problem) {
         await caches.delete(MODEL_CACHE);
-        throw new Refused("disk");
+        throw problem instanceof Stopped ? problem : new Refused("disk");
       }
       state = "missing";
       await open();
+      if (control.signal.aborted) {
+        // Cancelled while the model was opening. Not "missing" yet: a look at the state would open what is still kept.
+        state = "downloading";
+        sleep();
+        await caches.delete(MODEL_CACHE);
+        throw new Stopped();
+      }
     } catch (problem) {
       state = "missing";
       error = problem instanceof Stopped ? null : problem instanceof Refused ? problem.why : "disk";

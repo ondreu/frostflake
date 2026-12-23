@@ -36,11 +36,13 @@ test("the model comes only when asked, is kept only whole and checked, and goes 
   const cache = (name: string) => {
     if (!kept.has(name)) kept.set(name, new Map());
     const held = kept.get(name)!;
-    return { match: async (url: string) => held.get(url)?.clone(), put: async (url: string, response: Response) => { held.set(url, response); },
+    return { match: async (url: string) => held.get(url)?.clone(), put: async (url: string, response: Response) => { await onPut(); held.set(url, response); },
       keys: async () => [...held.keys()].map((url) => ({ url })), delete: async (url: string) => held.delete(url) };
   };
   Object.assign(globalThis, { Worker: class {}, caches: { has: async (name: string) => kept.has(name), open: async (name: string) => cache(name), delete: async (name: string) => kept.delete(name) } });
   let body = "wrong";
+  let onPut = async () => {};
+  let onOpen = async () => {};
   const asked: string[] = [];
   const workers: { ended: boolean }[] = [];
   let given = 0;
@@ -51,7 +53,7 @@ test("the model comes only when asked, is kept only whole and checked, and goes 
     forget: async () => { forgot += 1; },
     get: (async (url: string) => { asked.push(url); return new Response(url.endsWith("wasm") ? "run" : body); }) as typeof fetch,
     start: () => {
-      const worker = { ended: false, onmessage: null as null | ((event: unknown) => void), terminate() { worker.ended = true; }, postMessage() { queueMicrotask(() => worker.onmessage!({ data: { opened: true } })); } };
+      const worker = { ended: false, onmessage: null as null | ((event: unknown) => void), terminate() { worker.ended = true; }, postMessage() { void onOpen().then(() => worker.onmessage!({ data: { opened: true } })); } };
       workers.push(worker);
       return worker as never;
     },
@@ -79,6 +81,20 @@ test("the model comes only when asked, is kept only whole and checked, and goes 
   assert.equal(workers[0].ended, true);
   assert.equal(forgot, 1);
   assert.equal((await model.status()).state, "missing");
+
+  // Cancel counts to the very end: while the files are written, and while the model opens.
+  for (const late of ["put", "open"]) {
+    given = 0;
+    const before = workers.length;
+    const cancel = async () => { await model.cancel(); };
+    if (late === "put") onPut = cancel; else { onPut = async () => {}; onOpen = cancel; }
+    await model.download();
+    const status = await settled();
+    assert.deepEqual([status.state, status.error], ["missing", null], late);
+    assert.equal(kept.has(MODEL_CACHE), false, `${late}: nothing is kept`);
+    assert.ok(workers.slice(before).every(({ ended }) => ended), `${late}: nothing runs`);
+    if (late === "put") assert.equal(workers.length, before, "the model is not opened");
+  }
 });
 
 test("a packed vector is nearly as similar as the whole one", () => {
