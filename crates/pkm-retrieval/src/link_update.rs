@@ -739,7 +739,8 @@ pub fn plan_folder_links(
     from: &str,
     to: &str,
 ) -> LinkPlan {
-    if paths.iter().any(|path| path == from) {
+    // A note that moves also takes the links in it along, as a folder does.
+    if paths.iter().any(|path| path == from) && !from.to_ascii_lowercase().ends_with(".md") {
         let notes: Vec<_> = notes
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))

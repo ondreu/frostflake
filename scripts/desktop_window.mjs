@@ -632,7 +632,7 @@ try {
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0] && document.querySelector('.preview .ProseMirror') !== null && document.querySelector('p.status')?.textContent !== 'Opening note…'", DAILY);
   // The live preview opens first; rendering it writes nothing.
   // The pending caret may add a paragraph beside the four persisted body units.
-  await window.until("return document.querySelectorAll('.doc .preview [data-unit]').length >= 4 && document.querySelectorAll('.properties-target [data-unit=frontmatter]').length === 1");
+  await window.until("document.querySelector('.preview .props-fold:not([open]) > summary')?.click(); return document.querySelectorAll('.doc .preview [data-unit]').length >= 4 && document.querySelectorAll('.preview .props-fold [data-unit=frontmatter]').length === 1");
   // The rendered units can precede the editor document sync; clicking and
   // typing before the sync lands loses the edit on the next sync pass.
   await window.until("return document.querySelector('.preview .ProseMirror')?.textContent.includes('plan the review')");

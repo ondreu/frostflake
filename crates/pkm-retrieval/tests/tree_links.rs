@@ -146,6 +146,25 @@ fn what_looks_like_a_link_in_code_or_a_comment_stays() {
 }
 
 #[test]
+fn a_note_that_moves_alone_keeps_the_links_in_it() {
+    let notes = [
+        ("Work/A.md".to_owned(), "[Manual](manual.pdf)\n".to_owned()),
+        ("B.md".to_owned(), "[A](Work/A.md)\n".to_owned()),
+    ];
+    let paths = ["Work/A.md", "Work/manual.pdf", "B.md"].map(str::to_owned);
+    let plan = plan_folder_links(&notes, &[], &paths, "Work/A.md", "People/A.md");
+    assert_eq!(plan.problems, []);
+    assert_eq!(
+        applied(&notes[0].1, "People/A.md", &plan.edits),
+        "[Manual](../Work/manual.pdf)\n"
+    );
+    assert_eq!(
+        applied(&notes[1].1, "B.md", &plan.edits),
+        "[A](People/A.md)\n"
+    );
+}
+
+#[test]
 fn a_canvas_with_a_card_of_itself_is_edited_where_it_goes() {
     let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Board.canvas","x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
     let plan = plan_file_links(
