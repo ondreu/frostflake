@@ -189,7 +189,31 @@ struct Planner<'a> {
     moves: BTreeMap<String, String>,
     /// Texts whose links follow the moves.
     relinked: HashMap<&'a str, String>,
+    /// What stands for a file in the plan's ID when its text holds the time
+    /// of the change: the text without it.
+    timeless: BTreeMap<String, String>,
     plan: BulkPlan,
+}
+
+/// Everything a plan reads, as text for its ID. Only the time is left out.
+fn read_by(vault: &BulkVault) -> Result<Vec<u8>, serde_json::Error> {
+    let texts = |files: &[(String, String)]| -> BTreeMap<String, String> {
+        files
+            .iter()
+            .map(|(path, source)| (path.clone(), revision(source)))
+            .collect()
+    };
+    let sorted = |paths: &[String]| paths.iter().cloned().collect::<BTreeSet<_>>();
+    serde_json::to_vec(&(
+        texts(&vault.notes),
+        texts(&vault.canvases),
+        texts(&vault.bases),
+        sorted(&vault.paths),
+        sorted(&vault.trash),
+        &vault.templates,
+        &vault.registry,
+        &vault.pinned,
+    ))
 }
 
 fn revision(source: &str) -> String {
@@ -211,8 +235,9 @@ fn apply(source: &str, splice: &ByteSplice) -> String {
     text
 }
 
-/// Plans `change`. The ID names the request and every file it was planned on,
-/// so the same request on the same files has the same ID at any time.
+/// Plans `change`. The ID names the request, everything the plan read and
+/// every text it writes, except the time of the change: the same request on
+/// the same notebook has the same ID at any time, and on another one never.
 pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkError> {
     let texts: BTreeMap<&str, &str> = vault
         .notes
@@ -231,6 +256,7 @@ pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkErro
         texts,
         moves: BTreeMap::new(),
         relinked: HashMap::new(),
+        timeless: BTreeMap::new(),
         plan: BulkPlan {
             id: String::new(),
             files: Vec::new(),
@@ -266,15 +292,22 @@ pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkErro
             planner.notice("not_read", Some(path), None);
         }
     }
+    let timeless = planner.timeless;
     let mut plan = planner.plan;
     plan.files.sort_by(|a, b| a.path.cmp(&b.path));
     plan.objects.sort();
-    let seen: Vec<_> = plan
+    let written: Vec<_> = plan
         .files
         .iter()
-        .map(|file| (&file.path, &file.expected_revision, &file.to))
+        .map(|file| {
+            let text = timeless.get(&file.path);
+            let own = text.is_none().then_some((&file.splice, &file.source));
+            (&file.path, &file.expected_revision, &file.to, text, own)
+        })
         .collect();
-    let named = serde_json::to_vec(&(change, seen)).map_err(|_| "invalid_request")?;
+    let read = read_by(vault).map_err(|_| "invalid_request")?;
+    let read = Revision::of(&read).to_string();
+    let named = serde_json::to_vec(&(change, read, written)).map_err(|_| "invalid_request")?;
     plan.id = Revision::of(&named).to_string();
     Ok(plan)
 }
@@ -365,12 +398,12 @@ impl<'a> Planner<'a> {
         let moves = &self.moves;
         let moved = |path: &str| moves.get(path).map_or(path, String::as_str).to_owned();
         let links = link_update::plan_moved_links(&vault.notes, &vault.paths, &moved);
-        if let Some(problem) = links.problems.first() {
+        let cards = link_update::plan_moved_cards(&vault.canvases, &vault.paths, moves);
+        if let Some(problem) = links.problems.iter().chain(&cards.problems).next() {
             return Err(at("link_problems", &problem.path));
         }
-        let cards = link_update::plan_moved_cards(&vault.canvases, &vault.paths, moves);
         let mut edits: BTreeMap<&str, Vec<&link_update::LinkEdit>> = BTreeMap::new();
-        for edit in links.edits.iter().chain(&cards) {
+        for edit in links.edits.iter().chain(&cards.edits) {
             edits.entry(&edit.path).or_default().push(edit);
         }
         let redirect = Redirect::new(&vault.paths, moves, None);
@@ -387,7 +420,7 @@ impl<'a> Planner<'a> {
                 relinked.insert(path.as_str(), text);
             }
         }
-        self.plan.links = links.edits.len() + cards.len();
+        self.plan.links = links.edits.len() + cards.edits.len();
         self.relinked = relinked;
         Ok(())
     }
@@ -1005,6 +1038,7 @@ impl<'a> Planner<'a> {
         }
         // Merging is the person's edit of the object that stays.
         if auto && let Some(splice) = dates::plan_updated(&text, &text, &self.vault.now) {
+            self.timeless.insert(keep.to_owned(), text.clone());
             text = apply(&text, &splice);
         }
         self.write(keep, first, &text);
@@ -1044,6 +1078,7 @@ impl<'a> Planner<'a> {
         .map_err(|_| "invalid_object")?;
         self.moves.insert(other.to_owned(), to);
         self.write(other, second, second);
+        self.timeless.insert(meta.clone(), other.to_owned());
         self.plan.files.push(BulkFile {
             path: meta,
             expected_revision: None,
@@ -1116,7 +1151,8 @@ impl<'a> Redirect<'a> {
     }
 
     /// `text` with its links to moved objects redirected, and how many.
-    /// `None` when a link cannot be written so that it means the same.
+    /// `None` when a link cannot be written so that it means the same, or
+    /// leads nowhere now and would lead to an object after the change.
     fn links(&self, path: &str, text: &str) -> Option<(String, usize)> {
         let mut out = String::with_capacity(text.len());
         let mut count = 0;
@@ -1140,6 +1176,7 @@ impl<'a> Redirect<'a> {
                 .and_then(|link| self.before.resolve(path, link));
             out.push_str(&rest[..start]);
             match meant.as_deref().map(|target| self.moved(target)) {
+                None if leads(raw).is_some() => return None,
                 Some(target) if leads(raw).as_deref() != Some(target) => {
                     let full = target.strip_suffix(".md").unwrap_or(target);
                     let next = [title_of(target), full]

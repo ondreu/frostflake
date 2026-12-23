@@ -309,7 +309,16 @@ try {
           await store.put(touched, encoder.encode(`${decoder.decode(own)} `));
           const stale = await refusal(() => host.applyBulkChange(change, late.id));
           await store.put(touched, own);
-          rounds.push({ after, quiet, again, restored, stale, untouched: await tree() === before });
+          // The same for files the change only reads.
+          const unread = [];
+          for (const path of ["Templates/Book.md", "Index.md", ".obsidian/types.json"]) {
+            const seen = await host.previewBulkChange(change);
+            const kept = await store.readBytes(path);
+            await store.writeIf(path, encoder.encode(`${decoder.decode(kept)}\n`), core.revision(kept));
+            unread.push(await refusal(() => host.applyBulkChange(change, seen.id)));
+            await store.writeIf(path, kept, core.revision(await store.readBytes(path)));
+          }
+          rounds.push({ after, quiet, again, restored, stale, unread, untouched: await tree() === before });
         }
         const open = await host.previewBulkChange(merge({}));
         const undecided = await refusal(() => host.applyBulkChange(merge({}), open.id));
@@ -334,6 +343,7 @@ try {
       }, { kind, many: Number(process.env.PKM_BULK_OBJECTS ?? 300) });
       for (const round of bulk.rounds) {
         assert.deepEqual([round.quiet, round.again, round.restored, round.stale, round.untouched], [true, true, true, "conflict", true]);
+        assert.deepEqual(round.unread, ["conflict", "conflict", "conflict"]);
       }
       assert.equal(bulk.undecided, "undecided");
       assert.deepEqual(bulk.differences, ["author"]);

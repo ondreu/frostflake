@@ -7,7 +7,7 @@ import type { BulkChange, BulkPick, BulkPlan, BulkSelection, NoteHost, ObjectTyp
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { useIsMobile } from "./mobile";
-import { countOf, objectName, pluralWord, propertyLabel, shownValue, typePlural } from "./object-props.ts";
+import { countOf, objectName, pluralWord, propertyLabel, shownPair, shownValue, typePlural } from "./object-props.ts";
 import { pluralOf } from "./objects-model";
 import type { Said } from "./said";
 import { typeUsage, type Usage } from "./type-changes.ts";
@@ -249,9 +249,12 @@ function MergeTwo({ host, change, picks, setPicks, onSwap, onClose, onDone }: {
     <div className="bulk-two"><span><small>{t("bulk.stays", "Stays")}</small><strong data-merge-keep={keep}>{first}</strong></span>
       <button type="button" className="ghost" data-autofocus data-merge-swap onClick={onSwap}>{t("bulk.swap", "Swap")}</button>
       <span><small>{t("bulk.goes", "Goes into it")}</small><strong data-merge-other={other}>{second}</strong></span></div>
-    {asked.map((item) => <fieldset key={item.key} className="bulk-ask" data-difference={item.key}><legend>{propertyLabel(item.key)}</legend>
-      {answer(item.key, "keep", shownValue(item.keep), first)}{answer(item.key, "other", shownValue(item.other), second)}
-      {item.both && answer(item.key, "both", t("bulk.both", "Both"))}</fieldset>)}
+    {asked.map((item) => {
+      const [kept, given] = shownPair(item.keep, item.other);
+      return <fieldset key={item.key} className="bulk-ask" data-difference={item.key}><legend>{propertyLabel(item.key)}</legend>
+        {answer(item.key, "keep", kept, first)}{answer(item.key, "other", given, second)}
+        {item.both && answer(item.key, "both", t("bulk.both", "Both"))}</fieldset>;
+    })}
   </BulkWindow>;
 }
 

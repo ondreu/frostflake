@@ -257,6 +257,11 @@ refuses and becomes the pending-conflict prompt instead of a file.
   same paragraph word, same heading word, same table cell, same frontmatter
   key, deletion versus edit of the same words, both sides editing the same
   code, and both sides editing the same math.
+- December 22 (merge algorithm 16): two valid times in `updated` settle on the
+  later moment. Devices on an older version stop syncing directly (device to
+  device) with updated ones until they are updated too; nothing is lost, their
+  edits wait. Sync through a server does not compare versions and goes on, so
+  an old client there can still ask about `updated`.
 
 The corpus test also pins, for every clean case: swapping the sides gives the
 same bytes, and merging twice gives the same bytes (deterministic).

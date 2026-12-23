@@ -255,48 +255,91 @@ fn merge3_aligned(base: &str, ours: &str, theirs: &str) -> Merge {
 
 /// Both sides with the later of their two `updated` times, when both changed
 /// it to a date and time. Two texts for one instant settle on the greater
-/// text, so every device writes the same bytes.
+/// text, so every device writes the same bytes. The same holds for how the
+/// key is written: a side that put it in quotes changed no more than that.
 fn later_updated(base: &str, ours: &str, theirs: &str) -> Option<(String, String)> {
-    let (o, t) = (updated_value(ours)?, updated_value(theirs)?);
-    let (o_text, t_text) = (&ours[o.clone()], &theirs[t.clone()]);
-    if o_text == t_text {
+    let (o, t) = (Updated::of(ours)?, Updated::of(theirs)?);
+    let b = Updated::of(base);
+    let was = b.as_ref().map(|b| b.value);
+    let settled = o.value == t.value || was == Some(o.value) || was == Some(t.value);
+    if o.key == t.key && settled {
         return None;
     }
-    if let Some(b) = updated_value(base)
-        && (base[b.clone()] == *o_text || base[b] == *t_text)
-    {
-        return None;
-    }
-    let when = |text| Some((pkm_syntax::instant(unquoted(text))?, text));
-    let later = when(o_text)?.max(when(t_text)?).1.to_owned();
-    let with = |source: &str, at: Range<usize>| {
+    let tail = if o.value == t.value {
+        o.tail.max(t.tail)
+    } else if was == Some(o.value) {
+        t.tail
+    } else if was == Some(t.value) {
+        o.tail
+    } else {
+        let when = |side: &Updated<'_>| pkm_syntax::instant(unquoted(side.value));
+        (when(&o)?, o.tail).max((when(&t)?, t.tail)).1
+    };
+    let key = match b.map(|b| b.key) {
+        Some(key) if key == o.key => t.key,
+        Some(key) if key == t.key => o.key,
+        _ => o.key.max(t.key),
+    };
+    let with = |source: &str, at: &Range<usize>| {
         let mut text = source.to_owned();
-        text.replace_range(at, &later);
+        text.replace_range(at.clone(), &format!("{key}{tail}"));
         text
     };
-    Some((with(ours, o), with(theirs, t)))
+    Some((with(ours, &o.range), with(theirs, &t.range)))
 }
 
+/// The text of a YAML scalar on one line, without its quotes.
 fn unquoted(text: &str) -> &str {
-    text.trim_matches(['"', '\''])
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(text)
 }
 
-/// The bytes of the one top-level `updated:` value, quotes included.
-fn updated_value(source: &str) -> Option<Range<usize>> {
-    let (front, _) = split_front(source)?;
-    let (mut at, mut found) = (0, None);
-    for line in front.split_inclusive('\n') {
-        if let Some(rest) = line.strip_prefix("updated:") {
-            if found.is_some() {
+/// The one top-level `updated` property, when it stands on one line.
+struct Updated<'a> {
+    /// The key and its value, without a comment after them.
+    range: Range<usize>,
+    /// The key as written, quotes included.
+    key: &'a str,
+    /// From the colon to the end of the value.
+    tail: &'a str,
+    /// The value as written, quotes included.
+    value: &'a str,
+}
+
+impl<'a> Updated<'a> {
+    fn of(source: &'a str) -> Option<Self> {
+        split_front(source)?;
+        let mut found = None;
+        for entry in front::entries(source, front::block(source)?.body) {
+            let Some(key) = entry.key.filter(|key| is_updated(&source[key.clone()])) else {
+                continue;
+            };
+            let head = &source[key.end + 1..entry.head.end];
+            // Lines below that belong to it make it more than a time.
+            if found.is_some()
+                || !source[entry.head.end..entry.range.end].trim().is_empty()
+                || !(head.is_empty() || head.starts_with([' ', '\t']))
+            {
                 return None;
             }
-            let value = rest.split(" #").next()?.trim();
-            let start = at + (value.as_ptr() as usize - line.as_ptr() as usize);
-            found = Some(start..start + value.len());
+            let value = head.split(" #").next()?.trim_end();
+            let end = key.end + 1 + value.len();
+            found = Some(Self {
+                range: key.start..end,
+                tail: &source[key.end..end],
+                key: &source[key],
+                value: value.trim_start(),
+            });
         }
-        at += line.len();
+        found
     }
-    found
+}
+
+/// Whether the text before a colon is the key `updated`, quoted or not.
+fn is_updated(key: &str) -> bool {
+    unquoted(key.trim_end()) == "updated"
 }
 
 /// If an entire note has several artifact sections, use parser-verified
@@ -435,8 +478,11 @@ pub fn conflict_info(base: &str, ours: &str, theirs: &str) -> Option<ConflictInf
     }
     // `updated` settles itself, so it is never what the sides disagree on.
     let aligned = later_updated(base, ours, theirs);
-    let settled =
-        |line: &str| aligned.is_some() && line.starts_with("updated:") && lines(line).len() == 1;
+    let settled = |line: &str| {
+        aligned.is_some()
+            && lines(line).len() == 1
+            && line.split_once(':').is_some_and(|(key, _)| is_updated(key))
+    };
     let mut kind = ConflictKind::SameWords;
     let mut ranges = Vec::new();
     let (bl, ol, tl) = (lines(base), lines(ours), lines(theirs));

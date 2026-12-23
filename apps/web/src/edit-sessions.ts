@@ -11,7 +11,7 @@ type NotePatch = Parameters<Core["applyPatches"]>[2][number];
 /** A pause this long ends an editing session. */
 const QUIET = 30 * 60 * 1000;
 
-/** What decides which dates a note has, read before a lock is taken. */
+/** What decides which dates a note has. */
 export type DateRules = { templates: [string, string][]; registry: string | null };
 export type StampedEdit = {
   patches: NotePatch[];

@@ -16,10 +16,11 @@ export type Conversion = {
   id: string;
   /** The note with the task, the revision it was read at, and the line's range there. */
   path: string; revision: string; start: number; end: number;
-  /** Plans against the note's bytes and the vault's paths; throws when the name is taken. */
-  plan(source: string, paths: string[]): Promise<ConversionPlan>;
+  /** Plans against the note's bytes and the files as they are under the lock; throws when the name is taken. */
+  plan(source: string, vault: LockedFiles): Promise<ConversionPlan>;
 };
 type Bytes = Pick<Core, "revision">;
+export type LockedFiles = Pick<NoteStore, "readBytes" | "list">;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -35,10 +36,10 @@ export const conversionId = (id: string) => `task-${id}`;
 
 export async function convertLine(core: Bytes, store: NoteStore, request: Conversion): Promise<ConvertedTask> {
   const { path, revision, start, end } = request;
-  const planned = async (current: Uint8Array | null, paths: string[]) => {
+  const planned = async (current: Uint8Array | null, vault: LockedFiles) => {
     const now = current && core.revision(current);
     if (!current || now !== revision) throw { kind: "conflict", current_revision: now };
-    const plan = await request.plan(decoder.decode(current), paths);
+    const plan = await request.plan(decoder.decode(current), vault);
     let from = 0;
     const parts: Uint8Array[] = [];
     for (const { startByte, endByte, replacement } of plan.patches) {
@@ -69,8 +70,10 @@ export async function convertLine(core: Bytes, store: NoteStore, request: Conver
           || core.revision(note.before) !== revision) throw { kind: "failed", code: "batch_id_reused", message: "This request was used for another task." };
         return receipt(object.path, object.after, note.before, note.after);
       }
-      const paths = (await session.inventory()).filter(({ directory }) => !directory).map((node) => node.path);
-      const { plan, before, after, object } = await planned(await session.readBytes(path), paths);
+      const { plan, before, after, object } = await planned(await session.readBytes(path), {
+        readBytes: (at) => session.readBytes(at),
+        list: async () => (await session.inventory()).filter(({ directory }) => !directory).map((node) => node.path),
+      });
       await session.commit({ receipt: { id, from: "", to: "" }, changes: [
         { path: plan.path, before: null, after: object },
         { path, before, after },
@@ -82,7 +85,7 @@ export async function convertLine(core: Bytes, store: NoteStore, request: Conver
   // store's own. The order and the check below keep the task in every case.
   return exclusively(store, async () => {
     await finishConversion(core, store);
-    const { plan, before, after, object } = await planned(await store.readBytes(path), await store.list());
+    const { plan, before, after, object } = await planned(await store.readBytes(path), store);
     const line = decoder.decode(before.subarray(start, end));
     remember(store, { path, line, object: plan.path, revision: core.revision(object) });
     try {

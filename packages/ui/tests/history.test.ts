@@ -136,6 +136,8 @@ test("an earlier version comes back with the present date", () => {
   const version = "---\r\ntype: Book\r\nupdated: 2020-01-01\r\n---\r\nupdated: in the text\r\n";
   const current = `---\r\ntype: Book\r\nupdated: ${STAMP}\r\n---\r\nNew\r\n`;
   assert.equal(keepUpdated(version, current), version.replace("2020-01-01", STAMP));
+  const quoted = version.replace("updated:", '"updated":');
+  assert.equal(keepUpdated(quoted, current), version.replace("2020-01-01", STAMP));
   assert.equal(keepUpdated("No properties\n", current), "No properties\n");
   assert.equal(keepUpdated(version, "No properties\n"), version);
 });

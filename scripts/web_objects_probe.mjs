@@ -325,6 +325,9 @@ async function walk(browser, view) {
     await page.locator("[data-difference]").first().waitFor();
     assert.equal(await page.locator("[data-bulk-confirm]:enabled").count(), 0, `${label}: nothing is chosen for the person`);
     for (const difference of await page.locator("[data-difference]").all()) await difference.locator("[data-pick=other]").check();
+    const dates = await page.locator('[data-difference="finished"]').innerText();
+    assert.match(dates, /\b\d{1,2} [A-Z][a-z]{2}\b/, `${label}: dates read as elsewhere`);
+    assert.doesNotMatch(dates, /\d{4}-\d{2}-\d{2}/, `${label}: ${dates}`);
     await shot("merge-objects");
     await apply();
     await until("one book", async () => (await text("Books/Valet.md")) === null && (await text("Books/Lamps.md")).includes("rating: 5\n"));

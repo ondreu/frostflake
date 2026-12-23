@@ -63,9 +63,12 @@ offset, `2026-12-22T21:10:14+01:00`.
 - **Never written by:** opening, sync, import, moving or renaming, the link
   edits these cause, renaming a tag, a schema change, or a bulk change of a
   type. A template is no object and has no dates.
-- A value that is not a time is the person's text and stays.
+- A value that is not a valid time is the person's text and stays. An offset
+  is `Z` or `+HH:MM`, and a fraction of a second has at most nine digits.
 - **Sync** keeps the later `updated` when two devices changed it, compared as
-  moments, not as text, and never makes a conflict of it.
+  moments, not as text, and never makes a conflict of it. Every device must
+  merge the same way for that, so devices on an older version stop syncing
+  directly with this one until they are updated. Sync through a server goes on.
 - A type change that starts with empty properties keeps both dates.
 
 Code: `pkm-objects/src/dates.rs`, `pkm-vault-fs/src/edit_sessions.rs`,
@@ -85,7 +88,10 @@ as a schema change (`pkm-retrieval/src/bulk.rs` plans, the host writes):
 
 - The preview names every file with its revision and exact edits, and whatever
   a person should know (`notices`). Nothing is written until it is applied by
-  its ID, and a file changed since then refuses the whole change.
+  its ID. The ID covers everything the plan read (notes, templates, views,
+  canvases, the property registry, pins and every path) and every text it
+  writes, except the time of the change. If any of it changed since, the whole
+  change is refused and previewed again.
 - Objects of a split or merged type move to the folder of their new type. Links
   in notes, link properties, canvas cards and pinned notes follow. If the name
   is taken there, the object gets a number, and the preview says so.
@@ -95,7 +101,8 @@ as a schema change (`pkm-retrieval/src/bulk.rs` plans, the host writes):
 - Refused, with the note named: a note of the type whose properties cannot be
   read safely, objects of different types, two paragraphs with one block ID, one
   link label with two addresses, a code block without an end, a property link
-  that cannot be redirected.
+  that cannot be redirected, a link or canvas card that leads nowhere now and
+  would start to show a moved object.
 - A view written inside a note (a ```` ```base ```` block) that asks for the old
   type is named, not changed.
 - MCP: `preview_bulk_change`, `apply_bulk_change` (needs `user_approved: true`)

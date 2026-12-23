@@ -139,12 +139,19 @@ pub fn content<'a>(source: &'a str, line: &Range<usize>) -> &'a str {
 
 /// The moment an ISO date or date-time names, in nanoseconds since 1970 UTC,
 /// so times written with different offsets compare. A text without an offset
-/// is read as UTC, and a date alone as its midnight.
+/// is read as UTC, and a date alone as its midnight. Anything else is `None`:
+/// an offset that is not `Z` or `+HH:MM` up to 23:59, or a fraction finer
+/// than the result can hold.
 pub fn instant(text: &str) -> Option<i128> {
     fn number(text: &str) -> Option<i64> {
         (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| text.parse().ok())?
     }
+    let two = |text: &str| (text.len() == 2).then(|| number(text))?;
+    let clock = |hours: &str, minutes: &str| {
+        let (hours, minutes) = (two(hours)?, two(minutes)?);
+        (hours < 24 && minutes < 60).then_some(hours * 3_600 + minutes * 60)
+    };
     let (date, rest) = match text.split_once(['T', 't', ' ']) {
         Some((date, rest)) => (date, Some(rest)),
         None => (text, None),
@@ -180,25 +187,29 @@ pub fn instant(text: &str) -> Option<i128> {
     if let Some(rest) = rest {
         let zone = rest.find(['Z', 'z', '+', '-']).unwrap_or(rest.len());
         let (time, zone) = rest.split_at(zone);
-        let (time, fraction) = time.split_once('.').unwrap_or((time, ""));
-        if !fraction.is_empty() {
-            let digits: String = fraction
-                .chars()
-                .chain("000000000".chars())
-                .take(9)
-                .collect();
-            nanos = number(&digits)?;
+        let (hour, rest) = time.split_once(':')?;
+        let (minute, second) = match rest.split_once(':') {
+            Some((minute, second)) => (minute, Some(second)),
+            None => (rest, None),
+        };
+        seconds += clock(hour, minute)?;
+        if let Some(second) = second {
+            let (whole, fraction) = match second.split_once('.') {
+                Some((whole, fraction)) => (whole, Some(fraction)),
+                None => (second, None),
+            };
+            seconds += two(whole).filter(|second| *second < 60)?;
+            if let Some(fraction) = fraction {
+                if fraction.len() > 9 {
+                    return None;
+                }
+                number(fraction)?;
+                nanos = number(&format!("{fraction:0<9}"))?;
+            }
         }
-        let mut parts = time.split(':');
-        let (hour, minute) = (number(parts.next()?)?, number(parts.next()?)?);
-        let second = parts.next().map_or(Some(0), number)?;
-        if parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
-            return None;
-        }
-        seconds += hour * 3_600 + minute * 60 + second;
         if let Some(offset) = zone.strip_prefix(['+', '-']) {
             let (hours, minutes) = offset.split_once(':')?;
-            let offset = number(hours)? * 3_600 + number(minutes)? * 60;
+            let offset = clock(hours, minutes)?;
             seconds += if zone.starts_with('-') {
                 offset
             } else {
@@ -385,6 +396,51 @@ mod tests {
         let (block, entries) = split(source);
         assert_eq!(entries.len(), 2);
         assert_eq!(&source[block.end()..], "Body");
+    }
+
+    #[test]
+    fn only_valid_times_are_moments() {
+        let at = |text| instant(text).unwrap_or_else(|| panic!("{text}"));
+        let noon = at("2026-12-22T12:00:00Z");
+        for same in [
+            "2026-12-22T12:00",
+            "2026-12-22 12:00:00",
+            "2026-12-22T12:00:00.000000000z",
+            "2026-12-22T13:00:00+01:00",
+            "2026-12-22T06:30-05:30",
+        ] {
+            assert_eq!(at(same), noon, "{same}");
+        }
+        assert_eq!(at("2026-12-22T12:00:00.5Z"), noon + 500_000_000);
+        assert_eq!(at("2026-12-22T12:00:00.000000001Z"), noon + 1);
+        assert_eq!(at("2024-02-29"), at("2024-02-29T00:00:00Z"));
+        for wrong in [
+            "2026-12-22T12:00:00+99:99",
+            "2026-12-22T12:00:00+24:00",
+            "2026-12-22T12:00:00+01:60",
+            "2026-12-22T12:00:00+1:00",
+            "2026-12-22T12:00:00+001:00",
+            "2026-12-22T12:00:00+0100",
+            "2026-12-22T12:00:00+01",
+            "2026-12-22T12:00:00Zulu",
+            "2026-12-22T12:00:00.0000000001Z",
+            "2026-12-22T12:00:00.Z",
+            "2026-12-22T12:00:00.5é",
+            "2026-12-22T12:00.5Z",
+            "2026-12-22T12:0:00Z",
+            "2026-12-22T1:00:00Z",
+            "2026-12-22T012:00:00Z",
+            "2026-12-22T12:00:60Z",
+            "2026-12-22T12:00:00:00Z",
+            "2026-12-22T24:00:00Z",
+            "2026-12-22T12",
+            "2026-12-22T",
+            "2026-02-29",
+            "2026-13-01",
+            "",
+        ] {
+            assert_eq!(instant(wrong), None, "{wrong}");
+        }
     }
 
     fn line() -> impl Strategy<Value = String> {

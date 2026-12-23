@@ -202,6 +202,25 @@ fn a_changed_notebook_is_never_written_over() {
         );
         assert_eq!(tree(dir.path()), before);
 
+        // So does one to a file the change only reads.
+        for read in ["Templates/Book.md", "Index.md", ".obsidian/types.json"] {
+            let plan = vault.preview_bulk_change(&change).unwrap();
+            let path = dir.path().join("vault").join(read);
+            let own = fs::read_to_string(&path).unwrap();
+            fs::write(&path, format!("{own}\n")).unwrap();
+            let before = tree(dir.path());
+            assert_eq!(
+                vault
+                    .apply_bulk_change(&change, &plan.id)
+                    .unwrap_err()
+                    .code(),
+                "conflict",
+                "{read}"
+            );
+            assert_eq!(tree(dir.path()), before);
+            fs::write(&path, own).unwrap();
+        }
+
         // After the change, an edit outside makes Undo refuse as a whole.
         let plan = vault.preview_bulk_change(&change).unwrap();
         vault.apply_bulk_change(&change, &plan.id).unwrap();

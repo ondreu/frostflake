@@ -107,3 +107,53 @@ fn text_joined_at_the_end_meets_an_edit_at_the_start() {
         }
     }
 }
+
+#[test]
+fn what_only_looks_like_a_time_never_wins() {
+    let base = note(BASE, "Reading", "Text.");
+    let theirs = note(LATE, "Reading", "Text.");
+    for odd in [
+        "2026-12-22T10:00:00-99:99",
+        "2026-12-23T10:00:00+1:00",
+        "2026-12-23T10:00:00.1234567890Z",
+        "2026-12-23T10:00:00Z\n  and more",
+    ] {
+        let ours = note(odd, "Reading", "Text.");
+        assert_eq!(merge3(&base, &ours, &theirs), Merge::Conflict, "{odd}");
+        assert_eq!(merge3(&base, &theirs, &ours), Merge::Conflict, "{odd}");
+    }
+}
+
+#[test]
+fn a_quoted_key_is_the_same_property() {
+    let quoted = |updated: &str, status: &str, key: &str| {
+        note(updated, status, "Text.").replace("updated:", key)
+    };
+    let both = |base: &str, ours: &str, theirs: &str, wanted: &str| {
+        for merged in [merge3(base, ours, theirs), merge3(base, theirs, ours)] {
+            assert_eq!(merged, Merge::Clean(wanted.to_owned()));
+        }
+    };
+    for key in ["\"updated\":", "'updated':", "updated :"] {
+        // Written so on both devices, and on one of them.
+        let base = quoted(BASE, "Reading", key);
+        let wanted = quoted(LATE, "Read", key);
+        let ours = quoted(EARLY, "Read", key);
+        both(&base, &ours, &quoted(LATE, "Reading", key), &wanted);
+        let plain = note(BASE, "Reading", "Text.");
+        both(&plain, &ours, &note(LATE, "Reading", "Text."), &wanted);
+        both(
+            &plain,
+            &quoted(BASE, "Read", key),
+            &note(LATE, "Reading", "Text."),
+            &wanted,
+        );
+
+        // A conflict elsewhere does not name it either.
+        let theirs = quoted(LATE, "Reading", key).replace("Text.", "Yours.");
+        let ours = quoted(EARLY, "Reading", key).replace("Text.", "Mine.");
+        let info = conflict_info(&base, &ours, &theirs).unwrap();
+        assert_eq!(info.ranges.len(), 1);
+        assert_eq!(&ours[info.ranges[0].ours.clone()], "Mine.\n");
+    }
+}

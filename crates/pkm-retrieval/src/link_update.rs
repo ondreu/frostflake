@@ -469,12 +469,14 @@ pub fn plan_moved_links(
 }
 
 /// The file cards on canvases that show a file `moved` puts elsewhere, with
-/// the rule of [`plan_broken_links`] for which file a card shows.
+/// the rule of [`plan_broken_links`] for which file a card shows. A card that
+/// shows nothing now and would show a moved file is a problem, as in the move
+/// of one file.
 pub fn plan_moved_cards(
     canvases: &[(String, String)],
     paths: &[String],
     moved: &std::collections::BTreeMap<String, String>,
-) -> Vec<LinkEdit> {
+) -> LinkPlan {
     let mut by_lower: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for path in paths {
         let kept = by_lower.entry(path.to_lowercase()).or_insert(path);
@@ -483,15 +485,28 @@ pub fn plan_moved_cards(
         }
     }
     let exact: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
-    let mut edits = Vec::new();
+    let arriving: std::collections::HashSet<String> =
+        moved.values().map(|to| to.to_lowercase()).collect();
+    let mut plan = LinkPlan::default();
     for (path, source) in canvases {
         for reference in pkm_core::canvas::file_references(source).unwrap_or_default() {
             let file = reference.file.as_str();
             let shown = exact
                 .get(file)
                 .or_else(|| by_lower.get(&file.to_lowercase()));
-            if let Some(to) = shown.and_then(|shown| moved.get(*shown)) {
-                edits.push(LinkEdit {
+            let Some(shown) = shown else {
+                if arriving.contains(&file.to_lowercase()) {
+                    plan.problems.push(LinkProblem {
+                        path: path.clone(),
+                        start_byte: reference.start,
+                        end_byte: reference.end,
+                        reason: "would_resolve_elsewhere".into(),
+                    });
+                }
+                continue;
+            };
+            if let Some(to) = moved.get(*shown) {
+                plan.edits.push(LinkEdit {
                     path: path.clone(),
                     start_byte: reference.start,
                     end_byte: reference.end,
@@ -501,7 +516,7 @@ pub fn plan_moved_cards(
             }
         }
     }
-    edits
+    plan
 }
 
 /// What merging the note `from` into the note `to` changes: the edits of

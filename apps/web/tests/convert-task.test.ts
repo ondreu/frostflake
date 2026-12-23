@@ -49,8 +49,8 @@ function folder(fail: { beforeEdit?: () => void } = {}, kind: "opfs" | "memory" 
 
 const request = (id = "one"): Conversion => ({
   id, path: "Plán.md", revision: core.revision(enc.encode(NOTE)), start, end,
-  plan: async (_source, paths) => {
-    if (paths.includes(OBJECT)) throw { kind: "failed", code: "exists" };
+  plan: async (_source, vault) => {
+    if ((await vault.list()).includes(OBJECT)) throw { kind: "failed", code: "exists" };
     return { path: OBJECT, source: "---\ntype: Task\n---\n", patches: [{ startByte: start, endByte: end, replacement: "- [[Tasks/Žluť]]" }] };
   },
 });
@@ -129,4 +129,27 @@ test("a store with a journal gets one transaction, and a retry its first answer"
   // The note as it was is in its history, as before any edit.
   assert.deepEqual(history, ["Plán.md", NOTE]);
   await assert.rejects(convertLine(core, store, { ...request("two") }), { kind: "conflict" });
+});
+
+test("the plan reads the files as they are once the store is locked", async () => {
+  const at = folder();
+  const template = "Templates/Task.md";
+  at.files.set(template, enc.encode("old"));
+  at.store.withFolders = (run) => {
+    // Another tab held the lock and changed the type meanwhile.
+    at.files.set(template, enc.encode("new"));
+    return run({
+      inventory: async () => [...at.files.keys()].map((path) => ({ path, directory: false })),
+      // Only the session may read here: the store itself would wait for its own lock.
+      readBytes: async (path) => at.files.get(path) ?? null,
+      receipt: async () => null,
+      commit: async () => {},
+    } satisfies FolderSession);
+  };
+  let seen = "";
+  await convertLine(core, at.store, { ...request(), plan: async (source, vault) => {
+    seen = dec.decode((await vault.readBytes(template))!);
+    return request().plan(source, vault);
+  } });
+  assert.equal(seen, "new");
 });

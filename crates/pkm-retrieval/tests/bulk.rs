@@ -406,3 +406,93 @@ fn objects_move_to_the_folder_of_their_type_with_every_link() {
         ("renamed", Some("Same 2"))
     );
 }
+
+type Change<'a> = &'a dyn Fn(&mut BulkVault);
+
+#[test]
+fn the_id_names_everything_the_plan_read_but_not_the_time() {
+    const DATED: &str = "---\ntype: Book\nauthor: \"\"\nupdated:\nfrostflake:\n  plural: Books\n  auto:\n    updated: true\n---\n";
+    let made = |change: Change| {
+        let mut vault = vault(&[
+            (
+                "Shelf/Dune.md",
+                "---\ntype: Book\nupdated: 2020-01-01T00:00:00Z\n---\nOne\n",
+            ),
+            ("Old/Dune copy.md", "---\ntype: Book\n---\nTwo\n"),
+            ("Aside.md", "Nothing to do with it\n"),
+        ]);
+        vault.notes[0].1 = DATED.into();
+        vault.paths.push("Map.canvas".into());
+        vault.canvases = vec![("Map.canvas".into(), "{}".into())];
+        vault.paths.push("Views/Books.base".into());
+        vault.bases = vec![("Views/Books.base".into(), "views: []\n".into())];
+        vault.registry = Some("{}".into());
+        vault.pinned = Some("{\"pinned\":[]}".into());
+        vault.trash = vec![".trash/Gone.md".into()];
+        change(&mut vault);
+        plan(&vault, &merge(&[])).unwrap()
+    };
+    let first = made(&|_| {});
+    let later = made(&|vault| {
+        vault.now = "2026-12-23T11:00:00+01:00".into();
+        vault.now_ms = 9;
+        vault.paths.reverse();
+    });
+    assert_ne!(first.files, later.files);
+    assert_eq!(first.id, later.id);
+    let inputs: [(&str, Change); 10] = [
+        ("template", &|vault| vault.notes[0].1.push('x')),
+        ("other template", &|vault| vault.notes[1].1.push('x')),
+        ("note", &|vault| vault.notes.last_mut().unwrap().1.push('x')),
+        ("canvas", &|vault| vault.canvases[0].1.push(' ')),
+        ("base", &|vault| vault.bases[0].1.push('\n')),
+        ("path", &|vault| vault.paths.push("New.png".into())),
+        ("registry", &|vault| vault.registry = None),
+        ("pins", &|vault| vault.pinned = None),
+        ("trash", &|vault| vault.trash.clear()),
+        ("templates folder", &|vault| {
+            // The same definitions, found elsewhere.
+            vault.templates = "Forms".into();
+            for (path, _) in &mut vault.notes {
+                *path = path.replace("Templates/", "Forms/");
+            }
+        }),
+    ];
+    for (name, change) in inputs {
+        assert_ne!(made(change).id, first.id, "{name}");
+    }
+}
+
+#[test]
+fn what_leads_nowhere_never_starts_to_show_a_moved_object() {
+    let change = BulkChange::MergeTypes {
+        from: "Paper".into(),
+        into: "Book".into(),
+        mapping: BTreeMap::new(),
+        add: vec![],
+    };
+    let paper = ("Papers/P.md", "---\ntype: Paper\n---\nP\n");
+    for card in ["Books/P.md", "books/p.md"] {
+        let mut vault = vault(&[paper]);
+        vault.paths.push("Map.canvas".into());
+        vault.canvases = vec![(
+            "Map.canvas".into(),
+            json!({"nodes": [{"id": "a", "type": "file", "file": card, "x": 0, "y": 0, "width": 9, "height": 9}], "edges": []}).to_string(),
+        )];
+        assert_eq!(
+            refused(&vault, &change),
+            ("link_problems", Some("Map.canvas".into())),
+            "{card}"
+        );
+    }
+    // A link in a property is refused as one in the text is.
+    for text in [
+        "---\nsee: \"[[Books/P]]\"\n---\n",
+        "---\nsee: 1\n---\n[[Books/P]]\n",
+    ] {
+        assert_eq!(
+            refused(&vault(&[paper, ("Index.md", text)]), &change),
+            ("link_problems", Some("Index.md".into()))
+        );
+    }
+}

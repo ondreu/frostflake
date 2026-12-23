@@ -284,6 +284,15 @@ mod tests {
         assert_eq!(save(before, &undone), apply(before, &undone));
         let words = "---\ntype: Book\nupdated: last week\n---\nBody\n";
         assert!(plan_updated(words, &format!("{words}x"), NOW).is_none());
+        // Looks like a time, but names none: also the person's own text.
+        for odd in [
+            "2026-01-01T00:00:00+99:99",
+            "2026-01-01T00:00:00+1:00",
+            "2026-01-01T00:00:00.1234567890Z",
+        ] {
+            let note = format!("---\ntype: Book\nupdated: {odd}\n---\nBody\n");
+            assert!(plan_updated(&note, &format!("{note}x"), NOW).is_none());
+        }
         assert!(plan_updated("no frontmatter", "none", NOW).is_none());
         let twice = "---\nupdated:\nupdated:\n---\n";
         assert!(plan_updated(twice, &format!("{twice}x"), NOW).is_none());

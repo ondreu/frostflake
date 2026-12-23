@@ -3,7 +3,7 @@
 // each one gets, and the words of a warning before one is removed. Pure.
 
 import type { BaseResult, Json, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
-import { columnId, columnProperty, isBlank, plainLink, type PropertyChoice, type ValueKind } from "./base-model.ts";
+import { columnId, columnProperty, dateLabel, isBlank, plainLink, type PropertyChoice, type ValueKind } from "./base-model.ts";
 import { t } from "./i18n.ts";
 import type { IconName } from "./icons";
 
@@ -123,12 +123,28 @@ export type LostValue = { path: string; name: string; value: string };
 
 export const objectName = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 
+const DATE = /^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+const isDay = (day: string): boolean => {
+  const time = Date.parse(`${day}T00:00:00Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(day);
+};
+
 export function shownValue(value: unknown): string {
+  const day = typeof value === "string" ? DATE.exec(value)?.[1] : undefined;
+  if (day && isDay(day)) return dateLabel(value as string);
   if (Array.isArray(value)) return value.map(shownValue).filter(Boolean).join(", ");
   if (value === true) return t("common.yes", "Yes");
   if (value === false) return t("common.no", "No");
   if (value && typeof value === "object") return JSON.stringify(value);
   return value === null || value === undefined ? "" : plainLink(String(value));
+}
+
+/** Two values to choose from; as written when they would look the same. */
+export function shownPair(first: unknown, second: unknown): [string, string] {
+  const shown: [string, string] = [shownValue(first), shownValue(second)];
+  if (shown[0] !== shown[1]) return shown;
+  if (typeof first === "string" && typeof second === "string") return [first, second];
+  return [JSON.stringify(first), JSON.stringify(second)];
 }
 
 /** The objects that lose a value when a property goes, by name; templates hold no content of the person's. */

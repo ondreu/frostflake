@@ -1088,10 +1088,10 @@ export function browserHost(
     const present = new Set(await store.list());
     return paths.map((path) => ({ path, missing: !present.has(path) }));
   };
-  const dateRules = async (): Promise<DateRules> => ({
-    templates: await templateNotes(store), registry: await readTextFile(store, PROPERTY_TYPES_PATH),
+  const dateRules = async (files: Pick<NoteStore, "readBytes" | "list">): Promise<DateRules> => ({
+    templates: await templateNotes(files), registry: await readTextFile(files, PROPERTY_TYPES_PATH),
   });
-  const sessions = new EditSessions(core, dateRules);
+  const sessions = new EditSessions(core, () => dateRules(store));
   const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   /**
    * The user's edit of a note, or one made for them: the first save of a
@@ -2108,12 +2108,11 @@ export function browserHost(
       const filter = await this.taskFilter!();
       const now = localNow();
       const pad = (value: number) => String(value).padStart(2, "0");
-      // Read before the store is locked for the conversion.
-      const rules = await dateRules();
       let time: string | null = null;
       const made = await convertLine(core, store, {
         id, path: task.path, revision: task.revision, start: task.start_byte, end: task.end_byte,
-        async plan(source, paths) {
+        async plan(source, vault) {
+          const paths = await vault.list();
           const plan = await core.tasks(source, { op: "convert", request: {
             start_byte: task.start_byte, end_byte: task.end_byte, filter,
             type: type ? coreType(type) : null, template, paths,
@@ -2123,6 +2122,8 @@ export function browserHost(
           if (paths.some((path) => sameNameKey(path) === wanted)) throw failed("exists", `${plan.path} is already in this vault.`);
           // Taking the task out is an edit of its note.
           const patch = taskPatch(plan.patch)!;
+          // As they are under the conversion's lock: another tab may just have changed them.
+          const rules = await dateRules(vault);
           const edit = await sessions.stamp(task.path, source, [patch], rules);
           time = edit.time;
           return { path: plan.path, source: await sessions.fill(plan.source, rules), patches: edit.patches };
