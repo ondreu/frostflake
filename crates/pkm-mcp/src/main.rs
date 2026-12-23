@@ -574,6 +574,62 @@ fn move_one_note(vault: &Arc<Vault>, input: MoveNote) -> Result<Result<Value, Va
     }
 }
 
+/// The base text after `edits`, each planned by the apps' base editor over
+/// the result of the ones before it, or the refusal that names the edit.
+fn planned_base(
+    source: &str,
+    edits: Vec<serde_json::Map<String, Value>>,
+) -> Result<String, CallToolResult> {
+    let mut source = source.to_owned();
+    for (index, edit) in edits.into_iter().enumerate() {
+        let planned = pkm_retrieval::bases::ViewEdit::from_json_strict(Value::Object(edit))
+            .and_then(|edit| pkm_retrieval::bases::plan_view_edit(&source, &edit));
+        match planned {
+            Ok(patches) => {
+                for patch in patches.iter().rev() {
+                    source.replace_range(patch.start..patch.end, &patch.replacement);
+                }
+            }
+            Err(message) => {
+                return Err(CallToolResult::structured_error(json!({
+                    "error": "invalid_base",
+                    "message": format!("edits[{index}]: {message}"),
+                })));
+            }
+        }
+    }
+    Ok(source)
+}
+
+/// The one patch that turns `before` into `after`: what they share at each
+/// end stays.
+fn single_patch(before: &str, after: &str) -> pkm_core::transaction::Patch {
+    let mut start = before
+        .bytes()
+        .zip(after.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(start) || !after.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut tail = before[start..]
+        .bytes()
+        .rev()
+        .zip(after[start..].bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(before.len() - tail)
+        || !after.is_char_boundary(after.len() - tail)
+    {
+        tail -= 1;
+    }
+    pkm_core::transaction::Patch {
+        start_byte: start,
+        end_byte: before.len() - tail,
+        replacement: after[start..after.len() - tail].to_owned(),
+    }
+}
+
 /// Adds to every item of a batch outcome that was not applied a `message`
 /// that says why in words and names its path.
 fn explain_items(value: &mut Value) {
@@ -1865,6 +1921,35 @@ struct MoveNote {
     /// An id of your choice for this move; send the same one again to learn
     /// the outcome after an interrupted reply.
     batch_id: Option<String>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateBase {
+    /// Path of the new file, relative to the vault root, ending in .base.
+    /// Its folder must exist and the path must be free.
+    path: String,
+    /// The first view, with the fields edit_base takes (without view, op
+    /// and to). Without it the base shows every note as a table.
+    view: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The whole YAML text instead of `view`, in Obsidian's Bases format.
+    source: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditBase {
+    /// Path of an existing .base file.
+    path: String,
+    /// Revision returned by read_note for the base.
+    expected_revision: String,
+    /// The changes, applied in order and written as one edit. See the tool's
+    /// description for the fields.
+    edits: Vec<serde_json::Map<String, serde_json::Value>>,
+    /// Return the new text and write nothing (works without --allow-write).
+    #[serde(default)]
+    dry_run: bool,
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
@@ -3774,6 +3859,7 @@ impl Server {
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
             tool_router.remove_route("create_canvas");
+            tool_router.remove_route("create_base");
             tool_router.remove_route("edit_mermaid");
             tool_router.remove_route("pin_note");
             tool_router.remove_route("unpin_note");
@@ -6196,6 +6282,144 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Canvas change task failed", None))?;
         self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Create a new base (a .base file in Obsidian's Bases format: a saved table, board, list or calendar over notes), as the apps do. Give view (the fields of edit_base: kind, name, filters, order, sort, groupBy, limit, baseFilters, formulas, displayNames and the rest) or source (the whole YAML); with neither it is a table of every note. It never overwrites: a taken path is refused. Returns the path used, the revision and the text written; query_base shows its rows. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_base(
+        &self,
+        Parameters(input): Parameters<CreateBase>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        if input.view.is_some() && input.source.is_some() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give view or source, not both.",
+            })));
+        }
+        let source = match input.source {
+            Some(source) => source,
+            None => {
+                let mut view = input.view.unwrap_or_default();
+                view.entry("kind").or_insert_with(|| "table".into());
+                view.entry("name").or_insert_with(|| "Table".into());
+                view.entry("order").or_insert_with(|| json!(["file.name"]));
+                view.entry("baseFilters")
+                    .or_insert_with(|| json!({"and": ["file.ext == \"md\""]}));
+                if let Some(key) = ["view", "op", "to"]
+                    .into_iter()
+                    .find(|key| view.contains_key(*key))
+                {
+                    return Ok(CallToolResult::structured_error(json!({
+                        "error": "invalid_request",
+                        "message": format!("view.{key} is for edit_base, not for a new base."),
+                    })));
+                }
+                match planned_base("", vec![view]) {
+                    Ok(source) => source,
+                    Err(refused) => return Ok(refused),
+                }
+            }
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path;
+        let result = tokio::task::spawn_blocking(move || {
+            let receipt = vault.create_base_from(&path, &source)?;
+            Ok::<_, VaultError>(
+                json!({"path": receipt.path, "revision": receipt.revision, "source": source}),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Base create task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Change a saved base (.base), planned by the same editor the apps use: only the lines of the keys you name change; comments, unknown keys and other views keep their bytes. edits is a list applied in order, all written as one or nothing. Each edit: view (index from 0 of the view it is for; default 0); op add (append a view from kind and name), duplicate, delete, or move (with to); kind (table, list, cards, gallery, board, calendar, timeline); name; filters (an expression, or {and|or|not: [..]}; this view's); baseFilters (every view's); order (columns, such as file.name or a property); sort ([[property, ascending]]); groupBy (a property, or {property, ascending}); groupOrder; limit; summaries ({column: name}); columnSize; formulas ({name: source}); displayNames ({property: name}); dateField, endField; coverImage, imageFit. A null value removes a key. Read the base with read_note first; query_base shows the rows. dry_run returns the new text without writing. A write needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_base(
+        &self,
+        Parameters(input): Parameters<EditBase>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run;
+        if !dry_run && !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        if !(1..=16).contains(&input.edits.len()) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "edits holds from 1 to 16 changes.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let note = vault.read_base_source(&input.path)?;
+            if note.revision() != revision {
+                return Err(VaultError::Edit(EditError::StaleRevision {
+                    actual: note.revision(),
+                }));
+            }
+            let before = note.source();
+            let after = match planned_base(before, input.edits) {
+                Ok(after) => after,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            if dry_run || after == before {
+                return Ok(Ok(json!({
+                    "path": input.path,
+                    "dry_run": dry_run,
+                    "changed": after != before,
+                    "revision": revision.to_string(),
+                    "source": after,
+                })));
+            }
+            let receipt = vault.edit_note_patches(
+                &input.path,
+                revision,
+                &[single_patch(before, &after)],
+                input.reason.as_deref(),
+            )?;
+            Ok::<_, VaultError>(Ok(json!({
+                "path": input.path,
+                "dry_run": false,
+                "changed": true,
+                "revision": receipt.note.revision().to_string(),
+                "source": receipt.note.source(),
+            })))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Base edit task failed", None))?;
+        let changed = matches!(&result, Ok(Ok(value)) if value["changed"] == true);
+        let result = match result {
+            Ok(Ok(value)) => Ok(CallToolResult::structured(value)),
+            Ok(Err(refused)) => Ok(refused),
+            Err(error) => vault_result(Err::<Value, _>(error)),
+        };
+        if changed && !dry_run {
+            self.written(result)
+        } else {
+            result
+        }
     }
 
     #[tool(

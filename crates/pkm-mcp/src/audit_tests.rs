@@ -609,3 +609,91 @@ async fn move_note_renames_and_rewrites_links_only() {
         .await;
     assert_eq!(code, "read_only");
 }
+
+#[tokio::test]
+async fn create_base_and_edit_base_keep_every_other_byte() {
+    let fixture = Fixture::new(&[
+        ("Notes/A.md", "---\nstatus: open\n---\n"),
+        ("Views/Keep.md", "x\n"),
+    ]);
+    let mut client = fixture.client(true).await;
+    let made = client
+        .ok(
+            "create_base",
+            json!({"path": "Views/Work.base",
+                   "view": {"name": "Práce", "order": ["file.name", "status"]}}),
+        )
+        .await;
+    assert_eq!(made["path"], "Views/Work.base");
+    assert_eq!(made["source"], fixture.read("Views/Work.base").as_str());
+    let rows = client
+        .ok("query_base", json!({"path": "Views/Work.base"}))
+        .await;
+    assert!(rows.to_string().contains("Notes/A.md"), "{rows}");
+    let code = client
+        .refused_naming(
+            "create_base",
+            json!({"path": "Views/Work.base"}),
+            &["Views/Work.base"],
+        )
+        .await;
+    assert_eq!(code, "exists");
+    for (arguments, name) in [
+        (json!({"path": "Views/B.base", "view": {"colour": 1}}), "colour"),
+        (json!({"path": "Views/B.base", "source": "views: [\n"}), "Views/B.base"),
+        (json!({"path": "Views/B.md"}), "Views/B.md"),
+    ] {
+        client.refused_naming("create_base", arguments, &[name]).await;
+    }
+    assert!(!fixture.root.path().join("Views/B.base").exists());
+
+    // A hand-written base: comments, BOM and CRLF stay.
+    let mine = "\u{feff}# Můj přehled\r\ncustom: 1\r\nviews:\r\n  - type: table\r\n    name: Tabulka # první\r\n    order:\r\n      - file.name\r\n";
+    fixture.write("Views/Mine.base", mine);
+    let rev = revision(mine);
+    let edits = json!([{"view": 0, "limit": 5}]);
+    let preview = client
+        .ok(
+            "edit_base",
+            json!({"path": "Views/Mine.base", "expected_revision": rev, "edits": edits,
+                   "dry_run": true}),
+        )
+        .await;
+    assert_eq!(preview["changed"], true);
+    assert_eq!(fixture.read("Views/Mine.base"), mine);
+    for (arguments, code, name) in [
+        (
+            json!({"path": "Views/Mine.base", "expected_revision": STALE, "edits": edits}),
+            "conflict",
+            "Views/Mine.base",
+        ),
+        (
+            json!({"path": "Views/Mine.base", "expected_revision": rev,
+                   "edits": [{"view": 0, "limit": 5}, {"view": 9, "limit": 1}]}),
+            "invalid_base",
+            "edits[1]",
+        ),
+        (
+            json!({"path": "Views/Mine.base", "expected_revision": rev,
+                   "edits": [{"vieww": 0}]}),
+            "invalid_base",
+            "vieww",
+        ),
+    ] {
+        assert_eq!(
+            client.refused_naming("edit_base", arguments, &[name]).await,
+            code
+        );
+        assert_eq!(fixture.read("Views/Mine.base"), mine);
+    }
+    let done = client
+        .ok(
+            "edit_base",
+            json!({"path": "Views/Mine.base", "expected_revision": rev, "edits": edits}),
+        )
+        .await;
+    let after = fixture.read("Views/Mine.base");
+    assert_eq!(done["revision"], revision(&after).as_str());
+    assert!(after.contains("limit: 5"), "{after:?}");
+    assert_eq!(after.replace("    limit: 5\r\n", ""), mine);
+}
