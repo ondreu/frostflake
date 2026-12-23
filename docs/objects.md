@@ -87,7 +87,7 @@ as a schema change (`pkm-retrieval/src/bulk.rs` plans, the host writes):
 | `split_type` | Makes a new type with the same properties from the objects chosen by `paths`, `tag`, `property` and value, or `folder` |
 | `merge_types` | Objects of `from` become objects of `into`. `mapping` says where each property goes, `add` which are added to `into`; the rest stays in the notes. The template of `from` stays as a further template |
 | `merge_objects` | The text of `other` goes under the text of `keep`, lists are joined, links lead to `keep`, and `other` goes to the trash. Every property that differs is listed until `choices` says `keep` or `other` |
-| `rename_property` | The property `key` is called `to` in every note, template, type and saved view, and in the property registry. A note that has both names refuses the change |
+| `rename_property` | The property `key` is called `to` in every note, template, type and saved view, and in the property registry. The change is refused when any note, template or type already has a property called `to` |
 | `change_kind` | The property holds another kind in the whole vault. A value that reads the same as the new kind is written that way; one that does not fit stays as it is written and is named in the preview |
 | `default_template` | Another template of `type` is the one a new object starts from. The type's own template stays the definition |
 

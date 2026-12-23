@@ -3,11 +3,27 @@
 import { cellText, isBlank, kindOfValue, type ValueKind } from "./base-model.ts";
 import type { Json, PropertyEdit } from "./host";
 
-/** A value as text that reads back as the same value: links keep their brackets, dates their digits. */
-export function copyText(value: Json | undefined): string {
+/**
+ * A value as text that reads back as the same value: links keep their brackets, dates their digits.
+ * A list is its entries between commas; one that would read back as another list is written as JSON.
+ */
+export function copyText(value: Json | undefined, kind: ValueKind = "list"): string {
   if (isBlank(value)) return "";
-  if (Array.isArray(value)) return value.map(copyText).join(", ");
-  return typeof value === "string" ? value : cellText(value);
+  if (!Array.isArray(value)) return typeof value === "string" ? value : cellText(value);
+  const plain = value.map((item) => copyText(item)).join(", ");
+  const read = cellValue(kind === "link" || kind === "tags" ? kind : "list", plain);
+  // A table cell keeps neither a line break nor the backslash of `\|`.
+  if (!/[\r\n]|\\\|/.test(plain) && JSON.stringify(read) === JSON.stringify(value)) return plain;
+  return JSON.stringify(value).replaceAll("|", "\\u007c").replace(/^\[\[/, "[ [");
+}
+
+/** The list that `copyText` wrote as JSON. `[[` starts a link. */
+function listFrom(text: string): Json[] | null {
+  if (!/^\[(?!\[)/.test(text)) return null;
+  try {
+    const list: unknown = JSON.parse(text);
+    return Array.isArray(list) ? list as Json[] : null;
+  } catch { return null; }
 }
 
 /** Entries between commas; one inside `[[ ]]` belongs to the link. */
@@ -38,15 +54,15 @@ export function cellValue(kind: ValueKind, text: string): Json | undefined {
       return Number.isFinite(number) ? number : undefined;
     }
     case "checkbox": return YES.test(plain) ? true : NO.test(plain) ? false : undefined;
-    case "date": return dayFrom(plain.slice(0, /^\d{4}-\d{2}-\d{2}[T ]\d/.test(plain) ? 10 : undefined)) ?? undefined;
+    case "date": return dayFrom(plain) ?? undefined;
     case "datetime": {
       const at = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2})?(.*))?$/.exec(plain);
       const day = at ? dayFrom(at[1]) : dayFrom(plain);
       return day ? at?.[2] ? `${day}T${at[2]}${at[3] ?? ":00"}${at[4] ?? ""}` : day : undefined;
     }
-    case "list": return entries(plain);
-    case "tags": return entries(plain).map((item) => item.replace(/^#/, "")).filter(Boolean);
-    case "link": return plain.includes("[[") ? entries(plain).length > 1 ? entries(plain) : plain : `[[${plain}]]`;
+    case "list": return listFrom(plain) ?? entries(plain);
+    case "tags": return listFrom(plain) ?? entries(plain).map((item) => item.replace(/^#/, "")).filter(Boolean);
+    case "link": return listFrom(plain) ?? (plain.includes("[[") ? entries(plain).length > 1 ? entries(plain) : plain : `[[${plain}]]`);
     case "file": return undefined;
     default: return text;
   }

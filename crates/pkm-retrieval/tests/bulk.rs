@@ -592,6 +592,52 @@ fn a_rename_that_would_lose_or_mix_values_is_refused() {
 }
 
 #[test]
+fn a_rename_to_a_name_used_anywhere_else_is_refused() {
+    let taken = |vault: &BulkVault, to: &str, path: &str| {
+        assert_eq!(
+            refused(vault, &rename("author", to)),
+            ("property_exists", Some(path.into())),
+            "{to}"
+        );
+    };
+    let holder = ("A.md", "---\ntype: Book\nauthor: a\n---\n");
+    // Another note, also one that only names it.
+    taken(
+        &vault(&[holder, ("B.md", "---\nby: b\n---\n")]),
+        "by",
+        "B.md",
+    );
+    taken(
+        &vault(&[holder, ("B.md", "---\nby:\n---\n")]),
+        "by",
+        "B.md",
+    );
+    // Another type, and a further template.
+    taken(&vault(&[holder]), "writer", "Templates/Paper.md");
+    let story = (
+        "Templates/Story.md",
+        "---\ntype: Book\nby: x\nfrostflake:\n  template: Book\n---\n",
+    );
+    taken(&vault(&[holder, story]), "by", "Templates/Story.md");
+    // A note that names it but cannot be read may hold it as well.
+    assert_eq!(
+        refused(
+            &vault(&[holder, ("Broken.md", "---\nby: [\n---\n")]),
+            &rename("author", "by")
+        ),
+        ("unreadable_note", Some("Broken.md".into()))
+    );
+    // The word in a text is no property.
+    assert!(
+        plan(
+            &vault(&[holder, ("B.md", "by: b\n")]),
+            &rename("author", "by")
+        )
+        .is_ok()
+    );
+}
+
+#[test]
 fn values_follow_the_new_kind_or_stay_and_are_named() {
     let notes = [
         ("A.md", "---\npages: \"412\" # thick\n---\nx\n"),
