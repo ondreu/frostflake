@@ -1299,7 +1299,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const objectsWindow = new Window(session);
   await objectsWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
-  assert.equal(await objectsWindow.run("return document.querySelector('.side button.new-obj-arrow') === null"), true, "no types, nothing to choose from");
+  assert.equal(await objectsWindow.run("return document.querySelector('.side button.new-obj-arrow') !== null"), true, "without types the arrow offers the files a notebook can hold");
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
   const setValue = async (selector, value) => {
     const element = await objectsWindow.css(selector);
