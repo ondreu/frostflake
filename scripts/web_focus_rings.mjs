@@ -123,6 +123,19 @@ try {
     }
     await page.context().close();
   }));
+  // The + of the open type stands in its row, clear of the count.
+  const types = { ".frostflake/notebook.json": '{"version":1,"kind":"objects"}', "Books/Dune.md": "---\ntype: Book\n---\n# Dune\n",
+    "Templates/Book.md": "---\ntype: Book\nfrostflake:\n  plural: Books\n---\n" };
+  const { page } = await Rig.open(browser, url, types);
+  await page.locator(".object-item button", { hasText: "Books" }).click();
+  await page.getByRole("button", { name: "Create the Book list" }).click();
+  await page.locator(".object-add").waitFor();
+  const placed = await page.evaluate(() => {
+    const box = (name) => document.querySelector(`.object-item:has(.object-add) ${name}`).getBoundingClientRect();
+    const row = document.querySelector(".object-item:has(.object-add)").getBoundingClientRect(), add = box(".object-add"), count = box(".count");
+    return add.top >= row.top && add.bottom <= row.bottom && add.right <= row.right && add.left >= count.right;
+  });
+  if (!placed) problems.add("the + of a type leaves its row or covers the count");
 } finally { await browser.close(); close(); }
 for (const problem of problems) console.error(`FAIL ${problem}`);
 if (problems.size) process.exit(1);

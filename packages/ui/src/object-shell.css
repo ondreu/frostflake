@@ -21,7 +21,10 @@ dialog.object-dialog .seg { margin: var(--space-3) 0; }
 }
 .object-item { position: relative; }
 .object-add { position: absolute; inset-block: 0; inset-inline-end: var(--space-1); margin-block: auto; width: 26px; height: 26px; min-height: 0; color: var(--color-accent-ink); }
-@media (min-width: 821px) { .object-item:has(.object-add) .count { margin-inline-end: var(--space-7); } }
+@media (min-width: 821px) {
+  .object-item:has(.object-add) .count { margin-inline-end: var(--space-7); }
+  .object-item .icobtn.object-add { width: 22px; min-width: 0; height: 22px; min-height: 0 !important; padding: 0; border-radius: var(--radius-subtle); }
+}
 .object-new-type { color: var(--color-accent-ink); }
 .objects-fold { margin-top: var(--space-2); }
 .objects-fold > summary { display: flex; align-items: center; gap: var(--space-3); min-height: var(--row-height); padding-inline: var(--row-pad); color: var(--color-text-muted); border-radius: var(--radius-control); cursor: pointer; list-style: none; }
