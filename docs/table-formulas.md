@@ -105,6 +105,18 @@ table's columns or last row is `#REF!`; a short row's missing cells inside
 the table's width are empty. `[@…]` in a header cell cannot occur (header
 cells hold no formulas).
 
+### What moves a reference
+
+| Change in the grid | References |
+|---|---|
+| Insert, delete or move a row or column, keep a sort | every formula of that sheet follows the cells it read; a deleted cell becomes `#REF!` |
+| Drag a selection to another place | formulas that read the moved cells follow them; the moved formulas follow only cells that moved with them |
+| Fill handle, Fill down, duplicate, Ctrl+Enter over a range | the copy is shifted by its distance (`=B2*C2` becomes `=B3*C3`) |
+
+There is no `$`, so a filled formula cannot hold on to one cell. Formulas in
+other sheets of the note that read this one with `'Sheet'!B2` are not
+rewritten. Row 1 holds names, so an `=` there is text.
+
 ## Grammar (EBNF)
 
 Whitespace (space, tab, no-break space) may appear between tokens.
@@ -295,11 +307,15 @@ byte-identical. A formula that does not parse is left alone entirely
   survivors); a range whose every cell is deleted becomes `#REF!`.
   A whole-column reference to the deleted column becomes `#REF!`;
   one spanning it shrinks.
-- **Move / sort**: every reference is remapped to its cell's new
-  address, so a formula moved with its row keeps reading the same
-  cells, and a range keeps naming the same cells (its corners are
-  re-normalized). Sort remaps by the same permutation that reorders
-  the rows.
+- **Move**: a reference to one cell follows it. A range follows its
+  block: a line moved within it stays in it, one moved out leaves it,
+  and one moved in between its lines joins it.
+- **Sort**: a reference to one cell follows it. A range whose lines are
+  still side by side after the sort follows them; one whose lines were
+  sorted apart is left as it was, as in a spreadsheet, and so names the
+  cells now in that place.
+- A range that begins in the header row keeps that corner through every
+  row edit; only its other end moves.
 
 `[Name]` and `[@Name]` are never rewritten: they follow their header
 and row by name through every structural edit, which is why they
@@ -309,7 +325,9 @@ header still breaks them (`#REF!`).
 ## Fill down, duplicate, and set alignment
 
 Two further `plan_table_edit` operations copy cells, and one rewrites
-the delimiter row:
+the delimiter row. These act on Markdown tables, which hold plain text; the
+CSV grid writes its own cells and shifts the references of a copy
+("What moves a reference" above):
 
 - **Fill down** (`FillDown { column, from_row, to_row }`): every body
   row from `from_row` down to `to_row` receives the source cell's

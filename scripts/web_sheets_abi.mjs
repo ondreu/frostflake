@@ -122,6 +122,18 @@ const blockPatch = JSON.parse(decode(blockEditBytes));
 const editedNote = note.slice(0, blockPatch.start_byte) + blockPatch.replacement + note.slice(blockPatch.end_byte);
 assert.equal(editedNote, note.replace("Pump,2", "Pump,=2*3"));
 assert.deepEqual(JSON.parse(decode(call("pkm_csv_block", editedNote, JSON.stringify({ index: 0 }))[1])).values, [[null, null], [null, "6"]]);
+// A whole CSV file, without an index: a block of cells in one write, and rows that move formulas with them.
+const file = "\ufeffItem;Qty;Total\r\nPump;2;=B2*2\r\nFan;3;=B3*2\r\n";
+const fileEdit = (source, edit) => {
+  const [code, out] = call("pkm_csv_block_edit", source, JSON.stringify({ edit }));
+  assert.equal(code, 0, JSON.stringify(edit));
+  const patch = JSON.parse(decode(out)), data = new TextEncoder().encode(source);
+  return keepBom.decode(data.subarray(0, patch.start_byte)) + patch.replacement + keepBom.decode(data.subarray(patch.end_byte));
+};
+assert.equal(fileEdit(file, { op: "set_cells", cells: [{ row: 1, column: 1, value: "7" }, { row: 2, column: 1, value: "8" }] }),
+  file.replace("Pump;2", "Pump;7").replace("Fan;3", "Fan;8"));
+assert.equal(fileEdit(file, { op: "insert_row", row: 2, values: ["", "", ""] }).includes("Fan;3;=B4*2\r\n"), true, "a formula follows its row");
+assert.equal(fileEdit(file, { op: "insert_column", column: 1 }).includes("Pump;;2;=C2*2\r\n"), true, "and its column");
 const table = "| Name | Qty |\n| --- | --- |\n| Pump | 6 |\n";
 const [wrapCode, wrapBytes] = call("pkm_table_to_csv_block", table, JSON.stringify({ start: 0, end: table.length, info: "csv" }));
 assert.equal(wrapCode, 0);

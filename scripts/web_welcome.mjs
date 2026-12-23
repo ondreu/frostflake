@@ -458,6 +458,8 @@ try {
           assert.match(await primary.textContent(), /Start fresh, with objects or your own folders\./, `${name}: plain explanation`);
           assert.equal(await create.getByRole("button", { name: "Open a folder", exact: true }).count(), 1, `${name}: secondary action`);
           assert.equal(await create.locator(".welcome-profile, .welcome-slider").count(), 0, `${name}: no presets or sliders`);
+          // The mark is set in the frame after the screen is drawn.
+          await page.waitForFunction(() => performance.getEntriesByName("ff:welcome:interactive").length > 0, null, { timeout: 15000 });
           const before = await create.evaluate(() => ({
             interactive: performance.getEntriesByName("ff:welcome:interactive")[0]?.startTime ?? null,
             seen: window.__ffWelcomeAt ?? null,

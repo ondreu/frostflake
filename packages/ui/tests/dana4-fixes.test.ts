@@ -15,10 +15,10 @@ const capture = (text: string, re: RegExp, label: string): RegExpExecArray => {
 
 test("N3: Escape on a grid cell cannot close the full-screen table", () => {
   const grid = src("markdown-grid.tsx");
-  const escape = capture(grid, /if \(event\.key === "Escape"\) \{([^{}]*)\}/, "cell Escape branch");
+  const escape = capture(grid.slice(grid.indexOf("function key(event")), /if \(event\.key === "Escape"\) \{([^{}]*)\}/, "cell Escape branch");
   expectMatch(escape[1], /stopPropagation\(\)/, "the cell consumes Escape before the dialog");
   // The CellBar already protects Escape; its behaviour must stay.
-  expectMatch(src("grid-controls.tsx"), /event\.key !== "Escape"[\s\S]{0,200}stopPropagation\(\)/, "Cell bar Escape stays protected");
+  expectMatch(grid, /function fieldKey[\s\S]*?if \(event\.key === "Escape"\) \{\s*take\(\);\s*cancelDraft\(\)/, "Cell bar Escape stays protected");
 });
 
 test("N7: Recently deleted closes the live Settings panel before showing Trash", () => {
