@@ -478,7 +478,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const pendingCursor = useRef<number | undefined>(undefined);
   const [creating, setCreating] = useState<{ type: string | null; template?: string } | null>(null);
   /** The rename/move or delete dialog for the open note, or closed. */
-  const [organising, setOrganising] = useState<"rename" | "delete" | null>(null);
+  // Which note is renamed or deleted; its dialog shows over that very note only.
+  const [organising, setOrganising] = useState<{ what: "rename" | "delete"; path: string } | null>(null);
+  /** The note that was read last, also before it is drawn. */
+  const loadedPath = useRef<string | null>(null);
 
   /** Counts the calls for the find bar; 0 is closed. */
   const [finding, setFinding] = useState(0);
@@ -916,6 +919,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       const current = await readLatest(notePath);
       if (id !== request.current) return;
       setNote(current);
+      loadedPath.current = current.path;
       if (options) recordNoteOpen(vaultKey, current.path);
       setAttachment(null);
       setMissingNote(null);
@@ -1339,7 +1343,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }] : []),
     ...(canWrite && host.moveNote && !isDefinition ? [{
       id: "rename-move", label: t("note.renameMove", "Rename or move…"), icon: "file" as const,
-      onSelect: () => setOrganising("rename"),
+      onSelect: () => setOrganising({ what: "rename", path: note.path }),
     }] : []),
     ...(canWrite && objectShell && !isTemplate && host.previewTypeChange && /\.md$/i.test(note.path) ? [{
       id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects" as const,
@@ -1351,7 +1355,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }] : []),
     ...(canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) ? [{
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
-      onSelect: () => setOrganising("delete"),
+      onSelect: () => setOrganising({ what: "delete", path: note.path }),
     }] : []),
   ] : shownAttachment ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
@@ -1469,7 +1473,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const organise = (path: string, id: string, what: "rename" | "delete") => () => {
       const tab = workspace.tabs.find((entry) => entry.id === id);
       settingsBridge.current.close?.();
-      void (note?.path === path && noteShown ? Promise.resolve() : tab ? restoreTab(tab) : openPath(path)).then(() => setOrganising(what));
+      if (note?.path === path && noteShown) { setOrganising({ what, path }); return; }
+      loadedPath.current = null;
+      // A note that is gone does not open; the dialog must not fall on the one shown before.
+      void (tab ? restoreTab(tab) : openPath(path)).then(() => { if (loadedPath.current === path) setOrganising({ what, path }); });
     };
     appMenu.current = {
       empty: () => {
@@ -1490,7 +1497,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }).catch((error) => setStatus(errorMessage(error))),
       tab: ({ id, path }) => {
         const type = objectShell && objects.types.some((entry) => entry.template === path);
-        const can = canWrite && !busy && canRename(path) && !type;
+        const can = canWrite && !busy && canRename(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
         return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote && /\.md$/i.test(path) ? organise(path, id, "delete") : undefined };
       },
       say: setStatus,
@@ -1737,7 +1744,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
-                      setOrganising("rename");
+                      setOrganising({ what: "rename", path: note.path });
                     }}>{t("note.renameMove", "Rename or move…")}</button>}
                   {canWrite && objectShell && !isTemplate && host.previewTypeChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     data-change-type onClick={(event) => {
@@ -1755,7 +1762,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
-                      setOrganising("delete");
+                      setOrganising({ what: "delete", path: note.path });
                     }}>{t("note.deleteTitle", "Delete this note…")}</button>}
                 </div>
               </details>
@@ -1925,7 +1932,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               });
             }} /></Suspense>}
           {mobile && editedType && (typePanelOn || !base) && <Popover label={t("objects.editType", "Edit type")} title={t("objects.editType", "Edit type")} sheet onClose={() => setTypeOpen(null)}>{typePanel()}</Popover>}
-          {organising === "rename" && note && canWrite && host.moveNote && (
+          {organising?.what === "rename" && note?.path === organising.path && canWrite && host.moveNote && (
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
               onMoved={(moved, from) => {
                 setOrganising(null);
@@ -1936,7 +1943,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
               }} />
           )}
-          {organising === "delete" && note && canWrite && host.deleteNote && (
+          {organising?.what === "delete" && note?.path === organising.path && canWrite && host.deleteNote && (
             <DeleteNoteDialog host={host} note={note} onClose={() => setOrganising(null)}
               onDeleted={(path, broken, trashPath) => {
                 setOrganising(null);

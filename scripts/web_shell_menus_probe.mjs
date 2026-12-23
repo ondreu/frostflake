@@ -75,10 +75,11 @@ const shot = async (page, name) => { if (shots) await page.screenshot({ path: jo
 /** A check that failed half way may have left the panel closed; the next one is not about that. */
 const sideOpen = async (page) => {
   await page.locator('nav[aria-label="Files"]').waitFor({ state: "attached" });
-  await page.waitForTimeout(100);
-  if (await page.locator('nav[aria-label="Files"]').isVisible()) return;
-  await page.locator("button.side-control").click();
+  const control = page.locator("button.side-control");
+  if (await control.getAttribute("aria-expanded") !== "true") await control.click();
   await page.locator('nav[aria-label="Files"]').waitFor();
+  // The panel glides in; a row is clicked once it stands still.
+  await page.waitForFunction(() => document.getAnimations().every((one) => one.playState !== "running" || one.effect?.getTiming().iterations === Infinity));
 };
 const openNote = async (page, path) => {
   await page.keyboard.press("Escape");
@@ -429,6 +430,40 @@ await check("right click on a tab: rename and delete work, also with the left pa
   await page.keyboard.press("Escape");
   await page.locator("button.side-control").click();
 });
+await check("right click on a tab: rename and delete never fall on the note shown before", async () => {
+  const page = await open();
+  try {
+    const menu = page.locator(".app-context-menu");
+    const inNewTab = async (path) => {
+      await sideOpen(page);
+      await page.locator(".workspace-new-tab").click();
+      await page.locator(`[data-explorer-note="${path}"]`).click();
+      await page.locator(`[data-workspace-tab="file:${path}"]`).waitFor();
+    };
+    const tabMenu = async (path) => {
+      const control = page.locator("button.side-control");
+      if (await control.getAttribute("aria-expanded") === "true") await control.click();
+      await page.locator(`[data-workspace-tab="file:${path}"]`).click({ button: "right" });
+      await menu.waitFor();
+    };
+    await page.evaluate(() => window.pkmSpike.store.put("Plants.base", new TextEncoder().encode("views:\n  - type: table\n    name: Table\n")));
+    await page.reload();
+    await openNote(page, "Garden plan.md");
+    await inNewTab("Plants.base");
+    await tabMenu("Plants.base");
+    assert.equal(await menu.locator('[data-menu-command="rename"], [data-menu-command="delete"]').count(), 0, "a base is not renamed through the note before it");
+    await page.keyboard.press("Escape");
+    // A note that another device deleted, its tab still open.
+    await inNewTab("Seed list.md");
+    await page.locator('[data-workspace-tab="file:Garden plan.md"]').click();
+    await page.locator(".ProseMirror:visible", { hasText: "Sow the beans" }).waitFor();
+    await tabMenu("Seed list.md");
+    await page.evaluate(() => window.pkmSpike.store.remove("Seed list.md"));
+    await menu.locator('[data-menu-command="delete"]').click();
+    await page.waitForTimeout(1200);
+    assert.equal(await page.locator("dialog[open]").count(), 0, "no dialog for another note");
+  } finally { await page.context().close(); }
+});
 await check("right click on an empty place: new, today, search, settings; on a button nothing", async () => {
   await openNote(page, "Seed list.md");
   await page.keyboard.press("Escape");
@@ -450,7 +485,7 @@ await check("right click on an empty place: new, today, search, settings; on a b
 });
 await check("right click in a field: paste reaches the app, and a dialog has the app's menu too", async () => {
   await page.evaluate(() => navigator.clipboard.writeText("Shed"));
-  await page.locator('[data-workspace-tab="file:Seed list.md"]').click();
+  await openNote(page, "Seed list.md");
   await page.locator("button.side-control").click();
   await rightOn(page.locator('[data-workspace-tab="file:Seed list.md"]'));
   await command("rename").click();
@@ -467,6 +502,7 @@ await check("right click in a field: paste reaches the app, and a dialog has the
 
 // ---- Daily -----------------------------------------------------------------
 await check("Daily: Editor and Outliner only; the strip goes on by one day and names the month", async () => {
+  await sideOpen(page);
   await page.locator('.side button[aria-label="Daily"], .side .row:has-text("Daily")').first().click();
   const daily = page.locator(".date-strip").first();
   await daily.waitFor();
