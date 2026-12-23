@@ -1006,8 +1006,9 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   .block-tools { left: -18px; }
   .block-grip { width: 16px; }
 }
-/* The grip is as tall as a finger there: its middle stands at the first line. */
-.phone-shell .block-tools { top: -10px; }
+/* The grip is as tall as a finger there: its middle stands at the middle of the first line. */
+.phone-shell .block-tools { top: 0; height: 1lh; align-items: center; }
+.phone-shell .unit[data-unit="task"] > .block-controls > .block-tools { top: 14px; }
 
 /* Ambient snowfall: decorative, behind the quick access content. */
 .graph-snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; opacity: .65; }
