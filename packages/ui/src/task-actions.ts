@@ -2,7 +2,7 @@ import { invertPatches } from "./history.ts";
 import type { ConvertedTask, NoteHost, Patch, TaskFields, TaskPatchWire, VaultTask } from "./host";
 import { t } from "./i18n.ts";
 import { newId } from "./id.ts";
-import { addDays, findTask, foldCompletion, localDate, newTaskId, noteName, statusInfo, taskWords, type EditOutcome } from "./tasks-model.ts";
+import { addDays, findTask, foldCompletion, localDate, newTaskId, noteName, statusInfo, statusOf, taskWords, type EditOutcome } from "./tasks-model.ts";
 
 // Everything the app can do to a task, once, for the notes, the overview,
 // query results and the edit window. The core plans every change; it is
@@ -183,6 +183,23 @@ export class TaskActions {
       : kind === "cancelled" ? t("tasks.saidCancelled", "Task cancelled.")
         : kind === "open" ? t("tasks.saidReopened", "Task reopened.") : t("tasks.saidStatus", "Status: {status}.", { status: label });
     return this.run(said, () => this.change(task, { status }));
+  }
+
+  /**
+   * Writes one status mark into an ordinary checkbox of a note that is shown here but not open:
+   * at the version it was read at, or not at all.
+   */
+  setMark(path: string, revision: string, offset: number, from: string, to: string): Promise<EditOutcome> {
+    if (from === to) return Promise.resolve("unchanged");
+    const said = t("tasks.saidStatus", "Status: {status}.", { status: statusInfo(statusOf(to)).label });
+    const at = { startByte: offset, endByte: offset + 1 };
+    return this.run(said, async () => {
+      const { host } = this;
+      const changed = (note: string) => this.writer.changed(note);
+      const saved = await host.editNote({ path, revision, patches: [{ ...at, replacement: to }] });
+      changed(path);
+      return { outcome: "saved", undo: () => undoEdit(host, path, saved.revision, [{ ...at, replacement: from }], changed) };
+    });
   }
 
   /** To tomorrow. */

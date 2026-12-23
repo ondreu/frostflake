@@ -134,7 +134,9 @@ fn a_task_toggles_with_one_byte() {
     // Not tasks: no space after the box, or another character inside.
     for source in [
         "- [ ]x\n",
-        "- [-] maybe\n",
+        "- [1] a citation\n",
+        "- [^] a footnote's start\n",
+        "- [é] two bytes\n",
         "- [link](x)\n",
         "[ ] not a list\n",
     ] {
@@ -142,6 +144,25 @@ fn a_task_toggles_with_one_byte() {
             blocks(source).iter().all(|unit| unit.task.is_none()),
             "{source:?}"
         );
+    }
+}
+
+#[test]
+fn any_status_mark_is_a_checkbox_and_only_x_is_checked() {
+    for (source, mark) in [
+        ("- [/] in progress\n", '/'),
+        ("  * [-] cancelled\r\n", '-'),
+        ("1. [?] a question\n", '?'),
+        ("- [h]\n", 'h'),
+    ] {
+        let unit = blocks(source)[0].clone();
+        let task = unit.task.unwrap_or_else(|| panic!("no checkbox in {source:?}"));
+        assert_eq!((task.mark, task.checked), (mark, false), "{source:?}");
+        assert!(!content(source, &unit).contains('['), "{source:?}: the box is not its text");
+        let (at, byte) = toggle_task(task);
+        let mut toggled = source.to_owned();
+        toggled.replace_range(at..at + 1, byte);
+        assert!(blocks(&toggled)[0].task.unwrap().checked, "{toggled:?}");
     }
 }
 
@@ -299,7 +320,7 @@ fn the_json_form_names_every_unit_with_its_hash() {
     let expected = format!(
         "[{{\"kind\":\"heading\",\"start\":0,\"end\":8,\"content_start\":2,\"content_end\":6,\"level\":1,\"ordered\":false,\"task\":null,\"hash\":\"{}\"}},\
 {{\"kind\":\"blank\",\"start\":8,\"end\":10,\"content_start\":8,\"content_end\":8,\"level\":0,\"ordered\":false,\"task\":null,\"hash\":\"{}\"}},\
-{{\"kind\":\"list_item\",\"start\":10,\"end\":22,\"content_start\":16,\"content_end\":20,\"level\":0,\"ordered\":false,\"task\":{{\"offset\":13,\"checked\":true}},\"hash\":\"{}\"}}]",
+{{\"kind\":\"list_item\",\"start\":10,\"end\":22,\"content_start\":16,\"content_end\":20,\"level\":0,\"ordered\":false,\"task\":{{\"offset\":13,\"checked\":true,\"mark\":\"x\"}},\"hash\":\"{}\"}}]",
         hash("# Plan\r\n"),
         hash("\r\n"),
         hash("- [x] done\r\n"),

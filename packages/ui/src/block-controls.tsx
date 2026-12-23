@@ -10,6 +10,7 @@ const transforms: { kind: BlockKindTarget; key: string; label: string }[] = [
   { kind: { heading: 1 }, key: "heading:1", label: t("block.heading1", "Heading 1") },
   { kind: { heading: 2 }, key: "heading:2", label: t("block.heading2", "Heading 2") },
   { kind: { heading: 3 }, key: "heading:3", label: t("block.heading3", "Heading 3") },
+  { kind: { heading: 4 }, key: "heading:4", label: t("block.heading4", "Heading 4") },
   { kind: "bulletList", key: "bulletList", label: t("block.bullets", "Bulleted list") },
   { kind: "numberedList", key: "numberedList", label: t("block.numbers", "Numbered list") },
   { kind: "task", key: "task", label: t("block.checkbox", "Checkbox") },
@@ -32,7 +33,6 @@ type Props = {
   onClearFormatting?: () => void;
   onHeight?: (height: number) => void;
   onDrag: (event: DragEvent) => void;
-  onDragEnd: () => void;
 };
 
 /**
@@ -40,7 +40,7 @@ type Props = {
  * always reachable by keyboard) that drags the block and opens a short menu.
  * The menu also provides the full keyboard path for a move.
  */
-export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag, onDragEnd }: Props) {
+export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag }: Props) {
   const grip = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -130,7 +130,7 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
     <div className="block-tools" contentEditable={false}>
       <button ref={grip} type="button" className="block-grip" aria-label={t("block.options", "Block options")}
         title={t("block.handle", "Drag to move, click for options")}
-        aria-haspopup="menu" aria-expanded={open} draggable="true" onDragStart={onDrag} onDragEnd={onDragEnd}
+        aria-haspopup="menu" aria-expanded={open} draggable="true" onDragStart={onDrag}
         onClick={() => (open ? close() : setOpen(true))}><Icon name="grip" /></button>
       {open && <div ref={menu} className="block-menu" role="menu" aria-label={t("block.options", "Block options")}
         style={at ? { left: at.left, top: at.top } : { visibility: "hidden" }} onKeyDown={keys}>

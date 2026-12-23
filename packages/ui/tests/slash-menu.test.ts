@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, mentionRows, moveIndex, slashQuery,
 } from "../src/slash-menu.ts";
 
 /** The ids of the items a query offers, in menu order. */
 const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
-  assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Templates", "Agents"]);
-  assert.equal(SLASH_ITEMS.length, 17);
+  assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Dates", "Templates", "Agents"]);
+  assert.equal(SLASH_ITEMS.length, 28);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -20,15 +20,16 @@ test("every item belongs to a declared group and carries an icon and description
 
 test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
-    "h1", "h2", "h3", "quote", "divider",
+    "h1", "h2", "h3", "h4", "quote", "divider",
     "bulleted", "numbered", "task", "checkbox",
-    "code", "table", "mermaid", "math", "drawing", "canvas", "base", "template",
+    "code", "table", "mermaid", "math", "drawing", "canvas", "base",
+    "today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "date", "template",
   ]);
 });
 
 test("filtering is case-insensitive and keeps the menu order", () => {
-  assert.deepEqual(ids(""), SLASH_ITEMS.map((item) => item.id));
-  assert.deepEqual(ids("HEAD"), ["h1", "h2", "h3"]);
+  assert.deepEqual(ids(""), SLASH_ITEMS.filter((item) => !item.named).map((item) => item.id));
+  assert.deepEqual(ids("HEAD"), ["h1", "h2", "h3", "h4"]);
   assert.deepEqual(ids("ta"), ["task", "table"]);
   assert.deepEqual(ids("co"), ["code", "table"]);
   assert.deepEqual(ids("zzz"), []);
@@ -36,7 +37,7 @@ test("filtering is case-insensitive and keeps the menu order", () => {
 
 test("filtering matches the label, the id and the keywords of an item", () => {
   assert.deepEqual(ids("h2"), ["h2"]);
-  assert.deepEqual(ids("heading"), ["h1", "h2", "h3"]);
+  assert.deepEqual(ids("heading"), ["h1", "h2", "h3", "h4"]);
   assert.deepEqual(ids("check"), ["checkbox"]);
   assert.deepEqual(ids("diagram"), ["mermaid", "drawing"]);
   assert.deepEqual(ids("formula"), ["math"]);
@@ -44,14 +45,15 @@ test("filtering matches the label, the id and the keywords of an item", () => {
 
 test("every item inserts exactly its Markdown, and code takes its language", () => {
   const expected = new Map([
-    ["h1", "# "], ["h2", "## "], ["h3", "### "],
+    ["h1", "# "], ["h2", "## "], ["h3", "### "], ["h4", "#### "],
     ["quote", "> "], ["divider", "---"],
     ["bulleted", "- "], ["numbered", "1. "], ["task", ""], ["checkbox", "- [ ] "],
     ["table", "|  |  |  |\n| --- | --- | --- |\n|  |  |  |"],
-    ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n\n$$" ],
+    ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n$$" ],
     ["base", ""],
   ]);
   for (const item of SLASH_ITEMS) {
+    if (item.group === "Dates") { assert.equal(insertFor(item), "", "a date is written when it is chosen"); continue; }
     if (item.id === "code" || item.id === "template" || item.id === "drawing" || item.id === "canvas") continue;
     assert.equal(insertFor(item), expected.get(item.id), `${item.id} Markdown`);
   }
@@ -122,4 +124,39 @@ test("Base sits with the other embeds and opens a picker with New base first (ed
   assert.equal(choices[0].name, "New base");
   assert.deepEqual(baseChoices(["Views/Tasks.base", "All.base"], "task").map((choice) => choice.path), [null, "Views/Tasks.base"]);
   assert.equal(baseEmbed("Views/Tasks.base"), "![[Views/Tasks.base]]");
+});
+
+test("the checkbox and the code block have icons of their own, and every item one that is drawn", async () => {
+  const { readFileSync } = await import("node:fs");
+  const drawn = readFileSync(new URL("../src/icons.tsx", import.meta.url), "utf8");
+  const icon = (id) => SLASH_ITEMS.find((item) => item.id === id)?.icon;
+  assert.equal(icon("code"), "code");
+  assert.equal(icon("checkbox"), "checkbox");
+  assert.notEqual(icon("checkbox"), icon("task"));
+  for (const item of SLASH_ITEMS) assert.match(drawn, new RegExp(`^  "?${item.icon}"?: "`, "m"), `${item.id} has a drawn icon`);
+});
+
+test("a new math block has no blank line in it, which would end it", () => {
+  assert.doesNotMatch(insertFor(SLASH_ITEMS.find((item) => item.id === "math")!), /\n\s*\n/);
+});
+
+test("today, tomorrow and a weekday name one day each; a weekday is the next one, never today", () => {
+  const saturday = new Date(2026, 11, 26, 23, 30);
+  assert.deepEqual(["today", "tomorrow", "sunday", "monday", "friday", "saturday"].map((id) => itemDay(id, saturday)),
+    ["2026-12-26", "2026-12-27", "2026-12-27", "2026-12-28", "2027-01-01", "2027-01-02"]);
+  assert.equal(itemDay("date", saturday), null, "a chosen date is asked for");
+  assert.equal(itemDay("h1", saturday), null);
+  assert.deepEqual(ids("mon"), ["monday"]);
+  assert.deepEqual(ids("tom"), ["tomorrow"]);
+  assert.ok(ids("date").includes("date"));
+});
+
+test("@ offers a new object first, @+ only that, and Enter still takes the note that was typed for", () => {
+  const paths = ["Alpha.md", "Work/Beta.md", "photo.png"];
+  assert.deepEqual(mentionRows(paths, "", true), [{ path: null, name: "" }, { path: "Alpha.md" }, { path: "Work/Beta.md" }]);
+  assert.deepEqual(mentionRows(paths, "+Gam", true), [{ path: null, name: "Gam" }]);
+  assert.deepEqual(mentionRows(paths, "bet", true), [{ path: null, name: "bet" }, { path: "Work/Beta.md" }]);
+  assert.deepEqual(mentionRows(paths, "bet", false), [{ path: "Work/Beta.md" }]);
+  const first = (query) => firstMention(mentionRows(paths, query, true), query);
+  assert.deepEqual([first(""), first("bet"), first("zzz"), first("+bet")], [0, 1, 0, 0]);
 });

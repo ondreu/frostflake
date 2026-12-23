@@ -17,6 +17,9 @@
 .embed-bar.inline { position: static; padding: 0; background: none; box-shadow: none; opacity: 1; pointer-events: auto; }
 .embed-bar.inline .icobtn, .file-row > .icobtn, .pdf-steps .icobtn { color: var(--color-text-muted); }
 :is(.note-table, .media-resize):is(:hover, :focus-within) > .embed-bar, .embed-bar:is([data-open], :focus-within) { opacity: 1; pointer-events: auto; }
+.embed-framed { position: relative; }
+.embed-framed:is(:hover, :focus-within) > .embed-bar { opacity: 1; pointer-events: auto; }
+.embed-framed:has(> :is(.embed-note, .base-embed)) > .embed-bar { inset: 0 0 auto auto; }
 .media-resize[data-resizing] > .embed-bar { opacity: 0; }
 .media-resize[data-small] > .embed-bar { inset: 0 auto auto calc(100% + 18px); }
 .media-resize[data-small] > .embed-bar::after { content: ""; position: absolute; inset: 0 100% 0 auto; width: 18px; }
@@ -72,6 +75,9 @@
 .file-text small[role="alert"], .pdf-embed > small, .note-image > small { color: var(--color-danger); }
 .file-text > b, .file-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .file-name { display: block; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--color-text); font: 600 var(--type-ui)/1.4 var(--font-ui); text-align: start; }
+.file-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--color-text-muted); font-size: var(--type-ui); line-height: 1.45; }
+.embed-check { display: flex; align-items: flex-start; gap: var(--space-2); }
+.embed-check > .tstatus { height: 1lh; }
 .file-name:hover { background: none; filter: none; text-decoration: underline; }
 .file-row > .icobtn, .pdf-steps .icobtn { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; box-shadow: none; }
 .file-row > .icobtn:hover { background: var(--color-surface-3); filter: none; }
@@ -134,8 +140,11 @@
 /* Words stay whole; a table too wide for the note scrolls. */
 .note-table :is(td, th) { position: relative; min-width: 64px; background: transparent; overflow-wrap: break-word; word-break: normal; }
 .note-table :is(td, th)[data-marked] { background: var(--color-accent-soft); }
-.note-table [data-drop="row"] { box-shadow: inset 0 2px var(--color-accent-ink); }
-.note-table [data-drop="column"] { box-shadow: inset 2px 0 var(--color-accent-ink); }
+/* Where a dragged row or column lands: the edge of one row or column, in a note's table and in the Grid. */
+[data-drop="row-before"] { box-shadow: inset 0 2px var(--color-accent-ink); }
+[data-drop="row-after"] { box-shadow: inset 0 -2px var(--color-accent-ink); }
+[data-drop="column-before"] { box-shadow: inset 2px 0 var(--color-accent-ink); }
+[data-drop="column-after"] { box-shadow: inset -2px 0 var(--color-accent-ink); }
 .note-table :is(td, th) { white-space: pre-wrap; }
 .note-table :is(td, th)[data-editing] { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .cell-text { outline: none; white-space: pre-wrap; }
