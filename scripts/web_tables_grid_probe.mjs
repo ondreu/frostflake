@@ -138,10 +138,12 @@ async function evidenceJourney(page, name, device, excelRequests) {
       for (const label of ["Clipboard formats", "Cells"]) {
         assert.ok(await shown(toolbar.locator(`summary[aria-label="${label}"]`)), `${label} moves onto the wider toolbar`);
       }
-      for (const label of ["Freeze first column", "Range", "Edit", "Conditional formatting…", "Import CSV or XLSX…"]) {
+      for (const label of ["Freeze above and left", "Range", "Conditional formatting…", "Import CSV or XLSX…"]) {
         assert.ok(await shown(toolbar.getByRole("button", { name: label, exact: true })), `${label} is a direct toolbar action`);
       }
-      const freeze = toolbar.getByRole("button", { name: "Freeze first column", exact: true });
+      assert.equal(await toolbar.getByRole("button", { name: "Edit", exact: true }).count(), 0, "a cell is edited by typing in it");
+      await panel.locator('[data-grid-cell="B2"]').click();
+      const freeze = toolbar.getByRole("button", { name: /^(Freeze above and left|Unfreeze)$/ });
       await freeze.click();
       assert.equal(await freeze.getAttribute("aria-pressed"), "true");
       await freeze.click();
@@ -573,8 +575,7 @@ try {
           `a long value keeps the default column width (got ${defaultWidth?.width})`);
         await polishGrid.locator('[data-grid-cell="A2"]').click();
         if (device === "phone") {
-          await polishDialog.locator('summary[aria-label="More"]').click();
-          await polishDialog.getByRole("button", { name: "Edit", exact: true }).click();
+          await polishDialog.getByRole("button", { name: "Open in pop-out editor", exact: true }).click();
         } else {
           await page.keyboard.press("F2");
         }

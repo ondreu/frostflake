@@ -1,5 +1,6 @@
 // Sheet helpers without React. Self-contained so `node --test` runs it.
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth.ts";
+import { numeric } from "./grid-parity.ts";
 
 /** Whether a path is a sheet (a CSV or TSV file) the grid shows; the core detects the delimiter. */
 export function isSheet(path: string): boolean {
@@ -109,7 +110,8 @@ export function suggestGrid(value: string, caret: number, context: GridSuggestCo
     }));
   }
   const typed = value.trim().toLowerCase();
-  if (!typed) return [];
+  // Enter picks the first one: a typed 2 must not become the 20 above it, nor a formula another one.
+  if (!typed || typed.startsWith("=") || numeric(typed) !== null) return [];
   return values
     .filter((item) => item.toLowerCase().startsWith(typed) && item.toLowerCase() !== typed)
     .slice(0, MAX_SUGGESTIONS)

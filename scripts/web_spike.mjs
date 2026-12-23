@@ -3680,7 +3680,7 @@ async function createImport(kind, url) {
     });
     await page.reload();
     await page.locator('nav[aria-label="Files"]').waitFor();
-    await page.locator('button[title="Media note.md"]').click();
+    await page.locator('nav[aria-label="Files"] button[title="Media note.md"]').click();
     // The loop above embedded loop1..10 PDFs in the previous note, and the
     // preview still holds them while this note loads; scope the waits to
     // this note's own embeds (the strict-mode locator otherwise matches
@@ -4558,6 +4558,7 @@ async function sheetAndBases(kind, url) {
     assert.equal(await cell.textContent(), "6");
     assert.equal((await exportStore(page))["Budget.csv"].toString("utf8"), csv);
     const pending = page.waitForEvent("download");
+    await page.locator('summary[aria-label="Export"]').filter({ visible: true }).click();
     await page.getByRole("button", { name: "Export XLSX", exact: true }).click();
     const download = await pending;
     assert.equal(download.suggestedFilename(), "sheet.xlsx");
@@ -4609,7 +4610,7 @@ async function csvTables(kind, url) {
     await openNote(page, blockPath, "preview");
     await page.waitForFunction(() => document.querySelector("[data-csv-table]")
       || document.querySelector(".preview .notice"));
-    const blockNotice = await page.locator(".preview .notice").textContent().catch(() => null);
+    const blockNotice = await page.locator(".preview .notice").textContent({ timeout: 500 }).catch(() => null);
     assert.equal(blockNotice, null, `CSV block did not render: ${blockNotice}; errors: ${JSON.stringify(page.errors)}`);
     const grid = page.locator('[data-csv-table="0"]');
     await grid.waitFor();

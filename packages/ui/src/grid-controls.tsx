@@ -1,5 +1,5 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type Ref, type RefObject } from "react";
-import { acceptSuggestion, columnName, type GridSuggestion } from "./grid";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
+import { columnName, type GridSuggestion } from "./grid";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 
@@ -82,141 +82,66 @@ export function downloadBytes(name: string, bytes: Uint8Array, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export type CellBarHandle = { commit: () => void };
-
-export function CellBar({ at, value, canWrite, formula, onCommit, onDraftChange, onFill, initialDraft, initialCaret, suggest, onPopout, onNavigate, handle }: {
-  at: GridPosition; value: string; canWrite: boolean; formula?: boolean;
-  onCommit: (value: string) => void;
-  onDraftChange?: (value: string) => void;
-  onFill?: (value: string) => void;
-  initialDraft?: string;
-  initialCaret?: number;
-  suggest?: (value: string, caret: number, forced: boolean) => GridSuggestion[];
-  onPopout?: () => void;
-  onNavigate?: (key: "Enter" | "Tab", shift: boolean) => boolean;
-  handle?: Ref<CellBarHandle>;
+/** The bar above the cells: the active cell's address and its text, the same draft as in the cell. */
+export function CellBar({ at, canWrite, formula, field, inputRef, open, onCommit, onPopout }: {
+  at: GridPosition; canWrite: boolean; formula?: boolean;
+  field: ComponentPropsWithoutRef<"input">;
+  inputRef: RefObject<HTMLInputElement | null>;
+  /** Its suggestions are shown. */
+  open: boolean;
+  onCommit: () => void;
+  onPopout: () => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(initialDraft ?? null);
-  const pending = useRef<string | null>(initialCaret === undefined ? initialDraft ?? null : null);
-  const [picker, setPicker] = useState<{ items: GridSuggestion[]; index: number } | null>(null);
-  const input = useRef<HTMLInputElement>(null);
   const label = formula ? t("grid.formula", "Formula bar") : t("grid.contents", "Cell contents");
-  function setValue(next: string | null) {
-    pending.current = next;
-    setDraft(next);
-    onDraftChange?.(next ?? "");
-  }
-  function refresh(forced = false) {
-    const field = input.current;
-    if (!field || !suggest || !canWrite) { setPicker(null); return; }
-    const items = suggest(field.value, field.selectionStart ?? field.value.length, forced);
-    setPicker(items.length ? { items, index: 0 } : null);
-  }
-  useEffect(() => {
-    if (initialCaret !== undefined) input.current?.setSelectionRange(initialCaret, initialCaret);
-    if (initialDraft !== undefined) refresh();
-    // The initial draft is set when typing starts in a selected cell.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialDraft, initialCaret]);
-  function commit() {
-    const changed = pending.current;
-    pending.current = null;
-    setPicker(null);
-    if (changed !== null && changed !== value && canWrite) onCommit(changed);
-    setDraft(null);
-  }
-  useImperativeHandle(handle, () => ({ commit }));
-  function pick(item: GridSuggestion) {
-    const field = input.current;
-    const current = draft ?? value;
-    const next = acceptSuggestion(current, item);
-    setPicker(null);
-    if (item.commits) {
-      setValue(next);
-      commit();
-      return;
-    }
-    setValue(next);
-    const caret = item.from + item.insert.length;
-    requestAnimationFrame(() => {
-      if (!field) return;
-      field.focus();
-      field.setSelectionRange(caret, caret);
-    });
-  }
-  return <div className="cell-bar-wrap">
-    <form className="cell-bar" aria-label={label} onSubmit={(event) => {
-      event.preventDefault();
-      commit();
-    }}>
-      <output aria-label={t("grid.reference", "Cell reference")}>{gridAddress(at)}</output>
-      <input ref={input} aria-label={label} value={draft ?? value} readOnly={!canWrite} autoFocus={initialDraft !== undefined}
-        placeholder={formula ? t("grid.formulaPlaceholder", "Type a value or =formula") : t("grid.valuePlaceholder", "Type a value")}
-        aria-autocomplete={suggest ? "list" : undefined} aria-expanded={picker ? true : undefined}
-        onChange={(event) => {
-          setValue(event.currentTarget.value);
-          refresh();
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" && event.altKey && suggest && canWrite) {
-            event.preventDefault();
-            event.stopPropagation();
-            refresh(true);
-            return;
-          }
-          if (picker) {
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              event.stopPropagation();
-              const step = event.key === "ArrowDown" ? 1 : -1;
-              setPicker({ ...picker, index: (picker.index + step + picker.items.length) % picker.items.length });
-              return;
-            }
-            if ((event.key === "Enter" || event.key === "Tab") && !event.ctrlKey && !event.metaKey) {
-              event.preventDefault();
-              event.stopPropagation();
-              const item = picker.items[picker.index];
-              if (item) pick(item);
-              return;
-            }
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              setPicker(null);
-              return;
-            }
-          }
-          if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && canWrite && onFill) {
-            event.preventDefault();
-            event.stopPropagation();
-            onFill(draft ?? value);
-            setValue(null);
-            setPicker(null);
-            return;
-          }
-          if (onNavigate && canWrite && (event.key === "Enter" || event.key === "Tab") && !event.nativeEvent.isComposing) {
-            commit();
-            const moved = onNavigate(event.key, event.shiftKey);
-            if (moved) { event.preventDefault(); event.stopPropagation(); }
-            return;
-          }
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          event.stopPropagation();
-          setValue(null);
-          setPicker(null);
-        }} />
-      {canWrite && onPopout && <button type="button" className="icobtn grid-popout-open"
-        aria-label={t("grid.popoutOpen", "Open in pop-out editor")} title={t("grid.popoutOpen", "Open in pop-out editor")}
-        onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); onPopout(); }}>
-        <Icon name="table" />
-      </button>}
-    </form>
+  return <form className="cell-bar" aria-label={label} onSubmit={(event) => { event.preventDefault(); onCommit(); }}>
+    <output aria-label={t("grid.reference", "Cell reference")}>{gridAddress(at)}</output>
+    <input ref={inputRef} aria-label={label} readOnly={!canWrite} autoComplete="off" spellCheck={false}
+      placeholder={formula ? t("grid.formulaPlaceholder", "Type a value or =formula") : t("grid.valuePlaceholder", "Type a value")}
+      aria-autocomplete="list" aria-expanded={open || undefined} {...field} />
+    {canWrite && <button type="button" className="icobtn grid-popout-open"
+      aria-label={t("grid.popoutOpen", "Open in pop-out editor")} title={t("grid.popoutOpen", "Open in pop-out editor")}
+      onMouseDown={(event) => event.preventDefault()} onClick={onPopout}>
+      <Icon name="table" />
+    </button>}
+  </form>;
+}
+
+/** Under the field being typed in: what could go here, or the arguments of the function around the caret. */
+export function FieldHelp({ anchor, picker, hint, onPick }: {
+  anchor: RefObject<HTMLElement | null>;
+  picker: { items: GridSuggestion[]; index: number } | null;
+  hint: { name: string; args: string[]; active: number } | null;
+  onPick: (item: GridSuggestion) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const put = () => {
+      const field = anchor.current?.getBoundingClientRect();
+      const frame = box.current?.offsetParent?.getBoundingClientRect();
+      const size = box.current?.getBoundingClientRect();
+      if (!field || !frame || !size) return;
+      // Above the field when the window, or the keyboard over it, ends first.
+      const end = Math.min(frame.bottom, window.visualViewport?.height ?? window.innerHeight);
+      const top = field.bottom + 4 + size.height > end && field.top - 4 - size.height > frame.top ? field.top - 4 - size.height : field.bottom + 4;
+      const next = { left: Math.max(4, Math.min(field.left - frame.left, frame.width - size.width - 4)), top: top - frame.top };
+      setPlace((current) => current?.left === next.left && current.top === next.top ? current : next);
+    };
+    put();
+    window.addEventListener("scroll", put, true);
+    window.addEventListener("resize", put);
+    return () => { window.removeEventListener("scroll", put, true); window.removeEventListener("resize", put); };
+  });
+  useEffect(() => { box.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [picker?.index]);
+  if (!picker && !hint) return null;
+  return <div ref={box} className="grid-field-help" style={place ?? { left: 0, top: 0, visibility: "hidden" }}
+    onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.preventDefault()}>
+    {hint && <p className="grid-function-hint" role="note">{hint.name}({hint.args.map((name, index) => <Fragment key={index}>
+      {index > 0 && ", "}{index === hint.active ? <b>{name}</b> : name}</Fragment>)})</p>}
     {picker && <div className="grid-suggest" role="listbox" aria-label={t("grid.suggestions", "Suggestions")}>
       {picker.items.map((item, index) => <div key={`${item.label}:${item.from}:${index}`} role="option"
         aria-selected={index === picker.index} className={`grid-suggest-item${index === picker.index ? " is-selected" : ""}`}
-        onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); pick(item); }}>
+        onClick={() => onPick(item)}>
         <span>{item.label}</span>{item.detail && <small>{item.detail}</small>}
       </div>)}
     </div>}

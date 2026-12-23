@@ -1,6 +1,5 @@
 import { csvFenceIndex, noteEol } from "./csv-fence.ts";
-import { sortedRowIndices } from "./grid-tools.ts";
-import type { Patch, TableEdit } from "./host";
+import type { Patch } from "./host";
 import { sliceBytes, utf8Length, type Inline, type Unit } from "./units.ts";
 
 export type WorkbookSheet = { unit: Unit; name: string; csvIndex?: number };
@@ -25,6 +24,15 @@ export function findWorkbookSheet(source: string, sheets: WorkbookSheet[], ident
   if (!identity.unique) return -1;
   const matches = sheets.flatMap(({ unit }, index) => sameSheetContent(unit, identity.unit) ? [index] : []);
   return matches.length === 1 ? matches[0] : -1;
+}
+
+/**
+ * The same sheet in a version whose table was changed elsewhere: sheet `index`, when every other
+ * sheet stands where it stood. -1 when that is not certain.
+ */
+export function followWorkbookSheet(before: WorkbookSheet[], after: WorkbookSheet[], index: number): number {
+  return before.length === after.length && before[index]?.unit.kind === after[index]?.unit.kind
+    && before.every(({ unit }, at) => at === index || sameSheetContent(unit, after[at].unit)) ? index : -1;
 }
 
 function headingText(nodes: Inline[]): string {
@@ -80,59 +88,6 @@ export function appendWorkbookSheets(source: string, sheets: WorkbookRows[]): Pa
     return `## ${title}${eol}${eol}${fence}csv${eol}${body}${eol}${fence}${eol}`;
   }).join(eol);
   return { startByte: bytes, endByte: bytes, replacement: prefix + replacement };
-}
-
-/** Column and reorder operations change only the CSV block body. */
-export function editCsvRows(rows: string[][], edit: TableEdit): string[][] | null {
-  const next = rows.map((row) => row.slice());
-  const width = Math.max(0, ...next.map((row) => row.length));
-  switch (edit.op) {
-    case "insert_column":
-    case "duplicate_column":
-      if (!next.length) next.push([]);
-      for (const row of next) {
-        while (row.length < edit.column) row.push("");
-        const duplicate = edit.op === "duplicate_column";
-        row.splice(edit.column + (duplicate ? 1 : 0), 0, duplicate ? row[edit.column] ?? "" : "");
-      }
-      break;
-    case "delete_column":
-      if (width < 2) return null;
-      for (const row of next) {
-        row.splice(edit.column, 1);
-        if (!row.length) row.push("");
-      }
-      break;
-    case "move_column":
-      if (edit.from >= width || edit.to >= width || edit.to < 0) return null;
-      for (const row of next) {
-        while (row.length < width) row.push("");
-        row.splice(edit.to, 0, row.splice(edit.from, 1)[0]);
-      }
-      break;
-    case "move_row":
-      if (edit.from < 1 || edit.to < 1 || edit.from >= next.length || edit.to >= next.length) return null;
-      next.splice(edit.to, 0, next.splice(edit.from, 1)[0]);
-      break;
-    case "duplicate_row":
-      if (edit.row < 1 || edit.row >= next.length) return null;
-      next.splice(edit.row + 1, 0, next[edit.row].slice());
-      break;
-    case "fill_down": {
-      const value = next[edit.from_row]?.[edit.column];
-      if (value === undefined) return null;
-      for (const row of next.slice(edit.from_row + 1, edit.to_row + 1)) {
-        while (row.length < edit.column) row.push("");
-        row[edit.column] = value;
-      }
-      break;
-    }
-    case "sort":
-      return sortedRowIndices(next, edit.column, edit.direction === "descending").map((index) => next[index]);
-    default:
-      return null;
-  }
-  return next;
 }
 
 /** Rewrite worksheet qualifiers outside formula strings when Excel requires a different title. */
