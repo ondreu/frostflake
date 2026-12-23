@@ -49,9 +49,13 @@ export async function ruledDaily(call: RuleCall, text: string | null, chosen: Da
   paths: () => Promise<string[]>; templates: () => Promise<string>; read: (path: string) => Promise<string>;
 }): Promise<{ settings: DailySettings; days: (wanted?: (date: string) => boolean) => Promise<DatedNote[]> } | null> {
   if (text === null) return null;
-  const { settings, ruled, reads } = await call(text, { op: "daily_settings", settings: chosen }) as
-    { settings: DailySettings; ruled: boolean; reads: boolean };
-  if (!ruled) return null;
+  const own = await call(text, { op: "daily_settings", settings: chosen }).catch((error) => {
+    // Rules nobody can read must not keep the user from today's note.
+    if (error?.code === "invalid_rules") return null;
+    throw error;
+  }) as { settings: DailySettings; ruled: boolean; reads: boolean } | null;
+  if (!own?.ruled) return null;
+  const { settings, reads } = own;
   return {
     settings,
     async days(wanted = () => true) {

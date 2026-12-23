@@ -4596,7 +4596,7 @@ impl Server {
         description = "Process one inbox capture at `path`, still at `revision`: without a mode it does what the vault's own setting says (see vault_rules); mode `trash` moves it to the Trash, `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, whether it is processed, and trash_path when it went to the Trash (restore_from_trash brings it back). Writing needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = false,
             open_world_hint = false
         )

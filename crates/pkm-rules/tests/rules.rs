@@ -140,7 +140,7 @@ fn a_capture_gets_what_the_rule_asks_for() {
 fn save(change: Value) -> Result<Value, RuleError> {
     call(
         None,
-        json!({"op": "save", "objects": false, "change": change}),
+        json!({"op": "save", "objects": false, "templates": "Templates", "change": change}),
     )
 }
 
@@ -194,15 +194,30 @@ fn a_rule_that_cannot_be_followed_is_refused() {
 }
 
 #[test]
+fn nothing_is_put_among_the_templates() {
+    for folder in ["Templates", "templates/Captures"] {
+        for change in [
+            json!({"inbox": {"rule": {"conditions": [{"folder": folder}]}}}),
+            json!({"inbox": {"done": {"to": "folder", "folder": folder}}}),
+            json!({"daily": {"format": "YYYY-MM-DD", "rule": {"conditions": [{"folder": folder}]}}}),
+        ] {
+            assert_eq!(save(change).unwrap_err().code, "templates_folder");
+        }
+    }
+    let near = json!({"inbox": {"rule": {"conditions": [{"folder": "Templates old"}]}}});
+    assert!(save(near).is_ok());
+}
+
+#[test]
 fn saving_one_part_keeps_the_other() {
     let first =
         save(json!({"inbox": {"rule": {"conditions": [{"tag": "in"}]}}})).unwrap()["text"].clone();
-    let request = json!({"op": "save", "objects": false, "change":
+    let request = json!({"op": "save", "objects": false, "templates": "Templates", "change":
         {"daily": {"format": "YYYY-MM-DD", "rule": {"conditions": [{"folder": ""}]}}}});
     let both = call(first.as_str(), request.clone()).unwrap();
     let rules = VaultRules::parse(both["text"].as_str()).unwrap();
     assert!(rules.inbox.rule.is_some() && rules.daily.is_some());
-    let request = json!({"op": "save", "objects": false, "change": {"daily": null}});
+    let request = json!({"op": "save", "objects": false, "templates": "Templates", "change": {"daily": null}});
     let back = call(both["text"].as_str(), request.clone()).unwrap();
     assert_eq!(back["text"], first);
     assert_eq!(

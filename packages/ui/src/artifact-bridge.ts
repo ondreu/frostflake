@@ -376,10 +376,11 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const unique = `${createdAt.slice(11, 19).replace(/:/g, "-")}-${randomToken().slice(0, 6)}`;
       const title = captureTitle(text, createdAt, unique);
       // The same capture as everywhere else, so the vault's own Inbox rule holds for it.
-      const { path } = await options.host.captureNote({ title, body: text, source: "hearth" });
+      const { path, revision: written } = await options.host.captureNote({ title, body: text, source: "hearth" });
       vaultChanged();
       const { deleteNote } = options.host;
-      const revision = deleteNote && await options.host.readNote(path).then((note) => note.revision, () => null);
+      // Only the text the artifact wrote goes back: another window may have changed it since.
+      const revision = written && deleteNote && await options.host.readNote(path).then((note) => note.revision === written, () => false) ? written : null;
       if (deleteNote && revision) {
         offerUndo(async () => {
           const undone = await deleteNote.call(options.host, { path, expectedRevision: revision });

@@ -36,3 +36,10 @@ test("a vault without rules asks the core nothing about its days, and one with t
   assert.deepEqual((await own!.days((date) => date === "2026-12-22")).map(({ path }) => path), ["a.md"]);
   assert.deepEqual(reads, ["a.md"]);
 });
+
+test("rules nobody can read leave the days to the settings", async () => {
+  const vault = { paths: async () => [], templates: async () => "", read: async () => "" };
+  const refuse = (code: string): RuleCall => async () => { throw { code }; };
+  assert.equal(await ruledDaily(refuse("invalid_rules"), "", {}, vault), null);
+  await assert.rejects(ruledDaily(refuse("storage_failed"), "", {}, vault));
+});

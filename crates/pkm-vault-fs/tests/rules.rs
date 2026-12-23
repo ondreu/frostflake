@@ -120,6 +120,38 @@ fn unreadable_rules_stop_the_list_but_never_a_capture() {
 }
 
 #[test]
+fn rules_that_are_no_text_cost_neither_a_capture_nor_a_day() {
+    let long = vec![b' '; 2 << 20];
+    for (bytes, replaced) in [(&b"\xff"[..], true), (b"{oops", true), (&long, false)] {
+        let (root, _state, vault) = fixture(&[(".frostflake/rules.json", "")]);
+        fs::write(root.path().join(".frostflake/rules.json"), bytes).unwrap();
+        assert_eq!(vault.list_inbox().unwrap_err().code(), "invalid_rules");
+        assert_eq!(capture(&vault, "Kept").0, "Inbox/Kept.md");
+        let settings = DailySettings::default();
+        let today = vault.daily_note("2026-12-23", &settings, Some(NOW), true);
+        assert!(today.unwrap().created);
+        assert_eq!(
+            fs::read(root.path().join(".frostflake/rules.json")).unwrap(),
+            bytes,
+            "only the user replaces the rules"
+        );
+        let rule = change(json!({"inbox": {"rule": {"conditions": [{"folder": "Inbox"}]}}}));
+        assert_eq!(vault.save_rules(rule).is_ok(), replaced);
+    }
+}
+
+#[test]
+fn a_rule_does_not_put_notes_among_the_vaults_templates() {
+    let (_root, _state, vault) = fixture(&[("Templates/Letter.md", "Dear\n")]);
+    let rule = change(json!({"inbox": {"rule": {"conditions": [{"folder": "Templates"}]}}}));
+    assert_eq!(
+        vault.save_rules(rule).unwrap_err().code(),
+        "templates_folder"
+    );
+    assert_eq!(capture(&vault, "Buy bulbs").0, "Inbox/Buy bulbs.md");
+}
+
+#[test]
 fn finishing_does_what_the_vault_says() {
     let done = |done: serde_json::Value| {
         let (root, state, vault) = fixture(&[("Link.md", "[[Idea]]\n")]);

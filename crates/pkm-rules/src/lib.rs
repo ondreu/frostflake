@@ -447,11 +447,32 @@ impl VaultRules {
     }
 
     /// The file's text, only when the rules can be followed: a note made by
-    /// them is one they find.
-    pub fn text(&self, objects: bool) -> Result<String, RuleError> {
+    /// them is one they find. No listing shows the notes in the `templates`
+    /// folder, so nothing may be put there.
+    pub fn text(&self, objects: bool, templates: &str) -> Result<String, RuleError> {
         self.inbox.check(objects)?;
         if let Some(daily) = &self.daily {
             daily.check()?;
+        }
+        let rule = self.inbox.rule.as_ref().and_then(Rule::new_folder);
+        let done = self.inbox.done.as_ref().and_then(Done::folder);
+        let daily = self
+            .daily
+            .as_ref()
+            .and_then(|daily| daily.rule.new_folder());
+        for folder in rule.into_iter().chain(done.as_deref()).chain(daily) {
+            // Some disks do not tell upper from lower case.
+            if is_template(
+                &format!("{}/", folder.to_lowercase()),
+                &templates.to_lowercase(),
+            ) {
+                return Err(RuleError::new(
+                    "templates_folder",
+                    format!(
+                        "“{folder}” belongs to your templates, and notes there are never listed. Choose another folder."
+                    ),
+                ));
+            }
         }
         let mut text = serde_json::to_string_pretty(self).unwrap_or_default();
         text.push('\n');

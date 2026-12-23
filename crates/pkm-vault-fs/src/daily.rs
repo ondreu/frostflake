@@ -63,12 +63,13 @@ fn parse_cursor(
 
 impl Vault {
     /// The vault's rule for daily notes, and the caller's settings with that
-    /// rule's folder and name format over them.
+    /// rule's folder and name format over them. Rules nobody can read must not
+    /// keep the user from today's note: the settings alone hold then.
     fn ruled(
         &self,
         settings: &DailySettings,
     ) -> Result<(Option<DailyRule>, DailySettings), VaultError> {
-        let rule = self.rules()?.daily;
+        let rule = self.rules_or_none()?.daily;
         let settings = pkm_rules::daily_settings(rule.as_ref(), settings);
         Ok((rule, settings))
     }

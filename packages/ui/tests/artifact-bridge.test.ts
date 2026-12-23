@@ -162,15 +162,16 @@ test("opening a queried note needs a trusted gesture and follows only its host t
 test("Inbox capture uses a create-only note plus revision-checked Inbox metadata and conditional undo", async () => {
   let deleted: { path: string; expectedRevision: string } | null = null;
   let undo: (() => Promise<unknown>) | undefined;
+  let now = "r2";
   const host: Partial<NoteHost> = {
     capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
     captureNote: async ({ title, body, source }) => {
       assert.match(title, /Remember this/, "the captured note is named from the user's first line");
       assert.equal(body, "Remember this\nSecond line");
       assert.equal(source, "hearth");
-      return { path: "Notes/Capture.md" };
+      return { path: "Notes/Capture.md", revision: "r2" };
     },
-    readNote: async (path) => ({ path, source: "---\ninbox: hearth\n---\n", revision: "r2" }),
+    readNote: async (path) => ({ path, source: "---\ninbox: hearth\n---\n", revision: now }),
     deleteNote: async ({ path, expectedRevision }) => {
       deleted = { path, expectedRevision };
       return { brokenLinks: [] };
@@ -186,6 +187,13 @@ test("Inbox capture uses a create-only note plus revision-checked Inbox metadata
   assert.equal(typeof undo, "function");
   await undo!();
   assert.deepEqual(deleted, { path: "Notes/Capture.md", expectedRevision: "r2" });
+
+  // Changed elsewhere before the bridge looked: that text is not the artifact's to take back.
+  now = "r3";
+  undo = undefined;
+  const later = await bridge.dispatch({ type: "action", name: "capture-inbox", args: { text: "Remember this\nSecond line" } }, { trustedGesture: true });
+  assert.equal(later.ok && (later.data as { undoAvailable: boolean }).undoAvailable, false);
+  assert.equal(undo, undefined);
 });
 
 test("Tasks navigation delegates to a bounded route only from a trusted gesture", async () => {

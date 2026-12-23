@@ -52,7 +52,7 @@ impl Trial {
     ) -> Result<Self, RuleError> {
         VaultRules::parse(None)?
             .with(change.clone())
-            .text(objects)?;
+            .text(objects, templates)?;
         let next = match &change {
             Change::Daily(Some(daily)) => {
                 pkm_daily::daily_path(day, &daily_settings(Some(daily), settings)).ok()
@@ -126,7 +126,7 @@ impl Asked {
 
 /// Answers one request about the rules file's `text`:
 ///
-/// - `read`, `save {objects, change}`, `preview {objects, change, templates,
+/// - `read`, `save {objects, change, templates}`, `preview {objects, change, templates,
 ///   settings, day, notes}` (`notes` are `[path, source]` pairs);
 /// - `inbox {templates, notes}`: the Inbox among them, grouped as every
 ///   surface lists it; `capture {objects, folder, title, body, source,
@@ -152,7 +152,9 @@ pub fn call(text: Option<&str>, request: Value) -> Result<Value, RuleError> {
         "read" => json!(rules?),
         "save" => {
             let change: Change = asked.take("change")?;
-            json!({ "text": rules?.with(change).text(asked.take("objects")?)? })
+            let objects: bool = asked.take("objects")?;
+            let templates: String = asked.take("templates")?;
+            json!({ "text": rules?.with(change).text(objects, &templates)? })
         }
         "preview" => {
             let templates: String = asked.take("templates")?;

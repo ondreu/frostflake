@@ -943,7 +943,11 @@ export function browserHost(
     return bytes === null ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   };
   /** The user's own rules file; null when this vault has none, and then nothing about it is loaded. */
-  const rulesText = () => readTextFile(store, RULES_PATH);
+  const rulesText = () => readTextFile(store, RULES_PATH).catch((error) => {
+    // Bytes that are no text are rules nobody can read, like a text that is not JSON.
+    if (error instanceof TypeError) return "";
+    throw error;
+  });
   /** One question to the shared core about the rules, refused the way hosts refuse. */
   const ruled = async (text: string | null, request: Record<string, unknown>): Promise<unknown> => {
     try {
@@ -2444,7 +2448,8 @@ export function browserHost(
     },
     async saveVaultRules(change) {
       const objects = await notebookKind(core, store) === "objects";
-      const save = (text: string | null) => ruled(text, { op: "save", objects, change }) as Promise<{ text: string }>;
+      const templates = await templatesFolder(store);
+      const save = (text: string | null) => ruled(text, { op: "save", objects, change, templates }) as Promise<{ text: string }>;
       // Rules nobody can read are replaced.
       const { text } = await save(await rulesText()).catch((error) => {
         if (error?.code === "invalid_rules") return save(null);

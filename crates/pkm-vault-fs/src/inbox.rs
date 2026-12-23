@@ -43,10 +43,7 @@ impl Vault {
         folder: Option<&str>,
         new: &pkm_rules::NewCapture<'_>,
     ) -> Result<pkm_rules::CapturePlan, VaultError> {
-        let inbox = match self.rules() {
-            Err(VaultError::Rule(_)) => pkm_rules::InboxRules::default(),
-            rules => rules?.inbox,
-        };
+        let inbox = self.rules_or_none()?.inbox;
         pkm_rules::capture(&inbox, self.is_object_notebook()?, folder, new)
             .map_err(VaultError::Capture)
     }
