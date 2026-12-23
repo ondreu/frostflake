@@ -37,7 +37,7 @@ const captures = [
   ["Idea for the garden", "mobile", 0, "Move the herbs closer to the kitchen door."],
   ["Interesting article on soil", "webclip", 1, "Healthy soil holds more water than any mulch, says the author, and it takes three seasons to get there. The numbers are in the second half."],
   ["Meeting summary", "agent", 4, "- [ ] send the budget\n- [ ] book a room"],
-  ["Old thought", "app", 40, ""],
+  ["Old thought", "true", 40, ""],
 ];
 const browser = await playwright.chromium.launch();
 let checks = 0;
@@ -84,6 +84,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     // The days, and what stands under each title: words, no Markdown.
     assert.deepEqual(await inbox.locator(".inbox-day h3").allTextContents(), ["Today", "Yesterday", "Last 7 days", "Earlier"]); checks += 1;
     assert.equal(await inbox.locator(".inbox-row").count(), captures.length); checks += 1;
+    assert.deepEqual(await inbox.locator(".inbox-chip").allTextContents(), ["From the phone", "From the web", "From an agent"], `${name}: only a source that says something`); checks += 1;
     const words = await inbox.innerText();
     ok(!/\*\*|\[\[|\[ \]|---/.test(words), `${name}: no Markdown is visible`);
     ok(!/\bwebclip\b|\bmobile\b/.test(words), `${name}: sources are named in words`);
