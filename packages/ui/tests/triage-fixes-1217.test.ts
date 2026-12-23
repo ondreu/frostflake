@@ -107,10 +107,9 @@ test("R6-2: a captured note has a recognisable name and a plain open prompt", ()
 });
 
 test("R6-4: full-screen grid filter selects show their full labels", () => {
-  const css = source("workspace.css");
-  const rule = between(css, ".grid-filter select {", "}");
-  assert.match(rule, /min-width: 1[0-9]{2}px/, "wider than the old 88px clipping box");
-  assert.doesNotMatch(rule, /max-width: 88px/, "the 88px cap is gone");
+  // The filter is a form in the column's menu now, each field on its own line.
+  assert.match(source("workspace.css"), /\.grid-column-filter \{ display: grid;/);
+  assert.doesNotMatch(source("workspace.css"), /\.grid-column-filter select[^}]*max-width: 88px/, "the 88px cap is gone");
 });
 
 test("R7-1: the phone artifact-library sheet is tidy, content-sized and left-aligned", () => {

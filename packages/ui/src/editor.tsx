@@ -510,10 +510,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // Slice 2 menus hand tab and link commands back to the existing app paths.
   // A ref keeps the listener stable while the closures stay current; no menu
   // writes a file or changes a workspace directly.
-  const menuState = useRef({ workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, host });
-  menuState.current = { workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, host };
+  const menuState = useRef({ workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, saveWorkbook, host });
+  menuState.current = { workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, saveWorkbook, host };
   useEffect(() => {
-    const onTabCommand = (event: Event) => {
+    const onTabCommand = (event: Event, saved = false) => {
       const detail = (event as CustomEvent<{ command: string; id: string; path: string }>).detail;
       if (!detail) return;
       const live = menuState.current;
@@ -526,6 +526,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         entry.id !== detail.id && entry.id !== "settings" &&
         (detail.command === "closeOthers" || at > index));
       if (!closing.length) return;
+      if (!saved && closing.some((entry) => entry.id === live.workspace.active && entry.workbook)) {
+        void live.saveWorkbook().then((done) => { if (done) onTabCommand(event, true); });
+        return;
+      }
       const next = closing.reduce((all, entry) => closeTab(all, entry.id), live.workspace);
       setWorkspace(next);
       if (closing.some((entry) => entry.id === live.workspace.active)) {
@@ -2081,7 +2085,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           </div>}
           {view === "preview" && isSheet(note.path) && (
             <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={acceptNote} onStatus={setStatus} />
+              onNote={acceptNote} onStatus={setStatus} openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "preview" && isCanvas(note.path) && (
             <Suspense fallback={null}>

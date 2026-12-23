@@ -370,8 +370,8 @@ try {
   assert.equal(await window.run("return document.querySelector('[data-row=\"1\"][data-column=\"2\"]').textContent"), 'Use "new" seals');
   const target = await window.css('[data-row="2"][data-column="2"]');
   await window.click(target);
-  await window.type(target, "\uE007");
-  const field = await window.css("input[aria-label='Cell C3']");
+  await window.type(target, "\uE032");
+  const field = await window.css("[data-grid-cell='C3'] input, [data-grid-cell='C3'] textarea");
   await window.type(field, "Spare; check\uE007");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
@@ -1780,7 +1780,14 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
 
   // 2. The XLSX export writes values and formulas outside the vault.
-  await sheets.click(await sheets.button("Export XLSX"));
+  // Beside the panels the Grid is narrow, and Export is a section of its More menu.
+  if (await sheets.run(`return document.querySelector("summary[aria-label='Export']").getClientRects().length > 0`)) {
+    await sheets.click(await sheets.css("summary[aria-label='Export']"));
+  } else {
+    await sheets.click(await sheets.css("summary[aria-label='More']"));
+    await sheets.click(await sheets.find("xpath", "//details[@open]//summary[normalize-space()='Export']"));
+  }
+  await sheets.click(await sheets.find("xpath", "//details[@open]//button[normalize-space()='Export XLSX']"));
   let xlsx = null;
   for (let attempt = 0; attempt < 100 && !xlsx; attempt++) {
     xlsx = await readFile(exportPath).catch(() => null);

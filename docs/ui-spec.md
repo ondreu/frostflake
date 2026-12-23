@@ -143,6 +143,9 @@ event itself (the canvas, tasks).
   smooth, slow). Reduced motion always wins. Full width says On or Off.
 - **Table "Grid" button** opens the table in the full-screen grid. It stands in
   the bar at the table's top right; Tab in the last cell adds a row.
+- **One grid** (user, December 23). CSV and Markdown tables open in the same
+  grid, which behaves like Excel: `docs/design/grid-parity.md`. Formulas are in
+  CSV only. A dialog has one primary button.
 - **Images, files and embeds in a note** (user, December 21) show only their
   content at rest, with one bar and one menu for all of them:
   `docs/design/note-embeds.md`.

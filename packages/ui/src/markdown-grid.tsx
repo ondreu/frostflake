@@ -1,48 +1,84 @@
-import { useId, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
-import { columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach } from "./grid";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties,
+  type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type Ref, type SyntheticEvent } from "react";
+import { flushSync } from "react-dom";
+import { acceptSuggestion, columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach, type GridSuggestion } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { clipboardCells, clipboardHtml, clipboardMarkdown, readGridClipboard } from "./grid-clipboard";
-import { CellBar, closeMenu, csvText, GridMenu, GridMenuItem, downloadGrid, gridAddress, type CellBarHandle, type GridPosition } from "./grid-controls";
+import { CellBar, closeMenu, csvText, FieldHelp, GridMenu, GridMenuItem, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
+import { GridDialog } from "./grid-dialog";
+import { closeFormula, functionHint, isFormula, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "./grid-formula";
+import { GridRow, type RowLook } from "./grid-row";
+import { cellSelection, fillTarget, selectionGrip, selectedCells, selectionRange, selectLine, totalPlan, type GridSelection, type TotalPlan } from "./grid-selection";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
   gridCommand, inRange, joinCellComments, jumpEdge, jumpFocus, moveFocus, normalizeRange, onShownRows, pasteCells,
-  rangeCells, rangeValues, shownRow, splitCellComments, toTsv, unescapeCell, usedBounds,
-  type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Position, type Stat,
+  rangeCells, shownRow, splitCellComments, toTsv, unescapeCell, usedBounds,
+  type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Stat,
 } from "./grid-parity";
 import type { TableEdit } from "./host";
-import { cellEdge, followDrag, gapAt, landing } from "./drop-gap";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
+import { lineItems } from "./table-parts";
+import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth";
 
 export type GridHandle = { flush: () => Promise<boolean> };
 
+type CellWrite = { at: GridPosition; value: string };
 type Props = {
   rows: string[][];
   markdown: string;
   canWrite: boolean;
   render: (at: GridPosition) => ReactNode;
   edit: (at: GridPosition, value: string) => void | Promise<void>;
+  /** A CSV sheet: values are stored as they are, and formulas work. */
   csv?: boolean;
+  /** What the formulas of a CSV sheet come to; null for any other cell. */
+  values?: (string | null)[][];
   handle?: Ref<GridHandle>;
   notePaths?: string[];
   tags?: string[];
   /** Writes a whole pasted block as one undoable edit. */
-  editCells: (cells: { at: GridPosition; value: string }[]) => void | Promise<void>;
+  editCells: (cells: CellWrite[]) => void | Promise<void>;
   plan?: (edit: TableEdit) => Promise<void>;
   undo?: () => void;
   redo?: () => void;
   /** Opens the table→CSV conversion dialog: Markdown tables cannot hold formulas. */
   onFormula?: () => void;
+  /** A cell is open or being dragged: new rows from elsewhere wait. */
+  onEditing?: (editing: boolean) => void;
   workbookActions?: ReactNode;
   importAction?: { onClick: () => void; disabled: boolean };
 };
 
-/** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, edit, editCells, plan, undo, redo, onFormula,
-  workbookActions, importAction, notePaths, tags }: Props) {
-  const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
-  const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
+/** What is being typed, in the cell or in the bar above; both show it. */
+type Draft = {
+  at: GridPosition;
+  value: string;
+  where: "cell" | "bar";
+  caret: number;
+  /** Changes when the text or caret was set for the user, so the field takes it over. */
+  id: number;
+  /** Typed over the cell: the arrow keys then finish it, as in a spreadsheet. */
+  over?: boolean;
+  /** Could not be written: only the user's own Enter tries again, nothing else does. */
+  failed?: boolean;
+  /** The reference the pointer wrote last: another click changes it. */
+  picked?: { start: number; end: number; from: GridPosition };
+};
+/** A total waiting for its cell. */
+type Placing = TotalPlan & { value: string; formula: string | null };
+
+const NO_CELLS: string[] = [];
+const HEAD_HEIGHT = 32;
+const NUMBER_WIDTH = "3em";
+const FIELD = "[data-grid-field]";
+
+/** The Grid: a Markdown table, or a CSV block or file with formulas. It works as a spreadsheet does and edits through the shared planners. */
+export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, handle, render, edit, editCells, plan, undo, redo, onFormula,
+  onEditing, workbookActions, importAction, notePaths, tags }: Props) {
+  const [selection, setSelection] = useState<GridSelection>(() => cellSelection({ row: 0, column: 0 }));
   const [query, setQuery] = useState("");
   const [columnMenu, setColumnMenu] = useState<{ index: number; trigger: HTMLButtonElement } | null>(null);
   const [filterDraft, setFilterDraft] = useState({ all: false, mode: "contains" as FilterMode, query: "" });
@@ -52,36 +88,49 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const [filterColumn, setFilterColumn] = useState(-1);
   const [filterMode, setFilterMode] = useState<FilterMode>("contains");
   const [sort, setSort] = useState<{ column: number; direction: "ascending" | "descending" } | null>(null);
-  const [freeze, setFreeze] = useState(false);
+  /** The rows above and the columns left of this cell stay in view. */
+  const [freeze, setFreeze] = useState<GridPosition | null>(null);
+  const [frozenTops, setFrozenTops] = useState<number[]>([]);
   const [status, setStatus] = useState("");
-  const [formulaHint, setFormulaHint] = useState(false);
   const [converting, setConverting] = useState(false);
   const [rangeMode, setRangeMode] = useState(false);
-  const [typed, setTyping] = useState<{ at: GridPosition; value: string; id: number; caret?: number } | null>(null);
+  const [draft, setDraftState] = useState<Draft | null>(null);
+  const [picker, setPicker] = useState<{ items: GridSuggestion[]; index: number } | null>(null);
+  const [placing, setPlacing] = useState<Placing | null>(null);
+  /** Where a dragged block or fill would land. */
+  const [goal, setGoal] = useState<GridRange | null>(null);
+  const [lineGoal, setLineGoal] = useState<{ kind: "columns" | "rows"; to: number; edge: "before" | "after" } | null>(null);
+  const [replacing, setReplacing] = useState<{ count: number; run: () => void } | null>(null);
+  const [menu, setMenu] = useState<{ at: MenuPoint; row?: number; column?: number } | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<number, number>>({});
   const [popout, setPopout] = useState<{ at: GridPosition; draft: string } | null>(null);
   const [conditionalOpen, setConditionalOpen] = useState(false);
   const [conditionalOp, setConditionalOp] = useState<ConditionalOp>(">");
   const [conditionalValue, setConditionalValue] = useState("1000");
   const [conditionalFormat, setConditionalFormat] = useState<ConditionalFormat>("bold");
-  const typingId = useRef(0);
+  const draftNow = useRef<Draft | null>(null);
+  const draftId = useRef(0);
   const resizing = useRef<{ column: number; pointer: number; x: number; width: number } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const corner = useRef<HTMLTableCellElement>(null);
-  const [viewport, setViewport] = useState({ width: 0, rows: 0 });
-  const cellBar = useRef<CellBarHandle>(null);
+  const barField = useRef<HTMLInputElement>(null);
+  const cellField = useRef<HTMLInputElement>(null);
+  const [viewport, setViewport] = useState({ width: 0, rows: 0, label: 0 });
   const movingFocus = useRef(false);
+  /** The press a click belongs to: a mouse did its work on the way down, a finger does it here. */
+  const press = useRef<{ touch: boolean; done: boolean } | null>(null);
+  const stopDrag = useRef<(() => void) | null>(null);
   const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true));
+  /** Writes not yet in the file. */
+  const saving = useRef(0);
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
-  /** The gap a dragged row or column would land in, counted among the shown ones. */
-  const [dropGap, setDropGap] = useState<{ kind: "row" | "column"; gap: number } | null>(null);
-  const filling = useRef<GridRange | null>(null);
-  /** The cell under the mouse while it drags a selection. */
-  const dragged = useRef<GridPosition | null>(null);
-  const actions = useRef<HTMLDetailsElement>(null);
-  const wideActions = useRef<HTMLDetailsElement>(null);
+  /** The block copied last, so that its formulas shift when it is pasted here. */
+  const copied = useRef<{ text: string; row: number; column: number } | null>(null);
+  const frozenRows = useRef(0);
+  useEffect(() => () => stopDrag.current?.(), []);
   useLayoutEffect(() => {
     const box = scroller.current;
     const sheet = table.current;
@@ -96,118 +145,105 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       const fixedHeight = sheet.getBoundingClientRect().height - rowCount * rowHeight;
       const next = {
         width: box.clientWidth - width,
+        label: width,
         rows: gridViewportRows(box.clientHeight - fixedHeight, rowHeight),
       };
-      setViewport((current) => current.width === next.width && current.rows === next.rows ? current : next);
+      setViewport((current) => current.width === next.width && current.rows === next.rows && current.label === next.label ? current : next);
+      let top = HEAD_HEIGHT;
+      const tops = Array.from({ length: frozenRows.current }, (_, row) => {
+        const at = top;
+        top += body?.[row]?.getBoundingClientRect().height ?? 0;
+        return at;
+      });
+      tops.push(top);
+      setFrozenTops((current) => current.join() === tops.join() ? current : tops);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
     observer.observe(sheet);
     return () => observer.disconnect();
-  }, []);
+  }, [freeze]);
   const width = csv ? rows.reduce((largest, line) => Math.max(largest, line.length), 0) : rows[0]?.length ?? 0;
   const toStored = csv ? (value: string) => value : escapeCell;
   const fromStored = csv ? (value: string) => value : unescapeCell;
+  /** The table as it is read: formulas by their values. Sorting, filtering and sums go by this. */
+  const seen = useMemo(() => !csv || !values ? rows
+    : rows.map((line, row) => line.map((value, column) => values[row]?.[column] ?? value)), [csv, rows, values]);
   const viewActive = sort !== null || query.trim() !== "";
   const [reach, setReach] = useState<GridReach>({ row: 0, column: 0 });
   const display = gridDisplayShape(rows, viewActive, reach);
   const viewportColumns = viewActive ? 0 : gridViewportColumns(viewport.width, columnWidths);
   const shape = {
-    rows: viewActive ? display.rows : Math.max(display.rows, viewport.rows),
+    // A longer CSV file shows whole; the limits are for growing it here.
+    rows: viewActive ? display.rows : Math.max(display.rows, viewport.rows, rows.length),
     columns: Math.max(display.columns, width, viewportColumns),
   };
-  const bounds = viewActive ? { ...usedBounds(rows), columns: shape.columns } : shape;
+  const used = usedBounds(rows);
+  const bounds = viewActive ? { ...used, columns: shape.columns } : shape;
   const displayedWidths = Array.from({ length: shape.columns }, (_, column) => columnWidths[column] ?? GRID_COLUMN_WIDTH);
   const columnTotal = displayedWidths.reduce((total, width) => total + width, 0);
   const view = useMemo(() => ({
     sort,
     filter: query.trim() ? { column: filterColumn, mode: filterMode, query } : null,
   }), [sort, filterColumn, filterMode, query]);
-  const shownRows = useMemo(() => displayedOrder(rows, view), [rows, view]);
+  const shownRows = useMemo(() => displayedOrder(seen, view), [seen, view]);
   const shownNow = useRef<number[] | null>(null);
   shownNow.current = viewActive ? shownRows : null;
   // The view may hide the row that was active; nothing may be written to a row nobody sees.
+  const at = selection.active;
   const activeRow = viewActive ? shownRow(shownRows, at.row) : at.row;
   const active = { row: Math.min(activeRow, Math.max(0, shape.rows - 1)), column: Math.min(at.column, Math.max(0, shape.columns - 1)) };
-  // A draft belongs to the cell it was typed in and never shows in another one.
-  const typing = typed && typed.at.row === active.row && typed.at.column === active.column ? typed : null;
   useEffect(() => {
     if (activeRow === at.row) return;
-    setTyping(null);
-    setAt({ row: activeRow, column: at.column });
-    setAnchor({ row: activeRow, column: at.column });
+    setDraft(null);
+    setSelection(cellSelection({ row: activeRow, column: at.column }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRow, at]);
   const raw = rows[active.row]?.[active.column] ?? "";
   const input = fromStored(raw);
   // A sorted or filtered view shows rows out of order or not at all, so a range
   // over several rows could change rows nobody sees selected: it stays in one row.
-  const selection = normalizeRange(viewActive && anchor.row !== active.row ? active : anchor, active);
-  const multi = selection.bottom !== selection.top || selection.right !== selection.left;
-  const values = multi ? rangeValues(rows, selection) : columnValues(rows, shownRows, active.column);
-  const selectedValues = rangeValues(rows, selection);
-  const sum = calculate(values, "sum");
+  const block = viewActive && (selection.kind === "columns" || selection.kind === "all" || selection.extent.row !== active.row)
+    ? normalizeRange(active, active) : selectionRange({ ...selection, active }, used);
+  const ranges = [...selection.extra, block];
+  const multi = selection.extra.length > 0 || block.bottom !== block.top || block.right !== block.left;
+  const chosen = useMemo(() => selectedCells(ranges), [JSON.stringify(ranges)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The names over whole columns are not among their values.
+  const selectedValues = chosen.filter(({ row }) => row > 0 || selection.kind === "cells" || selection.kind === "rows")
+    .map(({ row, column }) => seen[row]?.[column] ?? "").filter((value) => value.trim() !== "");
+  const numbers = multi ? selectedValues : columnValues(seen, shownRows, active.column);
+  const sum = calculate(numbers, "sum");
+  const single = !selection.extra.length;
+  const canMove = canWrite && !viewActive && single && !draft && !placing;
+  const frozenColumns = Math.min(freeze?.column ?? 0, shape.columns);
+  // The row of names stays in view anyway; a sorted or filtered view keeps only that one.
+  frozenRows.current = Math.max(1, viewActive ? 1 : freeze?.row ?? 1);
+
+  function setDraft(next: Draft | null) {
+    draftNow.current = next;
+    setDraftState(next);
+    if (!next) setPicker(null);
+    onEditing?.(next !== null);
+  }
   function restoreDraft(edits: typeof lastEdits.current) {
     if (edits.length !== 1 || lastEdits.current !== edits) return;
     const [cell] = edits;
     // The draft belongs to that cell alone: a view that hides it ends.
     if (shownNow.current && !shownNow.current.includes(cell.at.row)) { setSort(null); setQuery(""); }
-    setAt(cell.at);
-    setAnchor(cell.at);
-    setTyping({ at: cell.at, value: cell.draft, id: ++typingId.current });
+    setSelection(cellSelection(cell.at));
+    setDraft({ at: cell.at, value: cell.draft, where: "cell", caret: cell.draft.length, id: ++draftId.current, failed: true });
   }
   function trackEdit(run: () => void | Promise<void>) {
     const edits = lastEdits.current;
     const failed = () => { restoreDraft(edits); return false; };
+    saving.current += 1;
     try { pendingEdit.current = Promise.resolve(run()).then(() => true, failed); }
     catch { pendingEdit.current = Promise.resolve(failed()); }
-  }
-  /** The rows on screen, top to bottom, as rows of the sheet. */
-  const rowOrder = viewActive ? shownRows : Array.from({ length: shape.rows }, (_, index) => index);
-  function dropMark(kind: "row" | "column", index: number): string | undefined {
-    if (dropGap?.kind !== kind) return undefined;
-    const edge = kind === "row" ? cellEdge(rowOrder.indexOf(index), rowOrder.length, dropGap.gap) : cellEdge(index, shape.columns, dropGap.gap);
-    return edge ? `${kind}-${edge}` : undefined;
-  }
-  /** Follows a dragged row or column header; it lands where the line is, whatever cell the pointer is over. */
-  function startMove(kind: "row" | "column", from: number) {
-    // The empty rows and columns the Grid adds around the data are no place in it.
-    const last = kind === "row" ? rowOrder.filter((index) => index < rows.length).length : Math.max(0, ...rows.map((each) => each.length));
-    if (from >= (kind === "row" ? rows.length : last)) return;
-    let to: number | null = null;
-    followDrag({
-      over: (x, y) => {
-        const near = scroller.current?.getBoundingClientRect();
-        if (!near || !table.current || x < near.left || x > near.right || y < near.top || y > near.bottom) { to = null; setDropGap(null); return false; }
-        const heads = Array.from(table.current.querySelectorAll(`[data-${kind}-header]`), (each) => {
-          const { left, right, top, bottom } = each.getBoundingClientRect();
-          return kind === "row" ? { start: top, end: bottom } : { start: left, end: right };
-        });
-        let gap = Math.min(last, gapAt(heads, kind === "row" ? y : x));
-        if (kind === "column") to = landing(from, gap);
-        else {
-          // The header row stays first.
-          if (rowOrder[gap] === 0) gap += 1;
-          const place = rowOrder.indexOf(from);
-          const after = landing(place, gap);
-          // A sorted or filtered view shows other neighbours: the row goes next to the one it was dropped on.
-          to = after === null ? null : after < place ? landing(from, rowOrder[gap]) : landing(from, rowOrder[gap - 1] + 1);
-          if (to !== null) to = Math.max(1, to);
-        }
-        setDropGap((shown) => to === null ? null : shown?.kind === kind && shown.gap === gap ? shown : { kind, gap });
-        return true;
-      },
-      drop: () => {
-        if (to === null) return;
-        const target = to;
-        lastEdits.current = [];
-        trackEdit(() => plan?.({ op: kind === "row" ? "move_row" : "move_column", from, to: target }));
-      },
-      end: () => setDropGap(null),
-    });
+    void pendingEdit.current.finally(() => { saving.current -= 1; });
   }
   /** Cells changed by a rule pass after this edit, in existing editCells batches. */
-  function conditionalCells(cells: { at: GridPosition; value: string }[]): { at: GridPosition; value: string }[] {
+  function conditionalCells(cells: CellWrite[]): CellWrite[] {
     if (csv || !cells.length) return cells;
     const hasRule = rows.some((row) => row.some((cell) => (cell ?? "").includes("%%cf")))
       || cells.some((cell) => cell.value.includes("%%cf"));
@@ -219,7 +255,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       next[at.row]![at.column] = value;
     }
     const applied = applyConditionalFormatting(next);
-    const merged = new Map<string, { at: GridPosition; value: string }>();
+    const merged = new Map<string, CellWrite>();
     for (const cell of cells) merged.set(`${cell.at.row}:${cell.at.column}`, cell);
     for (const changed of applied.changed) {
       merged.set(`${changed.row}:${changed.column}`, {
@@ -232,7 +268,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     }
     return [...merged.values()];
   }
-  function commitCells(cells: { at: GridPosition; value: string }[]) {
+  function commitCells(cells: CellWrite[]) {
     if (!canWrite || !cells.length) return;
     lastEdits.current = cells.map(({ at, value }) => ({ at, value, draft: fromStored(value) }));
     trackEdit(() => editCells(cells));
@@ -251,30 +287,239 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   function writeAt(at: GridPosition, value: string) {
     writeStored(at, toStored(value));
   }
-  function write(value: string) {
-    if (!canWrite) return;
-    writeAt(active, csv ? value : flattenCellText(value));
-  }
-  function writeCells(cells: { at: GridPosition; value: string }[]) {
+  function writeCells(cells: CellWrite[]) {
     if (!canWrite || !cells.length) return;
     commitCells(conditionalCells(cells));
   }
+
+  // ---------- Typing: one draft, shown in the cell and in the bar ----------
+
+  /** Opens a cell. `over` is text that takes the place of what it holds. */
+  function open(where: "cell" | "bar", over?: string, caret?: number) {
+    if (!canWrite) return;
+    const value = over ?? input;
+    setDraft({ at: active, value, where, caret: caret ?? value.length, id: ++draftId.current, over: over !== undefined && caret === undefined });
+    if (over !== undefined) refresh(value, caret ?? value.length);
+  }
+  function refresh(value: string, caret: number, forced = false) {
+    const items = csv && isFormula(value) ? suggestFunctions(value, caret) : suggestGrid(value, caret, {
+      paths: notePaths ?? [], tags: tags ?? [],
+      columnValues: columnValues(seen, viewActive ? shownRows : rows.map((_, index) => index), active.column),
+    }, forced);
+    setPicker(items.length ? { items, index: 0 } : null);
+  }
+  /** `asked`: by Enter, Tab or a choice, not because the cell was left. */
+  function commitDraft(asked = false) {
+    const done = draftNow.current;
+    if (!done) return;
+    setDraft(null);
+    if (done.failed && !asked) {
+      lastEdits.current = [];
+      pendingEdit.current = Promise.resolve(true);
+      setStatus(t("grid.notWritten", "“{value}” was not written to {cell}.", { value: done.value, cell: gridAddress(done.at) }));
+      return;
+    }
+    const value = csv ? closeFormula(done.value) : flattenCellText(done.value);
+    if (value !== fromStored(rows[done.at.row]?.[done.at.column] ?? "")) writeAt(done.at, value);
+  }
+  /** Enters what is typed, and says whether anything is still on its way to the file. */
+  const leave = useRef<() => boolean>(() => false);
+  leave.current = () => {
+    if (draftNow.current?.failed) return true;
+    commitDraft();
+    const long = popout && popout.draft !== fromStored(rows[popout.at.row]?.[popout.at.column] ?? "");
+    return saving.current > 0 || !!long;
+  };
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (!leave.current()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const hide = () => { leave.current(); };
+    window.addEventListener("beforeunload", guard);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      window.removeEventListener("beforeunload", guard);
+      window.removeEventListener("pagehide", hide);
+      // Taken off the page without a blur: what was typed is still entered.
+      leave.current();
+    };
+  }, []);
+  function cancelDraft() {
+    const left = draftNow.current;
+    // Leaving a draft that could not be saved gives it up.
+    if (left && lastEdits.current.length === 1 && (left.failed || lastEdits.current[0].draft === left.value)) {
+      lastEdits.current = [];
+      pendingEdit.current = Promise.resolve(true);
+    }
+    setDraft(null);
+  }
+  function pick(item: GridSuggestion) {
+    const now = draftNow.current;
+    if (!now) return;
+    const value = acceptSuggestion(now.value, item);
+    const caret = item.from + item.insert.length;
+    setPicker(null);
+    setDraft({ ...now, value, caret, id: ++draftId.current, picked: undefined });
+    if (item.commits) { commitDraft(true); select(now.at); }
+  }
+  /** Takes the caret, and the focus, over into the open field. */
+  const placed = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const field = draft?.where === "bar" ? barField.current : draft ? cellField.current : null;
+    if (!draft || !field) return;
+    const here = document.activeElement === field;
+    // The user went to the other field of the same draft: what they selected there stays.
+    if (here && placed.current === draft.id) return;
+    placed.current = draft.id;
+    if (!here) field.focus({ preventScroll: draft.where === "bar" });
+    field.setSelectionRange(draft.caret, draft.caret);
+    // Only when the caret was set here: while the user types it is where they put it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.id, draft?.where]);
+
+  function fieldKey(event: KeyboardEvent<HTMLInputElement>) {
+    // The table's own keys are for a cell that is only selected.
+    const take = () => { event.preventDefault(); event.stopPropagation(); };
+    if (!canWrite || event.nativeEvent.isComposing) return;
+    const field = event.currentTarget;
+    if (event.key === "ArrowDown" && event.altKey) {
+      take();
+      if (!draftNow.current) open("bar");
+      refresh(field.value, field.selectionStart ?? field.value.length, true);
+      return;
+    }
+    if (picker) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        take();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setPicker({ ...picker, index: (picker.index + step + picker.items.length) % picker.items.length });
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && !event.ctrlKey && !event.metaKey) {
+        take();
+        pick(picker.items[picker.index]);
+        return;
+      }
+      if (event.key === "Escape") {
+        take();
+        setPicker(null);
+        return;
+      }
+    }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      take();
+      const value = field.value;
+      setDraft(null);
+      writeCells(chosen.map((cell) => ({ at: cell,
+        value: toStored(csv ? shiftFormula(value, cell.row - active.row, cell.column - active.column) : flattenCellText(value)) })));
+      focusCell(active);
+      return;
+    }
+    const arrow = event.key.startsWith("Arrow") && draftNow.current?.over && !isFormula(field.value) && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+    if (event.key === "Enter" || event.key === "Tab" || arrow) {
+      const next = travel(active, event.key, event.shiftKey);
+      take();
+      commitDraft(true);
+      if (next) select(next);
+      return;
+    }
+    if (event.key === "Escape") {
+      take();
+      cancelDraft();
+      focusCell(active);
+      return;
+    }
+    if (field.closest("table")) event.stopPropagation();
+  }
+  const field = (where: "cell" | "bar") => ({
+    "data-grid-field": where,
+    value: draft?.value ?? input,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => {
+      const { value } = event.currentTarget;
+      const caret = event.currentTarget.selectionStart ?? value.length;
+      const now = draftNow.current;
+      setDraft(now ? { ...now, value, caret, where, picked: undefined }
+        : { at: active, value, caret, where, id: draftId.current });
+      refresh(value, caret);
+    },
+    onSelect: (event: SyntheticEvent<HTMLInputElement>) => {
+      const caret = event.currentTarget.selectionStart ?? 0;
+      const now = draftNow.current;
+      if (now && now.where === where && now.caret !== caret) setDraft({ ...now, caret });
+    },
+    onFocus: () => {
+      const now = draftNow.current;
+      if (now && now.where !== where) setDraft({ ...now, where, over: false, caret: now.value.length });
+    },
+    onBlur: (event: FocusEvent<HTMLInputElement>) => {
+      const to = event.relatedTarget;
+      // From the cell to the bar and back it stays the same draft.
+      if (to instanceof HTMLElement && to.matches(FIELD) && root.current?.contains(to)) return;
+      // The window lost the focus, not the field: what could not be written waits in it.
+      if (draftNow.current?.failed && document.activeElement === event.currentTarget) return;
+      // What could not be written waits in its cell until another cell is chosen: a click on Close or on another
+      // tab must not take it along.
+      if (draftNow.current?.failed && !scroller.current?.contains(event.relatedTarget)) return;
+      commitDraft();
+    },
+    onKeyDown: fieldKey,
+  });
+
+  // ---------- A reference written with the pointer ----------
+
+  const place = csv && draft ? referencePlace(draft.value, draft.caret, draft.picked ?? null) : null;
+  function writeReference(from: GridPosition, to: GridPosition, whole: boolean) {
+    const now = draftNow.current;
+    const where = now && referencePlace(now.value, now.caret, now.picked ?? null);
+    if (!now || !where) return;
+    const text = rangeReference(from, to, whole);
+    const end = where.start + text.length;
+    setPicker(null);
+    setDraft({ ...now, value: now.value.slice(0, where.start) + text + now.value.slice(where.end), caret: end,
+      picked: { start: where.start, end, from }, id: ++draftId.current });
+  }
+  function pickReference(event: PointerEvent, at: GridPosition, line?: "columns" | "rows") {
+    const lastColumn = Math.max(0, used.columns - 1);
+    const from = event.shiftKey && draft?.picked ? draft.picked.from : line === "rows" ? { ...at, column: 0 } : at;
+    const write = (to: GridPosition) => writeReference(from, line === "rows" ? { ...to, column: lastColumn } : to, line === "columns");
+    write(at);
+    follow(event, write, () => undefined);
+  }
+
   function openPopout(at: GridPosition) {
     if (!canWrite) return;
-    setPopout({ at, draft: fromStored(rows[at.row]?.[at.column] ?? "") });
-    setTyping(null);
+    // What is being typed in the cell moves along.
+    const typed = draftNow.current;
+    const here = typed?.at.row === at.row && typed.at.column === at.column;
+    if (typed && !here) commitDraft();
+    setDraft(null);
+    onEditing?.(true);
+    setPopout({ at, draft: here ? typed.value : fromStored(rows[at.row]?.[at.column] ?? "") });
+  }
+  function closePopout() {
+    setPopout(null);
+    onEditing?.(false);
   }
   function commitPopout() {
     if (!popout) return;
     const at = popout.at;
-    const value = csv ? popout.draft : flattenCellText(popout.draft);
-    setPopout(null);
-    setAt(at);
+    const value = csv ? closeFormula(popout.draft) : flattenCellText(popout.draft);
+    closePopout();
+    select(at);
     writeAt(at, value);
+  }
+  /** Enter, F2, a double click or a second tap: the cell opens where it is, or in the larger editor when it is long. */
+  function openCell(at: GridPosition) {
+    if (!canWrite) return;
+    const value = fromStored(rows[at.row]?.[at.column] ?? "");
+    if (isLongCell(value)) { openPopout(at); return; }
+    setDraft({ at, value, where: "cell", caret: value.length, id: ++draftId.current });
   }
   function applyConditionalRule() {
     if (!canWrite) return;
-    const range = { r1: selection.top, c1: selection.left, r2: selection.bottom, c2: selection.right };
+    const range = { r1: block.top, c1: block.left, r2: block.bottom, c2: block.right };
     const comment = formatConditionalRule({ ...range, op: conditionalOp, value: conditionalValue.trim(), format: conditionalFormat });
     const at = { row: range.r1, column: range.c1 };
     const rawCell = rows[at.row]?.[at.column] ?? "";
@@ -285,13 +530,17 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     writeStored(at, nextRaw, t("grid.cf.applied", "Conditional formatting applied."));
   }
   async function flush() {
+    const stay = () => {
+      setStatus(t("grid.saveBeforeLeaving", "Could not save your edit. Review it before leaving this sheet."));
+      return false;
+    };
+    if (draftNow.current?.failed) return stay();
     if (popout) commitPopout();
-    else cellBar.current?.commit();
+    else commitDraft();
     await pendingClipboard.current;
     if (await pendingEdit.current) return true;
     restoreDraft(lastEdits.current);
-    setStatus(t("grid.saveBeforeLeaving", "Could not save your edit. Review it before leaving this sheet."));
-    return false;
+    return stay();
   }
   useImperativeHandle(handle, () => ({ flush }));
   function requestConversion() {
@@ -305,18 +554,39 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   // (such as "Writing this order to the note.") must not linger (R9).
   function actUndo() { setStatus(""); undo?.(); }
   function actRedo() { setStatus(""); redo?.(); }
-  function updateSelection(next: GridPosition, extend: boolean) {
-    setFormulaHint(false);
-    setTyping(null);
-    setAt(next);
-    setReach((current) => next.row > current.row || next.column > current.column
-      ? { row: Math.max(current.row, next.row), column: Math.max(current.column, next.column) } : current);
-    if (!extend) setAnchor(next);
-  }
-  function select(next: GridPosition, extend = false) {
-    updateSelection(next, extend);
+
+  // ---------- Selecting ----------
+
+  function focusCell(at: GridPosition) {
     movingFocus.current = true;
-    table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next)}"]`)?.focus();
+    table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(at)}"]`)?.focus();
+    movingFocus.current = false;
+  }
+  function reached(at: GridPosition) {
+    setReach((current) => at.row > current.row || at.column > current.column
+      ? { row: Math.max(current.row, at.row), column: Math.max(current.column, at.column) } : current);
+  }
+  function select(next: GridPosition, extra: GridRange[] = []) {
+    commitDraft();
+    setSelection(cellSelection(next, extra));
+    reached(next);
+    focusCell(next);
+  }
+  /** Moves the other corner; the active cell stays. */
+  function extendTo(next: GridPosition) {
+    commitDraft();
+    if (viewActive && next.row !== active.row) { select(next); return; }
+    setSelection((current) => ({ active: current.active, extent: next, kind: "cells", extra: current.extra }));
+    reached(next);
+    focusCell(active);
+    table.current?.querySelector(`[data-grid-cell="${gridAddress(next)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function selectWhole(kind: "columns" | "rows" | "all", index = 0, mode: "new" | "extend" | "add" = "new") {
+    commitDraft();
+    const next = selectLine({ ...selection, active }, kind, index, mode, used);
+    setSelection(next);
+    movingFocus.current = true;
+    table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next.active)}"]`)?.focus({ preventScroll: true });
     movingFocus.current = false;
   }
   /** Where a key leads, by the rows as they are shown. */
@@ -326,35 +596,308 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     const limit = viewActive ? { rows: Math.max(1, shownRows.length), columns: shape.columns } : bounds;
     const page = Math.max(1, viewport.rows - 1) * (key === "PageUp" ? -1 : 1);
     const next = ctrl && (key === "Home" || key === "End") ? jumpFocus(key, usedBounds(shown))
-      : key === "End" ? { row: at.row, column: usedBounds(rows).columns - 1 }
+      : key === "End" ? { row: at.row, column: used.columns - 1 }
         : key === "PageUp" || key === "PageDown" ? { row: Math.max(0, Math.min(limit.rows - 1, at.row + page)), column: at.column }
           : (ctrl ? jumpEdge(shown, at, key) : null) ?? moveFocus(at, key, { shift }, limit);
     return next && viewActive ? { row: shownRows[next.row] ?? from.row, column: next.column } : next;
   }
-  /** Selects from `start`, which becomes the active cell, to `end`. */
-  function selectRange(start: GridPosition, end: GridPosition) {
-    select(start, true);
-    setAnchor(end);
+
+  // ---------- Dragging ----------
+
+  /** The cell under a point; outside the cells the nearest one in view. */
+  function cellAt(x: number, y: number): GridPosition | null {
+    const box = scroller.current?.getBoundingClientRect();
+    const head = corner.current?.getBoundingClientRect();
+    if (!box || !head) return null;
+    const inside = (value: number, from: number, to: number) => Math.max(from + 2, Math.min(to - 2, value));
+    const under = document.elementsFromPoint(inside(x, head.right, box.left + scroller.current!.clientWidth), inside(y, head.bottom, box.top + scroller.current!.clientHeight))
+      .map((element) => element.closest<HTMLElement>("[data-grid-cell]")).find((cell) => cell && table.current?.contains(cell));
+    return under ? { row: Number(under.dataset.row), column: Number(under.dataset.column) } : null;
   }
-  const selectColumn = (index: number) => selectRange({ row: 0, column: index }, { row: usedBounds(rows).rows - 1, column: index });
-  const selectRow = (index: number) => selectRange({ row: index, column: 0 }, { row: index, column: usedBounds(rows).columns - 1 });
-  function startDrag(position: GridPosition) {
-    dragged.current = position;
-    window.addEventListener("mouseup", () => {
-      const end = dragged.current;
-      dragged.current = null;
-      // Keys go on from the cell the drag ended on.
-      if (end && end !== position) select(end, true);
-    }, { once: true });
+  /** Follows a drag from cell to cell, scrolling at the edges. `end` gets the last cell, or null when the pointer never left its place or Escape ended it. */
+  function follow(event: PointerEvent, over: (at: GridPosition) => void, end: (at: GridPosition | null, clicked: boolean) => void) {
+    stopDrag.current?.();
+    const { pointerId, clientX, clientY } = event;
+    let [x, y, moved] = [clientX, clientY, false];
+    let last: GridPosition | null = null;
+    const look = () => {
+      const next = cellAt(x, y);
+      if (!next || (next.row === last?.row && next.column === last.column)) return;
+      last = next;
+      over(next);
+    };
+    const move = (next: globalThis.PointerEvent) => {
+      if (next.pointerId !== pointerId) return;
+      [x, y] = [next.clientX, next.clientY];
+      moved ||= Math.hypot(x - clientX, y - clientY) > 3;
+      if (moved) look();
+    };
+    const timer = window.setInterval(() => {
+      const box = scroller.current;
+      if (!box || !moved) return;
+      const edge = box.getBoundingClientRect();
+      const step = (value: number, from: number, to: number) => value < from + 16 ? -16 : value > to - 16 ? 16 : 0;
+      const [left, top] = [box.scrollLeft, box.scrollTop];
+      box.scrollBy(step(x, edge.left, edge.right), step(y, edge.top, edge.bottom));
+      if (left !== box.scrollLeft || top !== box.scrollTop) look();
+    }, 40);
+    const finish = (done: boolean) => {
+      window.clearInterval(timer);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key, true);
+      stopDrag.current = null;
+      onEditing?.(draftNow.current !== null);
+      setGoal(null);
+      setLineGoal(null);
+      end(done && moved ? last : null, done && !moved);
+    };
+    const up = (next: globalThis.PointerEvent) => { if (next.pointerId === pointerId) finish(true); };
+    const cancel = (next: globalThis.PointerEvent) => { if (next.pointerId === pointerId) finish(false); };
+    const key = (next: globalThis.KeyboardEvent) => {
+      if (next.key !== "Escape") return;
+      next.preventDefault();
+      next.stopPropagation();
+      finish(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key, true);
+    stopDrag.current = () => finish(false);
+    onEditing?.(true);
   }
+  /** `from` is the cell of the selection that is held, `pressed` the one under the pointer. */
+  function dragMove(event: PointerEvent, from: GridPosition, pressed = from) {
+    const source = block;
+    const target = (to: GridPosition) => ({
+      row: Math.max(0, Math.min(GRID_MAX_ROWS - 1 - source.bottom + source.top, source.top + to.row - from.row)),
+      column: Math.max(0, Math.min(GRID_MAX_COLUMNS - 1 - source.right + source.left, source.left + to.column - from.column)),
+    });
+    const landing = ({ row, column }: GridPosition) => ({ top: row, left: column, bottom: row + source.bottom - source.top, right: column + source.right - source.left });
+    follow(event, (to) => { const at = target(to); setGoal(landing(at)); reached({ row: landing(at).bottom, column: landing(at).right }); }, (to, clicked) => {
+      // A press on the edge without a drag is a click on that cell.
+      if (!to) { if (clicked && event.pointerType === "mouse") select(pressed); return; }
+      const at = target(to);
+      const moved = moveCells(rows, source, at, csv);
+      if (!moved) return;
+      const run = () => {
+        writeCells(moved.cells);
+        const { bottom, right } = landing(at);
+        setSelection({ active: at, extent: { row: bottom, column: right }, kind: "cells", extra: [] });
+        focusCell(at);
+        setStatus(t("grid.moved", "Moved to {address}.", { address: gridAddress(at) }));
+      };
+      if (moved.replaced) setReplacing({ count: moved.replaced, run });
+      else run();
+    });
+  }
+  function dragFill(event: PointerEvent) {
+    const source = block;
+    const landing = (to: GridPosition) => ({ top: Math.min(source.top, to.row), bottom: Math.max(source.bottom, to.row),
+      left: Math.min(source.left, to.column), right: Math.max(source.right, to.column) });
+    follow(event, (to) => {
+      const target = fillTarget(source, to);
+      setGoal(target && landing(target));
+      reached(to);
+    }, (to) => {
+      const target = to && fillTarget(source, to);
+      if (!target) return;
+      writeCells(fillSeriesCells(rows, source, target, csv));
+      const { top, left, bottom, right } = landing(target);
+      setSelection({ active, extent: { row: active.row === top ? bottom : top, column: active.column === left ? right : left }, kind: "cells", extra: [] });
+      if (active.row !== top && active.row !== bottom) setSelection({ active: { row: top, column: left }, extent: { row: bottom, column: right }, kind: "cells", extra: [] });
+    });
+  }
+
+  // ---------- A total goes where the user points ----------
+
+  function startTotal() {
+    const plan = totalPlan(seen, { ...selection, active });
+    const formula = csv && !viewActive ? `=SUM(${plan.ranges.map((range) =>
+      rangeReference({ row: range.top, column: range.left }, { row: range.bottom, column: range.right })).join(",")})` : null;
+    setPlacing({ ...plan, value: sum, formula });
+    setStatus("");
+    // A sorted or filtered view has no room of its own under the numbers.
+    if (!viewActive) select(plan.offer);
+  }
+  function putTotal(at: GridPosition) {
+    if (!placing) return;
+    if (rows[at.row]?.[at.column]?.trim()) {
+      select(at);
+      setStatus(t("grid.totalNotEmpty", "{address} is not empty. Choose an empty cell.", { address: gridAddress(at) }));
+      return;
+    }
+    // The row of names holds no formulas, and a formula among its own numbers would go round in a circle.
+    const formula = at.row > 0 ? placing.formula : null;
+    if (formula && placing.ranges.some((range) => inRange(at, range))) {
+      select(at);
+      setStatus(t("grid.totalInside", "{address} is among the cells being added. Choose another empty cell.", { address: gridAddress(at) }));
+      return;
+    }
+    const value = formula ?? placing.value;
+    setPlacing(null);
+    select(at);
+    writeAt(at, value);
+    setStatus(formula ? t("grid.insertedFormula", "Inserted {formula} into {address}.", { formula, address: gridAddress(at) })
+      : t("grid.insertedValue", "Inserted {value} as a plain value.", { value }));
+  }
+  function endTotal() { setPlacing(null); setStatus(""); focusCell(active); }
+
+  // ---------- The pointer ----------
+
+  /** What a press or click in the table is on. */
+  function target(event: SyntheticEvent) {
+    const element = event.target as HTMLElement;
+    if (element.closest(`${FIELD}, .grid-column-resizer, .grid-column-trigger`)) return null;
+    const cell = element.closest<HTMLElement>("[data-grid-cell]");
+    if (cell) {
+      return { kind: "cell" as const, cell, at: { row: Number(cell.dataset.row), column: Number(cell.dataset.column) },
+        handle: element.closest("[data-grid-fill]") ? "fill" as const : element.closest("[data-grid-move]") ? "move" as const : null };
+    }
+    const column = element.closest<HTMLElement>("[data-column-header]");
+    if (column) return { kind: "columns" as const, index: Number(column.dataset.columnHeader) };
+    const row = element.closest<HTMLElement>("[data-row-header]");
+    if (row) return { kind: "rows" as const, index: Number(row.dataset.rowHeader) };
+    return element.closest(".sheet-corner") ? { kind: "all" as const, index: 0 } : null;
+  }
+  function pointerDown(event: PointerEvent<HTMLTableElement>) {
+    if (event.button !== 0) return;
+    const on = target(event);
+    const touch = event.pointerType !== "mouse";
+    press.current = { touch, done: false };
+    if (!on) return;
+    const line = on.kind === "cell" ? on.at : on.kind === "columns" ? { row: 0, column: on.index } : { row: on.index, column: 0 };
+    if (place && on.kind !== "all" && !(on.kind === "cell" && on.at.row === draft!.at.row && on.at.column === draft!.at.column)) {
+      press.current.done = true;
+      pickReference(event, line, on.kind === "cell" ? undefined : on.kind);
+      return;
+    }
+    if (on.kind === "cell" && on.handle) {
+      press.current.done = true;
+      if (on.handle === "fill") dragFill(event); else dragMove(event, on.at);
+      return;
+    }
+    // A finger scrolls; what it chooses is known when it is lifted.
+    if (touch) return;
+    press.current.done = true;
+    const add = event.ctrlKey || event.metaKey;
+    if (on.kind === "cell") {
+      const { at } = on;
+      if (placing) { putTotal(at); return; }
+      const held = canMove ? gripAt(on.cell, at, event) : null;
+      if (event.shiftKey || rangeMode) extendTo(at);
+      else if (held && !add) { dragMove(event, held, at); return; }
+      else select(at, add ? ranges : []);
+      follow(event, extendFrom(event.shiftKey || rangeMode ? active : at), () => undefined);
+      return;
+    }
+    if (on.kind === "all") { selectWhole("all"); return; }
+    const { kind, index } = on;
+    if (!event.shiftKey && !add && canReorder(kind, index)) {
+      const landing = (to: GridPosition) => kind === "columns" ? Math.min(width - 1, to.column) : Math.max(1, Math.min(rows.length - 1, to.row));
+      // It takes the place of the line under the pointer: the mark stands on the side where it lands.
+      follow(event, (to) => {
+        const goal = landing(to);
+        setLineGoal(goal === index ? null : { kind, to: goal, edge: goal > index ? "after" : "before" });
+      }, (to) => {
+        if (!to || !plan) return;
+        const goal = landing(to);
+        if (goal === index) return;
+        restructure({ op: kind === "columns" ? "move_column" : "move_row", from: index, to: goal });
+        selectWhole(kind, goal);
+      });
+      return;
+    }
+    selectWhole(kind, index, event.shiftKey ? "extend" : add ? "add" : "new");
+    follow(event, (to) => {
+      reached(to);
+      setSelection((current) => ({ ...current, extent: kind === "columns" ? { row: 0, column: to.column } : { row: to.row, column: 0 } }));
+    }, () => undefined);
+  }
+  /** Drags the other corner of a selection that starts at `from`. */
+  const extendFrom = (from: GridPosition) => (to: GridPosition) => {
+    reached(to);
+    setSelection((current) => ({ ...current, kind: "cells", active: from, extent: viewActive ? { ...to, row: from.row } : to }));
+  };
+  function gripAt(cell: HTMLElement, at: GridPosition, event: { clientX: number; clientY: number }) {
+    const box = cell.getBoundingClientRect();
+    return selectionGrip(at, block, box, event.clientX - box.left, event.clientY - box.top);
+  }
+  /** A line that is selected alone moves when it is dragged again. */
+  function canReorder(kind: "columns" | "rows", index: number): boolean {
+    if (!canWrite || !plan || viewActive || !single || selection.kind !== kind) return false;
+    if (kind === "columns") return block.left === index && block.right === index && index < width;
+    return block.top === index && block.bottom === index && index > 0 && index < rows.length;
+  }
+  function pointerMove(event: PointerEvent<HTMLTableElement>) {
+    if (event.pointerType !== "mouse" || event.buttons) return;
+    const on = target(event);
+    const grab = on?.kind === "cell" ? canMove && !on.handle && !!gripAt(on.cell, on.at, event)
+      : on?.kind === "columns" || on?.kind === "rows" ? canReorder(on.kind, on.index) : false;
+    event.currentTarget.toggleAttribute("data-grab", grab);
+  }
+  function mouseDown(event: MouseEvent) {
+    // The focus goes where the press put it, and stays in a formula that takes a reference.
+    if (target(event)) event.preventDefault();
+  }
+  function click(event: MouseEvent) {
+    const on = target(event);
+    const pressed = press.current;
+    press.current = null;
+    if (!on || pressed?.done) return;
+    if (on.kind !== "cell") { selectWhole(on.kind, on.index, rangeMode || event.shiftKey ? "extend" : "new"); return; }
+    const { at } = on;
+    if (placing) { putTotal(at); return; }
+    if (rangeMode || event.shiftKey) { extendTo(at); return; }
+    const again = !multi && !draft && at.row === active.row && at.column === active.column;
+    if (pressed?.touch && again && canWrite && !(event.target as HTMLElement).closest("a")) {
+      // The keyboard only comes up for a field that takes the focus within the tap.
+      flushSync(() => openCell(at));
+      return;
+    }
+    select(at);
+  }
+  function doubleClick(event: MouseEvent) {
+    const on = target(event);
+    if (on?.kind !== "cell" || on.handle || !canWrite || placing || draftNow.current) return;
+    event.preventDefault();
+    select(on.at);
+    openCell(on.at);
+  }
+  function openMenu(at: MenuPoint, on: { row?: number; column?: number }) {
+    commitDraft();
+    setMenu({ at, ...on });
+  }
+  function contextMenu(event: MouseEvent) {
+    const on = target(event);
+    if (!on || on.kind === "all" || on.kind === "cell" && placing) return;
+    event.preventDefault();
+    // The press that opened the menu on a phone is no tap.
+    press.current = { touch: true, done: true };
+    const point = pointBox(event.clientX, event.clientY);
+    if (on.kind === "cell") {
+      if (!ranges.some((range) => inRange(on.at, range))) select(on.at);
+      openMenu(point, on.at);
+    } else {
+      if (!(selection.kind === on.kind && ranges.some((range) => on.kind === "columns" ? on.index >= range.left && on.index <= range.right
+        : on.index >= range.top && on.index <= range.bottom))) selectWhole(on.kind, on.index);
+      openMenu(point, on.kind === "columns" ? { column: on.index } : { row: on.index });
+    }
+  }
+
   function pasteSelection(pasted: string[][]) {
-    const put = (target: Bounds, top: number) => pasteCells(target, { row: top, column: selection.left }, pasted).map((at) => {
-      const value = pasted[at.row - top]?.[at.column - selection.left] ?? "";
-      return { ...at, value: toStored(csv ? value : flattenCellText(value)) };
+    const from = copied.current;
+    // Formulas copied here shift with the copy; those from elsewhere stay as written.
+    const own = csv && from !== null && from.text === toTsv(pasted) ? from : null;
+    const put = (target: Bounds, top: number) => pasteCells(target, { row: top, column: block.left }, pasted).map((at) => {
+      const value = pasted[at.row - top]?.[at.column - block.left] ?? "";
+      return { ...at, value: own ? shiftFormula(value, block.top - own.row, block.left - own.column) : toStored(csv ? value : flattenCellText(value)) };
     });
     // In a sorted or filtered view the lines go to the rows shown one under another, never to a hidden one.
-    const cells = viewActive ? onShownRows(rows, shownRows, selection.top, (shown, top) => put({ rows: shown.length, columns: bounds.columns }, top))
-      : put(bounds, selection.top);
+    const cells = viewActive ? onShownRows(rows, shownRows, block.top, (shown, top) => put({ rows: shown.length, columns: bounds.columns }, top))
+      : put({ rows: Math.min(GRID_MAX_ROWS, Math.max(bounds.rows, block.top + pasted.length)), columns: bounds.columns }, block.top);
     const batch = cells.map(({ row, column, value }) => ({ at: { row, column }, value }));
     if (!canWrite || !batch.length) return;
     commitCells(conditionalCells(batch));
@@ -362,10 +905,22 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   }
   /** Fills from the row above, as it is shown. */
   function fillDown() {
-    if (!viewActive) { writeCells(fillDownCells(rows, selection)); return; }
-    const cells = onShownRows(rows, shownRows, selection.top, (shown, top) => fillDownCells(shown, { ...selection, top, bottom: top })
+    if (!oneBlock()) return;
+    if (!viewActive) { writeCells(fillDownCells(rows, block, csv)); return; }
+    const cells = onShownRows(rows, shownRows, block.top, (shown, top) => fillDownCells(shown, { ...block, top, bottom: top }, false)
       .map(({ at, value }) => ({ ...at, value })));
-    writeCells(cells.map(({ row, column, value }) => ({ at: { row, column }, value })));
+    const above = shownRows[shownRows.indexOf(block.top) - 1] ?? 0;
+    writeCells(cells.map(({ row, column, value }) => ({ at: { row, column }, value: csv ? shiftFormula(value, row - above, 0) : value })));
+  }
+  function clearSelected() {
+    writeCells(chosen.map((at) => ({ at, value: "" })));
+    setStatus(t("grid.cleared", "Cleared {count} cells.", { count: chosen.length }));
+  }
+  /** One block at a time goes to the clipboard, is filled or is moved. */
+  function oneBlock(): boolean {
+    if (single) return true;
+    setStatus(t("grid.oneBlock", "This works on one block of cells. Select a single block."));
+    return false;
   }
   async function clipboard(mode: "copy" | "cut" | "paste", format: "tsv" | "markdown" | "html" = "tsv") {
     if (!canWrite && mode !== "copy") return;
@@ -374,24 +929,27 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         pasteSelection(await readGridClipboard(navigator.clipboard));
         return;
       }
+      if (!oneBlock()) return;
       const lines: string[][] = [];
-      for (let row = selection.top; row <= selection.bottom; row += 1) {
+      for (let row = block.top; row <= block.bottom; row += 1) {
         const line: string[] = [];
-        for (let column = selection.left; column <= selection.right; column += 1) {
+        for (let column = block.left; column <= block.right; column += 1) {
           line.push(fromStored(rows[row]?.[column] ?? ""));
         }
         lines.push(line);
       }
       if (format === "html") {
         await navigator.clipboard.write([new ClipboardItem({
-          "text/html": new Blob([clipboardHtml(lines, selection.top === 0)], { type: "text/html" }),
+          "text/html": new Blob([clipboardHtml(lines, block.top === 0)], { type: "text/html" }),
           "text/plain": new Blob([toTsv(lines)], { type: "text/plain" }),
         })]);
       } else {
         await navigator.clipboard.writeText(format === "markdown" ? clipboardMarkdown(lines) : toTsv(lines));
       }
-      if (mode === "cut") writeCells(rangeCells(selection).map((at) => ({ at, value: "" })));
-      setStatus(t("grid.copied", "Copied {count} cells.", { count: rangeCells(selection).length }));
+      // What was cut is moved, so its formulas stay as they are; a copy shifts them.
+      copied.current = mode === "copy" && csv ? { text: toTsv(lines), row: block.top, column: block.left } : null;
+      if (mode === "cut") writeCells(rangeCells(block).map((at) => ({ at, value: "" })));
+      setStatus(t("grid.copied", "Copied {count} cells.", { count: rangeCells(block).length }));
     } catch {
       setStatus(t("grid.clipboardBlocked", "The browser blocked clipboard access; use the cell bar instead."));
     }
@@ -400,8 +958,18 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     const operation = clipboard(mode);
     if (mode !== "copy") pendingClipboard.current = operation;
   }
-  function key(event: KeyboardEvent, position: GridPosition) {
+  function write(value: string) {
+    if (canWrite) writeAt(active, csv ? value : flattenCellText(value));
+  }
+  function restructure(edit: TableEdit) {
+    lastEdits.current = [];
+    trackEdit(() => plan?.(edit));
+  }
+  function key(event: KeyboardEvent) {
+    const on = event.target as HTMLElement;
+    if (!on.matches("[data-grid-cell]")) return;
     const ctrl = event.ctrlKey || event.metaKey;
+    const name = event.key.toLowerCase();
     const command = ctrl ? gridCommand(event.key, {
       ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey,
     }) : null;
@@ -410,61 +978,89 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       if (command === "undo") actUndo(); else actRedo();
       return;
     }
-    if (ctrl && ["c", "x"].includes(event.key.toLowerCase())) {
+    if (ctrl && ["c", "x"].includes(name)) {
       event.preventDefault();
-      const name = event.key.toLowerCase();
       runClipboard(name === "x" ? "cut" : "copy");
       return;
     }
-    if (canWrite && ctrl && event.key.toLowerCase() === "d") {
+    if (canWrite && ctrl && name === "d") {
       event.preventDefault();
       fillDown();
       return;
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      // The cell bar protects its own Escape. A focused cell must do the same,
+      // An open field protects its own Escape. A focused cell must do the same,
       // or the key reaches FullScreen and closes the whole table (N3).
       event.stopPropagation();
-      select(position);
+      if (placing) endTotal(); else select(active);
       return;
     }
-    if (ctrl && event.key.toLowerCase() === "a") {
+    if (placing && event.key === "Enter") {
       event.preventDefault();
-      const used = usedBounds(rows);
-      selectRange({ row: 0, column: 0 }, { row: used.rows - 1, column: used.columns - 1 });
+      putTotal(active);
+      return;
+    }
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      openMenu(on.getBoundingClientRect(), active);
+      return;
+    }
+    if (ctrl && name === "a") {
+      event.preventDefault();
+      selectWhole("all");
       return;
     }
     if (event.key === " " && (ctrl || event.shiftKey)) {
       event.preventDefault();
-      if (ctrl) selectColumn(position.column); else selectRow(position.row);
+      if (ctrl) selectWhole("columns", active.column); else selectWhole("rows", active.row);
       return;
     }
-    if (canWrite && !ctrl && !event.altKey && !event.nativeEvent.isComposing && event.key.length === 1) {
+    if (canWrite && !placing && !ctrl && !event.altKey && !event.nativeEvent.isComposing && event.key.length === 1) {
       event.preventDefault();
-      setTyping({ at: position, value: event.key, id: ++typingId.current });
-      setFormulaHint(!csv && needsCsvForFormula(event.key));
+      open("cell", event.key);
       return;
     }
-    const next = travel(position, event.key, event.shiftKey, ctrl);
+    const extend = event.shiftKey && event.key !== "Tab" && event.key !== "Enter";
+    if (canWrite && !placing && (event.key === "F2" || (event.key === "Enter" && !event.shiftKey && !multi && isLongCell(input)))) {
+      event.preventDefault();
+      openCell(active);
+      return;
+    }
+    const from = extend && selection.kind === "cells" ? selection.extent : active;
+    const next = travel(from, event.key, event.shiftKey, ctrl);
     if (next) {
       event.preventDefault();
-      select(next, event.shiftKey && event.key !== "Tab" && event.key !== "Enter");
+      if (extend) extendTo(next); else select(next);
       return;
     }
-    if (canWrite && (event.key === "Enter" || event.key === "F2")) {
+    if (canWrite && !placing && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
-      if (isLongCell(input)) openPopout(position);
-      else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
-    }
-    if (canWrite && (event.key === "Delete" || event.key === "Backspace")) {
-      event.preventDefault();
-      writeCells(rangeCells(selection).map((at) => ({ at, value: "" })));
-      setStatus(t("grid.cleared", "Cleared {count} cells.", { count: rangeCells(selection).length }));
+      clearSelected();
     }
   }
   const row = active.row;
   const column = active.column;
+  /** Everything above and left of the active cell stays in view, as in Excel. */
+  function toggleFreeze() {
+    if (freeze) { setFreeze(null); return; }
+    if (active.row === 0 && active.column === 0) {
+      setStatus(t("grid.freezeNothing", "Nothing is above or left of A1. Choose the first cell that should scroll."));
+      return;
+    }
+    const box = scroller.current;
+    const line = table.current?.tBodies[0]?.rows;
+    const high = Array.from({ length: viewActive ? 0 : active.row }, (_, index) => line?.[index]?.getBoundingClientRect().height ?? 0)
+      .reduce((total, height) => total + height, HEAD_HEIGHT);
+    const wide = displayedWidths.slice(0, active.column).reduce((total, width) => total + width, viewport.label);
+    // Without room left to scroll, the rest of the table could not be reached.
+    if (box && (high > box.clientHeight * .7 || wide > box.clientWidth * .7)) {
+      setStatus(t("grid.freezeTooMuch", "That would fill the window. Choose a cell nearer to the top left."));
+      return;
+    }
+    setFreeze(active);
+    setStatus("");
+  }
   const tool = (id: string, label?: string, onClick?: () => void, pressed?: boolean, disabled?: boolean) => {
     const def = GRID_TOOLS.find((item) => item.id === id)!;
     const name = label ?? t(def.key, def.english);
@@ -496,14 +1092,14 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   ];
   function structureActions(entries: typeof items) {
     return entries.map((item) => <GridMenuItem key={item.label} icon={item.icon} disabled={item.disabled}
-      onClick={(event) => { lastEdits.current = []; trackEdit(() => plan?.(item.edit)); closeMenu(event.currentTarget); }}>{item.label}</GridMenuItem>);
+      onClick={(event) => { restructure(item.edit); closeMenu(event.currentTarget); }}>{item.label}</GridMenuItem>);
   }
   function formatActions(showLabel: boolean) {
     return marks.map(({ marker, icon, label }) => <button key={icon} type="button" className={showLabel ? undefined : "icobtn"}
-      aria-label={label} title={label} onClick={(event) => {
+      aria-label={label} title={label} disabled={csv && isFormula(input)} onClick={(event) => {
         if (showLabel) closeMenu(event.currentTarget);
         if (!input) {
-          setTyping({ at: active, value: marker + marker, caret: marker.length, id: ++typingId.current });
+          open("cell", marker + marker, marker.length);
           return;
         }
         const wrapped = input.startsWith(marker) && input.endsWith(marker) && input.length >= 2 * marker.length;
@@ -543,7 +1139,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     window.addEventListener("resize", dismiss);
     return () => window.removeEventListener("resize", dismiss);
   }, [columnMenu]);
-  const typeHint = inferColumnType(rows, column);
+  const typeHint = inferColumnType(seen, column);
   const statusMessage = gridStatusMessage({
     query, count: Math.max(0, shownRows.length - 1), total: Math.max(0, rows.length - 1), status,
     label: (count, total) => t("grid.filteredCount", "Showing {count} of {total} rows.", { count, total }),
@@ -563,11 +1159,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const calculateActions = <>
     <p className="grid-menu-note">{multi ? t("grid.selectionStats", "Selected cells") : t("grid.columnStats", "Column {column}", { column: columnName(column) })}</p>
     {(["sum", "average", "count", "min", "max"] as Stat[]).map((id) => <GridMenuItem key={id} icon="matrix"
-      data-stat={id} onClick={() => setStatus(`${t(`grid.stat.${id}`, id)}: ${calculate(values, id) || "—"}`)}>
+      data-stat={id} onClick={() => setStatus(`${t(`grid.stat.${id}`, id)}: ${calculate(numbers, id) || "—"}`)}>
       {t(`grid.stat.${id}`, id)}</GridMenuItem>)}
     <GridMenuItem icon="plus" type="button" data-insert-calculation disabled={!sum}
-      onClick={() => { write(sum); setStatus(t("grid.insertedValue", "Inserted {value} as a plain value.", { value: sum })); }}>
-      {t("grid.insertResult", "Insert total into this cell")}</GridMenuItem>
+      onClick={(event) => { closeMenu(event.currentTarget); startTotal(); }}>
+      {t("grid.insertTotal", "Insert total…")}</GridMenuItem>
   </>;
   const copyLabel = t("grid.copy", "Copy selection as TSV");
   const pasteLabel = t("grid.pasteFormats", "Paste from clipboard");
@@ -590,15 +1186,14 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         aria-label={t("grid.columnType", "Column type")}>{t(`grid.type.${typeHint}`, typeHint)}</output>
     </div>
   );
-  const freezeLabel = t("grid.freeze", "Freeze first column");
+  const freezeLabel = freeze ? t("grid.unfreeze", "Unfreeze") : t("grid.freezePanes", "Freeze above and left");
   const rangeLabel = t("grid.touchRange", "Range");
-  const editLabel = t("grid.touchEdit", "Edit");
   const conditionalLabel = t("grid.cf.open", "Conditional formatting…");
   const viewActions = (onToolbar = false) => <>
     <GridMenuItem icon="pin" className={onToolbar ? "icobtn grid-icon-tool" : "grid-menu-group-start"}
-      aria-pressed={freeze} aria-label={freezeLabel} title={freezeLabel} onClick={(event) => {
-      setFreeze(!freeze);
+      aria-pressed={freeze !== null} aria-label={freezeLabel} title={freezeLabel} onClick={(event) => {
       closeMenu(event.currentTarget);
+      toggleFreeze();
     }}>{freezeLabel}</GridMenuItem>
     <GridMenuItem icon="square" className={onToolbar ? "icobtn grid-icon-tool" : undefined}
       aria-pressed={rangeMode} aria-label={rangeLabel} title={rangeLabel} onClick={(event) => {
@@ -607,12 +1202,6 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     }}>{rangeLabel}</GridMenuItem>
   </>;
   const editAndFormatActions = (onToolbar = false) => canWrite && <>
-    <GridMenuItem icon="drawing" className={onToolbar ? "icobtn grid-icon-tool" : "grid-roomiest-menu-item"}
-      aria-label={editLabel} title={editLabel} onClick={(event) => {
-      closeMenu(event.currentTarget);
-      if (isLongCell(input)) openPopout(active);
-      else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
-    }}>{editLabel}</GridMenuItem>
     {!csv && <GridMenuItem icon="palette" className={onToolbar ? "icobtn grid-icon-tool" : "grid-roomiest-menu-item grid-menu-group-start"}
       aria-label={conditionalLabel} title={conditionalLabel} data-conditional-open onClick={(event) => {
       closeMenu(event.currentTarget);
@@ -642,8 +1231,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         {!csv && <label>{t("grid.alignment", "Column alignment")}
           <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
             const alignment = event.currentTarget.value as "left" | "center" | "right" | "none";
-            lastEdits.current = [];
-            trackEdit(() => plan({ op: "set_alignment", column, alignment }));
+            restructure({ op: "set_alignment", column, alignment });
           }}>
             <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
             <option value="none">{t("grid.unsetAlignment", "Default")}</option>
@@ -655,7 +1243,60 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       </div>
     </details>;
 
-  return <div className={`markdown-grid${freeze ? " sheet-freeze" : ""}`} aria-busy={converting}
+  const run = (edit: TableEdit) => () => restructure(edit);
+  const menuItems = (on: { row?: number; column?: number }): PopItem[] => {
+    const line = { row: on.row !== undefined && on.row < rows.length ? on.row : undefined,
+      column: on.column !== undefined && on.column < width ? on.column : undefined };
+    return [
+      { id: "cut", label: t("grid.cut", "Cut"), disabled: !canWrite, run: () => runClipboard("cut") },
+      { id: "copy", label: t("grid.copyShort", "Copy"), run: () => runClipboard("copy") },
+      { id: "paste", label: t("grid.pasteShort", "Paste"), disabled: !canWrite, run: () => runClipboard("paste") },
+      { id: "fill", label: t("grid.touchFillDown", "Fill down"), disabled: !canWrite, run: fillDown },
+      { id: "clear", label: t("grid.clearCells", "Clear cells"), disabled: !canWrite, run: clearSelected },
+      ...(canWrite && plan && (line.row !== undefined || line.column !== undefined)
+        ? ["-" as const, ...lineItems(line, { rows: rows.length, columns: width }, run, csv ? undefined : "")] : []),
+    ];
+  };
+
+  // ---------- What each row shows ----------
+
+  const read = csv && draft && isFormula(draft.value) ? referencedRanges(draft.value, rows.length) : [];
+  const pairs = (boxes: GridRange[], row: number): [number, number][] | undefined => {
+    const found = boxes.filter((range) => row >= range.top && row <= range.bottom).map((range): [number, number] => [range.left, range.right]);
+    return found.length ? found : undefined;
+  };
+  const side = (box: GridRange | null, row: number) => box && row >= box.top && row <= box.bottom
+    ? { left: box.left, right: box.right, top: row === box.top, bottom: row === box.bottom } : undefined;
+  function look(row: number): string {
+    const marks: RowLook = { selected: pairs(ranges, row), read: pairs(read, row), goal: side(goal, row), block: side(block, row),
+      active: row === active.row ? active.column : undefined };
+    if (canMove && marks.block) marks.handles = { fill: marks.block.bottom || undefined, move: marks.block.top || undefined };
+    return marks.selected || marks.read || marks.goal ? JSON.stringify(marks) : "";
+  }
+  const hint = csv && draft ? functionHint(draft.value, draft.caret) : null;
+  const help = draft && <FieldHelp key={draft.where} anchor={draft.where === "bar" ? barField : cellField} picker={picker} hint={hint} onPick={pick} />;
+  const editor = draft && { column: draft.at.column, node: draft.where === "cell"
+    ? <input ref={cellField} className="grid-cell-input" autoComplete="off" autoCapitalize="off" spellCheck={false}
+      aria-label={t("grid.cellInput", "Cell {address}", { address: gridAddress(draft.at) })}
+      style={{ width: `max(100%, min(${draft.value.length + 3}ch, 60cqw))` }} {...field("cell")} />
+    : <span className="grid-cell-draft">{draft.value}</span> };
+  const frozenLefts = Array.from({ length: frozenColumns }, (_, index) =>
+    displayedWidths.slice(0, index).reduce((total, width) => total + width, viewport.label));
+  const frozenWidth = displayedWidths.slice(0, frozenColumns).reduce((total, width) => total + width, viewport.label);
+  const menuButton = (columnIndex: number) => columnIndex < width && <button type="button" className="grid-column-trigger"
+    data-filtered={query.trim() !== "" && filterColumn === columnIndex}
+    data-sorted={sort?.column === columnIndex}
+    aria-haspopup="dialog" aria-expanded={columnMenu?.index === columnIndex}
+    aria-label={t("grid.columnOptions", "Sort and filter column {column}", { column: columnName(columnIndex) })}
+    title={t("grid.columnOptions", "Sort and filter column {column}", { column: columnName(columnIndex) })}
+    onKeyDown={(event) => event.stopPropagation()}
+    onClick={(event) => { event.stopPropagation(); toggleColumnMenu(columnIndex, event.currentTarget); }}>
+    {query.trim() !== "" && filterColumn === columnIndex && <Icon name="filter" />}
+    {sort?.column === columnIndex && <Icon name={sort.direction === "ascending" ? "arrowUp" : "arrowDown"} />}
+    <Icon name="chevron" className="grid-menu-caret" />
+  </button>;
+
+  return <div ref={root} className="markdown-grid" aria-busy={converting} data-picking={place ? "" : undefined} data-placing={placing ? "" : undefined}
     onKeyDownCapture={(event) => { if (converting) { event.preventDefault(); event.stopPropagation(); } }}>
     <div className="grid-toolbar workbook-toolbar" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
       {canWrite && <div className="grid-toolgroup" role="group" aria-label={t("grid.history", "History")}>
@@ -685,7 +1326,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
         <div className="grid-roomy-tools">
           <GridMenu label={clipboardLabel} icon="copy" alignEnd>{clipboardActions}</GridMenu>
           {viewActions(true)}
-          {canWrite ? <GridMenu label={t("grid.cells", "Cells")} icon="table" alignEnd menuRef={wideActions}>
+          {canWrite ? <GridMenu label={t("grid.cells", "Cells")} icon="table" alignEnd >
             {columnDescription}
             {cellActions}
             {structureMenu}
@@ -695,7 +1336,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
             {...importAction}><Icon name="upload" /><span>{t("grid.importShort", "Import")}</span></button>}
         </div>
         <div className="grid-overflow-tools">
-          <GridMenu label={t("grid.more", "More")} icon="dots" menuRef={actions} alignEnd>
+          <GridMenu label={t("grid.more", "More")} icon="dots" alignEnd>
             <details className="grid-menu-section">
               <summary><Icon name="copy" />{clipboardLabel}</summary>
               <div className="grid-menu-items">{clipboardActions}</div>
@@ -753,8 +1394,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
             setSort(null); setStatus(""); closeColumnMenu();
           }}>{t("grid.clearSort", "Clear sort")}</GridMenuItem>
           {canWrite && plan && <GridMenuItem icon="check" data-keep-sort onClick={() => {
-            lastEdits.current = [];
-            trackEdit(() => plan({ op: "sort", ...sort }));
+            restructure({ op: "sort", ...sort });
             setSort(null);
             setStatus(t("grid.keepSaved", "Writing this order to the note."));
             closeColumnMenu();
@@ -791,28 +1431,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       </>}
     </div>
     {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
-    <CellBar key={`${gridAddress(active)}:${typing?.id ?? 0}`} at={active} value={input} canWrite={canWrite} formula={csv} handle={cellBar} onCommit={write}
-      onNavigate={(key, shift) => {
-        const next = travel(active, key, shift);
-        if (!next) return false;
-        select(next);
-        return true;
-      }}
-      onPopout={() => openPopout(active)}
-      initialDraft={typing?.value} initialCaret={typing?.caret}
-      suggest={(value, caret, forced) => suggestGrid(value, caret, {
-        paths: notePaths ?? [], tags: tags ?? [],
-        columnValues: columnValues(rows, viewActive ? shownRows : rows.map((_, index) => index), active.column),
-      }, forced)}
-      onFill={(value) => writeCells(rangeCells(selection).map((at) => ({ at, value: toStored(value) })))}
-      onDraftChange={(draft) => {
-        if (draft === "" && lastEdits.current.length === 1 && typing?.value === lastEdits.current[0]?.draft) {
-          lastEdits.current = [];
-          pendingEdit.current = Promise.resolve(true);
-        }
-        setFormulaHint(!csv && needsCsvForFormula(draft));
-      }} />
-    {formulaHint && <p className="grid-formula-hint" role="status">
+    <CellBar at={active} canWrite={canWrite} formula={csv} inputRef={barField} field={field("bar")} open={picker !== null && draft?.where === "bar"}
+      onCommit={commitDraft} onPopout={() => openPopout(active)} />
+    {placing && <p className="grid-placing" role="status">
+      {t("grid.placeTotal", "Total {value}: choose an empty cell for it, or press Enter to use {address}.", { value: placing.value, address: gridAddress(active) })}
+      <button type="button" className="secondary" onClick={endTotal}>{t("common.cancel", "Cancel")}</button>
+    </p>}
+    {!csv && draft && needsCsvForFormula(draft.value) && <p className="grid-formula-hint" role="status">
       {t("grid.markdownFormulaLiteral", "Markdown tables store this as text. Formulas work in CSV.")}{" "}
       {onFormula && <button type="button" className="grid-convert-link"
         onPointerDown={(event) => event.preventDefault()} onClick={requestConversion}>
@@ -821,9 +1446,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     {canWrite && conditionalOpen && <form className="grid-cf-form" aria-label={t("grid.cf.title", "Conditional formatting")}
       onSubmit={(event) => { event.preventDefault(); applyConditionalRule(); }}>
       <strong>{t("grid.cf.title", "Conditional formatting")}</strong>
-      <span>{t("grid.cf.range", "Range")}: {gridAddress({ row: selection.top, column: selection.left })}
-        {selection.top === selection.bottom && selection.left === selection.right ? ""
-          : `:${gridAddress({ row: selection.bottom, column: selection.right })}`}</span>
+      <span>{t("grid.cf.range", "Range")}: {gridAddress({ row: block.top, column: block.left })}
+        {block.top === block.bottom && block.left === block.right ? ""
+          : `:${gridAddress({ row: block.bottom, column: block.right })}`}</span>
       <select aria-label={t("grid.cf.condition", "Condition")} value={conditionalOp}
         onChange={(event) => setConditionalOp(event.currentTarget.value as ConditionalOp)}>
         {([">", ">=", "<", "<=", "=", "<>", "contains"] as ConditionalOp[]).map((op) =>
@@ -845,40 +1470,55 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
       <textarea aria-label={t("grid.popoutText", "Cell text")} autoFocus rows={popoutEditorRows(popout.draft)}
         value={popout.draft} onChange={(event) => setPopout({ ...popout, draft: event.currentTarget.value })}
         onKeyDown={(event) => {
-          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setPopout(null); }
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closePopout(); }
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); commitPopout(); }
         }} />
       <div className="grid-popout-actions">
-        <button type="button" className="secondary" onClick={() => setPopout(null)}>{t("grid.cancel", "Cancel")}</button>
+        <button type="button" className="secondary" onClick={() => closePopout()}>{t("grid.cancel", "Cancel")}</button>
         <button type="button" onClick={() => commitPopout()}>{t("grid.popoutSave", "Save cell")}</button>
       </div>
     </div>}
     {rows.every((cells) => cells.every((cell) => !cell.trim())) && <p className="grid-empty-hint">
       {t("grid.emptyHint", "Click a cell and type. Enter: next row. Tab: next column.")}
     </p>}
-    <div ref={scroller} className="base-scroll fullscreen-table" onScroll={(event) => {
-      if (columnPopover.current?.matches(":popover-open")) columnPopover.current.hidePopover();
-      if (viewActive) return;
-      const box = event.currentTarget;
-      setReach((current) => reachAfterScroll(current, shape, {
-        top: box.scrollTop, left: box.scrollLeft, height: box.clientHeight, width: box.clientWidth,
-        scrollHeight: box.scrollHeight, scrollWidth: box.scrollWidth,
-      }));
-    }}>
-      <table className="base-grid sheet-grid" role="grid" aria-label={t("grid.table", "Table")} aria-readonly={!canWrite}
-        ref={table} style={{ width: `calc(3em + ${columnTotal}px)` }}>
+    <div ref={scroller} className="base-scroll fullscreen-table"
+      style={{ scrollPaddingTop: frozenTops[Math.min(frozenRows.current, frozenTops.length - 1)] ?? HEAD_HEIGHT, scrollPaddingInlineStart: frozenWidth }}
+      onScroll={(event) => {
+        if (columnPopover.current?.matches(":popover-open")) columnPopover.current.hidePopover();
+        if (viewActive) return;
+        const box = event.currentTarget;
+        setReach((current) => reachAfterScroll(current, shape, {
+          top: box.scrollTop, left: box.scrollLeft, height: box.clientHeight, width: box.clientWidth,
+          scrollHeight: box.scrollHeight, scrollWidth: box.scrollWidth,
+        }));
+      }}>
+      <table className="base-grid sheet-grid" role="grid" aria-label={csv ? t("grid.sheet", "Sheet") : t("grid.table", "Table")}
+        aria-readonly={!canWrite} aria-multiselectable ref={table}
+        style={{ width: `calc(${NUMBER_WIDTH} + ${columnTotal}px)`,
+          ...Object.fromEntries(frozenLefts.map((left, index) => [`--frozen-${index}`, `${left}px`])) } as CSSProperties}
+        onPointerDown={pointerDown} onPointerMove={pointerMove} onMouseDown={mouseDown} onClick={click} onDoubleClick={doubleClick}
+        onContextMenu={contextMenu} onKeyDown={key}
+        onFocus={(event) => {
+          const cell = event.target as HTMLElement;
+          if (!movingFocus.current && cell.matches("[data-grid-cell]")) {
+            const at = { row: Number(cell.dataset.row), column: Number(cell.dataset.column) };
+            if (at.row !== active.row || at.column !== active.column) { setSelection(cellSelection(at)); reached(at); }
+          }
+        }}
+        onPaste={(event) => {
+          if (!canWrite || !(event.target as HTMLElement).matches("[data-grid-cell]")) return;
+          event.preventDefault();
+          pasteSelection(clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
+        }}>
         <colgroup><col className="grid-row-label" />{displayedWidths.map((width, index) =>
           <col key={index} style={{ width }} />)}</colgroup>
-        <thead><tr><th ref={corner} className="sheet-corner" aria-hidden="true" />
-          {Array.from({ length: shape.columns }, (_, index) => <th key={index} className="sheet-letter" scope="col"
-            draggable={canWrite && !!plan} data-column-header={index} data-drop={dropMark("column", index)}
-            onClick={(event) => { if (!(event.target as HTMLElement).closest(".grid-column-resizer")) selectColumn(index); }}
-            onDragStart={(event) => {
-              if ((event.target as HTMLElement).closest(".grid-column-resizer")) return;
-              event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData("application/x-frostflake-grid-column", String(index));
-              startMove("column", index);
-            }}>{columnName(index)}
+        <thead><tr><th ref={corner} className="sheet-corner" title={t("grid.selectAll", "Select all")} aria-label={t("grid.selectAll", "Select all")}
+          data-selected={selection.kind === "all" ? "" : undefined} />
+          {Array.from({ length: shape.columns }, (_, index) => <th key={index} className="sheet-letter" scope="col" data-column-header={index}
+            data-selected={ranges.some((range) => index >= range.left && index <= range.right) ? "" : undefined}
+            data-drop={lineGoal?.kind === "columns" && lineGoal.to === index ? `column-${lineGoal.edge}` : undefined}
+            data-frozen-column={index < frozenColumns ? "" : undefined} data-frozen-last={index === frozenColumns - 1 ? "" : undefined}
+            style={index < frozenColumns ? { insetInlineStart: `var(--frozen-${index})` } : undefined}>{columnName(index)}
             <span className="grid-column-resizer" role="separator" tabIndex={0} aria-orientation="vertical"
               aria-label={t("grid.resizeColumn", "Resize column {column}", { column: columnName(index) })}
               aria-valuemin={72} aria-valuemax={640} aria-valuenow={Math.round(columnWidths[index] ?? GRID_COLUMN_WIDTH)}
@@ -914,93 +1554,25 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
           </th>)}
         </tr></thead>
         <tbody>
-          {rowOrder.map((rowIndex) => {
-            const cells = rows[rowIndex] ?? [];
-            return <tr key={rowIndex} className={rowIndex === 0 ? "sheet-head" : undefined}>
-              <th className="sheet-number" scope="row" draggable={rowIndex > 0 && canWrite && !!plan}
-                data-row-header={rowIndex} data-drop={dropMark("row", rowIndex)} onClick={() => selectRow(rowIndex)}
-                onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-frostflake-grid-row", String(rowIndex)); startMove("row", rowIndex); }}>{rowIndex + 1}</th>
-              {Array.from({ length: shape.columns }, (_, columnIndex) => {
-                const position = { row: rowIndex, column: columnIndex };
-                const address = gridAddress(position);
-                return <td key={columnIndex} role="gridcell" data-grid-cell={address}
-                  aria-label={t("grid.cell", "{address}: {value}", { address, value: cells[columnIndex] || t("grid.empty", "empty") })}
-                  aria-selected={inRange(position, selection)} tabIndex={rowIndex === row && columnIndex === column ? 0 : -1}
-                  onFocus={(event) => {
-                    if (event.target === event.currentTarget && !movingFocus.current) updateSelection(position, rangeMode);
-                  }}
-                  onMouseDown={(event) => {
-                    if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
-                    if (event.shiftKey) { event.preventDefault(); select(position, true); }
-                    startDrag(position);
-                  }}
-                  onMouseEnter={(event) => {
-                    if (!dragged.current || !(event.buttons & 1)) return;
-                    dragged.current = position;
-                    updateSelection(position, true);
-                    event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
-                  }}
-                  onClick={(event) => select(position, rangeMode || event.shiftKey)} onKeyDown={(event) => key(event, position)}
-                  onPaste={(event) => {
-                    if (!canWrite || event.target !== event.currentTarget) return;
-                    event.preventDefault();
-                    pasteSelection(clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
-                  }}
-                  onDoubleClick={canWrite ? (event) => {
-                    if ((event.target as HTMLElement).closest(".grid-column-trigger")) return;
-                    event.preventDefault();
-                    select(position);
-                    if (isLongCell(fromStored(cells[columnIndex] ?? ""))) openPopout(position);
-                    else table.current?.closest(".markdown-grid")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus();
-                  } : undefined}
-                  onDragOver={(event) => { if (filling.current) event.preventDefault(); }}
-                  onDrop={(event) => {
-                    const source = filling.current;
-                    if (!source) return;
-                    event.preventDefault(); event.stopPropagation(); filling.current = null;
-                    const cells = fillSeriesCells(rows, source, position);
-                    if (!cells.length) return;
-                    writeCells(cells);
-                    setAnchor({ row: source.top, column: source.left });
-                    select(position, true);
-                  }}
-                  onContextMenu={plan && canWrite ? (event) => {
-                    event.preventDefault();
-                    select(position);
-                    const menu = wideActions.current?.getClientRects().length ? wideActions.current : actions.current;
-                    if (menu) { menu.open = true; menu.querySelector("summary")?.focus(); }
-                  } : undefined}>
-                  {render(position)}
-                  {rowIndex === 0 && columnIndex < width && <button type="button" className="grid-column-trigger"
-                    data-filtered={query.trim() !== "" && filterColumn === columnIndex}
-                    data-sorted={sort?.column === columnIndex}
-                    aria-haspopup="dialog" aria-expanded={columnMenu?.index === columnIndex}
-                    aria-label={t("grid.columnOptions", "Sort and filter column {column}", { column: columnName(columnIndex) })}
-                    title={t("grid.columnOptions", "Sort and filter column {column}", { column: columnName(columnIndex) })}
-                    onKeyDown={(event) => event.stopPropagation()}
-                    onClick={(event) => { event.stopPropagation(); toggleColumnMenu(columnIndex, event.currentTarget); }}>
-                    {query.trim() !== "" && filterColumn === columnIndex && <Icon name="filter" />}
-                    {sort?.column === columnIndex && <Icon name={sort.direction === "ascending" ? "arrowUp" : "arrowDown"} />}
-                    <Icon name="chevron" className="grid-menu-caret" />
-                  </button>}
-                  {canWrite && sort === null && !query.trim() && rowIndex === selection.bottom && columnIndex === selection.right &&
-                    <button type="button" className="grid-fill-handle" draggable
-                      aria-label={t("grid.fillHandle", "Fill selection")}
-                      title={t("grid.fillHandle", "Fill selection")}
-                      onClick={(event) => event.stopPropagation()}
-                      onDragStart={(event) => {
-                        event.stopPropagation(); filling.current = selection;
-                        event.dataTransfer.effectAllowed = "copy";
-                        event.dataTransfer.setData("text/plain", "fill");
-                      }}
-                      onDragEnd={() => { filling.current = null; }} />}
-                </td>;
-              })}
-            </tr>;
+          {(viewActive ? shownRows : Array.from({ length: shape.rows }, (_, index) => index)).map((index) => {
+            const stays = index === 0 || (!viewActive && index < frozenRows.current);
+            return <GridRow key={index} row={index} cells={rows[index] ?? NO_CELLS} values={values?.[index]} columns={shape.columns}
+              look={look(index)} render={render} editor={draft?.at.row === index ? editor ?? undefined : undefined} frozenColumns={frozenColumns}
+              top={stays ? frozenTops[index] ?? HEAD_HEIGHT : undefined} menuButton={index === 0 ? menuButton : undefined}
+              lastFrozen={stays && index > 0 && index === frozenRows.current - 1}
+              lineGoal={lineGoal?.kind === "rows" && lineGoal.to === index ? lineGoal.edge : undefined}
+              selectedRow={ranges.some((range) => index >= range.top && index <= range.bottom)} />;
           })}
         </tbody>
       </table>
     </div>
+    {help}
+    {menu && <PopMenu at={menu.at} label={t("grid.cellMenu", "Cells, rows and columns")} items={menuItems(menu)}
+      onClose={() => { setMenu(null); press.current = null; focusCell(active); }} />}
+    {replacing && <GridDialog label={t("grid.replaceCells", "Replace cells")} title={t("grid.replaceTitle", "Replace what is there?")}
+      onClose={() => setReplacing(null)} primary={{ id: "replace-cells", label: t("grid.replace", "Replace"), run: replacing.run }}>
+      <p>{t("grid.replacePrompt", "Cells there that already hold something: {count}. Moving here replaces them.", { count: replacing.count })}</p>
+    </GridDialog>}
     <div className="grid-selection-status" role="status">
       <span aria-label={t("grid.selectionSum", "Selection sum")}>{t("grid.sum", "Sum")}: {calculate(selectedValues, "sum") || "0"}</span>
       <span aria-label={t("grid.selectionCount", "Selection count")}>{t("grid.count", "Count")}: {calculate(selectedValues, "count")}</span>

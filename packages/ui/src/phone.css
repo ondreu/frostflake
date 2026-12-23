@@ -115,9 +115,9 @@
   .phone-shell .phone-doc .doc-scroll > .doc-inner { position: static; }
   .phone-shell .phone-doc :is(.canvas-view, .drawing-editor) { inset: 0; }
   /* A table has the whole width as well; its name stands in the bar above it. */
-  .phone-shell .phone-doc .doc-scroll:has(> .doc-inner > section > .grid-view, .workbook-view) { padding: 0; overflow: hidden; }
-  .phone-shell .phone-doc .doc-inner > section:has(> .grid-view) > :not(.grid-view, [role="alert"]) { display: none; }
-  .phone-shell .phone-doc :is(.doc-inner > section > .grid-view, .workbook-view) { position: absolute; inset: 0 0 var(--keyboard-inset, 0px); height: auto; }
+  .phone-shell .phone-doc .doc-scroll:has(> .doc-inner > section > :is(.grid-view, .csv-grid), .workbook-view) { padding: 0; overflow: hidden; }
+  .phone-shell .phone-doc .doc-inner > section:has(> :is(.grid-view, .csv-grid)) > :not(.grid-view, .csv-grid, [role="alert"]) { display: none; }
+  .phone-shell .phone-doc :is(.doc-inner > section > :is(.grid-view, .csv-grid), .workbook-view) { position: absolute; inset: 0 0 var(--keyboard-inset, 0px); height: auto; }
   .phone-shell .phone-doc .workbook-title { padding-inline: var(--space-5) var(--space-3); }
   /* So do a drawing's tools: two rows from edge to edge, right above the app's bar. */
   .phone-doc .drawing-canvas .excalidraw--mobile .App-bottom-bar { margin: 0 !important; /* its own is an inline style */ }

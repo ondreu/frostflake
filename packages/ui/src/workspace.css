@@ -726,15 +726,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
   color: var(--color-text); background: var(--color-canvas); }
 .fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
 .fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
-.markdown-grid, .sheet-layout { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; height: 100%; }
-.markdown-grid { display: flex; flex-direction: column; }
+.markdown-grid { display: flex; flex-direction: column; min-width: 0; height: 100%; }
 .markdown-grid > .fullscreen-table { flex: 1 1 0; min-height: 0; }
-.sheet-layout.sheet-formulas { grid-template-rows: auto auto auto minmax(0, 1fr); }
-.formula-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4);
-  background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); font-family: var(--mono); min-width: 0; }
-.formula-bar b { color: var(--color-text-secondary); }
-.formula-bar [data-sheet-formula] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.formula-status { color: var(--color-text-muted); }
 .sheet-formula-cell { color: var(--color-accent-ink); }
 .grid-toolbar { position: relative; z-index: 20; }
 .grid-toolbar, .table-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
@@ -745,8 +738,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .grid-action-menu { position: absolute; inset: calc(100% + var(--space-2)) auto auto 0; display: grid; min-width: max-content;
   max-height: 55dvh; overflow: auto; gap: var(--space-2); padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border);
   border-radius: var(--radius-card); box-shadow: var(--elevation-panel); }
-.cell-bar-wrap { position: relative; z-index: 12; min-width: 0; }
-.cell-bar { display: grid; grid-template-columns: minmax(3em, auto) minmax(0, 1fr); align-items: center;
+.cell-bar { position: relative; z-index: 12; display: grid; grid-template-columns: minmax(3em, auto) minmax(0, 1fr); align-items: center;
   gap: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--color-surface-2); }
 .cell-bar input { min-width: 0; width: 100%; font-family: var(--mono); }
 .markdown-grid .cell-bar input {
@@ -767,23 +759,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
   border-radius: 0;
   background-color: var(--color-canvas);
 }
-/* Full-tab grid: the toolbar owns the whole middle pane, the sheet fills the rest. */
-.grid-view { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
-.grid-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: var(--space-2); width: 100%; padding: var(--space-2) var(--space-3);
-  background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); }
-.grid-pill { display: flex; align-items: center; gap: var(--space-1); max-width: 100%;
-  overflow-x: auto; padding: var(--space-1) var(--space-2); background: var(--color-surface);
-  border-radius: var(--radius-pill); }
-.grid-pill .icobtn { flex: none; }
-.toolgroup { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1);
-  border-radius: var(--radius-pill); background: var(--color-surface); }
-.tool-divider { width: 1px; align-self: stretch; background: var(--color-border); }
-.grid-filter input { min-height: calc(var(--control-height) - 8px); max-width: 180px; }
-.grid-filter { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.grid-filter select { min-height: calc(var(--control-height) - 8px); min-width: 132px; }
 .grid-status { color: var(--color-text-secondary); font-size: var(--type-meta); padding-inline: var(--space-2); }
-.markdown-grid .sheet-grid td[aria-selected="true"] { background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px var(--color-focus); }
+.markdown-grid .sheet-grid td[aria-selected="true"] { background: var(--color-accent-soft); outline: 0; }
 .markdown-grid .sheet-grid :is(th, td) {
   border-block-end: 1px solid color-mix(in srgb, var(--color-border) 68%, var(--color-canvas));
   border-inline-end: 1px solid color-mix(in srgb, var(--color-border) 68%, var(--color-canvas));
@@ -791,13 +768,79 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .markdown-grid .sheet-grid td { position: relative; white-space: nowrap; }
 .markdown-grid .sheet-grid thead th { height: 32px; box-sizing: border-box; z-index: 4; white-space: nowrap; }
 .markdown-grid .sheet-grid th.sheet-number { z-index: 3; white-space: nowrap; padding-inline: var(--space-1); }
-.markdown-grid .sheet-grid tr.sheet-head td { position: sticky; top: 32px; z-index: 2; background: var(--color-surface-2); font-weight: 650; }
-.markdown-grid .sheet-grid tr.sheet-head td[aria-selected="true"] { background: var(--color-accent-soft); }
-.markdown-grid .sheet-grid tr.sheet-head th.sheet-number { top: 32px; z-index: 5; }
 .markdown-grid .sheet-grid th.sheet-corner { position: sticky; left: 0; z-index: 6; }
-.grid-fill-handle { position: absolute; right: -4px; bottom: -4px; z-index: 3; width: 9px; height: 9px;
+/* The frame of the selection, and of where a drag would put it. */
+.markdown-grid .sheet-grid td[data-edge] { --t: 0; --b: 0; --l: 0; --r: 0; box-shadow: inset 0 var(--t) var(--color-focus), inset 0 var(--b) var(--color-focus),
+  inset var(--l) 0 var(--color-focus), inset var(--r) 0 var(--color-focus); overflow: clip; overflow-clip-margin: 7px; }
+.markdown-grid .sheet-grid td[data-edge~="top"] { --t: 2px; }
+.markdown-grid .sheet-grid td[data-edge~="bottom"] { --b: -2px; }
+.markdown-grid .sheet-grid td[data-edge~="left"] { --l: 2px; }
+.markdown-grid .sheet-grid td[data-edge~="right"] { --r: -2px; }
+.markdown-grid .sheet-grid td[data-active] { background: var(--color-surface); }
+.markdown-grid .sheet-grid td:focus-visible { outline: 0; }
+.markdown-grid .sheet-grid td[data-goal]::before { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; border: 0 dashed var(--color-accent-ink);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+.markdown-grid .sheet-grid td[data-goal~="top"]::before { border-top-width: 2px; }
+.markdown-grid .sheet-grid td[data-goal~="bottom"]::before { border-bottom-width: 2px; }
+.markdown-grid .sheet-grid td[data-goal~="left"]::before { border-left-width: 2px; }
+.markdown-grid .sheet-grid td[data-goal~="right"]::before { border-right-width: 2px; }
+.markdown-grid .sheet-grid td[data-read] { box-shadow: inset 0 0 0 2px var(--color-accent-ink); }
+.markdown-grid .sheet-grid th[data-selected] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.markdown-grid .sheet-grid th.sheet-letter[data-drop="column-before"] { box-shadow: inset 3px 0 var(--color-accent-ink); }
+.markdown-grid .sheet-grid th.sheet-letter[data-drop="column-after"] { box-shadow: inset -3px 0 var(--color-accent-ink); }
+.markdown-grid .sheet-grid tr[data-drop="row-before"] > :is(td, th) { box-shadow: inset 0 3px var(--color-accent-ink); }
+.markdown-grid .sheet-grid tr[data-drop="row-after"] > :is(td, th) { box-shadow: inset 0 -3px var(--color-accent-ink); }
+.markdown-grid .sheet-corner, .markdown-grid :is(.sheet-letter, .sheet-number) { cursor: pointer; -webkit-user-select: none; user-select: none; }
+.markdown-grid [data-grab] :is(td, .sheet-letter, .sheet-number) { cursor: move; }
+.markdown-grid[data-picking] .sheet-grid :is(td, th), .markdown-grid[data-placing] .sheet-grid td { cursor: crosshair; }
+/* A finger drags over the cells for the reference instead of scrolling. */
+.markdown-grid[data-picking] .sheet-grid { touch-action: none; }
+.markdown-grid .sheet-grid td[data-editing] { overflow: visible; }
+.markdown-grid .sheet-grid .grid-cell-input { position: absolute; inset: 0 auto 0 0; z-index: 9; height: 100%; min-height: 0; margin: 0; padding: 0 var(--space-4); box-sizing: border-box;
+  font: inherit; color: var(--color-text); background: var(--color-surface); border: 0; border-radius: 0; outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.grid-cell-draft { white-space: pre; }
+.markdown-grid .sheet-grid .grid-fill-handle { position: absolute; right: -4px; bottom: -4px; z-index: 3; width: 9px; height: 9px;
   min-width: 0; min-height: 0; padding: 0; border: 1px solid var(--color-surface); border-radius: 0;
-  background: var(--color-focus); cursor: crosshair; }
+  background: var(--color-focus); cursor: crosshair; touch-action: none; }
+.grid-move-handle { display: none; }
+@media (pointer: coarse) {
+  .markdown-grid .sheet-grid :is(.grid-fill-handle, .grid-move-handle) { display: block; min-width: 0; min-height: 0; width: 14px; height: 14px; border: 2px solid var(--color-surface); border-radius: 50%; }
+  .markdown-grid .sheet-grid .grid-fill-handle { right: -6px; bottom: -6px; }
+  .grid-move-handle { position: absolute; left: -6px; top: -6px; z-index: 3; min-width: 0; min-height: 0; padding: 0; background: var(--color-focus); touch-action: none; }
+  /* A finger needs more room than the dot shows. */
+  .grid-fill-handle::after, .grid-move-handle::after { content: ""; position: absolute; inset: -14px; }
+}
+.grid-placing { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0; padding: var(--space-2) var(--space-4);
+  color: var(--color-text); background: var(--color-accent-soft); }
+dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px)); }
+.grid-dialog p { margin: 0; color: var(--color-text-secondary); }
+.grid-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+@media (max-width: 600px) {
+  dialog.grid-dialog { width: 100vw; }
+  .grid-dialog-actions { flex-direction: column-reverse; }
+  .grid-dialog-actions button { min-height: 44px; }
+  .markdown-grid .sheet-grid .grid-cell-input { font-size: 16px; }
+}
+.csv-grid { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; }
+.csv-grid > .markdown-grid { flex: 1; min-height: 0; }
+/* A CSV file fills the page under its name; the one over a note has its dialog. */
+:is(.glacier-shell, .phone-shell) .doc-scroll:has(> .doc-inner > section > .csv-grid) { padding: 0 0 var(--toolbar-h, 0px); overflow: hidden; }
+.doc-inner:has(> section > .csv-grid) { max-width: none; height: 100%; }
+.glacier-shell .doc-inner:has(> section > .csv-grid) { max-width: none; }
+.doc-inner > section:has(> .csv-grid) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.doc-inner > section:has(> .csv-grid) > :not(.csv-grid) { margin-inline: var(--space-4); }
+/* Rows and columns that stay in view, with a line where the rest begins. */
+.markdown-grid .sheet-grid tr[data-frozen] :is(td, th.sheet-number) { position: sticky; top: var(--frozen-top); z-index: 2; background: var(--color-surface); }
+.markdown-grid .sheet-grid tr[data-frozen] th.sheet-number { z-index: 5; background: var(--panel-2); }
+.markdown-grid .sheet-grid td[data-frozen-column] { position: sticky; z-index: 1; background: var(--color-surface); }
+.markdown-grid .sheet-grid tr[data-frozen] td[data-frozen-column] { z-index: 3; }
+.markdown-grid .sheet-grid thead th[data-frozen-column] { z-index: 6; }
+.markdown-grid .sheet-grid [data-frozen-last] { border-inline-end: 2px solid var(--color-border-strong); }
+.markdown-grid .sheet-grid tr[data-last-frozen] > :is(td, th) { border-block-end: 2px solid var(--color-border-strong); }
+.markdown-grid .sheet-grid tr.sheet-head[data-frozen] td { background: var(--color-surface-2); font-weight: 650; }
+.markdown-grid .sheet-grid tr td[aria-selected="true"]:not([data-active]) { background: var(--color-accent-soft); }
+/* What is being typed lies over its neighbours, also frozen ones. */
+.markdown-grid .sheet-grid tr td[data-editing] { z-index: 4; }
 .cell-bar:has(.grid-popout-open) { grid-template-columns: minmax(3em, auto) minmax(0, 1fr) auto; }
 .grid-popout-open { min-width: var(--control-height); min-height: var(--control-height); }
 .grid-cf-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
@@ -819,21 +862,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
   .grid-popout { position: fixed; top: auto; bottom: calc(var(--space-3) + var(--keyboard-inset, 0px));
     left: var(--space-3); right: var(--space-3); transform: none; width: auto; }
   .markdown-grid .cell-bar input, .grid-popout textarea { font-size: 16px; }
-}
-.markdown-grid.sheet-freeze .sheet-grid td:nth-child(2),
-.markdown-grid.sheet-freeze .sheet-grid th:nth-child(2) { position: sticky; left: 3em; z-index: 2; background: var(--color-surface); }
-.grid-view .formula { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3);
-  background: var(--color-surface); border-block-end: 1px solid var(--color-border); font-family: var(--mono); }
-.sheet-wrap { flex: 1; min-height: 0; overflow: auto; }
-.grid-view .sheet-grid :is(th, td) { height: var(--row-height); max-width: none; white-space: nowrap;
-  border: 1px solid var(--color-border) !important; }
-.grid-view.sheet-freeze .sheet-grid td:nth-child(2),
-.grid-view.sheet-freeze .sheet-grid th:nth-child(2) { position: sticky; left: 3em; z-index: 2; background: var(--color-surface); }
-.grid-view select.grid-column-type { min-height: calc(var(--control-height) - 8px); max-width: 130px; }
-@media (max-width: 600px) {
-  .grid-tools { flex-wrap: nowrap; overflow-x: auto; }
-  .grid-tools > * { flex: 0 0 auto; }
-  .grid-pill { max-width: 100%; }
 }
 /* The block handle: a quiet grip in the left gutter, never over the text. */
 .block-tools {
@@ -1106,9 +1134,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 }
 .app-context-menu .menu-divider { display: block; height: 1px; margin: var(--space-1) var(--space-2); background: var(--color-border); }
 
-/* Table cell editing: the field fills the cell instead of resizing the column. */
 .u-table td, .u-table th { min-width: 0; }
-.cell-input { display: block; width: 100%; min-width: 0; box-sizing: border-box; }
 
 /* Workbook tools and its centre-pane layout. */
 .markdown-grid { container-type: inline-size; }
@@ -1126,7 +1152,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
   .workbook-toolbar .grid-roomy-tools .workbook-menu .grid-roomiest-menu-item { display: none; }
 }
 .workbook-toolbar .grid-labelled-tool { display: flex; align-items: center; justify-content: center;
-  width: auto; gap: var(--space-1); padding-inline: var(--space-2); white-space: nowrap; }
+  width: auto; gap: var(--space-1); padding-inline: var(--space-2); white-space: nowrap; font-size: var(--type-ui); }
 .workbook-toolbar .grid-labelled-tool .icon { flex: none; }
 .workbook-menu .grid-action-menu { min-width: 184px; width: max-content; max-width: min(320px, calc(100vw - 24px));
   gap: 0; padding: var(--pad-menu); border-radius: var(--radius-control); }
@@ -1156,7 +1182,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
   color: var(--color-text-secondary); font-size: var(--type-meta); }
 .grid-column-description output { margin-inline-start: auto; }
 .markdown-grid .sheet-grid tr.sheet-head td:has(.grid-column-trigger) { padding-inline-end: var(--space-10); }
-.grid-column-trigger { position: absolute; inset: 3px 4px 3px auto; display: inline-flex; align-items: center; justify-content: center;
+.markdown-grid .sheet-grid .grid-column-trigger { position: absolute; inset: 3px 4px 3px auto; height: auto; display: inline-flex; align-items: center; justify-content: center;
   min-width: 24px; min-height: 0; padding: 0 var(--space-1); gap: var(--space-1); background: var(--color-surface);
   color: var(--color-text-secondary); border: 1px solid var(--color-border); box-shadow: none; border-radius: var(--radius-control); }
 .grid-column-trigger .icon { width: 12px; height: 12px; }
@@ -1216,7 +1242,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
   .workbook-toolbar .icobtn { min-width: 44px; min-height: 44px; }
   .workbook-toolbar .grid-action-menu button { min-height: 44px; }
   .markdown-grid .sheet-grid tr.sheet-head td { height: 44px; }
-  .grid-column-trigger { min-width: 38px; inset-block: 0; }
+  .markdown-grid .sheet-grid .grid-column-trigger { min-width: 38px; inset-block: 0; background: none; border-color: transparent; }
   .grid-column-popover > button { min-height: 44px; }
   .grid-column-filter input[type="search"] { font-size: 16px; }
   .grid-sheet-tabs button { min-height: 44px; }
@@ -1476,15 +1502,16 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .unit > .props-after-title { display: block; margin-top: var(--space-2); }
 .unit > .props-after-title .props-fold { margin-bottom: 0; }
 
-.grid-suggest { position: absolute; z-index: 30; inset: calc(100% + 2px) auto auto 0; min-width: 220px;
-  max-width: min(420px, 90vw); max-height: 220px; overflow: auto; padding: var(--space-1);
-  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card);
-  box-shadow: var(--elevation-popover); }
+.grid-field-help { position: absolute; z-index: 30; display: grid; gap: var(--space-1); max-width: calc(100% - 8px); }
+.grid-function-hint { margin: 0; justify-self: start; padding: var(--space-1) var(--space-3); font-family: var(--mono); font-size: var(--type-meta);
+  color: var(--color-text-secondary); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-control); box-shadow: var(--elevation-panel); }
+.grid-function-hint b { color: var(--color-accent-ink); }
+.grid-suggest { min-width: 220px; max-width: min(420px, 100%); max-height: 240px; overflow: auto; padding: var(--space-1);
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-control); box-shadow: var(--elevation-panel); }
 .grid-suggest-item { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);
   padding: var(--space-1) var(--space-2); border-radius: var(--radius-subtle); cursor: pointer; }
 .grid-suggest-item:hover, .grid-suggest-item.is-selected { background: var(--color-accent-soft); }
 .grid-suggest-item small { color: var(--color-text-muted); font-size: var(--type-meta); }
-.sheet-letter[draggable="true"], .sheet-number[draggable="true"] { cursor: grab; }
 /* The AI dock alone in the right column (side-panel.md, phase 3): a small head
    to show the inspector again, then the dock over the full height. */
 .glacier-shell .right-col.ai-alone { gap: var(--panel-gap); }
