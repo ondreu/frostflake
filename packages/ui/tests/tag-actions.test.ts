@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renameSummary, semanticFallback, taggedNotesCriteria } from "../src/tag-actions.ts";
+import { renameSummary, taggedNotesCriteria } from "../src/tag-actions.ts";
 
 test("tagged note lists use descendant tag filtering", () => {
   assert.deepEqual(taggedNotesCriteria("project/alpha"), {
@@ -23,9 +23,3 @@ test("rename preview summarizes the exact notes and skipped notes", () => {
   assert.match(summary.text, /2 notes/);
 });
 
-test("semantic mode reports a clear fallback when there is no local model", () => {
-  assert.equal(semanticFallback("hybrid-lexical-1", "hybrid"), false);
-  assert.equal(semanticFallback("bm25-lexical-1", "hybrid"), true);
-  assert.equal(semanticFallback("bm25-lexical-1", "bm25"), false);
-  assert.equal(semanticFallback(undefined, "hybrid"), true);
-});

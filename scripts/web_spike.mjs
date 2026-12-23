@@ -1946,7 +1946,7 @@ async function scenario(kind, url, workspace) {
   // carries a permanent New drawing button).
   await page.keyboard.press("Control+K");
   const newSwitcher = page.getByRole("dialog", { name: "Go to file" });
-  await newSwitcher.getByRole("combobox", { name: "File name" }).fill("new drawing");
+  await newSwitcher.getByRole("combobox", { name: "Find a note" }).fill("new drawing");
   await newSwitcher.getByRole("option", { name: /New drawing/ }).click();
   await page.locator('.drawing-editor[data-path^="Excalidraw/Drawing "]').waitFor();
   await canvas.waitFor();
@@ -2597,15 +2597,15 @@ async function scenario(kind, url, workspace) {
   await quickOpen.focus();
   await page.keyboard.press("Control+K");
   const switcher = page.getByRole("dialog", { name: "Go to file" });
-  await switcher.getByRole("combobox", { name: "File name" }).fill("cafe sou");
+  await switcher.getByRole("combobox", { name: "Find a note" }).fill("cafe sou");
   assert.equal(await switcher.getByRole("option").first().getAttribute("title"), "Research/Café sources.md");
-  await switcher.getByRole("combobox", { name: "File name" }).press("Enter");
+  await switcher.getByRole("combobox", { name: "Find a note" }).press("Enter");
   await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
   assert.equal(await switcher.count(), 0);
   // Escape closes the command palette without opening a different note.
   await page.keyboard.press("Control+K");
-  await switcher.getByRole("combobox", { name: "File name" }).fill("2026");
-  await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
+  await switcher.getByRole("combobox", { name: "Find a note" }).fill("2026");
+  await switcher.getByRole("combobox", { name: "Find a note" }).press("Escape");
   await switcher.waitFor({ state: "detached" });
   await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
   // WEB-05 + T4: Ctrl+K also surfaces body matches after filename matches.
@@ -2618,7 +2618,7 @@ async function scenario(kind, url, workspace) {
   await page.locator(".quick-open").waitFor();
   await page.keyboard.press("Control+K");
   const zebraSwitcher = page.getByRole("dialog", { name: "Go to file" });
-  await zebraSwitcher.getByRole("combobox", { name: "File name" }).fill("uniquezebra");
+  await zebraSwitcher.getByRole("combobox", { name: "Find a note" }).fill("uniquezebra");
   let zebraTitles = [];
   for (let attempt = 0; attempt < 50; attempt++) {
     zebraTitles = await zebraSwitcher.getByRole("option").evaluateAll((items) => items.map((item) => item.getAttribute("title")));
@@ -2626,9 +2626,9 @@ async function scenario(kind, url, workspace) {
     await page.waitForTimeout(200);
   }
   assert.ok(zebraTitles.includes("Inbox/Zebra body.md"), `Ctrl+K body hits missing: ${zebraTitles}`);
-  await zebraSwitcher.getByRole("combobox", { name: "File name" }).press("Escape");
+  await zebraSwitcher.getByRole("combobox", { name: "Find a note" }).press("Escape");
   await zebraSwitcher.waitFor({ state: "detached" });
-  // T4 filters through the host: property/type/date/mode restrict before ranking.
+  // T4 filters through the host: property/type/date/folder restrict before ranking.
   const filtered = await page.evaluate(async () => {
     const host = window.pkmSpike.host;
     const byPath = (page) => page.hits.map((hit) => hit.path).sort();
@@ -2636,17 +2636,19 @@ async function scenario(kind, url, workspace) {
     const typed = await host.search("uniquezebra", { noteType: "Project" });
     const ranged = await host.search("uniquezebra", { updatedFrom: "2024-01-01", updatedTo: "2024-12-31" });
     const foldered = await host.search("uniquezebra", { folder: "Archive" });
-    const bm25 = await host.search("uniquezebra", { mode: "bm25" });
+    const all = await host.search("uniquezebra");
+    const inQuery = await host.search("uniquezebra status:active");
     let badRange = "no-error";
     try { await host.search("uniquezebra", { updatedFrom: "2026-02-01", updatedTo: "2026-01-01" }); }
     catch (error) { badRange = error?.code ?? String(error); }
-    return { active: byPath(active), typed: byPath(typed), ranged: byPath(ranged), foldered: byPath(foldered), bm25: byPath(bm25), badRange };
+    return { active: byPath(active), typed: byPath(typed), ranged: byPath(ranged), foldered: byPath(foldered), all: byPath(all), inQuery: byPath(inQuery), badRange };
   });
   assert.deepEqual(filtered.active, ["Archive/Zebra old.md"], JSON.stringify(filtered));
   assert.deepEqual(filtered.typed, ["Archive/Zebra old.md"], JSON.stringify(filtered));
   assert.deepEqual(filtered.ranged, ["Archive/Zebra old.md"], JSON.stringify(filtered));
   assert.deepEqual(filtered.foldered, ["Archive/Zebra old.md"], JSON.stringify(filtered));
-  assert.deepEqual(filtered.bm25.sort(), ["Archive/Zebra old.md", "Inbox/Zebra body.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.inQuery, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.all, ["Archive/Zebra old.md", "Inbox/Zebra body.md"], JSON.stringify(filtered));
   assert.equal(filtered.badRange, "invalid_search_criteria", JSON.stringify(filtered));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), "Inbox/Zebra body.md");
   await page.evaluate((path) => window.pkmSpike.store.remove(path), "Archive/Zebra old.md");
@@ -3454,7 +3456,7 @@ async function createImport(kind, url) {
         // short explicit timeouts, and let a missing control fail the run.
         await page.keyboard.press("Control+K");
         const switcher = page.getByRole("dialog", { name: "Go to file" });
-        await switcher.getByRole("combobox", { name: "File name" })
+        await switcher.getByRole("combobox", { name: "Find a note" })
           .fill("New note from template", { timeout: 3000 });
         await switcher.getByRole("option", { name: /New note from template/ })
           .click({ timeout: 3000 });

@@ -184,7 +184,8 @@ function sessionHost(coreModule: Core, readOnly: boolean): NoteHost {
     async capabilities() {
       return { write: !readOnly, batch: false, recover: false, search: true };
     },
-    search: (query, criteria, cursor) => session.search(query, criteria ?? null, cursor ?? null),
+    search: (query, criteria, cursor, recent) => session.search(query, criteria ?? null, cursor ?? null, recent),
+    searchChoices: () => session.searchChoices(),
     async writeConfig(path, text) {
       if (readOnly) throw { kind: "failed", code: "read_only", message: "This session cannot change settings." };
       await host.writeConfig(path, text);

@@ -7,6 +7,7 @@ import { useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { themeFor, useDarkMode, useSettings } from "./settings";
+import type { Anchor } from "./preview";
 import { QuickSwitcher, type SwitcherCommand } from "./switcher";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { clearHearthRecovery, loadHearthRecovery, planDefaultRestore, saveHearthRecovery, type HearthRecovery } from "./hearth-recovery";
@@ -62,7 +63,7 @@ type Props = {
   shortcutLabel?: string;
   /** Opens the existing Deep search with the typed query. */
   onDeepSearch?: (query: string) => void;
-  openNote(path: string): void; openTasks(): void; onVaultChanged(): void;
+  openNote(path: string, at?: Anchor): void; openTasks(): void; onVaultChanged(): void;
 };
 
 function defaults(): { layout: HearthLayout; sources: Map<string, string> } {
@@ -848,7 +849,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
       {stopReason === "revoked" && <button type="button" onClick={() => onLifecycle(card.id, "restart")}>{t("hearth.cardRestart", "Run again")}</button>}
     </p>}
     {availableSource !== undefined && <div className="hearth-card-body" inert={editing || undefined}>
-      <HearthCardContent key={sourceVersion} host={host} card={card} source={memory} visible={visible && lifecycle !== "stopped"} onOpenNote={props.openNote}
+      <HearthCardContent key={sourceVersion} host={host} card={card} source={memory} visible={visible && lifecycle !== "stopped"} onOpenNote={(path) => props.openNote(path)}
         frequentNotes={props.frequent} selectedNotePath={typeof card.notePath === "string" ? card.notePath : props.selectedNotePath} onOpenTasks={props.openTasks}
         onVaultChanged={props.onVaultChanged} allowTemplateAutorun={templateCandidate} onTemplateAutorun={onTemplateAutorun}
         ephemeralPermissions={!persistent} onUndo={onUndo} refreshKey={refreshKey}

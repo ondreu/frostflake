@@ -7,10 +7,11 @@
 import type { Core, EditResult } from "./core.ts";
 import type { EditRequest, NoteStore, StoredNote } from "./storage.ts";
 import { WebSync, type SyncRunner, type SyncStatus, type Timing, TIMING } from "./sync.ts";
-import { SearchIndexWorker } from "./search-index.ts";
-import { readIndexNotes } from "./index-batch.ts";
+import { searchRequest } from "../../../packages/ui/src/search-request.ts";
+import { SearchWorker } from "./search-index.ts";
+import { readIndexFiles } from "./index-batch.ts";
 import type { SessionGrant, ServerWorkerMessage, ServerWorkerRequest } from "./server-worker.ts";
-import type { SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
+import type { Reading, SearchChoices, SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
 import {
   COPY, canExtend, classifyError, estimatePeak, memoryBudget, type SaveState, type ServerState, type VaultEstimate,
 } from "./server-rules.ts";
@@ -161,7 +162,7 @@ export type ServerSessionOptions = {
   now?: () => number;
   /** Creates the server worker; tests may pass their own. */
   worker?: () => Worker;
-  searchWorker?: () => SearchIndexWorker;
+  searchWorker?: () => SearchWorker;
 };
 
 /**
@@ -173,7 +174,10 @@ export class ServerSession {
   grant: SessionGrant | null = null;
   readonly store: NoteStore;
   private client: WorkerClient;
-  private index: SearchIndexWorker;
+  private index: SearchWorker;
+  /** Set once every note of the bootstrap is in the index. */
+  private indexReady = false;
+  private indexed = 0;
   private sync: WebSync | null = null;
   private listeners = new Set<(state: ServerState) => void>();
   private unsent = new Set<string>();
@@ -202,7 +206,7 @@ export class ServerSession {
     this.client = new WorkerClient(options.worker?.() ??
       new Worker(new URL("./server-worker.ts", import.meta.url), { type: "module" }));
     this.client.onChange = (path, kind) => this.changed(path, kind);
-    this.index = options.searchWorker?.() ?? new SearchIndexWorker();
+    this.index = options.searchWorker?.() ?? new SearchWorker();
     this.store = new RemoteStore(this.client, options.core ?? null, (path) => this.wrote(path),
       () => this.grant?.read_only ?? true);
   }
@@ -328,7 +332,7 @@ export class ServerSession {
 
   private changed(path: string, kind: "write" | "remove") {
     if (kind === "write") this.received += 1;
-    if (/\.md$/i.test(path)) {
+    if (/\.(md|base|csv|canvas|excalidraw|artifact\.html)$/i.test(path) && !path.split("/").some((part) => part.startsWith("."))) {
       this.indexQueue.set(path, kind);
       this.indexing ??= this.feedIndex();
     }
@@ -343,17 +347,17 @@ export class ServerSession {
       while (this.indexQueue.size > 0 && !this.ended) {
         const batch = [...this.indexQueue.entries()].slice(0, 200);
         for (const [path] of batch) this.indexQueue.delete(path);
-        const removed = batch.filter(([, kind]) => kind === "remove").map(([path]) => path);
-        if (removed.length) await this.index.remove(removed);
-        const notes = await readIndexNotes(this.store, batch);
-        if (notes.length) await this.index.upsert(notes);
+        const gone = batch.filter(([, kind]) => kind === "remove").map(([path]) => path);
+        const files = await readIndexFiles(this.store, batch);
+        await this.index.ask("update", { files, gone });
+        this.indexed += files.length;
       }
     } catch {
       // The index worker ended with the session.
     } finally {
       this.indexing = null;
       if (this.state.kind === "ready" && !this.ended) {
-        this.index.ready = true;
+        this.indexReady = true;
         this.render();
       }
     }
@@ -386,7 +390,7 @@ export class ServerSession {
     }
     if (this.state.kind === "bootstrapping" && status.state === "idle" && (this.received >= this.expected || status.rounds > 1)) {
       this.booted = true;
-      this.index.ready = this.indexing === null;
+      this.indexReady = this.indexing === null;
       this.render();
       return;
     }
@@ -427,7 +431,7 @@ export class ServerSession {
       kind: "ready", expiresAt: this.grant.expires_at, secondsLeft,
       warning: secondsLeft <= 300 ? 5 : secondsLeft <= 900 ? 15 : null,
       save: this.saveState(), connection: disconnected ? "disconnected" : "online",
-      readOnly: this.grant.read_only, searchReady: this.index.ready, lastError: status?.last_error ?? null,
+      readOnly: this.grant.read_only, searchReady: this.indexReady, lastError: status?.last_error ?? null,
     });
   }
 
@@ -451,8 +455,14 @@ export class ServerSession {
     this.sync?.retryNow();
   }
 
-  async search(query: string, criteria: SearchCriteria | null = null, cursor: string | null = null, limit = 20): Promise<SearchPage> {
-    return this.index.search(query, criteria, cursor, limit);
+  async search(query: string, criteria: SearchCriteria | null = null, cursor: string | null = null, recent: string[] = []): Promise<SearchPage> {
+    const reading: Reading | null = this.indexReady && !this.indexing ? null
+      : { done: Math.min(this.indexed, this.expected), total: this.expected };
+    return this.index.ask("find", { request: searchRequest(query, criteria, cursor, recent), reading });
+  }
+
+  searchChoices(): Promise<SearchChoices> {
+    return this.index.ask("choices", {});
   }
 
   /** A blob URL for an attachment, revoked when the session ends. */

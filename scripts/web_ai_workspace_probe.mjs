@@ -173,7 +173,7 @@ async function start({ phone = false, config = {}, motion = "reduce", agent = fa
 }
 async function command(page, name, option) {
   await page.keyboard.press("Control+k");
-  await page.getByPlaceholder("Type a file name").fill(`/${name}`);
+  await page.getByPlaceholder("Search names, text, #tags, key:value").fill(`/${name}`);
   await page.getByRole("option", { name: option }).first().click();
 }
 async function workspace(page) {
