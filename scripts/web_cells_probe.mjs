@@ -430,7 +430,9 @@ async function walk(browser, view) {
 
 const browser = await chromium.launch();
 try {
-  const runs = await Promise.allSettled([...views.map((view) => walk(browser, view)), ...views.filter((view) => view.theme === "light").map((view) => welcome(browser, view))]);
+  // Four windows at once are enough for a small machine; the welcome screen comes after them.
+  const runs = await Promise.allSettled(views.map((view) => walk(browser, view)));
+  runs.push(...await Promise.allSettled(views.filter((view) => view.theme === "light").map((view) => welcome(browser, view))));
   const failed = runs.filter((run) => run.status === "rejected").map((run) => run.reason);
   for (const failure of failed) console.error(failure);
   if (failed.length) process.exitCode = 1;
