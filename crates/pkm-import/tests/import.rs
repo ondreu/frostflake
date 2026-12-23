@@ -576,3 +576,21 @@ fn a_stopped_import_with_an_extra_file_is_not_finished_or_deleted() {
     assert_eq!(fs::read(destination.join("keep.md")).unwrap(), b"keep\n");
     assert!(!destination.join("Two.md").exists());
 }
+
+#[test]
+fn an_import_stopped_inside_a_file_can_be_finished() {
+    let source = Fixture::new();
+    source.write("One.md", b"# One\n");
+    source.write("Two.md", b"# Two\n");
+    let target = Fixture::new();
+    let destination = target.path().join("Imported");
+    fs::create_dir_all(&destination).unwrap();
+    fs::write(destination.join("One.md"), b"# One\n").unwrap();
+    fs::write(destination.join(".frostflake-import.part"), b"# T").unwrap();
+    let plan = plan_import(source.path(), &destination).unwrap();
+    assert!(plan.resume);
+    let run = run_import(&plan).unwrap();
+    assert!(run.skipped.is_empty(), "{:?}", run.skipped);
+    assert_eq!(fs::read(destination.join("Two.md")).unwrap(), b"# Two\n");
+    assert!(!destination.join(".frostflake-import.part").exists());
+}

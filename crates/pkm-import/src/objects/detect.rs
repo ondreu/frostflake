@@ -611,13 +611,14 @@ pub fn detect(gathered: &Gathered<'_>) -> Detection {
     let mut verdicts: Vec<Verdict> = evidence.iter().map(|found| decide(found)).collect();
     // Notes that share a folder and its properties are one type: the folder
     // says so for all of them, so a stronger sign may name the whole group
-    // instead of splitting it.
+    // instead of splitting it. A note that says itself what it is keeps it.
     for (path, key) in &own.folders {
         let mut members: Vec<usize> = Vec::new();
         for (at, note) in notes.iter().enumerate() {
             if !matches!(note.role, Role::Note | Role::Index)
                 || note.day.is_some()
                 || matches!(verdicts[at], Verdict::Plain)
+                || says_its_kind(&evidence[at], key)
             {
                 continue;
             }
@@ -654,6 +655,17 @@ pub fn detect(gathered: &Gathered<'_>) -> Detection {
         named: own.named,
         index_name,
     }
+}
+
+/// Whether the note itself names another kind than its folder.
+fn says_its_kind(evidence: &[Evidence], folder: &str) -> bool {
+    evidence.iter().any(|found| {
+        found.key != folder
+            && matches!(
+                found.kind,
+                ReasonKind::Property | ReasonKind::Category | ReasonKind::Tag
+            )
+    })
 }
 
 fn totals(evidence: &[Evidence]) -> BTreeMap<&str, u32> {

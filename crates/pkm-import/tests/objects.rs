@@ -1042,3 +1042,39 @@ fn a_link_that_would_start_resolving_is_named_in_the_preview_and_report() {
         "{report}"
     );
 }
+
+#[test]
+fn a_note_that_says_its_type_keeps_it_among_many_in_one_folder() {
+    let mut files: Vec<(String, String)> = (0..30)
+        .map(|n| {
+            (
+                format!("Lide/Person {n}.md"),
+                format!("---\nemail: p{n}@example.com\nphone: 555-00{n}\n---\n"),
+            )
+        })
+        .collect();
+    files.push(("Lide/Dune.md".into(), "---\ntype: book\n---\n".into()));
+    files.push(("Lide/Trip.md".into(), "---\ntags: [project]\n---\n".into()));
+    for day in ["2026-12-01", "2026-12-02"] {
+        files.push((
+            format!("Meetings/{day} Kickoff.md"),
+            "---\nattendees: [\"[[Person 0]]\", \"[[Person 1]]\"]\n---\nText\n".to_owned(),
+        ));
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let found = suggest(&vault(&borrowed));
+    let of = |path: &str| {
+        found
+            .types
+            .iter()
+            .filter(|kind| kind.sure.iter().any(|sure| sure == path))
+            .map(|kind| kind.name.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of("Lide/Dune.md"), ["Book"], "{:#?}", found.types);
+    assert_ne!(of("Lide/Trip.md"), of("Lide/Person 0.md"));
+    assert_eq!(of("Lide/Person 0.md"), of("Lide/Person 5.md"));
+}

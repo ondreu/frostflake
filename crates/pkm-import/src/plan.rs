@@ -122,17 +122,24 @@ pub(crate) fn named_problems(
     texts: &[(&str, &str)],
     moved: &dyn Fn(&str) -> String,
 ) -> Vec<String> {
-    let mut named: Vec<String> = Vec::new();
+    if links.plan.problems.is_empty() {
+        return Vec::new();
+    }
+    let texts: HashMap<String, &str> = texts
+        .iter()
+        .map(|(path, text)| (moved(path), *text))
+        .collect();
+    let mut named = Vec::new();
+    let mut seen = HashSet::new();
     for problem in &links.plan.problems {
         let link = texts
-            .iter()
-            .find(|(path, _)| moved(path) == problem.path)
-            .and_then(|(_, text)| text.get(problem.start_byte..problem.end_byte));
+            .get(&problem.path)
+            .and_then(|text| text.get(problem.start_byte..problem.end_byte));
         let line = match link {
             Some(link) if !link.is_empty() => format!("{}: {link}", problem.path),
             _ => problem.path.clone(),
         };
-        if !named.contains(&line) {
+        if seen.insert(line.clone()) {
             named.push(line);
         }
     }
@@ -448,6 +455,9 @@ pub(crate) fn stopped_at(
                     return Ok(false);
                 }
                 stack.push((path, relative));
+            } else if kind.is_file() && relative == crate::run::PART {
+                // The file it stopped in; it is written again from the start.
+                seen_file = true;
             } else if kind.is_file() {
                 let Some(item) = planned.get(relative.as_str()) else {
                     return Ok(false);

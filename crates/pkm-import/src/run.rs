@@ -6,31 +6,33 @@
 //! planned bytes directly: byte-exact for an unchanged file, and the
 //! already-rewritten bytes for a changed one.
 
-use std::{
-    fs,
-    io::{self, Write},
-    path::Path,
-};
+use std::{fs, io, path::Path};
 
 use crate::{ImportError, ImportPlan, RunResult, plan, report};
 
-/// Writes a file that must not exist yet.
-fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(bytes)
+/// The file being written. It gets its real name only when it is whole, so a
+/// run that stops leaves nothing half-written under a planned name.
+pub(crate) const PART: &str = ".frostflake-import.part";
+
+/// Writes a file that must not exist yet, whole or not at all.
+fn create(target: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    place(target, path, &mut &*bytes)
 }
 
 /// Copies a file of any size to one that must not exist yet.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let mut source = fs::File::open(from)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
-    io::copy(&mut source, &mut file).map(|_| ())
+fn copy(target: &Path, from: &Path, to: &Path) -> io::Result<()> {
+    place(target, to, &mut fs::File::open(from)?)
+}
+
+fn place(target: &Path, path: &Path, bytes: &mut dyn io::Read) -> io::Result<()> {
+    let part = target.join(PART);
+    let mut file = fs::File::create(&part)?;
+    io::copy(bytes, &mut file)?;
+    drop(file);
+    if path.symlink_metadata().is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(&part, path)
 }
 
 /// Write a planned import. A stale plan, an existing destination and an
@@ -76,9 +78,9 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| {
                 if item.copy {
-                    copy(&source.join(&item.file.source), &full)
+                    copy(target, &source.join(&item.file.source), &full)
                 } else {
-                    create(&full, &item.bytes)
+                    create(target, &full, &item.bytes)
                 }
             });
         if let Err(error) = result {
@@ -90,12 +92,14 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
         let full = target.join(path);
         full.parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| create(&full, text.as_bytes()))
+            .and_then(|()| create(target, &full, text.as_bytes()))
             .map_err(|error| ImportError(format!("could not write the report: {error}")))
     };
     if let (Some(objects), Some(text)) = (&plan_to_run.objects, &result.changes_text) {
         write(&objects.changes_path, text)?;
     }
     write(&result.report_path, &result.report_text)?;
+    // Left only when the last file failed; the import is over, so it may go.
+    let _ = fs::remove_file(target.join(PART));
     Ok(result)
 }

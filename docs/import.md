@@ -29,7 +29,9 @@ A destination with `.` or `..` parts is refused, and so is any destination
 whose real path, or an existing parent's real path (symlinks included), is
 inside the source. If an import stops partway, its folder holds some planned
 files and no report; the preview marks it to be finished, and running the
-plan writes only the missing files. Anything else in that folder is left as
+plan writes only the missing files. Each file is written under a passing name
+(`.frostflake-import.part`) and renamed when whole, so none is left
+half-written. Anything else in that folder is left as
 it is and the import refuses; nothing is deleted.
 
 ## How a type is found
