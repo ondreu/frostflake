@@ -45,7 +45,7 @@ pkm-core gained no new dependency. `Cargo.lock` updated.
   `cc 68081fa2…`) plus
   `rename_then_back_restores_percent_encoded_markdown_link` (green
   before and after; pins `%20` style preservation).
-  Red run recorded on the Bazzite desktop (run_heavy, 2026-12-11):
+  Red run recorded on the build desktop (run_heavy, 2026-12-11):
   `bughunt_link_props` 6 passed / 1 failed with the minimal case above;
   after the fix 7/7 passed.
 
@@ -85,7 +85,7 @@ pkm-core gained no new dependency. `Cargo.lock` updated.
   `path_styled_wikilink_round_trip_is_byte_identical` (the seed
   repro, byte-exact) and
   `bare_link_escalates_to_shortest_unambiguous_path` (suffix, not
-  full path). Red runs on the Bazzite desktop (run_heavy,
+  full path). Red runs on the build desktop (run_heavy,
   2026-12-12): the strengthened property already passed 256 cases
   before the fix except the documented collapse; the two named
   tests were added with it — the suffix test failed first with
@@ -122,7 +122,7 @@ pkm-core gained no new dependency. `Cargo.lock` updated.
   un-ignored (Vault level, preview), plus
   `delete_reports_canvas_file_cards_pure_planner` (exact and
   case-differing cards reported; a card showing another file is not;
-  spans are the file literals). Red run on the Bazzite desktop
+  spans are the file literals). Red run on the build desktop
   (run_heavy, 2026-12-12): both failed before the fix — the pure
   planner returned only the note link, `[Daily/A.md Target]`, where
   the two canvas entries were expected; the Vault preview returned
@@ -246,6 +246,6 @@ skipped; revisit when the seeding branch merges.
 - Full checks on the final commit: GitHub Actions `check.yml` on
   `iris/bughunt-new` (run recorded in the task report) — all six jobs
   (check, web, desktop, docker, windows, supply-chain).
-- Focused suites were also run on the Bazzite desktop through
+- Focused suites were also run on the build desktop through
   `scripts/run_heavy.sh` during the hunt; red runs for A1 and B1 are
   quoted above.

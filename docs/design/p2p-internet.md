@@ -59,7 +59,7 @@ address, so it keeps its own name and puts it in the link.
 
 **Public relay**: no account or token. Traffic is encrypted, so the relay
 cannot tell Frostflake from another iroh application; limits are what stops
-abuse. It must not run on the user's home NAS.
+abuse. It must not run on the user's home server host.
 
 | Threat | Answer |
 | --- | --- |

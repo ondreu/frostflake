@@ -84,7 +84,7 @@ backed up separately.
 
 ## Mesh and server together
 
-A bridge device (usually the desktop or the NAS) runs the mesh and server
+A bridge device (usually the desktop or the server host) runs the mesh and server
 sync over the same vault, through one coordinator and one save lock.
 Mesh-only devices see server changes while the bridge is reachable. There
 is one bridge per group for now.

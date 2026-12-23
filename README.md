@@ -1,119 +1,129 @@
-# Frostflake
+<h1><img src="assets/brand/frostflake-cover-final.svg" alt="Frostflake. Preserve your thoughts. Crystallize your knowledge."></h1>
 
-A local-first notes app for Markdown vaults (Obsidian-compatible), with a Rust
-core shared by desktop (Linux, Windows), web, Android, and an MCP server for
-agents. Notes stay plain files; every edit is a byte patch that leaves the
-rest of the file untouched. Sync works device to device or through a
-self-hosted server that only ever sees encrypted data.
+Notes, tasks, tables, drawings and a daily journal in one fast app, for your
+computer, your phone and your browser. Your notes are plain files on your own
+disk. No account, no subscription, no lock-in.
 
-The plan, decisions, and dated history are in [plan.md](plan.md); the latest
-result of every check is in [docs/verification.md](docs/verification.md);
-working rules are in [AGENTS.md](AGENTS.md). The [documentation index](docs/README.md)
-groups the guides by task. Agents and tools should read the
-[vault file-format contract](docs/format/README.md), served read-only as the
-MCP resource `frostflake://format`; every release also carries a
-[Known limitations](docs/releases/known-limitations.md) list.
+> **Alpha software.** Frostflake changes every day and has rough edges. Keep a
+> backup of any vault you open with it. What to expect is in
+> [Known limitations](docs/releases/known-limitations.md).
 
-## Try it
+![A trip with its properties and tasks, and the notes that link to it](docs/images/note.webp)
 
-Nightly builds are published as a [pre-release](https://github.com/ondreu/frostflake/releases/tag/nightly) when `main` is green and changed. [Install instructions and signing notes](docs/nightly.md).
+## Why Frostflake
 
-## Status
+- **It is complete.** Tasks, databases, spreadsheets, canvas, drawings, PDF
+  notes and sync are part of the app and made to work together. You do not
+  assemble it from plugins and hope they survive the next update.
+- **It feels like a modern editor and keeps plain files.** You see the finished
+  page, never the markup. Underneath is a readable Markdown file that will
+  still open in twenty years, with or without Frostflake.
+- **Folders or objects, your choice.** Keep notes in folders, or give them types
+  such as Book, Person or Trip and see them as a table, board or calendar.
+  Either way they stay files, not rows in somebody's database.
+- **It is careful with your words.** An edit changes only the part you
+  touched. Deleted notes wait in the Trash and earlier versions are kept on
+  the device. When two devices change the same note, the changes are merged,
+  and if that is not possible, Frostflake asks instead of guessing.
+- **Private sync, without a service.** Notes are encrypted before they leave
+  your device. They travel straight between your devices or through a small
+  server of your own.
+- **AI that asks first.** Connect the model you like, or none. It shows you
+  every change before it is made, unless you decide otherwise.
 
-Legend: **Operational** (built, checked, usable on synthetic vaults),
-**Testing** (built, in verification or polish), **In progress (n%)**
-(being built), **Designed** (decided, not built), **Not started**.
-Nothing is used on a real vault yet; everything runs on synthetic vaults
-until the prototype is complete.
+<table>
+  <tr>
+    <td><img src="docs/images/books.webp" alt="Books on a board, by reading status"></td>
+    <td><img src="docs/images/hearth.webp" alt="Hearth, the home page, with cards for tasks, notes, a quick note and today"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/graph.webp" alt="The graph of linked notes"></td>
+    <td align="center"><img src="docs/images/phone.webp" alt="The daily note on a phone" width="210"></td>
+  </tr>
+</table>
 
-Last updated: December 17, 2026.
+## Features
 
-### Core
+- **Editor.** Blocks you can drag, tables, callouts, math, diagrams, embeds,
+  comments and properties. The source is one click away.
+- **Links.** Backlinks, a graph, and similar notes found for you.
+- **Objects.** Types with their own properties and template, shown as a table,
+  list, cards, board, gallery, calendar or timeline.
+- **Tasks.** Write them in any note, with dates, priorities and repeats, and see
+  them all as a list, a board or a matrix.
+- **Daily notes and Inbox.** A page for every day, and one place for quick
+  captures that you sort later by your own rules.
+- **Spreadsheets.** Tables with formulas, filters and Excel export.
+- **Canvas and drawings.** Lay notes out on an endless board, or sketch by hand.
+- **Pictures and PDFs.** Draw, highlight, write and blur. The original of a
+  picture is never changed.
+- **Search.** One search over names, text, tags and properties. Search by
+  meaning runs on your own device.
+- **Hearth.** A home page made of cards, which you or an AI can build.
+- **Looks.** Light and dark, and more than thirty colour themes.
+- **Import.** Bring a folder of Markdown or an export from another app. You see
+  a preview first, and an honest list of what could not be carried over.
 
-| Part | Where | Status | Notes |
-| --- | --- | --- | --- |
-| Editing core (units, revisions, byte patches) | `crates/pkm-core` | Operational | Shared by every client, also as WASM |
-| Templates (Knap-compatible) | `crates/pkm-knap`, `crates/pkm-template`, `crates/pkm-template-web` | Testing (slice 2 merged December 15, `cfbad044`) | Slice 1: Rust Knap-subset engine (interpolation, pipes, `date`/`safe_name`/`yaml`/case/trim/`join`, `??`, `if`, `set`, whitespace control, strict and lenient modes, limits, structured errors); object templates render through it on desktop, web and MCP. Vendored MIT fixtures: slice 2 passes 185/188 (3 skipped with named reasons, 0 fail; slice 1 had 53 pass). Lazy `pkm_template.wasm` stays under its unchanged 80,000-Brotli-byte cap ([design](docs/design/knap.md)) |
-| Vault files (durable writes, batches, recovery, moves) | `crates/pkm-vault-fs` | Operational | Moves update links; Linux recovery verified; concurrent desktop and MCP writes in recovery mode wait for the lock instead of failing (December 12); move link scan reads through the stamp-keyed parse cache, so a repeat preview on a 10,000-note vault is ~128 ms instead of ~454 ms (December 12) |
-| External vault convention detection (read-only) | `crates/pkm-core/src/conventions.rs`, `crates/pkm-vault-fs`, `crates/pkm-mcp`, `packages/ui/src/host.ts` | Testing | One bounded walk detects daily notes, templates, task syntax, object candidates and bases in a vault the app did not create; `detect_conventions` is offered read-only by MCP, desktop/mobile Tauri, browser WASM and web server hosts; nothing is written |
-| Syntax tree, phase A (lossless parser) | `crates/pkm-syntax`, `third_party/comrak` | Testing | Comrak 1.3.0 with a narrow patch; A2 done: fuzzed, benchmarked, background parsing; nightly fuzzing of 14 targets (parsers, write planners, sync and mesh wire) since December 12; not yet consumed |
-| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | Testing (slice 5 merged December 11, `e9a8a01`, green gate) | Slice 5 done (December 11): undo/redo as inverse patch lists through one atomic `editNote` (grouped typing; refused over an outside change, never overwritten), IME composition saved only on `compositionend`, cross-unit selections as one per-unit patch list, end-to-end keystroke latency measured in the browser spike and the desktop window (see `docs/verification.md`) |
-| Search and retrieval (BM25 + dense hybrid) | `crates/pkm-retrieval`, `crates/pkm-embed`, `crates/pkm-embed-web` | Operational | One search on Hearth, in the switcher, on the phone and in Deep search: names, text, tags and properties, with the passage that matched (December 23); search by meaning with a model offered once, checked and removable, on desktop and web; search with citations for agents and MCP; RAG evaluation set kept separate; repeat search on a 10,000-note vault about 160 ms (cached candidates, December 12); repeat backlinks/tasks over the whole vault about 50 ms (shared parse cache, December 12) |
-| Nested tags (shared matching, tag tree, subtree rename) | `crates/pkm-retrieval/src/tags.rs`, `crates/pkm-vault-fs`, `crates/pkm-mcp` | Testing | Core, MCP (`list_tags`, `rename_tag`, `tag_match`), desktop command, and WASM export; Obsidian tag characters including emoji, keycaps, and NFC-normalized marks ([design](docs/tags.md)); the tag panel waits for the UI pass |
-| Bases (views over note properties) | `crates/pkm-retrieval/src/bases.rs`, `bases_edit.rs` | Testing | Every function, operator and summary in Obsidian’s Bases reference; edits patch only the changed keys; repeat Bases view on a 10,000-note vault about 56 ms (measured December 12, before the December 22 redesign) |
-| Canvas | `crates/pkm-core/src/canvas.rs` | Testing | View and edit: cards, groups, connections and their ends, colors |
-| Excalidraw drawings (Obsidian Excalidraw plugin files) | `crates/pkm-excalidraw`, `packages/ui` (`drawing-*.ts(x)`), desktop, web, MCP | Testing | `.excalidraw.md` and `.excalidraw` read and saved as one byte patch (unchanged files round-trip byte for byte); Excalidraw editor loaded on demand with autosave, conflicts, themes, read-only; a drawing made in a note is named after it, opens in its own tab with a way back, and shows hand-drawn in the note; Save as PNG or SVG; New drawing; MCP `read_drawing`, `create_drawing`, `edit_drawing` ([design](docs/excalidraw.md)) |
-| Sheets (CSV grid) | `crates/pkm-core`, `crates/pkm-sheets-web` | Testing | Cell and row edits as byte patches; formula values, XLSX export and template-from-fields through the shared core; on the web a lazily loaded `pkm_sheets.wasm`. CSV files live in the vault's attachments folder and embed as `![[name.csv]]`; `csv`/`tsv` fences in a note render as the same live grid. |
-| HTML embeds (```` ```artefact ````) and full-screen views | `packages/ui` | Testing | Sandboxed frame, inline styles allowed, scripts blocked |
-| Artifact runtime | `crates/pkm-core`, `packages/ui`, desktop, web, MCP | Testing | Click-to-run HTML and offline Preact+htm in a bounded JavaScript worker with per-artifact grants, shared state and sync, named vault bridges, MCP previews, and a chat card hook ([design](docs/design/artifacts.md)). |
-| Local safety net (snapshots, deleted-file recovery) | `crates/pkm-vault-fs`, `crates/pkm-mcp`, `packages/ui`, desktop and web hosts | Merged slice 2 timeline and Recently deleted (December 14, `225735c9`); merged daily ZIP backup and Settings → Safety (December 15, `398f2e93`) | Private content-addressed snapshots before core, sync-apply and scan-detected external writes; the shared UI merges local and sync versions in a per-note timeline with diff and a revision-checked, itself-snapshotted restore, and shows vault-level Recently deleted with additive recovery; OPFS/IndexedDB on web, desktop and Android through the same Tauri host. Daily ZIP backup writes a verified, manifest-backed ZIP outside the vault to a chosen folder (default off, 14 kept), prunes only Frostflake's own oldest ZIPs, and restores into a new folder after a preview; Settings → Safety holds snapshot retention, backup on/off, folder, retention count, "Back up now", last result, a trim for old local versions and a Recently deleted link, with a weekly web download reminder. Desktop/Android back up on open and daily while running ([design](docs/design/safety-net.md)) |
-| Hearth | `packages/ui`, `pkm-core`, desktop, web, MCP | Testing (slices 1–3 merged; slice 3 December 14, `fa159b31`; user-feedback fixes December 15, `323dc6f4`: embers, Hearth default home replacing Quick access, artifact ids without `crypto.randomUUID`; Dana run 6 fixes December 16, `f333e54e`: phone card ⋯ menu above the dock, re-adding a removed card no longer blocked) | Warm responsive home, four starter artifacts, a separate phone order, artifact library and import, and synced revision-checked layout ([design](docs/design/hearth.md)); slice 3: restore preview and Bring back from the recovery notice, which writes only missing card files and returns parked cards in place of their default twins; lazy `pkm_hearth.wasm`; open gaps listed under "Implementation status" in `docs/design/hearth.md`; December 22: nine [built-in cards](docs/design/hearth.md#built-in-cards-december-22-2026) that load by themselves, write only on a press and offer Undo, a first-visit start, a note picker and a habit setup (daily notes or a CSV file through the [artifact vault API](docs/design/artifact-vault-api.md)) |
-| Web embeds (`<iframe>`, YouTube and X in notes, canvas link cards) and remote content setting | `packages/ui` (`web-embed*.ts(x)`), desktop and web hosts | Testing | Sandboxed cross-origin frame, Open in browser bar, remote images and embeds load by default with a setting (off by default in web server mode) ([design](docs/web-embeds.md)) |
-| Markdown tables and CSV conversion | `crates/pkm-core/src/table.rs`, `crates/pkm-core/src/csv_block.rs`, hosts in desktop/web/MCP | Testing | Structural edits (insert/delete/move row or column, stable numeric-aware sort, set cell) as byte patches; Markdown tables hold no formulas. Adding one offers conversion to a `csv`/`tsv` fence (default) or a CSV attachment with an embed. |
-| Table formulas (CSV only) | `crates/pkm-formula`, `crates/pkm-core/src/sheet.rs` | Testing | A cell starting with `=` in a CSV sheet or a `csv`/`tsv` fence holds a formula; values are computed for display and never written. The engine is shared by native, WASM and MCP ([design](docs/table-formulas.md)). |
-| Visual Mermaid editor | `crates/pkm-mermaid`, `crates/pkm-vault-fs`, `crates/pkm-web`, `crates/pkm-mcp`, desktop commands, `apps/web/src/core.ts`, `packages/ui/src/mermaid-editor.tsx` | Ready | Lossless flowchart + sequence + state + class core: typed model per fence, edits as byte patches through the revision-checked write, MCP `read_mermaid`/`edit_mermaid`, WASM in a separate lazily loaded module (`pkm_mermaid.wasm`, 103 KB Brotli); ER/gantt/pie and other kinds round-trip unchanged as opaque. The editor builds and changes all 29 kinds of diagram on the picture itself, by clicking, typing and dragging, with the source beside it; an edit changes only that diagram's bytes ([design](docs/design/diagrams.md), [core](docs/mermaid-editor.md)) |
+## Platforms
 
-### Apps
+| | Linux | Windows | Android | Web |
+| --- | :-: | :-: | :-: | :-: |
+| Notes, objects, tasks, tables, canvas, drawings | ✓ | ✓ | ✓ | ✓ |
+| Open a folder you already have | ✓ | ✓ | – | Chrome, Edge |
+| Sync through your own server | ✓ | ✓ | ✓ | ✓ |
+| Sync from device to device | ✓ | ✓ | ✓ | – |
+| AI with your own model | ✓ | ✓ | ✓ | ✓ |
+| Agents on your computer | ✓ | ✓ | – | – |
 
-| Part | Where | Status | Notes |
-| --- | --- | --- | --- |
-| Shared UI and design system | `packages/ui` | V9 shell merged (UI integration `0fcfc1c9`, December 15, six green jobs) | Chunk A adds Glacier workspace tabs, resizable panels, a vault switcher, a nested tag tree, Quick access and Deep search, nested phone Settings, and a disconnected AI workspace. See [UI coverage](docs/design/COVERAGE.md). User review December 8: far from the design draft, editor, canvas, and graph poor; refined with the user; `iris/ui-refine-foundations` integrated December 15 (`0fcfc1c9`: Bases views, anchored sidebar, format bar; main won the grid, task modal and history conflicts); slice 1 (draft colors, four-panel shell without a top bar, context note card, agent dock placeholder) slice 2 (context panel links, deeper accent) and slice 3 (Tasks view: list, board, matrix, behind optional host methods) and slice 6 (phone dock, note pill, three-state toolbar) and the Inbox view (Iris) merged December 9; Daily core merged; task core merged (the Tasks view lists real tasks); object types core and bindings merged (MCP, desktop, web); slices 4 and 5 merged December 10 (`112f76c`): the Daily view (editor and optional outliner, Settings → Daily notes), Objects (Settings → Objects writing `types.json`, New object, Files / Tags / Objects explorer switch with Tags a placeholder) and the full phone dock (Home, Inbox, Tasks, Daily, Agent); the Tiptap rich editor merged December 10 (`1c2e981`) with Iris's review fixes; Markdown typed in it becomes structure (`### `, `- `, `1. `, `> `, `- [ ] `, ```` ``` ````). The slash (`/`) menu's first slice merged December 10 (`dcf3131`); a property value of the wrong declared kind is refused with a plain message ("Age must be a number.") in MCP, desktop and web object creation and batch frontmatter writes. Welcome, editor, preview, settings, explorer, graph; phone shell below 820 px (list, note, search/sync panels, Markdown toolbar); phone search uses the shared pkm-retrieval BM25 in WASM |
-| Import preview and honest report | `crates/pkm-import`, `crates/pkm-import-web`, `packages/ui/src/import-wizard.tsx`, desktop, web, MCP `suggest_import_types`, `preview_import`, `apply_import` | Testing (web Import notes merged December 17, `a765c3e756`) | Keeps the notes as they are or turns them into objects (`docs/import.md`): types are suggested from folders, properties, tags, links and names, and each can be renamed, merged, split, changed or skipped. Detects an Obsidian vault, a plain Markdown folder, a Notion Markdown/CSV export (folder or ZIP) and a Bear-style export. Previews counts, exact destination and named limits, then writes only into one NEW folder (byte-exact where no change is needed) with a saved report naming every skip and change. The source is never modified; undo is deleting the destination. MCP suggests and previews the same plan; `apply_import` runs it only after the person approves in their client. Web (December 17, `a765c3e756`): a folder or ZIP snapshot is picked in the browser and imported into one new browser-storage vault (OPFS, IndexedDB fallback) through a lazy zero-import `pkm_import_web.wasm`; hidden/system entries are skipped, and the vault is never overwritten. |
-| Welcome, vault setup and creation | `packages/ui`, desktop and browser hosts | V9 merged with the UI integration (`0fcfc1c9`, December 15) | Quiet Crystal, recent vault controls, a Guide notebook with examples (new notebooks hold none), sync join, read-only confirmation, and the compact type picker. See [UI coverage](docs/design/COVERAGE.md). |
-| Note editor | `packages/ui` | V9 merged with the UI integration (`0fcfc1c9`, December 15) | Block editor rebuilt on `claude/sleepy-thompson-bwynw7` (December 22, in review): whole-block selection and actions, cells edited in place, no Markdown outside Source, one-row toolbar. December 23 (`claude/clever-davinci-s205wd`, in review): find in note, date links, new objects from @, links switched to embeds or cards, any checkbox status, caret and block spacing settings. View options, block source editing, core block operations, per-vault line width, and property placement. See [UI coverage](docs/design/COVERAGE.md). |
-| Markdown grids and sheets | `packages/ui`, desktop and browser hosts | Merged December 15: grid parity (`ad73a66b`) and V9 UI integration (`0fcfc1c9`) | Full-screen editable Markdown grid, formula bar and recalculation, row and column tools, and CSV and Markdown export. CSV sheets use the same grid, which works like Excel: drag to move or fill, typing in the cell, references by clicking, freeze (in review). In a note, a CSV is a plain table edited in place, with the Grid one click away. |
-| Bases UI | `packages/ui/src/bases.tsx`, `base-*.ts(x)` | Testing (redesigned December 22) | Table, list, cards, gallery, board, calendar and timeline as tabs, each with its own filters, sort, groups, columns and summaries set by clicking; values edited in place with a control for their kind; cells selected, copied, pasted, filled and cleared as in the Grid; a property renamed or given another kind in all notes; new notes and new bases with defaults; bottom sheets on a phone. A change saves at once as the smallest patch and can be undone |
-| Graph and Canvas UI | `packages/ui` | Merged: interactive force graph December 14 (`225735c9`) and V9 UI integration December 15 (`0fcfc1c9`); canvas editor rebuilt on `claude/canvas-1220` (December 20, in review) | Full-panel graph with vault and local scope, ghost filter, pan and zoom, similarity edges, and keyboard relationship navigation. Canvas: full-panel JSON Canvas editor with an icon toolbar, connection dots that store edge sides, resize corners, snap guides, multi-select, Markdown on cards and byte-checked Undo; a lazy chunk. Floating formatting toolbar, edge ends that move, and live bases, notes, CSV, drawings, PDFs, sound, tasks and Hearth cards (December 22, in review). Selection box, panning with the middle and right button, wheel setting, own menu, copy and paste, right-angled edges, canvases embedded in notes; graph names by zoom, line switches, touch taps (December 23, in review). |
-| Tasks | `crates/pkm-core`, `crates/pkm-retrieval`, `packages/ui` | Testing (redesign, December 22) | Tasks are panels in notes with chips that edit in place and one edit window everywhere. A task can become a note of type Task, linked and ticked from anywhere. Overview with List, Board, Matrix, quick adding and its own phone layout. Query blocks take the Obsidian Tasks query language (`docs/tasks-query.md`) and have a click builder. Stored in the plugin's Dataview format; desktop, web and MCP share one core planner. |
-| Comments UI | `packages/ui` | V9 merged with the UI integration (`0fcfc1c9`, December 15) | Range annotations, a Context list, and revision-checked add, edit and delete. The note keeps Obsidian comment syntax. |
-| Markdown rendering | `packages/ui` | V9 merged with the UI integration (`0fcfc1c9`, December 15) | Foldable callouts with in-place block source, unboxed Mermaid, square quotes, subtle inline code and thin table rules. The diagram editor opens from the diagram's options menu. |
-| Settings | `packages/ui` (`settings.tsx`, `settings-catalog.ts`), desktop and web hosts | Testing | Grouped pages with search, cards, and 34 color schemes besides Glacier (light and dark chosen apart, with search; sources in `packages/ui/src/themes/SOURCES.md`); added note font, line spacing, spell check, reduced motion and a keyboard overview; short and long dates in the system's form or a chosen one; saved settings keep their keys (`web_settings_probe.mjs`). |
-| Settings → About (source link and licence) | `packages/ui` (`settings.tsx`), desktop and web hosts | Merged December 17 (`5448dc9579`) | Logo, motto, and links to the source code, a bug report and a feature request (they open in the system's browser on every platform, December 23) and an `AGPL-3.0-or-later` notice in both apps; stable i18n keys with English defaults; web and desktop probes cover both themes and both densities |
-| Desktop, Linux | `apps/desktop` (Tauri) | Testing | Window tests in `scripts/desktop_checks.sh` |
-| Encryption at rest (OS) | `crates/pkm-core` (`at_rest`), desktop, web, MCP | Testing | Settings → Vault reports encrypted / not encrypted / unknown with the reason, read-only from mountinfo and sysfs on Linux; Android file-based encryption reported from the platform default; web explains that a browser cannot inspect its profile; MCP `vault_access` includes `at_rest`. No app-level file encryption in this step. [docs/security/at-rest.md](docs/security/at-rest.md) |
-| Desktop, Windows | `apps/desktop` | Testing (CI gate only; no new work — user decision December 13) | Windows durable writes, busy retries, portable path rules, and the recovery store (hard-link port, NTFS only) built; pruning shares the Linux rules and retries records held by another process; workspace and desktop tests pass under Wine and core/vault/MCP tests in a `windows-latest` CI job; not yet run by hand on a Windows machine; no new Windows work planned ([checklist](docs/windows.md)) |
-| Web | `apps/web` | Testing | OPFS and IndexedDB stores, both syncing; native pkm-retrieval search through the WASM ABI; `frame-ancestors 'none'`; Chromium, Firefox, WebKit runs |
-| Web server mode (no-trace sessions from the sync server) | `apps/web` (`?mode=server`), `crates/pkm-sync-server`, pairing crates | Testing (engine and part 2 merged December 9) | Engine merged on `main` (December 9): memory-only store and storage guard, 8-hour session devices with approval wraps, `rotation_due`, paged heads, background full-text index, typed host states. Part 2 merged (December 9): extension by a fresh approval, rotation from a durable browser device (shared `pkm-sync-keys` crate). No visual UI yet; first pull linear (5,000 notes ready in 15.2 s, was 267 s); attachments load on open, with a memory-budget refusal before download and rename/delete without download (December 9); Firefox and WebKit pass (December 9; WebKit OPFS unverified) ([design](docs/web-server-mode.md)) |
-| Attachments (open by type) | `crates/pkm-core` (`file_kind`), `pkm-vault-fs`, `pkm-image`, `packages/ui` (`attachments.tsx`), desktop and web hosts | Testing | Images in the app (embeds and explorer; TIFF and other webview gaps converted natively), CSV/TSV in the grid, text read-only, other files in the default app or as a download; remote images and web embeds load by default (setting). Android default-app opening verified on the emulator (content URI with a read grant, symlink escape refused); `[[file.docx]]` and `![[photo.png]]` resolve to any vault file (December 9); paste or drop of any file into a note or onto an explorer folder imports it into the vault's attachment folder (merged December 11, `028dfb3`); the side panel (and the phone's Links & info) shows an attachment's backlinks with snippets, size and modified time from a shared core query over every file type, also in MCP `read_attachment` with `include_backlinks` (December 21, branch `claude/attachment-backlinks`) ([design](docs/attachments.md)); pictures and PDFs are read and annotated in their own tab, a picture beside its original and a PDF with standard annotations |
-| Android | `apps/desktop` (Tauri mobile) | In progress (AND-01/02, secret store and nightly fixes merged December 12–14; folder picking not wired; never run on a real device) | Welcome screen and app-storage vaults in an APK; one-hand phone layout with a bottom dock, sheets and system back (December 22); caret, Enter, toolbar, moving blocks by their handle, the way back and the status bar reworked on `claude/cool-thompson-ohod3s` (December 23, merged; confirmed in a browser only, not on a real device); quick capture from a home screen widget, the app icon and other apps' Share, and photos from the camera into a capture or the open note (December 22; emulator only); file locks work on Android, so batch writes no longer fail there (December 22); full-text search; emulator smoke runs on the Bazzite desktop (Iris; default-app opening verified December 9); server credentials stored with an Android Keystore AES-GCM key (pairing, no plaintext, and restart verified on the emulator December 9; one vault entry per folder whichever path reaches it, verified on the emulator December 9); recovery kit save writes the same bytes to the document picked in the save dialog on Android (emulator verified December 13); December 12 smoke: first-run vault creation fixed (Android SELinux refused hard links; new files now commit through named staging plus a no-replace rename) |
-| MCP server for agents | `crates/pkm-mcp` | Operational | Read, search, batch writes with preview, audit; read-only `detect_conventions` for external vaults (daily notes, templates, task syntax, object candidates, bases; December 10); `capture` writes inbox notes; tasks with a per-vault filter (`task_filter`, `add_task`; December 10); comments (`list_comments`, `add_comment`, `edit_comment`, `remove_comment`), similar-note pairs (`similar_pairs`) and backlink context in `read_note` (December 11); daily notes; object types (`list_object_types`, `create_object`); Excalidraw drawings (`read_drawing`, `create_drawing`, `edit_drawing`); hidden folders (`.obsidian`, `.git`, `.frostflake`, other dot-folders) refused for note tools and note reads size-capped (security hunt, December 12); digest/maintenance tools `changes_since`, `suggest_links`, `explain_change`+`undo_batch`, `extract_section`, `weekly_review`+`complete_task` in the shared core (December 12); `vault_rules` (what this vault calls Inbox, task and daily note; December 23); read-only `graph` tool over the shared evaluator and `compare_note_version` (line diff before restore); `list_inbox` and `process_inbox` |
-| AI workspace (in-app) | `packages/ui/src/ai-*.ts(x)`, `agent-dock.tsx`, `crates/pkm-agents`, desktop, web | Testing (complete design, December 22; chats per vault, vault tools, tested artifacts and MCP, December 23; waiting for the data-safety review) | A model (OpenAI-compatible server or Anthropic) or an agent such as Claude Code answers in the chat. Notes, folders and images can be attached; skills live in the vault; the AI searches the web, draws charts, makes Hearth cards and writes in the open note with a visible caret. It asks first by default, and how much it asks is a setting; every change has Undo. Agents get work from a note or the phone through the synced vault ([design](docs/design/ai-workspace.md)) |
-| Trash and restore | `crates/pkm-core` (trash), `pkm-vault-fs`, `packages/ui`, `pkm-mcp` | Testing | Delete moves notes to `.trash/` (Obsidian-compatible; `.trash-meta/` keeps the original path and time), Undo, Trash view with Restore and Delete forever on desktop, web and phone; MCP `list_trash`, `restore_from_trash`; merged December 14 (`e564b637`). |
-| Daily notes and Inbox capture | `crates/pkm-inbox`, `crates/pkm-daily`, `crates/pkm-rules`, `packages/ui` | Testing | Capture from the switcher, the Inbox and the phone dock; the vault's own rules for the Inbox, tasks and daily notes with a preview, and what a finished capture does (December 23); Convert to a task, note or object and Append, always with Undo; daily date jump; carry-over of unfinished tasks without duplicates; detected vault daily conventions offered, never imposed; app daily writes always use the effective daily settings (only MCP falls back to the detected convention; fixed December 13 after adding a task created an unrequested `Diary/DD.MM.YYYY` note). |
-| Objects workflow | `crates/pkm-objects`, `packages/ui` | Testing | Create an object from the sidebar or quick switcher with a typed form; duplicate and case-variant titles refused in words; Explorer Objects tab opens the type list; select base rows to bulk-set a property; typed property editing (date, checkbox); renaming a type rewrites only the type lines. Object notebook (December 22): type overviews, properties under the title edited in place, options and stars, relations both ways, one type editor with a warning before a property goes, own templates, and a type change of many objects, all with Undo; `scripts/web_objects_probe.mjs`. Dates kept by the app, splitting and merging types, and merging two objects (December 22, in review). |
+[Nightly builds](https://github.com/ondreu/frostflake/releases/tag/nightly) are
+ready to download; see [how to install them](docs/nightly.md).
 
-### Sync
+## Agents
 
-| Part | Where | Status | Notes |
-| --- | --- | --- | --- |
-| Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs; key epochs and wrapped keys; X25519 wrapping registration, client keyrings, rotation job and desktop trigger; recovery-kit wraps for every epoch, web multi-epoch read and write old-blob GC after a finished rotation (every version is kept), and a publish rate limit; one shared exclude rule (server, mesh, web): hidden folders such as `.obsidian`, `.trash` and `.frostflake` sync, the Obsidian workspace layout and OS junk stay local, per-vault `.frostflake/sync.json` with Settings → Sync toggles and extra patterns in every app (merged December 10, `b44644f`); conflicting edits pend as records to review and resolve on every host and MCP, no conflict copy files (sync step 2, December 12); pending-conflict records are shared vault-wide since December 2026 (the CAS loser publishes a sealed record, every device lists and can resolve it, a resolution clears it everywhere, and the losing side is kept as retained server history); renames race cleanly on both paths — rename-vs-edit lands at the new name with the edit, rename-vs-rename settles on the smaller device id with the other name in history, binary keep-both writes a numbered sibling at resolve time (sync step 3, December 12); per-note version history over the server's retained versions and the mesh logs — list/read/restore as a new version, empty history state on an unsynced vault, with compare and restore in the note’s View options (T17, December 12); December 12: signed membership chain (devices sign Create/Add/Remove; epoch publication signed by a member; the server can no longer inject a wrapping key, epoch or replay; crypto issue 1 closed); signed history checkpoints refuse server rollback and trimming end to end on native, web and server-mode clients (CMR-03); after a legitimate server restore the user confirms a re-baseline in Settings → Sync, MCP or the CLI; recovery kits take an optional Argon2id passphrase, asked for on every restore screen and tool (CMR-04, December 13) and secret keys are wiped on drop (CMR-05); a server stress hunt fixed six bugs (SSS-02/04/08–11, December 13) |
-| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, `pkm-sync-setup`, desktop | Testing (recovery-kit restore and Android secret store fixed December 13–14) | Native, desktop, and web setup worker/host done; Restore from recovery kit rejoins the kit's vault through `POST /v1/recover` (wrong passphrase refused, rotated epoch keys restored, notes arrive byte for byte; desktop windows verified, December 13; before, it claimed a new vault); Android setup works after the secret-store fix (`f9cf9b3a7e`, December 14); the shared web recovery kit is bound; the browser setup check passes end to end; the existing-kit entry comes with the UI pass; the out-of-band bridge stays open |
-| Device-to-device sync (mesh) | `crates/pkm-mesh*`, `crates/pkm-relay` | Testing | Signed membership, recovery kit, desktop setup; on the desktop also beyond the local network through an own relay (off by default, December 22; not yet tried across two real networks); converges under churn with chunked history (B1, December 12); conflicts pend for review instead of copy files (sync step 2); removals cannot cascade through the device doing them, and a removed device knows it (B3, December 12); 64 KiB pre-authentication message cap (crypto issue 4); history compaction keeps logs bounded (B2: 36–57 MB after the churn run instead of 742 MB, all devices byte-identical, December 12); a stress hunt fixed below-floor content resolution and criss-cross merge bases (merge algorithm 11, December 13); compaction keeps future merge bases, so a kill -9 probe no longer splits devices (MESH-STRESS-06, merge algorithm 12, December 13); Settings → Sync offers local setup and join on desktop, handing off from group creation to the six-digit pairing code; the browser explains that local sync needs the desktop app (December 13) |
-| Automatic conflict merging | `crates/pkm-core/src/merge.rs` | Testing (resolver merged December 15, `6af05b88`) | Structured three-way merge (lines, words, blocks, table cells, list reorder) and conflict-prompt data merged December 11; per-note pending-conflict records and resolve calls merged December 12 (sync step 2); version history read/restore merged December 12 (T17); rename vs edit, rename vs rename and binary conflicts handled without copy files December 12 (sync step 3, [design](docs/sync-auto-merge.md)); December 2026 sync gaps: line-disjoint edits inside code/math/HTML blocks merge by lines (insertion opposite an edit to another line), and base lines both sides deleted no longer block disjoint edits on the remaining lines; December 19: structurally checked word edits on one line with inline Markdown now merge (merge algorithm 15, 7 of 36 still prompt). Different edits to the same words, heading word, table cell, or frontmatter key, deletion versus edit of the same words, and both sides editing the same code or math span still prompt; December 15 (`6af05b88`): the kept-simple resolver adds a banner on a conflicting note ("Your edits are kept safe"), a three-way base/mine/theirs compare (three columns on desktop, tabs on phone) and four exits — Adopt (mine, theirs or the clean merged result), Keep both (a clearly named sibling note), Discard (theirs in history only) and Later — each as one revision-checked, snapshotted, undoable write with no new vault sidecar; the working copy typed while the banner is up is recorded outside the vault and adopted by default ([design](docs/design/flows/conflict-resolver.md)) |
-| Self-hosting guide | `docs/self-hosting.md` | Tested | Commands, image transfer, Compose with Caddy, browser/native pairing, exact-byte sync, rotation, removal, and `/v1/about` checked on a NAS on December 9, 2026; native CLI join CA support remains a documented code gap |
+The [MCP server](crates/pkm-mcp) gives an agent the same careful access to your
+notes, limited to the folders you choose. The
+[file-format contract](docs/format/README.md) explains how the files work.
 
-## Security and cryptography
+## Sync and security
 
-Sync is end-to-end encrypted: notes are encrypted on your devices before they reach a sync server or another device, so a server operator stores ciphertext; it still sees metadata such as file counts, sizes, timing, and device ids. Notes on your own devices are not encrypted at rest beyond file permissions and the OS keyring for secrets; Settings → Vault now states whether the OS protects this vault, and warns once when it does not ([docs/security/at-rest.md](docs/security/at-rest.md)). Frostflake uses established, widely reviewed libraries for the primitives (ChaCha20-Poly1305 for encryption, X25519 for key agreement, SPAKE2 for pairing codes, Ed25519 for device signatures, the Noise protocol for direct device-to-device connections, HMAC-SHA-256 for key derivation, BIP39 recovery words, and TLS through rustls). The way Frostflake combines them (pairing, recovery, key epochs, mesh membership) is its own design and **has not had an external audit**. [docs/crypto.md](docs/crypto.md) lists every key, protocol, and assumption, with the threat model and known open issues (several are still unfixed).
+- **Between your devices**, directly on the same network, or through your own
+  relay.
+- **Through your own server**, with a small container: see
+  [self-hosting](docs/self-hosting.md).
 
-**Break it.** If you can read a note you should not be able to read, impersonate a device, keep access after being removed from a vault, or recover a key, we want to know. Please report it privately rather than in a public issue: through GitHub's private vulnerability reporting for this repository, or by email to SECURITY-CONTACT-TODO. See [SECURITY.md](SECURITY.md).
+A sync server stores only encrypted data; it still sees sizes, times and the
+number of files. Notes on your own disk are not encrypted by Frostflake
+([details](docs/security/at-rest.md)). How it works: [sync](docs/sync.md),
+[device to device](docs/p2p.md), [cryptography](docs/crypto.md).
 
-## Checks
+The cryptography uses established libraries, but nobody outside the project has
+audited it. If you can break it, please [tell us privately](SECURITY.md).
 
-`scripts/check.sh` runs formatting, Clippy, all tests, WASM and lock-file
-checks, and the integration harnesses; CI runs it on every push to `main`.
-Desktop window tests: `scripts/desktop_checks.sh`. Web browser tests:
-`scripts/web_checks.sh`. Supply-chain, known-answer, property and fuzz checks for the
-crypto code are listed in [docs/crypto.md](docs/crypto.md#automated-checks):
-cargo-deny runs in CI on both lockfiles, and the parsers that take
-untrusted bytes have fuzz targets that run nightly in CI.
+## Build it
+
+You need Rust, Node.js, and for the desktop app the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/).
+
+```sh
+scripts/check.sh           # format, lint, tests, WASM
+scripts/web_checks.sh      # browser tests
+scripts/desktop_checks.sh  # desktop window tests
+```
+
+| Folder | What is in it |
+| --- | --- |
+| `crates/` | the Rust core: files, parser, search, sync, crypto, MCP server |
+| `packages/ui/` | the interface, shared by every app |
+| `apps/desktop/` | Linux, Windows and Android (Tauri) |
+| `apps/web/` | the web app |
+| `docs/` | [guides and design documents](docs/README.md) |
+
+Working on it with an agent? Its rules are in [AGENTS.md](AGENTS.md).
 
 ## Licence
 
 Frostflake is free software under the GNU Affero General Public License,
-version 3 or any later version (`AGPL-3.0-or-later`); see `LICENSE`. If you
-run a modified version as a network service (the sync server or the web
-app), you must offer its users the corresponding source. Code under
-`third_party/` keeps its own licence (comrak: BSD-2-Clause, see
-`third_party/comrak/COPYING`). The apps bundle Defuddle (MIT, Steph Ango) to
-clean web pages; its licence is in the npm package.
+version 3 or later (`AGPL-3.0-or-later`, see [LICENSE](LICENSE)). If you run a
+modified version as a network service, you must offer its users the source.
+Code under `third_party/` keeps its own licence. The apps bundle Defuddle (MIT,
+Steph Ango) to clean web pages.

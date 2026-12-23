@@ -12,7 +12,7 @@ Who does what in the Frostflake swarm. `AGENTS.md` holds the rules every role fo
 
 ## Roster and orchestration (from December 17, 2026)
 
-Orchestrator and Architect are Claude. The workers are Hermes agents on the NAS, reached through the Iris MCP bridge (`iris.o-uhnavy.com`, v2.1.1). The profiles `ff-architect`, `ff-dev-ui` and `ff-orchestrator` were deleted; their exports are backed up on the NAS (`/opt/data/backups/profile-exports/`).
+Orchestrator and Architect are Claude. The workers are Hermes agents on the server host, reached through the Iris MCP bridge (v2.1.1). The profiles `ff-architect`, `ff-dev-ui` and `ff-orchestrator` were deleted; their exports are backed up outside the repository.
 
 | Bridge `agent` | Hermes profile | Role |
 | --- | --- | --- |

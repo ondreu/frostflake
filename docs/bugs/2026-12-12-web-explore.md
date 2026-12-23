@@ -4,7 +4,7 @@
 
 Re-run in Chromium on a fresh build of `origin/main`
 `85d3a28bb6a913c8fed7cb4f39a902292066c0a0`, through
-`scripts/run_heavy.sh --exclusive --wait` on the Bazzite desktop, over both
+`scripts/run_heavy.sh --exclusive --wait` on the build desktop, over both
 OPFS and IndexedDB. `web_checks.sh` exited 0 at that SHA.
 
 | ID | Status | Evidence on current main |
@@ -14,7 +14,7 @@ OPFS and IndexedDB. `web_checks.sh` exited 0 at that SHA.
 | WEX-03 | [fixed in `cc782870`, `4dfb68bb`] | Explorer rename/move dialogs and vault trash with restore; `web_spike.mjs` renameDelete green |
 | WEX-04 | [fixed in `0d8cc53d`, `bc626d74`] | Select-all + Replacement writes only the replacement: probe stored `"REPLACEMENT ONLY\n"` in OPFS and IndexedDB |
 
-Exploratory Playwright hunt on the Bazzite desktop
+Exploratory Playwright hunt on the build desktop
 (`scripts/run_heavy.sh --exclusive --wait`, Chromium, OPFS store) against a
 fresh local build of current `main`. Synthetic data only. Known/assigned
 items skipped: empty-note first keystroke, dropped-PDF vanishing, desktop
@@ -163,7 +163,7 @@ the full seeded set where the test expected only `Inbox/Synthetic.md`.
 On current main the assertion is `includes("Inbox/Synthetic.md")` and the
 second vault is asserted seeded (`Start here.md`, >20 files), so the
 known gate failure appears already resolved on main; not re-run here due
-to the Bazzite Data-disk floor (see verification note in the task report).
+to the build desktop's Data-disk floor (see verification note in the task report).
 
 ## Not covered / blocked
 

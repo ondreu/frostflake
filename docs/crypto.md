@@ -1,6 +1,6 @@
 # Frostflake cryptography
 
-Written December 11, 2026 from the code at `0a340ce` by reading source only (no builds or tests). Updated the same day by the break-it review on `iris/crypto-review` (from `9589e0e`): checklist items were re-read at that commit, attacked where the task named them, and the small local fixes below landed with failing-first tests. Items marked **Verified** were exercised by tests or real processes on the Bazzite desktop; everything else is still observation. This is the internal inventory and threat model; it has not had an external audit.
+Written December 11, 2026 from the code at `0a340ce` by reading source only (no builds or tests). Updated the same day by the break-it review on `iris/crypto-review` (from `9589e0e`): checklist items were re-read at that commit, attacked where the task named them, and the small local fixes below landed with failing-first tests. Items marked **Verified** were exercised by tests or real processes on the build desktop; everything else is still observation. This is the internal inventory and threat model; it has not had an external audit.
 Paths are relative to the repo root. "Observation, unverified" means read from code only, with no test or run.
 "Unclear" means the code read did not settle it.
 
@@ -25,7 +25,7 @@ Frostflake has two sync paths. Both use the same device-side crypto idea: the us
 - Server metadata: file count, version count, bucketed sizes, timing, device ids, group structure, epoch count and wrap sizes (`docs/sync.md:243-246`, `docs/sync.md:512-520`). The chunk list in `Content::Chunks` and the `parent` link are outside the encrypted metadata (`protocol.rs:36-47`).
 - No signed history on the server path. All devices share one symmetric key per epoch, so any key holder can write, and authorship (`Metadata.device`) is self-asserted. The server can withhold, reorder or replay old valid versions (unclear whether the client detects every case).
 - Local disk at rest: the sync state folder, the mesh state (`device.key`, `mesh.log`) and the vault are plain files. Protection is 0700/0600 permissions only (`crates/pkm-mesh-native/src/state.rs:130-160`, `crates/pkm-sync-native/src/lib.rs:280,347-358`). Secrets on desktop go to the OS keyring (`apps/desktop/src-tauri/src/secret_store.rs`), Android Keystore on Android (file not read).
-- A compromised unlocked device or a trusted endpoint (the NAS running `pkm-mcp --http` with the vault key) exposes plaintext (`docs/sync.md:148-151`).
+- A compromised unlocked device or a trusted endpoint (the server host running `pkm-mcp --http` with the vault key) exposes plaintext (`docs/sync.md:148-151`).
 - A removed device keeps everything it already copied. On the server path, past epoch keys it holds still read old data. On the mesh path, notes written by devices that had not yet heard of the removal still reach it (`docs/p2p.md:455-458`, `docs/sync.md:536-539`).
 - The 24 recovery words are the ultimate authority. They derive the mesh root signing key, the server initial-epoch key and the recovery wrapping key. A leaked word list cannot be revoked (`docs/sync.md:565-571`).
 - Web (WASM) key storage: an AES-GCM key held in IndexedDB beside the ciphertext. It protects stored bytes only, not code running in the page (`apps/web/src/server-keys.ts:73-90`, `docs/sync.md:258-262`).
@@ -494,7 +494,7 @@ is still only detectable, not prevented.
   - Mesh: there is no key to rotate. Safety comes from membership: peers refuse it, and its later entries are hidden by cutoffs (`docs/p2p.md:398-420`). Notes written by others who had not yet heard of the removal can still reach it (`docs/p2p.md:455-458`).
   - If the removed device kept the 24 words it can still derive the mesh root key and the recovery key (`docs/sync.md:565-571`).
 - **Stolen locked device.** Not addressed beyond OS keyring or Keystore use and file modes. Vault files and the mesh log are plaintext. Full-disk encryption is outside the code.
-- **Stolen unlocked device or compromised host.** Everything is exposed: tokens, keys, plaintext. Documented as out of scope for the NAS endpoint (`docs/sync.md:148-151`).
+- **Stolen unlocked device or compromised host.** Everything is exposed: tokens, keys, plaintext. Documented as out of scope for the server host endpoint (`docs/sync.md:148-151`).
 - **Lost recovery words.**
   - If all devices still work, nothing is lost.
   - If every device is lost, the vault is unrecoverable by design (`docs/sync.md:249-251`).
