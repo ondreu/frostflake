@@ -141,6 +141,9 @@ const WorkbookView = lazy(() => import("./workbook-view"));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 const loadSourceEditor = () => import("./source-highlight-view");
 const SourceEditor = lazy(loadSourceEditor);
+const FindBar = lazy(() => import("./find-bar"));
+/** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
+const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
 const TypeSettings = lazy(() => import("./type-editor").then((module) => ({ default: module.TypeSettings })));
@@ -278,7 +281,7 @@ function DocumentTitle({ name, onRename }: {
   </span>;
 }
 
-function DocHeader({ path, name, hideName = false, source, onRename, chip }: { chip?: ReactNode; path: string; name: string; hideName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
+function DocHeader({ path, name, hideName = false, fileName = false, source, onRename, chip }: { chip?: ReactNode; path: string; name: string; hideName?: boolean; fileName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
   const tags = source ? tagsOf(source) : [];
   return (
     <header className="note-header" data-path={path}>
@@ -289,9 +292,9 @@ function DocHeader({ path, name, hideName = false, source, onRename, chip }: { c
           ))}
         </p>
       ))}
-      {/* The body's title heading is the one title: no second file-name line. */}
+      {/* The body's title heading is the one title. A file named otherwise says its name in small, never as a second title. */}
       {hideName
-        ? null
+        ? fileName && <p className="note-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></p>
         : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
@@ -304,7 +307,8 @@ function LineWidthControl() {
   const { lineMode, setLineMode } = useSettings();
   const label = t("editor.fullWidth", "Full width");
   return <button type="button" className="secondary" aria-pressed={lineMode === "full"}
-    onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name="square" />{label}</button>;
+    onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name={lineMode === "full" ? "check" : "square"} />{label}
+    <span className="option-state" aria-hidden="true">{lineMode === "full" ? t("common.on", "On") : t("common.off", "Off")}</span></button>;
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
@@ -470,8 +474,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The rename/move or delete dialog for the open note, or closed. */
   const [organising, setOrganising] = useState<"rename" | "delete" | null>(null);
 
+  /** Counts the calls for the find bar; 0 is closed. */
+  const [finding, setFinding] = useState(0);
+  const closeFind = useCallback(() => setFinding(0), []);
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.defaultPrevented
+        && hasFindText() && !document.querySelector("dialog:modal, [aria-modal='true']")) {
+        event.preventDefault();
+        setFinding((count) => count + 1);
+        return;
+      }
       if (isQuickSwitcherShortcut(event)) {
         event.preventDefault();
         setSwitching(true);
@@ -1151,11 +1164,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void restoreTab(open);
   }
 
-  // In Preview, a first H1 that repeats the file name is the title itself:
-  // the separate page heading would show the same words twice.
+  // In Preview, a first H1 is the note's title, whatever the file is called:
+  // a page heading above it would be a second title.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
-    && (firstBlockIsTitleHeading(note.source, noteName(note.path))
-      || ((titled === note.path || titleCommit === note.path) && firstTitleHeading(note.source) !== null));
+    && firstTitleHeading(note.source) !== null;
+  // The file is named otherwise, and no rename to the title is on its way.
+  const ownFileName = titleInBody && titled !== note.path && titleCommit !== note.path
+    && !firstBlockIsTitleHeading(note.source, noteName(note.path));
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
@@ -1295,6 +1310,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
+    ...(/\.md$/i.test(note.path) && !drawing ? [{ id: "find", label: t("find.title", "Find in note"), icon: "search" as const, onSelect: () => setFinding((count) => count + 1) }] : []),
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
     ...(host.listLocalVersions || host.listNoteVersions ? [{
@@ -1655,6 +1671,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     }}>{t("editor.source", "Source")}</button>
                   </div>
                   <LineWidthControl />
+                  {/\.md$/i.test(note.path) && !drawing && <button type="button" className="secondary" onClick={(event) => {
+                    const options = event.currentTarget.closest("details");
+                    if (options) options.open = false;
+                    setFinding((count) => count + 1);
+                  }}><Icon name="search" />{t("find.title", "Find in note")}</button>}
                   {host.listNoteVersions && host.readNoteVersion && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -1786,6 +1807,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
+          {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
@@ -1995,7 +2017,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody || (isTemplate && !!noteType && view === "preview" && firstTitleHeading(note.source) !== null)} source={note.source}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source}
             chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
               onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}

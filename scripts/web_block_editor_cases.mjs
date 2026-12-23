@@ -30,7 +30,10 @@ c("delete joins", P,
   async (r) => { await r.click(1); await r.press("Delete"); await r.type("+"); }, "# T\n\nalpha beta gamma+second line here\n");
 c("backspace fast many", P,
   async (r) => { await r.click(2, 3); for (let i=0;i<8;i++) await r.press("Backspace"); }, "# T\n\nalpha beta gond line here\n");
-c("heading backspace start", P,
+// The first # heading is the note's title, not a block of its text (user, December 23): it stays one.
+c("title backspace start", P,
+  async (r) => { await r.click(0, 0); await r.press("Backspace"); }, P);
+c("heading backspace start", P.replace("# T", "## T"),
   async (r) => { await r.click(0, 0); await r.press("Backspace"); }, "T\n\nalpha beta gamma\n\nsecond line here\n");
 // marks
 c("bold sel", P,
@@ -327,7 +330,7 @@ c("dragging in one block selects text", two,
   }, two.replace("two", "Xo"));
 c("formula closes on its last dollar", two,
   async (r) => { await r.click(1); await r.press("Enter"); await r.type("$$\nx^2\n$$", 60); }, two.replace("two\n", () => "two\n\n$$\nx^2\n$$\n"),
-  ["paragraph:one", "paragraph:two", "math_block:", "paragraph:", "paragraph:three"], ["paragraph:one", "paragraph:two", "math_block:x2", "paragraph:three"]);
+  ["paragraph:one", "paragraph:two", "math_block:x2", "paragraph:", "paragraph:three"], ["paragraph:one", "paragraph:two", "math_block:x2", "paragraph:three"]);
 c("dollars in a sentence stay", two,
   async (r) => { await r.click(1); await r.type(" costs 5$ or $6"); }, two.replace("two", "two costs 5$ or $6"));
 c("every mark is one press on the bar", two,

@@ -289,12 +289,17 @@ fn deletion_steps(source: &str, units: &[Block], first: usize, last: usize) -> V
 /// Plans moving the named blocks (with nested list children) to before
 /// `target`, or to the end of the note. Moved bytes are preserved exactly;
 /// the seams keep exactly one blank line, as the surrounding style has it.
+/// The note's last line may have no line break: it gets one before anything
+/// is put after it, or two blocks would run together.
 fn seam_insert(moved: &str, lead: bool, trail: bool, eol: &str) -> String {
-    let mut text = String::with_capacity(moved.len() + 2 * eol.len());
+    let mut text = String::with_capacity(moved.len() + 3 * eol.len());
     if lead {
         text.push_str(eol);
     }
     text.push_str(moved);
+    if !moved.ends_with(['\n', '\r']) {
+        text.push_str(eol);
+    }
     if trail {
         text.push_str(eol);
     }
@@ -363,7 +368,10 @@ pub fn plan_block_move(
         None => {
             let anchor = units.len() - 1;
             let trailing_blank = is_blank(&units[anchor]);
-            let text = seam_insert(&moved, !trailing_blank && separated_note, false, eol);
+            let mut text = seam_insert(&moved, !trailing_blank && separated_note, false, eol);
+            if !source.ends_with(['\n', '\r']) {
+                text.insert_str(0, eol);
+            }
             steps.push(step_for(
                 source,
                 &units[anchor],
@@ -954,6 +962,42 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_last_line_without_a_line_break_stays_its_own_block() {
+        for eol in ["\n", "\r\n"] {
+            let note = |text: &str| text.replace('\n', eol);
+            let source = note("Alpha.\n\nMid.\n\nBeta");
+            let id = |needle| id_of(&source, at(&source, needle));
+            let moved = |unit, target| {
+                apply(
+                    &source,
+                    &plan_block_move(&source, &[unit], &target).unwrap(),
+                )
+            };
+            assert_eq!(
+                moved(id("Alpha"), MoveTarget::End),
+                note("Mid.\n\nBeta\n\nAlpha.\n")
+            );
+            assert_eq!(
+                moved(id("Beta"), MoveTarget::Before(id("Alpha"))),
+                note("Beta\n\nAlpha.\n\nMid.\n")
+            );
+            assert_eq!(
+                moved(id("Beta"), MoveTarget::Before(id("Mid"))),
+                note("Alpha.\n\nBeta\n\nMid.\n")
+            );
+            let list = note("- a\n- b");
+            let first = id_of(&list, 0);
+            assert_eq!(
+                apply(
+                    &list,
+                    &plan_block_move(&list, &[first], &MoveTarget::End).unwrap()
+                ),
+                note("- b\n- a\n")
+            );
+        }
     }
 
     #[test]

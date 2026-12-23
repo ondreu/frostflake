@@ -3529,6 +3529,15 @@ where
             return;
         }
 
+        if self.options.parse.tasklist_status_only
+            && !(symbol == ' '
+                || (symbol.is_ascii_graphic()
+                    && !symbol.is_ascii_digit()
+                    && !matches!(symbol, '[' | ']' | '\\' | '^' | '_' | '`' | '"')))
+        {
+            return;
+        }
+
         if text.as_bytes()[end - 1] == b']'
             && node.next_sibling().is_some_and(|next| {
                 !node_matches!(next, NodeValue::SoftBreak | NodeValue::LineBreak)

@@ -35,7 +35,7 @@ const UNITS = ".preview .ProseMirror > *";
 export class Rig {
   constructor(page, phone) { this.page = page; this.phone = phone; this.path = null; this.errors = []; page.on("pageerror", (error) => this.errors.push(String(error))); }
 
-  static async open(browser, url, notes, { phone = false, viewport = phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, theme = "light", scale = 1 } = {}) {
+  static async open(browser, url, notes, { phone = false, viewport = phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, theme = "light", density, scale = 1 } = {}) {
     const context = await browser.newContext({ viewport, colorScheme: theme, deviceScaleFactor: scale,
       permissions: browser.browserType().name() === "chromium" ? ["clipboard-read", "clipboard-write"] : [],
       ...(phone ? { isMobile: true, hasTouch: true } : {}) });
@@ -47,6 +47,7 @@ export class Rig {
     await page.evaluate(async (files) => {
       for (const [path, text] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
     }, notes);
+    if (density) await page.evaluate((density) => localStorage.setItem("pkm-settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("pkm-settings") ?? "{}"), density })), density);
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike, null, { timeout: 30_000 });
     return rig;

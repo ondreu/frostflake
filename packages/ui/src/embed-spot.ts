@@ -8,9 +8,10 @@ type Range = { start: number; end: number };
 /** Finds one embed again in its block as the block is now. */
 export type EmbedSpot = (unit: Unit, bytes: Uint8Array) => Range | null;
 
-/** Which file an embed names; null when the node is not an embed. */
+/** Which file an embed or a wiki link names; null for any other node. */
 export const embedAddress = (inline: Inline): string | null =>
-  inline.t === "embed" ? `![[${inline.target}` : inline.t === "image" ? `![](${inline.src}` : null;
+  inline.t === "embed" ? `![[${inline.target}` : inline.t === "image" ? `![](${inline.src}`
+    : inline.t === "wikilink" ? `[[${inline.target}` : null;
 
 /** The embed of the same file that starts at byte `start`, inside bold and the like included. */
 export function embedAt(nodes: Inline[], embed: Inline, start: number): Range | null {

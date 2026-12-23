@@ -5,7 +5,9 @@
 import { continuation, type MarkSpec } from "./edit-map.ts";
 
 /** The editor's own facts about a text block. */
-export type BlockAttrs = { kind: string; level: number; checked: boolean | null; marker: string; ordered: boolean };
+export type BlockAttrs = { kind: string; level: number; checked: boolean | null; marker: string; ordered: boolean;
+  /** A checkbox's own status mark, when it is neither empty nor `x`. */
+  mark?: string };
 
 export const PARAGRAPH: BlockAttrs = { kind: "paragraph", level: 0, checked: null, marker: "", ordered: false };
 
@@ -25,7 +27,7 @@ export function leadFor(attrs: BlockAttrs): string {
   if (attrs.kind === "heading") return `${"#".repeat(Math.min(6, Math.max(1, attrs.level)))} `;
   if (attrs.kind === "quote") return "> ";
   if (attrs.kind !== "list_item") return "";
-  const task = attrs.checked === null ? "" : attrs.checked ? "[x] " : "[ ] ";
+  const task = attrs.checked === null ? "" : `[${attrs.checked ? "x" : attrs.mark || " "}] `;
   return `${" ".repeat(Math.max(0, attrs.level))}${attrs.marker || "-"} ${task}`;
 }
 
@@ -33,7 +35,7 @@ export function leadFor(attrs: BlockAttrs): string {
 export function nextItem(attrs: BlockAttrs, lead: string): { attrs: BlockAttrs; lead: string } {
   const next = continuation(lead);
   const marker = /^[ \t]*(\d+[.)]|[-*+])/.exec(next)?.[1] ?? "-";
-  return { attrs: { ...attrs, marker, checked: attrs.checked === null ? null : false }, lead: next };
+  return { attrs: { ...attrs, marker, checked: attrs.checked === null ? null : false, ...(attrs.mark && { mark: "" }) }, lead: next };
 }
 
 export type BlockRule = { attrs: BlockAttrs; lead: string | null; cut: number };
@@ -189,11 +191,12 @@ export function pastedBlocks(text: string): PastedBlock[] {
       out.push({ type: "text", attrs, lead: leadFor(attrs), text: heading[2] });
       continue;
     }
-    const item = /^([ \t]*)([-*+•]|\d{1,9}[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/.exec(line);
+    const item = /^([ \t]*)([-*+•]|\d{1,9}[.)])[ \t]+(?:\[([ !#-\/:-Za-z{-~])\][ \t]+)?(.*)$/.exec(line);
     if (item) {
       const marker = item[2] === "•" ? "-" : item[2];
       const level = item[1].replace(/\t/g, "    ").length;
-      const attrs = { kind: "list_item", level, marker, ordered: /\d/.test(marker), checked: item[3] === undefined ? null : item[3] !== " " };
+      const attrs = { kind: "list_item", level, marker, ordered: /\d/.test(marker), checked: item[3] === undefined ? null : /x/i.test(item[3]),
+        ...(item[3] && !/[ x]/i.test(item[3]) && { mark: item[3] }) };
       out.push({ type: "text", attrs, lead: `${item[1]}${marker} ${item[3] === undefined ? "" : `[${item[3]}] `}`, text: item[4].trim() });
       continue;
     }

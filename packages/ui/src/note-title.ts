@@ -14,21 +14,10 @@ function titleKey(text: string): string {
  */
 export function firstBlockIsTitleHeading(source: string, fileName: string): boolean {
   const name = titleKey(fileName);
-  if (!name) return false;
-  const lines = source.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
-  const blank = (line: string) => /^\s*$/.test(line);
-  let i = 0;
-  while (i < lines.length && blank(lines[i])) i += 1;
-  // Frontmatter is properties, not body: the heading after it is still first.
-  if (lines[i]?.trim() === "---") {
-    let j = i + 1;
-    while (j < lines.length && lines[j].trim() !== "---" && lines[j].trim() !== "...") j += 1;
-    if (j >= lines.length) return false;
-    i = j + 1;
-    while (i < lines.length && blank(lines[i])) i += 1;
-  }
-  const heading = headingAt(lines, i);
-  return heading !== null && titleKey(heading) === name;
+  const heading = firstTitleHeading(source);
+  if (!name || heading === null) return false;
+  // "Plan: draft" is saved as "Plan draft": the same title, not a second one.
+  return titleKey(heading) === name || titleKey(titleAsFileName(heading)) === name;
 }
 
 /** The text of the level-1 heading at line `i`, or null when it is not one. */
@@ -36,8 +25,8 @@ function headingAt(lines: string[], i: number): string | null {
   if (i >= lines.length) return null;
   // An ATX heading: up to three leading spaces, one `#`, then the text and
   // an optional closing run of hashes.
-  const atx = /^ {0,3}#\s+(.*?)\s*$/.exec(lines[i]);
-  if (atx) return atx[1].replace(/\s+#+\s*$/, "");
+  const atx = /^ {0,3}#(?:[ \t]+(.*?))?\s*$/.exec(lines[i]);
+  if (atx) return (atx[1] ?? "").replace(/(?:^|\s+)#+\s*$/, "");
   // A setext heading: a text line underlined with `===` is an H1 too.
   if (/^ {0,3}=+\s*$/.test(lines[i + 1] ?? "") && !/^\s*$/.test(lines[i])) return lines[i].trim();
   return null;
@@ -49,6 +38,7 @@ export function firstTitleHeading(source: string): string | null {
   const blank = (line: string) => /^\s*$/.test(line);
   let i = 0;
   while (i < lines.length && blank(lines[i])) i += 1;
+  // Frontmatter is properties, not body: the heading after it is still first.
   if (lines[i]?.trim() === "---") {
     let j = i + 1;
     while (j < lines.length && lines[j].trim() !== "---" && lines[j].trim() !== "...") j += 1;

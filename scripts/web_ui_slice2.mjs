@@ -287,7 +287,7 @@ try {
     assert.ok(menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= 900 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1440,
       `the link menu is outside the viewport: ${JSON.stringify({ menuBox, box, style })}`);
     const ids = await appIds(page);
-    assert.deepEqual(ids, ["openLink", "openLinkBeside", "copyLink"]);
+    assert.deepEqual(ids, ["openLink", "openLinkBeside", "copyLink", "embed", "card"]);
     await page.locator('[data-menu-command="copyLink"]').click().catch(async (error) => {
       throw new Error(`copyLink unreachable: ${JSON.stringify(await diag(page))}`, { cause: error });
     });

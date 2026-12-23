@@ -28,7 +28,12 @@ export const pointBox = (x: number, y: number): MenuPoint => ({ left: x, right: 
 
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
-export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem[]; label: string; onClose: () => void }) {
+export function PopMenu({ at, items, label, start = false, onClose }: {
+  at: Box; items: PopItem[]; label: string;
+  /** Its button stands at the start of a line: the menu starts where the button does. */
+  start?: boolean;
+  onClose: () => void;
+}) {
   const menu = useRef<HTMLDivElement>(null);
   const [inner, setInner] = useState<PopItem[] | null>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
@@ -41,7 +46,7 @@ export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem
     if (!size) return;
     // Under its button the menu ends where the button does; at the pointer it starts there.
     const { top, right, bottom, width, height } = at;
-    setPlace(anchorFloating({ left: width ? right - size.width : at.left, top, right, bottom, width, height }, size,
+    setPlace(anchorFloating({ left: width && !start ? right - size.width : at.left, top, right, bottom, width, height }, size,
       { width: window.innerWidth, height: window.innerHeight }));
     menu.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     // Placed once for each list it shows.

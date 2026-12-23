@@ -89,6 +89,30 @@ tabs), context, and the agent dock under the context panel.
   bytes stay as they are, and an edit changes only the bytes it touches.
 - **Nothing moves on a click** (user, December 22). A click only places the
   caret. A table cell is edited where it stands, with its formatting shown.
+- **Dropping** (user, December 23). While a block, a row or a column is dragged
+  there is one drop position between two neighbours, and it is where the drop
+  lands. The pointer may be left of the note. Every block has a handle, Mermaid
+  diagrams too.
+- **Title and properties are not text** (user, December 23). A note has one
+  title: its first `#` heading when it opens the note, also when the file is
+  called something else, otherwise the file name.
+  Ctrl/⌘ A takes neither the title nor the properties, they have no block
+  handle, and Backspace at the title's start leaves it a title.
+- **Links, embeds and cards** (user, December 23). The menu of a link or an
+  embed switches it between a link, the content and a card; one that is not
+  surely the same text any more is not written.
+- **Status of a checkbox** (user, December 23). A right click, a long press or
+  the menu key on any checkbox, also in an embedded note or a callout, sets any
+  status. One byte changes, in the note that holds the checkbox.
+- **Find in note** (user, December 23). Ctrl/⌘ F, View options or the phone's
+  More. It finds in Preview, with tables, callouts and embeds, and in Source.
+  It writes nothing.
+- **Code stays plain** (user, December 23). Bold, italic and strikethrough go
+  around inline code, never into it.
+- **Comments.** Choosing a comment marks only its words.
+- **Spacing and caret** are settings on the Editor page: line spacing and block
+  spacing apart, caret blink (off, soft, sharp) and caret movement (at once,
+  smooth, slow). Reduced motion always wins. Full width says On or Off.
 - **Table "Grid" button** opens the table in the full-screen grid. It stands in
   the bar at the table's top right; Tab in the last cell adds a row.
 - **Images, files and embeds in a note** (user, December 21) show only their
@@ -103,16 +127,20 @@ tabs), context, and the agent dock under the context panel.
   `> `, `- [ ] `, and a code fence work the same way. The bytes are what
   was typed; the rendered node follows the reparse.
 - **Slash menu** (user request, December 10). `/` opens a filterable menu at
-  the caret: block formats (headings, quote, lists, task, divider), a table, a
+  the caret: block formats (headings 1–4, quote, lists, task, checkbox, divider), a table, a
   Mermaid diagram, a code block with a language picker, a task, and a new
   canvas created and embedded (`![[Name.canvas]]`). Excalidraw drawings
   (user decision, December 10): compatible with the Obsidian Excalidraw
   plugin's files (`.excalidraw.md`), created and embedded like a canvas; not
-  urgent, a later slice. Each choice is one byte patch at the caret.
+  urgent, a later slice. Each choice is one byte patch at the caret and takes
+  the place of what was typed after `/`. The arrow keys keep the chosen entry in
+  sight. A math block opens for writing and is drawn as it is typed; a double
+  click opens it again. Dates (user, December 23): `/today`, `/tomorrow`, a
+  weekday (the next one) and `/date` with a picker insert a date link.
 - **@ menu** (user request, December 10). `@` opens link suggestions and
-  inserts a wikilink: today's daily note, a date picker (that day's daily
-  note), existing notes matching the typed text (shared search), and "New
-  object…", which creates an object of a chosen type (the core's
+  inserts a wikilink: first "New object…" (also `@+`), then today's daily note,
+  a date picker (that day's daily note) and existing notes matching the typed
+  text (shared search). "New object…" asks for the type and the name, creates an object of a chosen type (the core's
   `create_object`) and inserts its link. A daily or object note that does not
   exist yet is created through the core first; the link is inserted as one
   patch.

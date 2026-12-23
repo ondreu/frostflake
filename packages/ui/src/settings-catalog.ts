@@ -64,6 +64,9 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "editor", label: t("settings.textSize", "Text size"), words: "font bigger smaller zoom" },
   { page: "editor", label: t("settings.noteFont", "Note font"), words: "typeface serif mono sans" },
   { page: "editor", label: t("settings.lineSpacing", "Line spacing"), words: "leading height" },
+  { page: "editor", label: t("settings.blockSpacing", "Block spacing"), words: "paragraph gap margin" },
+  { page: "editor", label: t("settings.caretBlink", "Caret blink"), words: "cursor blinking" },
+  { page: "editor", label: t("settings.caretMotion", "Caret movement"), words: "cursor smooth animation" },
   { page: "editor", label: t("settings.lineWidth", "Line width"), words: "column readable full width" },
   { page: "editor", label: t("properties.placement", "Properties placement"), words: "frontmatter metadata yaml" },
   { page: "editor", label: t("settings.relativeDates", "Relative dates"), words: "today yesterday" },
@@ -145,6 +148,7 @@ export const SHORTCUTS: readonly { name: string; keys: readonly { label: string;
     { label: t("settings.keys.forward", "Forward"), combo: "Alt →" },
   ] },
   { name: t("settings.keys.writing", "Writing"), keys: [
+    { label: t("find.title", "Find in note"), combo: "Mod F" },
     { label: t("settings.keys.bold", "Bold"), combo: "Mod B" },
     { label: t("settings.keys.italic", "Italic"), combo: "Mod I" },
     { label: t("settings.keys.code", "Inline code"), combo: "Mod E" },

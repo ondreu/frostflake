@@ -40,12 +40,25 @@ pub enum BlockKind {
     Reference,
 }
 
-/// A task item's checkbox: the byte inside the brackets and its state.
+/// An item's checkbox: the byte inside the brackets and its state. Any status
+/// mark (`[/]`, `[-]`, a vault's own `[?]`) makes a checkbox, as in Obsidian;
+/// only `x` is checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TaskMark {
     /// The offset of the character between `[` and `]`.
     pub offset: usize,
     pub checked: bool,
+    /// The character itself: always one byte, so a write replaces one byte.
+    pub mark: char,
+}
+
+/// Whether a character between `[` and `]` is a status. A digit is not (`[1]`
+/// is a citation), nor is what starts a link, a footnote or an escape.
+pub fn is_status_mark(mark: u8) -> bool {
+    mark == b' '
+        || (mark.is_ascii_graphic()
+            && !mark.is_ascii_digit()
+            && !matches!(mark, b'[' | b']' | b'\\' | b'^' | b'_' | b'`' | b'"'))
 }
 
 /// One edit unit.
@@ -234,7 +247,7 @@ struct Marker {
     number_one: bool,
     content: usize,
     content_columns: usize,
-    task: Option<(usize, bool)>,
+    task: Option<TaskMark>,
 }
 
 fn list_marker(text: &str) -> Option<Marker> {
@@ -269,8 +282,12 @@ fn list_marker(text: &str) -> Option<Marker> {
     if body.len() >= 3 && body.as_bytes()[0] == b'[' && body.as_bytes()[2] == b']' {
         let mark = body.as_bytes()[1];
         let ends = body.len() == 3 || matches!(body.as_bytes()[3], b' ' | b'\t');
-        if ends && matches!(mark, b' ' | b'x' | b'X') {
-            task = Some((content + 1, mark != b' '));
+        if ends && is_status_mark(mark) {
+            task = Some(TaskMark {
+                offset: content + 1,
+                checked: matches!(mark, b'x' | b'X'),
+                mark: char::from(mark),
+            });
             content_at = (content + 4).min(text.len());
         }
     }
@@ -526,9 +543,9 @@ pub fn blocks(source: &str) -> Vec<Block> {
                 content_end: last.text_end.max(content_start),
                 level: marker.columns.min(255) as u8,
                 ordered: marker.ordered,
-                task: marker.task.map(|(at, checked)| TaskMark {
-                    offset: line.start + at,
-                    checked,
+                task: marker.task.map(|task| TaskMark {
+                    offset: line.start + task.offset,
+                    ..task
                 }),
             });
             list_content = Some(marker.content_columns);
@@ -697,7 +714,7 @@ pub fn unit_hash(source: &str, block: &Block) -> String {
 
 /// The units as JSON, the same for every client (native and WASM):
 /// `[{"kind", "start", "end", "content_start", "content_end", "level",
-/// "ordered", "task": {"offset", "checked"} | null, "hash"}]`, offsets in
+/// "ordered", "task": {"offset", "checked", "mark"} | null, "hash"}]`, offsets in
 /// UTF-8 bytes.
 pub fn blocks_json(source: &str) -> String {
     blocks_json_with(source, &pkm_syntax::parse(source))
@@ -714,8 +731,8 @@ pub fn blocks_json_with(source: &str, tree: &pkm_syntax::Tree) -> String {
         }
         let task = match block.task {
             Some(task) => format!(
-                "{{\"offset\":{},\"checked\":{}}}",
-                task.offset, task.checked
+                "{{\"offset\":{},\"checked\":{},\"mark\":\"{}\"}}",
+                task.offset, task.checked, task.mark
             ),
             None => "null".into(),
         };
