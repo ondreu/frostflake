@@ -1093,6 +1093,13 @@ export interface NoteHost {
   taskFilter?(): Promise<string>;
   /** The vault's task settings, that tag included. */
   taskSettings?(): Promise<VaultTaskSettings>;
+  /**
+   * The done tasks of `source` (with everything indented under them) as two
+   * edits: taking them out, and putting them at the end of `archive`, the text
+   * of the note that gets them. `filter: null` counts every checkbox. A done
+   * task with an open one under or over it stays, counted in `kept`.
+   */
+  planMoveDone?(source: string, filter: string | null, archive: string): Promise<{ removals: Patch[]; append: Patch; moved: number; kept: number }>;
   /** The tasks in `source`, the note at `path`: its task lines, and the note itself when it is a Task object. */
   noteTasks?(source: string, path: string, filter: string): Promise<Omit<VaultTask, "revision">[]>;
   /** Reads dates, priority, tags and a repeat rule out of quickly typed words. */

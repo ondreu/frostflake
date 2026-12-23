@@ -5,7 +5,7 @@ import { decideChange, decideSearch, decideShare, undoChange, type Entry } from 
 import { isLocalServer } from "./ai-config";
 import { stopAgent, type AgentChat } from "./ai-agents";
 import { isMessage } from "./ai-files";
-import { resolvePath } from "./ai-tools";
+import { resolvePath } from "./ai-change";
 import type { CardTo } from "./ai-chart";
 import { useAiSetup } from "./ai-settings";
 import { CardMarkdown } from "./canvas-card";
@@ -36,7 +36,7 @@ function ChangeCard({ entry, onOpen, onChanged }: { entry: Extract<Entry, { kind
     undone: t("ai.change.undone", "Undone"),
     failed: t("ai.change.failed", "Could not be written"),
   };
-  const isMove = entry.title.startsWith("Move ");
+  const isMove = !!entry.move;
   // A change written without asking takes one line; the difference is one press away.
   const [open, setOpen] = useState(!entry.auto);
   return (
@@ -60,7 +60,7 @@ function ChangeCard({ entry, onOpen, onChanged }: { entry: Extract<Entry, { kind
           onClick={() => void undoChange(entry.id, onChanged)}>{t("ai.change.undo", "Undo")}</button>}
         {entry.auto && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? t("ai.change.hide", "Hide change") : t("ai.change.show", "Show change")}</button>}
-        {(entry.status === "applied" || (entry.status === "undone" && !!entry.preview.before)) && !isMove && <button type="button" className="link"
+        {(entry.status === "applied" || (entry.status === "undone" && !!entry.preview.before)) && !isMove && !entry.noOpen && <button type="button" className="link"
           onClick={() => onOpen(entry.preview.path)}>{/\.md$/i.test(entry.preview.path) && !isDrawingPath(entry.preview.path) ? t("ai.change.open", "Open note") : t("ai.change.openFile", "Open")}</button>}
       </footer>
     </article>

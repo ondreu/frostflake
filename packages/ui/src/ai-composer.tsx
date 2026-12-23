@@ -16,7 +16,7 @@ import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { t } from "./i18n";
 import { SheetMenu } from "./phone-sheet";
-import { useDailySettings } from "./ai-daily";
+import { useDailySettings, useInboxDevice } from "./ai-daily";
 import type { Skill } from "./ai-skills";
 
 const AttachPicker = lazy(() => import("./ai-attach"));
@@ -36,6 +36,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
   const who = useWho();
   const conversation = currentConversation();
   const daily = useDailySettings();
+  const inbox = useInboxDevice();
   const key = `${chatVault()}|${who.agent ? `agent:${who.agent}:${who.chat ?? "new"}` : conversation ? `chat:${conversation.id}` : "new"}`;
   const [draft, setDraftState] = useState<Draft>(() => drafts.get(key) ?? EMPTY);
   const setDraft = (patch: Partial<Draft>) => {
@@ -106,7 +107,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
       return;
     }
     setDraft(EMPTY);
-    await sendMessage({ host, text, note, attachments, skill, daily, changed: onChanged });
+    await sendMessage({ host, text, note, attachments, skill, daily, inbox, changed: onChanged });
   }
 
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {

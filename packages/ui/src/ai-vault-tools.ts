@@ -1,7 +1,7 @@
 // The chat's tools for canvases, drawings, artifacts, objects and tasks: the
 // same core planners and host calls the app and MCP use. Reads return at
 // once; every write is a proposed change with a card.
-import { bytes, changeId, needs, patchChange, planReplace, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
+import { bytes, changeId, list, needs, patchChange, planReplace, record, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
 import { ARTIFACT_RULES, DATA_RULES } from "./ai-artifact-rules.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import type { CanvasChange, CanvasNewEdge, CanvasNewNode, DailySettings, Json, NewTaskDetails, NoteHost, ObjectProperty, Patch, TaskFields, VaultTask } from "./host.ts";
@@ -77,8 +77,6 @@ export function json(value: unknown) { return JSON.stringify(value); }
 export const taskFacts = (task: VaultTask) => ({ path: task.path, line: task.line, text: task.text, status: task.status, due: task.due, scheduled: task.scheduled,
   priority: task.priority, repeat: task.repeat, ...(task.tags.length ? { tags: task.tags } : {}) });
 
-const list = <T,>(value: unknown): T[] => Array.isArray(value) ? value as T[] : [];
-const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const KINDS = { canvas: /\.canvas$/i, drawing: /\.excalidraw(\.md)?$/i, artifact: /\.html$/i };
 const EXTENSION = /\.(canvas|excalidraw\.md|excalidraw|artifact\.html|html)$/i;
 const LIMIT = 40_000;
@@ -97,14 +95,14 @@ export async function resolveFile(host: NoteHost, named: string, kind: keyof typ
   return matches[0];
 }
 
-async function noteAt(host: NoteHost, named: unknown): Promise<string> {
+export async function noteAt(host: NoteHost, named: unknown): Promise<string> {
   const path = await resolvePath(host, str(named));
   needs(path, `No note matches “${str(named)}”.`);
   return path;
 }
 
 /** The one task in a note the model means. */
-async function taskAt(host: NoteHost, args: Record<string, unknown>) {
+export async function taskAt(host: NoteHost, args: Record<string, unknown>) {
   const path = await noteAt(host, args.path);
   const note = await host.readNote(path);
   const filter = await host.taskFilter?.() ?? "#task";
@@ -189,7 +187,7 @@ function fileFor(args: Record<string, unknown>, extension: string) {
 /** A new file through the same import a dropped file takes: it never overwrites, and may get another free name. */
 function newFile(host: NoteHost, { name, folder, path }: ReturnType<typeof fileFor>, content: string, after: string): ProposedChange {
   const preview = { path, before: "", after };
-  return { id: changeId(), title: `Create ${path}`, preview, reversible: !!host.deleteNote,
+  return { id: changeId(), title: `Create ${path}`, preview, reversible: !!host.deleteNote, creates: true,
     async apply() {
       const saved = await host.importAttachment!({ name, folder, bytes: new TextEncoder().encode(content) });
       preview.path = saved.path;
@@ -231,7 +229,7 @@ async function applied(host: NoteHost, source: string, changes: CanvasChange[]):
   return { patch, result: spliced(source, patch) };
 }
 
-function spliced(source: string, patch: Patch): string {
+export function spliced(source: string, patch: Patch): string {
   const all = new TextEncoder().encode(source), decode = (part: Uint8Array) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(part);
   return decode(all.slice(0, patch.startByte)) + patch.replacement + decode(all.slice(patch.endByte));
 }
@@ -302,7 +300,8 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
       needs(changes.length, "Nothing to change.");
       const { patch, result } = await applied(host, note.source, changes);
       const shown = differences(canvasLines(was), canvasLines(parsed(result)));
-      return patchOf(host, path, note, patch, `Edit ${path}`, shown.before, shown.after);
+      const change = patchOf(host, path, note, patch, `Edit ${path}`, shown.before, shown.after);
+      return changes.some((item) => item.op === "remove" || item.op === "disconnect") ? { ...change, ask: true } : change;
     }
     case "create_drawing": {
       const file = fileFor(args, ".excalidraw.md");
@@ -310,7 +309,7 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
       needs(elements.length, "The drawing needs at least one element.");
       const made = await host.drawingElements!({ ops: elements.map((element) => ({ op: "add", element })), seed: file.path });
       const preview = { path: file.path, before: "", after: drawingLines(made.elements).join("\n") };
-      return { id: changeId(), title: `Create ${file.path}`, preview, reversible: !!host.deleteNote,
+      return { id: changeId(), title: `Create ${file.path}`, preview, reversible: !!host.deleteNote, creates: true,
         async apply() {
           const saved = await host.createDrawing!(file.path, made.scene);
           preview.path = saved.path;
@@ -333,7 +332,8 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
       const patch = await host.planDrawingSave(path, note.source, made.scene);
       needs(patch, "Nothing would change.");
       const shown = differences(drawingLines(was.elements), drawingLines(made.elements));
-      return patchOf(host, path, note, patch, `Edit ${path}`, shown.before, shown.after);
+      const change = patchOf(host, path, note, patch, `Edit ${path}`, shown.before, shown.after);
+      return ops.some((op) => record(op).op === "delete") ? { ...change, ask: true } : change;
     }
     case "create_artifact": {
       const html = str(args.html);
@@ -362,7 +362,7 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
       needs(!unknown.length, `${type.name} has no property ${unknown.join(", ")}. It has: ${type.properties.map((property) => property.key).join(", ") || "none"}.`);
       const folder = type.folder.includes("{{") ? "" : type.folder.replace(/\/+$/, "");
       const preview = { path: `${folder ? `${folder}/` : ""}${title}.md`, before: "", after: [title, ...Object.entries(properties).map(([key, value]) => `${key}: ${value}`)].join("\n") };
-      return { id: changeId(), title: `Create ${type.name} “${title}”`, preview, reversible: !!host.deleteNote,
+      return { id: changeId(), title: `Create ${type.name} “${title}”`, preview, reversible: !!host.deleteNote, creates: true,
         async apply() {
           const saved = await host.createObject!({ type: type.name, title, properties });
           preview.path = saved.path;

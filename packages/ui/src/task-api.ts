@@ -38,7 +38,7 @@ export function taskPatch(answer: unknown): TaskPatchWire | null {
 
 /** The host methods that only ask the core; both apps spread them into their host. */
 export function taskMethods(call: TaskCall): Required<Pick<NoteHost,
-  "noteTasks" | "planTaskEdit" | "planTaskCompletion" | "quickTask" | "taskDate" | "newTaskLine">> {
+  "noteTasks" | "planTaskEdit" | "planTaskCompletion" | "quickTask" | "taskDate" | "newTaskLine" | "planMoveDone">> {
   const edit = async (source: string, task: TaskPlace, request: unknown) => taskPatch(await call(source, {
     op: "edit",
     request: { start_byte: task.start_byte, end_byte: task.end_byte, object: !!task.object, edit: request },
@@ -53,6 +53,12 @@ export function taskMethods(call: TaskCall): Required<Pick<NoteHost,
       (await planNewTask(call, "", text, details, filter, today)).replacement.trimEnd(),
     quickTask: async (text, today) => await call("", { op: "quick", text, today }) as Awaited<ReturnType<Required<NoteHost>["quickTask"]>>,
     taskDate: async (text, today) => (await call("", { op: "date", text, today }) as { date: string | null }).date,
+    planMoveDone: async (source, filter, archive) => {
+      const answer = await call(source, { op: "move_done", filter: filter || null, archive }) as
+        { removals: WirePatch[]; append: WirePatch; moved: number; kept: number };
+      const patch = ({ start_byte, end_byte, replacement }: WirePatch) => ({ startByte: start_byte, endByte: end_byte, replacement });
+      return { removals: answer.removals.map(patch), append: patch(answer.append), moved: answer.moved, kept: answer.kept };
+    },
   };
 }
 
