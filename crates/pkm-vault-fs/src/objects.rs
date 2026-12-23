@@ -1007,12 +1007,7 @@ impl Vault {
         kind: Option<&str>,
         expected_revision: Option<&str>,
     ) -> Result<String, VaultError> {
-        if kind.is_some_and(|value| !PROPERTY_TYPE_KINDS.contains(&value)) {
-            return Err(object_error(
-                "invalid_type",
-                format!("{:?} is not a property type", kind.unwrap()),
-            ));
-        }
+        check_property_type_kind(kind)?;
         let (text, revision) = match self.read_vault_file(PROPERTY_TYPES_PATH, MAX_BYTES)? {
             Some(bytes) => {
                 let text = String::from_utf8(bytes).map_err(|_| {
@@ -1799,6 +1794,21 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
 pub const PROPERTY_TYPE_KINDS: [&str; 8] = [
     "text", "list", "number", "checkbox", "date", "datetime", "tags", "aliases",
 ];
+
+/// Refuses a property type kind the registry does not know, as
+/// [`Vault::set_property_type`] does; no kind (clearing) is fine.
+pub fn check_property_type_kind(kind: Option<&str>) -> Result<(), VaultError> {
+    match kind {
+        Some(kind) if !PROPERTY_TYPE_KINDS.contains(&kind) => Err(object_error(
+            "invalid_type",
+            format!(
+                "kind {kind:?} is not a property type; use one of {}",
+                PROPERTY_TYPE_KINDS.join(", ")
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
 
 /// What one type operation reports, in the shape every host speaks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

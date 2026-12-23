@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod audit_tests;
+mod errors;
 mod http;
 mod mesh;
 
@@ -22,17 +25,19 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus, confi
 use pkm_vault_fs::folders::FolderAction;
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
-    DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
-    NoteMetadata, NoteRange, ObjectCreate, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
-    TaskStateFilter, Vault, VaultError, merge_versions,
+    DateQuery, DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind,
+    LocalHistory, MoveDoneRequest, NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome,
+    PropertyFilter, SearchCriteria, SearchMode, TaskQuery, TaskStateFilter, Vault, VaultError,
+    merge_versions,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
-        CallToolResult, Implementation, ListResourcesResult, PaginatedRequestParams,
-        ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-        ResourceContents, ServerCapabilities, ServerConfig,
+        CallToolRequestParams, CallToolResponse, CallToolResult, Implementation,
+        ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams,
+        ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
+        ServerConfig,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -86,7 +91,64 @@ fn chat_scope_error() -> CallToolResult {
 fn agent_error(error: pkm_agents::Error) -> VaultError {
     match error {
         pkm_agents::Error::Vault(error) => error,
-        other => VaultError::Io(io::Error::other(other.to_string())),
+        other => refused_as(other.code(), other.to_string()),
+    }
+}
+
+/// Refuses a version list of nothing: with no version kept and no file at
+/// the path, the path is wrong, not a file without history.
+fn known_file(vault: &Vault, path: &str) -> Result<(), VaultError> {
+    match vault.read_note(path) {
+        Err(error)
+            if matches!(
+                error.code(),
+                "note_not_found" | "invalid_note_path" | "not_regular_file"
+            ) =>
+        {
+            Err(refused_as(
+                error.code(),
+                format!("there is no file at {path:?} and no saved version of it"),
+            ))
+        }
+        Err(error @ VaultError::OutOfScope) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn read_only_refusal() -> CallToolResult {
+    CallToolResult::structured_error(json!({
+        "error": "read_only",
+        "message": "Start the server with --allow-write to write.",
+    }))
+}
+
+fn heading_missing(heading: &str, path: &str) -> VaultError {
+    refused_as(
+        "heading_not_found",
+        format!("{path} has no heading {heading:?}"),
+    )
+}
+
+fn csv_block_refusal(error: pkm_core::csv_block::CsvBlockError) -> VaultError {
+    refused_as(error.code(), error.to_string())
+}
+
+fn no_such_table(source: &str, index: usize, path: &str) -> Value {
+    let count = pkm_core::table::table_ranges(source).len();
+    json!({
+        "error": "table_not_found",
+        "message": format!(
+            "{path} has {count} Markdown tables, so there is none at table_index {index} \
+             (indexes start at 0)"
+        ),
+    })
+}
+
+/// A refusal with its own code and words.
+fn refused_as(code: &'static str, message: impl Into<String>) -> VaultError {
+    VaultError::Attachment {
+        code,
+        message: message.into(),
     }
 }
 
@@ -384,9 +446,220 @@ fn artifact_preview(
     placement: &str,
 ) -> Result<Value, VaultError> {
     let preview = vault.preview_batch(request)?;
+    let mut preview = serde_json::to_value(&preview).map_err(io::Error::other)?;
+    explain_items(&mut preview);
     Ok(
         json!({"placement": placement, "threshold_bytes": ARTIFACT_INLINE_LIMIT, "preview": preview, "batch_request": request, "apply_with": "apply_batch"}),
     )
+}
+
+/// move_note: one batch move, planned by the same preview the apps use and
+/// written through the journal. The inner error is a refusal of the move.
+fn move_one_note(vault: &Arc<Vault>, input: MoveNote) -> Result<Result<Value, Value>, VaultError> {
+    let note_file = |path: &str| path.to_ascii_lowercase().ends_with(".md");
+    for path in [&input.path, &input.new_path] {
+        if !note_file(path) {
+            return Ok(Err(json!({
+                "error": "not_a_note",
+                "message": format!("{path:?} is not a note path: move_note takes .md files."),
+            })));
+        }
+    }
+    let batch_id = input
+        .batch_id
+        .clone()
+        .unwrap_or_else(|| fresh_batch_id("move"));
+    let fingerprint =
+        pkm_vault_fs::batch_fingerprint(&(&input.path, &input.new_path, &input.expected_revision))?;
+    // A resend applies the journaled request, not a new plan of the vault
+    // the move has already changed.
+    let sent = if input.batch_id.is_some() && !input.dry_run {
+        vault
+            .inspected_batch(&batch_id)?
+            .and_then(|batch| batch.request)
+    } else {
+        None
+    };
+    let request = match sent {
+        Some(request) => request,
+        None => {
+            let mut request = BatchRequest {
+                batch_id,
+                items: vec![BatchItem {
+                    item_id: "move".into(),
+                    path: input.path.clone(),
+                    operation: BatchOperation::Move {
+                        expected_revision: input.expected_revision.clone(),
+                        new_path: input.new_path.clone(),
+                        link_updates: Vec::new(),
+                    },
+                }],
+                reason: input.reason.clone(),
+                now: None,
+                time_zone: None,
+            };
+            let preview = vault.preview_batch(&request)?;
+            match &only_item(&preview.items)?.outcome {
+                PreviewOutcome::WouldApply { link_updates, .. } => {
+                    if input.dry_run {
+                        return Ok(Ok(json!({
+                            "dry_run": true,
+                            "path": input.path,
+                            "new_path": input.new_path,
+                            "links": link_updates,
+                        })));
+                    }
+                    if let BatchOperation::Move {
+                        link_updates: planned,
+                        ..
+                    } = &mut request.items[0].operation
+                    {
+                        planned.clone_from(link_updates);
+                    }
+                    request
+                }
+                PreviewOutcome::WouldSkip { .. } => {
+                    return Ok(Ok(json!({
+                        "path": input.path,
+                        "changed": false,
+                        "message": "The note is already at this path.",
+                    })));
+                }
+                PreviewOutcome::Rejected { .. } => {
+                    let mut value = serde_json::to_value(&preview).map_err(io::Error::other)?;
+                    explain_items(&mut value);
+                    let mut item = value["items"][0].take();
+                    item["error"] = item["reason"].clone();
+                    return Ok(Err(item));
+                }
+            }
+        }
+    };
+    let linked: Vec<String> = match request.items.first().map(|item| &item.operation) {
+        Some(BatchOperation::Move { link_updates, .. }) => {
+            let mut paths: Vec<String> = link_updates
+                .iter()
+                .map(|update| update.path.clone())
+                .collect();
+            paths.sort();
+            paths.dedup();
+            paths
+        }
+        _ => Vec::new(),
+    };
+    let batch_id = request.batch_id.clone();
+    let applied = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
+    match &only_item(&applied.items)?.outcome {
+        BatchOutcome::Applied { revision, .. } => {
+            let mut value = json!({
+                "path": input.new_path,
+                "old_path": input.path,
+                "revision": revision,
+                "changed": true,
+                "links_updated_in": linked,
+                "batch_id": batch_id,
+            });
+            let mut paths = vec![input.path.clone(), input.new_path.clone()];
+            paths.extend(linked.iter().cloned());
+            if let Some(status) = index_after_write(vault, paths) {
+                value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+            }
+            Ok(Ok(value))
+        }
+        _ => {
+            let mut value = serde_json::to_value(&applied).map_err(io::Error::other)?;
+            explain_items(&mut value);
+            let mut item = value["items"][0].take();
+            item["error"] = item["reason"].clone();
+            Ok(Err(item))
+        }
+    }
+}
+
+/// The base text after `edits`, each planned by the apps' base editor over
+/// the result of the ones before it, or the refusal that names the edit.
+fn planned_base(
+    source: &str,
+    edits: Vec<serde_json::Map<String, Value>>,
+) -> Result<String, CallToolResult> {
+    let mut source = source.to_owned();
+    for (index, edit) in edits.into_iter().enumerate() {
+        let planned = pkm_retrieval::bases::ViewEdit::from_json_strict(Value::Object(edit))
+            .and_then(|edit| pkm_retrieval::bases::plan_view_edit(&source, &edit));
+        match planned {
+            Ok(patches) => {
+                for patch in patches.iter().rev() {
+                    source.replace_range(patch.start..patch.end, &patch.replacement);
+                }
+            }
+            Err(message) => {
+                return Err(CallToolResult::structured_error(json!({
+                    "error": "invalid_base",
+                    "message": format!("edits[{index}]: {message}"),
+                })));
+            }
+        }
+    }
+    Ok(source)
+}
+
+/// The one patch that turns `before` into `after`: what they share at each
+/// end stays.
+fn single_patch(before: &str, after: &str) -> pkm_core::transaction::Patch {
+    let mut start = before
+        .bytes()
+        .zip(after.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(start) || !after.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut tail = before[start..]
+        .bytes()
+        .rev()
+        .zip(after[start..].bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(before.len() - tail)
+        || !after.is_char_boundary(after.len() - tail)
+    {
+        tail -= 1;
+    }
+    pkm_core::transaction::Patch {
+        start_byte: start,
+        end_byte: before.len() - tail,
+        replacement: after[start..after.len() - tail].to_owned(),
+    }
+}
+
+/// Adds to every item of a batch outcome that was not applied a `message`
+/// that says why in words and names its path.
+fn explain_items(value: &mut Value) {
+    let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items {
+        let Some(reason) = item["reason"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = item["path"].as_str().unwrap_or_default().to_owned();
+        let related = item["related_path"].as_str().map(str::to_owned);
+        let message = match (reason.as_str(), &related) {
+            ("folder_not_found", Some(folder)) => format!(
+                "{path}: the folder {folder} does not exist. A plain create or move makes no \
+                 folders: use a folder that is there, or create_note."
+            ),
+            _ => {
+                let sentence = errors::sentence(&reason)
+                    .map_or_else(|| format!("Refused ({reason})."), str::to_owned);
+                match related {
+                    Some(related) => format!("{path}: {sentence} (see {related})"),
+                    None => format!("{path}: {sentence}"),
+                }
+            }
+        };
+        item["message"] = message.into();
+    }
 }
 
 fn empty_home_layout() -> pkm_core::hearth::HearthLayout {
@@ -620,13 +893,17 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
 struct ReadNote {
     /// Path to a Markdown file relative to the vault root.
     path: String,
-    /// Return only the whole lines overlapping this UTF-8 byte offset and
-    /// end_byte instead of the full source. The revision still covers the
-    /// whole note.
+    /// Return the text from this UTF-8 byte offset instead of the full
+    /// source: the whole lines overlapping start_byte and end_byte, or with
+    /// no end_byte as many whole lines from here on as fit in max_bytes.
+    /// The revision still covers the whole note.
     start_byte: Option<usize>,
     end_byte: Option<usize>,
     /// Extra lines before and after the range (default 0, at most 20).
     context_lines: Option<usize>,
+    /// The most bytes of text one call returns (default 65536, from 16 to
+    /// 262144).
+    max_bytes: Option<usize>,
     /// Add parsed frontmatter (raw text kept when YAML fails), normalized
     /// tags, and outgoing links resolved to vault paths.
     include_metadata: Option<bool>,
@@ -1630,6 +1907,121 @@ struct ChangeCanvas {
     reason: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct MoveNote {
+    /// The note to rename or move, relative to the vault root.
+    path: String,
+    /// Where it goes: a free .md path in a folder that exists. The same
+    /// folder with another name renames the note.
+    new_path: String,
+    /// Revision returned by read_note for the note.
+    expected_revision: String,
+    /// Report the links that would change and write nothing (works without
+    /// --allow-write).
+    #[serde(default)]
+    dry_run: bool,
+    /// An id of your choice for this move; send the same one again to learn
+    /// the outcome after an interrupted reply.
+    batch_id: Option<String>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SearchByDate {
+    /// The first day, YYYY-MM-DD, included. Give from, to, or both.
+    from: Option<String>,
+    /// The last day, YYYY-MM-DD, included.
+    to: Option<String>,
+    /// Only notes under this folder.
+    folder: Option<String>,
+    /// The frontmatter property that names a note's day (default date).
+    property: Option<String>,
+    /// next_cursor of the previous page.
+    cursor: Option<String>,
+    /// Notes per page (default 50, at most 200).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MoveDoneTasks {
+    /// The note the done tasks leave.
+    path: String,
+    /// The note they are added to the end of; created (with its folders)
+    /// when there is none.
+    archive_path: String,
+    /// Revision returned by read_note for `path`.
+    expected_revision: String,
+    /// Refuse when the archive note is no longer at this revision.
+    expected_archive_revision: Option<String>,
+    /// Report what would move and write nothing (works without
+    /// --allow-write).
+    #[serde(default)]
+    dry_run: bool,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FindBrokenLinks {
+    /// Only notes and canvases under this folder; the whole vault without it.
+    folder: Option<String>,
+    /// next_cursor of the previous page.
+    cursor: Option<String>,
+    /// Links per page (default 50, at most 200).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateBase {
+    /// Path of the new file, relative to the vault root, ending in .base.
+    /// Its folder must exist and the path must be free.
+    path: String,
+    /// The first view, with the fields edit_base takes (without view, op
+    /// and to). Without it the base shows every note as a table.
+    view: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The whole YAML text instead of `view`, in Obsidian's Bases format.
+    source: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditBase {
+    /// Path of an existing .base file.
+    path: String,
+    /// Revision returned by read_note for the base.
+    expected_revision: String,
+    /// The changes, applied in order and written as one edit. See the tool's
+    /// description for the fields.
+    edits: Vec<serde_json::Map<String, serde_json::Value>>,
+    /// Return the new text and write nothing (works without --allow-write).
+    #[serde(default)]
+    dry_run: bool,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateCanvas {
+    /// Path of the new file, relative to the vault root, ending in .canvas.
+    /// Its folder must exist and the path must be free.
+    path: String,
+    /// The cards, in drawing order: id, type (text with text, file with file
+    /// and an optional subpath starting with #, link with url, group with an
+    /// optional label), x, y, width, height, and an optional color.
+    #[serde(default)]
+    nodes: Vec<pkm_core::canvas::NodeSpec>,
+    /// The connections between those cards: id, fromNode, toNode, and
+    /// optional fromSide, toSide, fromEnd, toEnd, label, color.
+    #[serde(default)]
+    edges: Vec<pkm_core::canvas::NewEdge>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
 /// One structural edit of a Markdown table, as `edit_table` sends it:
 /// the operation and its fields (see `pkm_core::table::TableEdit`).
 #[derive(Deserialize, JsonSchema)]
@@ -1951,9 +2343,18 @@ struct ApplyBulkChange {
 /// How many paths of a bulk change an answer lists; the counts are complete.
 const BULK_LISTED: usize = 50;
 
-fn bulk_change(value: serde_json::Value) -> Result<pkm_vault_fs::BulkChange, ErrorData> {
-    serde_json::from_value(value)
-        .map_err(|error| ErrorData::invalid_params(format!("Invalid bulk change: {error}"), None))
+/// A structured argument the tool takes as free JSON, or the refusal that
+/// names the argument and what in it could not be read.
+fn json_argument<T: serde::de::DeserializeOwned>(
+    name: &str,
+    value: serde_json::Value,
+) -> Result<T, CallToolResult> {
+    serde_json::from_value(value).map_err(|error| {
+        CallToolResult::structured_error(json!({
+            "error": "invalid_request",
+            "message": format!("{name} could not be read: {error}"),
+        }))
+    })
 }
 
 fn bulk_receipt(receipt: pkm_vault_fs::ObjectOperationReceipt) -> serde_json::Value {
@@ -2343,6 +2744,56 @@ fn default_keep() -> usize {
     3
 }
 
+/// The most bytes of a note one read_note returns, when the caller names no
+/// other limit, and the bounds of the limit it may name.
+const READ_BYTES: usize = 64 * 1024;
+const READ_BYTES_LEAST: usize = 16;
+const READ_BYTES_MOST: usize = 256 * 1024;
+
+/// Turns a whole read into the part that was asked for, or that fits in
+/// `limit` bytes, and says how to read on. A part is given as `range`, never
+/// as `source`, so nothing mistakes it for the whole note.
+fn limit_read(snapshot: &mut NoteSnapshot, input: &ReadNote, limit: usize) {
+    let Some(source) = snapshot.source.take() else {
+        return;
+    };
+    let ranged = input.start_byte.is_some() || input.end_byte.is_some();
+    if !ranged && source.len() <= limit {
+        snapshot.source = Some(source);
+        return;
+    }
+    let part = pkm_vault_fs::read_window(
+        &source,
+        input.start_byte.unwrap_or(0),
+        input.end_byte,
+        input.context_lines.unwrap_or(0).min(20),
+        limit,
+    );
+    // What was asked for: up to end_byte, else to the end of the note.
+    let wanted = input
+        .end_byte
+        .map_or(source.len(), |end| end.min(source.len()));
+    let truncated = part.end < wanted;
+    snapshot.total_bytes = Some(source.len());
+    snapshot.truncated = Some(truncated);
+    if part.end < source.len() {
+        snapshot.next_start_byte = Some(part.end);
+        snapshot.read_on = Some(format!(
+            "This is bytes {} to {} of {}. Read on with read_note, the same path and \
+             start_byte {}; offsets count bytes of the whole note and revision covers all of it.",
+            part.start,
+            part.end,
+            source.len(),
+            part.end,
+        ));
+    }
+    snapshot.range = Some(NoteRange {
+        start_byte: part.start,
+        end_byte: part.end,
+        text: source[part].to_owned(),
+    });
+}
+
 #[derive(Serialize)]
 struct NoteSnapshot {
     path: String,
@@ -2351,6 +2802,17 @@ struct NoteSnapshot {
     source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     range: Option<NoteRange>,
+    /// A read of part of a note: the whole note's length in bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_bytes: Option<usize>,
+    /// The limit left some of what was asked for out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_start_byte: Option<usize>,
+    /// How to read on, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<NoteMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2369,6 +2831,10 @@ impl NoteSnapshot {
             revision: note.revision().to_string(),
             source: Some(note.into_source()),
             range: None,
+            total_bytes: None,
+            truncated: None,
+            next_start_byte: None,
+            read_on: None,
             metadata: None,
             backlinks: None,
             recovery_id: None,
@@ -2764,7 +3230,15 @@ impl Server {
             let (id, events) = chats
                 .iter()
                 .find(|(id, _)| *id == input.chat)
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+                .ok_or_else(|| {
+                    refused_as(
+                        "chat_not_found",
+                        format!(
+                            "there is no conversation with the chat id {:?}; list_chats gives the ids",
+                            input.chat
+                        ),
+                    )
+                })?;
             let state = ai_files::state_of(events).map(|(message, state)| {
                 json!({"message": message.id, "agent": message.event.agent, "state": state})
             });
@@ -2804,7 +3278,15 @@ impl Server {
                             && !event.event.stop
                     })
                 })
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+                .ok_or_else(|| {
+                    refused_as(
+                        "message_not_found",
+                        format!(
+                            "the conversation {:?} has no message {:?} from the user to answer",
+                            input.chat, input.message
+                        ),
+                    )
+                })?;
             let state = match input.state {
                 ReplyState::Working => ai_files::State::Working,
                 ReplyState::NeedsYou => ai_files::State::NeedsYou,
@@ -2867,7 +3349,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare a new Hearth card and layout entry. Returns the exact preview and an apply_request; apply only after user confirmation with apply_home_change. The source is bounded to 2 MiB. The ID is validated and maps only to `.frostflake/home/cards/<id>.html`; no path is accepted. Pass layout_revision from list_home_cards (null for an absent layout).",
+        description = "Prepare a new Hearth card and layout entry without writing anything. Returns the exact preview and an apply_request; apply only after user confirmation with apply_home_change. The source is bounded to 2 MiB. The ID is validated and maps only to `.frostflake/home/cards/<id>.html`; no path is accepted. Pass layout_revision from list_home_cards (null for an absent layout).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn add_home_card(
@@ -2888,7 +3370,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare an update to one Hearth card's source or its title/template fields (one kind per operation). Existing in-card state is retained. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by card ID and pass the layout and card revisions from list_home_cards; no path is accepted.",
+        description = "Prepare an update to one Hearth card's source or its title/template fields (one kind per operation) without writing anything. Existing in-card state is retained. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by card ID and pass the layout and card revisions from list_home_cards; no path is accepted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn update_home_card(
@@ -2909,7 +3391,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare a move or resize of one Hearth card. Only the layout changes; the card file and its state stay in place. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID, pass the current layout revision, and provide wide/optional medium grid rectangles plus phone_order.",
+        description = "Prepare a move or resize of one Hearth card without writing anything. Only the layout changes; the card file and its state stay in place. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID, pass the current layout revision, and provide wide/optional medium grid rectangles plus phone_order.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn move_home_card(
@@ -2930,7 +3412,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare removing a Hearth card from the layout. Its artifact file remains in the vault and can be restored by adding the same ID again; no card bytes are deleted. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID and pass the current layout revision.",
+        description = "Prepare removing a Hearth card from the layout without writing anything. Its artifact file remains in the vault and can be restored by adding the same ID again; no card bytes are deleted. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID and pass the current layout revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn remove_home_card(
@@ -3049,7 +3531,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare a revision-checked artifact creation as an apply_batch preview. With note_path and heading, small HTML is inserted as an inline fence; larger HTML creates the required `.artifact.html` file and embeds it. With path and no note target, create a standalone HTML artifact. Pass the returned preview's exact batch to apply_batch only after user confirmation. Read-only clients can preview but cannot apply.",
+        description = "Prepare a revision-checked artifact creation as an apply_batch preview, without writing anything. With note_path and heading, small HTML is inserted as an inline fence; larger HTML creates the required `.artifact.html` file and embeds it. With path and no note target, create a standalone HTML artifact. Pass the returned preview's exact batch to apply_batch only after user confirmation. Read-only clients can preview but cannot apply.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn create_artifact(
@@ -3131,7 +3613,7 @@ impl Server {
                         input.heading.as_deref().expect("validated heading"),
                     )
                     .ok_or_else(|| {
-                        std::io::Error::new(std::io::ErrorKind::NotFound, "heading_not_found")
+                        heading_missing(input.heading.as_deref().unwrap_or_default(), note_path)
                     })?;
                     let replacement = insert_text(note.source(), at, &format!("![[{path}]]"));
                     items.push(BatchItem {
@@ -3147,20 +3629,23 @@ impl Server {
                 }
             } else {
                 let note_path = input.note_path.as_deref().ok_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "inline placement requires note_path and heading",
+                    refused_as(
+                        "invalid_request",
+                        "an inline artifact needs note_path and heading",
                     )
                 })?;
                 let note = vault.read_note(note_path)?;
                 let at = heading_section_end(
                     note.source(),
                     input.heading.as_deref().ok_or_else(|| {
-                        std::io::Error::new(std::io::ErrorKind::InvalidInput, "heading_required")
+                        refused_as(
+                            "heading_required",
+                            "give the heading to put the artifact under",
+                        )
                     })?,
                 )
                 .ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::NotFound, "heading_not_found")
+                    heading_missing(input.heading.as_deref().unwrap_or_default(), note_path)
                 })?;
                 let fence = artifact_fence(&input.title, &input.content);
                 items.push(BatchItem {
@@ -3192,7 +3677,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare an artifact update as an apply_batch preview. For an inline HTML artifact pass the exact opening-fence byte offset from the current revision; ordinary updates replace only its body. If the body exceeds 8 KiB, provide new_file_path and the preview proposes creating a standalone file and replacing the fence with an embed. For a standalone `.artifact.html`, the complete file is replaced. Apply only after user confirmation.",
+        description = "Prepare an artifact update as an apply_batch preview, without writing anything. For an inline HTML artifact pass the exact opening-fence byte offset from the current revision; ordinary updates replace only its body. If the body exceeds 8 KiB, provide new_file_path and the preview proposes creating a standalone file and replacing the fence with an embed. For a standalone `.artifact.html`, the complete file is replaced. Apply only after user confirmation.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn update_artifact(
@@ -3238,12 +3723,18 @@ impl Server {
                 (0, note.source().len(), replacement, "file")
             } else {
                 let Some(fence_start) = input.fence_start_byte else {
-                    return Err(VaultError::InvalidNotePath);
+                    return Err(refused_as(
+                        "fence_selector_required",
+                        "give fence_start_byte, the byte offset of the artifact's opening fence",
+                    ));
                 };
                 let fence = pkm_core::artifact::locate_inline(note.source(), fence_start)
-                    .map_err(|_| VaultError::InvalidNotePath)?;
+                    .map_err(VaultError::Artifact)?;
                 if closes_existing_fence(note.source(), fence.fence_start_byte, &input.content) {
-                    return Err(VaultError::InvalidNotePath);
+                    return Err(refused_as(
+                        "unsafe_replacement",
+                        "the content holds a line that would end the artifact's code fence",
+                    ));
                 }
                 let current_body = &note.source()[fence.body_start_byte..fence.body_end_byte];
                 let replacement = preserve_artifact_state(current_body, &input.content)
@@ -3260,7 +3751,11 @@ impl Server {
                         .as_deref()
                         .filter(|path| path.to_ascii_lowercase().ends_with(".artifact.html"))
                     else {
-                        return Err(VaultError::InvalidNotePath);
+                        return Err(refused_as(
+                            "artifact_path_required",
+                            "the content is too large to stay in the note; give new_file_path, \
+                             ending in .artifact.html",
+                        ));
                     };
                     items.push(BatchItem {
                         item_id: "create-artifact-file".into(),
@@ -3313,7 +3808,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare an artifact embed under an exact note heading. Small HTML files are embedded as an inline artifact fence; larger ones stay as `![[path]]` embeds. The insertion is revision-checked and previewed through apply_batch. Apply only after user confirmation.",
+        description = "Prepare an artifact embed under an exact note heading, without writing anything. Small HTML files are embedded as an inline artifact fence; larger ones stay as `![[path]]` embeds. The insertion is revision-checked and previewed through apply_batch. Apply only after user confirmation.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn embed_artifact(
@@ -3339,9 +3834,8 @@ impl Server {
                 });
             }
             let note = vault.read_note(&input.note_path)?;
-            let at = heading_section_end(note.source(), &input.heading).ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "heading_not_found")
-            })?;
+            let at = heading_section_end(note.source(), &input.heading)
+                .ok_or_else(|| heading_missing(&input.heading, &input.note_path))?;
             let (body, placement) = if artifact.source().len() <= ARTIFACT_INLINE_LIMIT {
                 (
                     artifact_fence(&input.artifact_path, artifact.source()),
@@ -3417,6 +3911,8 @@ impl Server {
             tool_router.remove_route("set_cell");
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
+            tool_router.remove_route("create_canvas");
+            tool_router.remove_route("create_base");
             tool_router.remove_route("edit_mermaid");
             tool_router.remove_route("pin_note");
             tool_router.remove_route("unpin_note");
@@ -3591,12 +4087,21 @@ impl Server {
                 json!({"error": "no_sync"}),
             ));
         };
-        let notice = service.status().restore_notice.ok_or_else(|| {
-            ErrorData::internal_error("there is no pending restore decision", None)
-        })?;
-        let decision = service.confirm_restore(&notice).map_err(|error| {
-            ErrorData::internal_error(format!("the restore could not be confirmed: {error}"), None)
-        })?;
+        let Some(notice) = service.status().restore_notice else {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "no_pending_restore",
+                "message": "There is no restored server waiting for a decision.",
+            })));
+        };
+        let decision = match service.confirm_restore(&notice) {
+            Ok(decision) => decision,
+            Err(error) => {
+                return vault_result(Err::<Value, _>(refused_as(
+                    "restore_failed",
+                    format!("the restore could not be confirmed: {error}"),
+                )));
+            }
+        };
         Ok(CallToolResult::structured(json!({
             "confirmed": true,
             "old_sequence": decision.old_sequence,
@@ -3616,9 +4121,17 @@ impl Server {
         Parameters(input): Parameters<RestoreKit>,
     ) -> Result<CallToolResult, ErrorData> {
         let passphrase = match input.passphrase_file.as_deref() {
-            Some(path) => read_private(Path::new(path)).map_err(|_| {
-                ErrorData::internal_error("the passphrase file could not be read", None)
-            })?,
+            Some(path) => match read_private(Path::new(path)) {
+                Ok(passphrase) => passphrase,
+                // The message holds neither the file's path nor its content.
+                Err(_) => {
+                    return Ok(CallToolResult::structured_error(json!({
+                        "error": "passphrase_file_unreadable",
+                        "message": "The passphrase_file could not be read; it must be a regular \
+                                    file that only its owner can read (0600).",
+                    })));
+                }
+            },
             None => String::new(),
         };
         match kit_fingerprint(&input.words, &passphrase) {
@@ -3725,10 +4238,13 @@ impl Server {
             exit.as_str(),
             "adopt_mine" | "adopt_theirs" | "adopt_merged" | "keep_both" | "discard" | "later"
         ) {
-            return vault_result(Err::<Value, _>(VaultError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "unknown exit; use adopt_mine, adopt_theirs, adopt_merged, keep_both, discard, or later",
-            ))));
+            return vault_result(Err::<Value, _>(refused_as(
+                "invalid_exit",
+                format!(
+                    "unknown exit {exit:?}; use adopt_mine, adopt_theirs, adopt_merged, \
+                     keep_both, discard, or later"
+                ),
+            )));
         }
         let vault = Arc::clone(&self.vault);
         let sync = self.sync.clone();
@@ -3819,6 +4335,9 @@ impl Server {
         let source = McpHistory(self.sync.clone());
         let result = tokio::task::spawn_blocking(move || {
             let versions = vault.note_versions(&source, &input.path)?;
+            if versions.is_empty() {
+                known_file(&vault, &input.path)?;
+            }
             Ok::<_, VaultError>(json!({ "path": input.path, "versions": versions }))
         })
         .await
@@ -3882,9 +4401,13 @@ impl Server {
             } else {
                 Vec::new()
             };
+            let versions = merge_versions(local, synced);
+            if versions.is_empty() {
+                known_file(&vault, &input.path)?;
+            }
             Ok::<_, VaultError>(json!({
                 "path": input.path,
-                "versions": merge_versions(local, synced),
+                "versions": versions,
             }))
         })
         .await
@@ -4117,21 +4640,21 @@ impl Server {
                 "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
                 "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
                 other => {
-                    return Err(VaultError::Io(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
+                    return Err(refused_as(
+                        "invalid_choice",
                         format!(
                             "unknown choice {other:?}; use keep_shown, keep_other, or keep_both"
                         ),
-                    )));
+                    ));
                 }
             };
             let done = match &sync {
                 Some(Replica::Server(service)) => service
                     .resolve_pending(&input.path, choice)
-                    .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())))?,
+                    .map_err(|error| refused_as("resolve_failed", error.to_string()))?,
                 Some(Replica::Mesh(service)) => service
                     .resolve_pending(&input.path, choice)
-                    .map_err(|error| VaultError::Io(std::io::Error::other(error)))?,
+                    .map_err(|error| refused_as("resolve_failed", error.to_string()))?,
                 None => false,
             };
             Ok::<_, VaultError>(
@@ -4197,7 +4720,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base is read whole, without a range, metadata, or backlinks). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks (each with its block context: the surrounding sentence, the link highlight in UTF-16 and byte offsets, and the block byte range).",
+        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base has no metadata or backlinks). One call returns at most max_bytes of text (default 65536): a longer file comes back without source, as range (start_byte, end_byte, text) with truncated, total_bytes, next_start_byte and read_on, which says how to get the next part; parts end on a line or character boundary. Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision always covers the whole file, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks (each with its block context: the surrounding sentence, the link highlight in UTF-16 and byte offsets, and the block byte range).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
@@ -4206,29 +4729,21 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            let path = input.path;
+            let path = input.path.clone();
             let base = std::path::Path::new(&path)
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("base"));
-            let mut snapshot = match (input.start_byte, input.end_byte) {
-                (None, None) if base => {
-                    NoteSnapshot::new(path.clone(), vault.read_base_source(&path)?)
-                }
-                (None, None) => NoteSnapshot::new(path.clone(), vault.read_note(&path)?),
-                (start, end) => {
-                    let start = start.unwrap_or(0);
-                    let (note, range) = vault.read_range(
-                        &path,
-                        start,
-                        end.unwrap_or(start),
-                        input.context_lines.unwrap_or(0).min(20),
-                    )?;
-                    let mut snapshot = NoteSnapshot::new(path.clone(), note);
-                    snapshot.source = None;
-                    snapshot.range = Some(range);
-                    snapshot
-                }
+            let note = if base {
+                vault.read_base_source(&path)?
+            } else {
+                vault.read_note(&path)?
             };
+            let limit = input
+                .max_bytes
+                .unwrap_or(READ_BYTES)
+                .clamp(READ_BYTES_LEAST, READ_BYTES_MOST);
+            let mut snapshot = NoteSnapshot::new(path.clone(), note);
+            limit_read(&mut snapshot, &input, limit);
             if input.include_metadata == Some(true) {
                 snapshot.metadata = Some(vault.note_metadata(&path)?);
             }
@@ -4726,9 +5241,14 @@ impl Server {
         Parameters(request): Parameters<BatchRequest>,
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.preview_batch(&request))
-            .await
-            .map_err(|_| ErrorData::internal_error("Vault preview task failed", None))?;
+        let result = tokio::task::spawn_blocking(move || {
+            let preview = vault.preview_batch(&request)?;
+            let mut value = serde_json::to_value(&preview).map_err(io::Error::other)?;
+            explain_items(&mut value);
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault preview task failed", None))?;
         vault_result(result)
     }
 
@@ -4757,11 +5277,148 @@ impl Server {
                     serde_json::to_value(status).map_err(io::Error::other)?,
                 );
             }
+            explain_items(&mut value);
             Ok::<_, VaultError>(value)
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault batch task failed", None))?;
         self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Rename or move one note and rewrite the links that point at it, as the apps do (the same shared move as an apply_batch move, in one step). The target must be free and its folder must exist; nothing is ever overwritten. A stale expected_revision returns a conflict, and if a linking note changes while the move is planned, nothing is written. If a link cannot be rewritten (for example in a folder this client may not write) the move is refused link_problems. dry_run returns the links that would change and writes nothing. A write needs --allow-write and batch state; the reply lists the files whose links changed.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_note(
+        &self,
+        Parameters(input): Parameters<MoveNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !input.dry_run && !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        if !input.dry_run && !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Moves are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let dry_run = input.dry_run;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || move_one_note(&vault, input))
+            .await
+            .map_err(|_| ErrorData::internal_error("Note move task failed", None))?;
+        let result = match result {
+            Ok(Ok(value)) => Ok(CallToolResult::structured(value)),
+            Ok(Err(refusal)) => Ok(CallToolResult::structured_error(refusal)),
+            Err(error) => vault_result(Err::<Value, _>(error)),
+        };
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "Find broken links: wikilinks, embeds, relative Markdown links and canvas file cards that name no file, resolved as Obsidian resolves them. Each has the file holding it (path), the link as written, its target, line and byte range, ordered by path and position, a page at a time (limit 50 by default, at most 200; pass next_cursor to continue), with total for all pages. folder restricts which notes are checked, not where their links may lead. Links into folders this client may not read are listed too. Headings and block anchors are not checked. Read-only; fix a link with edit_note.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn find_broken_links(
+        &self,
+        Parameters(input): Parameters<FindBrokenLinks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.broken_links(
+                input.folder.as_deref(),
+                input.cursor.as_deref(),
+                input.limit.unwrap_or(50).clamp(1, 200),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Broken link task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Move the done tasks of one note to the end of another, such as an archive note, byte for byte with everything indented under them. Which checkboxes are tasks follows the vault's task filter (see task_filter). A done task with an open task above or below it stays (kept counts them). The archive is written first and the tasks are removed second, each only at its expected revision, so a failure can leave a task in both notes but never loses one. dry_run returns the lines that would move and writes nothing. A write needs --allow-write; creating a missing archive note also needs batch state.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_done_tasks(
+        &self,
+        Parameters(input): Parameters<MoveDoneTasks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run;
+        if !dry_run && !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let receipt = vault.move_done_tasks(MoveDoneRequest {
+                path: &input.path,
+                archive_path: &input.archive_path,
+                expected_revision: &input.expected_revision,
+                expected_archive_revision: input.expected_archive_revision.as_deref(),
+                reason: input.reason.as_deref(),
+                dry_run: input.dry_run,
+            })?;
+            let mut value = serde_json::to_value(&receipt).map_err(io::Error::other)?;
+            if receipt.changed
+                && let Some(status) = index_after_write(
+                    &vault,
+                    vec![receipt.path.clone(), receipt.archive_path.clone()],
+                )
+            {
+                value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+            }
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Done task move failed", None))?;
+        let result = vault_result(result);
+        // A failure after the first write still changed the vault.
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "Find notes by the day they are about, not the day the file changed (use search's updated_from for that). A note's day is the value of its date property (or the property you name), else its day as a daily note under the vault's daily settings and rules, else a YYYY-MM-DD in its file name; notes with none are not listed. Give from and to (YYYY-MM-DD, both included; one is enough). Returns path, date and date_from (property, daily_note or file_name) by day then path, a page at a time (limit 50 by default, at most 200; pass next_cursor to continue) with total. Read-only; only notes in this client's read scope appear.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn search_by_date(
+        &self,
+        Parameters(input): Parameters<SearchByDate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.notes_by_date(
+                &agent_daily(&vault),
+                DateQuery {
+                    from: input.from.as_deref(),
+                    to: input.to.as_deref(),
+                    folder: input.folder.as_deref(),
+                    property: input.property.as_deref(),
+                    cursor: input.cursor.as_deref(),
+                    limit: input.limit.unwrap_or(50).clamp(1, 200),
+                },
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Date search task failed", None))?;
+        vault_result(result)
     }
 
     #[tool(
@@ -5478,6 +6135,8 @@ impl Server {
         let property = input.property.clone();
         let kind = input.kind.clone();
         let result = tokio::task::spawn_blocking(move || {
+            // A dry run refuses what the write would refuse.
+            pkm_vault_fs::check_property_type_kind(kind.as_deref())?;
             let mismatches = kind.as_deref().map(|value| vault.property_type_mismatches(&property, value)).unwrap_or_default();
             if dry_run {
                 return Ok(json!({"property": property, "kind": kind, "mismatches": mismatches, "dry_run": true}));
@@ -5780,6 +6439,186 @@ impl Server {
     }
 
     #[tool(
+        description = "Create a new base (a .base file in Obsidian's Bases format: a saved table, board, list or calendar over notes), as the apps do. Give view (the fields of edit_base: kind, name, filters, order, sort, groupBy, limit, baseFilters, formulas, displayNames and the rest) or source (the whole YAML); with neither it is a table of every note. It never overwrites: a taken path is refused. Returns the path used, the revision and the text written; query_base shows its rows. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_base(
+        &self,
+        Parameters(input): Parameters<CreateBase>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        if input.view.is_some() && input.source.is_some() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give view or source, not both.",
+            })));
+        }
+        let source = match input.source {
+            Some(source) => source,
+            None => {
+                let mut view = input.view.unwrap_or_default();
+                view.entry("kind").or_insert_with(|| "table".into());
+                view.entry("name").or_insert_with(|| "Table".into());
+                view.entry("order").or_insert_with(|| json!(["file.name"]));
+                view.entry("baseFilters")
+                    .or_insert_with(|| json!({"and": ["file.ext == \"md\""]}));
+                if let Some(key) = ["view", "op", "to"]
+                    .into_iter()
+                    .find(|key| view.contains_key(*key))
+                {
+                    return Ok(CallToolResult::structured_error(json!({
+                        "error": "invalid_request",
+                        "message": format!("view.{key} is for edit_base, not for a new base."),
+                    })));
+                }
+                match planned_base("", vec![view]) {
+                    Ok(source) => source,
+                    Err(refused) => return Ok(refused),
+                }
+            }
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path;
+        let result = tokio::task::spawn_blocking(move || {
+            let receipt = vault.create_base_from(&path, &source)?;
+            Ok::<_, VaultError>(
+                json!({"path": receipt.path, "revision": receipt.revision, "source": source}),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Base create task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Change a saved base (.base), planned by the same editor the apps use: only the lines of the keys you name change; comments, unknown keys and other views keep their bytes. edits is a list applied in order, all written as one or nothing. Each edit: view (index from 0 of the view it is for; default 0); op add (append a view from kind and name), duplicate, delete, or move (with to); kind (table, list, cards, gallery, board, calendar, timeline); name; filters (an expression, or {and|or|not: [..]}; this view's); baseFilters (every view's); order (columns, such as file.name or a property); sort ([[property, ascending]]); groupBy (a property, or {property, ascending}); groupOrder; limit; summaries ({column: name}); columnSize; formulas ({name: source}); displayNames ({property: name}); dateField, endField; coverImage, imageFit. A null value removes a key. Read the base with read_note first; query_base shows the rows. dry_run returns the new text without writing. A write needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_base(
+        &self,
+        Parameters(input): Parameters<EditBase>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run;
+        if !dry_run && !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        if !(1..=16).contains(&input.edits.len()) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "edits holds from 1 to 16 changes.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            // Hidden folders are no part of the vault's files.
+            if input.path.split('/').any(|part| part.starts_with('.')) {
+                return Err(VaultError::InvalidNotePath);
+            }
+            let note = vault.read_base_source(&input.path)?;
+            if note.revision() != revision {
+                return Err(VaultError::Edit(EditError::StaleRevision {
+                    actual: note.revision(),
+                }));
+            }
+            let before = note.source();
+            let after = match planned_base(before, input.edits) {
+                Ok(after) => after,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            if dry_run || after == before {
+                return Ok(Ok(json!({
+                    "path": input.path,
+                    "dry_run": dry_run,
+                    "changed": after != before,
+                    "revision": revision.to_string(),
+                    "source": after,
+                })));
+            }
+            let receipt = vault.edit_note_patches(
+                &input.path,
+                revision,
+                &[single_patch(before, &after)],
+                input.reason.as_deref(),
+            )?;
+            Ok::<_, VaultError>(Ok(json!({
+                "path": input.path,
+                "dry_run": false,
+                "changed": true,
+                "revision": receipt.note.revision().to_string(),
+                "source": receipt.note.source(),
+            })))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Base edit task failed", None))?;
+        let changed = matches!(&result, Ok(Ok(value)) if value["changed"] == true);
+        let result = match result {
+            Ok(Ok(value)) => Ok(CallToolResult::structured(value)),
+            Ok(Err(refused)) => Ok(refused),
+            Err(error) => vault_result(Err::<Value, _>(error)),
+        };
+        if changed && !dry_run {
+            self.written(result)
+        } else {
+            result
+        }
+    }
+
+    #[tool(
+        description = "Create a new .canvas file (JSON Canvas 1.0) with cards (nodes) and connections (edges), written as one new file. It never overwrites: a taken path is refused exists. Card ids and edge ids are yours to choose and must differ from each other; an edge names two card ids. Positions are pixels with y growing downwards; leave space between cards (about 40). In a notebook of objects the file goes to its canvas folder. Returns the path used and the revision; change it later with change_canvas. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_canvas(
+        &self,
+        Parameters(input): Parameters<CreateCanvas>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        let nodes = match input
+            .nodes
+            .into_iter()
+            .map(pkm_core::canvas::NodeSpec::into_node)
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(nodes) => nodes,
+            Err(error) => {
+                return vault_result(Err::<Value, _>(VaultError::Canvas(error)));
+            }
+        };
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let receipt =
+                vault.create_canvas(&input.path, nodes, input.edges, input.reason.as_deref())?;
+            Ok::<_, VaultError>(json!({"path": receipt.path, "revision": receipt.revision}))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Canvas create task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
         description = "List a Markdown note's Obsidian comments (`%%…%%`), in order. Each entry has its text, its byte range, the annotated range (`anchor_start_byte`, `anchor_end_byte`, or null for a block comment), how it anchors (`kind`: range when an empty `%%>%%` marker before it starts the commented range, word when it annotates the preceding word, block for a comment spanning lines), the marker's range when it has one, and the containing block's range. A `%%` inside code is not a comment, and an unclosed `%%` is plain text. Read the note with read_note first; this changes nothing.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -5932,7 +6771,7 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             let note = vault.read_note(&input.path)?;
             pkm_core::csv_block::csv_block_json(note.source(), input.index)
-                .map_err(|error| pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string())))
+                .map_err(csv_block_refusal)
                 .map(|json| serde_json::from_str::<serde_json::Value>(&json).unwrap_or_default())
         })
         .await
@@ -5971,10 +6810,8 @@ impl Server {
         let reason = input.reason;
         let outcome = tokio::task::spawn_blocking(move || {
             let note = vault.read_note(&path)?;
-            let patch =
-                pkm_core::csv_block::edit(note.source(), input.index, &edit).map_err(|error| {
-                    pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string()))
-                })?;
+            let patch = pkm_core::csv_block::edit(note.source(), input.index, &edit)
+                .map_err(csv_block_refusal)?;
             write_csv_patch(&vault, &path, revision, patch, dry_run, reason.as_deref())
         })
         .await
@@ -6016,9 +6853,10 @@ impl Server {
         };
         let target = input.target.clone().unwrap_or_else(|| "block".to_owned());
         if target != "block" && target != "file" {
-            return Ok(CallToolResult::structured_error(
-                json!({"error": "invalid_request"}),
-            ));
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": format!("target is block or file, not {target:?}."),
+            })));
         }
         let dry_run = input.dry_run.unwrap_or(false);
         if !dry_run && !self.allow_write {
@@ -6046,12 +6884,18 @@ impl Server {
             let range = match choice {
                 TableChoice::Index(index) => match pkm_core::table::table_ranges(source).get(index) {
                     Some(range) => range.clone(),
-                    None => return Ok(Err(json!({"error": "table_not_found"}))),
+                    None => return Ok(Err(no_such_table(source, index, &path))),
                 },
                 TableChoice::Range(start, end) => start..end,
             };
             let fence = pkm_core::csv_block::table_to_block(source, range.start, range.end, &info)
-                .map_err(|error| pkm_vault_fs::VaultError::Io(io::Error::other(error)))?
+                .map_err(|error| {
+                    // The planner's words; its code comes from the same parser.
+                    let code = pkm_core::table::table_to_csv(source, range.clone())
+                        .err()
+                        .map_or("invalid_request", |error| error.code());
+                    refused_as(code, error)
+                })?
                 .replacement;
             let fenced = fence.trim_end_matches(['\r', '\n']);
             let csv = fenced.split('\n').skip(1).take_while(|line| !line.starts_with("```") && !line.starts_with("~~~"))
@@ -6134,9 +6978,8 @@ impl Server {
         let reason = input.reason;
         let outcome = tokio::task::spawn_blocking(move || {
             let note = vault.read_note(&path)?;
-            let patch = pkm_core::csv_block::block_to_table(note.source(), input.index).map_err(
-                |error| pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string())),
-            )?;
+            let patch = pkm_core::csv_block::block_to_table(note.source(), input.index)
+                .map_err(csv_block_refusal)?;
             write_csv_patch(
                 &vault,
                 &path,
@@ -6288,7 +7131,7 @@ impl Server {
                     TableChoice::Index(index) => {
                         match pkm_core::table::table_ranges(source).get(index) {
                             Some(range) => range.clone(),
-                            None => return Ok(Err(json!({"error": "table_not_found"}))),
+                            None => return Ok(Err(no_such_table(source, index, &path))),
                         }
                     }
                     TableChoice::Range(start, end) => start..end,
@@ -6500,8 +7343,10 @@ impl Server {
         &self,
         Parameters(input): Parameters<PreviewSchemaChange>,
     ) -> Result<CallToolResult, ErrorData> {
-        let change = serde_json::from_value(input.change)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook change", None))?;
+        let change = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.preview_schema_change(&input.type_name, &change)
@@ -6524,8 +7369,10 @@ impl Server {
                 json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
             ));
         }
-        let change = serde_json::from_value(input.change)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook change", None))?;
+        let change = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.apply_schema_change(&input.type_name, &change, &input.id)
@@ -6563,8 +7410,10 @@ impl Server {
         &self,
         Parameters(input): Parameters<PreviewTypeChange>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mode = serde_json::from_value(input.mode)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook mode", None))?;
+        let mode = match json_argument("mode", input.mode) {
+            Ok(mode) => mode,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.preview_type_change(&input.path, &input.new_type, &mode)
@@ -6587,8 +7436,10 @@ impl Server {
                 json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
             ));
         }
-        let mode = serde_json::from_value(input.mode)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook mode", None))?;
+        let mode = match json_argument("mode", input.mode) {
+            Ok(mode) => mode,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.apply_type_change(&input.path, &input.new_type, &mode, &input.id)
@@ -6626,7 +7477,10 @@ impl Server {
         &self,
         Parameters(input): Parameters<PreviewBulkChange>,
     ) -> Result<CallToolResult, ErrorData> {
-        let change = bulk_change(input.change)?;
+        let change: pkm_vault_fs::BulkChange = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let plan = vault.preview_bulk_change(&change)?;
@@ -6679,7 +7533,10 @@ impl Server {
                 json!({"error":"approval_required","message":"Show the user the preview and ask before applying."}),
             ));
         }
-        let change = bulk_change(input.change)?;
+        let change: pkm_vault_fs::BulkChange = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
@@ -6714,7 +7571,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview moving or deleting a folder tree, or one file that is no note (a picture, a PDF). Returns entries, link edits, problems, collisions, and revision.",
+        description = "Preview moving or deleting a folder tree, or one file that is no note (a picture, a PDF), without writing anything. Returns entries, link edits, problems, collisions, and revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_folder(
@@ -7161,7 +8018,7 @@ impl Server {
     /// The kinds of thing in a source, with reasons, for the person to go
     /// through with an agent before anything is planned.
     #[tool(
-        description = "Find the kinds of thing in notes to import (books, people, meetings, or the source's own kinds) from folders, frontmatter, tags, links and file names. Each suggested type has an id, reasons with counts, example notes, sure and unsure notes, properties (from the notes, to the type) and ways to split it. Also returns ready `choices` for preview_import: change, merge (same name), split (a part), rename or remove types there. Notes that fit two types are listed as undecided and stay plain notes. Go through the suggestions with the person. Read-only.",
+        description = "Suggest, without writing anything, the kinds of thing in notes to import (books, people, meetings, or the source's own kinds), found from folders, frontmatter, tags, links and file names. Each suggested type has an id, reasons with counts, example notes, sure and unsure notes, properties (from the notes, to the type) and ways to split it. Also returns ready `choices` for preview_import: change, merge (same name), split (a part), rename or remove types there. Notes that fit two types are listed as undecided and stay plain notes. Go through the suggestions with the person. Read-only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn suggest_import_types(
@@ -7182,7 +8039,7 @@ impl Server {
     /// its changes, and with `choices` the types the notes become. It never
     /// writes; the destination must not exist.
     #[tool(
-        description = "Read-only import preview: probe a source (Obsidian vault, Markdown folder, Notion export zip/folder, Bear export) and optionally plan into an exact, non-existing destination, keeping notes as they are or turning them into objects with `choices` from suggest_import_types. Returns counts, skipped files with reasons, named limits, every planned change (long lists are cut at 100 and carry a _total) and a plan_id. Never imports, never writes. The person runs the import in the app, or approves apply_import.",
+        description = "Preview an import without writing anything: probe a source (Obsidian vault, Markdown folder, Notion export zip/folder, Bear export) and optionally plan into an exact, non-existing destination, keeping notes as they are or turning them into objects with `choices` from suggest_import_types. Returns counts, skipped files with reasons, named limits, every planned change (long lists are cut at 100 and carry a _total) and a plan_id. Never imports, never writes. The person runs the import in the app, or approves apply_import.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_import(
@@ -7282,7 +8139,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Suggest links for one note: unlinked mentions of other notes' titles and aliases in this note's text, and notes that mention this note without linking it. Each suggestion has the mentioning note (path), the candidate note, the mention as written, matched_on (title or alias), its byte range, and a score (exact title 1.0, file-name title 0.9, exact alias 0.8, case/diacritic-insensitive 0.6). Mentions inside links, code, comments, frontmatter, and the note's own title heading are skipped; a candidate this note already links to is not re-reported for this note. Read-only and bounded (limit 1-50, default 20); apply a suggestion with an apply_batch edit. Only notes in this client's read scope are candidates or mentioners.",
+        description = "Suggest links for one note without writing anything: unlinked mentions of other notes' titles and aliases in this note's text, and notes that mention this note without linking it. Each suggestion has the mentioning note (path), the candidate note, the mention as written, matched_on (title or alias), its byte range, and a score (exact title 1.0, file-name title 0.9, exact alias 0.8, case/diacritic-insensitive 0.6). Mentions inside links, code, comments, frontmatter, and the note's own title heading are skipped; a candidate this note already links to is not re-reported for this note. Read-only and bounded (limit 1-50, default 20); apply a suggestion with an apply_batch edit. Only notes in this client's read scope are candidates or mentioners.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn suggest_links(
@@ -7640,6 +8497,28 @@ impl ServerHandler for Server {
         )
         .with_server_info(Implementation::new("pkm-mcp", "0.1.0"))
         .with_instructions(MCP_INSTRUCTIONS.to_owned())
+    }
+
+    /// Every call goes through here so that a refusal always carries words
+    /// and names what the call named (see [`errors`]).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let arguments = request.arguments.clone().unwrap_or_default();
+        let schema = self
+            .tool_router
+            .get(&request.name)
+            .map(|tool| Arc::clone(&tool.input_schema));
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let response = self.tool_router.call(call).await?;
+        Ok(errors::explain(
+            response,
+            &arguments,
+            schema.as_deref(),
+            self.vault.root_path(),
+        ))
     }
 
     async fn list_resources(
@@ -8735,7 +9614,7 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
         Err(VaultError::InvalidTaskQuery(message)) => {
             json!({"error": "invalid_task_query", "message": message})
         }
-        Err(error) => json!({"error": error.code()}),
+        Err(error) => json!({"error": error.code(), "message": error.to_string()}),
     };
     Ok(CallToolResult::structured_error(error))
 }

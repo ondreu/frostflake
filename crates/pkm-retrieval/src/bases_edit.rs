@@ -163,6 +163,47 @@ pub struct ViewEdit {
     pub display_names: Option<BTreeMap<String, Option<String>>>,
 }
 
+/// The keys an edit may hold. The struct above ignores others, which suits
+/// the app's own hosts; a caller that types the object needs to be told.
+const EDIT_KEYS: [&str; 20] = [
+    "view",
+    "op",
+    "to",
+    "kind",
+    "name",
+    "filters",
+    "order",
+    "groupOrder",
+    "groupBy",
+    "sort",
+    "limit",
+    "dateField",
+    "endField",
+    "coverImage",
+    "imageFit",
+    "summaries",
+    "columnSize",
+    "baseFilters",
+    "formulas",
+    "displayNames",
+];
+
+impl ViewEdit {
+    /// Reads an edit, refusing a key it does not know.
+    pub fn from_json_strict(value: Json) -> Result<Self, String> {
+        let Json::Object(object) = &value else {
+            return Err("an edit is an object".into());
+        };
+        if let Some(key) = object.keys().find(|key| !EDIT_KEYS.contains(&key.as_str())) {
+            return Err(format!(
+                "{key:?} is not a field of a base edit; the fields are {}",
+                EDIT_KEYS.join(", ")
+            ));
+        }
+        serde_json::from_value(value).map_err(|error| error.to_string())
+    }
+}
+
 fn clearable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Clearable<T>, D::Error> {
