@@ -103,14 +103,13 @@ test("R6-2 (behavioural): two identical captures on the same day both create a n
   const paths: string[] = [];
   const host: Partial<NoteHost> = {
     capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
-    createNote: async ({ title, folder }) => {
-      const path = `${folder}/${title}.md`;
+    captureNote: async ({ title }) => {
+      const path = `Inbox/${title}.md`;
       if (paths.includes(path)) throw new Error(`${path} is already in this vault.`);
       paths.push(path);
       return { path, revision: "r1" };
     },
     readNote: async (path) => ({ path, source: "Remember the bins\n", revision: "r1" }),
-    planPropertyEdit: async () => null,
   };
   const bridge = createArtifactBridge(bridgeOptions(host, { today: () => "2026-12-17" }));
   const capture = () => bridge.dispatch(

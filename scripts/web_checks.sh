@@ -142,6 +142,8 @@ rest2() {
   node scripts/web_embeds_look_probe.mjs "$@"
   node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_inbox_look_probe.mjs
+  # The Inbox, tasks and daily notes by the vault's own rules.
+  node scripts/web_rules_probe.mjs
   node scripts/web_left_panel_probe.mjs
   node scripts/web_graph_panel_probe.mjs "$@"
   node scripts/web_graph_look_probe.mjs

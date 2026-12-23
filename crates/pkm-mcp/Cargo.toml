@@ -10,6 +10,7 @@ pkm-agents = { path = "../pkm-agents" }
 pkm-core = { path = "../pkm-core", features = ["schemars"] }
 pkm-import = { path = "../pkm-import" }
 pkm-inbox = { path = "../pkm-inbox" }
+pkm-rules = { path = "../pkm-rules" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
 pkm-objects = { path = "../pkm-objects" }
 pkm-daily = { path = "../pkm-daily" }

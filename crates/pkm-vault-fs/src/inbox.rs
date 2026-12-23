@@ -1,14 +1,14 @@
 //! The Inbox through the shared write path: capturing a note (the exact
 //! bytes MCP `capture` has always written, planned by `pkm-inbox`), and
-//! processing one capture — flag / replace (one frontmatter byte patch),
-//! move (a previewed batch move that rewrites inbound links or refuses),
-//! turn into a task (the existing `add_task` append), move into a note
-//! (one append patch), archive (move, then flag). Every act is
-//! revision-checked and leaves every other byte of every note it touches
-//! alone; a refused act writes nothing.
+//! dealing with one: a property (one frontmatter byte patch), a move (a
+//! previewed batch move that rewrites inbound links or refuses), the Trash,
+//! or a combination. What a capture is and where a new one goes is decided
+//! by `pkm-rules`. Every act is revision-checked and leaves every other byte
+//! of every note it touches alone; a refused act writes nothing.
 
 use std::path::Path;
 
+use pkm_rules::{Done, DoneTo};
 use serde::Serialize;
 
 use crate::batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest};
@@ -22,112 +22,37 @@ pub struct ProcessedReceipt {
     pub path: String,
     pub revision: String,
     pub processed: bool,
-}
-
-/// One capture of the Inbox listing: where it is, where it came from,
-/// when it was captured, and its preview line.
-#[derive(Debug, Serialize)]
-pub struct InboxEntry {
-    pub path: String,
-    pub source: String,
-    pub created: String,
-    pub preview: String,
-}
-
-/// The captures grouped by source, newest first inside each group and
-/// groups ordered by their newest note — the same order the Inbox view
-/// shows, from the same core definition (`pkm_inbox::capture_source`),
-/// so an MCP client and the app can never disagree about the list.
-#[derive(Debug, Serialize)]
-pub struct InboxGroup {
-    pub source: String,
-    pub notes: Vec<InboxEntry>,
+    /// Where it waits when it went to the Trash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trash_path: Option<String>,
 }
 
 impl Vault {
-    /// Every unprocessed capture in the vault, grouped by source,
-    /// newest first. Reads each note's frontmatter through the shared
-    /// core; notes outside the read scope never appear.
-    pub fn list_inbox(&self) -> Result<Vec<InboxGroup>, VaultError> {
-        let mut by_source: std::collections::BTreeMap<String, Vec<InboxEntry>> =
-            std::collections::BTreeMap::new();
-        for path in self.list_paths()? {
-            if !path.to_ascii_lowercase().ends_with(".md") {
-                continue;
-            }
-            let note = match self.read_note(&path) {
-                Ok(note) => note,
-                Err(_) => continue,
-            };
-            let Some(block) = pkm_retrieval::metadata::frontmatter(note.source()) else {
-                continue;
-            };
-            let Some(serde_json::Value::Object(fields)) = block.value else {
-                continue;
-            };
-            let properties: Vec<(String, String)> = fields
-                .iter()
-                .map(|(key, value)| {
-                    let text = match value {
-                        serde_json::Value::String(text) => text.clone(),
-                        serde_json::Value::Bool(flag) => flag.to_string(),
-                        serde_json::Value::Number(number) => number.to_string(),
-                        _ => String::new(),
-                    };
-                    (key.clone(), text)
-                })
-                .collect();
-            let source = if fields.get("type").and_then(serde_json::Value::as_str)
-                == Some("Inbox item")
-                && fields.get("processed").and_then(serde_json::Value::as_bool) != Some(true)
-                && path.starts_with("Inbox/")
-            {
-                fields
-                    .get("source")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("capture")
-                    .to_owned()
-            } else if let Some(source) = pkm_inbox::capture_source(&properties) {
-                source
-            } else {
-                continue;
-            };
-            let created = properties
-                .iter()
-                .find(|(key, _)| key == "created")
-                .map(|(_, value)| value.clone())
-                .unwrap_or_default();
-            let preview = pkm_inbox::plan_turn_into_task(note.source()).unwrap_or_default();
-            by_source
-                .entry(source.clone())
-                .or_default()
-                .push(InboxEntry {
-                    path: path.clone(),
-                    source,
-                    created,
-                    preview,
-                });
-        }
-        let mut groups: Vec<InboxGroup> = by_source
-            .into_iter()
-            .map(|(source, mut notes)| {
-                notes.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.path.cmp(&a.path)));
-                InboxGroup { source, notes }
-            })
-            .collect();
-        groups.sort_by(|a, b| {
-            let newest_a = a.notes.first().map_or("", |note| note.created.as_str());
-            let newest_b = b.notes.first().map_or("", |note| note.created.as_str());
-            newest_b.cmp(newest_a).then_with(|| a.source.cmp(&b.source))
-        });
-        Ok(groups)
+    /// Every note in the Inbox, grouped by source, newest first: the vault's
+    /// own rule, or an unprocessed capture without one. Notes outside the
+    /// read scope never appear.
+    pub fn list_inbox(&self) -> Result<Vec<pkm_rules::InboxGroup>, VaultError> {
+        Ok(pkm_rules::group(self.inbox_entries()?))
     }
 
-    /// Creates one capture: `folder/title.md` (folder default `Inbox`,
-    /// created when missing) with frontmatter `title`, `inbox: <source>`,
-    /// `created`, and `tags` when given, then the body — planned by
-    /// `pkm_inbox::render_capture`, the same bytes MCP `capture` writes,
-    /// through the batch create path. A name collision takes the next
+    /// Where a capture goes and its text, by the vault's rule. Rules nobody
+    /// can read must not cost the user a thought: it is then kept as in a
+    /// vault without any, and the Inbox itself says what is wrong.
+    pub fn plan_capture(
+        &self,
+        folder: Option<&str>,
+        new: &pkm_rules::NewCapture<'_>,
+    ) -> Result<pkm_rules::CapturePlan, VaultError> {
+        let inbox = self.rules_or_none()?.inbox;
+        pkm_rules::capture(&inbox, self.is_object_notebook()?, folder, new)
+            .map_err(VaultError::Capture)
+    }
+
+    /// Creates one capture: `folder/title.md` (without a folder where the
+    /// vault's rule says, else `Inbox`; created when missing) with `title`,
+    /// its source, `created`, and `tags` when given, what the rule asks for,
+    /// then the body — planned by [`Vault::plan_capture`], the same bytes
+    /// MCP `capture` writes, through the batch create path. A name collision takes the next
     /// free name (` 2`, ` 3`, …); nothing is ever overwritten. `writable`
     /// is the host's permission: without it the capture is refused with
     /// `read_only` and nothing is written. This is a fresh user action,
@@ -135,7 +60,7 @@ impl Vault {
     /// the first.
     pub fn capture_note(
         &self,
-        folder: &str,
+        folder: Option<&str>,
         title: &str,
         body: &str,
         source: &str,
@@ -143,19 +68,41 @@ impl Vault {
         tags: &[String],
     ) -> Result<crate::NoteReceipt, VaultError> {
         let now = crate::typed::resolve_now(now, None)?;
-        let text = pkm_inbox::render_capture(title, body, source, &now, tags)
-            .map_err(VaultError::Capture)?;
+        let plan = self.plan_capture(
+            folder,
+            &pkm_rules::NewCapture {
+                title,
+                body,
+                source,
+                created: &now,
+                tags,
+            },
+        )?;
         let name = pkm_inbox::capture_file_name(title);
-        let notebook = self.notebook_kind()?;
-        let (folder, text) = if notebook == pkm_objects::notebook::NotebookKind::Objects {
-            ("Inbox", pkm_objects::notebook::object_capture(&text))
-        } else {
-            (folder.trim().trim_matches('/'), text)
-        };
-        let text = self.with_new_dates(text, &now)?;
+        let text = self.with_new_dates(plan.source, &now)?;
+        self.create_numbered(
+            &plan.folder,
+            &name,
+            &text,
+            &now,
+            "capture",
+            &format!("capture from {source}"),
+        )
+    }
+
+    /// Creates `folder/name.md`, or the next free name; never over a file.
+    fn create_numbered(
+        &self,
+        folder: &str,
+        name: &str,
+        text: &str,
+        now: &str,
+        kind: &str,
+        reason: &str,
+    ) -> Result<crate::NoteReceipt, VaultError> {
         let mut number = 1usize;
         loop {
-            let path = pkm_inbox::capture_path(folder, &name, number);
+            let path = pkm_inbox::capture_path(folder, name, number);
             if pkm_core::portable::check_relative_path(&path).is_err() {
                 return Err(VaultError::InvalidNotePath);
             }
@@ -164,17 +111,17 @@ impl Vault {
                 .revision()
                 .to_string();
             let request = BatchRequest {
-                batch_id: format!("capture-{}-{number}", &hash[..24.min(hash.len())]),
+                batch_id: format!("{kind}-{}-{number}", &hash[..24.min(hash.len())]),
                 items: vec![BatchItem {
-                    item_id: "capture".into(),
+                    item_id: kind.to_owned(),
                     path: path.clone(),
                     operation: BatchOperation::Create {
-                        source: text.clone(),
+                        source: text.to_owned(),
                         create_folders: true,
                     },
                 }],
-                reason: Some(format!("capture from {source}")),
-                now: Some(now.clone()),
+                reason: Some(reason.to_owned()),
+                now: Some(now.to_owned()),
                 time_zone: None,
             };
             let result = self.apply_batch(request)?;
@@ -203,26 +150,25 @@ impl Vault {
                 }
                 BatchOutcome::Rejected { reason, .. } => {
                     return Err(VaultError::DailyRejected(format!(
-                        "the capture was not written: {reason}"
+                        "the note was not written: {reason}"
                     )));
                 }
                 BatchOutcome::Skipped { reason, .. } => {
                     return Err(VaultError::DailyRejected(format!(
-                        "the capture was not written: {reason}"
+                        "the note was not written: {reason}"
                     )));
                 }
             }
         }
     }
 
-    /// Processes one capture at `path`, still at `expected_revision`:
-    /// `flag` adds `processed: true`, `replace` sets `inbox: processed`,
-    /// `move` moves it to `folder` (links rewritten, or the move refuses
-    /// with `links_changed`/`link_problems` and nothing is written),
-    /// `archive` moves it to `folder` and only then flags it. The front
-    /// matter edits are the core's planned byte patches; the move is the
-    /// previewed-then-applied batch move every host already uses.
-    /// `writable` without it refuses with `read_only`.
+    /// Deals with one capture at `path`, still at `expected_revision`.
+    /// `done` does what the vault's own setting says (without one: adds
+    /// `processed: true`). The named modes do one thing each: `flag` adds
+    /// `processed: true`, `replace` sets `inbox: processed`, `move` moves it
+    /// to `folder` (links rewritten, or nothing is written), `archive` moves
+    /// it and then flags it, `trash` moves it to the Trash. `writable`
+    /// without it refuses with `read_only`.
     pub fn process_inbox_note(
         &self,
         path: &str,
@@ -234,196 +180,161 @@ impl Vault {
         if !writable {
             return Err(VaultError::InboxReadOnly);
         }
-        let plan = pkm_inbox::plan_process(mode, path, folder);
-        match plan {
-            pkm_inbox::ProcessPlan::Flag | pkm_inbox::ProcessPlan::Replace => {
-                let edit = if matches!(plan, pkm_inbox::ProcessPlan::Flag) {
-                    serde_json::json!({ "set": { "processed": true } })
-                } else {
-                    serde_json::json!({ "set": { "inbox": "processed" } })
-                };
-                let request = edit.to_string();
-                let current = self.read_note(path)?;
-                if current.revision().to_string() != expected_revision {
-                    return Err(VaultError::NoteType {
-                        item_id: "inbox".into(),
-                        code: "conflict",
-                        message: format!(
-                            "the capture changed: read it again (now at {})",
-                            current.revision()
-                        ),
-                    });
-                }
-                let patch =
-                    pkm_retrieval::metadata::frontmatter_edit_json(current.source(), &request)
-                        .map_err(|code| VaultError::NoteType {
-                            item_id: "inbox".into(),
-                            code,
-                            message: "the capture frontmatter could not be edited".into(),
-                        })?;
-                let patch: serde_json::Value =
-                    serde_json::from_str(&patch).map_err(|_| VaultError::InvalidBatch)?;
-                let patches = parse_patch_list(&patch)?;
-                let edited = self.edit_note_patches(
-                    path,
-                    current.revision(),
-                    &patches,
-                    Some("Inbox: processed"),
-                )?;
-                Ok(ProcessedReceipt {
-                    path: path.to_owned(),
-                    revision: edited.note.revision().to_string(),
-                    processed: true,
-                })
-            }
-            pkm_inbox::ProcessPlan::Move(new_path) => {
-                let moved = self.move_note_previewed(path, expected_revision, &new_path)?;
-                Ok(ProcessedReceipt {
-                    path: new_path,
-                    revision: moved.1,
-                    processed: false,
-                })
-            }
-            pkm_inbox::ProcessPlan::Archive(new_path) => {
-                self.move_note_previewed(path, expected_revision, &new_path)?;
-                let current = self.read_note(&new_path)?;
-                let patch = pkm_retrieval::metadata::frontmatter_edit_json(
-                    current.source(),
-                    "{\"set\":{\"processed\":true}}",
-                )
-                .map_err(|code| VaultError::NoteType {
+        let own = mode == "done";
+        let inbox = if own {
+            self.rules()?.inbox
+        } else {
+            pkm_rules::InboxRules::default()
+        };
+        let done = Done::chosen(&inbox, mode, folder)
+            .ok_or_else(|| VaultError::InvalidInboxMode(mode.to_owned()))?;
+        let mut receipt = self.finish_capture(path, expected_revision, &done)?;
+        receipt.processed |= own;
+        Ok(receipt)
+    }
+
+    /// Does what `done` says. The property is planned before anything is
+    /// written, so a note whose properties cannot be edited stays where it is.
+    fn finish_capture(
+        &self,
+        path: &str,
+        expected_revision: &str,
+        done: &Done,
+    ) -> Result<ProcessedReceipt, VaultError> {
+        let before = self.read_note(path)?;
+        if before.revision().to_string() != expected_revision {
+            return Err(VaultError::NoteType {
+                item_id: "inbox".into(),
+                code: "conflict",
+                message: format!(
+                    "the capture changed: read it again (now at {})",
+                    before.revision()
+                ),
+            });
+        }
+        let set: serde_json::Map<_, _> = done.property().into_iter().collect();
+        let plan = |source: &str| {
+            pkm_retrieval::metadata::edit_frontmatter(source, &set, &[]).map_err(|code| {
+                VaultError::NoteType {
                     item_id: "inbox".into(),
                     code,
-                    message: "the capture frontmatter could not be edited".into(),
-                })?;
-                let patch: serde_json::Value =
-                    serde_json::from_str(&patch).map_err(|_| VaultError::InvalidBatch)?;
-                let patches = parse_patch_list(&patch)?;
-                let edited = self.edit_note_patches(
-                    &new_path,
-                    current.revision(),
-                    &patches,
-                    Some("Inbox: archived"),
-                )?;
-                Ok(ProcessedReceipt {
-                    path: new_path,
-                    revision: edited.note.revision().to_string(),
-                    processed: true,
+                    message: "the capture's properties could not be edited".into(),
+                }
+            })
+        };
+        plan(before.source())?;
+        let mut path = path.to_owned();
+        if let Some(folder) = done.folder() {
+            let target = pkm_inbox::move_target(&path, &folder);
+            if target != path {
+                self.move_note_previewed(&path, expected_revision, &target)?;
+                path = target;
+            }
+        }
+        let mut note = self.read_note(&path)?;
+        if let Some(edit) = plan(note.source())? {
+            note = self
+                .edit_note_with_reason(
+                    &path,
+                    note.revision(),
+                    edit.start_byte..edit.end_byte,
+                    &edit.replacement,
+                    Some("Inbox: processed"),
+                )?
+                .note;
+        }
+        let mut receipt = ProcessedReceipt {
+            path,
+            revision: note.revision().to_string(),
+            processed: !set.is_empty() || done.to == DoneTo::Trash,
+            trash_path: None,
+        };
+        if done.to == DoneTo::Trash {
+            match self.trash_note(&receipt.path, &receipt.revision) {
+                Ok(trash_path) => receipt.trash_path = trash_path,
+                Err(error) => {
+                    // Not in the Trash: then not marked as dealt with either.
+                    let all = 0..note.source().len();
+                    let _ = self.edit_note(&receipt.path, note.revision(), all, before.source());
+                    return Err(error);
+                }
+            }
+        }
+        Ok(receipt)
+    }
+
+    /// Moves a note to the Trash at its revision; the place it waits in.
+    fn trash_note(&self, path: &str, revision: &str) -> Result<Option<String>, VaultError> {
+        let result = self.apply_batch(BatchRequest {
+            batch_id: format!("inbox-trash-{}", crate::tasks::convert_batch_id()),
+            items: vec![BatchItem {
+                item_id: "inbox-trash".into(),
+                path: path.to_owned(),
+                operation: BatchOperation::Delete {
+                    expected_revision: revision.to_owned(),
+                },
+            }],
+            reason: Some("Inbox: to Trash".into()),
+            now: None,
+            time_zone: None,
+        })?;
+        match result.items.into_iter().next().map(|item| item.outcome) {
+            Some(BatchOutcome::Applied { trash_path, .. }) => Ok(trash_path),
+            Some(BatchOutcome::Rejected { reason, .. } | BatchOutcome::Skipped { reason, .. }) => {
+                Err(VaultError::NoteType {
+                    item_id: "inbox".into(),
+                    code: "delete_refused",
+                    message: format!("the capture was not moved to the Trash: {reason}"),
                 })
             }
-            pkm_inbox::ProcessPlan::Invalid => Err(VaultError::InvalidInboxMode(mode.to_owned())),
+            None => Err(VaultError::InvalidBatch),
         }
     }
 
-    /// Turns one capture into a task: composes the task text from the
-    /// capture's first body line (planned by `pkm_inbox`), appends it
-    /// through [`Vault::add_task`] (today's daily note, or `target`),
-    /// and only then flags the capture processed. A capture with no
-    /// usable line refuses with `empty_capture_body` and nothing is
-    /// written anywhere. `daily_settings` is the caller's effective
-    /// daily settings (see [`Vault::add_task`]); the app UI always
-    /// passes them so the task lands where the Daily view shows it.
-    pub fn turn_capture_into_task(
+    /// Makes a task as a note of its own: the vault's Task type (or the
+    /// built-in one), its fields as properties, and `under` below. A name in
+    /// use gets a number.
+    pub fn add_task_note(
         &self,
-        path: &str,
-        expected_revision: &str,
-        target: Option<&str>,
+        text: &str,
+        fields: &crate::AddTaskFields,
         now: Option<&str>,
-        writable: bool,
-        daily_settings: Option<&pkm_daily::DailySettings>,
-    ) -> Result<ProcessedReceipt, VaultError> {
-        if !writable {
-            return Err(VaultError::InboxReadOnly);
-        }
-        let current = self.read_note(path)?;
-        if current.revision().to_string() != expected_revision {
-            return Err(VaultError::NoteType {
-                item_id: "inbox".into(),
-                code: "conflict",
-                message: format!(
-                    "the capture changed: read it again (now at {})",
-                    current.revision()
-                ),
-            });
-        }
-        let text = pkm_inbox::plan_turn_into_task(current.source())
-            .map_err(|_| VaultError::EmptyCaptureBody)?;
-        self.add_task(&text, target, now, writable, daily_settings)?;
-        self.flag_capture(path)?;
-        let after = self.read_note(path)?;
-        Ok(ProcessedReceipt {
-            path: path.to_owned(),
-            revision: after.revision().to_string(),
-            processed: true,
+    ) -> Result<crate::NoteReceipt, VaultError> {
+        use pkm_retrieval::{task_api, task_objects};
+        let now = crate::typed::resolve_now(now, None)?;
+        let filter = self.task_filter()?;
+        let bad = |message: String| VaultError::InvalidTaskText(message);
+        let line = task_api::new_task_line(&task_api::NewTask {
+            text,
+            fields: &fields.fields,
+            tags: &fields.tags,
+            status: fields.status.as_deref(),
+            filter: &filter,
+            today: &self.local_today(Some(&now))?,
         })
-    }
-
-    /// Moves one capture's body into an existing note: appends the body
-    /// (frontmatter stripped) to the end of `target_path` as one
-    /// append patch at the target's current revision, and only then
-    /// flags the capture processed. A stale target refuses with a
-    /// conflict and the capture stays unprocessed.
-    pub fn move_capture_into_note(
-        &self,
-        path: &str,
-        expected_revision: &str,
-        target_path: &str,
-        writable: bool,
-    ) -> Result<ProcessedReceipt, VaultError> {
-        if !writable {
-            return Err(VaultError::InboxReadOnly);
-        }
-        let current = self.read_note(path)?;
-        if current.revision().to_string() != expected_revision {
-            return Err(VaultError::NoteType {
-                item_id: "inbox".into(),
-                code: "conflict",
-                message: format!(
-                    "the capture changed: read it again (now at {})",
-                    current.revision()
-                ),
-            });
-        }
-        if pkm_inbox::body_of(current.source()).trim().is_empty() {
-            return Err(VaultError::EmptyCaptureBody);
-        }
-        let target = self.read_note(target_path)?;
-        let append = pkm_inbox::plan_move_into_note(target_path, target.source(), current.source())
-            .map_err(VaultError::Capture)?;
-        self.edit_note_with_reason(
-            target_path,
-            target.revision(),
-            append.start_byte..append.end_byte,
-            &append.replacement,
-            Some("Inbox: capture moved in"),
-        )?;
-        self.flag_capture(path)?;
-        let after = self.read_note(path)?;
-        Ok(ProcessedReceipt {
-            path: path.to_owned(),
-            revision: after.revision().to_string(),
-            processed: true,
-        })
-    }
-
-    /// Flags one capture processed (the flag-mode edit), revision-checked
-    /// against its current bytes.
-    fn flag_capture(&self, path: &str) -> Result<(), VaultError> {
-        let current = self.read_note(path)?;
-        let patch = pkm_retrieval::metadata::frontmatter_edit_json(
-            current.source(),
-            "{\"set\":{\"processed\":true}}",
+        .map_err(|error| bad(error.message.unwrap_or(error.code)))?;
+        let kind = self
+            .object_types()
+            .ok()
+            .and_then(|types| types.get(task_objects::TASK_TYPE).cloned())
+            .unwrap_or_else(task_objects::default_task_type);
+        let template = self.read_template(&kind)?;
+        let plan = task_objects::plan_convert(
+            &line,
+            0,
+            line.len(),
+            &filter,
+            &kind,
+            &template,
+            crate::typed::local_time(&now)?,
+            &self.list_paths()?,
         )
-        .map_err(|code| VaultError::NoteType {
-            item_id: "inbox".into(),
-            code,
-            message: "the capture frontmatter could not be edited".into(),
-        })?;
-        let patch: serde_json::Value =
-            serde_json::from_str(&patch).map_err(|_| VaultError::InvalidBatch)?;
-        let patches = parse_patch_list(&patch)?;
-        self.edit_note_patches(path, current.revision(), &patches, Some("Inbox: processed"))?;
-        Ok(())
+        .map_err(|code| bad(format!("the task cannot become a note: {code}")))?;
+        let source = task_objects::with_body(plan.source, fields.under.as_deref().unwrap_or(""));
+        let source = self.with_new_dates(source, &now)?;
+        let (folder, name) = plan.path.rsplit_once('/').unwrap_or(("", &plan.path));
+        let name = name.strip_suffix(".md").unwrap_or(name);
+        self.create_numbered(folder, name, &source, &now, "task-note", "New task")
     }
 
     /// The previewed batch move every host uses: preview first (links
@@ -435,12 +346,16 @@ impl Vault {
         expected_revision: &str,
         new_path: &str,
     ) -> Result<(String, String), VaultError> {
-        let stamp = format!(
-            "inbox-move-{}",
-            &pkm_core::Note::from_source(format!("{path}\n{new_path}\n{expected_revision}"))
-                .revision()
-                .to_string()[..24]
-        );
+        let stamp = format!("inbox-move-{}", crate::tasks::convert_batch_id());
+        // The folder is made when it is missing, as the settings promise.
+        self.check_write(Path::new(new_path))?;
+        if let Some(related) = self.new_note_folders(Path::new(new_path), true)? {
+            return Err(VaultError::NoteType {
+                item_id: "inbox".into(),
+                code: "equivalent_folder_exists",
+                message: format!("a folder named like this exists: {related}"),
+            });
+        }
         let request = |link_updates: Vec<crate::moves::LinkUpdate>| BatchRequest {
             batch_id: stamp.clone(),
             items: vec![BatchItem {
@@ -496,36 +411,5 @@ impl Vault {
                 "the capture was not moved: {reason}"
             ))),
         }
-    }
-}
-
-/// The core's frontmatter-edit JSON (one patch or a list) as the typed
-/// patches `edit_note_patches` applies.
-fn parse_patch_list(
-    value: &serde_json::Value,
-) -> Result<Vec<pkm_core::transaction::Patch>, VaultError> {
-    let one = |value: &serde_json::Value| -> Result<pkm_core::transaction::Patch, VaultError> {
-        let start = value
-            .get("start_byte")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or(VaultError::InvalidBatch)? as usize;
-        let end = value
-            .get("end_byte")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or(VaultError::InvalidBatch)? as usize;
-        let replacement = value
-            .get("replacement")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        Ok(pkm_core::transaction::Patch {
-            start_byte: start,
-            end_byte: end,
-            replacement,
-        })
-    };
-    match value {
-        serde_json::Value::Array(items) => items.iter().map(one).collect(),
-        other => Ok(vec![one(other)?]),
     }
 }

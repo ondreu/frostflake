@@ -4922,6 +4922,7 @@ dependencies = [
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
+ "pkm-rules",
  "pkm-sync",
  "pkm-sync-native",
  "pkm-syntax",
@@ -5104,6 +5105,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-rules"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-daily",
+ "pkm-inbox",
+ "pkm-objects",
+ "pkm-retrieval",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-sync"
 version = "0.1.0"
 dependencies = [
@@ -5208,6 +5222,7 @@ dependencies = [
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
+ "pkm-rules",
  "pkm-sync",
  "pkm-syntax",
  "rustix",

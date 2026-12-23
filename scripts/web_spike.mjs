@@ -2919,8 +2919,8 @@ async function daily(kind, url) {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Daily notes" }).click();
-    assert.equal(await settings.getByLabel("Daily notes folder").inputValue(), "Daily");
-    assert.equal(await settings.getByLabel("Daily note file name format").inputValue(), "YYYY-MM-DD");
+    assert.equal(await settings.getByRole("combobox", { name: "Folder", exact: true }).inputValue(), "Daily");
+    assert.equal(await settings.getByRole("textbox", { name: "File name format" }).inputValue(), "YYYY-MM-DD");
     assert.equal(await settings.getByLabel("Daily note template").inputValue(), "");
     assert.equal(await settings.getByRole("switch", { name: "Outliner" }).getAttribute("aria-checked"), "false");
     assert.equal(await settings.getByRole("switch", { name: "Carry over unfinished tasks" }).getAttribute("aria-checked"), "false");
@@ -2963,14 +2963,15 @@ async function daily(kind, url) {
     await page.keyboard.press("Escape");
     await waitForStored(page, `Daily/${today.iso}.md`, (text) => text === "Plan the day with Zoë and review\n");
 
-    // Settings the core refuses show its message, in Settings and in the view; fixing them clears it.
+    // A format the core refuses shows its message and cannot be saved; fixing it clears it.
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await settings.getByRole("button", { name: "Daily notes" }).click();
-    await settings.getByLabel("Daily note file name format").fill("YYYY-QQ");
+    await settings.getByRole("textbox", { name: "File name format" }).fill("YYYY-QQ");
     const refused = settings.getByRole("alert");
     await refused.waitFor();
-    assert.match(await refused.textContent(), /settings are not valid/);
-    await settings.getByLabel("Daily note file name format").fill("YYYY-MM-DD");
+    assert.match(await refused.textContent(), /date format has "QQ"/);
+    assert.ok(await settings.locator("[data-rule-save]").isDisabled());
+    await settings.getByRole("textbox", { name: "File name format" }).fill("YYYY-MM-DD");
     await refused.waitFor({ state: "detached" });
     // Back to one day; a template the vault does not have blocks a new day, with a way to the setting.
     await settings.getByRole("switch", { name: "Outliner" }).click();

@@ -4,16 +4,13 @@
 // here is a function of those alone.
 //
 // A note is a capture while its `inbox` property names a source other than
-// "processed" and it does not carry `processed: true`. Processing follows
-// the setting: flag it, replace the source with "processed", or move it to
-// a folder. Frontmatter edits stay plans (`PropertyEdit`); the view applies
-// them through the host's property patch helper, so every other byte of
-// the note is kept. A move plan names the new path only.
+// "processed" and it does not carry `processed: true`, or when the vault's own
+// rule found it. What dealing with one does is in inbox-finish.ts.
 
 import { todayString } from "./daily-model.ts";
 import { clockTime, shortDate, weekday } from "./date-format.ts";
 import { plainSnippet } from "./display-copy.ts";
-import type { Json, PropertyEdit } from "./host";
+import type { Json } from "./host";
 
 export type ProcessingMode = "flag" | "replace" | "move" | "archive";
 
@@ -31,7 +28,11 @@ export const DEFAULT_INBOX_SETTINGS: InboxSettings = {
 };
 
 /** One gathered note: its properties in source order, and its source text when read. */
-export type InboxCandidate = { path: string; properties: [string, Json][]; source?: string };
+export type InboxCandidate = {
+  path: string; properties: [string, Json][]; source?: string;
+  /** What the host's own list says of it: then it is a capture, whatever its properties. */
+  listed?: { source: string; created: string };
+};
 
 /** A capture as the view shows it. */
 export type InboxNote = {
@@ -48,11 +49,6 @@ export type InboxNote = {
 };
 
 export type InboxGroup = { source: string; notes: InboxNote[] };
-
-/** Processing a capture: a frontmatter edit to apply, or a move to the named path. */
-export type ProcessPlan =
-  | { kind: "edit"; edit: PropertyEdit }
-  | { kind: "move"; newPath: string };
 
 function property(properties: [string, Json][], name: string): Json | undefined {
   return properties.find(([key]) => key === name)?.[1];
@@ -116,20 +112,29 @@ export function previewLine(source: string): string {
   return heading.replace(/\s+/g, " ").trim();
 }
 
+/** The title as it was written, while the file still has the name made from it. */
+function shownTitle(path: string, properties: [string, Json][]): string {
+  const name = inboxTitle(path);
+  const title = scalarText(property(properties, "title"));
+  return title && captureFileName(title) === name.replace(/ \d+$/, "") || captureFileName(title) === name ? title : name;
+}
+
 /** The candidate as a shown capture, or null when it is not one. */
 export function toInboxNote(candidate: InboxCandidate): InboxNote | null {
   // Only items in the Inbox folder are captures; the type's template (and any
   // copy elsewhere) is not, as in the core's own listing.
-  if (scalarText(property(candidate.properties, "type")) === "Inbox item" && !candidate.path.startsWith("Inbox/")) return null;
-  const source = inboxSourceOf(candidate.properties);
+  const { listed } = candidate;
+  if (!listed && scalarText(property(candidate.properties, "type")) === "Inbox item" && !candidate.path.startsWith("Inbox/")) return null;
+  const source = listed ? listed.source : inboxSourceOf(candidate.properties);
   if (source === null) return null;
+  const title = shownTitle(candidate.path, candidate.properties);
   return {
     path: candidate.path,
-    title: inboxTitle(candidate.path),
+    title,
     source,
-    created: scalarText(property(candidate.properties, "created")),
+    created: scalarText(property(candidate.properties, "created")) || (listed?.created ?? ""),
     preview: candidate.source === undefined ? "" : previewLine(candidate.source),
-    excerpt: candidate.source === undefined ? "" : captureExcerpt(candidate.source, inboxTitle(candidate.path)),
+    excerpt: candidate.source === undefined ? "" : captureExcerpt(candidate.source, title),
   };
 }
 
@@ -184,17 +189,6 @@ export function moveTarget(path: string, folder: string): string {
     .filter((segment) => segment !== "" && segment !== "." && segment !== "..");
   const target = segments.length ? segments.join("/") : DEFAULT_INBOX_SETTINGS.folder;
   return `${target}/${path.split("/").pop() ?? path}`;
-}
-
-/** The plan for processing one capture under the chosen mode. */
-export function planProcess(
-  note: { path: string },
-  processing: ProcessingMode,
-  folder: string,
-): ProcessPlan {
-  if (processing === "replace") return { kind: "edit", edit: { set: { inbox: "processed" } } };
-  if (processing === "move" || processing === "archive") return { kind: "move", newPath: moveTarget(note.path, folder) };
-  return { kind: "edit", edit: { set: { processed: true } } };
 }
 
 /** The capture's body with its frontmatter block removed (leading blank lines dropped with it). */
@@ -332,11 +326,4 @@ export function capturedWhen(created: string, group: DayGroup<unknown>["day"]): 
   }
   const date = todayString(day);
   return group === "week" ? weekday(date) : shortDate(date);
-}
-
-/** The text a byte patch leaves. */
-export function patchedText(source: string, patch: { startByte: number; endByte: number; replacement: string }): string {
-  const bytes = new TextEncoder().encode(source);
-  const text = new TextDecoder("utf-8", { ignoreBOM: true });
-  return text.decode(bytes.slice(0, patch.startByte)) + patch.replacement + text.decode(bytes.slice(patch.endByte));
 }

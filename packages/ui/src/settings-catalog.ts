@@ -39,7 +39,7 @@ const vault = t("settings.scope.vault", "Saved in this vault");
 
 /** Where a page's settings are kept; a page whose cards differ says it on the cards. */
 export const PAGE_SCOPE: Readonly<Record<string, string>> = {
-  appearance: device, workspace: device, editor: device, daily: device, inbox: device, files: device,
+  appearance: device, workspace: device, editor: device, files: device,
   ai: device, search: device,
   objects: vault,
 };
@@ -77,13 +77,15 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "files", label: t("settings.attachmentFolder", "Attachment folder"), words: "images pictures paste upload" },
   { page: "files", label: t("settings.excalidrawFolder", "Excalidraw folder"), words: "drawings sketches" },
   { page: "inbox", label: t("settings.inbox.show", "Show the inbox"), words: "capture hide" },
-  { page: "inbox", label: t("settings.inbox.processing", "Processing a capture"), words: "flag replace move archive" },
-  { page: "inbox", label: t("settings.inbox.folder", "Move folder"), words: "processed archive" },
-  { page: "daily", label: t("settings.daily.folder", "Folder"), words: "daily notes journal location" },
-  { page: "daily", label: t("settings.daily.format", "File name format"), words: "daily date yyyy-mm-dd journal" },
+  { page: "inbox", label: t("rules.doneTrash", "Move to Trash"), words: "inbox capture done process finish delete" },
+  { page: "inbox", label: t("rules.doneSet", "Change a property"), words: "inbox capture done process flag replace" },
+  { page: "inbox", label: t("rules.doneFolder", "Move to a folder"), words: "inbox capture done process archive" },
+  { page: "daily", label: t("settings.daily.format", "File name format"), words: "daily date yyyy-mm-dd journal folder rule" },
   { page: "daily", label: t("settings.daily.template", "Template note"), words: "daily journal" },
   { page: "daily", label: t("settings.daily.outliner", "Outliner"), words: "daily column journal" },
   { page: "daily", label: t("settings.daily.carryOver", "Carry over unfinished tasks"), words: "daily todo" },
+  { page: "tasks", label: t("rules.whichTasks", "Which checkboxes are tasks"), words: "tag filter every checkbox rule" },
+  { page: "tasks", label: t("rules.taskTag", "Task tag"), words: "filter #task" },
   { page: "tasks", label: t("tasks.defaultView", "Default task view"), words: "list board matrix kanban" },
   { page: "tasks", label: t("tasks.defaultGroup", "Group the list by"), words: "tasks due priority note status" },
   { page: "tasks", label: t("tasks.defaultSort", "Sort tasks by"), words: "tasks urgency order due priority" },

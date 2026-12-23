@@ -22,6 +22,7 @@ pkm-agents = { path = "../../../crates/pkm-agents" }
 pkm-core = { path = "../../../crates/pkm-core" }
 pkm-import = { path = "../../../crates/pkm-import" }
 pkm-inbox = { path = "../../../crates/pkm-inbox" }
+pkm-rules = { path = "../../../crates/pkm-rules" }
 pkm-image = { path = "../../../crates/pkm-image" }
 pkm-syntax = { path = "../../../crates/pkm-syntax" }
 pkm-vault-fs = { path = "../../../crates/pkm-vault-fs" }

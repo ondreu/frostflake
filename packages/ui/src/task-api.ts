@@ -66,7 +66,7 @@ export async function planNewTask(call: TaskCall, source: string, text: string, 
   filter: string, today: string): Promise<Patch> {
   const plan = taskPatch(await call(source, {
     op: "add", text, fields: (details?.fields ?? {}) as TaskFields, tags: details?.tags ?? [],
-    status: details?.status ?? null, filter, today,
+    status: details?.status ?? null, under: details?.under ?? "", filter, today,
   }))!;
   return { startByte: plan.startByte, endByte: plan.endByte, replacement: plan.replacement };
 }

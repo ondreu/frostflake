@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   OUTLINER_PAGE, addDays, adoptedDailySettings, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay,
   mergeDailyPage, shouldOpenDailyNote, todayString, wordCount, type DetectedDailyConvention,
@@ -13,6 +13,10 @@ import { t } from "./i18n";
 import { useDailySettings } from "./ai-daily";
 import { useNotebook } from "./notebook-kind";
 import { useTemplates } from "./templates";
+import { SCOPE } from "./settings-catalog.ts";
+import { useVaultRules } from "./use-rules.ts";
+
+const DailyRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.DailyRules })));
 
 // The Daily view: one note per day. The editor shows one day with the note's
 // normal editor (`Preview`); the outliner lists every daily note in one
@@ -312,6 +316,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
 }) {
   const { settings: app, update } = useSettings();
   const settings = useDailySettings();
+  const { rules, problem: rulesProblem, version: rulesVersion } = useVaultRules(host);
   // Until the vault has said what it is, no note is made: its settings depend on it.
   const known = useNotebook() !== null;
   const [status, setStatus] = useState("");
@@ -337,7 +342,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
     );
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, dailySettingsKey(settings)]);
+  }, [host, dailySettingsKey(settings), rulesVersion]);
 
   // Jump to an exact day (a precise alternative to the strip).
   const [jump, setJump] = useState("");
@@ -364,7 +369,9 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
     // Detection runs once per mount; the device settings are the baseline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
-  const awaitingChoice = !known || !conventionDone && (!conventionChecked || convention !== null);
+  // The vault's own rule says where the day is; then there is nothing to ask.
+  const ruled = !!rules?.daily;
+  const awaitingChoice = !known || (!rules && !rulesProblem) || !ruled && !conventionDone && (!conventionChecked || convention !== null);
 
   function useConvention() {
     if (!convention) return;
@@ -401,7 +408,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
         </div>
       </header>
       {inlineStatus && status && <p className="status daily-status" role="status">{status}</p>}
-      {convention && !conventionDone && (
+      {convention && !conventionDone && !ruled && (
         <div className="daily-convention" role="status">
           <p>{t("daily.conventionNotice", "This vault keeps daily notes in {folder} · {format}.", { folder: convention.folder || t("daily.vaultRoot", "vault root"), format: convention.format })}</p>
           <div className="actions">
@@ -427,12 +434,12 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
       )}
       <div className="daily-body">
         {awaitingChoice
-          ? (convention
+          ? (convention && !ruled
             ? null
             : <p className="instruction" role="status">Checking this vault's daily notes…</p>)
           : outliner
-            ? <Outliner host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
-            : <DayEditor key={day} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
+            ? <Outliner key={rulesVersion} host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
+            : <DayEditor key={`${day} ${rulesVersion}`} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
               onInfo={onInfo} {...shown} />}
       </div>
     </section>
@@ -456,11 +463,11 @@ export function DailyCard({ info, today }: { info: DailyInfo; today: string }) {
 }
 
 /**
- * Settings → Daily notes: the folder, the file name format, a template, the
- * outliner, and carry-over. The core checks the settings (`invalid_settings`);
+ * Settings → Daily notes: what is a daily note (rules-settings.tsx), a
+ * template, the outliner, and carry-over. The core checks the settings (`invalid_settings`);
  * its message is shown under the fields as soon as they are not valid.
  */
-export function DailySettingsSection({ host }: { host: NoteHost }) {
+export function DailySettingsSection({ host, canWrite, onSaved }: { host: NoteHost; canWrite: boolean; onSaved: () => void }) {
   const templates = useTemplates(host);
   const templateListId = "daily-template-options";
   const { settings, update } = useSettings();
@@ -483,15 +490,9 @@ export function DailySettingsSection({ host }: { host: NoteHost }) {
   }, [host, key]);
 
   return (
-    <SetCard>
-      <Row title={t("settings.daily.folder", "Folder")} hint="Where daily notes live, for example Daily (each day becomes Daily/2026-12-13.md). Leave it empty for the vault's top level.">
-        <input aria-label="Daily notes folder" value={settings.dailyFolder} placeholder="Daily"
-          onChange={(event) => update({ dailyFolder: event.currentTarget.value })} />
-      </Row>
-      <Row title={t("settings.daily.format", "File name format")} hint="How each day's file is named. YYYY is the year, MM the month, DD the day; a / makes folders. For example, YYYY-MM-DD makes 2026-12-13.md.">
-        <input aria-label="Daily note file name format" value={settings.dailyFormat} placeholder="YYYY-MM-DD"
-          onChange={(event) => update({ dailyFormat: event.currentTarget.value })} />
-      </Row>
+    <>
+    <Suspense fallback={null}><DailyRules host={host} canWrite={canWrite} settings={core} onSaved={onSaved} /></Suspense>
+    <SetCard title={t("settings.daily.view", "On this device")} scope={SCOPE.device}>
       {!objects && <Row title={t("settings.daily.template", "Template note")} hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
         <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md" list={templateListId}
           onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />
@@ -506,5 +507,6 @@ export function DailySettingsSection({ host }: { host: NoteHost }) {
       </Row>
       {problem && <p className="daily-settings-problem" role="alert">{problem}</p>}
     </SetCard>
+    </>
   );
 }

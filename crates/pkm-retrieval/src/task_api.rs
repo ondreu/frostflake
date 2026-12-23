@@ -88,6 +88,9 @@ enum Request {
         tags: Vec<String>,
         #[serde(default)]
         status: Option<String>,
+        /// More text, kept indented under the line.
+        #[serde(default)]
+        under: String,
         filter: String,
         today: String,
     },
@@ -161,6 +164,7 @@ pub fn call(source: &str, request: &str) -> Result<String, TaskError> {
             fields,
             tags,
             status,
+            under,
             filter,
             today,
         } => {
@@ -172,7 +176,7 @@ pub fn call(source: &str, request: &str) -> Result<String, TaskError> {
                 filter: &filter,
                 today: &today,
             })?;
-            let (start, replacement) = append(source, &line);
+            let (start, replacement) = append(source, &with_under(&line, &under));
             Ok(json!({
                 "start_byte": start,
                 "end_byte": start,
@@ -377,6 +381,30 @@ pub fn new_task_line(new: &NewTask<'_>) -> Result<String, TaskError> {
     Ok(metadata::plan_task_edit(&line, 0, end, &edit)?.map_or(line, |patch| patch.replacement))
 }
 
+/// A task line with more text under it, indented so that it stays part of
+/// the task. Every word is kept.
+pub fn with_under(line: &str, under: &str) -> String {
+    let under = under.replace("\r\n", "\n");
+    let mut text = line.to_owned();
+    let rows = under.trim_matches('\n').trim_end();
+    // Directly under the task a line of dashes would make it a heading.
+    let rule = |row: &str| {
+        let row = row.trim();
+        !row.is_empty() && (row.chars().all(|c| c == '-') || row.chars().all(|c| c == '='))
+    };
+    if rows.lines().next().is_some_and(rule) {
+        text.push('\n');
+    }
+    for row in rows.lines() {
+        text.push('\n');
+        if !row.trim().is_empty() {
+            text.push_str("  ");
+            text.push_str(row);
+        }
+    }
+    text
+}
+
 /// Where a line goes at the end of a note, in the note's line endings.
 pub fn append(source: &str, line: &str) -> (usize, String) {
     let eol = if source.contains("\r\n") {
@@ -384,6 +412,7 @@ pub fn append(source: &str, line: &str) -> (usize, String) {
     } else {
         "\n"
     };
+    let line = line.replace('\n', eol);
     if source.is_empty() || source.ends_with('\n') {
         (source.len(), format!("{line}{eol}"))
     } else {

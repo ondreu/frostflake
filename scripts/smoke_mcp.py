@@ -193,7 +193,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_object_types", "list_property_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import", "suggest_import_types",
-            "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
+            "list_inbox", "vault_rules", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
             "list_versions", "read_version", "recently_deleted",
             "preview_schema_change", "preview_type_change", "preview_bulk_change"}, tools
         # rename_tag and delete_note write when not a dry run, and daily_note
@@ -427,7 +427,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
                     "list_trash", "restore_from_trash",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import", "suggest_import_types",
-                    "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template",
+                    "list_inbox", "vault_rules", "process_inbox", "list_templates", "create_from_template", "insert_template",
                     "create_object_type", "create_type_template", "update_object_type", "remove_object_type", "adopt_object_candidate",
                     "set_property_type",
                     "list_versions", "read_version", "recently_deleted", "restore_version",

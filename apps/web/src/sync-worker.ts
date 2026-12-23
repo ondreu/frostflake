@@ -37,6 +37,9 @@ const noCore: Core = {
   defaultHearthLayout() {
     throw new Error("the sync worker does not create Hearth layouts");
   },
+  async rules() {
+    throw new Error("the sync worker does not read the vault's rules");
+  },
   async dailyPath() {
     throw new Error("the sync worker does not create notes");
   },

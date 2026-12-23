@@ -13,6 +13,7 @@ pkm-core = { path = "../pkm-core" }
 pkm-daily = { path = "../pkm-daily" }
 pkm-objects = { path = "../pkm-objects" }
 pkm-retrieval = { path = "../pkm-retrieval" }
+pkm-rules = { path = "../pkm-rules" }
 pkm-template = { path = "../pkm-template" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

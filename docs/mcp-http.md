@@ -95,7 +95,10 @@ appends a task line to today's daily note, creating the note through the
 daily-notes path when it is missing, and adds the filter tag. `capture` drops
 a note into the inbox folder (`Inbox` by default) with `inbox: <source>`,
 `created` in UTC, and optional tags, and appends ` 2` to a name that is taken;
-it needs `--allow-write` and batch state, like the other batch writers.
+it needs `--allow-write` and batch state, like the other batch writers. A vault
+can say for itself what its Inbox, tasks and daily notes are; `vault_rules`
+reports that, and `capture`, `list_inbox`, `process_inbox`, `add_task` and
+`daily_note` follow it.
 
 Agents answer the user's messages with `list_chats`, `read_chat` and
 `append_chat_reply` (needs `--allow-write`). A client limited to some folders

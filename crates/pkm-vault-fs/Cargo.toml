@@ -16,6 +16,7 @@ jiff = "1"
 pkm-core = { path = "../pkm-core" }
 pkm-daily = { path = "../pkm-daily" }
 pkm-inbox = { path = "../pkm-inbox" }
+pkm-rules = { path = "../pkm-rules" }
 pkm-mermaid = { path = "../pkm-mermaid" }
 pkm-objects = { path = "../pkm-objects" }
 pkm-profile = { path = "../pkm-profile" }

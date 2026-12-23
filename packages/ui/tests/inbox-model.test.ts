@@ -11,13 +11,11 @@ import {
   captureFileName,
   capturePath,
   moveTarget,
-  planProcess,
   renderCapture,
   byDay,
   capturedWhen,
   captureExcerpt,
   inboxNotes,
-  patchedText,
   previewLine,
   toInboxNote,
   type InboxCandidate,
@@ -90,16 +88,7 @@ test("the preview skips frontmatter, blanks, and headings", () => {
   assert.equal(previewLine("\uFEFF---\r\ninbox: agent\r\n---\r\n\r\nBody after CRLF.\r\n"), "Body after CRLF.");
 });
 
-test("processing follows the mode: flag by default, replace, or move", () => {
-  const note = { path: "Inbox/Capture.md" };
-  assert.deepEqual(planProcess(note, "flag", "Inbox/Processed"),
-    { kind: "edit", edit: { set: { processed: true } } });
-  assert.deepEqual(planProcess(note, "replace", "Inbox/Processed"),
-    { kind: "edit", edit: { set: { inbox: "processed" } } });
-  assert.deepEqual(planProcess(note, "move", "Inbox/Processed"),
-    { kind: "move", newPath: "Inbox/Processed/Capture.md" });
-  assert.deepEqual(planProcess(note, "move", "Archive/Done/"),
-    { kind: "move", newPath: "Archive/Done/Capture.md" });
+test("a capture that is moved keeps its file name", () => {
   // An empty or unsafe folder falls back to the default folder.
   assert.equal(moveTarget("Inbox/Capture.md", ""), "Inbox/Processed/Capture.md");
   assert.equal(moveTarget("Inbox/Capture.md", "  "), "Inbox/Processed/Capture.md");
@@ -109,11 +98,6 @@ test("processing follows the mode: flag by default, replace, or move", () => {
 
 test("the inbox defaults are on, flag processing, into Inbox/Processed", () => {
   assert.deepEqual(DEFAULT_INBOX_SETTINGS, { enabled: true, processing: "flag", folder: "Inbox/Processed" });
-});
-
-test("archive plans a move like move mode (the host flags after)", () => {
-  assert.deepEqual(planProcess({ path: "Inbox/Capture.md" }, "archive", "Inbox/Processed"),
-    { kind: "move", newPath: "Inbox/Processed/Capture.md" });
 });
 
 test("capture bytes match the Rust bytes exactly", () => {
@@ -187,6 +171,15 @@ test("one list, newest first, whatever the source", () => {
   assert.deepEqual(inboxNotes(groups).map(({ title }) => title), ["c", "b", "a"]);
 });
 
-test("a patch is applied by bytes, and a byte order mark stays", () => {
-  assert.equal(patchedText("\uFEFFČaj\r\nx", { startByte: 7, endByte: 9, replacement: "\n" }), "\uFEFFČaj\nx");
+test("what the host's own list has is a capture, whatever its properties", () => {
+  const note = toInboxNote({ path: "Notes/Idea 2.md", properties: [["title", "Idea"], ["tags", ["inbox"]]], source: "---\ntags: [inbox]\n---\nMore\n", listed: { source: "capture", created: "2026-12-22" } });
+  assert.deepEqual(note && [note.title, note.source, note.created, note.excerpt], ["Idea", "capture", "2026-12-22", "More"]);
+  assert.equal(toInboxNote({ path: "Notes/Idea.md", properties: [["tags", ["inbox"]]] }), null);
+});
+
+test("the title is shown as it was written until the file gets another name", () => {
+  const titled = (path: string) => toInboxNote(candidate(path, [["inbox", "app"], ["title", "Pump: check?"]]))?.title;
+  assert.equal(titled("Inbox/Pump- check-.md"), "Pump: check?");
+  assert.equal(titled("Inbox/Pump- check- 2.md"), "Pump: check?");
+  assert.equal(titled("Inbox/The pump.md"), "The pump");
 });

@@ -406,8 +406,31 @@ pub fn plan_convert(
     })
 }
 
+/// A new note with more text below what it has.
+pub fn with_body(mut source: String, body: &str) -> String {
+    let body = body.replace("\r\n", "\n");
+    let body = body.trim_matches('\n').trim_end();
+    if body.is_empty() {
+        return source;
+    }
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if !source.is_empty() {
+        if !source.ends_with('\n') {
+            source.push_str(eol);
+        }
+        source.push_str(eol);
+    }
+    source.push_str(&body.replace('\n', eol));
+    source.push_str(eol);
+    source
+}
+
 /// [`plan_convert`] from the host's JSON: `{start_byte, end_byte, filter,
-/// type, template, now, paths}`, where `type` is the vault's Task type (or
+/// type, template, now, paths}` and optional text for the new note (`under`), where `type` is the vault's Task type (or
 /// null for the built-in one) and `now` is `YYYY-MM-DDTHH:MM`. Answers
 /// `{path, source, patch}`.
 pub fn convert_json(source: &str, request: &str) -> Result<String, &'static str> {
@@ -422,6 +445,8 @@ pub fn convert_json(source: &str, request: &str) -> Result<String, &'static str>
         template: Option<String>,
         now: String,
         paths: Vec<String>,
+        #[serde(default)]
+        under: String,
     }
     let request: Request = serde_json::from_str(request).map_err(|_| "invalid_request")?;
     let kind = match request.kind {
@@ -445,7 +470,7 @@ pub fn convert_json(source: &str, request: &str) -> Result<String, &'static str>
     )?;
     Ok(serde_json::json!({
         "path": plan.path,
-        "source": plan.source,
+        "source": with_body(plan.source, &request.under),
         "patch": {
             "start_byte": plan.patch.start_byte,
             "end_byte": plan.patch.end_byte,

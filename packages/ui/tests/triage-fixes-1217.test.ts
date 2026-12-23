@@ -98,7 +98,7 @@ test("R5-16: the recovery-kit form is one grouped, reachable set of boxes", () =
 
 test("R6-2: a captured note has a recognisable name and a plain open prompt", () => {
   const bridge = source("artifact-bridge.ts");
-  const capture = between(bridge, 'name === "capture-inbox"', "options.host.planPropertyEdit(initial.source");
+  const capture = between(bridge, 'name === "capture-inbox"', "options.host.captureNote(");
   assert.match(capture, /captureTitle\(/, "the title is derived from the captured text and a friendly date");
   assert.doesNotMatch(capture, /Capture \$\{createdAt/, "no timestamp-plus-random-id machine name");
   assert.match(capture, /randomToken\(\)/, "repeat captures get a distinct suffix, not a clashing path");
