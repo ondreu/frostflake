@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { boxOf } from "./base-popover";
 import { useDailySettings } from "./ai-daily";
 import type { VaultTask } from "./host.ts";
+import { makeTask, type Made } from "./inbox-finish.ts";
+import { useNotebook } from "./notebook-kind";
 import { t } from "./i18n.ts";
 import { Icon } from "./icons";
 import type { Box } from "./menu-anchor";
@@ -29,6 +31,8 @@ export type TaskDialogRequest = {
   draft?: Partial<TaskDraft>;
   /** Puts the finished line somewhere else than at the end of a note (the slash menu: at the caret). */
   insert?: (line: string) => void;
+  /** A capture becomes the task: the rest of its text goes along, and `keep` makes the task and puts the capture away. */
+  capture?: { rest: string; keep: (make: () => Promise<Made>) => Promise<void> };
   /** The window is gone, with or without a task. */
   closed?: () => void;
 };
@@ -53,6 +57,11 @@ export function TaskDialog({ quick }: {
   const [saving, setSaving] = useState(false);
   const [field, setField] = useState<{ id: TaskField; at: Box } | null>(null);
   const [paths, setPaths] = useState<string[]>([]);
+  const objects = useNotebook() === "objects";
+  /** A capture's task: a note of its own, or a line in a note. */
+  const [ownNote, setOwnNote] = useState(false);
+  const kind = useRef(objects);
+  kind.current = objects;
   const { settings } = useSettings();
   const daily = useDailySettings();
   usePhoneLayer(request !== null, () => close());
@@ -63,6 +72,7 @@ export function TaskDialog({ quick }: {
       if (small.current && !detail.task && !detail.draft && !detail.insert) { setQuickly(true); return; }
       setRequest(detail);
       setDraft(detail.task ? draftOf(detail.task) : { ...EMPTY_DRAFT, ...detail.draft });
+      setOwnNote(kind.current);
       setError("");
       setField(null);
       if (!dialog.current?.open) dialog.current?.showModal();
@@ -133,6 +143,13 @@ export function TaskDialog({ quick }: {
       return;
     }
     const target = draft.target.trim();
+    if (request?.capture) {
+      const own = ownNote && !!store!.host.addTaskNote;
+      await request.capture.keep(() => makeTask(store!.host, { own, text, daily, today, target: target ? notePath(target) : undefined,
+        details: { ...details, ...(request.capture!.rest ? { under: request.capture!.rest } : {}) } }));
+      close();
+      return;
+    }
     const receipt = await store!.host.addTask!(text, target ? notePath(target) : undefined,
       daily, details);
     close();
@@ -207,10 +224,20 @@ export function TaskDialog({ quick }: {
               <span className="none">{t("tasks.addTag", "Add a tag")}</span></span>
           </button>
         </div>
-        {choosesNote && <label className="task-form-field"><span>{t("tasks.newTarget", "Note")}</span>
+        {request.capture && host?.addTaskNote && <fieldset disabled={saving || !canWrite}>
+          <legend>{t("tasks.saveAs", "Save as")}</legend>
+          <div className="seg task-save-as" role="radiogroup" aria-label={t("tasks.saveAs", "Save as")}>
+            {[true, false].map((own) => <button key={String(own)} type="button" role="radio" aria-checked={ownNote === own} aria-pressed={ownNote === own} onClick={() => setOwnNote(own)}>
+              {!own ? draft.target.trim() ? t("tasks.asLineIn", "A line in a note") : t("tasks.asLine", "A line in today’s note")
+                : objects ? t("tasks.asObject", "An object") : t("tasks.asNote", "A note of its own")}</button>)}
+          </div>
+        </fieldset>}
+        {choosesNote && !(request.capture && ownNote) && <label className="task-form-field"><span>{t("tasks.newTarget", "Note")}</span>
           <input list="task-notes" value={draft.target} disabled={saving} placeholder={t("tasks.newTargetHint", "Today’s daily note")}
             onChange={(event) => change({ target: event.currentTarget.value })} />
           <datalist id="task-notes">{paths.slice(0, 2000).map((path) => <option key={path} value={path} />)}</datalist></label>}
+        {request.capture?.rest && <div className="inbox-rest"><b>{ownNote ? t("tasks.restInNote", "Goes into the task’s own note") : t("tasks.restUnder", "Goes under the task, indented")}</b>
+          <p>{request.capture.rest}</p></div>}
         {task && <div className="task-form-object"><Icon name="objects" />
           <span>{task.object ? t("tasks.isObject", "This task is an object with a page of its own.") : t("tasks.isLine", "This task is a line in {note}.", { note: noteName(task.path) })}</span>
           {task.object ? <button type="button" className="secondary" onClick={() => { close(); store.open(task); }}>{t("tasks.openPage", "Open")}</button>

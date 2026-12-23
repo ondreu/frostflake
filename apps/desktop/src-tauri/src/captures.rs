@@ -611,7 +611,7 @@ fn save(
         .chain(cut_short)
         .collect::<Vec<_>>()
         .join("\n\n");
-    let write = |now: Option<&str>| vault.capture_note("Inbox", &title, &body, "mobile", now, &[]);
+    let write = |now: Option<&str>| vault.capture_note(None, &title, &body, "mobile", now, &[]);
     let receipt = match write(Some(&entry.created)) {
         // A clock Rust cannot read must not keep the capture out.
         Err(error) if error.code() == "invalid_now" => write(None),

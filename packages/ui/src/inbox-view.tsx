@@ -1,28 +1,33 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { writeProperty } from "./bases";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
-
-// An object notebook's Inbox (Convert, Append, Mark processed) loads on demand.
-const ObjectInbox = lazy(() => import("./object-dialogs").then((module) => ({ default: module.ObjectInbox })));
+import { Popover, MenuItem, boxOf } from "./base-popover";
 import { Icon } from "./icons";
 import { InboxCapture, InboxDays, InboxEmpty, InboxRow } from "./inbox-parts";
-import { afterMove, withDrawingSaved } from "./drawing-model";
+import { withDrawingSaved } from "./drawing-model";
 import { gatherInbox } from "./inbox-gather.ts";
+import { inboxActions, type InboxActions, type InboxSaid } from "./inbox-actions.ts";
+import { captureRest, captureTags, convertCapture, finishCapture, inboxDone } from "./inbox-finish.ts";
+import type { Box } from "./menu-anchor.ts";
+import { useIsMobile } from "./mobile";
+import { useNotebook } from "./notebook-kind";
+import { doneWords } from "./rules-model.ts";
+import { openTaskDialog, TASKS_CHANGED_EVENT } from "./task-dialog.tsx";
 import { useGlideList } from "./use-glide-list";
 import { useNoteWords } from "./task-parts";
+import { useVaultRules, type RulesState } from "./use-rules.ts";
 import { t } from "./i18n";
-import {
-  inboxGroups, inboxNotes, patchedText, planProcess, type InboxGroup, type InboxNote,
-  type ProcessingMode,
-} from "./inbox-model";
-import { useDailySettings } from "./ai-daily";
+import { inboxGroups, inboxNotes, type InboxGroup, type InboxNote } from "./inbox-model";
 import { useSettings } from "./settings";
+import type { InboxDone } from "./host";
 
-// The Inbox view: the vault's captures (notes with an `inbox` source that
-// are not processed yet), grouped by source, newest first; see inbox-gather.ts.
-// Processing a capture applies the model's plan: a frontmatter edit through
-// writeProperty (one byte patch, planned by the core), or a move through
-// the host's move method when it has one.
+const MakeWindow = lazy(() => import("./inbox-convert").then((module) => ({ default: module.MakeWindow })));
+const AppendWindow = lazy(() => import("./inbox-convert").then((module) => ({ default: module.AppendWindow })));
+const ProcessedItems = lazy(() => import("./inbox-convert").then((module) => ({ default: module.ProcessedItems })));
+
+// The Inbox view of every vault: what its rule finds (without one, notes with
+// an `inbox` source that are not processed yet), by day, newest first; see
+// inbox-gather.ts. The check finishes a capture the way the settings say, and
+// a capture can become a task, a note or an object, or part of a note.
 
 type InboxState = {
   /** Null until the first load lands. */
@@ -61,64 +66,74 @@ function useInboxNotes(host: NoteHost, refresh: number, enabled: boolean): Inbox
   };
 }
 
-/** Applies the processing plan for one capture under its mode. */
-export function processInboxNote(
-  host: NoteHost,
-  note: { path: string },
-  processing: ProcessingMode,
-  folder: string,
-): Promise<{ path: string; processed: boolean }> {
-  // A drawing just drawn in is saved first.
-  return withDrawingSaved(note.path, async () => {
-    try {
-      const { path, processed } = await processSaved(host, note, processing, folder);
-      return { path, processed };
-    } catch (error) {
-      // Archiving moves the file and then marks it: it may have moved before it failed.
-      const plan = planProcess(note, processing, folder);
-      const there = (path: string) => host.readNote(path).then(() => true, () => false);
-      if (plan.kind !== "edit" && !(await there(note.path)) && await there(plan.newPath)) throw afterMove(error, plan.newPath);
-      throw error;
-    }
-  });
+const actionsOf = (host: NoteHost) => inboxActions(host, errorMessage);
+/** A drawing is not text: it can be finished and moved, not poured into a note. */
+const isDrawing = (path: string) => /\.excalidraw\.md$/i.test(path);
+
+/** Everything one can do with a capture, the same in the list and in the panel. */
+function useInbox(host: NoteHost, refresh: number): {
+  actions: InboxActions; rules: RulesState; done: InboxDone; objects: boolean;
+  finish: (note: InboxNote, how?: InboxDone) => void; toTask: (note: InboxNote) => void;
+} {
+  const { settings } = useSettings();
+  const objects = useNotebook() === "objects";
+  const rules = useVaultRules(host, refresh);
+  const actions = actionsOf(host);
+  const done = inboxDone(rules.rules, settings, objects);
+
+  function finish(note: InboxNote, how: InboxDone = done) {
+    const { title } = note;
+    void actions.run(note.path, () => withDrawingSaved(note.path, async () => {
+      const made = await finishCapture(host, note.path, how);
+      const said: InboxSaid = { undo: made.undo, undoes: t("inbox.undoProcess", "Undo process"), text: how.to === "trash" ? t("inbox.movedToTrash", "Moved {title} to Trash.", { title })
+        : how.to === "folder" ? t("inbox.movedTo", "Moved {title} to {folder}.", { title, folder: how.folder ?? "" })
+        : t("inbox.processedOne", "Processed {title}.", { title }) };
+      return { path: made.path, ...said };
+    }));
+  }
+
+  function toTask(note: InboxNote) {
+    void (async () => {
+      const { source } = await host.readNote(note.path);
+      const tags = captureTags((await host.properties(source)).properties ?? [], rules.rules);
+      openTaskDialog({
+        draft: { text: note.title, tags },
+        capture: {
+          rest: captureRest(source, note.title),
+          keep: (make) => actions.run(note.path, () => withDrawingSaved(note.path, async () => {
+            const made = await convertCapture(host, note.path, source, make);
+            const undo = async () => { await made.undo(); window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path: made.path } })); };
+            return { path: made.path, undo, undoes: t("inbox.undoConvert", "Undo convert"), open: made.path,
+              text: t("inbox.madeTask", "Made the task {title}. The capture is in Trash.", { title: note.title }) };
+          }), true),
+        },
+      });
+    })().catch((error) => actions.say({ text: errorMessage(error), problem: true }));
+  }
+  return { actions, rules, done, objects, finish, toTask };
 }
 
-async function processSaved(
-  host: NoteHost,
-  note: { path: string },
-  processing: ProcessingMode,
-  folder: string,
-): Promise<{ path: string; processed: boolean }> {
-  // The shared-core host methods plan the same acts (flag/replace/move/
-  // archive) with revision checks; use them when the host has them.
-  if (host.processInboxNote) {
-    const current = await host.readNote(note.path);
-    return host.processInboxNote(note.path, current.revision, processing, folder);
-  }
-  const plan = planProcess(note, processing, folder);
-  if (plan.kind === "edit") {
-    await writeProperty(host, note.path, plan.edit);
-    return { path: note.path, processed: true };
-  }
-  if (!host.moveNote) {
-    throw {
-      kind: "failed", code: "move_unavailable",
-      message: "This host cannot move notes yet, so the capture was not processed. Choose the Flag or Replace mode in Settings → Inbox.",
-    };
-  }
-  const current = await host.readNote(note.path);
-  await host.moveNote(note.path, current.revision, plan.newPath);
-  if (processing === "archive") {
-    await writeProperty(host, plan.newPath, { set: { processed: true } });
-  }
-  return { path: plan.newPath, processed: processing === "archive" };
-}
-
-/** What the check does under the setting, in words. */
-function processingLabel(mode: ProcessingMode, folder: string): string {
-  return mode === "move" ? t("inbox.doneMoves", "Moves to {folder}", { folder })
-    : mode === "archive" ? t("inbox.doneArchives", "Moves to {folder}, marked as processed", { folder })
-    : t("inbox.doneMarks", "Stays where it is, marked as processed");
+/** Task, or a note (an object, where notes have types). */
+function ConvertButton({ note, objects, busy, inbox, primary = false }: {
+  note: InboxNote; objects: boolean; busy: boolean; inbox: ReturnType<typeof useInbox>; primary?: boolean;
+}) {
+  const [at, setAt] = useState<Box | null>(null);
+  const phone = useIsMobile();
+  const choose = (run: () => void) => () => { setAt(null); run(); };
+  const two = (name: string, says: string) => <>{name}<small>{says}</small></>;
+  return <>
+    <button type="button" className={primary ? "primary" : "secondary"} disabled={busy} data-inbox-convert aria-haspopup="menu" aria-expanded={at !== null}
+      aria-label={t("inbox.convertOne", "Convert {title}", { title: note.title })} onClick={(event) => setAt(boxOf(event.currentTarget))}>
+      {t("inbox.convert", "Convert to")}<Icon name="down" /></button>
+    {at && <Popover label={t("inbox.convertTitle", "Convert “{title}”", { title: note.title })} anchor={at} sheet={phone} onClose={() => setAt(null)}>
+      <div className="inbox-convert-menu">
+        <MenuItem icon="tasks" label={two(t("inbox.convertTask", "Task…"), t("inbox.convertTaskHint", "Opens the task window with this name."))} onClick={choose(() => inbox.toTask(note))} />
+        <MenuItem icon={objects ? "objects" : "file"} onClick={choose(() => inbox.actions.ask({ kind: "make", note }))}
+          label={objects ? two(t("inbox.convertObject", "Object…"), t("inbox.convertObjectHint", "Pick a type and fill in its properties."))
+            : two(t("inbox.convertNote", "Note…"), t("inbox.convertNoteHint", "Give it a name, a folder and properties."))} />
+      </div>
+    </Popover>}
+  </>;
 }
 
 /** What the inbox looks like from outside the view: switched on, and how many captures wait (null until the first load). */
@@ -162,7 +177,7 @@ export function InboxNav({ count, current, onOpen }: {
 
 export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onOpen, onProcessed, objectTypes, inlineDetails }: {
   host: NoteHost;
-  /** An object notebook's types: its Inbox processes items into objects instead of today's modes. */
+  /** An object notebook's types, to convert to. */
   objectTypes?: ObjectType[] | null;
   canWrite: boolean;
   refresh: number;
@@ -175,14 +190,22 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
   onProcessed: () => void;
 }) {
   const { settings, open } = useSettings();
-  const [version, setVersion] = useState(0);
-  const [pending, setPending] = useState<string | null>(null);
-  const [status, setStatus] = useState("");
-  const [undo, setUndo] = useState<(() => Promise<void>) | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
-  const inbox = useInboxNotes(host, refresh + version, settings.inboxEnabled);
+  const { actions, rules, done, objects, finish, toTask } = useInbox(host, refresh);
+  const { pending, said, ask, version } = useSyncExternalStore(actions.subscribe, actions.read);
+  const inbox = useInboxNotes(host, refresh + version + rules.version, settings.inboxEnabled);
   const groups = inbox.groups;
   const glide = useGlideList(".inbox-day, .inbox-day > h3, .inbox-row, .inbox-empty");
+
+  // The panel beside the list can change it too: whoever did, the rest of the app hears it here.
+  const seen = useRef(version);
+  const changed = useRef(onProcessed);
+  changed.current = onProcessed;
+  useEffect(() => {
+    if (seen.current === version) return;
+    seen.current = version;
+    changed.current();
+  }, [version]);
 
   // A processed (or deleted) capture leaves the list; its selection goes with it.
   useEffect(() => {
@@ -192,73 +215,17 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
     }
   }, [groups, selectedPath, onSelect]);
 
-  async function process(note: InboxNote) {
-    setPending(note.path);
-    setStatus("");
-    try {
-      // Marking changes one line, so one click brings the exact earlier text back.
-      const marks = settings.inboxProcessing === "flag" || settings.inboxProcessing === "replace";
-      const before = marks ? await withDrawingSaved(note.path, () => host.readNote(note.path)) : null;
-      await processInboxNote(host, note, settings.inboxProcessing, settings.inboxFolder);
-      setStatus(t("inbox.processedOne", "Processed {title}.", { title: note.title }));
-      setUndo(null);
-      if (before) {
-        const written = await host.readNote(note.path).catch(() => null);
-        const plan = planProcess(note, settings.inboxProcessing, settings.inboxFolder);
-        const patch = plan.kind === "edit" ? await host.planPropertyEdit(before.source, plan.edit).catch(() => null) : null;
-        // Someone else may have written in between; then there is nothing safe to take back.
-        if (written && patch && written.source === patchedText(before.source, patch)) setUndo(() => async () => {
-          const { restore } = await import("./object-dialogs");
-          await restore(host, written, before.source);
-        });
-      }
-      setVersion((value) => value + 1);
-      onProcessed();
-    } catch (problem) {
-      setStatus(errorMessage(problem));
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function takeBack() {
-    if (!undo) return;
-    setPending("undo");
-    try {
-      await undo();
-      setUndo(null);
-      setStatus(t("inbox.undone", "Undone."));
-    } catch (problem) {
-      setStatus(errorMessage(problem));
-    } finally {
-      setPending(null);
-      setVersion((value) => value + 1);
-      onProcessed();
-    }
-  }
-
   async function saveCapture(text: string): Promise<boolean> {
     if (!host.captureNote) return false;
-    setStatus("");
-    try {
+    let saved = false;
+    await actions.run("capture", async (before) => {
       const first = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim().slice(0, 80);
-      const title = first || "Untitled capture";
       // A plain new note would get properties of its own and never show up here.
-      await host.captureNote({ title, body: text, source: "app" });
-      setStatus(t("inbox.saved", "Saved to the Inbox."));
-      setVersion((value) => value + 1);
-      onProcessed();
-      return true;
-    } catch (problem) {
-      setStatus(errorMessage(problem));
-      return false;
-    }
-  }
-
-  if (objectTypes && settings.inboxEnabled) {
-    return <Suspense fallback={<p role="status">{t("inbox.loading", "Loading…")}</p>}>
-      <ObjectInbox host={host} types={objectTypes} canWrite={canWrite} refresh={refresh} onOpen={onOpen} onProcessed={onProcessed} />
-    </Suspense>;
+      await host.captureNote!({ title: first || "Untitled capture", body: text, source: "app" });
+      saved = true;
+      return { text: t("inbox.saved", "Saved to the Inbox."), undo: before?.undo, undoes: before?.undoes };
+    });
+    return saved;
   }
 
   if (!settings.inboxEnabled) {
@@ -271,136 +238,76 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
   }
 
   const notes = groups ? inboxNotes(groups) : null;
-  const hint = processingLabel(settings.inboxProcessing, settings.inboxFolder || "Inbox/Processed");
+  const busy = pending !== null;
+  const hint = doneWords(done);
+  const chosen = inlineDetails ? opened : selectedPath;
+  const select = (note: InboxNote) => { if (inlineDetails) setOpened(opened === note.path ? null : note.path); else onSelect(note); };
+  const problem = inbox.error || rules.problem;
   return (
-    <section className="inbox-view" aria-label="Inbox" ref={glide}>
+    <section className={`inbox-view${objects ? " object-inbox" : ""}`} aria-label={t("workspace.inbox", "Inbox")} ref={glide}>
       <header className="inbox-head">
         <h2>{t("workspace.inbox", "Inbox")}</h2>
-        <p className="inbox-sub">{notes ? notes.length > 0 && t("inbox.waiting", "{count} to process", { count: notes.length }) : t("inbox.loading", "Loading…")}</p>
+        <p className="inbox-sub">{notes ? notes.length > 0 && t("inbox.waiting", "{count} to process", { count: notes.length }) : !problem && t("inbox.loading", "Loading…")}</p>
       </header>
-      {canWrite && host.captureNote && <InboxCapture host={host} busy={pending !== null} onSave={saveCapture} />}
-      <div className="inbox-status"><p role="status">{status || inbox.error}</p>
-        {undo && <button type="button" className="ghost" data-inbox-undo disabled={pending !== null} onClick={() => void takeBack()}>
-          <Icon name="undo" />{t("inbox.undoProcess", "Undo process")}</button>}
+      {canWrite && host.captureNote && <InboxCapture host={host} busy={busy} onSave={saveCapture} />}
+      <div className="inbox-status" data-said={said ? "" : undefined}><p role="status">{said?.text || problem}</p>
+        {said?.open && <button type="button" className="link" data-inbox-made onClick={() => onOpen(said.open!)}>{t("inbox.openMade", "Open")}</button>}
+        {said?.undo && <button type="button" className="ghost" data-inbox-undo disabled={busy} onClick={() => void actions.undo(t("inbox.undone", "Undone."))}>
+          <Icon name="undo" />{said.undoes ?? t("common.undo", "Undo")}</button>}
+        {!said && problem && <button type="button" className="secondary" onClick={() => open("inbox")}>{t("inbox.settings", "Inbox settings")}</button>}
       </div>
-      {notes && notes.length === 0 && <InboxEmpty />}
+      {notes && notes.length === 0 && !problem && <InboxEmpty />}
       <InboxDays items={notes ?? []} label={t("inbox.toProcess", "To process")} row={(note, when) => (
         <InboxRow key={note.path} leaving={pending === note.path} path={note.path} title={note.title} excerpt={note.excerpt} source={note.source} created={note.created} when={when}
-          selected={note.path === (inlineDetails ? opened : selectedPath)} busy={pending !== null}
+          selected={note.path === chosen} busy={busy}
           doneLabel={t("inbox.processOne", "Process {title}", { title: note.title })} doneHint={hint}
-          onDone={canWrite ? () => void process(note) : undefined}
-          onOpen={() => onOpen(note.path)} onSelect={() => { if (inlineDetails) setOpened(opened === note.path ? null : note.path); else onSelect(note); }}
-          actions={canWrite && <button type="button" className="ghost" aria-label={t("inbox.moreFor", "More for {title}", { title: note.title })}
-            aria-expanded={note.path === (inlineDetails ? opened : selectedPath)}
-            onClick={() => { if (inlineDetails) setOpened(opened === note.path ? null : note.path); else onSelect(note); }}>{t("inbox.more", "More…")}</button>}
-          />
+          onDone={canWrite ? () => finish(note) : undefined}
+          onOpen={() => onOpen(note.path)} onSelect={() => select(note)}
+          actions={canWrite && <>
+            {!isDrawing(note.path) && <>
+              <ConvertButton note={note} objects={objects} busy={busy} inbox={{ actions, rules, done, objects, finish, toTask }} />
+              <button type="button" className="secondary" disabled={busy} data-inbox-append aria-label={t("inbox.appendOne", "Append {title} to a note", { title: note.title })}
+                onClick={() => actions.ask({ kind: "append", note })}>{t("inbox.append", "Append to…")}</button></>}
+            <button type="button" className="icobtn" aria-label={t("inbox.moreFor", "More for {title}", { title: note.title })} title={t("inbox.more", "More")}
+              aria-expanded={note.path === chosen} onClick={() => select(note)}><Icon name="dots" /></button>
+          </>} />
       )} />
+      {objects && <Suspense fallback={null}><ProcessedItems host={host} refresh={`${refresh} ${version}`} onOpen={onOpen} /></Suspense>}
       {inlineDetails && notes?.some((note) => note.path === opened) && <div className="inbox-sheet">
-        <InboxDetails host={host} note={notes.find((note) => note.path === opened)!} canWrite={canWrite} onOpen={onOpen}
-          onProcessed={() => { setOpened(null); setVersion((value) => value + 1); onProcessed(); }} onClose={() => setOpened(null)} />
+        <InboxDetails host={host} note={notes.find((note) => note.path === opened)!} canWrite={canWrite} onOpen={onOpen} onClose={() => setOpened(null)} />
       </div>}
+      {ask && <Suspense fallback={null}>
+        {ask.kind === "make" ? <MakeWindow key={ask.note.path} host={host} note={ask.note} types={objects ? objectTypes ?? [] : null} rules={rules.rules} actions={actions} onClose={() => actions.ask(null)} />
+          : <AppendWindow key={ask.note.path} host={host} note={ask.note} objects={objects} actions={actions} onClose={() => actions.ask(null)} />}
+      </Suspense>}
     </section>
   );
 }
 
 /** The context panel for the selected capture (the Tasks view's TaskDetails place). */
-export function InboxDetails({ host, note, canWrite, onOpen, onProcessed, onClose }: {
+export function InboxDetails({ host, note, canWrite, onOpen, onClose }: {
   host: NoteHost;
   note: InboxNote;
   canWrite: boolean;
   onOpen: (path: string) => void;
-  onProcessed: () => void;
   /** Where it opened over the list. */
   onClose?: () => void;
 }) {
   const { settings } = useSettings();
-  const daily = useDailySettings();
-  const [pending, setPending] = useState<string | null>(null);
-  const [status, setStatus] = useState("");
+  const inbox = useInbox(host, 0);
+  const { actions, done, finish } = inbox;
+  const { pending } = useSyncExternalStore(actions.subscribe, actions.read);
   const [folder, setFolder] = useState("");
-  const [taskText, setTaskText] = useState("");
-  const [targetPath, setTargetPath] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
-
-  async function act(kind: string, run: () => Promise<{ path: string; processed: boolean }>, done: string) {
-    setPending(kind);
-    setStatus("");
-    try {
-      const receipt = await run();
-      setStatus(done);
-      void receipt;
-      onProcessed();
-    } catch (problem) {
-      setStatus(errorMessage(problem));
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function process() {
-    await act("process", () => processInboxNote(host, note, settings.inboxProcessing, settings.inboxFolder), `Processed ${note.title}.`);
-  }
-
-  async function fileInto() {
-    const target = folder.trim() || settings.inboxFolder;
-    await act("file", () => processInboxNote(host, note, "move", target), `Filed in ${folder.trim() || settings.inboxFolder || "Inbox/Processed"}.`);
-  }
-
-  async function turnIntoTask() {
-    await act("task", () => withDrawingSaved(note.path, async () => {
-      const text = taskText.trim() || note.preview;
-      if (!text) throw { kind: "failed", code: "empty_capture_body", message: "This capture has no line to turn into a task." };
-      // Capture-to-task is a UI daily write: it passes the settings the
-      // Daily view uses, never the vault's detected convention silently.
-      const effective = daily;
-      if (host.turnCaptureIntoTask) {
-        const current = await host.readNote(note.path);
-        return host.turnCaptureIntoTask(note.path, current.revision, undefined, effective);
-      }
-      await host.addTask!(text, undefined, effective);
-      const current = await host.readNote(note.path);
-      const patch = await host.planPropertyEdit(current.source, { set: { processed: true } });
-      if (patch) await host.editNote({ path: note.path, revision: current.revision, patches: [patch] });
-      return { path: note.path, processed: true };
-    }), "Task added to today’s daily note.");
-  }
-
-  async function moveIntoNote() {
-    if (!targetPath) return;
-    await act("move", () => withDrawingSaved(note.path, async () => {
-      if (host.moveCaptureIntoNote) {
-        const current = await host.readNote(note.path);
-        return host.moveCaptureIntoNote(note.path, current.revision, targetPath);
-      }
-      const target = await host.readNote(targetPath);
-      const capture = await host.readNote(note.path);
-      const { appendCaptureBody } = await import("./inbox-model");
-      const replacement = appendCaptureBody(target.source, capture.source);
-      const startByte = new TextEncoder().encode(target.source).length;
-      await host.editNote({ path: targetPath, revision: target.revision, patches: [{ startByte, endByte: startByte, replacement }] });
-      const patch = await host.planPropertyEdit(capture.source, { set: { processed: true } });
-      if (patch) await host.editNote({ path: note.path, revision: capture.revision, patches: [patch] });
-      return { path: note.path, processed: true };
-    }), `Moved into ${targetPath}.`);
-  }
-
-  async function archive() {
-    await act("archive", () => processInboxNote(host, note, "archive", settings.inboxFolder), "Archived.");
-  }
-
-  useEffect(() => {
-    setTaskText(note.preview);
-    setFolder("");
-    setTargetPath("");
-    setStatus("");
-    if (!host.listPaths) return;
-    let live = true;
-    void host.listPaths().then((items) => { if (live) setPaths(items.filter((path) => /\.md$/i.test(path))); }, () => {});
-    return () => { live = false; };
-  }, [host, note.path, note.preview]);
-
-  const canAct = canWrite && !!host.processInboxNote;
+  const [folders, setFolders] = useState<string[]>([]);
   const words = useNoteWords();
+  const busy = pending !== null;
+  const usual = settings.inboxFolder.trim() || "Inbox/Processed";
+  useEffect(() => {
+    setFolder("");
+    let live = true;
+    void host.listPaths().then((paths) => { if (live) setFolders([...new Set(paths.filter((path) => path.includes("/") && !path.startsWith(".")).map((path) => path.slice(0, path.lastIndexOf("/"))))].sort()); }, () => {});
+    return () => { live = false; };
+  }, [host, note.path]);
 
   return (
     <>
@@ -411,49 +318,32 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed, onClos
         <p className="ctx-path">{note.path}</p>
         <div className="actions">
           {canWrite && (
-            <button type="button" className="primary" disabled={pending !== null} title={processingLabel(settings.inboxProcessing, settings.inboxFolder || "Inbox/Processed")}
-              onClick={() => void process()}>
-              <Icon name="check" />{pending === "process" ? t("inbox.processing", "Processing…") : t("inbox.process", "Process")}
+            <button type="button" className="primary" disabled={busy} title={doneWords(done)} onClick={() => finish(note)}>
+              <Icon name="check" />{pending === note.path ? t("inbox.processing", "Processing…") : t("inbox.process", "Process")}
             </button>
           )}
           <button type="button" className="secondary" onClick={() => onOpen(note.path)}>{t("inbox.openNote", "Open note")}</button>
         </div>
       </section>
-      <section className="ctx-section inbox-choices" role="group" aria-label="Capture details">
-        {canAct && (
-          <>
-            <h4>{t("inbox.orTask", "Make it a task")}</h4>
-            <div className="inbox-choice">
-              <input aria-label={t("inbox.taskText", "Task text")} value={taskText}
-                disabled={pending !== null} onChange={(event) => setTaskText(event.currentTarget.value)} />
-              <button type="button" className="secondary" aria-label={t("inbox.turnIntoTask", "Turn into a task")} disabled={pending !== null || !taskText.trim()} onClick={() => void turnIntoTask()}>
-                {pending === "task" ? t("inbox.adding", "Adding…") : t("inbox.addTask", "Add")}
-              </button>
-            </div>
-            <h4>{t("inbox.orNote", "Add it to a note")}</h4>
-            <div className="inbox-choice">
-              <input list="inbox-notes" aria-label={t("inbox.moveInto", "Move into note")} value={targetPath} placeholder={t("inbox.chooseNote", "Choose a note…")}
-                disabled={pending !== null} onChange={(event) => setTargetPath(event.currentTarget.value)} />
-              <datalist id="inbox-notes">{paths.filter((path) => path !== note.path).map((path) => <option key={path} value={path} />)}</datalist>
-              <button type="button" className="secondary" aria-label={t("inbox.moveIntoNote", "Move into note")} disabled={pending !== null || targetPath === note.path || !paths.includes(targetPath)} onClick={() => void moveIntoNote()}>
-                {pending === "move" ? t("inbox.adding", "Adding…") : t("inbox.addTask", "Add")}
-              </button>
-            </div>
-            <h4>{t("inbox.orFolder", "Put it in a folder")}</h4>
-            <div className="inbox-choice">
-              <input aria-label={t("inbox.fileFolder", "File into folder")} value={folder} placeholder={settings.inboxFolder || "Inbox/Processed"}
-                disabled={pending !== null} onChange={(event) => setFolder(event.currentTarget.value)} />
-              <button type="button" className="secondary" disabled={pending !== null} onClick={() => void fileInto()}>
-                {pending === "file" ? t("inbox.filing", "Moving…") : t("inbox.file", "Move")}
-              </button>
-            </div>
-            <button type="button" className="ghost" disabled={pending !== null} onClick={() => void archive()}>
-              {pending === "archive" ? t("inbox.archiving", "Archiving…") : t("inbox.archive", "Archive")}
-            </button>
-          </>
-        )}
-        {status && <p role="status">{status}</p>}
-      </section>
+      {canWrite && <section className="ctx-section inbox-choices" role="group" aria-label="Capture details">
+        {!isDrawing(note.path) && <>
+          <h4>{t("inbox.orUse", "Make something of it")}</h4>
+          <div className="inbox-choice">
+            <ConvertButton note={note} objects={inbox.objects} busy={busy} inbox={inbox} />
+            <button type="button" className="secondary" disabled={busy} onClick={() => actions.ask({ kind: "append", note })}>{t("inbox.append", "Append to…")}</button>
+          </div></>}
+        <h4>{t("inbox.orFolder", "Put it in a folder")}</h4>
+        <form className="inbox-choice" onSubmit={(event) => { event.preventDefault(); finish(note, { to: "folder", folder: folder.trim() || usual }); }}>
+          <input list="inbox-folders" aria-label={t("inbox.fileFolder", "File into folder")} value={folder} placeholder={usual}
+            disabled={busy} onChange={(event) => setFolder(event.currentTarget.value)} />
+          <datalist id="inbox-folders">{folders.map((path) => <option key={path} value={path} />)}</datalist>
+          <button type="submit" className="secondary" disabled={busy}>{t("inbox.file", "Move")}</button>
+        </form>
+        <button type="button" className="ghost" disabled={busy} title={t("inbox.archiveHint", "Marks it as processed and moves it to {folder}", { folder: usual })}
+          onClick={() => finish(note, { to: "folder", folder: usual, set: { property: "processed", value: "true" } })}>
+          {t("inbox.archive", "Archive")}
+        </button>
+      </section>}
     </>
   );
 }
@@ -527,17 +417,16 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
 }
 
 /** The context panel while no capture is selected: what the view is and where its settings live. */
-export function InboxSummary() {
-  const { settings, open } = useSettings();
+export function InboxSummary({ host }: { host: NoteHost }) {
+  const { open } = useSettings();
+  const { done, objects } = useInbox(host, 0);
   return (
-    <>
-      <section className="ctx-card" aria-label="Inbox view">
-        <h3>{t("workspace.inbox", "Inbox")}</h3>
-        <p>{t("inbox.summary", "Pick a capture to make it a task, add it to a note or put it in a folder.")}</p>
-        <dl className="inbox-summary"><dt>{t("inbox.whenDone", "When you check one off")}</dt>
-          <dd>{processingLabel(settings.inboxProcessing, settings.inboxFolder || "Inbox/Processed")}</dd></dl>
-        <button type="button" className="secondary" onClick={() => open("inbox")}>{t("inbox.settings", "Inbox settings")}</button>
-      </section>
-    </>
+    <section className="ctx-card" aria-label="Inbox view">
+      <h3>{t("workspace.inbox", "Inbox")}</h3>
+      <p>{objects ? t("inbox.summaryObjects", "Make each capture a task or an object, add it to one, or check it off.")
+        : t("inbox.summary", "Make each capture a task or a note, add it to a note, or check it off.")}</p>
+      <dl className="inbox-summary"><dt>{t("inbox.whenDone", "When you check one off")}</dt><dd>{doneWords(done)}</dd></dl>
+      <button type="button" className="secondary" onClick={() => open("inbox")}>{t("inbox.settings", "Inbox settings")}</button>
+    </section>
   );
 }

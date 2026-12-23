@@ -1,0 +1,266 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import type { Json, NoteHost, ObjectProperty, ObjectType, VaultRules } from "./host";
+import { t } from "./i18n";
+import { Icon, iconFor } from "./icons";
+import { appendCapture, captureRest, captureTags, convertCapture, fillNote, typedValue, type Undo } from "./inbox-finish.ts";
+import type { InboxActions } from "./inbox-actions.ts";
+import { inboxOrder, objectFileTitle, wikilink, type InboxItem } from "./object-shell-model.ts";
+import { captureExcerpt, inboxTitle, type InboxNote } from "./inbox-model.ts";
+import { objectErrorMessage } from "./objects-model.ts";
+import { InboxDays, InboxRow } from "./inbox-parts";
+import { usePhoneLayer } from "./phone-sheet";
+import { Toggle } from "./settings";
+import { TemplatePicker, useTemplates } from "./templates";
+import { withDrawingSaved } from "./drawing-model";
+
+// The windows over the Inbox: make a note (or, in an object notebook, an
+// object) of a capture, and add one to a note. Loaded when first needed.
+
+function Window({ label, busy, onClose, onSubmit, children }: {
+  label: string; busy: boolean; onClose: () => void; onSubmit?: () => void; children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  usePhoneLayer(true, () => onClose());
+  useEffect(() => {
+    const trigger = document.activeElement;
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+    return () => { element?.close(); if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true }); };
+  }, []);
+  return <dialog ref={dialog} className="task-dialog inbox-window" aria-label={label}
+    onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+    <form className="task-form" onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}>
+      <span className="sheet-grip" aria-hidden="true" />{children}
+    </form>
+  </dialog>;
+}
+
+type Extra = { key: string; value: string };
+
+/** Names a note or an object, fills in its properties, and makes it. The capture's text becomes its text. */
+export function MakeWindow({ host, note, types, rules, actions, onClose }: {
+  host: NoteHost; note: InboxNote; rules: VaultRules | null; actions: InboxActions; onClose: () => void;
+  /** An object notebook's types; without them it makes a plain note. */
+  types: ObjectType[] | null;
+}) {
+  const usable = (types ?? []).filter(({ name }) => !["Inbox item", "File", "Task", "Daily"].includes(name));
+  const [typeName, setTypeName] = useState(usable.find(({ name }) => name === "Note")?.name ?? usable[0]?.name ?? "");
+  const type = types ? usable.find(({ name }) => name === typeName) : undefined;
+  const [name, setName] = useState(note.title);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [extras, setExtras] = useState<Extra[]>([]);
+  const [folder, setFolder] = useState("");
+  const [template, setTemplate] = useState("");
+  const [paths, setPaths] = useState<string[]>([]);
+  const [rest, setRest] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const templates = useTemplates(host);
+  const id = useId();
+  useEffect(() => {
+    let live = true;
+    host.listPaths().then((all) => { if (live) setPaths(all); }, () => {});
+    host.readNote(note.path).then(({ source }) => { if (live) setRest(captureRest(source, note.title)); }, () => {});
+    return () => { live = false; };
+  }, [host, note.path, note.title]);
+  const folders = [...new Set(paths.flatMap((path) => path.split("/").slice(1).map((_, index) => path.split("/").slice(0, index + 1).join("/"))))]
+    .filter((path) => !path.startsWith(".")).sort();
+
+  async function make() {
+    if (busy || !name.trim() || (types && !type)) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      await actions.run(note.path, () => withDrawingSaved(note.path, async () => {
+        const capture = await host.readNote(note.path);
+        const tags = captureTags((await host.properties(capture.source)).properties ?? [], rules);
+        const body = captureRest(capture.source, note.title);
+        const title = name.trim();
+        const made = await convertCapture(host, note.path, capture.source, async () => {
+          if (type) {
+            const properties = Object.fromEntries(type.properties.flatMap(({ key, auto }) => (!auto && values[key]?.trim() ? [[key, values[key].trim()]] : [])));
+            const { path } = await host.createObject!({ type: type.name, title, properties });
+            return fillNote(host, path, { body, tags });
+          }
+          const { path } = await host.createNote!({ title, folder, templatePath: template || undefined });
+          const set: Record<string, Json> = {};
+          for (const { key, value } of extras) if (key.trim()) set[key.trim()] = typedValue(value);
+          return fillNote(host, path, { body, set, tags });
+        });
+        return { path: made.path, undo: made.undo, undoes: t("inbox.undoConvert", "Undo convert"), open: made.path,
+          text: type ? t("inbox.madeObject", "Made the {type} {title}. The capture is in Trash.", { type: type.name, title })
+            : t("inbox.madeNote", "Made the note {title}. The capture is in Trash.", { title }) };
+      }), true);
+      onClose();
+    } catch (error) {
+      setProblem(objectErrorMessage(error));
+      setBusy(false);
+    }
+  }
+
+  const label = types ? t("inbox.toObject", "Convert to an object") : t("inbox.toNote", "Convert to a note");
+  return <Window label={label} busy={busy} onClose={onClose} onSubmit={() => void make()}>
+    <header>
+      <textarea className="task-form-title" autoFocus rows={1} required aria-label={t("inbox.makeName", "Name")} value={name} disabled={busy}
+        onChange={(event) => setName(event.currentTarget.value.replace(/\n/g, " "))}
+        onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void make(); } }} />
+      <button type="button" className="icobtn" aria-label={t("common.close", "Close")} disabled={busy} onClick={onClose}><Icon name="x" /></button>
+    </header>
+    {types && <fieldset disabled={busy}>
+      <legend>{t("inbox.makeType", "Type")}</legend>
+      <div className="inbox-types" role="radiogroup" aria-label={t("inbox.makeType", "Type")}>
+        {usable.map((one) => <button key={one.name} type="button" role="radio" aria-checked={one.name === typeName} aria-pressed={one.name === typeName}
+          onClick={() => setTypeName(one.name)}><Icon name={iconFor(one.icon)} />{one.name}</button>)}
+      </div>
+    </fieldset>}
+    {type && type.properties.some(({ auto }) => !auto) && <div className="task-form-grid">
+      {type.properties.filter(({ auto }) => !auto).map((property) => <PropertyField key={`${type.name} ${property.key}`} property={property} busy={busy}
+        value={values[property.key] ?? ""} onChange={(value) => setValues((all) => ({ ...all, [property.key]: value }))}
+        links={property.kind === "link" ? linksOf(paths, types?.find(({ name: other }) => other === property.target)) : []} />)}
+    </div>}
+    {!types && <>
+      <div className="task-form-grid">
+        <label className="task-form-field"><span>{t("note.folder", "Folder")}</span>
+          <select value={folder} disabled={busy} onChange={(event) => setFolder(event.currentTarget.value)}>
+            <option value="">{t("note.vaultRoot", "Main notebook")}</option>
+            {folders.map((path) => <option key={path}>{path}</option>)}
+          </select></label>
+        {!!templates?.templates.length && <div className="task-form-field inbox-template"><TemplatePicker list={templates} value={template} disabled={busy} onChange={setTemplate} /></div>}
+      </div>
+      <fieldset disabled={busy}>
+        <legend>{t("inbox.makeProperties", "Properties")}</legend>
+        {extras.map((extra, index) => <div className="inbox-extra" key={index}>
+          <input aria-label={t("inbox.propertyName", "Property {number}", { number: index + 1 })} placeholder={t("rules.propertyHint", "name")} value={extra.key}
+            autoFocus onChange={(event) => { const key = event.currentTarget.value; setExtras((all) => all.map((one, at) => (at === index ? { ...one, key } : one))); }} />
+          <input aria-label={t("inbox.propertyValue", "Value {number}", { number: index + 1 })} placeholder={t("rules.valueHint", "value")} value={extra.value}
+            onChange={(event) => { const { value } = event.currentTarget; setExtras((all) => all.map((one, at) => (at === index ? { ...one, value } : one))); }} />
+          <button type="button" className="icobtn" aria-label={t("inbox.propertyRemove", "Remove property {number}", { number: index + 1 })}
+            onClick={() => setExtras((all) => all.filter((_, at) => at !== index))}><Icon name="x" /></button>
+        </div>)}
+        <button type="button" className="ghost inbox-extra-add" onClick={() => setExtras((all) => [...all, { key: "", value: "" }])}>
+          <Icon name="plus" />{t("inbox.propertyAdd", "Add a property")}</button>
+      </fieldset>
+    </>}
+    {rest && <CaptureText id={id} label={t("inbox.goesIntoNote", "Goes into the note")} text={rest} />}
+    {problem && <p role="alert" className="tproblem">{problem}</p>}
+    <footer>
+      <span className="grow" />
+      <button type="button" className="secondary" disabled={busy} onClick={onClose}>{t("common.cancel", "Cancel")}</button>
+      <button type="submit" disabled={busy || !name.trim() || (!!types && !type)}>{busy ? t("common.saving", "Saving…")
+        : type ? t("inbox.makeObject", "Make the {type}", { type: type.name }) : t("inbox.makeNote", "Make the note")}</button>
+    </footer>
+  </Window>;
+}
+
+export function CaptureText({ id, label, text }: { id?: string; label: string; text: string }) {
+  return <div className="inbox-rest" id={id}><b>{label}</b><p>{text}</p></div>;
+}
+
+const linksOf = (paths: string[], target?: ObjectType): string[] => paths
+  .filter((path) => /\.md$/i.test(path) && !path.startsWith("Templates/") && (!target?.folder || path.startsWith(`${target.folder}/`))).slice(0, 2000);
+
+/** One property of the new object, asked for in its own kind. */
+function PropertyField({ property: { key, kind, choices, stars }, value, busy, links, onChange }: {
+  property: ObjectProperty; value: string; busy: boolean; links: string[]; onChange: (value: string) => void;
+}) {
+  const id = useId();
+  if (kind === "checkbox") return <div className="task-form-field"><span>{key}</span>
+    <div className="inbox-toggle"><Toggle label={key} on={value === "true"} onChange={(on) => onChange(String(on))} /></div></div>;
+  return <label className="task-form-field"><span>{key}</span>
+    {choices?.length && kind === "text" ? <select value={value} disabled={busy} onChange={(event) => onChange(event.currentTarget.value)}>
+      <option value="">{t("inbox.empty", "Empty")}</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select>
+    : kind === "link" ? <><input list={id} disabled={busy} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
+      onChange={(event) => { const typed = event.currentTarget.value.trim(); onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed)); }} />
+      <datalist id={id}>{links.map((path) => <option key={path} value={path.replace(/\.md$/i, "")} />)}</datalist></>
+    : <input type={kind === "date" ? "date" : kind === "number" ? "number" : "text"} step="any" min={stars ? 0 : undefined} max={stars} disabled={busy} value={value}
+      placeholder={kind === "list" ? t("inbox.listHint", "One, two, three") : t("inbox.empty", "Empty")} onChange={(event) => onChange(event.currentTarget.value)} />}
+  </label>;
+}
+
+/** Finds the note a capture is added to. */
+export function AppendWindow({ host, note, objects, actions, onClose }: {
+  host: NoteHost; note: InboxNote; objects: boolean; actions: InboxActions; onClose: () => void;
+}) {
+  const [paths, setPaths] = useState<string[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    let live = true;
+    host.listPaths().then((all) => {
+      if (live) setPaths(all.filter((path) => /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path)
+        && !path.startsWith("Templates/") && path !== note.path && !path.split("/").some((part) => part.startsWith("."))));
+    }, () => { if (live) setPaths([]); });
+    return () => { live = false; };
+  }, [host, note.path]);
+  const words = query.trim().toLowerCase();
+  const shown = (paths ?? []).filter((path) => !words || path.toLowerCase().includes(words)).slice(0, 50);
+
+  async function pick(target: string) {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      await actions.run(note.path, () => withDrawingSaved(note.path, async () => {
+        const { source } = await host.readNote(note.path);
+        const made = await convertCapture(host, note.path, source, () => appendCapture(host, source, target, objects ? new Date() : null));
+        return { path: target, undo: made.undo, undoes: t("inbox.undoAppend", "Undo append"), open: target,
+          text: t("inbox.appended", "Added {title} to {target}. The capture is in Trash.", { title: note.title, target: objectFileTitle(target) }) };
+      }), true);
+      onClose();
+    } catch (error) {
+      setProblem(objectErrorMessage(error));
+      setBusy(false);
+    }
+  }
+
+  const find = objects ? t("inbox.appendSearch", "Find an object") : t("inbox.appendSearchNote", "Find a note");
+  return <Window label={t("inbox.appendTitle", "Append to…")} busy={busy} onClose={onClose}>
+    <header><h2>{t("inbox.appendName", "Add {title} to…", { title: note.title })}</h2>
+      <button type="button" className="icobtn" aria-label={t("common.close", "Close")} disabled={busy} onClick={onClose}><Icon name="x" /></button></header>
+    <input type="search" autoFocus aria-label={find} placeholder={find} value={query} onChange={(event) => setQuery(event.currentTarget.value)}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (words && shown[0]) void pick(shown[0]); } }} />
+    <ul className="inbox-targets" aria-label={find}>
+      {!paths && <li role="status">{t("inbox.loading", "Loading…")}</li>}
+      {paths && shown.length === 0 && <li role="status">{t("inbox.appendNone", "No note has this name.")}</li>}
+      {shown.map((path) => <li key={path}>
+        <button type="button" className="row" data-pick-path={path} disabled={busy} onClick={() => void pick(path)}>
+          <Icon name="file" /><span>{objectFileTitle(path)}</span><small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
+        </button>
+      </li>)}
+    </ul>
+    {problem && <p role="alert" className="tproblem">{problem}</p>}
+  </Window>;
+}
+
+/** An object notebook keeps the items marked as processed at hand, with where they went. */
+export function ProcessedItems({ host, refresh, onOpen }: { host: NoteHost; refresh: string; onOpen: (path: string) => void }) {
+  const [items, setItems] = useState<InboxItem[]>([]);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const found: Parameters<typeof inboxOrder>[0][number][] = [];
+      const paths = (await host.listPaths()).filter((path) => /^Inbox\/[^/]+\.md$/i.test(path));
+      await Promise.all(paths.map(async (path) => {
+        try {
+          const note = await host.readNote(path);
+          found.push({ path, properties: (await host.properties(note.source)).properties ?? [], preview: captureExcerpt(note.source, inboxTitle(path)) });
+        } catch { /* gone since it was listed */ }
+      }));
+      if (live) setItems(inboxOrder(found).processed);
+    })().catch(() => undefined);
+    return () => { live = false; };
+  }, [host, refresh]);
+  if (items.length === 0) return null;
+  return <details className="inbox-processed">
+    <summary>{t("inbox.processedCount", "Processed ({count})", { count: items.length })}</summary>
+    <InboxDays items={items} label={t("inbox.processed", "Processed")} row={(item, when) => (
+      <InboxRow key={item.path} done path={item.path} title={item.title} excerpt={item.preview} source={item.source} created={item.created} when={when}
+        onOpen={() => onOpen(item.path)}
+        extra={item.processedTo && <button type="button" className="link" onClick={() => onOpen(`${item.processedTo}.md`)}>
+          {t("inbox.wentTo", "Went to {title}", { title: objectFileTitle(item.processedTo) })}</button>} />
+    )} />
+  </details>;
+}
+
+export type { Undo };

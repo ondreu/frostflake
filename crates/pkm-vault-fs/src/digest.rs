@@ -1231,10 +1231,14 @@ impl Vault {
         sort_tasks(&mut done);
         sort_tasks(&mut overdue);
         sort_tasks(&mut upcoming);
-        let inbox_count = notes
-            .iter()
-            .filter(|note| note.path == "Inbox.md" || note.path.starts_with("Inbox/"))
-            .count();
+        let inbox_count = if self.rules()?.inbox.rule.is_some() {
+            self.inbox_entries()?.len()
+        } else {
+            notes
+                .iter()
+                .filter(|note| note.path == "Inbox.md" || note.path.starts_with("Inbox/"))
+                .count()
+        };
         Ok(WeeklyReview {
             range_start,
             range_end,

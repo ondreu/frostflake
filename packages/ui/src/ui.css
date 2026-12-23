@@ -816,7 +816,7 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .inbox-processed > summary { cursor: pointer; min-height: 28px; align-content: center; }
 .inbox-processed .inbox-day { margin-top: var(--space-3); }
 .inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); overflow: hidden; }
-.inbox-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--pad-tile); }
+.inbox-row { --inbox-check: 22px; display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--pad-tile); }
 .inbox-row + .inbox-row { border-top: 1px solid var(--color-border); }
 .inbox-row { transition: opacity var(--motion-normal) var(--ease-ui); }
 .inbox-row[data-leaving] { opacity: .35; }
@@ -850,17 +850,47 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .inbox-choices h4:first-child { margin-top: 0; }
 .inbox-choices .inbox-choice.inbox-choice { display: flex; gap: var(--space-2); }
 .inbox-choice input { flex: 1; width: auto; min-width: 0; }
+.inbox-status[data-said] { min-height: 40px; margin-block: 0; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius-card); background: var(--color-surface-2); color: var(--color-text); }
+.inbox-status > p { flex: 1; min-width: 0; }
+.inbox-status > button { flex: none; }
+/* Level with the check and the title, however tall the buttons are. */
+.inbox-actions { align-items: center; margin-block: calc((var(--inbox-check) - var(--control-height)) / 2); }
+.inbox-actions .secondary > .icon:last-child { width: 14px; height: 14px; }
+.inbox-convert-menu { display: grid; min-width: 260px; }
+.inbox-convert-menu .bv-item { align-items: flex-start; }
+.inbox-convert-menu .bv-item-label { white-space: normal; text-align: start; }
+.inbox-convert-menu small { display: block; margin-top: var(--space-1); color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 400; }
+/* What of a capture goes along, in the windows that make something of it. */
+.inbox-rest { padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--color-surface-2); font-size: var(--type-ui); }
+.inbox-rest b { display: block; margin-bottom: var(--space-1); color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 550; }
+.inbox-rest p { max-height: 7.5em; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox-window header h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--type-heading); overflow-wrap: anywhere; }
+.inbox-targets { display: grid; gap: var(--space-1); max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.inbox-targets .row { width: 100%; min-width: 0; }
+.inbox-targets .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inbox-actions > .icobtn .icon { stroke-width: 3; }
+.inbox-window .task-form-field :is(input, select) { width: 100%; min-width: 0; min-height: 38px; }
+.inbox-template label { display: grid; gap: var(--space-2); font-size: var(--type-meta); font-weight: 550; color: var(--color-text-muted); }
+.inbox-toggle { display: flex; align-items: center; min-height: 38px; }
+.inbox-types { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.inbox-types button { gap: var(--space-2); padding: 0 var(--space-4); border-radius: var(--radius-pill); background: var(--color-surface-2); color: var(--color-text-secondary); box-shadow: none; font-weight: 500; }
+.inbox-types button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.inbox-extra { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
+.inbox-extra-add { justify-self: start; }
 .inbox-choice button { flex: none; width: auto; }
 .inbox-choices > .ghost { margin-top: var(--space-3); }
+.inbox-summary.inbox-summary { display: block; }
 .inbox-summary dt { color: var(--color-text-muted); font-size: var(--type-meta); }
-.inbox-summary dd { margin: 0; }
+.inbox-summary dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .inbox-sheet {
   position: sticky; bottom: var(--space-2); display: grid; gap: var(--space-3); max-height: 62vh; overflow-y: auto; padding: var(--space-4);
   border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--elevation-popover);
 }
 @media (max-width: 640px) {
   .inbox-row { flex-wrap: wrap; }
-  .inbox-actions:has(> :nth-child(2)) { flex-basis: 100%; padding-inline-start: calc(var(--space-7) + var(--space-3)); }
+  .inbox-actions:has(> :nth-child(2)) { flex-basis: 100%; margin-block: 0; padding-inline-start: calc(var(--space-7) + var(--space-3)); }
+  .inbox-actions > .icobtn { margin-inline-start: auto; }
+  .inbox-window :is(input, select), .inbox-types button { min-height: 44px; font-size: .9375rem; }
   /* The phone's 44 px for every button would stretch the check and the title; both reach beyond what is seen instead. */
   .inbox-row .inbox-done.inbox-done { width: 22px; height: 22px; min-width: 0; min-height: 0; }
   .inbox-row .inbox-title.inbox-title { position: relative; min-height: 0; height: auto; }

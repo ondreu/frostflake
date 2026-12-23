@@ -8,13 +8,17 @@ import type { InboxCandidate } from "./inbox-model.ts";
 type Reader = Pick<NoteHost, "listPaths" | "readNote" | "properties" | "listInbox">;
 
 /** The notes that may be captures; without the host's own list, every note. */
-async function inboxPaths(host: Reader): Promise<string[]> {
+async function inboxPaths(host: Reader): Promise<{ path: string; listed?: InboxCandidate["listed"] }[]> {
   if (host.listInbox) {
     try {
-      return (await host.listInbox()).flatMap((group) => group.notes.map((note) => note.path));
-    } catch { /* Then each note is looked at. */ }
+      // The host knows the vault's own rule: what it lists is a capture.
+      return (await host.listInbox()).flatMap(({ source, notes }) => notes.map((note) => ({ path: note.path, listed: { source: note.source ?? source, created: note.created ?? "" } })));
+    } catch (error) {
+      // A rule nobody can read is not the usual one.
+      if ((error as { code?: string } | null)?.code === "invalid_rules") throw error;
+    }
   }
-  return (await host.listPaths()).filter((path) => /\.md$/i.test(path));
+  return (await host.listPaths()).filter((path) => /\.md$/i.test(path)).map((path) => ({ path }));
 }
 
 /** Reads pages of 16 notes at a time so a large vault does not flood the host. */
@@ -25,7 +29,7 @@ export async function gatherInbox(host: Reader): Promise<InboxCandidate[]> {
   const worker = async () => {
     while (next < paths.length) {
       const index = next++;
-      const path = paths[index];
+      const { path, listed } = paths[index];
       try {
         const note = await host.readNote(path);
         const properties = await host.properties(note.source);
@@ -33,6 +37,7 @@ export async function gatherInbox(host: Reader): Promise<InboxCandidate[]> {
           path,
           properties: properties.properties ?? [],
           source: note.source,
+          listed,
         };
       } catch {
         // Deleted since it was listed, or unreadable: not a capture to show.

@@ -384,7 +384,7 @@ fn every_way_to_make_a_note_fills_the_dates() {
         .unwrap();
     }
     let capture = vault
-        .capture_note("Inbox", "A thought", "Text", "phone", Some(NOW), &[])
+        .capture_note(None, "A thought", "Text", "phone", Some(NOW), &[])
         .unwrap();
     let source = book.text(&capture.path);
     assert_eq!(value(&source, "updated"), "2026-03-07T09:05:00+01:00");

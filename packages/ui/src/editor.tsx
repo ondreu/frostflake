@@ -139,6 +139,7 @@ export type EditorProps = {
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 // The canvas editor is its own chunk, loaded when a canvas opens.
+const InboxRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.InboxRules })));
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const ArtifactPage = lazy(() => import("./artifact-page"));
 const WorkbookView = lazy(() => import("./workbook-view"));
@@ -1856,10 +1857,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           })()}
           {inboxOn && inboxSelected && (
             <InboxDetails host={host} note={inboxSelected} canWrite={canWrite}
-              onOpen={(path) => void openPath(path)}
-              onProcessed={() => setFilesVersion((version) => version + 1)} />
+              onOpen={(path) => void openPath(path)} />
           )}
-          {inboxOn && !inboxSelected && !objectShell && <InboxSummary />}
+          {inboxOn && !inboxSelected && <InboxSummary host={host} />}
           {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
           {!noteShown && !shownAttachment && !beside && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
             <Icon name="file" />{activeTab.path || overlay
@@ -1889,7 +1889,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }] : []),
         ...(dailyEnabled ? [{
           id: "daily", name: "Daily notes", icon: "calendar" as const,
-          render: () => <DailySettingsSection host={host} />,
+          render: () => <DailySettingsSection host={host} canWrite={canWrite} onSaved={refreshFiles} />,
+        }] : []),
+        ...(host.vaultRules ? [{
+          id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" as const,
+          render: () => <Suspense fallback={null}><InboxRules host={host} canWrite={canWrite} onSaved={refreshFiles} /></Suspense>,
         }] : []),
         ...(objects.available ? [{
           id: "objects", name: "Objects", icon: "objects" as const,

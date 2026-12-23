@@ -26,3 +26,11 @@ test("without the list, or when it fails, each note is looked at", async () => {
     assert.deepEqual(reads, ["Inbox/A.md", "B.md", "C.md"]);
   }
 });
+
+test("what the vault's own rule finds is shown without an inbox property, and a rule nobody can read is said", async () => {
+  const { host: given } = host(async () => [{ source: "capture", notes: [{ path: "B.md", source: "capture", created: "2026-12-22" }] }]);
+  assert.deepEqual((await gatherInbox(given)).map(({ path, listed }) => [path, listed]), [["B.md", { source: "capture", created: "2026-12-22" }]]);
+  const broken = host(async () => { throw { kind: "failed", code: "invalid_rules", message: "no" }; });
+  await assert.rejects(gatherInbox(broken.host), { code: "invalid_rules" });
+  assert.deepEqual(broken.reads, [], "the usual rule is not used instead");
+});

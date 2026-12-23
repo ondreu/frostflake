@@ -268,68 +268,6 @@ export function propertyKeyProblem(key: string, existing: readonly string[], t: 
   return "";
 }
 
-// ---------- Type change mapping ----------
-
-export type MappingRow = { from: string; value: Json; to: string | null };
-export type MappingState = { mode: "map" | "template"; rows: MappingRow[] };
-
-const CAPTURE_KEYS = new Set(["type", "frostflake", "processed", "processed_to", "source", "inbox"]);
-
-/**
- * The starting mapping: each old property goes to the new type's property of
- * the same name, else it is dropped. `type` and the definition block are not
- * properties to map; an Inbox item's processing fields stay behind.
- */
-export function initialMapping(properties: readonly [string, Json][], destination: ObjectType): MappingState {
-  const keys = new Set(destination.properties.map((property) => property.key));
-  const rows = properties.filter(([key]) => !CAPTURE_KEYS.has(key))
-    .map(([from, value]) => ({ from, value, to: keys.has(from) ? from : null }));
-  return { mode: "map", rows };
-}
-
-/** Points one old property at a new one (or drops it); a destination taken by another row is freed there. */
-export function remap(state: MappingState, from: string, to: string | null): MappingState {
-  return {
-    ...state,
-    rows: state.rows.map((row) => row.from === from ? { ...row, to }
-      : to !== null && row.to === to ? { ...row, to: null } : row),
-  };
-}
-
-/** The core's mode for the mapping; a dropped property is named with null so the preview says so. */
-export function mappingMode(state: MappingState): TypeChangeMode {
-  if (state.mode === "template") return { mode: "template" };
-  return { mode: "map", mapping: Object.fromEntries(state.rows.map((row) => [row.from, row.to])) };
-}
-
-/** Kept and dropped counts for the dialog's summary line. */
-export function mappingCounts(state: MappingState): { kept: number; dropped: number } {
-  if (state.mode === "template") return { kept: 0, dropped: state.rows.length };
-  const kept = state.rows.filter((row) => row.to !== null).length;
-  return { kept, dropped: state.rows.length - kept };
-}
-
-/** A property value as text for `createObject`, which takes declared values as text. */
-export function valueText(value: Json): string {
-  if (value === null) return "";
-  if (Array.isArray(value)) return value.map((item) => valueText(item)).filter(Boolean).join(", ");
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
-
-/** The new object's property values from the mapping (only kept, non-empty values). */
-export function mappedProperties(state: MappingState, destination: ObjectType): Record<string, string> {
-  if (state.mode === "template") return {};
-  const declared = new Set(destination.properties.map((property: ObjectProperty) => property.key));
-  const out: Record<string, string> = {};
-  for (const row of state.rows) {
-    if (row.to === null || !declared.has(row.to)) continue;
-    const text = valueText(row.value);
-    if (text) out[row.to] = text;
-  }
-  return out;
-}
-
 // ---------- Object notebook Inbox ----------
 
 export type InboxItem = {
@@ -400,18 +338,6 @@ export function wikilink(path: string): string {
   return `[[${path.replace(/\.md$/i, "")}]]`;
 }
 
-export type InboxAction =
-  | { kind: "convert"; type: string }
-  | { kind: "append"; target: string }
-  | { kind: "processed" };
-
-export type InboxPlan = {
-  /** The item's properties after the action. */
-  mark: { set: Record<string, Json> };
-  /** For Append: the text added at the end of the target. */
-  append?: string;
-};
-
 /** The heading an appended capture goes under: the day it was appended. */
 export function appendHeading(day: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -428,43 +354,4 @@ export function appendText(target: string, body: string, day: Date): string {
   const lead = !target ? "" : target.endsWith("\n") ? eol : `${eol}${eol}`;
   const content = body.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "").split("\n").join(eol);
   return `${lead}${appendHeading(day)}${eol}${eol}${content}${content ? eol : ""}`;
-}
-
-/** The captured text added below a converted object's own body, keeping its line endings. */
-export function convertBodyText(target: string, body: string, title = ""): string {
-  const eol = target.includes("\r\n") ? "\r\n" : "\n";
-  let lines = body.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "").split("\n");
-  // The new object already opens with its own `# Title`: the capture's same heading is not repeated.
-  if (title && lines[0]?.replace(/^#\s+/, "").trim() === title.trim() && /^#\s/.test(lines[0])) {
-    lines = lines.slice(1);
-    while (lines.length && !lines[0].trim()) lines.shift();
-  }
-  const content = lines.join(eol);
-  if (!content.trim()) return "";
-  const lead = !target ? "" : target.endsWith("\n") ? eol : `${eol}${eol}`;
-  return `${lead}${content}${eol}`;
-}
-
-/** What each Inbox action does to the item (and, for Append, to the target). */
-export function planInboxAction(action: InboxAction, result: { path?: string; body?: string; target?: string; day?: Date } = {}): InboxPlan {
-  if (action.kind === "processed") return { mark: { set: { processed: true } } };
-  const to = action.kind === "append" ? action.target : result.path ?? "";
-  const mark = { set: { processed: true, processed_to: wikilink(to) } as Record<string, Json> };
-  if (action.kind === "append") {
-    return { mark, append: appendText(result.target ?? "", result.body ?? "", result.day ?? new Date()) };
-  }
-  return { mark };
-}
-
-/**
- * The patch that puts a note's earlier bytes back over its current text: one
- * whole-file replacement, applied only at the revision our own write left.
- */
-export function restorePatch(current: string, earlier: string): { startByte: number; endByte: number; replacement: string } {
-  return { startByte: 0, endByte: new TextEncoder().encode(current).length, replacement: earlier };
-}
-
-/** A title for the converted object: the item's title, else its first line. */
-export function convertTitle(item: { title: string; preview: string }): string {
-  return (item.title || item.preview || "Untitled").split(/\r?\n/)[0].slice(0, 120).trim() || "Untitled";
 }

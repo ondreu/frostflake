@@ -65,7 +65,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     const files = captures.map(([title, source, back, body]) => [`Inbox/${title}.md`, objects
       ? `---\ntype: Inbox item\nprocessed: false\nsource: ${source}\ncreated: ${day(back)}\n---\n\n${title}\n${body}\n`
       : `---\ninbox: ${source}\ncreated: ${day(back)}\n---\n\n# ${title}\n\n${body}\n`]);
-    if (!objects) files.push(["Projects/Garden.md", "# Garden\n\nPlans.\n"]);
+    files.push(["Projects/Garden.md", "# Garden\n\nPlans.\n"]);
     await page.evaluate(async ({ files, objects, today }) => {
       const encoder = new TextEncoder();
       const plan = objects ? await window.pkmSpike.core.seedPlan(today, true, false) : [];
@@ -118,17 +118,17 @@ async function run({ name, width, height, dark = false, objects = false }) {
     // The check processes, says so, and Undo brings back the exact text.
     const path = "Inbox/Idea for the garden.md";
     const before = await read(path);
-    const row = inbox.locator(`.inbox-row[data-path="${path}"]`);
-    await row.getByRole("button", { name: objects ? "Mark Idea for the garden as processed" : "Process Idea for the garden" }).click();
+    const row = inbox.locator(`ul[aria-label^="To process"] .inbox-row[data-path="${path}"]`);
+    await row.getByRole("button", { name: "Process Idea for the garden" }).click();
     await until("the processed mark", async () => /processed: true/.test(await read(path) ?? ""));
     await inbox.locator("[data-inbox-undo]").waitFor();
-    if (!objects) await row.waitFor({ state: "detached" });
+    await row.waitFor({ state: "detached" });
     await shot("processed");
     // Writing something down in between keeps that Undo, and it says what it undoes.
     await box.fill("In between");
     await inbox.getByRole("button", { name: "Save to Inbox" }).click();
     await inbox.locator(".inbox-row", { hasText: "In between" }).waitFor();
-    ok(/^Undo .*process/.test(await inbox.locator("[data-inbox-undo]").innerText()), `${name}: a new capture keeps the Undo before it`);
+    ok(/^Undo process/.test(await inbox.locator("[data-inbox-undo]").innerText()), `${name}: a new capture keeps the Undo before it`);
     await inbox.locator("[data-inbox-undo]").click();
     await inbox.getByText("Undone.").waitFor();
     assert.equal(await read(path), before, `${name}: Undo restores the exact text`); checks += 1;
@@ -139,8 +139,9 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await inbox.locator("[data-inbox-undo]").waitFor();
     const theirs = `${await read(path)}\nWritten elsewhere.\n`;
     await page.evaluate(async ([at, source]) => window.pkmSpike.store.put(at, new TextEncoder().encode(source)), [path, theirs]);
+    const said = await inbox.locator(".inbox-status p").innerText();
     await inbox.locator("[data-inbox-undo]").click();
-    await until("the refusal", async () => !/Processed|Marked|^\s*$/.test(await inbox.locator(".inbox-status p").innerText()));
+    await until("the refusal", async () => ![said, ""].includes((await inbox.locator(".inbox-status p").innerText()).trim()));
     ok(await read(path) === theirs, `${name}: Undo keeps a change made elsewhere`);
     ok(!(await inbox.locator(".inbox-status p").innerText()).includes("Undone"), `${name}: and does not say it was undone`);
     await page.evaluate(async ([at, source]) => window.pkmSpike.store.put(at, new TextEncoder().encode(source)), [path, before]);
@@ -148,29 +149,24 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await inbox.getByRole("button", { name: "Save to Inbox" }).click();
     await row.waitFor();
 
-    if (objects) {
-      await row.getByRole("button", { name: "Convert Idea for the garden" }).click();
-      await page.getByRole("dialog", { name: "Convert Idea for the garden" }).waitFor();
-      checks += 1;
-    } else {
-      // The other choices: beside the list, or over its end on a phone.
-      await row.getByRole("button", { name: "More for Idea for the garden" }).click();
-      const choices = page.getByRole("group", { name: "Capture details" });
-      await choices.waitFor();
-      const target = choices.getByRole("combobox", { name: "Move into note" });
-      const add = choices.getByRole("button", { name: "Move into note" });
-      const [field, button] = [await target.boundingBox(), await add.boundingBox()];
-      ok(button.x >= field.x + field.width - 1, `${name}: the button stands beside its field`);
-      await target.fill("Projects/Nowhere.md");
-      ok(await add.isDisabled(), `${name}: a note that does not exist cannot be a target`);
-      await target.fill("Projects/Garden.md");
-      await shot("choices");
-      await add.click();
-      await until("the text in the note", async () => (await read("Projects/Garden.md")).includes("Move the herbs closer"));
-      ok((await read("Projects/Garden.md")).startsWith("# Garden\n\nPlans.\n"), `${name}: the note keeps its text`);
-      await row.waitFor({ state: "detached" });
-    }
-    if (objects) await page.keyboard.press("Escape");
+    // Everything else stands in one row: Convert to, Append to, and More.
+    await row.getByRole("button", { name: "More for Idea for the garden" }).click();
+    await page.getByRole("group", { name: "Capture details" }).waitFor();
+    checks += 1;
+    if (phone) await page.keyboard.press("Escape");
+    const target = "Projects/Garden.md";
+    const earlier = await read(target);
+    await row.getByRole("button", { name: "Append Idea for the garden to a note" }).click();
+    const append = page.getByRole("dialog", { name: "Append to…" });
+    await append.getByRole("searchbox").fill("Nowhere");
+    await append.getByText("No note has this name.").waitFor();
+    await append.getByRole("searchbox").fill(target.slice(9, -3));
+    await shot("append");
+    await append.locator(`[data-pick-path="${target}"]`).click();
+    await until("the text in the note", async () => (await read(target)).includes("Move the herbs closer"));
+    ok((await read(target)).includes(earlier.split("\n---\n").at(-1)), `${name}: the note keeps its text`);
+    await row.waitFor({ state: "detached" });
+    ok(await read(path) === null, `${name}: the capture is in Trash`);
 
     // Everything dealt with: a calm page.
     for (;;) {
