@@ -19,7 +19,7 @@ const playwright = createRequire(new URL("../apps/web/package.json", import.meta
 const browserType = playwright[options.browser];
 assert.ok(browserType, `Unknown browser ${options.browser}`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const dist = join(root, "apps/web/dist");
+const dist = process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist");
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
 const server = createServer(async (request, response) => {
@@ -139,8 +139,21 @@ try {
 
   // 2. Creating a vault opens it in a store of its own; a note written there
   // survives a reload.
+  // Every text shown for a moment while a notebook is made and opened.
+  await page.evaluate(() => {
+    const said = window.said = new Set();
+    new MutationObserver(() => {
+      const walk = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const text = walk.currentNode.textContent;
+        if (/^(Adding starter notes|Read-only)/.test(text) && walk.currentNode.parentElement.checkVisibility()) said.add(text);
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
   await create("Field notes");
   await page.waitForFunction(() => window.pkmSpike?.store);
+  await page.locator("header .subtitle + small", { hasText: "Local vault" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [...window.said]), [], "a new notebook has no starter notes and is not read-only");
   const first = openedId();
   assert.match(first, /^[0-9a-f]{32}$/);
   assert.equal(await page.evaluate(() => window.pkmSpike.store.name), `notes-${first}`);

@@ -1421,7 +1421,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
-    kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
+    kind={capabilityHost !== host ? t("vault.opening", "Opening…") : !canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
     current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
   const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
       <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
