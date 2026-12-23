@@ -69,3 +69,10 @@ test("on Home the first Back says so, and only a second one soon after leaves", 
   assert.equal(back(), true);
   assert.equal(back(), false, "after coming back to the app it is asked again");
 });
+
+test("what is opened from Tasks or the graph is a step, though both are the first of their tab", () => {
+  const seen: Seen = { path: "tasks", step: 0, closed: false };
+  assert.equal(opened(seen, "tasks", 0).opened, false);
+  assert.equal(opened(seen, "Views/Books.base", 0).opened, true);
+  assert.equal(opened({ ...seen, path: "A.md" }, "graph", 0).opened, true);
+});

@@ -29,6 +29,9 @@ export function toNote(now: MobileScreen, doc: number, under: number | undefined
 /** What the open document was last: its path and its step in the tab's history. */
 export type Seen = { path: string | null; step: number; closed: boolean };
 
+/** Tasks, Graph and the like: a page of the app, not a file. It has no steps of its own. */
+const isView = (path: string) => !/\.[^/]+$/.test(path);
+
 /**
  * Whether the document changed because another one was opened. A rename gives
  * the open note a new path at the same step, and opens nothing.
@@ -37,5 +40,5 @@ export function opened(seen: Seen, path: string | null | undefined, step: number
   if (!path) return { seen: { ...seen, closed: seen.path !== null }, opened: false };
   const next = { path, step, closed: false };
   if (seen.path === null) return { seen: next, opened: true };
-  return { seen: next, opened: seen.closed ? seen.path !== path : seen.step !== step };
+  return { seen: next, opened: seen.closed || isView(seen.path) || isView(path) ? seen.path !== path : seen.step !== step };
 }
