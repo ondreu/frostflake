@@ -111,8 +111,29 @@ fn resolve(resolver: &LinkResolver, source: &str, link: &Link) -> Option<String>
 /// What a Markdown link's target may end in to count as a link to a vault
 /// file, besides the extensions the vault itself holds.
 const LINKED_EXTENSIONS: [&str; 24] = [
-    "md", "csv", "tsv", "canvas", "base", "excalidraw", "html", "txt", "json", "png", "jpg",
-    "jpeg", "gif", "svg", "webp", "pdf", "mp3", "mp4", "m4a", "wav", "webm", "docx", "xlsx",
+    "md",
+    "csv",
+    "tsv",
+    "canvas",
+    "base",
+    "excalidraw",
+    "html",
+    "txt",
+    "json",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "svg",
+    "webp",
+    "pdf",
+    "mp3",
+    "mp4",
+    "m4a",
+    "wav",
+    "webm",
+    "docx",
+    "xlsx",
     "zip",
 ];
 

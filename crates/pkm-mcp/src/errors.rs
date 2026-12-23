@@ -72,9 +72,7 @@ pub(crate) fn sentence(code: &str) -> Option<&'static str> {
             "A note that links here changed since the preview, so nothing was written; preview \
              again."
         }
-        "link_problems" => {
-            "Some links to this file cannot be rewritten, so nothing was written."
-        }
+        "link_problems" => "Some links to this file cannot be rewritten, so nothing was written.",
         "tags_changed" => "The notes with this tag changed since the preview; preview again.",
         "move_not_alone" => "A move is the only item of its batch.",
         "delete_unavailable" => "Deleting is not available here.",
@@ -267,9 +265,7 @@ fn fits(value: &Value, expected: &Value) -> bool {
 fn quoted_at(at: &str, value: &Value, message: &str, found: &mut Vec<String>) {
     let quoted = match value {
         Value::String(text) => Some(format!("string {text:?}")),
-        Value::Number(number) if number.is_f64() => {
-            Some(format!("floating point `{number}`"))
-        }
+        Value::Number(number) if number.is_f64() => Some(format!("floating point `{number}`")),
         Value::Number(number) => Some(format!("integer `{number}`")),
         Value::Bool(flag) => Some(format!("boolean `{flag}`")),
         _ => None,

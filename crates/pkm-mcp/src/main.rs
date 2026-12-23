@@ -25,9 +25,10 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus, confi
 use pkm_vault_fs::folders::FolderAction;
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
-    DateQuery, DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
-    MoveDoneRequest, NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
-    TaskStateFilter, Vault, VaultError, merge_versions,
+    DateQuery, DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind,
+    LocalHistory, MoveDoneRequest, NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome,
+    PropertyFilter, SearchCriteria, SearchMode, TaskQuery, TaskStateFilter, Vault, VaultError,
+    merge_versions,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -468,11 +469,8 @@ fn move_one_note(vault: &Arc<Vault>, input: MoveNote) -> Result<Result<Value, Va
         .batch_id
         .clone()
         .unwrap_or_else(|| fresh_batch_id("move"));
-    let fingerprint = pkm_vault_fs::batch_fingerprint(&(
-        &input.path,
-        &input.new_path,
-        &input.expected_revision,
-    ))?;
+    let fingerprint =
+        pkm_vault_fs::batch_fingerprint(&(&input.path, &input.new_path, &input.expected_revision))?;
     // A resend applies the journaled request, not a new plan of the vault
     // the move has already changed.
     let sent = if input.batch_id.is_some() && !input.dry_run {
@@ -511,8 +509,10 @@ fn move_one_note(vault: &Arc<Vault>, input: MoveNote) -> Result<Result<Value, Va
                             "links": link_updates,
                         })));
                     }
-                    if let BatchOperation::Move { link_updates: planned, .. } =
-                        &mut request.items[0].operation
+                    if let BatchOperation::Move {
+                        link_updates: planned,
+                        ..
+                    } = &mut request.items[0].operation
                     {
                         planned.clone_from(link_updates);
                     }
@@ -537,8 +537,10 @@ fn move_one_note(vault: &Arc<Vault>, input: MoveNote) -> Result<Result<Value, Va
     };
     let linked: Vec<String> = match request.items.first().map(|item| &item.operation) {
         Some(BatchOperation::Move { link_updates, .. }) => {
-            let mut paths: Vec<String> =
-                link_updates.iter().map(|update| update.path.clone()).collect();
+            let mut paths: Vec<String> = link_updates
+                .iter()
+                .map(|update| update.path.clone())
+                .collect();
             paths.sort();
             paths.dedup();
             paths
@@ -2768,7 +2770,9 @@ fn limit_read(snapshot: &mut NoteSnapshot, input: &ReadNote, limit: usize) {
         limit,
     );
     // What was asked for: up to end_byte, else to the end of the note.
-    let wanted = input.end_byte.map_or(source.len(), |end| end.min(source.len()));
+    let wanted = input
+        .end_byte
+        .map_or(source.len(), |end| end.min(source.len()));
     let truncated = part.end < wanted;
     snapshot.total_bytes = Some(source.len());
     snapshot.truncated = Some(truncated);
@@ -3634,7 +3638,10 @@ impl Server {
                 let at = heading_section_end(
                     note.source(),
                     input.heading.as_deref().ok_or_else(|| {
-                        refused_as("heading_required", "give the heading to put the artifact under")
+                        refused_as(
+                            "heading_required",
+                            "give the heading to put the artifact under",
+                        )
                     })?,
                 )
                 .ok_or_else(|| {
@@ -5310,7 +5317,11 @@ impl Server {
             Ok(Err(refusal)) => Ok(CallToolResult::structured_error(refusal)),
             Err(error) => vault_result(Err::<Value, _>(error)),
         };
-        if dry_run { result } else { self.written(result) }
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
     }
 
     #[tool(
@@ -6594,12 +6605,8 @@ impl Server {
         };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            let receipt = vault.create_canvas(
-                &input.path,
-                nodes,
-                input.edges,
-                input.reason.as_deref(),
-            )?;
+            let receipt =
+                vault.create_canvas(&input.path, nodes, input.edges, input.reason.as_deref())?;
             Ok::<_, VaultError>(json!({"path": receipt.path, "revision": receipt.revision}))
         })
         .await

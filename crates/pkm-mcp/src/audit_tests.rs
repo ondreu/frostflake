@@ -160,12 +160,20 @@ async fn refusals_say_what_is_wrong_and_name_it() {
     let rev = revision(note);
 
     let code = client
-        .refused_naming("read_note", json!({"path": "Notes/Missing.md"}), &["Notes/Missing.md"])
+        .refused_naming(
+            "read_note",
+            json!({"path": "Notes/Missing.md"}),
+            &["Notes/Missing.md"],
+        )
         .await;
     assert_eq!(code, "note_not_found");
 
     let code = client
-        .refused_naming("read_csv_block", json!({"path": "Notes/A.md", "index": 4}), &["4", "Notes/A.md"])
+        .refused_naming(
+            "read_csv_block",
+            json!({"path": "Notes/A.md", "index": 4}),
+            &["4", "Notes/A.md"],
+        )
         .await;
     assert_eq!(code, "csv_block_not_found");
     for (tool, arguments) in [
@@ -179,7 +187,9 @@ async fn refusals_say_what_is_wrong_and_name_it() {
             json!({"path": "Notes/A.md", "expected_revision": rev, "index": 4}),
         ),
     ] {
-        let code = client.refused_naming(tool, arguments, &["4", "Notes/A.md"]).await;
+        let code = client
+            .refused_naming(tool, arguments, &["4", "Notes/A.md"])
+            .await;
         assert_eq!(code, "csv_block_not_found", "{tool}");
     }
 
@@ -195,7 +205,11 @@ async fn refusals_say_what_is_wrong_and_name_it() {
         ),
     ] {
         let code = client
-            .refused_naming(tool, arguments, &["table_index 7", "Notes/A.md", "1 Markdown table"])
+            .refused_naming(
+                tool,
+                arguments,
+                &["table_index 7", "Notes/A.md", "1 Markdown table"],
+            )
             .await;
         assert_eq!(code, "table_not_found", "{tool}");
     }
@@ -274,7 +288,9 @@ async fn refusals_say_what_is_wrong_and_name_it() {
         )
         .await;
     assert_eq!(code, "invalid_request");
-    let code = client.refused_naming("read_note", json!({}), &["path"]).await;
+    let code = client
+        .refused_naming("read_note", json!({}), &["path"])
+        .await;
     assert_eq!(code, "invalid_request");
     let code = client
         .refused_naming(
@@ -285,7 +301,11 @@ async fn refusals_say_what_is_wrong_and_name_it() {
         .await;
     assert_eq!(code, "invalid_request");
     let code = client
-        .refused_naming("restore_kit", json!({"words": "x", "passphrase_file": "/no/such/file"}), &["passphrase_file"])
+        .refused_naming(
+            "restore_kit",
+            json!({"words": "x", "passphrase_file": "/no/such/file"}),
+            &["passphrase_file"],
+        )
         .await;
     assert_eq!(code, "passphrase_file_unreadable");
 
@@ -316,11 +336,17 @@ async fn a_refusal_never_carries_the_vaults_place_on_this_machine() {
 async fn a_long_note_is_read_in_parts() {
     let line = "Žluťoučký kůň úpěl ďábelské ódy.\r\n";
     let long = "é".repeat(400);
-    let note = format!("\u{feff}# Long\r\n{}{long}\r\n{}", line.repeat(20), line.repeat(20));
+    let note = format!(
+        "\u{feff}# Long\r\n{}{long}\r\n{}",
+        line.repeat(20),
+        line.repeat(20)
+    );
     let fixture = Fixture::new(&[("Notes/Long.md", &note), ("Notes/Short.md", "short\n")]);
     let mut client = fixture.client(false).await;
 
-    let whole = client.ok("read_note", json!({"path": "Notes/Short.md"})).await;
+    let whole = client
+        .ok("read_note", json!({"path": "Notes/Short.md"}))
+        .await;
     assert_eq!(whole["source"], "short\n");
     assert!(whole.get("truncated").is_none() && whole.get("range").is_none());
 
@@ -362,7 +388,10 @@ async fn a_long_note_is_read_in_parts() {
     // A range that fits comes as its lines; one that does not starts there.
     let at = note.find("kůň").unwrap();
     let part = client
-        .ok("read_note", json!({"path": "Notes/Long.md", "start_byte": at, "end_byte": at + 1}))
+        .ok(
+            "read_note",
+            json!({"path": "Notes/Long.md", "start_byte": at, "end_byte": at + 1}),
+        )
         .await;
     assert_eq!(part["range"]["text"], line);
     assert_eq!(part["truncated"], false);
@@ -380,7 +409,9 @@ async fn a_long_note_is_read_in_parts() {
     // Without max_bytes a huge note is still limited.
     let huge = "x\n".repeat(100_000);
     fixture.write("Notes/Huge.md", &huge);
-    let part = client.ok("read_note", json!({"path": "Notes/Huge.md"})).await;
+    let part = client
+        .ok("read_note", json!({"path": "Notes/Huge.md"}))
+        .await;
     assert_eq!(part["next_start_byte"], 65536);
     assert!(part.get("source").is_none());
 }
@@ -522,9 +553,21 @@ async fn create_canvas_writes_cards_and_connections_once() {
     assert_eq!(code, "exists");
     assert_eq!(fixture.read("Boards/Plant.canvas"), written);
     for (arguments, code, name) in [
-        (json!({"path": "Boards/plant.canvas"}), "case_collision", "Plant.canvas"),
-        (json!({"path": "Gone/New.canvas"}), "folder_not_found", "Gone"),
-        (json!({"path": "Boards/New.md"}), "not_a_canvas", "Boards/New.md"),
+        (
+            json!({"path": "Boards/plant.canvas"}),
+            "case_collision",
+            "Plant.canvas",
+        ),
+        (
+            json!({"path": "Gone/New.canvas"}),
+            "folder_not_found",
+            "Gone",
+        ),
+        (
+            json!({"path": "Boards/New.md"}),
+            "not_a_canvas",
+            "Boards/New.md",
+        ),
         (
             json!({"path": "Boards/New.canvas",
                    "edges": [{"id": "e", "fromNode": "a", "toNode": "b"}]}),
@@ -533,7 +576,9 @@ async fn create_canvas_writes_cards_and_connections_once() {
         ),
     ] {
         assert_eq!(
-            client.refused_naming("create_canvas", arguments, &[name]).await,
+            client
+                .refused_naming("create_canvas", arguments, &[name])
+                .await,
             code
         );
     }
@@ -543,7 +588,10 @@ async fn create_canvas_writes_cards_and_connections_once() {
 
     let mut reader = fixture.client(false).await;
     let reply = reader
-        .request("tools/call", json!({"name": "create_canvas", "arguments": {"path": "x.canvas"}}))
+        .request(
+            "tools/call",
+            json!({"name": "create_canvas", "arguments": {"path": "x.canvas"}}),
+        )
         .await;
     assert!(reply["error"].is_object(), "not offered read-only: {reply}");
 }
@@ -571,7 +619,12 @@ async fn move_note_renames_and_rewrites_links_only() {
     for (new_path, rev, code, name) in [
         ("Notes/Taken.md", revision(note), "exists", "Notes/Taken.md"),
         ("Gone/Pump.md", revision(note), "folder_not_found", "Gone"),
-        ("Archive/Pump.md", STALE.to_owned(), "conflict", "Notes/Pump.md"),
+        (
+            "Archive/Pump.md",
+            STALE.to_owned(),
+            "conflict",
+            "Notes/Pump.md",
+        ),
         ("Archive/Pump.txt", revision(note), "not_a_note", "Pump.txt"),
     ] {
         let arguments = json!({"path": "Notes/Pump.md", "new_path": new_path,
@@ -639,11 +692,19 @@ async fn create_base_and_edit_base_keep_every_other_byte() {
         .await;
     assert_eq!(code, "exists");
     for (arguments, name) in [
-        (json!({"path": "Views/B.base", "view": {"colour": 1}}), "colour"),
-        (json!({"path": "Views/B.base", "source": "views: [\n"}), "Views/B.base"),
+        (
+            json!({"path": "Views/B.base", "view": {"colour": 1}}),
+            "colour",
+        ),
+        (
+            json!({"path": "Views/B.base", "source": "views: [\n"}),
+            "Views/B.base",
+        ),
         (json!({"path": "Views/B.md"}), "Views/B.md"),
     ] {
-        client.refused_naming("create_base", arguments, &[name]).await;
+        client
+            .refused_naming("create_base", arguments, &[name])
+            .await;
     }
     assert!(!fixture.root.path().join("Views/B.base").exists());
 
@@ -738,7 +799,10 @@ async fn find_broken_links_lists_only_links_that_lead_nowhere() {
             break;
         }
     }
-    assert_eq!(paged.as_slice(), found["links"].as_array().unwrap().as_slice());
+    assert_eq!(
+        paged.as_slice(),
+        found["links"].as_array().unwrap().as_slice()
+    );
 
     let folder = client
         .ok("find_broken_links", json!({"folder": "Boards"}))
@@ -780,11 +844,18 @@ async fn move_done_tasks_moves_only_finished_work() {
     dry["dry_run"] = true.into();
     let planned = client.ok("move_done_tasks", dry).await;
     assert_eq!(planned["moved"], 1);
-    assert_eq!(planned["text"], "- [x] Koupit mazivo #task\r\n  - poznámka\r\n");
+    assert_eq!(
+        planned["text"],
+        "- [x] Koupit mazivo #task\r\n  - poznámka\r\n"
+    );
     assert_eq!(fixture.read("Notes/Week.md"), note);
 
     for (change, code, name) in [
-        (json!({"expected_revision": STALE}), "conflict", "Notes/Week.md"),
+        (
+            json!({"expected_revision": STALE}),
+            "conflict",
+            "Notes/Week.md",
+        ),
         (
             json!({"expected_archive_revision": STALE}),
             "conflict",
@@ -795,7 +866,11 @@ async fn move_done_tasks_moves_only_finished_work() {
             "invalid_request",
             "same note",
         ),
-        (json!({"archive_path": "Notes/Done.txt"}), "not_a_note", "Done.txt"),
+        (
+            json!({"archive_path": "Notes/Done.txt"}),
+            "not_a_note",
+            "Done.txt",
+        ),
     ] {
         let mut bad = arguments.clone();
         for (key, value) in change.as_object().unwrap() {

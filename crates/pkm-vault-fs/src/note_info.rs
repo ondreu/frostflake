@@ -1,8 +1,8 @@
 //! Structured views of a note: frontmatter, tags, resolved links, backlinks,
 //! and line-aligned byte ranges. Everything is read-only and derived.
 
-use std::ops::Range;
 use serde::Serialize;
+use std::ops::Range;
 
 use pkm_retrieval::backlink_context::BacklinkContext;
 use pkm_retrieval::file_backlinks::{BrokenLinks, BrokenTarget};

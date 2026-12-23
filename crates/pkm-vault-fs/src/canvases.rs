@@ -87,9 +87,7 @@ impl Vault {
             )
             .collect();
         let mut source = EMPTY_CANVAS.to_owned();
-        if let Some(patch) =
-            canvas::plan_changes(&source, &ops).map_err(VaultError::Canvas)?
-        {
+        if let Some(patch) = canvas::plan_changes(&source, &ops).map_err(VaultError::Canvas)? {
             source.replace_range(patch.start..patch.end, &patch.replacement);
         }
         let path = self.place_new_file(path)?;

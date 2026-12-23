@@ -134,43 +134,48 @@ impl Vault {
         let mut found = Vec::new();
         let mut visited = Vec::new();
         let mut under_folder = false;
-        visit_notes(&self.root, "", &self.access, &mut |directory, name, path| {
-            visited.push(path.to_owned());
-            if !path.starts_with(&prefix) {
-                return Ok(());
-            }
-            under_folder = true;
-            let Some(note) = self.cached_note(directory, name.as_ref(), path)? else {
-                return Ok(());
-            };
-            let by_property = note
-                .properties()
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(property))
-                .and_then(|(_, value)| value_day(value));
-            let by_daily = || {
-                if rule.is_some() && pkm_rules::is_template(path, &templates) {
-                    return None;
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                visited.push(path.to_owned());
+                if !path.starts_with(&prefix) {
+                    return Ok(());
                 }
-                daily_day(rule.as_ref(), &settings, path)
-                    .filter(|_| pkm_rules::is_daily(rule.as_ref(), path, &note.source))
-            };
-            let day = by_property
-                .map(|day| (day, DateSource::Property))
-                .or_else(|| by_daily().map(|day| (day, DateSource::DailyNote)))
-                .or_else(|| name_day(path).map(|day| (day, DateSource::FileName)));
-            if let Some((date, date_from)) = day
-                && from.as_ref().is_none_or(|from| &date >= from)
-                && to.as_ref().is_none_or(|to| &date <= to)
-            {
-                found.push(DatedNote {
-                    path: path.to_owned(),
-                    date,
-                    date_from,
-                });
-            }
-            Ok(())
-        })?;
+                under_folder = true;
+                let Some(note) = self.cached_note(directory, name.as_ref(), path)? else {
+                    return Ok(());
+                };
+                let by_property = note
+                    .properties()
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(property))
+                    .and_then(|(_, value)| value_day(value));
+                let by_daily = || {
+                    if rule.is_some() && pkm_rules::is_template(path, &templates) {
+                        return None;
+                    }
+                    daily_day(rule.as_ref(), &settings, path)
+                        .filter(|_| pkm_rules::is_daily(rule.as_ref(), path, &note.source))
+                };
+                let day = by_property
+                    .map(|day| (day, DateSource::Property))
+                    .or_else(|| by_daily().map(|day| (day, DateSource::DailyNote)))
+                    .or_else(|| name_day(path).map(|day| (day, DateSource::FileName)));
+                if let Some((date, date_from)) = day
+                    && from.as_ref().is_none_or(|from| &date >= from)
+                    && to.as_ref().is_none_or(|to| &date <= to)
+                {
+                    found.push(DatedNote {
+                        path: path.to_owned(),
+                        date,
+                        date_from,
+                    });
+                }
+                Ok(())
+            },
+        )?;
         self.evict_note_cache(&visited)?;
         if !prefix.is_empty() && !under_folder {
             self.require_folder(folder)?;
