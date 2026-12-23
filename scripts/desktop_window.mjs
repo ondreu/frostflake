@@ -1098,7 +1098,6 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.click(await emptyWindow.css("[data-mermaid-visual]"));
   await emptyWindow.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
   // The node list renders after the add button, once the core model arrives: wait for it, then check it.
-  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-panel]"));
   await emptyWindow.until("return document.querySelectorAll('.mermaid-editor [data-mermaid-node]').length > 0");
   assert.deepEqual(await emptyWindow.run("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((node) => node.dataset.mermaidNode)"), ["A", "B"]);
   await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-add]"));

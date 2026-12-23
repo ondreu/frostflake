@@ -1,5 +1,5 @@
 import type { ForceNode } from "./graph-force";
-import { GROUP_COLORS, roomForNames, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
+import { GROUP_COLORS, MANY, drawnRadius, namesAt, roomForNames, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
 
 // Draws one frame of the graph. Loaded with the layout, on the first open.
 
@@ -16,6 +16,8 @@ export type Frame = {
   look: GraphLook;
   camera: Camera;
   current: string | null;
+  /** The note open in the side panel. */
+  beside: string | null;
   /** The note under the pointer, and the ones linked to it. */
   active: number | null;
   near: Set<number>;
@@ -25,18 +27,14 @@ export type Frame = {
   height: number;
 };
 
-export const noteRadius = (degree: number, look: GraphLook) => (6 + Math.min(16, Math.sqrt(degree) * 3.2)) * look.noteSize / 100;
-
 const NAME = 12;
 const LONGEST = 30;
-/** From here on, links and notes are drawn many at a time. */
-const MANY = 1_000;
 /** So many links go into one stroke; one path with all of them is slower. */
 const STROKE = 400;
 const short = (name: string) => name.length > LONGEST ? `${name.slice(0, LONGEST - 1).trimEnd()}…` : name;
 
 export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
-  const { graph, slots, at, similar, look, camera, current, active, near, faint, width: w, height: h } = frame;
+  const { graph, slots, at, similar, look, camera, current, beside, active, near, faint, width: w, height: h } = frame;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -61,9 +59,9 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
     dpr * (w / 2 - (camera.x + camera.size / 2) * scale), dpr * (h / 2 - (camera.y + camera.size / 2) * scale));
   ctx.lineCap = "round";
   const many = at.length > MANY;
-  // Seen from far, thousands of notes at the usual smallest size would cover one another.
-  const least = (degree: number) => many ? (1.2 + Math.min(3.2, Math.sqrt(degree) * 0.3)) * look.noteSize / 100 : 3;
-  const size = (index: number) => Math.max(noteRadius(at[index].degree, look), least(at[index].degree) * px);
+  const size = (index: number) => drawnRadius(at[index].degree, look, px, many);
+  /** The open notes are always shown as themselves. */
+  const open = (index: number) => at[index].id === current || at[index].id === beside;
   const left = camera.x + camera.size / 2 - w / 2 * px; const right = left + w * px;
   const top = camera.y + camera.size / 2 - h / 2 * px; const bottom = top + h * px;
   const stroke = (a: ForceNode, b: ForceNode) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
@@ -136,9 +134,9 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
     // One shape for all the notes of one color.
     const batches = new Map<string, number[]>();
     for (let index = 0; index < at.length; index += 1) {
-      const { x, y, id } = at[index];
+      const { x, y } = at[index];
       const r = size(index);
-      if (x + r < left || x - r > right || y + r < top || y - r > bottom || id === current || index === active || near.has(index)) continue;
+      if (x + r < left || x - r > right || y + r < top || y - r > bottom || open(index) || index === active || near.has(index)) continue;
       const key = `${dimmed(index) ? 0.18 : 1} ${graph.nodes[index].ghost ? -2 : slots[index]}`;
       const batch = batches.get(key);
       if (batch) batch.push(index); else batches.set(key, [index]);
@@ -161,11 +159,19 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
   }
   for (let index = 0; index < at.length; index += 1) {
     const node = at[index];
-    if (many && node.id !== current && index !== active && !near.has(index)) continue;
+    if (many && !open(index) && index !== active && !near.has(index)) continue;
     const ghost = graph.nodes[index].ghost;
     const r = size(index);
     ctx.globalAlpha = dimmed(index) ? 0.18 : 1;
-    if (node.id === current || index === active) {
+    if (node.id === beside) {
+      // The note in the side panel stands in a filled halo, the open one in a ring.
+      const alpha = ctx.globalAlpha;
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = alpha * 0.28;
+      ctx.beginPath(); ctx.arc(node.x, node.y, r + 9 * px, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = alpha;
+    }
+    if (open(index) || index === active) {
       ctx.strokeStyle = accent;
       ctx.lineWidth = 2 * px;
       ctx.beginPath(); ctx.arc(node.x, node.y, r + 4 * px, 0, Math.PI * 2); ctx.stroke();
@@ -186,10 +192,10 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
   ctx.textBaseline = "top";
   ctx.lineJoin = "round";
   const rank = (index: number) => index === active ? 3e6 : near.has(index) ? 2e6 + at[index].degree
-    : at[index].id === current ? 1e6 : at[index].degree;
+    : open(index) ? 1e6 : at[index].degree;
   let wanted = at.map((_, index) => index);
   if (active !== null) wanted = wanted.filter((index) => index === active || near.has(index));
-  else if (look.names === "hover") wanted = wanted.filter((index) => at[index].id === current);
+  else if (look.names === "hover" || (look.names === "auto" && !namesAt(scale))) wanted = wanted.filter(open);
   else wanted = wanted.filter((index) => !faint(index));
   if (many) wanted = wanted.filter((index) => {
     const { x, y } = at[index];
@@ -199,7 +205,7 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
   if (look.names === "auto" || many) wanted.length = Math.min(wanted.length, 400);
   const boxes = wanted.flatMap((index): LabelBox[] => {
     const node = at[index];
-    const y = node.y + size(index) + (index === active || node.id === current ? 9 : 5) * px;
+    const y = node.y + size(index) + (node.id === beside ? 12 : index === active || open(index) ? 9 : 5) * px;
     const shown = node.x > camera.x + camera.size / 2 - (w / 2 + 80) * px && node.x < camera.x + camera.size / 2 + (w / 2 + 80) * px
       && y > camera.y + camera.size / 2 - (h / 2 + 20) * px && y < camera.y + camera.size / 2 + (h / 2) * px;
     if (!shown) return [];
@@ -212,12 +218,13 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
   }
   for (const { index, y: from } of look.names === "all" && !many ? boxes : roomForNames(boxes)) {
     const name = short(graph.nodes[index].name);
-    ctx.globalAlpha = 0.85;
+    const clear = look.names === "auto" && active === null && !open(index) ? namesAt(scale) : 1;
+    ctx.globalAlpha = 0.85 * clear;
     ctx.strokeStyle = back;
     ctx.lineWidth = 3.5 * px;
     const y = !close && active === null ? from + 16 * px : from;
     ctx.strokeText(name, at[index].x, y);
-    ctx.globalAlpha = graph.nodes[index].ghost ? 0.7 : 1;
+    ctx.globalAlpha = (graph.nodes[index].ghost ? 0.7 : 1) * clear;
     ctx.fillStyle = index === active ? accent : ink;
     ctx.fillText(name, at[index].x, y);
   }

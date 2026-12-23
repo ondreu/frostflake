@@ -5038,6 +5038,7 @@ name = "pkm-mesh-native"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "netdev",
  "pkm-core",
  "pkm-mesh",
  "pkm-vault-fs",

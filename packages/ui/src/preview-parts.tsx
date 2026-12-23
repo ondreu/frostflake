@@ -39,6 +39,7 @@ import type { Anchor } from "./preview";
 import { calloutByte, calloutSource } from "./callouts";
 
 const PdfNoteEmbed = lazy(() => import("./pdf-embed"));
+const CanvasEmbed = lazy(() => import("./canvas-picture"));
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -407,10 +408,10 @@ export function BaseEmbed({ host, path, view, ctx, own = false }: {
 type FoundEmbed =
   | { path: string; mime: string }
   | { path: string; kind: "file"; inApp: boolean }
-  | { path: string; kind: "note" | "base" | "artifact" | "pdf" | "media" | "sheet"; heading?: string; block?: string; mime?: string }
+  | { path: string; kind: "note" | "base" | "artifact" | "pdf" | "media" | "sheet" | "canvas"; heading?: string; block?: string; mime?: string }
   | "missing" | null;
 
-/** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
+/** An embed (`![[target]]`): an image, drawing, canvas, note or base inline; anything else stays a link. */
 export function EmbedSpan({ host, from, target, label, width, height, follow, open, editBaseProperty, canWrite = false }: {
   host: NoteHost;
   from: string;
@@ -466,14 +467,14 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
             }
           }
         }
-        // A bare `.base` name does not get an implicit `.md` from the link
-        // resolver; look for the base in the note's folder as Obsidian does.
-        if (/\.base$/i.test(target)) {
+        // A bare `.base` or `.canvas` name does not get an implicit `.md` from the
+        // link resolver; look in the note's folder as Obsidian does.
+        if (/\.(base|canvas)$/i.test(target)) {
           const folder = from.split("/").slice(0, -1).join("/");
           for (const candidate of [target, folder && `${folder}/${target}`]) {
             const exists = await host.readText(candidate).then(() => true, () => false);
             if (exists) {
-              if (live) setFound({ path: candidate, kind: "base" });
+              if (live) setFound({ path: candidate, kind: /\.canvas$/i.test(candidate) ? "canvas" : "base" });
               return;
             }
           }
@@ -494,6 +495,10 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
       }
       if (/\.(csv|tsv)$/i.test(link.path)) {
         setFound({ path: link.path, kind: "sheet" });
+        return;
+      }
+      if (/\.canvas$/i.test(link.path)) {
+        setFound({ path: link.path, kind: "canvas" });
         return;
       }
       if (/\.base$/i.test(link.path)) {
@@ -524,6 +529,11 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   }, [host, from, target]);
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "sheet") {
     return <CsvFileEmbed host={host} path={found.path} canWrite={canWrite} open={open} />;
+  }
+  if (found !== null && typeof found === "object" && "kind" in found && found.kind === "canvas") {
+    return <Suspense fallback={<span className="att-pending">{label}</span>}>
+      <CanvasEmbed host={host} path={found.path} label={label} width={width} onOpen={() => open(found.path)} />
+    </Suspense>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
     return <ArtifactView host={host} path={found.path} selection={{ kind: "file" }} />;

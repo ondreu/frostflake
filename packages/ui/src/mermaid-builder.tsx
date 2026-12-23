@@ -36,8 +36,8 @@ export function MermaidBuilder({ api, onClose, leave, start }: {
   /** Goes up when the picked part is to be typed into: on the picture, or in its form. */
   const [typing, setTyping] = useState(0);
   const [focus, setFocus] = useState(0);
-  /** The picture comes first; the list, the forms and the source are one click away. */
-  const [panel, setPanel] = useState(false);
+  /** The list, the forms and the source, beside the picture (under it on a phone). */
+  const [panel, setPanel] = useState(true);
   const latest = useRef(api);
   latest.current = api;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

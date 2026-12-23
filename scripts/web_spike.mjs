@@ -4299,7 +4299,6 @@ async function mermaidEditor(kind, url) {
     await figures.first().locator(".diagram-options summary").click();
     await figures.first().getByRole("button", { name: "Edit diagram" }).click();
     const editor = page.locator(".mermaid-editor");
-    await editor.locator("[data-mermaid-panel]").click();
     await editor.locator("[data-mermaid-node]").first().waitFor();
     assert.deepEqual(await editor.locator("[data-mermaid-node]").evaluateAll(
       (nodes) => nodes.map((node) => node.dataset.mermaidNode)), ["A", "B", "C"]);
@@ -4395,7 +4394,6 @@ async function mermaidEditor(kind, url) {
     // Every other kind of diagram opens in the same editor.
     await figures.nth(1).locator(".diagram-options summary").click();
     await figures.nth(1).getByRole("button", { name: "Edit diagram" }).click();
-    await editor.locator("[data-mermaid-panel]").click();
     await editor.locator('[data-mermaid-part="message"] > .mermaid-row').click();
     await editor.locator('[data-mermaid-field="label"]').fill("hello");
     await editor.locator('[data-mermaid-field="label"]').press("Enter");

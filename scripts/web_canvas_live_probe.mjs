@@ -178,7 +178,7 @@ if (options.only !== "phone") {
   // Everything but the far card in the frame.
   await page.evaluate(() => {});
   await focusOn(page, "drawing");
-  for (let step = 0; step < 5; step += 1) await page.getByRole("button", { name: "Zoom out" }).click();
+  for (let step = 0; step < 12; step += 1) await page.getByRole("button", { name: "Zoom out" }).click();
   await still(page);
 
   await check("every kind of card shows what it holds", async () => {
@@ -252,7 +252,7 @@ if (options.only !== "phone") {
 
   // ---- An end of an edge ----
   await focusOn(page, "note");
-  for (let step = 0; step < 4; step += 1) await page.getByRole("button", { name: "Zoom out" }).click();
+  for (let step = 0; step < 9; step += 1) await page.getByRole("button", { name: "Zoom out" }).click();
   await still(page);
   await page.keyboard.press("Escape");
   const grip = (id, end) => page.locator(`[data-glide-grip="${id}"][data-end="${end}"]`);
@@ -534,7 +534,7 @@ if (options.only !== "desktop") {
     if (!dark) {
       await check("phone: a finger takes an end of an edge to another card", async () => {
         await focusOn(page, "note");
-        for (let step = 0; step < 4; step += 1) await page.getByRole("button", { name: "Zoom out" }).tap();
+        for (let step = 0; step < 9; step += 1) await page.getByRole("button", { name: "Zoom out" }).tap();
         await still(page);
         const before = await read(page, LIVE);
         await page.locator('.canvas-edge[data-id="e1"]').evaluate((edge) => edge.focus());

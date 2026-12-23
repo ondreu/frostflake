@@ -133,8 +133,14 @@ try {
   const at = await dot();
   assert.ok(at, "no plain note in view");
   let wanted = null;
-  if (phone) await page.touchscreen.tap(at.x, at.y);
-  else {
+  if (phone) {
+    // A finger cannot hover: the first tap shows the note, the next one opens it.
+    await page.touchscreen.tap(at.x, at.y);
+    await page.waitForTimeout(700);
+    assert.equal(await page.locator(".ProseMirror h1").count(), 0, "the first tap opened the note");
+    await shot("tapped");
+    await page.touchscreen.tap(at.x, at.y);
+  } else {
     await page.mouse.move(at.x - 2, at.y);
     await page.mouse.move(at.x, at.y);
     await page.waitForTimeout(120);

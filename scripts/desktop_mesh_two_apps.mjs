@@ -237,7 +237,7 @@ try {
   await openSync(second);
   await second.click(await second.button("Join my other device"));
   await second.click(await second.button("Join over the local network"));
-  await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'No device is waiting on this network yet.'");
+  await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent.startsWith('Still looking.')");
   await second.click(await second.button("Type its address"));
   await second.fill("form[aria-label='Join your other device'] input[placeholder]", address);
   await second.fill("form[aria-label='Join your other device'] input[inputmode=numeric]", code);
@@ -291,7 +291,8 @@ try {
   const relayLine = "return document.querySelector('.relay-state p')?.textContent ?? ''";
   for (const window of [first, second]) {
     assert.equal(await window.run("return document.querySelectorAll('.outside-network input[type=radio]')[0].checked"), true, "off by default");
-    await window.run("document.querySelectorAll('.outside-network input[type=radio]')[1].click()");
+    // By its name: the choice before it is the project's relay, which a test must never use.
+    await window.run("[...document.querySelectorAll('.outside-network .sync-setup-choice')].find((choice) => choice.textContent.startsWith('Own relay')).querySelector('input').click()");
     // The device list above may grow just then and move the button away from
     // the click. Clicking again is harmless: the button goes with its step.
     for (let attempt = 1; ; attempt += 1) {

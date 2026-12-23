@@ -514,6 +514,50 @@ try {
   assert.deepEqual(slash.page.errors, []);
   await slash.context.close();
 
+  // A table file, the Grid of a note's table and a drawing use the phone's whole width.
+  const wide = await openPhone(browser, url);
+  await wide.page.evaluate(async () => {
+    const rows = "Item,Place,Price,Count,Total\n" + Array.from({ length: 40 }, (_, at) => `Thing ${at},Shed,${at},2,${at * 2}\n`).join("");
+    for (const [path, text] of [["Budget.csv", rows], ["Table.md", `# Table\n\n\`\`\`csv\n${rows}\`\`\`\n`]]) await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+  });
+  await wide.page.reload();
+  await wide.page.locator(".phone-shell").waitFor();
+  const openFile = async (path) => {
+    await wide.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).tap();
+    await wide.page.locator(`[data-explorer-note="${path}"]`).tap();
+  };
+  const fills = async (selector, what) => {
+    await wide.page.locator(selector).first().waitFor();
+    await wide.page.waitForTimeout(400);
+    const box = await wide.page.locator(selector).first().boundingBox();
+    assert.deepEqual([Math.round(box.x), Math.round(box.width)], [0, 412], `${what} fills the width`);
+    await wide.page.screenshot({ path: join(outDir, `wide-${what}.png`) });
+  };
+  await openFile("Budget.csv");
+  await fills(".sheet-wrap", "table");
+  await wide.page.locator(".sheet-wrap").evaluate((element) => { element.scrollTop = 600; });
+  const heading = await wide.page.locator(".sheet-wrap thead th").first().boundingBox();
+  const wrap = await wide.page.locator(".sheet-wrap").boundingBox();
+  assert.ok(Math.abs(heading.y - wrap.y) < 2, "the column letters stay in view");
+  await wide.page.getByRole("button", { name: "Back", exact: true }).first().tap();
+  await openFile("Table.md");
+  await wide.page.locator(".note-table button").filter({ hasText: "Grid" }).first().tap();
+  await fills(".markdown-grid", "grid");
+  await wide.page.getByRole("button", { name: "Close grid" }).tap();
+  await wide.page.locator(".note-table").first().waitFor();
+  await wide.page.evaluate(() => { document.querySelector(".ProseMirror h1").scrollIntoView(); });
+  await wide.page.getByText("Table", { exact: true }).last().click();
+  await wide.page.keyboard.press("End");
+  await wide.page.keyboard.press("Enter");
+  await wide.page.keyboard.type("/drawing", { delay: 40 });
+  await wide.page.waitForTimeout(400);
+  await wide.page.keyboard.press("Enter");
+  await fills(".drawing-canvas", "drawing");
+  await fills(".drawing-canvas .App-bottom-bar", "drawing-menu");
+  await fills(".drawing-canvas .App-toolbar--mobile", "drawing-tools");
+  assert.deepEqual(wide.page.errors, []);
+  await wide.context.close();
+
   const errors = [...page.errors];
   assert.deepEqual(errors, [], `page errors: ${errors.map((error) => error.message).join("; ")}`);
   console.log(JSON.stringify({ passed: true, notePath, bytes: after.length, sha256: sha256(after), screenshots: [join(outDir, "phone-light.png"), join(outDir, "phone-dark.png")] }));

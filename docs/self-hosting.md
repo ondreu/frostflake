@@ -524,6 +524,16 @@ on at the same time. It stores no notes. Whoever runs it can see the devices'
 keys and IP addresses, which of them sync, when, and how much; never notes,
 or file and device names.
 
+Without a server of your own, Settings → Sync → Outside your home network →
+Frostflake relay uses the project's relay at `relay.frostflake.dev`. It is off
+until you turn it on, on each device. It is the same program with
+`serve-open`: no token, at most 200 connections, 32 from one address, and
+1 MB a second for each. It keeps who is connected in memory only. When slow
+receivers fill 96 MB, it disconnects every device and takes them back once the
+memory is free; nothing is lost, sync only waits. An open relay must be
+reachable only through its Cloudflare Tunnel, which names each device's
+address; give it 256 MB and `restart: unless-stopped`.
+
 The app has the same steps with your domain filled in: Settings → Sync →
 Outside your home network → Own relay.
 
