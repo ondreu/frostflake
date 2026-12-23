@@ -62,6 +62,8 @@ type Draft = {
   id: number;
   /** Typed over the cell: the arrow keys then finish it, as in a spreadsheet. */
   over?: boolean;
+  /** Could not be written: only the user's own Enter tries again, nothing else does. */
+  failed?: boolean;
   /** The reference the pointer wrote last: another click changes it. */
   picked?: { start: number; end: number; from: GridPosition };
 };
@@ -230,7 +232,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     // The draft belongs to that cell alone: a view that hides it ends.
     if (shownNow.current && !shownNow.current.includes(cell.at.row)) { setSort(null); setQuery(""); }
     setSelection(cellSelection(cell.at));
-    setDraft({ at: cell.at, value: cell.draft, where: "cell", caret: cell.draft.length, id: ++draftId.current });
+    setDraft({ at: cell.at, value: cell.draft, where: "cell", caret: cell.draft.length, id: ++draftId.current, failed: true });
   }
   function trackEdit(run: () => void | Promise<void>) {
     const edits = lastEdits.current;
@@ -306,16 +308,24 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     }, forced);
     setPicker(items.length ? { items, index: 0 } : null);
   }
-  function commitDraft() {
+  /** `asked`: by Enter, Tab or a choice, not because the cell was left. */
+  function commitDraft(asked = false) {
     const done = draftNow.current;
     if (!done) return;
     setDraft(null);
+    if (done.failed && !asked) {
+      lastEdits.current = [];
+      pendingEdit.current = Promise.resolve(true);
+      setStatus(t("grid.notWritten", "“{value}” was not written to {cell}.", { value: done.value, cell: gridAddress(done.at) }));
+      return;
+    }
     const value = csv ? done.value : flattenCellText(done.value);
     if (value !== fromStored(rows[done.at.row]?.[done.at.column] ?? "")) writeAt(done.at, value);
   }
   /** Enters what is typed, and says whether anything is still on its way to the file. */
   const leave = useRef<() => boolean>(() => false);
   leave.current = () => {
+    if (draftNow.current?.failed) return true;
     commitDraft();
     const long = popout && popout.draft !== fromStored(rows[popout.at.row]?.[popout.at.column] ?? "");
     return saving.current > 0 || !!long;
@@ -339,7 +349,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   function cancelDraft() {
     const left = draftNow.current;
     // Leaving a draft that could not be saved gives it up.
-    if (left && lastEdits.current.length === 1 && lastEdits.current[0].draft === left.value) {
+    if (left && lastEdits.current.length === 1 && (left.failed || lastEdits.current[0].draft === left.value)) {
       lastEdits.current = [];
       pendingEdit.current = Promise.resolve(true);
     }
@@ -352,7 +362,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     const caret = item.from + item.insert.length;
     setPicker(null);
     setDraft({ ...now, value, caret, id: ++draftId.current, picked: undefined });
-    if (item.commits) { commitDraft(); select(now.at); }
+    if (item.commits) { commitDraft(true); select(now.at); }
   }
   /** Takes the caret, and the focus, over into the open field. */
   const placed = useRef<number | undefined>(undefined);
@@ -411,7 +421,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (event.key === "Enter" || event.key === "Tab" || arrow) {
       const next = travel(active, event.key, event.shiftKey);
       take();
-      commitDraft();
+      commitDraft(true);
       if (next) select(next);
       return;
     }
@@ -447,6 +457,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       const to = event.relatedTarget;
       // From the cell to the bar and back it stays the same draft.
       if (to instanceof HTMLElement && to.matches(FIELD) && root.current?.contains(to)) return;
+      // The window lost the focus, not the field: what could not be written waits in it.
+      if (draftNow.current?.failed && document.activeElement === event.currentTarget) return;
       commitDraft();
     },
     onKeyDown: fieldKey,
@@ -511,6 +523,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     writeStored(at, nextRaw, t("grid.cf.applied", "Conditional formatting applied."));
   }
   async function flush() {
+    if (draftNow.current?.failed) return false;
     if (popout) commitPopout();
     else commitDraft();
     await pendingClipboard.current;

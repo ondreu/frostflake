@@ -26,6 +26,15 @@ export function findWorkbookSheet(source: string, sheets: WorkbookSheet[], ident
   return matches.length === 1 ? matches[0] : -1;
 }
 
+/**
+ * The same sheet in a version whose table was changed elsewhere: sheet `index`, when every other
+ * sheet stands where it stood. -1 when that is not certain.
+ */
+export function followWorkbookSheet(before: WorkbookSheet[], after: WorkbookSheet[], index: number): number {
+  return before.length === after.length && before[index]?.unit.kind === after[index]?.unit.kind
+    && before.every(({ unit }, at) => at === index || sameSheetContent(unit, after[at].unit)) ? index : -1;
+}
+
 function headingText(nodes: Inline[]): string {
   return nodes.map((node) => {
     if (node.t === "text" || node.t === "code") return node.text;

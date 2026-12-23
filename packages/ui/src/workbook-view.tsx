@@ -1,24 +1,24 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { csvFromTableFence, noteEol } from "./csv-fence";
-import { downloadBytes, GridMenuItem } from "./grid-controls";
+import { downloadBytes, gridAddress, GridMenuItem } from "./grid-controls";
 import { tableTabIndex } from "./grid";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS, planExpandedTable } from "./grid-growth";
 import { splitCellComments, unescapeCell, type Position } from "./grid-parity";
-import { appendWorkbookSheets, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets,
+import { appendWorkbookSheets, findWorkbookSheet, followWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets,
   type WorkbookRows, type WorkbookSheetIdentity } from "./grid-workbook";
 import { errorMessage, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { MarkdownGrid, type GridHandle } from "./markdown-grid";
 import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
-import { planCsv, type CsvChange } from "./cell-write";
+import { planCsv, sameCell, type CsvChange } from "./cell-write";
 import { ConvertTableDialog } from "./grid-dialog";
 import { InlineView, type PartsContext } from "./preview-parts";
 import { applyPatch, sliceBytes, wholeNotePatches } from "./units";
 
 export type WorkbookLocation = { start: number; hash: string };
 type Sheet = Omit<ReturnType<typeof workbookSheets>[number], "name"> & WorkbookRows & { error?: string };
-type History = { before: string; after: string; editedStart?: number };
+type History = { before: string; after: string; edited?: number };
 const tableName = (index: number) => t("grid.tableNumber", "Table {number}", { number: index });
 const excelType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -35,6 +35,8 @@ async function readSheets(host: NoteHost, source: string): Promise<Sheet[]> {
 }
 
 const editableError = () => new Error(t("grid.changed", "The table changed. Review the current cells and try again."));
+/** The cell holds something else than when it was opened. */
+class CellChanged extends Error {}
 const missingSheetError = () => new Error(t("grid.missingSheet", "The sheet changed or could not be found. Your edit was not saved."));
 
 export default function WorkbookView({ host, note, location, canWrite, onNote, onClose, openPath, handle }: {
@@ -62,8 +64,33 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   const [converting, setConverting] = useState<number | null>(null);
   const undo = useRef<History[]>([]);
   const redo = useRef<History[]>([]);
+  /** The sheets as last shown, and which of them is open. */
+  const displayed = useRef<{ source: string; sheets: Sheet[]; index: number } | null>(null);
+  /** What others changed in the open sheet, in order: a cell opened before a step is looked for across it. */
+  const steps = useRef<{ before: string[][]; after: string[][] }[]>([]);
+  /** How many steps there were when the open cell was opened. */
+  const mark = useRef<number | null>(null);
+  const onEditing = useCallback((editing: boolean) => {
+    if (editing) mark.current ??= steps.current.length;
+    // The write that ends an edit follows at once and still needs its mark.
+    else queueMicrotask(() => { mark.current = null; });
+  }, []);
+
+  /** The open sheet in a version that did not come from here. */
+  function follow(source: string, sheets: Sheet[], selected: WorkbookSheetIdentity): number {
+    const last = displayed.current;
+    const found = findWorkbookSheet(source, sheets, selected);
+    const index = found < 0 && last ? followWorkbookSheet(last.sheets, sheets, last.index) : found;
+    if (index < 0 || sheets[index].error) return -1;
+    if (last && last.source !== source && last.sheets[last.index]) {
+      const step = { before: last.sheets[last.index].rows, after: sheets[index].rows };
+      if (JSON.stringify(step.before) !== JSON.stringify(step.after)) steps.current.push(step);
+    }
+    return index;
+  }
 
   function showBook(source: string, sheets: Sheet[], index: number) {
+    displayed.current = { source, sheets, index };
     identity.current = index < 0 ? null : workbookSheetIdentity(source, sheets, index);
     setBook({ source, sheets });
     setActive(index);
@@ -76,8 +103,8 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       if (!live || snapshot.current.source !== source) return;
       const selected = identity.current;
       const index = selected === undefined ? tableTabIndex(sheets.map(({ unit }) => unit), location)
-        : selected === null ? -1 : findWorkbookSheet(source, sheets, selected);
-      if (selected && (index < 0 || sheets[index].error)) {
+        : selected === null ? -1 : follow(source, sheets, selected);
+      if (selected && index < 0) {
         setStatus(missingSheetError().message);
         return;
       }
@@ -128,7 +155,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   }
 
   async function save(before: Snapshot, patches: Patch[], record = true,
-    select?: (sheets: Sheet[], source: string) => number, editedStart?: number) {
+    select?: (sheets: Sheet[], source: string) => number, edited?: number) {
     if (!patches.length) return;
     if (!canWrite) throw editableError();
     const projected = patches.slice().sort((a, b) => b.startByte - a.startByte)
@@ -136,11 +163,15 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     const nextSheets = select ? await readSheets(host, projected) : null;
     const saved = await host.editNote({ path: before.path, revision: before.revision, patches });
     if (record) {
-      undo.current.push({ before: before.source, after: saved.source, editedStart });
+      undo.current.push({ before: before.source, after: saved.source, edited });
       redo.current.length = 0;
     }
     snapshot.current = saved;
-    if (select && nextSheets && projected === saved.source) showBook(saved.source, nextSheets, select(nextSheets, saved.source));
+    if (select && nextSheets) {
+      // The save may also have written the note's date: the same sheets, a little further on.
+      const sheets = projected === saved.source ? nextSheets : await readSheets(host, saved.source);
+      if (sheets.length === nextSheets.length) showBook(saved.source, sheets, select(nextSheets, projected));
+    }
     onNote(saved);
     setStatus("");
   }
@@ -164,22 +195,21 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       if (!selected) throw missingSheetError();
       const before = await host.readNote(snapshot.current.path);
       const sheets = await readSheets(host, before.source);
-      const index = findWorkbookSheet(before.source, sheets, selected);
+      const index = follow(before.source, sheets, selected);
       const sheet = sheets[index];
-      if (!sheet || sheet.error) {
+      if (!sheet) {
         snapshot.current = before;
         onNote(before);
         throw missingSheetError();
       }
+      if (before.source !== selected.source) {
+        snapshot.current = before;
+        showBook(before.source, sheets, index);
+        onNote(before);
+      }
       try {
         const patches = await plan(before, sheet);
-        if (!patches.length && before.source !== selected.source) {
-          snapshot.current = before;
-          showBook(before.source, sheets, index);
-          onNote(before);
-        }
-        await save(before, patches, true, (next) =>
-          next.findIndex(({ unit }) => unit.start === sheet.unit.start), sheet.unit.start);
+        await save(before, patches, true, (next) => next.findIndex(({ unit }) => unit.start === sheet.unit.start), index);
       } catch (error) {
         if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
         const latest = await host.readNote(before.path);
@@ -194,8 +224,20 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     return wholeNotePatches(source, await planCsv(host, { note: { ...snapshot.current, source }, blockIndex }, change));
   }
 
+  /** Refuses a write to a cell, or a change of lines, that others changed since the user saw it. */
+  function unchanged(since: number, rows: string[][], cells?: { at: Position; value: string }[]) {
+    const later = steps.current.slice(since);
+    if (!cells ? !later.length : later.every(({ before, after }) => cells.every(({ at }) => sameCell(before, after, at)))) return;
+    if (cells?.length !== 1) throw new CellChanged(t("grid.cellsChanged", "The table changed elsewhere. Nothing was written; this is its latest version."));
+    const [{ at }] = cells;
+    throw new CellChanged(t("grid.cellChanged", "{cell} changed elsewhere and now holds “{value}”. Enter writes yours over it, Escape keeps it.",
+      { cell: gridAddress(at), value: rows[at.row]?.[at.column] ?? "" }));
+  }
+
   function writeCells(cells: { at: Position; value: string }[]) {
-    return write(async ({ source }, { unit, csvIndex }) => {
+    const since = mark.current ?? steps.current.length;
+    return write(async ({ source }, { unit, csvIndex, rows }) => {
+      unchanged(since, rows, cells);
       if (csvIndex !== undefined) {
         return csvPatches(source, csvIndex, { cells });
       }
@@ -210,7 +252,9 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
 
   function structure(edit: TableEdit) {
     const shown = values && sheet && sheet.rows.map((row, r) => row.map((raw, c) => values[r]?.[c] ?? raw));
+    const since = steps.current.length;
     return write(async ({ source }, { unit, csvIndex, rows }) => {
+      unchanged(since, rows);
       if (csvIndex === undefined) {
         const patch = await host.planTableEdit?.(source, unit, edit);
         return patch ? [patch] : [];
@@ -234,9 +278,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       await save(current, wholeNotePatches(current.source, backwards ? entry.before : entry.after), false,
         (sheets, source) => {
           if (!selected) return -1;
-          if (selected.source === expected && selected.unit.start === entry.editedStart) {
-            return sheets.findIndex(({ unit }) => unit.start === entry.editedStart);
-          }
+          if (selected.source === expected && entry.edited !== undefined && displayed.current?.index === entry.edited) return entry.edited;
           return findWorkbookSheet(source, sheets, selected);
         });
       from.pop();
@@ -349,6 +391,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     {active !== null && sheet && !sheet.error && book ? <MarkdownGrid key={gridKey + ":" + String(csv)}
       handle={grid} notePaths={suggestions.paths} tags={suggestions.tags} rows={sheet.rows} csv={csv} canWrite={canWrite} markdown={sliceBytes(book.source, sheet.unit.start, sheet.unit.end)}
       values={csv ? values : undefined} render={render}
+      onEditing={onEditing}
       edit={(at, value) => writeCells([{ at, value }])}
       editCells={writeCells}
       plan={canWrite ? structure : undefined}

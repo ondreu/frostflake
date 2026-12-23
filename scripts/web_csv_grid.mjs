@@ -331,12 +331,50 @@ for (const [when, arrives] of [["only in the file", false], ["also in the app", 
       await page.waitForTimeout(700);
     } else await put(page, notePath, elsewhere);
     await page.keyboard.press("Enter");
-    await page.locator(".workbook-view", { hasText: "Your edit was not saved" }).waitFor();
-    await page.waitForTimeout(300);
+    await page.locator(".workbook-view", { hasText: "B2 changed elsewhere and now holds “99”" }).waitFor();
     assert.equal(await source(page, notePath), elsewhere, "the other change stays");
     await shot(`workbook-conflict-${arrives ? "app" : "file"}`);
+    // Leaving the page or the cell does not try again by itself.
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await cell(page, "A4").click();
+    await page.locator(".workbook-view", { hasText: "“77” was not written to B2." }).waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await source(page, notePath), elsewhere, "and it stays when the cell is left");
+    assert.equal((await cell(page, "B2").innerText()).trim(), "99");
   });
 }
+await check("in the Grid of a note Enter writes over a cell changed elsewhere only when asked again", desktop, notePath, note, async (page) => {
+  await typedInGrid(page);
+  await put(page, notePath, note.replace("**Pump**,2", "**Pump**,99"));
+  await page.keyboard.press("Enter");
+  await page.locator(".workbook-view", { hasText: "now holds “99”" }).waitFor();
+  await page.keyboard.press("Enter");
+  await saved(page, note.replace("**Pump**,2", "**Pump**,77"), notePath);
+});
+await check("in the Grid of a note a new row elsewhere does not move what is typed to another row", desktop, notePath, note, async (page) => {
+  await typedInGrid(page);
+  const elsewhere = note.replace("**Pump**,2", "New,2\n**Pump**,2");
+  await put(page, notePath, elsewhere);
+  await page.keyboard.press("Enter");
+  await page.locator(".workbook-view", { hasText: "B2 changed elsewhere" }).waitFor();
+  assert.equal(await source(page, notePath), elsewhere);
+});
+await check("the Grid of a note with a date goes on after the save that wrote the date", desktop, notePath, `---\ntype: Note\nupdated: 2026-01-01\n---\n${note}`, async (page) => {
+  await typedInGrid(page);
+  await page.keyboard.press("Enter");
+  await saved(page, (text) => text.includes("**Pump**,77"), notePath);
+  await page.waitForTimeout(300);
+  await cell(page, "B3").dblclick();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("88");
+  await page.keyboard.press("Enter");
+  const both = await saved(page, (text) => text.includes("Fan,88"), notePath);
+  assert.ok(both.includes("**Pump**,77") && both.includes("\ntype: Note\n"));
+  await page.keyboard.press("Control+z");
+  await saved(page, (text) => text.includes("Fan,3") && text.includes("**Pump**,77"), notePath);
+  await page.keyboard.press("Control+z");
+  await saved(page, (text) => text.includes("Fan,3") && text.includes("**Pump**,2"), notePath);
+});
 await check("closing the other tabs, or the page, keeps what is typed in the Grid", desktop, notePath, note, async (page) => {
   await typedInGrid(page);
   const asked = await page.evaluate(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; });

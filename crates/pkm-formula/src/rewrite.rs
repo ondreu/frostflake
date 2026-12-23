@@ -188,14 +188,13 @@ impl Ctx<'_> {
         } else {
             (b_coord, a_coord)
         };
-        let lo_cell = if a_coord <= b_coord { a } else { b };
-        let hi_cell = if a_coord <= b_coord { b } else { a };
         // A corner in the header row never moves under a row edit.
-        if self.axis == Axis::Row && lo_cell.row == 1 {
-            if hi_cell.row > 1 {
+        if self.axis == Axis::Row && (a.row == 1 || b.row == 1) {
+            let under = if a.row == 1 { b } else { a };
+            if under.row > 1 {
                 let hi = CellRef {
-                    row: self.under_header(hi_coord),
-                    ..hi_cell
+                    row: self.under_header(under.row - 2),
+                    ..under
                 };
                 let (first2, second2) = if a.row == 1 { (a, hi) } else { (hi, b) };
                 if first2 != a || second2 != b {
@@ -795,5 +794,16 @@ mod tests {
             "SUM(B1:B4)"
         );
         assert_eq!(rows(AxisEdit::Delete(0), "COUNT(B1:B2)"), "COUNT(B1:B1)");
+        // Written from the bottom up, also right under the header.
+        assert_eq!(rows(AxisEdit::Insert(0), "SUM(B2:B1)"), "SUM(B3:B1)");
+        assert_eq!(rows(AxisEdit::Delete(0), "SUM(C2:B1)"), "SUM(C1:B1)");
+        assert_eq!(
+            rows(AxisEdit::Move { from: 0, to: 2 }, "SUM(B2:B1)"),
+            "SUM(B1:B1)"
+        );
+        assert_eq!(
+            rows(AxisEdit::Permute(&[2, 0, 1]), "SUM(B2:B1)"),
+            "SUM(B2:B1)"
+        );
     }
 }
