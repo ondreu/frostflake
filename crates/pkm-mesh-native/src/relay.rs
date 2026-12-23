@@ -10,6 +10,12 @@ use crate::state::{create_private, sync_folder};
 const FILE: &str = "relay";
 const TOKEN_HEX: usize = 64;
 
+/// The project's relay, which serves every device within limits. The user
+/// turns it on; it is never used by itself.
+pub const PUBLIC_HOST: &str = "relay.frostflake.dev";
+/// What the app sends instead of a link to choose it.
+pub const PUBLIC: &str = "public";
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct RelayLink {
     host: String,
@@ -44,6 +50,13 @@ impl RelayLink {
     /// ignored. Only `https` is accepted.
     pub fn parse(text: &str) -> Option<Self> {
         let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if text == PUBLIC {
+            // It asks for no token; the field keeps the saved form the same.
+            return Some(Self {
+                host: PUBLIC_HOST.into(),
+                token: "0".repeat(TOKEN_HEX),
+            });
+        }
         let (host, token) = text.strip_prefix("https://")?.split_once("/#token=")?;
         let valid = is_host(host)
             && token.len() == TOKEN_HEX
@@ -123,6 +136,10 @@ mod tests {
             ("relay.example.com", "https://relay.example.com/")
         );
         assert_eq!(link.token(), token);
+        let public = RelayLink::parse(PUBLIC).unwrap();
+        assert_eq!(public.url(), format!("https://{PUBLIC_HOST}/"));
+        let saved = format!("{}#token={}", public.url(), public.token());
+        assert_eq!(RelayLink::parse(&saved), Some(public));
         assert_eq!(
             RelayLink::parse(&format!("https://localhost:8443/#to\n ken={token}"))
                 .unwrap()

@@ -55,6 +55,7 @@ const map = { as_of: now, state: "running", this_removed: false, removal_unsaved
   { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: null, added: [], last_session_at: now - 900000, sessions: 9, via: "lan", active: false }] };
 let relay = query.has("relay") ? { host: "relay.example.com", state: query.get("relay") } : null;
 const relayHost = { relay: async () => relay, setRelay: async (link) => {
+  if (link === "public") { relay = { host: "relay.frostflake.dev", state: "connected" }; return; }
   if (link === "bad") throw new Error("The relay answered but did not accept the link.");
   relay = link === null ? null : { host: "relay.example.com", state: "connected" };
 } };
@@ -215,7 +216,7 @@ try {
     // Beyond the home network: off at first; the wizard ends with a tested link.
     const outside = await visit("outside");
     assert.equal(await outside.getByRole("radio", { name: /^Off/ }).isChecked(), true, "off by default");
-    assert.equal(await outside.getByRole("radio").count(), 2, "only the own relay is offered");
+    assert.equal(await outside.getByRole("radio").count(), 3, "off, the shared relay and an own one");
     await look(outside, "outside-off");
     await outside.getByRole("radio", { name: /^Own relay/ }).click();
     await choose(outside, "Cancel");
@@ -244,6 +245,13 @@ try {
     await look(outside, "outside-on");
     await outside.getByRole("radio", { name: /^Off/ }).click();
     await outside.getByText("Connected to relay.example.com").waitFor({ state: "detached" });
+    // The shared relay: one click, nothing to paste.
+    await outside.getByRole("radio", { name: /^Frostflake relay/ }).click();
+    await outside.getByText("Connected to relay.frostflake.dev").waitFor();
+    assert.equal(await outside.getByRole("button", { name: "Change link" }).count(), 0, "it has no link");
+    await look(outside, "outside-shared");
+    await outside.getByRole("radio", { name: /^Off/ }).click();
+    await outside.getByText("Connected to relay.frostflake.dev").waitFor({ state: "detached" });
     await outside.close();
     const trouble = await visit("outside", "&relay=unreachable");
     await trouble.getByText("does not answer").waitFor();

@@ -3,11 +3,13 @@ import { errorMessage } from "./host";
 import { t } from "./i18n";
 import {
   linkCommand, relayCaddySite, relayCompose, relayComposeBesideServer, relayDomain, relayLine, startCommand,
+  PUBLIC_RELAY, USE_PUBLIC_RELAY,
   type RelayHost, type RelayView,
 } from "./relay-setup";
 import { SyncSteps } from "./sync-page";
 
-// Settings → Sync → Outside your home network: off, or the user's own relay
+// Settings → Sync → Outside your home network: off, the project's relay, or
+// the user's own with the steps to set it up.
 // with the steps to set one up. Only apps that sync between devices without
 // a server load this.
 
@@ -133,7 +135,15 @@ export function OutsideNetwork({ host, refresh }: { host: RelayHost; refresh: un
   const [message, setMessage] = useState("");
   const load = useCallback(() => host.relay().then(setView, (error) => setMessage(errorMessage(error))), [host]);
   useEffect(() => { void load(); }, [load, refresh]);
-  const own = wizard !== null || view !== null;
+  const [testing, setTesting] = useState(false);
+  const shared = wizard === null && (testing || view?.host === PUBLIC_RELAY);
+  const own = !shared && (wizard !== null || view !== null);
+  const useShared = () => {
+    setWizard(null);
+    setMessage("");
+    setTesting(true);
+    void host.setRelay(USE_PUBLIC_RELAY).then(load, (error) => setMessage(errorMessage(error))).finally(() => setTesting(false));
+  };
   const off = () => {
     setWizard(null);
     setMessage("");
@@ -144,20 +154,25 @@ export function OutsideNetwork({ host, refresh }: { host: RelayHost; refresh: un
     <div className="outside-network">
       <div role="radiogroup" aria-label={t("sync.outside", "Outside your home network")}>
         <label className="sync-setup-choice">
-          <input type="radio" name="outside-network" checked={!own} onChange={off} />
+          <input type="radio" name="outside-network" checked={!own && !shared} disabled={testing} onChange={off} />
           <span>{t("sync.outside.off", "Off")}<small>{t("sync.outside.offHint", "Your devices sync when they are on the same network.")}</small></span>
         </label>
         <label className="sync-setup-choice">
-          <input type="radio" name="outside-network" checked={own} onChange={() => setWizard(0)} />
+          <input type="radio" name="outside-network" checked={shared} disabled={testing} onChange={useShared} />
+          <span>{t("sync.outside.shared", "Frostflake relay")}<small>{t("sync.outside.sharedHint", "Your devices also sync from anywhere, with nothing to set up. Turn it on on each device. It passes on data it cannot read and keeps no copy, but it sees your devices' internet addresses and when they sync. Both devices must be on with the app open.")}</small></span>
+        </label>
+        <label className="sync-setup-choice">
+          <input type="radio" name="outside-network" checked={own} disabled={testing} onChange={() => setWizard(0)} />
           <span>{t("sync.outside.own", "Own relay")}<small>{t("sync.outside.ownHint", "Your devices also sync from anywhere, through a small program on your own server. It passes on data it cannot read and keeps no copy. Both devices must be on with the app open.")}</small></span>
         </label>
       </div>
       {message && <p role="alert">{message}</p>}
+      {testing && <p role="status">{t("sync.relay.testing", "Testing the relay…")}</p>}
       {wizard !== null
         ? <RelayWizard host={host} start={wizard} onCancel={() => setWizard(null)} onDone={async () => { await load(); setWizard(null); }} />
-        : line && <div className="relay-state" data-tone={line.tone}>
+        : line && !testing && <div className="relay-state" data-tone={line.tone}>
             <p role="status">{line.text}</p>
-            <button type="button" className="ghost" onClick={() => setWizard(2)}>{t("sync.relay.change", "Change link")}</button>
+            {!shared && <button type="button" className="ghost" onClick={() => setWizard(2)}>{t("sync.relay.change", "Change link")}</button>}
           </div>}
     </div>
   );

@@ -2,6 +2,9 @@
 //!
 //! ```text
 //! pkm-relay DIR serve HOST LISTEN   runs it; HOST is the public name
+//! pkm-relay DIR serve-open HOST LISTEN
+//!                                   the same for every device, with limits
+//!                                   (the project's relay; behind a tunnel)
 //! pkm-relay DIR link                prints the link for the devices
 //! pkm-relay DIR new-token           replaces the token (then restart it)
 //! ```
@@ -11,7 +14,8 @@
 
 use std::{path::Path, process::ExitCode};
 
-const USAGE: &str = "usage: pkm-relay DIR serve HOST LISTEN | link | new-token";
+const USAGE: &str =
+    "usage: pkm-relay DIR serve HOST LISTEN | serve-open HOST LISTEN | link | new-token";
 
 const HOST_FILE: &str = "host";
 
@@ -45,7 +49,13 @@ fn run(args: &[&str]) -> Result<(), String> {
             // takes it from here instead of asking again.
             std::fs::write(Path::new(dir).join(HOST_FILE), host)
                 .map_err(|error| format!("{dir}: {error}"))?;
-            serve(host, listen, token)
+            serve(host, listen, Some(token))
+        }
+        [_, "serve-open", host, listen] => {
+            let listen = listen
+                .parse()
+                .map_err(|_| "LISTEN is an address such as 0.0.0.0:3340")?;
+            serve(host, listen, None)
         }
         [dir, "link"] => {
             let token = stored(dir)?.ok_or("no token yet; start the relay first")?;
@@ -63,7 +73,7 @@ fn run(args: &[&str]) -> Result<(), String> {
     }
 }
 
-fn serve(host: &str, listen: std::net::SocketAddr, token: String) -> Result<(), String> {
+fn serve(host: &str, listen: std::net::SocketAddr, token: Option<String>) -> Result<(), String> {
     let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
     runtime.block_on(async {
         let server = pkm_relay::start(listen, &format!("https://{host}/"), token).await?;
