@@ -55,3 +55,17 @@ test("editing the title heading renames the note; an ordinary first H1 never doe
   assert.equal(firstTitleHeading("## Two\n"), null);
   assert.equal(titleAsFileName("a/b: c? [[Link|shown]] "), "a b c shown");
 });
+
+test("a title the file system cannot spell is still the file's own title", () => {
+  assert.equal(firstBlockIsTitleHeading("# Meeting: notes\n\nBody.\n", "Meeting notes"), true);
+  assert.equal(firstBlockIsTitleHeading("# What?\n", "What"), true);
+  assert.equal(firstBlockIsTitleHeading("# Meeting: plan\n", "Meeting notes"), false);
+});
+
+test("an emptied title is still the title, so the file name does not jump in above it", async () => {
+  const { firstTitleHeading, titleRenameTarget } = await import("../src/note-title.ts");
+  assert.equal(firstTitleHeading("#\n\nBody.\n"), "");
+  assert.equal(firstTitleHeading("# \n"), "");
+  assert.equal(firstTitleHeading("#tag\n"), null);
+  assert.equal(titleRenameTarget("# A\n", "# \n", "A", true), null, "and it renames nothing");
+});

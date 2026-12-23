@@ -13,11 +13,13 @@ import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
-import { EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, MediaFrame, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
+import { EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, FramedEmbed, MediaFrame, shapeItems, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
 import { MediaEmbed } from "./sound-embed";
 import { PictureViewer, picturesAround } from "./media-viewer";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
-import { pageOf } from "./embed-edit";
+import { cardOf, pageOf } from "./embed-edit";
+import { linkShapes } from "./link-shapes";
+import { plainSnippet } from "./display-copy";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import { csvFromTableFence, noteEol } from "./csv-fence";
@@ -31,10 +33,11 @@ import { WebEmbed } from "./web-embed";
 import { DrawingEmbed } from "./drawing-embed";
 import { isDrawingPath } from "./drawing-model";
 import { TaskQueryBlock } from "./task-query";
-import { TaskInline, TaskPanel, useHiddenTag, useTaskStore } from "./task-parts";
+import { CheckStatus, TaskInline, TaskPanel, useHold, useHiddenTag, useTaskStore } from "./task-parts";
 import { attachTasks, linkedObject } from "./tasks-model";
 import type { Anchor } from "./preview";
 import { calloutByte, calloutSource } from "./callouts";
+import { cellEdge, followDrag, gapAt, landing, type Span } from "./drop-gap";
 
 const PdfNoteEmbed = lazy(() => import("./pdf-embed"));
 
@@ -48,6 +51,8 @@ export type PartsContext = {
   settings: { relativeDates: boolean; loadRemote: boolean };
   /** The note can be written; left out where it is only shown. */
   canWrite?: boolean;
+  /** Only the status of a task may be written: the note is embedded in one that can be written. */
+  setsStatus?: boolean;
   /** Follows a wikilink (Preview's `follow`). */
   follow: (target: string) => void;
   openPath: (path: string, anchor?: Anchor) => void;
@@ -202,7 +207,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
     if (loadRemote && url) {
       // Remote images load only when the setting is on; no referrer is sent to the site.
       const items: PopItem[] = [{ id: "browser", icon: "external", label: t("embed.openBrowser", "Open in browser"), run: () => void host.openUrl(url) }];
-      if (actions) items.push("-", { id: "link", icon: "link", label: t("embed.asLink", "Show as a link"), run: actions.asLink });
+      if (actions) items.push("-", ...shapeItems(actions));
       return <LargeImage name={size.alt || url} width={size.width} items={items}>
         {(enlarge) => <img src={url} alt={size.alt} width={size.width} height={size.height} referrerPolicy="no-referrer"
           loading="lazy" className="att-markdown" data-remote-image="" onClick={(event) => {
@@ -233,14 +238,16 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
 }
 
 /** The read-only units of an embedded note, drawn with the same inline parts as the note itself. */
-function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
+function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: {
   units: Unit[]; source: string; ctx: PartsContext; insideCallout?: boolean;
+  /** Writes an ordinary checkbox's mark; left out where only the place of the block can (a callout). */
+  setMark?: (unit: Unit, mark: string) => void;
 }) {
   const place = useContext(EmbedPlaceContext);
   const store = useTaskStore();
   return <>{units.map((unit, index) => {
     if (unit.vaultTask && store) return <TaskPanel key={index} task={unit.vaultTask} actions={store.actions}
-      canWrite={insideCallout && store.canWrite && !!ctx.canWrite} title={unit.titleInline && <InlineView nodes={unit.titleInline} ctx={ctx} />} />;
+      canWrite={insideCallout && store.canWrite && !!ctx.canWrite} setsStatus={store.canWrite && !!ctx.setsStatus} title={unit.titleInline && <InlineView nodes={unit.titleInline} ctx={ctx} />} />;
     if (unit.kind === "bom" || unit.kind === "frontmatter" || unit.kind === "blank") return null;
     if (unit.kind === "heading") {
       const Tag = `h${Math.min(6, Math.max(1, unit.level))}` as "h1";
@@ -264,6 +271,15 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
     if (unit.kind === "html") {
       return <div key={index} className="u-html"
         dangerouslySetInnerHTML={{ __html: sanitizeHtmlBlock(sliceBytes(source, unit.content_start, unit.content_end)) }} />;
+    }
+    const { task } = unit;
+    if (task) {
+      const box = setMark ? null : place?.({ t: "text", text: "", start: task.offset - 1, end: task.offset + 2 });
+      const write = setMark ? (mark: string) => setMark(unit, mark) : box ? box.setMark : null;
+      return <div key={index} className="embed-line embed-check" style={{ paddingInlineStart: `${unit.level * 0.5}em` }}>
+        <CheckStatus mark={task.mark} name={sliceBytes(source, unit.content_start, unit.content_end)} onMark={write} />
+        <span className={/[xX-]/.test(task.mark) ? "u-text done" : "u-text"}><InlineView nodes={unit.inline} ctx={ctx} /></span>
+      </div>;
     }
     return <p key={index} className="embed-line"><InlineView nodes={unit.inline} ctx={ctx} /></p>;
   })}</>;
@@ -308,22 +324,30 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
   host: NoteHost; path: string; anchor: EmbedAnchor; ctx: PartsContext;
 }) {
   const depth = useContext(EmbedDepth);
-  const [note, setNote] = useState<{ source: string; units: Unit[] } | "missing" | null>(null);
-  const filter = useTaskStore()?.filter ?? null;
+  const [note, setNote] = useState<{ path: string; revision: string; source: string; units: Unit[] } | "missing" | null>(null);
+  const store = useTaskStore();
+  const filter = store?.filter ?? null;
+  // A task ticked here or anywhere else is read again; what is shown stays until then.
+  const [marked, setMarked] = useState(0);
+  const tasks = store?.tasks;
+  useEffect(() => { setNote(null); }, [host, path]);
   useEffect(() => {
     let live = true;
-    setNote(null);
     host.readNote(path).then(async (snapshot) => {
       const units = await attachTasks(host, await host.blocks(snapshot.source), snapshot.source, path, snapshot.revision, filter);
-      if (live) setNote({ source: snapshot.source, units });
+      if (live) setNote({ path, revision: snapshot.revision, source: snapshot.source, units });
     }, () => { if (live) setNote("missing"); });
     return () => { live = false; };
-  }, [host, path, filter]);
+  }, [host, path, filter, tasks, marked]);
   const name = (path.split("/").pop() ?? path).replace(/\.md$/i, "") + (anchor.heading ? ` › ${anchor.heading}` : "");
   const depthReached = depth >= MAX_EMBED_DEPTH;
   const shown = note && note !== "missing" ? embeddedUnits(note.units, note.source, anchor) : [];
-  // What an embedded note shows is not written from here.
-  const nested = useMemo(() => ({ ...ctx, notePath: path, canWrite: false }), [ctx, path]);
+  // What an embedded note shows is not written from here, but for the status of its tasks.
+  const setsStatus = !!store?.canWrite && !!ctx.canWrite;
+  const nested = useMemo(() => ({ ...ctx, notePath: path, canWrite: false, setsStatus }), [ctx, path, setsStatus]);
+  const setMark = setsStatus && note && note !== "missing" ? (unit: Unit, mark: string) => {
+    void store!.actions.setMark(note.path, note.revision, unit.task!.offset, unit.task!.mark, mark).then(() => setMarked((count) => count + 1));
+  } : undefined;
   return (
     <article className="embed-note" data-embed-note="" data-embed-path={path} data-embed-depth={depth}
       data-embed-heading={anchor.heading} data-embed-block={anchor.block}>
@@ -337,7 +361,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
                 <EmbedDepth.Provider value={depth + 1}>
                   <EmbedPlaceContext.Provider value={null}>
                     <EmbedActionsContext.Provider value={null}>
-                      <EmbeddedBlocks units={shown} source={note.source} ctx={nested} />
+                      <EmbeddedBlocks units={shown} source={note.source} ctx={nested} setMark={setMark} />
                     </EmbedActionsContext.Provider>
                   </EmbedPlaceContext.Provider>
                 </EmbedDepth.Provider>
@@ -520,11 +544,17 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     });
     return () => { live = false; };
   }, [host, from, target]);
+  const card = cardOf(label, target);
+  if (card && found !== null && found !== "missing") {
+    return "kind" in found && found.kind === "note"
+      ? <NoteCard host={host} path={found.path} heading={found.heading ?? found.block} words={card.words} open={open} />
+      : <FileRow host={host} path={found.path} open={open} title={card.words ?? undefined} inApp={!("kind" in found) || found.kind !== "file" || found.inApp} />;
+  }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "sheet") {
     return <CsvFileEmbed host={host} path={found.path} canWrite={canWrite} open={open} />;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
-    return <ArtifactView host={host} path={found.path} selection={{ kind: "file" }} />;
+    return <FramedEmbed host={host} path={found.path} open={open}><ArtifactView host={host} path={found.path} selection={{ kind: "file" }} /></FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "pdf") {
     return <PdfEmbed host={host} path={found.path} page={pageOf(target)} open={open} />;
@@ -539,12 +569,12 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
       settings: { relativeDates: false, loadRemote: false },
       follow, openPath: open, canWrite,
     };
-    return found.kind === "note"
+    return <FramedEmbed host={host} path={found.path} open={open}>{found.kind === "note"
       ? <NoteEmbed host={host} path={found.path} anchor={{ heading: found.heading, block: found.block }} ctx={ctx} />
-      : <BaseEmbed host={host} path={found.path} view={target.split("#")[1]?.split("|")[0].trim() || undefined} ctx={{ ...ctx, editBaseProperty }} />;
+      : <BaseEmbed host={host} path={found.path} view={target.split("#")[1]?.split("|")[0].trim() || undefined} ctx={{ ...ctx, editBaseProperty }} />}</FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "mime" in found && found.mime === DRAWING) {
-    return <DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} />;
+    return <FramedEmbed host={host} path={found.path} open={open}><DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} /></FramedEmbed>;
   }
   if (found === null) return <span className="att-pending" style={waitingStyle(target)}>{label}</span>;
   if (found === "missing") return <MissingFile target={target} />;
@@ -554,6 +584,25 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   if (!("mime" in found) || found.mime === undefined) return <MissingFile target={target} />;
   return <NoteImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
     className="att-embed" open={open} />;
+}
+
+/** `![[Note|card]]`: the note's name, where it is, and its first words. */
+function NoteCard({ host, path, heading, words, open }: { host: NoteHost; path: string; heading?: string; words: string | null; open: (path: string) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setText(null);
+    host.readNote(path).then((note) => {
+      if (live) setText(plainSnippet(note.source.replace(/^#\s+.*$/m, "")));
+    }, () => { if (live) setText(""); });
+    return () => { live = false; };
+  }, [host, path]);
+  const folder = path.split("/").slice(0, -1).join(" / ");
+  const name = (path.split("/").pop() ?? path).replace(/\.md$/i, "") + (heading ? ` › ${heading}` : "");
+  return <FileRow host={host} path={path} open={open} inApp title={words ?? name}>
+    {text && <span className="file-excerpt">{text}</span>}
+    {folder && <small>{folder}</small>}
+  </FileRow>;
 }
 
 /** A PDF embed (`![[file.pdf]]`, `![[file.pdf#page=3]]`), read once it is near the visible part of the note. */
@@ -664,31 +713,39 @@ export const SoleLinkContext = createContext<((draw: (alone: boolean) => ReactNo
 function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx: PartsContext }) {
   const store = useTaskStore();
   const sole = useContext(SoleLinkContext);
+  const actions = useContext(EmbedActionsContext);
+  const button = useRef<HTMLButtonElement>(null);
+  // The app's own link menu offers what the link can become. Not every phone opens it for a held finger.
+  const hold = useHold((box) => button.current?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left, clientY: box.bottom })));
+  useEffect(() => { if (button.current && actions) linkShapes.set(button.current, () => shapeItems(actions)); });
   const task = useMemo(() => store && linkedObject(node.target, store.tasks), [store, node.target]);
   if (store && task && task.path !== ctx.notePath) {
     const canWrite = store.canWrite && !!ctx.canWrite;
-    const draw = (alone: boolean) => alone ? <TaskPanel task={task} actions={store.actions} canWrite={canWrite} linked />
-      : <TaskInline task={task} label={node.label === node.target ? task.text : node.label} canWrite={canWrite} open={() => store.open(task)} />;
+    const setsStatus = canWrite || (store.canWrite && !!ctx.setsStatus);
+    const draw = (alone: boolean) => alone ? <TaskPanel task={task} actions={store.actions} canWrite={canWrite} setsStatus={setsStatus} linked />
+      : <TaskInline task={task} label={node.label === node.target ? task.text : node.label} canWrite={setsStatus} open={() => store.open(task)} />;
     return sole ? sole(draw) : draw(false);
   }
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
-  return <button type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}>
+  return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}
+    {...(actions ? hold : {})}>
     {date ? relativeDate(date, new Date()) : node.label}
   </button>;
+
 }
 
 /** An embed or image inside a larger block, with what may be done to its text there. */
 function PlacedEmbed({ node, ctx }: { node: Inline; ctx: PartsContext }): ReactNode {
   const place = useContext(EmbedPlaceContext);
   const view = <InlineAtomView node={node} ctx={ctx} />;
-  return place ? <EmbedActionsContext.Provider value={place(node)}>{view}</EmbedActionsContext.Provider> : view;
+  return place && !(node.t === "wikilink" && node.target.startsWith("#")) ? <EmbedActionsContext.Provider value={place(node)}>{view}</EmbedActionsContext.Provider> : view;
 }
 
 /** In a table's cell a wiki link's own `|` is written `\|`; the parser leaves that `\` on the word before it. */
 function cellInline(nodes: Inline[]): Inline[] {
   const clean = (text: string) => text.replace(/\\(?=\||$)/g, "");
   return nodes.map((node) => "children" in node ? { ...node, children: cellInline(node.children) }
-    : node.t === "embed" ? { ...node, target: clean(node.target), label: clean(node.label) } : node);
+    : node.t === "embed" || node.t === "wikilink" ? { ...node, target: clean(node.target), label: clean(node.label) } : node);
 }
 
 /** Inline nodes as React elements (today's renderInline). */
@@ -740,10 +797,10 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
       case "comment":
       case "field":
       case "tag":
-      case "wikilink":
       case "footnote":
       case "math":
         return <InlineAtomView key={index} node={node} ctx={ctx} />;
+      case "wikilink":
       case "embed":
       case "image":
         return <PlacedEmbed key={index} node={node} ctx={ctx} />;
@@ -784,8 +841,9 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
   const cellToken = useRef(0);
   /** The open structure menu: of a row, of a column, or of both for a cell. */
   const [menu, setMenu] = useState<{ row?: number; column?: number; at: MenuPoint } | null>(null);
-  const dragging = useRef<{ kind: "row" | "column"; from: number } | null>(null);
-  const [drop, setDrop] = useState<{ kind: "row" | "column"; to: number } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  /** The gap a dragged row or column would land in; the line is drawn there. */
+  const [drop, setDrop] = useState<{ kind: "row" | "column"; gap: number } | null>(null);
   const [convert, setConvert] = useState<Unit | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
@@ -824,7 +882,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
       );
     }
     const marked = (menu?.row === row || menu?.column === column) && !(menu.row !== undefined && menu.column !== undefined);
-    const target = drop && (drop.kind === "row" ? drop.to === row : drop.to === column) ? drop.kind : undefined;
+    const edge = drop && (drop.kind === "row" ? cellEdge(row, unit.cells.length, drop.gap) : cellEdge(column, width, drop.gap));
+    const target = drop && edge ? `${drop.kind}-${edge}` : undefined;
     return (
       <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`} data-marked={marked ? "" : undefined} data-drop={target}
         tabIndex={editableCell ? 0 : undefined} aria-label={editableCell ? `Edit ${name}` : undefined}
@@ -848,8 +907,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
           event.stopPropagation();
           setCell({ start: unit.start, row, column });
         } : undefined}
-        onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}
-        {...(editableCell && onPlanEdit ? dropOn(unit, row, column) : {})}>
+        onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}>
         {handle}
         <EmbedPlaceContext.Provider value={embedPlace}><InlineView nodes={cellInline(cellData.inline)} ctx={ctx} /></EmbedPlaceContext.Provider>
       </Tag>
@@ -918,31 +976,29 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
       { label: t("grid.deleteColumn", "Delete column"), danger: true, disabled: head.length <= 1, run: plan({ op: "delete_column", column }) },
     ];
   }
-  /** A row or column handle over its cells: only what was picked up in this table can land in it. */
-  function dropOn(_unit: Unit, row: number, column: number) {
-    const place = () => {
-      const from = dragging.current;
-      if (!from || (from.kind === "row" && row === 0)) return null;
-      return { kind: from.kind, from: from.from, to: from.kind === "row" ? row : column };
-    };
-    return {
-      onDragOver: (event: ReactDragEvent) => {
-        const next = place();
-        if (!next) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (drop?.kind !== next.kind || drop.to !== next.to) setDrop({ kind: next.kind, to: next.to });
+  /** Follows a dragged handle: the line, and then the row or column, go to the gap nearest to the pointer. */
+  function startDrag(kind: "row" | "column", from: number) {
+    let to: number | null = null;
+    followDrag({
+      over: (x, y) => {
+        const table = box.current?.querySelector("table");
+        const near = box.current?.getBoundingClientRect();
+        // The handles stand on the table's edge, so the pointer may be a little outside it.
+        if (!table || !near || x < near.left - 48 || x > near.right + 48 || y < near.top - 48 || y > near.bottom + 48) { to = null; setDrop(null); return false; }
+        const items = Array.from<HTMLElement, Span>(kind === "row" ? table.rows : table.rows[0].cells, (each) => {
+          const { left, right, top, bottom } = each.getBoundingClientRect();
+          return kind === "row" ? { start: top, end: bottom } : { start: left, end: right };
+        });
+        const nearest = gapAt(items, kind === "row" ? y : x);
+        // Nothing goes above the header row.
+        const gap = kind === "row" ? Math.max(1, nearest) : nearest;
+        to = landing(from, gap);
+        setDrop((shown) => to === null ? null : shown?.kind === kind && shown.gap === gap ? shown : { kind, gap });
+        return true;
       },
-      onDrop: (event: ReactDragEvent) => {
-        const next = place();
-        if (!next) return;
-        event.preventDefault();
-        event.stopPropagation();
-        dragging.current = null;
-        setDrop(null);
-        if (next.from !== next.to) onPlanEdit?.(unit, { op: next.kind === "row" ? "move_row" : "move_column", from: next.from, to: next.to });
-      },
-    };
+      drop: () => { if (to !== null) onPlanEdit?.(unit, { op: kind === "row" ? "move_row" : "move_column", from, to }); },
+      end: () => setDrop(null),
+    });
   }
   /** The handle of a column or a body row: drag it to move, click it for the menu. */
   function handle(kind: "row" | "column", index: number) {
@@ -954,11 +1010,10 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
         onClick={(event) => { event.preventDefault(); event.stopPropagation(); setMenu({ [kind]: index, at: event.currentTarget.getBoundingClientRect() }); }}
         onDragStart={(event) => {
           event.stopPropagation();
-          dragging.current = { kind, from: index };
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("application/x-frostflake-table", label);
-        }}
-        onDragEnd={() => { dragging.current = null; setDrop(null); }} />
+          startDrag(kind, index);
+        }} />
     </span>;
   }
   const withHandles = canWrite && !!onPlanEdit;
@@ -977,7 +1032,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
           onClick={() => void convertTable(convert, "file")}>Save as a CSV file in attachments</button>
         <button type="button" className="secondary" onClick={() => setConvert(null)}>Cancel</button>
       </div>}
-      <div className="table-body" data-adding={withHandles ? "" : undefined}>
+      <div className="table-body" ref={box} data-adding={withHandles ? "" : undefined}>
         <div className="u-table">
           <table>
             <thead><tr>

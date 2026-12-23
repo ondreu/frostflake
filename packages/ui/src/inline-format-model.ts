@@ -3,8 +3,10 @@
 //
 // Obsidian behaviour: a code span is literal, so a mark can never start or end
 // inside it. A selection that touches a code span grows to the whole span, and
-// the mark wraps the span from outside (`**`code`**`). With a bare caret inside
-// a span, toggling code (or clearing formatting) removes the whole span.
+// bold, italic and strikethrough leave it out: they go on the words around it
+// (user, December 23). A note that has them around code (`**`code`**`) keeps
+// them until they are taken off. With a bare caret inside a span, toggling code
+// (or clearing formatting) removes the whole span.
 
 /** Whether the mark key of one character carries the code mark. */
 export function hasCode(key: string): boolean {
@@ -44,6 +46,36 @@ export function codeSpanAt(keys: readonly string[], at: number): { from: number;
   return { from, to };
 }
 
+/** The marks code is never given: it is literal text. */
+export const NOT_IN_CODE: readonly string[] = ["strong", "em", "del"];
+
+/**
+ * What putting on or taking off `mark` changes in `[from, to)`: the ranges, in
+ * block offsets, and which of the two it is. Code decides nothing while there
+ * are other words, and is left out when the mark is put on.
+ */
+export function markRanges(keys: readonly string[], text: string, mark: string, from: number, to: number): { off: boolean; ranges: { from: number; to: number }[] } {
+  const has = (at: number) => keys[at].split("+").includes(mark);
+  const literal = NOT_IN_CODE.includes(mark);
+  const counted: number[] = [];
+  const words: number[] = [];
+  for (let at = from; at < to; at += 1) {
+    if (!text[at]?.trim()) continue;
+    counted.push(at);
+    if (!literal || !hasCode(keys[at])) words.push(at);
+  }
+  const deciding = words.length ? words : counted;
+  if (deciding.length > 0 && deciding.every(has)) return { off: true, ranges: [{ from, to }] };
+  if (!literal) return { off: false, ranges: from < to ? [{ from, to }] : [] };
+  const ranges: { from: number; to: number }[] = [];
+  for (let at = from; at < to; at += 1) {
+    if (hasCode(keys[at])) continue;
+    const last = ranges[ranges.length - 1];
+    if (last?.to === at) last.to += 1; else ranges.push({ from: at, to: at + 1 });
+  }
+  return { off: false, ranges: ranges.filter((range) => text.slice(range.from, range.to).trim()) };
+}
+
 export type MarkAction =
   | { kind: "none" }
   | { kind: "stored" }
@@ -61,6 +93,8 @@ export function planMark(keys: readonly string[], mark: string, from: number, to
       const span = codeSpanAt(keys, from);
       if (span) return { kind: "range", ...span };
     }
+    // Strictly inside code: what is typed there is code.
+    if (NOT_IN_CODE.includes(mark) && from > 0 && from < keys.length && hasCode(keys[from - 1]) && hasCode(keys[from])) return { kind: "none" };
     return { kind: "stored" };
   }
   const range = expandToCodeSpans(keys, from, to);

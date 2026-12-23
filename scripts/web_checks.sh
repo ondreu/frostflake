@@ -76,6 +76,7 @@ rest1() {
   node scripts/web_editor_polish_probe.mjs "$@"
   node --experimental-strip-types --no-warnings scripts/block_writer_property.mjs
   node scripts/web_block_editor_probe.mjs --browser chromium
+  node scripts/web_note_editor_probe.mjs
   node scripts/web_diagrams_probe.mjs "$@"
   node scripts/web_diagrams_probe.mjs --store indexeddb "$@"
   node scripts/web_drawings_probe.mjs "$@"

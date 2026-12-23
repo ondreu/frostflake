@@ -254,7 +254,7 @@ async function run(browser, config) {
     await waitForText(page, "Tour.md", tour, "typing in a quote");
     done("6 typing in a quote");
 
-    // 5. Bold over inline code keeps the code span whole; clearing removes both.
+    // 5. Code is never bold (user, December 23): bold over it alone writes nothing; clearing removes the code.
     const plain = unit(page, "paragraph", "plain words");
     await selectWithin(page, plain, "code");
     await page.keyboard.press("ControlOrMeta+e");
@@ -262,11 +262,11 @@ async function run(browser, config) {
     await waitForText(page, "Tour.md", tour, "inline code");
     await selectWithin(page, plain, "code");
     await page.keyboard.press("ControlOrMeta+b");
-    tour = tour.replace("and `code` here", "and **`code`** here");
-    await waitForText(page, "Tour.md", tour, "bold around inline code");
+    await page.waitForTimeout(600);
+    await waitForText(page, "Tour.md", tour, "no bold on inline code");
     await selectWithin(page, plain, "code");
     await page.keyboard.press("ControlOrMeta+\\");
-    tour = tour.replace("and **`code`** here", "and code here");
+    tour = tour.replace("and `code` here", "and code here");
     await waitForText(page, "Tour.md", tour, "clear formatting");
     done("5 inline code marks");
 

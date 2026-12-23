@@ -170,7 +170,8 @@ async function run(phone, dark) {
       for (let i = 0; i < 2; i += 1) await page.keyboard.press("Escape");
     }
   };
-  const item = (label) => page.locator(".pop-menu").getByRole("menuitem", { name: label, exact: true });
+  const item = (label) => page.locator(".pop-menu").getByRole("menuitem", { name: label, exact: true })
+    .or(page.locator(".pop-menu").getByRole("menuitemradio", { name: label, exact: true }));
   const frames = page.locator(".media-resize");
   const more = async (frame) => { if (!phone) await frame.hover(); await frame.locator(".embed-more").click(); };
   let pictures = PICTURES;
@@ -455,7 +456,8 @@ async function safety(phone, dark) {
   const elsewhere = (path, text) => page.evaluate(([at, bytes]) => window.pkmSpike.store.put(at, new TextEncoder().encode(bytes)), [path, text]);
   const settle = () => page.waitForTimeout(700);
   const type = async (cell, text) => { await cell.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type(text); };
-  const item = (label) => page.locator(".pop-menu").getByRole("menuitem", { name: label, exact: true });
+  const item = (label) => page.locator(".pop-menu").getByRole("menuitem", { name: label, exact: true })
+    .or(page.locator(".pop-menu").getByRole("menuitemradio", { name: label, exact: true }));
   const more = async (box) => { await box.scrollIntoViewIfNeeded(); if (!phone) await box.hover(); await box.locator(".embed-more").click(); };
   const csv = page.locator(".csv-table");
   const cell = (at) => csv.locator(`[data-csv-cell="${at}"]`);

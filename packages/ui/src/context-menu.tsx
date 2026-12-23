@@ -2,11 +2,12 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   editingMenuGroups, explorerMenuItems, linkMenuItems, menuPlacement, scrollClosesMenu, tabMenuItems,
-  type ExplorerMenuCaps, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
+  type ExplorerMenuCaps, type ExplorerMenuItem, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
 } from "./context-menu-model.ts";
 import type { AgentProps } from "./agent-dock";
 import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
+import { linkShapes } from "./link-shapes";
 import { Icon, type IconName } from "./icons";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
 import { noteLabel } from "./phone-search";
@@ -55,7 +56,7 @@ function revealInExplorer(path: string) {
 
 const SHEET_ICONS: Record<string, IconName | undefined> = {
   open: "file", openLink: "link", rename: "type", duplicate: "file", copyPath: "link", copyLink: "link", delete: "trash", newNoteHere: "file", newNote: "file",
-  newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+  newFolderHere: "folder", embed: "file", card: "panel", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
 };
 
 /** The app's own right-click menu, so the webview never shows a browser menu.
@@ -198,9 +199,10 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
   const count = known === undefined ? null : Number(known);
   const clickedTab = tab.current;
   const clickedLink = link.current;
-  const entries = clickedTab ? tabMenuItems(clickedTab.kind, tabCapsFrom(
+  const shapes = (clickedLink && linkShapes.get(clickedLink.element)?.().filter((item) => !item.checked)) || [];
+  const entries: ExplorerMenuItem[] = clickedTab ? tabMenuItems(clickedTab.kind, tabCapsFrom(
     document.querySelector<HTMLElement>("[data-explorer-caps]"), clickedTab))
-    : clickedLink ? linkMenuItems()
+    : clickedLink ? [...linkMenuItems(), ...shapes.map(({ id, label }) => ({ id: id!, label, disabled: false }))]
       : target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : null)) : [];
   const runEntry = (command: string) => {
     if (clickedTab) {
@@ -216,7 +218,9 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
         }));
       }
     } else if (clickedLink) {
-      if (command === "openLink") clickedLink.element.click();
+      const shape = shapes.find(({ id }) => id === command);
+      if (shape) shape.run!();
+      else if (command === "openLink") clickedLink.element.click();
       else if (command === "openLinkBeside") {
         window.dispatchEvent(new CustomEvent("pkm-menu-link-command", {
           detail: { command, target: clickedLink.target },

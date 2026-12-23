@@ -36,7 +36,6 @@ export function MathSpan({ tex, display = false }: { tex: string; display?: bool
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    setHtml(null);
     void renderMathHtml(tex, display).then((next) => { if (live) setHtml(next); });
     return () => { live = false; };
   }, [tex, display]);
