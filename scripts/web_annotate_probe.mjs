@@ -725,6 +725,13 @@ async function largeChecks(session) {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     const scrolling = await smooth(page, async () => { for (let i = 0; i < 60; i += 1) { await page.mouse.wheel(0, 700); await page.waitForTimeout(16); } });
     const field = page.locator(".annotate-at input");
+    // A slow machine is still scrolling, and would roll on past the page asked for.
+    await page.evaluate(() => new Promise((done) => {
+      const stage = document.querySelector(".annotate-stage");
+      let last = -1, still = 0;
+      const look = () => { still = stage.scrollTop === last ? still + 1 : 0; last = stage.scrollTop; if (still >= 20) done(); else requestAnimationFrame(look); };
+      look();
+    }));
     await field.fill("180");
     await field.press("Enter");
     await words(page, 180).waitFor({ state: "attached" });
