@@ -737,12 +737,18 @@ async function largeChecks(session) {
     const field = page.locator(".annotate-at input");
     const top = () => stage.evaluate((one) => one.scrollTop);
     const glide = async () => { const was = await top(); await page.mouse.wheel(0, 7000); await until("the pages move", async () => await top() - was > 5000, true); };
-    await page.waitForTimeout(500);
+    // A slow machine scrolls on for a while.
+    const still = () => stage.evaluate((one) => new Promise((done) => {
+      let last = -1, times = 0;
+      const look = () => { times = one.scrollTop === last ? times + 1 : 0; last = one.scrollTop; if (times >= 20) done(); else requestAnimationFrame(look); };
+      look();
+    }));
+    await still();
     const shown = await field.inputValue();
     await field.focus();
     await glide();
     assert.equal(await field.inputValue(), shown);
-    await page.waitForTimeout(500);
+    await still();
     const left = await top();
     await field.blur();
     assert.equal(await top(), left);
