@@ -4137,8 +4137,8 @@ async fn create_drawing(
         })?,
         None => pkm_excalidraw::format::blank_scene(),
     };
-    let text = pkm_excalidraw::format::new_file(&path, &scene)
-        .map_err(|error| CommandError::Failed {
+    let text =
+        pkm_excalidraw::format::new_file(&path, &scene).map_err(|error| CommandError::Failed {
             code: error.code(),
             message: error.to_string(),
         })?;
