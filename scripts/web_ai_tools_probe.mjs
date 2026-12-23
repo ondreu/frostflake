@@ -409,8 +409,10 @@ const places = [
       await row.waitFor();
       assert.match(await row.innerText(), /Artifacts\s*2/);
       await row.click();
-      await page.locator('[data-open-path="Artifacts/Snake.artifact.html"]').first().waitFor();
+      await page.locator('.base-view [data-path="Artifacts/Snake.artifact.html"]').getByRole("button", { name: "Snake", exact: true }).waitFor();
       await shot(page, "artifact-type");
+      await page.locator('.base-view [data-path="Artifacts/Snake.artifact.html"]').getByRole("button", { name: "Snake", exact: true }).click();
+      await page.locator(".artifact-page").getByRole("button", { name: "Run artifact" }).waitFor();
       await workspace(page);
       return "its own file and type, fills the panel, code edited";
     });

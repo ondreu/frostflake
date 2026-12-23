@@ -1,16 +1,23 @@
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths.ts";
 import {
   addDays, addMonths, columnProperty, dateLabel, dayOf, daysBetween, isBlank, longDay, monthDays, monthLabel, readFilter, sameColumn,
   summaryLabel, todayIso, weekdayLabel, weekStart, cellOf, cellText, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
 import { KIND_ICONS, Value, editable } from "./base-values";
+import { cellValue, copyText, keepsValue, type CellEdit } from "./base-cells.ts";
 import { canDragRow } from "./base-write.ts";
-import { cardTitle, plainSnippet } from "./display-copy.ts";
+import { useCellSelection } from "./cell-selection";
+import { escapeCell, unescapeCell } from "./grid-parity.ts";
+import { PopMenu, pointBox, type MenuPoint } from "./pop-menu";
+import { cardTitle, opensHere, plainSnippet } from "./display-copy.ts";
 import type { BaseResult, Json, NoteHost } from "./host";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
+
+const CanvasPicture = lazy(() => import("./canvas-picture").then((module) => ({ default: module.CanvasPicture })));
+const DrawingPicture = lazy(() => import("./drawing-embed").then((module) => ({ default: module.DrawingPicture })));
 
 // The seven layouts. They draw rows and say what was clicked; saving,
 // menus and settings belong to BaseView.
@@ -37,6 +44,8 @@ export type LayoutProps = {
   onSummary: (column: string, event: MouseEvent<HTMLButtonElement>) => void;
   onNew?: (preset: Record<string, Json>, event: MouseEvent<HTMLButtonElement>) => void;
   onSettings: (event: MouseEvent<HTMLButtonElement>) => void;
+  /** Writes several cells as one change with one Undo; `left` says what was not written and why. Says whether anything was saved. */
+  onCells?: (cells: CellEdit[], left: string) => Promise<boolean>;
 };
 
 const NAME_COLUMNS = new Set(["file.name", "file.basename", "file.file"]);
@@ -54,7 +63,7 @@ const rowsOf = (result: BaseResult): Row[] => result.groups.flatMap((group) => g
 const keyOf = (key: Json): string => key === null || key === "" ? "" : JSON.stringify(key);
 
 function Title({ row, onOpen }: { row: Row; onOpen: (path: string) => void }) {
-  if (!/\.(md|base|canvas|csv|tsv|pdf|png|jpe?g|gif|webp|svg)$/i.test(row.path)) return <span className="bv-title" title={row.path}>{row.path.split("/").pop()}</span>;
+  if (!opensHere(row.path)) return <span className="bv-title" title={row.path}>{row.path.split("/").pop()}</span>;
   return <button type="button" className="bv-title base-open" title={row.path} onClick={() => onOpen(row.path)}>{rowTitle(row)}</button>;
 }
 
@@ -147,9 +156,63 @@ export function TableLayout(props: LayoutProps) {
   const widths = result.columns.map((column, index) => width(column.id, kinds[index]));
   const nameAt = result.columns.findIndex((column) => isName(column.id));
   const summary = (id: string) => result.summaries.find((item) => sameColumn(item.column, id));
+  // The rows as they stand on the screen, one under another over all open groups.
+  const lines = useMemo(() => result.groups.flatMap((group) => (isFolded(group.key) ? [] : group.rows)), [result, isFolded]);
+  const texts = useMemo(() => lines.map((row) => row.cells.map((value, index) => index === nameAt ? rowTitle(row) : escapeCell(copyText(value, kindOf(choices, result.columns[index].id))))), [lines, nameAt, choices, result]);
+  const starts = result.groups.map((_, index) => result.groups.slice(0, index).reduce((sum, group) => sum + (isFolded(group.key) ? 0 : group.rows.length), 0));
+  /** What was copied here, by its text: it goes back as the value it was, not read from text again. */
+  const kept = useRef(new Map<string, { value: Json; from: ValueKind }>());
+  const table = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ place: { row: number; column: number }; at: MenuPoint } | null>(null);
+  const keep = (range: { top: number; bottom: number; left: number; right: number }) => {
+    kept.current = new Map();
+    for (let row = range.top; row <= range.bottom; row += 1) for (let column = range.left; column <= range.right; column += 1) {
+      const value = lines[row]?.cells[column];
+      if (column !== nameAt && !isBlank(value)) kept.current.set(copyText(value, kinds[column]), { value: value!, from: kinds[column] });
+    }
+  };
+  const picked = useCellSelection({ rows: texts, columns: result.columns.length, canWrite: canWrite && !!props.onCells, tells: true, order: `${lines.map((row) => row.path).join("\n")}\n${result.columns.map((column) => column.id).join("\n")}`,
+    // A base has the rows its filters choose: a paste adds none.
+    room: { rows: lines.length, columns: result.columns.length },
+    onCopy: keep,
+    write: (cells, act, from) => {
+      if (act === "fill") keep(from);
+      const edits: CellEdit[] = [];
+      const [fixed, unread]: [string[], string[]] = [[], []];
+      for (const { at, value: stored } of cells) {
+        const [row, column] = [lines[at.row], result.columns[at.column]];
+        const key = column && columnProperty(column.id);
+        const now = row?.cells[at.column];
+        if (!row || !column) continue;
+        if (!key || !canEdit(row, column.id, now)) { if (act !== "clear" || !isBlank(now)) fixed.push(column.name); continue; }
+        const text = unescapeCell(stored);
+        const own = kept.current.get(text);
+        const value = own && act !== "clear" && keepsValue(own.value, kinds[at.column], own.from) ? own.value : cellValue(kinds[at.column], text);
+        if (value === undefined) { unread.push(column.name); continue; }
+        if (JSON.stringify(isBlank(value) ? null : value) !== JSON.stringify(isBlank(now) ? null : now)) edits.push({ path: row.path, key, value });
+      }
+      const names = (all: string[]) => [...new Set(all)].join(", ");
+      return props.onCells!(edits, [
+        fixed.length ? t("bases.cellsFixed", "{names} cannot be changed here.", { names: names(fixed) }) : "",
+        unread.length ? t("bases.cellsUnread", "{count} values do not fit {names}.", { count: unread.length, names: names(unread) }) : "",
+      ].filter(Boolean).join(" "));
+    },
+    open: ({ row, column }) => {
+      const cell = table.current?.querySelector<HTMLElement>(`[data-at="${row}:${column}"]`);
+      const box = cell?.querySelector<HTMLInputElement>("input.prop-check:not(.bv-select)");
+      if (box) box.click();
+      else if (column === nameAt) cell?.querySelector("button")?.click();
+      else if (cell && canEdit(lines[row], result.columns[column].id, lines[row].cells[column])) props.onEdit(lines[row], result.columns[column].id, cell);
+    } });
   return (
-    <div className="bv-scroll">
-      <table className="bv-table" style={{ minWidth: widths.reduce((sum, item) => sum + item, 0) }}>
+    <div className="bv-scroll" ref={table}>
+      <table className="bv-table" {...picked.table} onContextMenu={(event) => {
+        const place = (event.target as Element).closest<HTMLElement>("[data-at]")?.dataset.at?.split(":").map(Number);
+        if (!place || (event.target as Element).closest("a, button, input")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setMenu({ place: { row: place[0], column: place[1] }, at: pointBox(event.clientX, event.clientY) });
+      }} style={{ minWidth: widths.reduce((sum, item) => sum + item, 0) }}>
         <colgroup>{result.columns.map((column, index) => <col key={column.id} style={{ width: widths[index] }} />)}<col /></colgroup>
         <thead><tr>{result.columns.map((column, index) => (
           <th key={column.id} scope="col" data-column={column.id} className={kinds[index] === "number" && !starsOf(choices, column.id) ? "bv-right" : undefined}>
@@ -172,27 +235,28 @@ export function TableLayout(props: LayoutProps) {
           <tbody key={at}>
             {grouped && <tr className="bv-group"><th scope="rowgroup" colSpan={result.columns.length + 1}>
               <GroupHead group={group} folded={isFolded(group.key)} toggle={() => toggle(group.key)} props={props} /></th></tr>}
-            {!isFolded(group.key) && group.rows.map((row) => <tr key={row.path} data-path={row.path}>
+            {!isFolded(group.key) && group.rows.map((row, line) => <tr key={row.path} data-path={row.path}>
               {result.columns.map((column, index) => {
+                const place = { row: starts[at] + line, column: index };
                 const value = row.cells[index];
-                if (index === nameAt) return <th key={column.id} scope="row"><span className="bv-name">
+                if (index === nameAt) return <th key={column.id} data-column-cell={columnProperty(column.id) ?? column.id} scope="row" tabIndex={-1} {...picked.cell(place)}><span className="bv-name">
                   {props.selected && <input type="checkbox" className="prop-check bv-select" data-on={props.selected.size > 0 || undefined} checked={props.selected.has(row.path)}
                     aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
-                  <Title row={row} onOpen={props.onOpen} /></span></th>;
+                  <Title row={row} onOpen={props.onOpen} /></span>{picked.grip(place)}</th>;
                 const edits = canWrite && canEdit(row, column.id, value);
                 const kind = kinds[index];
                 const label = t("bases.editCell", "Edit {column} of {row}", { column: column.name, row: rowTitle(row) });
                 if (columnProperty(column.id) !== null && (typeof value === "boolean" || (kind === "checkbox" && value === null))) {
-                  return <td key={column.id}><Checkbox row={row} column={column.id} name={column.name} value={value} disabled={!edits} onSet={props.onSet} /></td>;
+                  return <td key={column.id} data-column-cell={columnProperty(column.id) ?? column.id} tabIndex={-1} {...picked.cell(place)}><Checkbox row={row} column={column.id} name={column.name} value={value} disabled={!edits} onSet={props.onSet} />{picked.grip(place)}</td>;
                 }
-                return <td key={column.id} className={typeof value === "number" && !starsOf(choices, column.id) ? "bv-right" : undefined} data-edit={edits || undefined}
-                  tabIndex={edits ? 0 : undefined} aria-label={edits ? isBlank(value) ? label : `${label}: ${cellText(value)}` : undefined}
+                return <td key={column.id} data-column-cell={columnProperty(column.id) ?? column.id} {...picked.cell(place)} className={typeof value === "number" && !starsOf(choices, column.id) ? "bv-right" : undefined} data-edit={edits || undefined}
+                  tabIndex={edits ? 0 : -1} aria-label={edits ? isBlank(value) ? label : `${label}: ${cellText(value)}` : undefined}
                   onClick={edits ? (event) => props.onEdit(row, column.id, event.currentTarget) : undefined}
                   onKeyDown={edits ? (event) => {
                     if (event.target === event.currentTarget && (event.key === "Enter" || event.key === "F2")) { event.preventDefault(); props.onEdit(row, column.id, event.currentTarget); }
                   } : undefined}>
                   <div className="bv-cell">{isBlank(value) ? edits && <span className="bv-add">{t("bases.addValue", "Add")}</span>
-                    : <Value value={value} kind={kind} stars={starsOf(choices, column.id)} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />}</div></td>;
+                    : <Value value={value} kind={kind} stars={starsOf(choices, column.id)} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />}</div>{picked.grip(place)}</td>;
               })}<td className="bv-fill" />
             </tr>)}
           </tbody>))}
@@ -205,6 +269,8 @@ export function TableLayout(props: LayoutProps) {
             : text}</td>;
         })}<td className="bv-fill" /></tr></tfoot>}
       </table>
+      {menu && <PopMenu at={menu.at} label={t("grid.actions", "Cell actions")} items={picked.items(menu.place)} onClose={() => setMenu(null)} />}
+      {picked.bar}
     </div>
   );
 }
@@ -295,10 +361,16 @@ function Card({ row, gallery, props, drag, tools }: {
   const board = result.views[result.view]?.layout === "board";
   const { ref, near, preview } = usePreview(props.host, row.path, !board, result);
   const covers = !board && (gallery || !!cover);
+  // A canvas, a drawing and a picture show themselves.
+  const picture = !board && !covers && /\.(canvas|excalidraw|excalidraw\.md)$/i.test(row.path);
+  const ownImage = !board && !covers && isImageName(row.path);
   const image = !covers ? null : (cover ? imageName(cellOf(result, row, cover)) : null) ?? (gallery ? preview?.image ?? null : null);
   return <article ref={ref} className="bv-card base-card" data-path={row.path} draggable={!!drag} onDragStart={drag}>
     {covers && (image && near ? <Cover host={props.host} from={row.path} name={image} fit={result.definition.imageFit} loadRemote={props.loadRemote} />
       : gallery && <span className="bv-cover bv-nocover"><Icon name="image" /></span>)}
+    {picture && <div className="bv-cover bv-picture" onClick={() => props.onOpen(row.path)}>{near && <Suspense fallback={null}>
+      {/\.canvas$/i.test(row.path) ? <CanvasPicture host={props.host} path={row.path} /> : <DrawingPicture host={props.host} path={row.path} />}</Suspense>}</div>}
+    {ownImage && (near ? <Cover host={props.host} from={row.path} name={row.path.split("/").pop()!} fit="contain" loadRemote={false} /> : <span className="bv-cover" />)}
     <div className="bv-card-in">
       <span className="bv-name">
         {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}

@@ -22,8 +22,9 @@ c("split mid", P,
   async (r) => { await r.click(1, 5); await r.press("Enter"); await r.type("Q"); }, P.replace("alpha beta", "alpha\n\nQ beta"));
 c("split then back", P,
   async (r) => { await r.click(1, 5); await r.press("Enter", "Backspace"); }, P);
+// The empty line made above the text is one in the note too (user, December 23).
 c("enter start", P,
-  async (r) => { await r.click(1, 0); await r.press("Enter"); await r.type("x"); }, P.replace("alpha", "xalpha"));
+  async (r) => { await r.click(1, 0); await r.press("Enter"); await r.type("x"); }, P.replace("alpha", "\nxalpha"));
 c("backspace joins", P,
   async (r) => { await r.click(2, 0); await r.press("Backspace"); await r.type("+"); }, "# T\n\nalpha beta gamma+second line here\n");
 c("delete joins", P,

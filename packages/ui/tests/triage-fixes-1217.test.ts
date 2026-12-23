@@ -29,7 +29,7 @@ test("R5-6: the create-notebook form uses notebook words only", () => {
   assert.doesNotMatch(welcome, /Start with a folder for your Markdown files/, "no Markdown-files helper");
   assert.doesNotMatch(welcome, /The vault is kept in/, "no vault-storage sentence");
   assert.match(welcome, /t\("welcome\.createSubmit", "Create notebook"\)/, "plain Create notebook button");
-  assert.match(welcome, /starter notes for your notebook/, "plain starter-content label");
+  assert.doesNotMatch(welcome, /starter notes/, "no example files are offered");
 });
 
 test("R5-7: the New note Template dropdown shows plain names, not paths", () => {

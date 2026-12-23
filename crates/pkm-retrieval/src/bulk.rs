@@ -1,5 +1,6 @@
 //! Changes to many objects at once: the dates the app keeps for an existing
-//! notebook, splitting a type, merging two types, and merging two objects.
+//! notebook, splitting a type, merging two types, merging two objects, another
+//! name or kind for a property, and the template a type starts from.
 //! Pure: it takes the notebook's files and returns every edit, so the native
 //! hosts and the browser preview and write the same bytes. What cannot be
 //! done for every file is refused as a whole, with the file that is in the
@@ -15,7 +16,7 @@ use pkm_objects::{
     schema::{
         ByteSplice, SchemaChange, TypeChangeMode, difference, plan_base_schema_edit,
         plan_link_retarget, plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
-        set_property_type_text,
+        property_kind_registry_word, set_property_type_text,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,24 @@ pub enum BulkChange {
         /// The value to keep for each property that differs.
         #[serde(default)]
         choices: BTreeMap<String, Pick>,
+    },
+    /// Gives a property another name in every note, template and saved view.
+    RenameProperty { key: String, to: String },
+    /// Makes a property another kind everywhere. Values that fit are written
+    /// as the new kind; one that does not fit stays as it is and is named.
+    ChangeKind {
+        key: String,
+        kind: PropertyKind,
+        /// The type a link points at.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    /// The template new objects of a type start from; without one it is the
+    /// type's own.
+    DefaultTemplate {
+        name: String,
+        #[serde(default)]
+        template: Option<String>,
     },
 }
 
@@ -216,6 +235,109 @@ fn read_by(vault: &BulkVault) -> Result<Vec<u8>, serde_json::Error> {
     ))
 }
 
+/// Whether a line of a view names the property.
+fn names_property(line: &str, key: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    line.match_indices(key)
+        .any(|(at, _)| !line[..at].ends_with(part) && !line[at + key.len()..].starts_with(part))
+}
+
+/// Whether a template's value is filled in when an object is made.
+fn is_variable(value: &Value, kind: PropertyKind) -> bool {
+    let text = value.as_str().unwrap_or_default();
+    match kind {
+        PropertyKind::Date => text.starts_with("{{date") && text.ends_with("}}"),
+        PropertyKind::Text | PropertyKind::Link => text.contains("{{"),
+        _ => false,
+    }
+}
+
+/// A value as another kind, or `None` when it would lose something.
+fn as_kind(value: &Value, kind: PropertyKind) -> Option<Value> {
+    let empty = match value {
+        Value::Null => return Some(Value::Null),
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    };
+    if empty {
+        return Some(match kind {
+            PropertyKind::List if value.is_array() => value.clone(),
+            PropertyKind::Text | PropertyKind::Link if value.is_string() => value.clone(),
+            _ => Value::Null,
+        });
+    }
+    if let Value::Array(items) = value
+        && kind != PropertyKind::List
+    {
+        return match items.as_slice() {
+            [Value::Array(_) | Value::Object(_) | Value::Null] => None,
+            [one] => as_kind(one, kind),
+            // A comma inside an entry could not be told from one between two.
+            many if kind == PropertyKind::Text
+                && many.iter().all(|item| {
+                    !item.is_array()
+                        && !item.is_object()
+                        && !item.is_null()
+                        && !pkm_objects::json_text(item).contains(',')
+                }) =>
+            {
+                Some(Value::String(pkm_objects::json_text(value)))
+            }
+            _ => None,
+        };
+    }
+    if value.is_object() {
+        return None;
+    }
+    let text = pkm_objects::json_text(value);
+    let text = text.trim();
+    match kind {
+        PropertyKind::Text | PropertyKind::Link if value.is_string() => Some(value.clone()),
+        PropertyKind::Text | PropertyKind::Link => Some(Value::String(text.to_owned())),
+        PropertyKind::Number => {
+            // `007` and very long numbers would come back as something else.
+            let digits = text.trim_start_matches('-');
+            let lossy = digits.len() > 15
+                || !digits.starts_with(|c: char| c.is_ascii_digit())
+                || !digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+                || digits.ends_with('.')
+                || (digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0."));
+            let plain = value.is_number().then(|| value.clone());
+            plain.or_else(|| {
+                (value.is_string() && !lossy)
+                    .then(|| pkm_objects::property_value("", kind, value).ok())?
+            })
+        }
+        PropertyKind::Checkbox => match text.to_lowercase().as_str() {
+            "true" | "yes" | "1" => Some(Value::Bool(true)),
+            "false" | "no" | "0" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        PropertyKind::Date => pkm_objects::property_value("", kind, value).ok(),
+        PropertyKind::List if value.is_array() => pkm_objects::property_value("", kind, value).ok(),
+        // `[[Smith, John]]` is one entry.
+        PropertyKind::List => {
+            let (mut items, mut from, mut depth) = (Vec::new(), 0, 0_usize);
+            for (at, character) in text.char_indices() {
+                match character {
+                    '[' => depth += 1,
+                    ']' => depth = depth.saturating_sub(1),
+                    ',' if depth == 0 => {
+                        items.push(&text[from..at]);
+                        from = at + 1;
+                    }
+                    _ => {}
+                }
+            }
+            items.push(&text[from..]);
+            let items = items.iter().map(|item| item.trim());
+            let items = items.filter(|item| !item.is_empty());
+            Some(items.map(|item| Value::String(item.to_owned())).collect())
+        }
+    }
+}
+
 fn revision(source: &str) -> String {
     Revision::of(source.as_bytes()).to_string()
 }
@@ -285,6 +407,13 @@ pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkErro
             other,
             choices,
         } => planner.merge_objects(keep, other, choices)?,
+        BulkChange::RenameProperty { key, to } => planner.rename_property(key, to)?,
+        BulkChange::ChangeKind { key, kind, target } => {
+            planner.change_kind(key, *kind, target.as_deref())?;
+        }
+        BulkChange::DefaultTemplate { name, template } => {
+            planner.default_template(name, template.as_deref())?;
+        }
     }
     // A note that is no text can hold nothing the app could change.
     for path in &vault.paths {
@@ -507,6 +636,12 @@ impl<'a> Planner<'a> {
                 None => next = Some(set_property_type_text(next.as_deref(), key, Some(word))),
             }
         }
+        self.write_registry(next);
+        Ok(())
+    }
+
+    fn write_registry(&mut self, next: Option<String>) {
+        let current = self.vault.registry.as_deref();
         if next.as_deref() != current {
             let path = PROPERTY_TYPES_PATH;
             match current {
@@ -519,6 +654,287 @@ impl<'a> Planner<'a> {
                     to: None,
                 }),
             }
+        }
+    }
+
+    /// The word the registry has for a property.
+    fn registered(&self, key: &str) -> Result<Option<String>, BulkError> {
+        let Some(text) = self.vault.registry.as_deref() else {
+            return Ok(None);
+        };
+        let registry: Value = serde_json::from_str(text).map_err(|_| "invalid_json")?;
+        Ok(registry.get(key).and_then(Value::as_str).map(str::to_owned))
+    }
+
+    /// Every note that has the property, with its value. One that names it
+    /// but cannot be read stops the change: it would be left behind.
+    fn holding(&self, key: &str) -> Result<Vec<(&'a str, &'a str, Value)>, BulkError> {
+        let mut found = Vec::new();
+        for (path, source) in &self.vault.notes {
+            match join::values(source) {
+                Ok(mut values) => {
+                    if let Some(value) = values.remove(key) {
+                        found.push((path.as_str(), source.as_str(), value));
+                    }
+                }
+                Err(_) => {
+                    let named = source[..join::body_start(source)].lines().any(|line| {
+                        line.split_once(':')
+                            .is_some_and(|(name, _)| name.trim_matches(['"', '\'', ' ']) == key)
+                    });
+                    if named {
+                        return Err(at("unreadable_note", path));
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Refuses names the app gives a meaning of their own.
+    fn own_property(&self, key: &str) -> Result<(), BulkError> {
+        if matches!(
+            key,
+            "type" | "frostflake" | "tags" | "aliases" | "cssclasses"
+        ) {
+            return Err(at("reserved_property", key));
+        }
+        let kept = |definition: &Definition| {
+            let mut properties = definition.properties.iter();
+            properties.any(|property| property.auto && property.key == key)
+        };
+        if self.types.iter().any(|(_, definition)| kept(definition)) {
+            return Err(at("automatic_property", key));
+        }
+        Ok(())
+    }
+
+    fn is_further(&self, path: &str, source: &str) -> bool {
+        folder_of(path) == self.vault.templates && pkm_objects::template_of(source).is_some()
+    }
+
+    /// Views written into a note are the person's text: named, not edited.
+    fn notice_views_with(&mut self, key: &str) {
+        for (path, source) in &self.vault.notes {
+            let mut inside = false;
+            let asks = source.lines().any(|line| {
+                let fence = line.trim_start().trim_start_matches(['`', '~']);
+                if fence.len() + 3 <= line.trim_start().len() {
+                    inside = !inside && fence.trim_start().starts_with("base");
+                    return false;
+                }
+                inside && names_property(line, key)
+            });
+            if asks {
+                self.notice("view_in_note", Some(path), None);
+            }
+        }
+    }
+
+    fn rename_property(&mut self, key: &str, to: &str) -> Result<(), BulkError> {
+        let rename = SchemaChange::Rename {
+            key: key.to_owned(),
+            to: to.to_owned(),
+        };
+        self.own_property(key)?;
+        self.own_property(to)?;
+        rename.validate().map_err(|code| at(code, to))?;
+        let holding = self.holding(key)?;
+        let known = self.registered(key)?;
+        let declared = |key: &str| {
+            let mut all = self.types.iter().flat_map(|(_, d)| &d.properties);
+            all.any(|property| property.key == key)
+        };
+        if holding.is_empty() && known.is_none() && !declared(key) {
+            return Err(at("unknown_property", key));
+        }
+        // Two properties never become one without anybody being asked, also
+        // when no note has both.
+        let defines = |(_, d): &&(&str, Definition)| d.properties.iter().any(|p| p.key == to);
+        if let Some(path) = self
+            .holding(to)?
+            .first()
+            .map(|(path, _, _)| *path)
+            .or_else(|| self.types.iter().find(defines).map(|(path, _)| *path))
+        {
+            return Err(at("property_exists", path));
+        }
+        let target = self.registered(to)?;
+        let kind = |word: &String| pkm_objects::property_kind_from_registry(word);
+        if let (Some(known), Some(target)) = (&known, &target)
+            && kind(known) != kind(target)
+        {
+            return Err(at("property_kind_conflict", to));
+        }
+        for (path, source, _) in holding {
+            let edit = if self.is_definition(path) {
+                plan_template_schema_edit(source, &rename)
+            } else {
+                plan_schema_edit(source, &rename)
+            }
+            .map_err(|code| at(code, path))?;
+            let Some(splice) = edit.splice else { continue };
+            self.write(path, source, &apply(source, &splice));
+            if !self.is_definition(path) && !self.is_further(path, source) {
+                self.plan.objects.push(path.to_owned());
+            }
+        }
+        if let Some(word) = &known {
+            let mut next = set_property_type_text(self.vault.registry.as_deref(), key, None);
+            if target.is_none() {
+                next = set_property_type_text(Some(&next), to, Some(word));
+            }
+            self.write_registry(Some(next));
+        }
+        for (path, source) in &self.vault.bases {
+            let text = plan_base_schema_edit(source, "", &rename);
+            if text == *source && source.lines().any(|line| names_property(line, key)) {
+                self.notice("view_not_changed", Some(path), None);
+            }
+            self.write(path, source, &text);
+        }
+        self.notice_views_with(key);
+        Ok(())
+    }
+
+    fn change_kind(
+        &mut self,
+        key: &str,
+        kind: PropertyKind,
+        target: Option<&str>,
+    ) -> Result<(), BulkError> {
+        self.own_property(key)?;
+        if (kind == PropertyKind::Link) != target.is_some() {
+            return Err("missing_link_target".into());
+        }
+        if let Some(target) = target {
+            self.definition(target)?;
+        }
+        let holding = self.holding(key)?;
+        let known = self.registered(key)?;
+        if holding.is_empty() && known.is_none() {
+            return Err(at("unknown_property", key));
+        }
+        let mut timed = false;
+        for (path, source, value) in holding {
+            // A mapping has no kind of its own and reads as nothing.
+            if value.is_null() && join::holds_mapping(source, key) {
+                self.notice("value_kept", Some(path), Some("{…}"));
+                continue;
+            }
+            let fitted = as_kind(&value, kind);
+            let template = self.is_definition(path) || self.is_further(path, source);
+            let mut text = source.to_owned();
+            // A preset that does not fit would go into every new object.
+            let next = match &fitted {
+                Some(fitted) => Some(fitted.clone()),
+                None if template && !is_variable(&value, kind) => {
+                    self.notice("preset_cleared", Some(path), None);
+                    Some(Value::Null)
+                }
+                None if template => None,
+                None => {
+                    self.notice(
+                        "value_kept",
+                        Some(path),
+                        Some(&pkm_objects::json_text(&value)),
+                    );
+                    None
+                }
+            };
+            timed |= next
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_some_and(|text| text.contains('T'));
+            if let Some(next) = next.filter(|next| *next != value) {
+                let splice = join::set_value(&text, key, &next).map_err(|code| at(code, path))?;
+                text = apply(&text, &splice);
+            }
+            if self.is_definition(path) {
+                let (_, definition) = self
+                    .types
+                    .iter()
+                    .find(|(template, _)| *template == path)
+                    .ok_or_else(|| at("invalid_template", path))?;
+                let property = definition.properties.iter().find(|p| p.key == key);
+                let (choices, stars) =
+                    property.map_or((None, None), |p| (p.choices.clone(), p.stars));
+                if choices.is_some() && kind != PropertyKind::Text {
+                    self.notice("choices_removed", Some(path), None);
+                }
+                let define = SchemaChange::Define {
+                    key: key.to_owned(),
+                    kind,
+                    target: target.map(str::to_owned),
+                    choices: choices.filter(|_| kind == PropertyKind::Text),
+                    stars: stars.filter(|_| kind == PropertyKind::Number),
+                    preset: None,
+                };
+                let edit =
+                    plan_template_schema_edit(&text, &define).map_err(|code| at(code, path))?;
+                if let Some(splice) = edit.splice {
+                    text = apply(&text, &splice);
+                }
+            } else if !template && text != source {
+                self.plan.objects.push(path.to_owned());
+            }
+            self.write(path, source, &text);
+        }
+        let word = match kind {
+            PropertyKind::Date if timed => "datetime",
+            kind => property_kind_registry_word(kind),
+        };
+        let next = match &known {
+            Some(known) if known == word => self.vault.registry.clone(),
+            // A date and time stays one.
+            Some(known) if kind == PropertyKind::Date && known == "datetime" => {
+                self.vault.registry.clone()
+            }
+            _ => Some(set_property_type_text(
+                self.vault.registry.as_deref(),
+                key,
+                Some(word),
+            )),
+        };
+        self.write_registry(next);
+        // A filter keeps comparing with what it was written for.
+        for (path, source) in &self.vault.bases {
+            let compares = |line: &str| {
+                names_property(line, key)
+                    && ["==", "!=", "<", ">", "("]
+                        .iter()
+                        .any(|sign| line.contains(sign))
+            };
+            if source.lines().any(compares) {
+                self.notice("view_compares", Some(path), None);
+            }
+        }
+        self.notice_views_with(key);
+        Ok(())
+    }
+
+    fn default_template(&mut self, name: &str, template: Option<&str>) -> Result<(), BulkError> {
+        let own = self.definition(name)?.0;
+        let chosen = template.filter(|path| *path != own);
+        let further: Vec<(&str, &str)> = self
+            .vault
+            .notes
+            .iter()
+            .filter(|(path, source)| {
+                folder_of(path) == self.vault.templates
+                    && pkm_objects::template_of(source).as_deref() == Some(name)
+            })
+            .map(|(path, source)| (path.as_str(), source.as_str()))
+            .collect();
+        if let Some(chosen) = chosen
+            && !further.iter().any(|(path, _)| *path == chosen)
+        {
+            return Err(at("missing_template", chosen));
+        }
+        for (path, source) in further {
+            let text = pkm_objects::mark_default_template(source, chosen == Some(path))
+                .map_err(|code| at(code, path))?;
+            self.write(path, source, &text);
         }
         Ok(())
     }
@@ -872,7 +1288,12 @@ impl<'a> Planner<'a> {
         self.write(old_template, before, &further);
         let mut unfit = BTreeSet::new();
         for (path, source, _) in objects {
-            let (text, kept) = retype(&self.text(path)).map_err(|code| at(code, path))?;
+            let (mut text, kept) = retype(&self.text(path)).map_err(|code| at(code, path))?;
+            if self.is_further(path, source) {
+                // Which template is the default is for the type that stays.
+                text = pkm_objects::mark_default_template(&text, false)
+                    .map_err(|code| at(code, path))?;
+            }
             self.plan.objects.push(path.to_owned());
             self.write(path, source, &text);
             for key in kept {

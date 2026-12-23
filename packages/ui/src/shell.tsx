@@ -284,7 +284,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
           <div className="side-bottom">{sidebarBottom}</div>
         </div>
         {!showSide && <div className="side-rail-actions">{railActions}</div>}
-        {!showSide && <button type="button" className="rail-space" aria-label={sidebarAction} onClick={toggleSide} />}
+        {!showSide && <button type="button" className="rail-space" tabIndex={-1} aria-label={sidebarAction} onClick={toggleSide} />}
         <div className="side-foot">
           <ShellButton icon="gear" label={settingsLabel} onClick={() => openSettings()} />
           <span className="grow" />{topRight}
@@ -353,7 +353,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
           </> : <aside className="right-rail panel" aria-label={contextTitle}>
             <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
             {aiAvailable && <ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} />}
-            <button type="button" className="rail-space" aria-label={contextAction} onClick={() => toggleContext()} />
+            <button type="button" className="rail-space" tabIndex={-1} aria-label={contextAction} onClick={() => toggleContext()} />
           </aside>}
         </div>
       )}

@@ -13,6 +13,9 @@ impl Vault {
     pub fn rules(&self) -> Result<VaultRules, VaultError> {
         let text = match self.read_config(RULES_PATH) {
             Err(VaultError::NotText | VaultError::TooLarge { .. }) => Some(String::new()),
+            Err(VaultError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
+                Some(String::new())
+            }
             text => text?,
         };
         VaultRules::parse(text.as_deref()).map_err(VaultError::Rule)

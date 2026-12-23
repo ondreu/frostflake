@@ -300,6 +300,14 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await window_.getByRole("button", { name: "Add task" }).click();
     await until("the task by the new rules", async () => /- \[ \] Call Ada about the pump #pump #todo/.test(await read(`Journal/${today}.md`)));
     same(await read("Lists/House.md"), before["Lists/House.md"], `${name}: no other note was touched`);
+    // A rules file that is not even text does not cost the user a thought, and stays as it is.
+    await page.evaluate(() => window.pkmSpike.store.put(".frostflake/rules.json", new Uint8Array([0xff])));
+    await toInbox();
+    const thought = inbox.getByPlaceholder(/A thought/);
+    await thought.fill("Kept without rules");
+    await inbox.getByRole("button", { name: "Save to Inbox" }).click();
+    await until("the capture without rules", () => read("Inbox/Kept without rules.md"));
+    same(await page.evaluate(async () => [...await window.pkmSpike.store.readBytes(".frostflake/rules.json")]), [0xff], `${name}: the rules file is as it was`);
     same(errors, [], `${name}: no errors`);
   } catch (error) { await shot("failed").catch(() => undefined); throw error; } finally { await context.close(); }
 }

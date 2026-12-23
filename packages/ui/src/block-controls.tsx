@@ -26,6 +26,8 @@ type Props = {
   /** The block's current kind key (see `transforms`), left out of "Turn into". */
   current?: string;
   onStep: (plan: BlockPlan) => void;
+  /** Makes an empty line under the block, with the caret in it. */
+  onAddLine: () => void;
   onSource?: () => void;
   onCopyLink?: () => void;
   /** An ordinary checkbox becomes a task. */
@@ -42,7 +44,7 @@ type Props = {
  * always reachable by keyboard) that drags the block and opens a short menu.
  * The menu also provides the full keyboard path for a move.
  */
-export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag, onTouch }: Props) {
+export function BlockControls({ unit, up, down, facts, current, onStep, onAddLine, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag, onTouch }: Props) {
   const grip = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -150,6 +152,7 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
           switch (entry.id) {
             case "turnInto": return item("turnInto", "type", t("block.turnInto", "Turn into"), () => setTurning(true), false, false, true);
             case "makeTask": return item("makeTask", "tasks", t("block.makeTask", "Make it a task"), () => { close(false); onMakeTask?.(); }, !onMakeTask);
+            case "addLine": return item("addLine", "plus", t("block.addLine", "Add an empty line below"), () => { close(false); onAddLine(); });
             case "duplicate": return item("duplicate", "copy", t("block.duplicate", "Duplicate"), () => apply({ op: "duplicate", units: [unit] }));
             case "moveUp": return item("moveUp", "arrowUp", t("block.moveUp", "Move up"), () => up && apply({ op: "move", units: [unit], before: up }), !up);
             case "moveDown": return item("moveDown", "arrowDown", t("block.moveDown", "Move down"),

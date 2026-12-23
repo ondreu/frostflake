@@ -51,3 +51,15 @@ test("a refusal says which note is in the way", () => {
   assert.match(bulkProblem({ code: "not_this_type", related_path: "Books/Dune.md" }, t), /“Dune”.*Nothing was changed/);
   assert.match(bulkProblem({ code: "same_block_id", related_path: "x1" }, t), /\^x1/);
 });
+
+test("a changed kind names what stays, and a rename what it cannot reach", () => {
+  const kind = noticeSentences(plan({ notices: [
+    { code: "value_kept", path: "Books/Lamps.md", name: '"about four"' }, { code: "preset_cleared", path: "Templates/Book.md" },
+    { code: "choices_removed", path: "Templates/Book.md" }, { code: "view_compares", path: "Views/Books.base" }, { code: "view_in_note", path: "Home.md" },
+  ] }), "Rating", t, "change_kind").join("\n");
+  for (const said of ["Lamps (about four)", "emptied in: Book", "list of options goes", "filter by Rating", "uses Rating. Check it: Home"]) assert.ok(kind.includes(said), said);
+  const rename = noticeSentences(plan({ notices: [{ code: "view_not_changed", path: "Views/Odd.base" }] }), "Rating", t, "rename_property").join("\n");
+  assert.match(rename, /still ask for Rating: Odd/);
+  assert.equal(bulkProblem({ code: "property_exists", related_path: "Books/Lamps.md" }, t), "“Lamps” already has a property of that name. Choose another name. Nothing was changed.");
+  assert.match(bulkProblem({ code: "automatic_property", related_path: "created" }, t), /uses Created itself/);
+});

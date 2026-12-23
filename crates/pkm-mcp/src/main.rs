@@ -1926,6 +1926,15 @@ struct PreviewBulkChange {
     /// redirects links to it and moves it to the Trash. Every property in
     /// the preview's `differences` needs a choice: keep, other, or both
     /// (lists). Ask the user which; do not choose for them.
+    /// {"action":"rename_property","key":"writer","to":"author"} renames a
+    /// property in every note, template and saved view.
+    /// {"action":"change_kind","key":"pages","kind":"number"} makes a
+    /// property text, number, date, checkbox, list, or link (with the
+    /// "target" type) everywhere. Values that do not fit stay as written and
+    /// are in the notices as value_kept.
+    /// {"action":"default_template","name":"Book","template":
+    /// "Templates/Novel.md"} sets the template new objects of a type start
+    /// from (no template: the type's own).
     change: serde_json::Value,
 }
 
@@ -6610,7 +6619,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview a change to many objects without writing: add dates to types, split a type, merge two types, or merge two objects. Returns the plan ID, how many files change, the differences to choose between, and notices about what stays. Show these to the user before applying.",
+        description = "Preview a change to many objects without writing: add dates to types, split a type, merge two types, merge two objects, rename a property or change its kind everywhere, or set the default template of a type. Returns the plan ID, how many files change, the differences to choose between, and notices about what stays. Show these to the user before applying.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_bulk_change(
@@ -9489,6 +9498,61 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(&one).unwrap(), before);
         assert!(two.exists() && !root.path().join(".trash/Notes/Two.md").exists());
+    }
+
+    #[tokio::test]
+    async fn bulk_mcp_renames_a_property_and_changes_its_kind_with_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault.seed_object_notebook(false).unwrap();
+        std::fs::create_dir(root.path().join("Notes")).unwrap();
+        let note = root.path().join("Notes/One.md");
+        let before = "---\r\ntype: Note\r\npages: \"12\"\r\n---\r\npages: 12\r\n";
+        fs_write(&note, before);
+        fs_write(
+            &root.path().join("Notes/Two.md"),
+            "---\ntype: Note\npages: a few\n---\n",
+        );
+        let writer = Server::new(vault, true, None, None);
+        for (change, after) in [
+            (
+                json!({"action": "rename_property", "key": "pages", "to": "length"}),
+                before.replacen("pages:", "length:", 1),
+            ),
+            (
+                json!({"action": "change_kind", "key": "pages", "kind": "number"}),
+                before.replacen("\"12\"", "12", 1),
+            ),
+        ] {
+            let preview = structured(
+                &writer
+                    .preview_bulk_change(call_params::<PreviewBulkChange>(
+                        json!({"change": change}),
+                    ))
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
+            let applied = structured(
+                &writer
+                    .apply_bulk_change(call_params::<ApplyBulkChange>(
+                        json!({"change": change, "id": preview["id"], "user_approved": true}),
+                    ))
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(applied["id"], preview["id"], "{applied}");
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), after);
+            if change["action"] == "change_kind" {
+                assert!(preview["notices"].to_string().contains("value_kept"));
+            }
+            writer
+                .undo_bulk_change(call_params::<UndoFolder>(json!({"id": applied["id"]})))
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
+        }
     }
 
     #[tokio::test]

@@ -208,13 +208,12 @@ impl Vault {
                 }
                 property.drop_unfit_hints();
             }
-            kind.templates = templates
-                .iter()
-                .filter(|(_, source)| {
-                    pkm_objects::template_of(source).as_deref() == Some(kind.name.as_str())
-                })
-                .map(|(path, _)| path.clone())
-                .collect();
+            (kind.templates, kind.default_template) = pkm_objects::further_templates(
+                templates
+                    .iter()
+                    .map(|(path, source)| (path.as_str(), source.as_str())),
+                &kind.name,
+            );
             if kind.view.columns.is_empty() {
                 kind.view.columns = kind
                     .properties
@@ -1331,8 +1330,9 @@ impl Vault {
         })?;
         // The caller's inputs, not the time: a resend with a later defaulted
         // time must still find the first attempt's journal.
-        let template = template.filter(|path| *path != kind.template);
-        if template.is_some_and(|path| !kind.templates.iter().any(|known| known == path)) {
+        if template.is_some_and(|path| {
+            path != kind.template && !kind.templates.iter().any(|known| known == path)
+        }) {
             return Err(object_error(
                 "missing_template",
                 "this template does not belong to the type",
@@ -1347,6 +1347,7 @@ impl Vault {
             .map_err(|error| object_error("invalid_now", error.to_string()))?;
         let template = match template {
             None => self.read_template(kind)?,
+            Some(path) if path == kind.template => self.read_own_template(kind)?,
             Some(path) => self.type_template_file(path)?.0,
         };
         let planned = plan_object(
@@ -1392,7 +1393,15 @@ impl Vault {
         })
     }
 
+    /// The template a new object of the type starts from when none is named.
     pub(crate) fn read_template(&self, kind: &ObjectType) -> Result<String, VaultError> {
+        match &kind.default_template {
+            Some(path) => Ok(self.type_template_file(path)?.0),
+            None => self.read_own_template(kind),
+        }
+    }
+
+    fn read_own_template(&self, kind: &ObjectType) -> Result<String, VaultError> {
         let missing = || {
             object_error(
                 "missing_template",

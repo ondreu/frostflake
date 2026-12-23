@@ -451,7 +451,11 @@ function FormulaHelp({ choices, onInsert }: { choices: PropertyChoice[]; onInser
 }
 
 /** Everything about one column: sort, group, summary, name, formula, hide. */
-export function ColumnPanel({ id, result, choices, change, onFilter, onDone }: PanelProps & { id: string; onFilter?: () => void; onDone: () => void }) {
+export function ColumnPanel({ id, result, choices, change, onFilter, onAll, onDone }: PanelProps & {
+  id: string; onFilter?: () => void;
+  /** Changes the property in every note, not only what this view calls it. */
+  onAll?: { rename: () => void; kind: () => void }; onDone: () => void;
+}) {
   const kind = kindOf(choices, id);
   const formula = id.startsWith("formula.") ? id.slice(8) : null;
   const [name, setName] = useState(nameOf(choices, id));
@@ -491,6 +495,8 @@ export function ColumnPanel({ id, result, choices, change, onFilter, onDone }: P
         <SummarySelect kind={kind} custom={result.definition.customSummaries} value={summary} onChange={(next) => void apply({ summaries: { [fileColumn(id)]: next } })} /></label>}
       {shown && result.columns.length > 1 && <MenuItem icon="eyeOff" label={t("bases.hide", "Hide")}
         onClick={() => void apply({ order: result.columns.filter((column) => !sameColumn(column.id, id)).map((column) => fileColumn(column.id)) })} />}
+      {onAll && <MenuItem icon="type" label={t("bases.renameAll", "Rename in all notes…")} onClick={onAll.rename} />}
+      {onAll && <MenuItem icon={KIND_ICONS[kind]} label={t("bases.kindAll", "Change kind in all notes…")} onClick={onAll.kind} />}
       {formula !== null && <MenuItem icon="trash" danger label={t("bases.deleteFormula", "Delete formula")} onClick={() => void apply({
         formulas: { [formula]: null }, order: result.columns.filter((column) => column.id !== id).map((column) => fileColumn(column.id)),
       })} />}

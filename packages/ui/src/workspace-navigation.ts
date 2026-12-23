@@ -1,28 +1,33 @@
 import type { IconName } from "./icons";
+import type { FileKind } from "./object-shell-model.ts";
 
-type TabLocation = { id: string; label: string; icon: IconName; path?: string; baseView?: number; workbook?: { start: number; hash: string } };
+type TabLocation = { id: string; label: string; icon: IconName; path?: string; baseView?: number; /** A list of files that no base in the vault holds. */ files?: FileKind; workbook?: { start: number; hash: string } };
 export type Tab = TabLocation & { history?: { entries: TabLocation[]; index: number } };
 
 export function historyTarget(tab: Tab, delta: number) {
   return tab.history?.entries[tab.history.index + delta];
 }
 
+/** What a tab shows that Back can return to: a file, or a list of files. */
+const place = (tab: TabLocation) => tab.path ?? (tab.files ? `files:${tab.files}` : undefined);
+
 export function navigateTab(workspace: Workspace, target: Tab, index?: number): Workspace {
   const active = workspace.tabs.find((tab) => tab.id === workspace.active);
   if (!active) return activateTab(workspace, target);
-  if (index === undefined && !active.path && workspace.tabs.some((tab) => tab.path === target.path && !tab.workbook)) {
-    return activateTab(workspace, workspace.tabs.find((tab) => tab.path === target.path && !tab.workbook)!);
+  if (index === undefined && !place(active)) {
+    const open = workspace.tabs.find((tab) => place(tab) === place(target) && !tab.workbook);
+    if (open) return activateTab(workspace, open);
   }
   const { history, ...location } = active;
   const { history: ignored, ...destination } = target;
-  if (index === undefined && location.path === destination.path && !location.workbook) {
+  if (index === undefined && place(location) === place(destination) && !location.workbook) {
     const updated = history && {
       ...history,
       entries: history.entries.map((entry, at) => at === history.index ? destination : entry),
     };
     return activateTab(workspace, { ...destination, id: active.id, history: updated });
   }
-  const entries = history ? history.entries.slice(0, history.index + 1) : location.path ? [location] : [];
+  const entries = history ? history.entries.slice(0, history.index + 1) : place(location) ? [location] : [];
   const next = index !== undefined && history
     ? { entries: history.entries, index }
     : { entries: [...entries, destination], index: entries.length };

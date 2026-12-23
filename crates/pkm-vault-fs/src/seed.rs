@@ -66,15 +66,12 @@ impl Vault {
         self.seed_with(&today, &plan)
     }
 
-    /// Initializes a new object notebook, including the marker and types
-    /// even when the caller opts out of starter content.
-    pub fn seed_object_notebook(&self, starter_content: bool) -> Result<(), VaultError> {
+    /// Initializes a new object notebook: its marker, types, views and home
+    /// cards, and no page; the Guide notebook has its pages too.
+    pub fn seed_object_notebook(&self, guide: bool) -> Result<(), VaultError> {
         let today = today_string()?;
-        let mut files = pkm_objects::seed::object_seed_plan(&today, starter_content);
-        if starter_content {
-            files = with_hearth(files);
-        }
-        self.seed_with(&today, &files)
+        let files = pkm_objects::seed::object_seed_plan(&today, guide);
+        self.seed_with(&today, &with_hearth(files))
     }
 
     /// [`Vault::seed`] with the date and plan given, for tests: the write

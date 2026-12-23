@@ -119,3 +119,9 @@ test("an appended capture goes under the day, with the note's own line endings",
   assert.equal(appendText("# Plan", "x", day), "\n\n## 2026-12-20\n\nx\n");
   assert.equal(appendText("", "x", day), "## 2026-12-20\n\nx\n");
 });
+
+test("a template made the default is what New starts from, and the type's own one is offered beside it", () => {
+  const book = { ...type("Book", "Books"), template: "Templates/Book.md", templates: ["Templates/Novel.md"], default_template: "Templates/Novel.md" };
+  const entries = newMenuEntries([book], null, { drawing: false, files: false });
+  assert.deepEqual(entries.map((entry) => [entry.label, entry.kind === "type" ? entry.template : ""]), [["Book", undefined], ["Book, basic", "Templates/Book.md"]]);
+});

@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Watering counter</title>
+<main id="app">
+  <h2>Watering counter</h2>
+  <p data-ui="lead">A small page that runs inside your notebook.</p>
+  <div data-ui="actions"><button data-ui="primary" id="count">Watered: 0</button></div>
+</main>
+<script>
+  let count = 0;
+  document.querySelector("#count").addEventListener("click", (event) => {
+    count += 1;
+    event.target.textContent = "Watered: " + count;
+  });
+</script>

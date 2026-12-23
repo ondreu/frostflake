@@ -2404,7 +2404,7 @@ async fn create_vault(
     config: tauri::State<'_, AppConfig>,
     folder: String,
     name: String,
-    starter_content: Option<bool>,
+    guide: Option<bool>,
     folders: Option<bool>,
     joining: Option<bool>,
 ) -> Result<VaultInfo, CommandError> {
@@ -2420,7 +2420,7 @@ async fn create_vault(
             let vault = Vault::open(&seeded_path)
                 .map_err(|error| failed("open_failed", "The vault could not be opened. Check that the folder exists and is readable, then try again."))?;
             vault
-                .seed_object_notebook(starter_content.unwrap_or(true))
+                .seed_object_notebook(guide.unwrap_or(false))
                 .map_err(|error| failed(error.code(), error.to_string()))
         })
         .await

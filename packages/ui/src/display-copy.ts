@@ -33,11 +33,15 @@ export function cellParts(text: string): CellPart[] {
   return parts.length ? parts : [{ kind: "text", text }];
 }
 
+/** Files a list opens in the app; any other is named with its ending. */
+export const opensHere = (path: string): boolean =>
+  /\.(md|base|canvas|csv|tsv|pdf|png|jpe?g|gif|webp|svg|excalidraw|artifact\.html)$/i.test(path);
+
 /** A card title is the note's file name without its extension or folders. */
 export function cardTitle(path: string, name?: unknown): string {
   const raw = name === null || name === undefined ? path : String(name);
   const leaf = raw.split(/[\\/]/).pop() ?? raw;
-  return leaf.replace(/\.(md|base|canvas|csv|tsv)$/i, "").trim();
+  return leaf.replace(/(\.excalidraw\.md|\.artifact\.html|\.(md|base|canvas|csv|tsv|excalidraw))$/i, "").trim();
 }
 
 /** Frontmatter-stripped plain text for a card, cut at a word boundary. */

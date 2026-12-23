@@ -159,7 +159,7 @@ try {
     (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })(), true));
   const expected = [...planNow.map((file) => file.path), "Inbox/Synthetic.md"].sort();
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
-  assert.ok(expected.includes("Notes/Start here.md") && expected.includes("Templates/Person.md") && !expected.includes(".frostflake/types.json"));
+  assert.ok(!expected.includes("Notes/Start here.md") && expected.includes("Templates/Person.md") && !expected.includes(".frostflake/types.json"));
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
@@ -186,7 +186,7 @@ try {
   assert.notEqual(second, first);
   // The second vault is seeded from the same plan, not empty.
   const secondPaths = (await page.evaluate(() => window.pkmSpike.store.list())).sort();
-  assert.ok(secondPaths.includes("Notes/Start here.md") && secondPaths.length > 20, JSON.stringify(secondPaths));
+  assert.ok(secondPaths.includes("Templates/Person.md") && secondPaths.length > 20, JSON.stringify(secondPaths));
 
   // The workspace switcher uses the registered vaults and preserves store isolation.
   const switcher = page.getByRole("button", { name: /^Switch vault (Garden|Field notes)$/ });
@@ -250,13 +250,11 @@ try {
   await page.goto(welcome);
   await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Scratch");
-  await page.getByRole("checkbox", { name: "Include starter notes for your notebook" }).uncheck();
   await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => window.pkmSpike?.store);
-  const filesWithoutStarters = await page.evaluate(() => window.pkmSpike.store.list());
-  assert.ok(filesWithoutStarters.includes(".frostflake/notebook.json"));
-  assert.ok(filesWithoutStarters.every((path) => path === ".frostflake/notebook.json" || path === ".obsidian/types.json"
-    || path.startsWith("Templates/") || path.startsWith("Views/")));
+  const newFiles = await page.evaluate(() => window.pkmSpike.store.list());
+  assert.ok(newFiles.includes(".frostflake/notebook.json"));
+  assert.deepEqual(newFiles.filter((path) => !/^(\.frostflake|\.obsidian|Templates|Views)\//.test(path)), [], "no example files");
   await page.evaluate(() => window.pkmSpike.store.put("Templates/Entry.md",
     new TextEncoder().encode("# {{title}}\r\n\r\nTemplate body.\r\n")));
   // A click before the app knows which kind of notebook this is must not make
@@ -288,7 +286,7 @@ try {
   const created = await header.getAttribute("data-path");
   const fieldEntry = await page.evaluate(async (path) => new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes), created);
   assert.match(fieldEntry, /^---\ntype: Note\n/);
-  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...filesWithoutStarters, created, "Templates/Entry.md"].sort());
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...newFiles, created, "Templates/Entry.md"].sort());
   assert.equal(await page.getByRole("dialog", { name: "New note" }).count(), 0, "no untyped New note dialog");
 
   // 9. Join makes a local copy only after confirmation and enters the real pairing form.
@@ -302,11 +300,11 @@ try {
   assert.notEqual(openedId(), second);
   assert.equal(new URL(page.url()).searchParams.has("setup"), false, "the one-time join entry is consumed");
 
-  // 10. Object notebooks retain their marker when starter notes are off.
+  // 10. A new object notebook has its marker and types, and no example files.
   await page.goto(welcome);
   await page.getByRole("button", { name: "New notebook" }).click();
-  await page.getByLabel("Name").fill("Notebook without starters");
-  await page.getByLabel("Include starter notes for your notebook").uncheck();
+  await page.getByLabel("Name").fill("Empty notebook");
+  assert.equal(await page.getByRole("checkbox").count(), 0, "no example files are offered");
   assert.equal(await page.getByRole("button", { name: "Create notebook" }).isEnabled(), true);
   await page.getByRole("button", { name: "Create notebook" }).click();
   await page.waitForFunction(() => window.pkmSpike?.store);

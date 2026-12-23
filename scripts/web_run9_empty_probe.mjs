@@ -95,19 +95,18 @@ try {
   await first.getByRole("button", { name: "New notebook" }).waitFor();
   await first.getByRole("button", { name: "New notebook" }).click();
   await first.getByLabel("Name", { exact: true }).fill("Notes");
-  await first.getByRole("checkbox", { name: "Include starter notes for your notebook" }).uncheck();
   await first.getByRole("button", { name: "Create notebook" }).click();
   await first.waitForFunction(() => Boolean(window.pkmSpike?.store));
   const vaultId = new URL(first.url()).searchParams.get("vault");
   assert.match(vaultId ?? "", /^[0-9a-f]{32}$/, "synthetic notebook was not created");
   const location = `notes-${vaultId}`;
-  // With starter notes unchecked, only the marker and the ten type
-  // templates and views belong to the initial object notebook. Every type
+  // Only the marker, the ten type templates and views, the task settings and
+  // the home cards belong to the initial object notebook. Every type
   // keeps `created` and `updated`.
   const seedPlan = await first.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20", true, false));
   const seeded = seedPlan.map(({ path, source }) => [path, Buffer.from(source).toString("base64")]);
-  assert.equal(seeded.length, 22);
-  assert.equal(fingerprint(seeded), "dd99765968245875c96ca5a68fba19c53f45452f45c27d8664d1856f2b2e161b",
+  assert.equal(seeded.length, 28);
+  assert.equal(fingerprint(seeded), "b426a7eb9dfeb382c48eb7b46c04f63d641f49f2abc650b15ccd260577dfc56b",
     "mandatory object notebook seed bytes or paths changed");
 
   // Synthetic notes and a custom artifact folder. CRLF and non-UTF-8 bytes

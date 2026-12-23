@@ -204,7 +204,7 @@ async function run(browser, config) {
     });
     assert.ok(geometry.gripRight <= geometry.textLeft + 1, `the grip sits left of the text: ${JSON.stringify(geometry)}`);
     assert.equal(await grip.getAttribute("aria-haspopup"), "menu");
-    assert.deepEqual(paragraphItems.slice(0, 2), ["Turn into", "Duplicate"], `menu order: ${paragraphItems}`);
+    assert.deepEqual(paragraphItems.slice(0, 3), ["Turn into", "Add an empty line below", "Duplicate"], `menu order: ${paragraphItems}`);
     assert.match(paragraphItems.at(-1), /^Delete/);
     const deleteFill = await page.getByRole("menu").last().getByRole("menuitem").last()
       .evaluate((node) => getComputedStyle(node).backgroundColor);
@@ -229,7 +229,7 @@ async function run(browser, config) {
     await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", null, { timeout: 2000 })
       .catch(() => { throw new Error("opening the block menu must move focus to its first item"); });
     await page.keyboard.press("ArrowDown");
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "Duplicate", "arrow keys move through the menu");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "Add an empty line below", "arrow keys move through the menu");
     await page.keyboard.press("Escape");
     await page.getByRole("menu").waitFor({ state: "detached" });
     assert.ok(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Block options"), "Escape returns focus to the grip");

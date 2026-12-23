@@ -54,8 +54,11 @@ tabs), context, and the agent dock under the context panel.
   together, and at once when the system or Settings asks for less motion.
 - **The start.** Every platform opens the last vault. "Welcome screen" in the
   vault switcher leads to the welcome screen (`?welcome=1` on the web).
-- **Focus rings** are drawn whole: where a scrolling box would cut one, it is
-  drawn inside the control (`focus-rings.ts`).
+- **Focus rings** show the keyboard's place, never the mouse's or a finger's.
+  `focus-rings.css` holds their one look; no other sheet draws one. Where a
+  scrolling box would cut a ring, it is drawn inside the control. A field to
+  write in marks its border instead, a menu row lights up, and the text of a
+  note shows only its caret. `scripts/web_focus_rings.mjs` checks it.
 - **Dropdowns** are native controls with a list in the theme's colours
   (`themed-lists.ts`), a bottom sheet on the phone. A new `<select>` or
   `<datalist>` gets it without any code.
@@ -143,6 +146,12 @@ event itself (the canvas, tasks).
   smooth, slow). Reduced motion always wins. Full width says On or Off.
 - **Table "Grid" button** opens the table in the full-screen grid. It stands in
   the bar at the table's top right; Tab in the last cell adds a row.
+- **Cells of every table** (user, December 23). A base, a Markdown table and a
+  CSV table in a note select cells like the Grid does: drag, Shift, Ctrl, the
+  arrow keys, and on a phone "Select cells" in the cell's menu. Copy, cut,
+  paste, fill (Ctrl D or the corner) and clear work on what is selected; one
+  Undo takes each back. A click still opens the cell. Values that do not fit a
+  property are said and not written.
 - **One grid** (user, December 23). CSV and Markdown tables open in the same
   grid, which behaves like Excel: `docs/design/grid-parity.md`. Formulas are in
   CSV only. A dialog has one primary button.
@@ -180,6 +189,19 @@ event itself (the canvas, tasks).
   grouped sections, live filtering as you type, keyboard and pointer
   navigation, and a preview or hint for the selected item. Inspiration only;
   nothing is copied.
+
+### Empty lines in a note
+
+An empty line between two blocks is a blank line in the note's file, one for
+one, over the single blank line that parts blocks anyway. It is there again
+when the note is opened, and a note that is only read is never written.
+
+- Enter makes one, and so does "Add an empty line below" (a plus) in the menu
+  of a block's handle.
+- "Move down", Alt+Shift+Down and a drag under the text move the last block
+  lower, with an empty line above it.
+- Empty lines above the first block and under the last one, and the place to
+  type that the editor makes after a new formula or divider, are not written.
 
 ### Context panel
 
@@ -524,7 +546,18 @@ In an object notebook (user, December 22):
 - **An overview** is the type's base with its icon, name, count, **Edit type**
   and **New <type>**. Columns have the properties' names and controls. On the
   phone a table reads as a list. Selected objects can be given a property,
-  another type, or go to the trash; each has Undo.
+  another type, or go to the trash; each has Undo. A type whose properties are
+  only its dates and links to files starts as cards (user, December 23).
+- **Kinds of files** (user, December 23): tables, drawings, canvases, artifacts,
+  views and files open a list of the same kind, as cards with a picture or as a
+  table. Opening one writes nothing. Changes to it last for the session until
+  **Keep them** saves the list as a base in `Views/`.
+- **All notes at once** (user, December 23): a column's menu has "Rename in all
+  notes…" and "Change kind in all notes…". Both show what will change first and
+  have one Undo.
+- **Templates** (user, December 23): **Edit type** lists them with the default
+  first and "Make default" beside the others. A type with more than one asks
+  which to start from, with the default chosen.
 - **An object's page** has its type above the title (all of the type, edit the
   type, change the type) and its properties under it, one line each, edited in
   place: a date, options, stars, a link that finds or makes the other object.

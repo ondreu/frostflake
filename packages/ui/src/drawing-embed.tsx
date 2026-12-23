@@ -85,3 +85,14 @@ export function DrawingEmbed({ host, path, label, onOpen }: {
     </div>
   );
 }
+
+/** A drawing as a picture only, as a card of a list shows it. */
+export function DrawingPicture({ host, path }: { host: NoteHost; path: string }) {
+  const [scene, setScene] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    host.readNote(path).then((note) => host.readDrawing(note.path, note.source)).then((data) => { if (live) setScene(data.scene); }, () => {});
+    return () => { live = false; };
+  }, [host, path]);
+  return scene === null ? null : isEmpty(scene) ? <Icon name="drawing" /> : <Picture scene={scene} />;
+}

@@ -16,6 +16,7 @@ import { usePhoneLayer, type SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
+import { fileKindOfBase } from "./file-bases.ts";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-model";
@@ -26,7 +27,7 @@ import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
-import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
+import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer } from "./attachments";
@@ -431,7 +432,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // version; every host feeds the same applied-change marker here.
   useSyncFileRefresh(syncChanges, refreshFiles);
   const base: BaseTarget | null = activeTab.icon === "table" && activeTab.baseView !== undefined
-    ? { base: activeTab.path ?? null, view: activeTab.baseView } : null;
+    ? { base: activeTab.path ?? null, view: activeTab.baseView, ...(activeTab.files ? { files: activeTab.files } : {}) } : null;
   /** Where in the opened note to go: a heading or block a link named. */
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
   /** The vault's tasks, shared by the sidebar count, the Tasks view, notes and queries. */
@@ -479,7 +480,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [insertingTemplate, setInsertingTemplate] = useState(false);
   /** A `{{cursor}}` byte to jump to once the just-created note is drawn. */
   const pendingCursor = useRef<number | undefined>(undefined);
-  const [creating, setCreating] = useState<{ type: string | null; template?: string } | null>(null);
+  const [creating, setCreating] = useState<{ type: string | null; template?: string; ask?: boolean } | null>(null);
   /** The rename/move or delete dialog for the open note, or closed. */
   // Which note is renamed or deleted; its dialog shows over that very note only.
   const [organising, setOrganising] = useState<{ what: "rename" | "delete"; path: string } | null>(null);
@@ -608,7 +609,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
     ...creatableTypes.flatMap((type): SwitcherCommand[] => [
-      { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => { rememberObjectType(type.name); setCreating({ type: type.name }); } },
+      { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => { rememberObjectType(type.name); setCreating({ type: type.name, ask: true }); } },
       { id: `untitled:${type.name}`, label: `Untitled ${type.name}`, icon: "plus", run: () => void createUntitled(type.name) },
     ]),
   ] : [];
@@ -672,6 +673,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));
+    }
+  }
+
+  /** What the button of a list of files makes. */
+  function newFileOf(kind: ListedKind) {
+    if (kind === "drawings" ? !host.createDrawing : !host.importAttachment) return undefined;
+    switch (kind) {
+      case "tables": return { label: t("objects.newTable", "New table"), run: () => void newFileObject("table") };
+      case "canvases": return { label: t("objects.newCanvas", "New canvas"), run: () => void newFileObject("canvas") };
+      case "artifacts": return { label: t("objects.newArtifact", "New artifact"), run: () => void newFileObject("artifact") };
+      case "drawings": return { label: t("objects.newDrawing", "New drawing"), run: () => void newDrawingIn("Drawings") };
+      default: return undefined;
     }
   }
 
@@ -780,8 +793,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   function goHistory(delta: number) {
     const target = historyTarget(activeTab, delta);
-    if (!target?.path || busy) return false;
+    if (!target || !(target.path || target.files) || busy) return false;
     const index = activeTab.history!.index + delta;
+    if (target.files) { openFileTab(target, index); return true; }
+    if (!target.path) return false;
     void openPath(target.path, undefined, index);
     return true;
   }
@@ -790,8 +805,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function returnTo(path: string) {
     if (busy || activeTab.workbook) return false;
     const { entries, index } = activeTab.history ?? { entries: [], index: 0 };
-    const steps = entries.flatMap((entry, at) => entry.path === path && at !== index ? [at - index] : []).sort((a, b) => Math.abs(a) - Math.abs(b));
+    const steps = entries.flatMap((entry, at) => (entry.path ?? `files:${entry.files}`) === path && at !== index ? [at - index] : []).sort((a, b) => Math.abs(a) - Math.abs(b));
     if (steps.length) return goHistory(steps[0]);
+    if (path.startsWith("files:")) { setBase({ base: null, view: 0, files: path.slice(6) as ListedKind }); return true; }
     const tab = workspace.tabs.find((each) => each.path === path && !each.workbook) ?? [GRAPH, TASKS, INBOX, DAILY, TRASH].find(({ id }) => id === path);
     if (tab) void restoreTab(tab);
     else void openPath(path);
@@ -824,6 +840,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   function setBase(target: BaseTarget) {
     if (target.base) openFileTab(fileTab(target.base, "table", target.view));
+    else if (target.files) {
+      // A list of files opens in the tab, like the list of a type does, and Back leads to it.
+      const tab: Tab = { id: `files:${target.files}`, label: fileKindLabel(target.files, t).label, icon: "table", baseView: target.view, files: target.files };
+      if (busy) return;
+      if (activeTab.workbook) void saveWorkbook().then((saved) => { if (saved) openFileTab(tab); });
+      else openFileTab(tab);
+    }
     else selectView({ id: "bases", label: t("workspace.views", "Views"), icon: "table", baseView: target.view });
   }
 
@@ -1191,7 +1214,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The way back from a drawing to the note it was opened from; the note's own tab when it is still there. */
   const drawingFrom = drawing ? historyTarget(activeTab, -1) : undefined;
   function leaveDrawing() {
-    if (busy || !drawingFrom?.path) return;
+    if (busy || !drawingFrom) return;
+    if (drawingFrom.files) { goHistory(-1); return; }
     const open = workspace.tabs.find((tab) => tab.id !== activeTab.id && tab.path === drawingFrom.path);
     if (!open) { goHistory(-1); return; }
     setWorkspace((current) => ({ ...current, tabs: current.tabs.filter((tab) => tab.id !== activeTab.id) }));
@@ -1445,6 +1469,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ];
   const phoneInbox = inboxStatus.enabled && canCapture;
   const overviewType = objectShell && base?.base ? objects.types.find((type) => type.base === base.base) : undefined;
+  const fileKind = objectShell && base ? base.files ?? fileKindOfBase(base.base, objects.types.map((type) => type.base)) : null;
+  const filesOverview = fileKind ? { kind: fileKind, ...fileKindLabel(fileKind, t), create: newFileOf(fileKind) } : undefined;
   const listType = canWrite && canCreateObject ? overviewType : undefined;
   const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === typeNameOf(note.source)) : undefined;
   // A renamed type is read again under its new name; until then its panel stays as it was.
@@ -1537,7 +1563,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
     ] as const).filter((entry) => entry[3]).map(([command, label, icon]) => ({ id: command, label, icon, disabled: busy,
       onSelect: () => window.dispatchEvent(new CustomEvent("pkm-explorer-command", { detail: { command, path: "" } })) })) : [],
-    create: listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name }) },
+    create: listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name, ask: true }) },
   };
   function newButton() {
     if (objectShell) {
@@ -1564,9 +1590,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
       mobileTitle={searchOn ? SEARCH.label : graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
-        : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
+        : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : base.files ? fileKindLabel(base.files, t).label : "Views")
         : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (base?.files ? `files:${base.files}` : undefined) ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}
@@ -1657,10 +1683,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       sidebar={(
         <>
-          <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+          <ExplorerPanel host={host} files={base?.files} onFiles={(files) => setBase({ base: null, view: 0, files })} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
-            onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type }); } : undefined}
+            onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
             onNewType={canCreateObject && host.createObjectType ? () => setAddingType(true) : undefined}
             onMoved={(moved, from) => {
               setWorkspace((current) => retargetWorkspace(current, from, moved.path));
@@ -1909,7 +1935,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               }} />
           )}
           {creating && canCreateObject && (
-            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} canWrite={canWrite}
+            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} ask={creating.ask} canWrite={canWrite}
               onClose={() => setCreating(null)}
               onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
           )}
@@ -2044,7 +2070,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }} />}
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
-          onOpen={(next) => void openPath(next)} onTarget={setBase}
+          onOpen={(next) => void openPath(next)} onTarget={setBase} onChanged={refreshFiles} files={filesOverview}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
             elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
               label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks) }) } : undefined,
@@ -2132,7 +2158,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
                 title={<h1><DocumentTitle key={note.path} name={noteName(note.path)}
                   onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} /></h1>}
-                back={drawingFrom?.path ? { label: noteName(drawingFrom.path), run: leaveDrawing } : undefined}
+                back={drawingFrom?.path || drawingFrom?.files ? { label: drawingFrom.path ? noteName(drawingFrom.path) : drawingFrom.label, run: leaveDrawing } : undefined}
                 onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} />
             </Suspense>
           )}

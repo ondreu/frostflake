@@ -281,11 +281,12 @@ function registryKind(word: string | undefined) {
 async function browserObjectTypes(core: Core, store: Pick<NoteStore, "readBytes" | "list">): Promise<ObjectTypes> {
   const notes = await templateNotes(store);
   const set = await core.objectDefinitions(await definitionsOf(notes, core));
-  const extras = await Promise.all(notes.map(async ([path, source]) =>
-    [path, source.includes("frostflake") ? await core.notebook<string | null>({ op: "template_of", source }) : null] as const));
+  const marked = notes.filter(([, source]) => source.includes("frostflake"));
   for (const type of set.types) {
-    const own = extras.filter(([, name]) => name === type.name).map(([path]) => path);
-    if (own.length) type.templates = own;
+    const { templates, default: chosen } = await core.notebook<{ templates: string[]; default: string | null }>(
+      { op: "further_templates", notes: marked, name: type.name });
+    if (templates.length) type.templates = templates;
+    if (chosen) type.default_template = chosen;
   }
   if (await notebookKind(core, store) === "folders") return set;
   const source = await readTextFile(store, PROPERTY_TYPES_PATH);
@@ -557,6 +558,9 @@ async function previewBrowserType(
 }
 
 /** The same plan as the native hosts make, from the whole notebook. */
+/** Changes that leave every file where it is, so no canvas can mention them. */
+const NO_CANVASES = new Set<BulkChange["action"]>(["add_dates", "rename_property", "change_kind", "default_template"]);
+
 async function previewBrowserBulk(
   core: Core, session: FolderSession, view: LockedNotebook, change: BulkChange,
 ): Promise<ObjectMutation<BulkPlan>> {
@@ -583,7 +587,7 @@ async function previewBrowserBulk(
     op: "bulk", change,
     vault: {
       notes: await all(/\.md$/i), paths,
-      canvases: change.action === "add_dates" ? [] : await all(/\.canvas$/i),
+      canvases: NO_CANVASES.has(change.action) ? [] : await all(/\.canvas$/i),
       bases: await all(/\.base$/i),
       templates: await templatesFolder(view),
       registry: await read(PROPERTY_TYPES_PATH),
@@ -2205,7 +2209,7 @@ export function browserHost(
     },
     async convertTask(task, id) {
       const type = (await this.objectTypes!()).types.find(({ name }) => name === "Task");
-      const template = type ? await readTextFile(store, type.template) : null;
+      const template = type ? await readTextFile(store, type.default_template ?? type.template) : null;
       const filter = await this.taskFilter!();
       const now = localNow();
       const pad = (value: number) => String(value).padStart(2, "0");
@@ -2983,7 +2987,7 @@ export function browserHost(
       if (type === undefined) {
         throw failed("unknown_type", `This vault has no object type called ${request.type}.`);
       }
-      const chosen = request.template ?? type.template;
+      const chosen = request.template ?? type.default_template ?? type.template;
       if (chosen !== type.template && !type.templates?.includes(chosen)) {
         throw failed("missing_template", "This template does not belong to the type.");
       }
@@ -3029,7 +3033,7 @@ export function browserHost(
         const types = await browserObjectTypes(core, store);
         const type = types.types.find(({ name }) => name === "Note");
         if (!type) throw failed("unknown_type", "This notebook has no Note type.");
-        const template = await readTextFile(store, type.template);
+        const template = await readTextFile(store, type.default_template ?? type.template);
         if (template === null) throw failed("missing_template", "The Note template is unavailable.");
         const plan = await core.createObject({ types: JSON.stringify(types), type: type.name, title: request.title,
           properties: {}, template, now: localNow() });

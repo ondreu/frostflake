@@ -1,0 +1,5 @@
+Item,Quantity,Price,Cost
+Seeds,12,2.5,=B2*C2
+Compost,4,8,=B3*C3
+Bean poles,20,0.75,=B4*C4
+Total,,,=SUM(D2:D4)

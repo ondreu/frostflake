@@ -100,14 +100,17 @@ const TASKS_BROTLI_CAP = 420_000;
 // 2,080,861 raw / 490,377 Brotli bytes. Raised from 500,000 the same day:
 // types are split and merged, two objects become one with every link
 // following, and objects keep their dates, measured at 2,410,372 raw /
-// 548,179 Brotli bytes. The cap was that plus 2%. Raised from 560,000 on
-// December 23, 2026: the user's own rules for the Inbox and daily notes are
-// decided by the same core as on the desktop, measured at 2,549,536 raw /
-// 573,764 Brotli bytes (587,868 before the requests shared one reader). A
+// 548,179 Brotli bytes. Raised from 560,000 on December 23, 2026: a property
+// is renamed or gets another kind in every note, a type's default template can
+// be chosen, and the pages of the Guide vault come from the core as on the
+// desktop, measured at 2,475,519 raw / 564,904 Brotli bytes. Raised from
+// 576,000 the same day: the user's own rules for the Inbox and daily notes are
+// decided by the same core as on the desktop, measured together
+// with the bulk changes at 2,611,439 raw / 590,128 Brotli bytes. A
 // copy of the rules in the app would be smaller and could disagree. Fetched
 // only in a vault that has rules, or for their settings. The cap is that
 // plus 2%. WEB_BROTLI_CAP above is unchanged.
-const WORKFLOWS_BROTLI_CAP = 585_000;
+const WORKFLOWS_BROTLI_CAP = 602_000;
 // The lazy template module is fetched on first create or template use. It
 // now carries the typed-create planners, the note-template renderer (Knap),
 // the insert planner and the profile/menu surface. Measured on the Bazzite
