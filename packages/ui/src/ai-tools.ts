@@ -2,6 +2,7 @@
 // calls the app uses. Every write is a proposed change: it is shown to the
 // user and applied through the revision-checked host write only when the
 // write mode allows it (read-only offers no write tools at all).
+import { undoPatches } from "./history.ts";
 import type { AiWriteMode } from "./ai-config.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import { chartFrom, type Chart } from "./ai-chart-model.ts";
@@ -200,12 +201,11 @@ function patchChange(host: NoteHost, path: string, revision: string, source: str
     async apply() {
       const current = await host.readNote(path);
       needs(current.revision === revision, `${path} changed since this was proposed; nothing was written.`);
-      const removed = new TextDecoder().decode(encoder.encode(source).slice(startByte, endByte));
       const saved = await host.editNote({ path, revision, patches: [{ startByte, endByte, replacement }] });
       return async () => {
         const now = await host.readNote(path);
         needs(now.revision === saved.revision, `${path} changed after the AI edit; undo it in the note's history instead.`);
-        await host.editNote({ path, revision: saved.revision, patches: [{ startByte, endByte: startByte + bytes(replacement), replacement: removed }] });
+        await host.editNote({ path, revision: saved.revision, patches: undoPatches(source, [{ startByte, endByte, replacement }], saved.source) });
       };
     },
   };

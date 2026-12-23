@@ -72,7 +72,8 @@ export function ChangeTypeDialog({ host, types, paths, onClose, onChanged }: {
 
   const title = paths.length === 1 ? t("objects.changeTypeTitle", "Change type") : t("objects.changeTypeMany", "Change the type of {count} objects", { count: paths.length });
   const names = paths.slice(0, 4).map(objectName).join(", ") + (paths.length > 4 ? t("objects.andMore", " and {count} more", { count: paths.length - 4 }) : "");
-  const lost = fresh ? rows.filter((row) => row.values.length) : rows.filter((row) => row.to === null && row.values.length);
+  const kept = new Set(type?.properties.filter((property) => property.auto).map((property) => property.key));
+  const lost = fresh ? rows.filter((row) => row.values.length && !kept.has(row.from)) : rows.filter((row) => row.to === null && row.values.length);
   return <Popover label={title} title={title} sheet={mobile} wide onClose={() => { if (!busy) onClose(); }}>
     <div className="bv-form type-change" data-type-change>
       <p className="bv-faint">{names}</p>

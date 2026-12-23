@@ -67,8 +67,9 @@ impl Vault {
                 replacement: patch.replacement.clone(),
             })
             .collect();
-        let EditReceipt { note, recovery_id } =
-            self.edit_note_patches(path, expected_revision, &shifted, reason)?;
+        let EditReceipt {
+            note, recovery_id, ..
+        } = self.edit_note_patches(path, expected_revision, &shifted, reason)?;
         Ok(MermaidReceipt {
             revision: note.revision().to_string(),
             changed: true,

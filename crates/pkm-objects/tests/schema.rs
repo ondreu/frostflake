@@ -412,3 +412,19 @@ fn seeded_overviews_show_their_properties_and_a_board() {
     let person = definition_of(pkm_objects::default_template("Book").unwrap()).unwrap();
     assert_eq!(person.properties[0].kind, PropertyKind::Link);
 }
+
+#[test]
+fn starting_over_with_another_type_keeps_the_dates_of_the_object() {
+    let mut kind = book();
+    pkm_objects::dates::add_dates(&mut kind, &pkm_objects::dates::DATES);
+    let source =
+        "---\r\ntype: Note\r\nmood: good\r\ncreated: 2025-01-02 # by hand\r\n---\r\nText.\r\n";
+    let edit = plan_type_frontmatter(source, &kind, &TypeChangeMode::Template).unwrap();
+    let text = edit.splice.replacement;
+    assert!(
+        text.contains("\r\ncreated: 2025-01-02 # by hand\r\n"),
+        "{text}"
+    );
+    assert!(text.contains("\r\nupdated:\r\n"), "{text}");
+    assert!(!text.contains("mood"), "{text}");
+}

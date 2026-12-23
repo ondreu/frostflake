@@ -675,6 +675,67 @@ fn edits_to_different_parts_merge_on_both_devices() {
     assert_eq!(laptop.replica.text(DAILY).unwrap(), expected);
 }
 
+/// An object given another type moves and changes at once; an edit made on the
+/// other device meanwhile lands in it at its new place. Both devices wrote
+/// `updated`, and the later time stays.
+#[test]
+fn an_edit_follows_an_object_that_changed_type() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    let text = "First line of the paper.\n\nThe middle of it.\n\nThe last line of it.\n";
+    let note = |head: &str, body: &str| format!("---\n{head}---\n{body}");
+    let paper = note(
+        "type: Paper\nwriter: Ada\nupdated: 2026-12-01T08:00:00+01:00\n",
+        text,
+    );
+    laptop.replica.put("Papers/P.md", &paper);
+    laptop.replica.put("Books/B.md", &paper);
+    settle(&[&laptop, &phone]);
+
+    let change = |time: &str, body: &str| {
+        paper
+            .replace("2026-12-01T08:00:00+01:00", time)
+            .replace(text, body)
+    };
+    laptop.replica.files.borrow_mut().remove("Papers/P.md");
+    laptop.replica.put(
+        "Books/P.md",
+        &paper
+            .replace("type: Paper", "type: Book")
+            .replace("writer", "author"),
+    );
+    let first = text.replace("First", "1st");
+    let last = text.replace("last", "final");
+    laptop
+        .replica
+        .put("Books/B.md", &change("2026-12-22T10:00:00+01:00", &first));
+    // Later, though the clock on its wall says less.
+    phone
+        .replica
+        .put("Books/B.md", &change("2026-12-22T09:30:00+00:00", &last));
+    phone
+        .replica
+        .put("Papers/P.md", &change("2026-12-22T09:31:00+00:00", &last));
+    settle(&[&laptop, &phone]);
+    let files = laptop.replica.snapshot();
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        ["Books/B.md", "Books/P.md"]
+    );
+    assert_eq!(
+        laptop.replica.text("Books/P.md").unwrap(),
+        note(
+            "type: Book\nauthor: Ada\nupdated: 2026-12-22T09:31:00+00:00\n",
+            &last
+        )
+    );
+    assert_eq!(
+        laptop.replica.text("Books/B.md").unwrap(),
+        change("2026-12-22T09:30:00+00:00", &first.replace("last", "final"))
+    );
+    assert!(laptop.pending().is_empty());
+}
+
 #[test]
 fn overlapping_edits_pend_instead_of_a_conflict_copy() {
     let world = World::new();

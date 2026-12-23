@@ -19,4 +19,5 @@ snow = "0.10.3"
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
+pkm-objects = { path = "../pkm-objects" }
 tempfile = "3"

@@ -26,6 +26,12 @@ export function journalFor(record: FolderTransaction | null, generation: string)
   return record !== null && record.generation === generation ? record : null;
 }
 
+/**
+ * Operations planned from the notebook's files: each file is compared with
+ * the plan as it is written, and one that stays the same is not written.
+ */
+export const isNotebookOperation = (id: string): boolean => /^(schema|type|bulk|file|task)-/.test(id);
+
 export interface FolderSession {
   inventory(): Promise<FolderNode[]>;
   readBytes(path: string): Promise<Uint8Array | null>;

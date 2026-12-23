@@ -1,4 +1,4 @@
-import { invertPatches } from "./history.ts";
+import { undoPatches } from "./history.ts";
 import type { ConvertedTask, NoteHost, Patch, TaskFields, TaskPatchWire, VaultTask } from "./host";
 import { t } from "./i18n.ts";
 import { newId } from "./id.ts";
@@ -72,7 +72,7 @@ export function hostWriter(host: NoteHost, filter: string, changed: (path: strin
       try {
         const saved = await host.editNote({ path: task.path, revision: latest.revision, patches });
         changed(task.path);
-        const inverse = invertPatches(encoder.encode(latest.source), patches);
+        const inverse = undoPatches(latest.source, patches, saved.source);
         return { outcome: "saved", undo: () => undoEdit(host, task.path, saved.revision, inverse, changed) };
       } catch (error) {
         if (isConflict(error)) return { outcome: "conflict" };

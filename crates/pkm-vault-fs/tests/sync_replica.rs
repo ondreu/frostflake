@@ -332,3 +332,24 @@ fn a_size_limited_scan_lists_large_files_apart_without_reading_them() {
     assert!(listing.oversized.is_empty());
     assert_eq!(listing.files.len(), 2);
 }
+
+/// A note one device moved to the trash while another edited it: sync writes
+/// the edit there. Refusing it stopped sync on that device for good.
+#[test]
+fn a_synced_edit_reaches_a_note_in_the_trash() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".trash")).unwrap();
+    std::fs::write(dir.path().join(".trash/Note.md"), "one\n").unwrap();
+    let vault = pkm_vault_fs::Vault::open(dir.path()).unwrap();
+    let old = pkm_core::Revision::of(b"one\n");
+    vault
+        .sync_write(".trash/Note.md", "two é\n".as_bytes(), Some(old))
+        .unwrap();
+    assert_eq!(
+        vault.sync_read(".trash/Note.md").unwrap(),
+        "two é\n".as_bytes()
+    );
+    // Still only over the text it was made for, and still no note of the app.
+    assert!(vault.sync_write(".trash/Note.md", b"x", Some(old)).is_err());
+    assert!(vault.read_note(".trash/Note.md").is_err());
+}

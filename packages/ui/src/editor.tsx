@@ -147,6 +147,7 @@ const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not(
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
 const TypeSettings = lazy(() => import("./type-editor").then((module) => ({ default: module.TypeSettings })));
 const NewType = lazy(() => import("./type-editor").then((module) => ({ default: module.NewType })));
+const MergeObjects = lazy(() => import("./bulk-change").then((module) => ({ default: module.MergeObjects })));
 const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ default: module.ChangeTypeDialog })));
 
 /** The last object type created on this device, offered first in New. */
@@ -452,6 +453,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
   const [changingType, setChangingType] = useState(false);
+  const [merging, setMerging] = useState(false);
   /** What the last change of a type or of an object's type did, with its Undo. */
   const [said, setSaid] = useState<Said | null>(null);
   /** The type being edited beside its overview or one of its objects. */
@@ -635,6 +637,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   );
   if (canWrite && note && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
     { id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects", run: () => setChangingType(true) },
+  );
+  if (canWrite && note && objectShell && host.previewBulkChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
+    { id: "merge-object", label: t("bulk.mergeCommand", "Merge with another object…"), icon: "link", run: () => setMerging(true) },
   );
   if (canWrite && !objectShell) switcherCommands.push(
     { id: "new-canvas", label: t("canvas.newPrepared", "New canvas · Prepared"), icon: "canvas",
@@ -1316,6 +1321,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects" as const,
       onSelect: () => setChangingType(true),
     }] : []),
+    ...(canWrite && objectShell && !isTemplate && host.previewBulkChange && /\.md$/i.test(note.path) ? [{
+      id: "merge-object", label: t("bulk.mergeCommand", "Merge with another object…"), icon: "link" as const,
+      onSelect: () => setMerging(true),
+    }] : []),
     ...(canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) ? [{
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
       onSelect: () => setOrganising("delete"),
@@ -1412,10 +1421,22 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Something about a type changed, which may have written to the open object. */
   function typesChanged() {
     refreshFiles();
-    if (note && noteShown) void loadNote(note.path);
+    const moved = movedObjects.current;
+    movedObjects.current = new Map();
+    if (note && noteShown) void loadNote(moved.get(note.path) ?? note.path);
+  }
+  /** Objects went to the folder of another type: open tabs and recent notes follow them. */
+  const movedObjects = useRef<ReadonlyMap<string, string>>(new Map());
+  function objectsMoved(moves: ReadonlyMap<string, string>) {
+    movedObjects.current = moves;
+    setWorkspace((current) => {
+      const open = new Set(current.tabs.flatMap((tab) => [tab.path, ...(tab.history?.entries.map((entry) => entry.path) ?? [])]));
+      return [...open].reduce((next, path) => { const to = path && moves.get(path); return to ? retargetWorkspace(next, path, to) : next; }, current);
+    });
+    setRecent((paths) => [...new Set(paths.map((path) => moves.get(path) ?? path))]);
   }
   const typePanel = () => editedType && <Suspense fallback={<p role="status">{t("common.loading", "Loading…")}</p>}>
-    <TypePanel host={host} types={objects.types} type={editedType} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed}
+    <TypePanel host={host} types={objects.types} type={editedType} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed} onMoved={objectsMoved}
       onRemoved={(next) => { setTypeOpen(null); setSaid(next); }} onOpen={(path) => { if (mobile) setTypeOpen(null); void openPath(path); }} />
   </Suspense>;
   const phone: PhoneApp = {
@@ -1666,6 +1687,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setChangingType(true);
                     }}>{t("objects.changeTypeCommand", "Change type…")}</button>}
+                  {canWrite && objectShell && !isTemplate && host.previewBulkChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
+                    data-merge-object onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      setMerging(true);
+                    }}>{t("bulk.mergeCommand", "Merge with another object…")}</button>}
                   {canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -1759,7 +1786,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
             {objectShell && !objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
-              <SetCard><TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged}
+              <SetCard><TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
                 onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} /></SetCard></Suspense>
               : <SetCard><ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
               onOpenTemplate={(path) => { void openPath(path); }} /></SetCard>}
@@ -1808,6 +1835,23 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     await undo();
                     setWorkspace((current) => retargetWorkspace(current, to, from));
                     await loadNote(from, { request: ++request.current });
+                  } }));
+                }} />
+            </Suspense>
+          )}
+          {merging && note && canWrite && objectShell && (
+            <Suspense fallback={null}>
+              <MergeObjects host={host} types={objects.types} paths={[note.path]} onClose={() => setMerging(false)}
+                onDone={({ text, undo }, { keep, other }) => {
+                  setMerging(false);
+                  // Tabs of the object that went show the one that has its text now.
+                  setWorkspace((current) => retargetWorkspace(current, other, keep));
+                  setRecent((paths) => [keep, ...paths.filter((path) => path !== keep && path !== other)].slice(0, RECENT));
+                  refreshFiles();
+                  void loadNote(keep, { request: ++request.current }).then(() => setSaid({ text, undo: async () => {
+                    await undo!();
+                    refreshFiles();
+                    await loadNote(keep, { request: ++request.current });
                   } }));
                 }} />
             </Suspense>
@@ -1910,7 +1954,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase}
-          object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, editing: typePanelOn,
+          object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
             elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
               label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks) }) } : undefined,
             onEditType: canEditTypes ? () => editType(overviewType.name) : undefined }}

@@ -12,12 +12,14 @@ export function boxOf(element: Element): Box {
   return { left, top, right, bottom, width, height };
 }
 
-export function Popover({ label, anchor, sheet, wide = false, title, onBack, onClose, onDismiss, children }: {
+export function Popover({ label, anchor, sheet, wide = false, asks = false, title, onBack, onClose, onDismiss, children }: {
   label: string;
   /** The control it belongs to; without one it opens in the middle. */
   anchor?: Box;
   sheet: boolean;
   wide?: boolean;
+  /** It has its own Cancel and confirm buttons, so a sheet shows no Done. */
+  asks?: boolean;
   /** Shown as a heading; a sheet always has one. */
   title?: string;
   onBack?: () => void;
@@ -67,7 +69,7 @@ export function Popover({ label, anchor, sheet, wide = false, title, onBack, onC
           <header className="bv-pop-head">
             {onBack && <button type="button" className="icobtn bv-back" aria-label={t("common.back", "Back")} onClick={onBack}><Icon name="chevron" /></button>}
             <h2>{title ?? label}</h2>
-            {sheet && <button type="button" className="ghost" onClick={onClose}>{t("common.done", "Done")}</button>}
+            {sheet && !asks && <button type="button" className="ghost" onClick={onClose}>{t("common.done", "Done")}</button>}
           </header>
         )}
         {children}

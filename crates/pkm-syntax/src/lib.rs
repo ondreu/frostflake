@@ -26,6 +26,7 @@ pub mod front;
 
 pub mod reparse;
 
+pub use front::instant;
 pub use parsed::{Parsed, SyntaxCache};
 
 pub const SYNTAX_TREE_VERSION: u32 = 1;
