@@ -180,7 +180,7 @@ export class PictureWork implements Work {
         } else {
           const name = editedName(nameOf(session.edited?.path ?? session.original.path), session.type);
           const from = session.edited?.path ?? session.original.path;
-          const { path } = await host.importAttachment!({ bytes, ...await placeBeside(host, from, name, file.state.gone) });
+          const { path } = await host.importAttachment!({ bytes, ...await placeBeside(host, from, name) });
           session.edited = { path, revision: (await host.readAttachment!(path)).revision };
           file.set({ gone: false });
           this.written(path);

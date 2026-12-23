@@ -981,6 +981,25 @@ async function tabChecks(session) {
     await command(page, path, "delete");
     await tabOf(page, path).waitFor({ state: "detached" });
   });
+  await check("a file and its folder deleted by another program do not come back with the marks", async () => {
+    const path = "Attachments/photo (edited).jpg";
+    await page.evaluate(async (at) => { const { store } = window.pkmSpike; await store.put(at, await store.readBytes("Files/photo.jpg")); }, path);
+    await fresh("Alone.md", `# Alone\n\n![[${path}]]\n`);
+    await annotate(session, "photo (edited).jpg");
+    await stroke([[0.1, 0.8], [0.5, 0.8]]);
+    // Nothing tells the app.
+    await page.evaluate((at) => window.pkmSpike.store.remove(at), path);
+    assert.equal(await bytesOf(page, path), null, "the test's own deletion");
+    await button(page, "save").click();
+    const another = page.getByRole("button", { name: "Save as another file" });
+    await Promise.race([another.waitFor(), saved(page)]);
+    if (await another.isVisible()) await another.click();
+    await saved(page);
+    const paths = await page.evaluate(() => window.pkmSpike.store.list());
+    assert.deepEqual(paths.filter((one) => one.startsWith("Attachments/")), [], "the folder stays deleted");
+    assert.ok(paths.includes("photo (edited) 2.jpg"), paths.join(", "));
+    await leaveFile(session);
+  });
   await check("a PDF keeps its page, zoom and unsaved marks over another tab, in a narrow panel too", async () => {
     await fresh("Both.md", both);
     await page.locator(".wikilink", { hasText: "page=2" }).or(page.locator(".wikilink", { hasText: "manual" })).first().click();

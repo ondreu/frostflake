@@ -90,16 +90,19 @@ test("a file changed or deleted elsewhere is noticed, and one that only cannot b
   assert.equal(file.state.gone, false);
 });
 
-test("the marks of a deleted file never bring its name or its folder back", async () => {
-  const host = (entries: number | null) => ({ listFolder: async () => {
-    if (entries === null) throw { code: "not_found" };
-    return { folder: "", entries: Array(entries).fill({}), next_cursor: null };
-  } }) as never;
+test("the marks of a deleted file never bring its name or its folder back, whoever deleted it", async () => {
+  const host = (entries: number | null, there = false) => ({
+    readAttachment: async () => { if (!there) throw { code: "not_found" }; return {}; },
+    listFolder: async () => {
+      if (entries === null) throw { code: "not_found" };
+      return { folder: "", entries: Array(entries).fill({}), next_cursor: null };
+    },
+  }) as never;
   const edited = "station (edited).png";
-  assert.deepEqual(await placeBeside(host(0), "Files/station.png", edited, false), { name: edited, folder: "Files" });
-  assert.deepEqual(await placeBeside(host(3), "Files/station.png", edited, true), { name: edited, folder: "Files" });
-  assert.deepEqual(await placeBeside(host(3), "Files/Station (edited).png", edited, true), { name: "station (edited) 2.png", folder: "Files" });
-  assert.deepEqual(await placeBeside(host(3), "Files/station (edited) 2.png", edited, true), { name: "station (edited) 3.png", folder: "Files" });
-  for (const gone of [0, null]) assert.deepEqual(await placeBeside(host(gone), "Files/station (edited).png", edited, true), { name: "station (edited) 2.png" });
-  assert.deepEqual(await placeBeside(host(null), "station (edited).png", edited, true), { name: "station (edited) 2.png", folder: "" });
+  assert.deepEqual(await placeBeside(host(3, true), "Files/station (edited).png", edited), { name: edited, folder: "Files" });
+  assert.deepEqual(await placeBeside(host(3), "Files/station.png", edited), { name: edited, folder: "Files" });
+  assert.deepEqual(await placeBeside(host(3), "Files/Station (edited).png", edited), { name: "station (edited) 2.png", folder: "Files" });
+  assert.deepEqual(await placeBeside(host(3), "Files/station (edited) 2.png", edited), { name: "station (edited) 3.png", folder: "Files" });
+  // Named, or the import would make the usual folder again.
+  for (const gone of [0, null]) assert.deepEqual(await placeBeside(host(gone), "Attachments/station (edited).png", edited), { name: "station (edited) 2.png", folder: "" });
 });

@@ -113,10 +113,12 @@ export const filesVersion = (): number => version;
  * Where the marks of a file at `path` go as another file called `name`: beside
  * it, unless that is gone. Then neither its own name nor its folder, when that
  * is gone as well, comes back: deleting them may have been somebody's wish.
+ * The vault itself is asked, since another program tells nobody of a deletion,
+ * and a folder is always named: without one an import makes the usual one.
  */
-export async function placeBeside(host: NoteHost, path: string, name: string, gone: boolean): Promise<{ name: string; folder?: string }> {
+export async function placeBeside(host: NoteHost, path: string, name: string): Promise<{ name: string; folder: string }> {
   const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-  if (!gone) return { name, folder };
+  if (await host.readAttachment!(path).then(() => true, () => false)) return { name, folder };
   const plain = (text: string) => text.normalize("NFC").toLowerCase();
   const end = /(\.[^.]+)?$/.exec(name)![0], stem = name.slice(0, name.length - end.length);
   // Its own name, or one the import would count up to: "x.png", "x 1.png", "x 2.png"…
@@ -124,7 +126,7 @@ export async function placeBeside(host: NoteHost, path: string, name: string, go
   const number = own === plain(name) ? 1 : own.startsWith(`${plain(stem)} `) && own.endsWith(plain(end)) ? Number(own.slice(stem.normalize("NFC").length + 1, own.length - end.length)) : NaN;
   const free = Number.isInteger(number) ? `${stem} ${number + 1}${end}` : name;
   const there = !folder || await host.listFolder(folder).then((page) => page.entries.length > 0, () => false);
-  return there ? { name: free, folder } : { name: free };
+  return { name: free, folder: there ? folder : "" };
 }
 
 // The one that came last to a name has it: a file moved onto the name of one that is gone.

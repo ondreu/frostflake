@@ -398,7 +398,7 @@ class PdfWork implements Work {
         if (next.sheets.length !== opened.sheets.length || await marksIn(next, marks) !== await marksIn(opened, marks) + countOf(marks) - marks.removed.length) throw wrong();
         if (copy) {
           const name = nameOf(path).replace(/(\.pdf)?$/i, " (marked).pdf");
-          target = (await host.importAttachment!({ bytes, ...await placeBeside(host, path, name, file.state.gone) })).path;
+          target = (await host.importAttachment!({ bytes, ...await placeBeside(host, path, name) })).path;
           next.revision = (await host.readAttachment!(target)).revision;
         } else next.revision = await host.replaceAttachment!({ path, bytes, expectedRevision: opened.revision! });
       } catch (error) { void next.task.destroy(); throw error; }
