@@ -460,3 +460,36 @@ async fn versions_of_an_unknown_note_are_an_error() {
         .await;
     assert_eq!(code, "note_not_found");
 }
+
+#[tokio::test]
+async fn a_tool_that_only_prepares_says_so_in_its_first_sentence() {
+    let fixture = Fixture::new(&[]);
+    let mut client = fixture.client(true).await;
+    let listed = client.request("tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let mut seen = 0;
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        // Offered only to a client that changes nothing by it, and named as
+        // a change or a preview of one.
+        let prepares = tool["annotations"]["readOnlyHint"] == true
+            && (name.starts_with("preview_")
+                || name.starts_with("suggest_")
+                || name.starts_with("propose_")
+                || name.ends_with("_home_card")
+                || name.ends_with("_artifact") && !name.starts_with("read_"));
+        if !prepares {
+            continue;
+        }
+        seen += 1;
+        let description = tool["description"].as_str().unwrap();
+        let first = description.split(". ").next().unwrap();
+        assert!(
+            ["without writing", "without applying", "writes nothing"]
+                .iter()
+                .any(|words| first.contains(words)),
+            "{name}: {first}"
+        );
+    }
+    assert!(seen >= 12, "{seen} preparing tools");
+}

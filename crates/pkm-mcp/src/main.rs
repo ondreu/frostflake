@@ -3045,7 +3045,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare a new Hearth card and layout entry. Returns the exact preview and an apply_request; apply only after user confirmation with apply_home_change. The source is bounded to 2 MiB. The ID is validated and maps only to `.frostflake/home/cards/<id>.html`; no path is accepted. Pass layout_revision from list_home_cards (null for an absent layout).",
+        description = "Prepare a new Hearth card and layout entry without writing anything. Returns the exact preview and an apply_request; apply only after user confirmation with apply_home_change. The source is bounded to 2 MiB. The ID is validated and maps only to `.frostflake/home/cards/<id>.html`; no path is accepted. Pass layout_revision from list_home_cards (null for an absent layout).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn add_home_card(
@@ -3066,7 +3066,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare an update to one Hearth card's source or its title/template fields (one kind per operation). Existing in-card state is retained. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by card ID and pass the layout and card revisions from list_home_cards; no path is accepted.",
+        description = "Prepare an update to one Hearth card's source or its title/template fields (one kind per operation) without writing anything. Existing in-card state is retained. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by card ID and pass the layout and card revisions from list_home_cards; no path is accepted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn update_home_card(
@@ -3087,7 +3087,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare a move or resize of one Hearth card. Only the layout changes; the card file and its state stay in place. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID, pass the current layout revision, and provide wide/optional medium grid rectangles plus phone_order.",
+        description = "Prepare a move or resize of one Hearth card without writing anything. Only the layout changes; the card file and its state stay in place. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID, pass the current layout revision, and provide wide/optional medium grid rectangles plus phone_order.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn move_home_card(
@@ -3108,7 +3108,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare removing a Hearth card from the layout. Its artifact file remains in the vault and can be restored by adding the same ID again; no card bytes are deleted. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID and pass the current layout revision.",
+        description = "Prepare removing a Hearth card from the layout without writing anything. Its artifact file remains in the vault and can be restored by adding the same ID again; no card bytes are deleted. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by ID and pass the current layout revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn remove_home_card(
@@ -3227,7 +3227,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare a revision-checked artifact creation as an apply_batch preview. With note_path and heading, small HTML is inserted as an inline fence; larger HTML creates the required `.artifact.html` file and embeds it. With path and no note target, create a standalone HTML artifact. Pass the returned preview's exact batch to apply_batch only after user confirmation. Read-only clients can preview but cannot apply.",
+        description = "Prepare a revision-checked artifact creation as an apply_batch preview, without writing anything. With note_path and heading, small HTML is inserted as an inline fence; larger HTML creates the required `.artifact.html` file and embeds it. With path and no note target, create a standalone HTML artifact. Pass the returned preview's exact batch to apply_batch only after user confirmation. Read-only clients can preview but cannot apply.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn create_artifact(
@@ -3370,7 +3370,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare an artifact update as an apply_batch preview. For an inline HTML artifact pass the exact opening-fence byte offset from the current revision; ordinary updates replace only its body. If the body exceeds 8 KiB, provide new_file_path and the preview proposes creating a standalone file and replacing the fence with an embed. For a standalone `.artifact.html`, the complete file is replaced. Apply only after user confirmation.",
+        description = "Prepare an artifact update as an apply_batch preview, without writing anything. For an inline HTML artifact pass the exact opening-fence byte offset from the current revision; ordinary updates replace only its body. If the body exceeds 8 KiB, provide new_file_path and the preview proposes creating a standalone file and replacing the fence with an embed. For a standalone `.artifact.html`, the complete file is replaced. Apply only after user confirmation.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn update_artifact(
@@ -3501,7 +3501,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare an artifact embed under an exact note heading. Small HTML files are embedded as an inline artifact fence; larger ones stay as `![[path]]` embeds. The insertion is revision-checked and previewed through apply_batch. Apply only after user confirmation.",
+        description = "Prepare an artifact embed under an exact note heading, without writing anything. Small HTML files are embedded as an inline artifact fence; larger ones stay as `![[path]]` embeds. The insertion is revision-checked and previewed through apply_batch. Apply only after user confirmation.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn embed_artifact(
@@ -6946,7 +6946,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview moving or deleting a folder tree, or one file that is no note (a picture, a PDF). Returns entries, link edits, problems, collisions, and revision.",
+        description = "Preview moving or deleting a folder tree, or one file that is no note (a picture, a PDF), without writing anything. Returns entries, link edits, problems, collisions, and revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_folder(
@@ -7393,7 +7393,7 @@ impl Server {
     /// The kinds of thing in a source, with reasons, for the person to go
     /// through with an agent before anything is planned.
     #[tool(
-        description = "Find the kinds of thing in notes to import (books, people, meetings, or the source's own kinds) from folders, frontmatter, tags, links and file names. Each suggested type has an id, reasons with counts, example notes, sure and unsure notes, properties (from the notes, to the type) and ways to split it. Also returns ready `choices` for preview_import: change, merge (same name), split (a part), rename or remove types there. Notes that fit two types are listed as undecided and stay plain notes. Go through the suggestions with the person. Read-only.",
+        description = "Suggest, without writing anything, the kinds of thing in notes to import (books, people, meetings, or the source's own kinds), found from folders, frontmatter, tags, links and file names. Each suggested type has an id, reasons with counts, example notes, sure and unsure notes, properties (from the notes, to the type) and ways to split it. Also returns ready `choices` for preview_import: change, merge (same name), split (a part), rename or remove types there. Notes that fit two types are listed as undecided and stay plain notes. Go through the suggestions with the person. Read-only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn suggest_import_types(
@@ -7414,7 +7414,7 @@ impl Server {
     /// its changes, and with `choices` the types the notes become. It never
     /// writes; the destination must not exist.
     #[tool(
-        description = "Read-only import preview: probe a source (Obsidian vault, Markdown folder, Notion export zip/folder, Bear export) and optionally plan into an exact, non-existing destination, keeping notes as they are or turning them into objects with `choices` from suggest_import_types. Returns counts, skipped files with reasons, named limits, every planned change (long lists are cut at 100 and carry a _total) and a plan_id. Never imports, never writes. The person runs the import in the app, or approves apply_import.",
+        description = "Preview an import without writing anything: probe a source (Obsidian vault, Markdown folder, Notion export zip/folder, Bear export) and optionally plan into an exact, non-existing destination, keeping notes as they are or turning them into objects with `choices` from suggest_import_types. Returns counts, skipped files with reasons, named limits, every planned change (long lists are cut at 100 and carry a _total) and a plan_id. Never imports, never writes. The person runs the import in the app, or approves apply_import.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_import(
@@ -7514,7 +7514,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Suggest links for one note: unlinked mentions of other notes' titles and aliases in this note's text, and notes that mention this note without linking it. Each suggestion has the mentioning note (path), the candidate note, the mention as written, matched_on (title or alias), its byte range, and a score (exact title 1.0, file-name title 0.9, exact alias 0.8, case/diacritic-insensitive 0.6). Mentions inside links, code, comments, frontmatter, and the note's own title heading are skipped; a candidate this note already links to is not re-reported for this note. Read-only and bounded (limit 1-50, default 20); apply a suggestion with an apply_batch edit. Only notes in this client's read scope are candidates or mentioners.",
+        description = "Suggest links for one note without writing anything: unlinked mentions of other notes' titles and aliases in this note's text, and notes that mention this note without linking it. Each suggestion has the mentioning note (path), the candidate note, the mention as written, matched_on (title or alias), its byte range, and a score (exact title 1.0, file-name title 0.9, exact alias 0.8, case/diacritic-insensitive 0.6). Mentions inside links, code, comments, frontmatter, and the note's own title heading are skipped; a candidate this note already links to is not re-reported for this note. Read-only and bounded (limit 1-50, default 20); apply a suggestion with an apply_batch edit. Only notes in this client's read scope are candidates or mentioners.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn suggest_links(
