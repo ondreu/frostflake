@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ObjectType } from "../src/host.ts";
 import {
-  appendText, databaseRows, initialMapping, inboxOrder, mappedProperties, mappingCounts, mappingMode, newMenuEntries,
-  objectRows, operationProblem, panelModes, planInboxAction, propertyKeyProblem, remap, resolvePanelMode, restorePatch,
+  appendText, databaseRows, inboxOrder, newMenuEntries, objectRows, operationProblem, panelModes, propertyKeyProblem, resolvePanelMode,
   toInboxItem,
 } from "../src/object-shell-model.ts";
 
@@ -88,23 +87,6 @@ test("refusals are plain sentences without internal words", () => {
   assert.equal(propertyKeyProblem("due date", []), "");
 });
 
-test("the mapping keeps same-named properties, renames, drops, or starts from the template", () => {
-  const start = initialMapping([["type", "Inbox item"], ["title", "Ada"], ["company", "Analytical"], ["created", "2026-12-20"],
-    ["processed", false], ["processed_to", null], ["source", "web"], ["tags", ["a", "b"]]], person);
-  assert.deepEqual(start.rows.map((row) => [row.from, row.to]), [["title", null], ["company", "company"], ["created", null], ["tags", "tags"]]);
-  const renamed = remap(start, "created", "met");
-  assert.deepEqual(mappingMode(renamed), { mode: "map", mapping: { title: null, company: "company", created: "met", tags: "tags" } });
-  // Taking a destination another row held frees it there.
-  const moved = remap(renamed, "title", "company");
-  assert.deepEqual(mappingMode(moved), { mode: "map", mapping: { title: "company", company: null, created: "met", tags: "tags" } });
-  assert.deepEqual(mappingCounts(moved), { kept: 3, dropped: 1 });
-  assert.deepEqual(mappedProperties(renamed, person), { company: "Analytical", met: "2026-12-20", tags: "a, b" });
-  const template = { ...renamed, mode: "template" as const };
-  assert.deepEqual(mappingMode(template), { mode: "template" });
-  assert.deepEqual(mappedProperties(template, person), {});
-  assert.deepEqual(mappingCounts(template), { kept: 0, dropped: 4 });
-});
-
 test("the object Inbox puts unprocessed items first and keeps processed ones with their destination", () => {
   const order = inboxOrder([
     { path: "Inbox/Old.md", properties: [["type", "Inbox item"], ["processed", false], ["created", "2026-12-01"]] },
@@ -119,37 +101,6 @@ test("the object Inbox puts unprocessed items first and keeps processed ones wit
   assert.equal(toInboxItem({ path: "Notes/x.md", properties: [["type", "Note"]] }), null);
 });
 
-test("the three Inbox actions plan the processed record, and Append adds a dated heading keeping line endings", () => {
-  assert.deepEqual(planInboxAction({ kind: "processed" }), { mark: { set: { processed: true } } });
-  assert.deepEqual(planInboxAction({ kind: "convert", type: "Person" }, { path: "People/Ada.md" }),
-    { mark: { set: { processed: true, processed_to: "[[People/Ada]]" } } });
-  const day = new Date(2026, 11, 20);
-  const appended = planInboxAction({ kind: "append", target: "Projects/Plan.md" },
-    { target: "# Plan\r\nLine\r\n", body: "\nCaptured thought\nsecond line\n\n", day });
-  assert.deepEqual(appended.mark, { set: { processed: true, processed_to: "[[Projects/Plan]]" } });
-  assert.equal(appended.append, "\r\n## 2026-12-20\r\n\r\nCaptured thought\r\nsecond line\r\n");
-  assert.equal(appendText("# Plan", "x", day), "\n\n## 2026-12-20\n\nx\n");
-  assert.equal(appendText("", "x", day), "## 2026-12-20\n\nx\n");
-});
-
-test("Undo restores the exact earlier bytes over the current text", () => {
-  const current = "\uFEFF---\ntype: Inbox item\nprocessed: true\n---\nnaïve\n";
-  const patch = restorePatch(current, "earlier");
-  assert.equal(patch.startByte, 0);
-  assert.equal(patch.endByte, new TextEncoder().encode(current).length);
-  assert.equal(patch.replacement, "earlier");
-});
-
-test("a converted object gets the captured text below its own body", async () => {
-  const { convertBodyText } = await import("../src/object-shell-model.ts");
-  assert.equal(convertBodyText("---\ntype: Person\n---\n# Ada\n", "\nMet at the fair\n"), "\nMet at the fair\n");
-  assert.equal(convertBodyText("# Ada", "x\r\ny"), "\n\nx\ny\n");
-  assert.equal(convertBodyText("# Ada\r\n", "x\ny"), "\r\nx\r\ny\r\n");
-  assert.equal(convertBodyText("# Ada\n", "  \n"), "");
-  assert.equal(convertBodyText("# Welcome capture\n", "# Welcome capture\n\nAn item.\n", "Welcome capture"), "\nAn item.\n");
-  assert.equal(convertBodyText("# Other\n", "# Welcome capture\n\nAn item.\n", "Other"), "\n# Welcome capture\n\nAn item.\n");
-});
-
 test("the switcher names each object's type and hides templates", async () => {
   const { objectTypeLabel } = await import("../src/object-shell-model.ts");
   assert.equal(objectTypeLabel("Tasks/Plan.md", [note, task, person]), "Task");
@@ -160,4 +111,11 @@ test("the switcher names each object's type and hides templates", async () => {
   assert.equal(objectTypeLabel("Views/Tasks.base", [note]), "View");
   assert.equal(objectTypeLabel("Attachments/a.pdf", [note]), "File");
   assert.equal(objectTypeLabel("Templates/Task.md", [task]), null);
+});
+
+test("an appended capture goes under the day, with the note's own line endings", () => {
+  const day = new Date(2026, 11, 20);
+  assert.equal(appendText("# Plan\r\nLine\r\n", "\nCaptured thought\nsecond line\n\n", day), "\r\n## 2026-12-20\r\n\r\nCaptured thought\r\nsecond line\r\n");
+  assert.equal(appendText("# Plan", "x", day), "\n\n## 2026-12-20\n\nx\n");
+  assert.equal(appendText("", "x", day), "## 2026-12-20\n\nx\n");
 });

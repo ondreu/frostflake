@@ -283,9 +283,10 @@ const captureAndConvert = async (page, cycle) => {
   const row = inbox.locator('ul[aria-label^="To process"] li[data-path]').last();
   await row.waitFor({ timeout: 6000 });
   await row.locator("[data-inbox-convert]").click();
-  const dialog = page.getByRole("dialog", { name: /^Convert / });
-  await dialog.locator("[data-mapping-type]").selectOption("Person");
-  await dialog.locator("[data-mapping-confirm]").click();
+  await page.getByRole("dialog", { name: /^Convert “/ }).getByRole("button", { name: /^Object/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Convert to an object" });
+  await dialog.getByRole("radio", { name: "Person" }).click();
+  await dialog.locator("button[type=submit]").click();
   return "captured and converted";
 };
 const addPropertyAndUndo = async (page, cycle) => {

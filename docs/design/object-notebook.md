@@ -49,9 +49,9 @@ Tables/  Drawings/  Canvases/  Artifacts/  Attachments/
 ### Inbox: capture now, process later
 
 - Every quick capture (the capture box, the share sheet, the phone widget, MCP capture) creates an **Inbox item** in `Inbox/` with `processed: false`.
-- The Inbox shows unprocessed items first. Each item offers: **Convert to…** a type (Task, Note, Person…, with the field mapping below), **Append to…** another object, or **Mark processed**.
-- After any of them the item leaves the to-do list but **stays in the Inbox as processed** (`processed: true`, plus `processed_to: "[[...]]"` when it was converted or appended), so nothing captured is ever lost.
-- **A:** Convert creates the new object from the item's text and leaves the item itself as the processed record; it does not move the item.
+- The Inbox shows unprocessed items first. Each item offers the check, **Convert to** (Task… or Object…) and **Append to…** another object (user, December 23; `docs/ui-spec.md` "Inbox").
+- The check marks the item as processed (`processed: true`) and it stays in the Inbox under "Processed", unless Settings → Inbox says otherwise.
+- After Convert or Append the item goes to Trash, with Undo. This replaces "stays in the Inbox as processed" and the field mapping of December 20.
 
 ### Changing an object's type
 
@@ -92,7 +92,7 @@ A schema change, a type change, a conversion or an append touches several files.
 1. **Core** (Codex candidate): notebook kind marker; type registry from `Templates/`; placement of every file kind; schema change plan/apply/undo (add, remove, rename property across a type); type change with mapping; File wrappers. Tests: byte preservation, external edit during apply, crash mid-apply, Undo round trip, a 2,000-object type.
 2. **Welcome** (Dev): New notebook (object, no options except name and, on desktop, location; starter content kept), Open a folder or vault (folder notebook), Join, Import; presets removed. Welcome needs no WASM until Create.
 3. **Object shell** (Dev): object-notebook navigation without the Explorer; Objects by type including Tables, Drawings, Canvases, Views and Files; Settings → Objects edits templates.
-4. **Inbox processing** (Dev): Convert / Append / Mark processed, processed items kept.
+4. **Inbox processing** (Dev): Convert / Append / the check.
 5. **Folder notebook** (Dev): Objects → Databases.
 6. **Type change dialog** (Dev, after slice 1).
 

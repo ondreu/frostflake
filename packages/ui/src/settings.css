@@ -293,6 +293,49 @@ dialog.phone-settings {
 .phone-settings .sync-fold > summary { min-height: var(--target-touch); }
 .phone-settings .sync-setup label > :is(input:not([type="radio"]), textarea) { max-width: none; font-size: 1rem; }
 
+/* ---------- rules: the Inbox, daily notes, tasks (rules-settings.tsx) ---------- */
+.rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); padding: var(--space-4) 0 var(--space-3); font-size: var(--type-ui); }
+.rule-head b { flex: 1 1 200px; font-weight: 550; }
+.settings :is(.rule-head, .set-control) .seg button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.rule-head .seg button { min-height: var(--seg-height); white-space: nowrap; }
+.rule-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.rule-row { display: grid; grid-template-columns: 116px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-3); }
+.rule-values { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.rule-values input { flex: 1; width: 100%; min-width: 0; }
+.rule-values span { flex: none; color: var(--color-text-muted); font-size: var(--type-meta); }
+.rule-new { grid-column: 2; margin: 0; color: var(--color-text-muted); font-size: var(--type-meta); }
+.settings :is(.rule-new, .rule-foot) .link { min-height: 0; height: auto; padding: 0; font-size: inherit; }
+.rule-add { margin: var(--space-3) 0 var(--space-4) calc(-1 * var(--space-3)); }
+.rule-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); margin-inline: calc(-1 * var(--space-5)); padding: var(--space-4) var(--space-5); border-top: 1px solid var(--color-border); background: var(--color-surface-2); font-size: var(--type-ui); }
+.rule-foot { margin-top: -1px; }
+.rule-count { flex: 1 1 240px; min-width: 0; }
+.rule-count p { margin: 0; }
+.rule-count [role="alert"] { display: inline-block; }
+.rule-count [role="alert"]::first-letter { text-transform: uppercase; }
+.rule-count small { display: block; margin-top: var(--space-1); color: var(--color-text-muted); font-size: var(--type-meta); }
+.rule-buttons { display: flex; gap: var(--space-3); }
+.rule-found { flex: 1 1 100%; display: grid; gap: var(--space-1); max-height: 240px; margin: 0; padding: var(--space-3) 0 0; border-top: 1px solid var(--color-border); overflow: auto; list-style: none; }
+.rule-found li { display: flex; gap: var(--space-3); min-width: 0; }
+.rule-found :is(span, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule-found small { flex: 0 1 auto; margin-inline-start: auto; color: var(--color-text-muted); font-size: var(--type-meta); }
+.rule-done { min-width: 0; margin: 0; padding: 0; border: 0; }
+.rule-done .set-control .rule-values input { width: 130px; }
+.rule-says { margin: 0; padding-block: var(--space-4); color: var(--color-text-secondary); font-size: var(--type-meta); overflow-wrap: anywhere; }
+.phone-settings .rule-row { grid-template-columns: minmax(0, 1fr) auto; }
+.phone-settings .rule-row > .rule-values, .phone-settings .rule-new { grid-column: 1 / -1; order: 1; }
+.phone-settings .rule-row :is(input, select) { font-size: 1rem; }
+.phone-settings .rule-row .icobtn { width: var(--target-touch); height: var(--target-touch); }
+.phone-settings .rule-buttons { flex: 1 1 100%; }
+.phone-settings .rule-buttons button { flex: 1; min-height: var(--target-touch); }
+.phone-settings .rule-head .seg { width: 100%; }
+.phone-settings .rule-head .seg button { flex: 1; min-height: 40px; }
+.phone-settings :is(.rule-new, .rule-foot) .link { min-height: 32px; }
+/* The switch keeps its place beside the title; what it asks for goes under both. */
+.phone-settings .rule-done .set-row:has(.rule-values) { position: relative; flex-wrap: wrap; }
+.phone-settings .rule-done .set-row:has(.rule-values) > :is(.txt, .set-control) { flex: 1 1 100%; }
+.phone-settings .rule-done .set-row:has(.rule-values) .toggle { position: absolute; inset-inline-end: 0; top: var(--space-4); }
+.phone-settings .rule-done .set-control .rule-values { flex: 1 1 100%; }
+
 /* ---------- about ---------- */
 .about-hero { display: grid; justify-items: center; gap: var(--space-3); padding-block: var(--space-7) var(--space-5); text-align: center; }
 .about-mark { display: block; width: 88px; height: 88px; }

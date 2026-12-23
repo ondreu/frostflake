@@ -276,22 +276,49 @@ is the advanced way, never the first one. Active filters show as chips.
 
 ### Inbox
 
-A base over notes marked as captures, newest first. The default filter is
-the frontmatter property `inbox` (`inbox: agent`, `inbox: mobile`,
-`inbox: webclip`, ...) without `processed: true`. Settings → Inbox changes the
-filter or turns the inbox off and hides it. Processing a capture follows a
-setting: add `processed: true` (default; keeps the source in `inbox`),
-replace the source with `inbox: processed`, or move the note to a folder. Captures come from
-agents now, and later from a phone quick-capture (in the app and as a widget)
-and a web clipper. The view is the
-same in a folder notebook and in an object notebook: one box that is always
-there (Enter saves, Shift+Enter makes a new line, unsaved text stays), then
-the captures by day, each with a round check at its start that processes it,
-and Undo beside the message. The other choices are one step away: Convert to…
-and Append to… on the row in an object notebook; a task, a note or a folder
-in the context panel (under the list on a phone) in a folder notebook. Agents write them with the MCP tool `capture` (title, body,
-source, folder, tags), which creates `<folder>/<title>.md` (folder `Inbox` by
-default) with `inbox: <source>`, `created` (UTC), and `tags` when given.
+Decided with the user on December 23, 2026.
+
+**What belongs to it.** Without a rule of its own, a vault's Inbox is every
+note with the property `inbox` and, in an object notebook, every Inbox item in
+`Inbox/`. Settings → Inbox can say it differently for the vault: folders,
+properties (with a value or any), tags, all of them or any of them. The card
+says how many notes match, how many more or fewer than now, and lists them,
+before Save. Saving changes no note. The rule is kept in
+`.frostflake/rules.json`, syncs with the vault, and is decided by one core
+(`crates/pkm-rules`) for the desktop, web, phone and MCP. A note that counts
+as done (`processed: true`, `inbox: processed`, or as the vault's own setting
+leaves it) is never in the Inbox, whatever the rule. A rule that no new
+capture could meet is refused.
+
+**A new capture** gets what the rule asks for: everything with "all of these",
+the marked condition with "any of these". If the rules cannot be read, the
+capture is kept the usual way; it is never lost.
+
+**The view** is the same in a folder notebook and in an object notebook: one
+box that is always there (Enter saves, Shift+Enter makes a new line, unsaved
+text stays), then the captures by day. Each row has a round check at its
+start, then Convert to, Append to… and More. One message with one Undo stands
+under the box and is still there after a look elsewhere.
+
+- **The check** does what Settings → Inbox says: move to Trash, change a
+  property, move to a folder, or a property together with either. It always
+  does something. Without a setting it adds `processed: true`.
+- **Convert to** has two choices. *Task…* opens the task window with the
+  capture as the name; "Save as" chooses a note of its own (an object in an
+  object notebook) or a line in today's note, where the rest of the capture
+  stands indented under the task. *Note…* (folder notebook) asks for a name, a
+  folder, properties and a template; *Object…* (object notebook) for a type,
+  its properties and a name. The capture's text and tags go along; the tag that
+  means "Inbox" stays behind. Properties are not mapped.
+- **Append to…** adds the text at the end of a note; in an object notebook
+  under the day.
+- After converting or appending, the capture is in Trash. If it cannot go
+  there, nothing is made. Undo takes back what was made and restores the
+  capture; it refuses, and touches nothing, when either was changed since.
+- A drawing in the Inbox can only be checked, moved or opened.
+
+Agents capture with the MCP tool `capture` and read the rules with
+`vault_rules`.
 
 ### Tasks
 
@@ -300,8 +327,10 @@ Decided with the user on December 22, 2026; the journey and its reasons are in
 
 **What a task is.** A checkbox line that carries the vault's task mark, or a
 note of type Task. The mark (`filter` in `.frostflake/tasks.json`, `#task` by
-default) is internal: no text, tag list, search, suggestion or setting shows
-it. Only Source view shows the raw file. A checkbox without the mark is an
+default) is internal: no text, tag list, search or suggestion shows it. Only
+Source view shows the raw file, and Settings → Tasks names it: there the user
+picks another tag, or that every checkbox is a task, and sees how many tasks
+that makes before saving. Saving changes no note. A checkbox without the mark is an
 ordinary checkbox and changes only its one character. Fields are stored in
 the Obsidian Tasks plugin's Dataview format (`[due:: 2026-12-12]`,
 `[priority:: high]`, `[repeat:: every week]`, `[completion:: ...]`, ...),
@@ -369,6 +398,11 @@ Settings; an object vault keeps its templates in Objects, so there Settings has
 no template row and a path saved before is ignored). The header has a strip of
 days, Today and the Editor/Outliner switch.
 
+- **What a daily note is.** Usually the note at the folder and file name format
+  of this device. Settings → Daily notes can say it for the vault instead, with
+  folders, properties and tags like the Inbox. The day is always read from the
+  file name; a matching note without a day in its name belongs to no day, and
+  the card says so. A new daily note gets what the rule asks for.
 - **The strip** shows whole days with the month and year above them. An arrow
   opens the day before or after and the strip glides along by that one day; a
   wheel, a drag or a swipe only looks. The month is that of the day in the

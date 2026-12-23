@@ -5,7 +5,7 @@ import { noteSearch } from "./note-search.ts";
 import { noteTexts } from "./note-texts.ts";
 import { LARGE_VAULT } from "./vault-questions.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type VaultRules } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { DEFAULT_RETENTION } from "./snapshots.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
@@ -19,7 +19,9 @@ import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { planNewTask, queryResult, readTaskSettings, taskMethods, taskPatch } from "../../../packages/ui/src/task-api.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { afterMove } from "../../../packages/ui/src/drawing-model.ts";
-import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
+import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture } from "../../../packages/ui/src/inbox-model.ts";
+import { restorePatch } from "../../../packages/ui/src/text-patch.ts";
+import { inboxCandidates, pairs, previewCandidates, ruledDaily } from "./vault-rules.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
 import { aiFiles } from "./ai-files.ts";
@@ -164,6 +166,7 @@ const TYPES_PATH = ".frostflake/types.json";
 const PINNED_PATH = ".frostflake/pinned.json";
 /** Where a Frostflake vault keeps its task-filter setting. */
 const TASKS_PATH = ".frostflake/tasks.json";
+const RULES_PATH = ".frostflake/rules.json";
 
 /** Where an external Obsidian vault keeps its settings; its `attachmentFolderPath` decides the import folder. */
 const APP_JSON_PATH = ".obsidian/app.json";
@@ -923,6 +926,36 @@ export function browserHost(
     const bytes = await store.readBytes(TASKS_PATH);
     return bytes === null ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   };
+  /** The user's own rules file; null when this vault has none, and then nothing about it is loaded. */
+  const rulesText = () => readTextFile(store, RULES_PATH);
+  /** One question to the shared core about the rules, refused the way hosts refuse. */
+  const ruled = async (text: string | null, request: Record<string, unknown>): Promise<unknown> => {
+    try {
+      return await core.rules(text, request);
+    } catch (error) {
+      const shaped = error as { code?: string; message?: string };
+      throw failed(shaped.code ?? "invalid_rules", shaped.message ?? describe(error));
+    }
+  };
+  /** What finishing a capture does. Only the vault's own way asks the core. */
+  const finishPlan = async (mode: string, folder: string): Promise<{ trash: boolean; folder: string | null; set: Record<string, Json> }> => {
+    const flag = { processed: true };
+    if (mode === "done") {
+      const text = await rulesText();
+      return text === null ? { trash: false, folder: null, set: flag }
+        : await ruled(text, { op: "finish", mode, folder }) as Awaited<ReturnType<typeof finishPlan>>;
+    }
+    if (mode === "flag") return { trash: false, folder: null, set: flag };
+    if (mode === "replace") return { trash: false, folder: null, set: { inbox: "processed" } };
+    if (mode === "move" || mode === "archive") return { trash: false, folder, set: mode === "archive" ? flag : {} };
+    throw failed("invalid_mode", `The processing mode ${mode} is not done, flag, replace, move, or archive.`);
+  };
+  /** The daily notes by the vault's own rule; null without one. */
+  const ownDaily = async (settings: DailySettings) => ruledDaily(ruled, await rulesText(), settings, {
+    paths: async () => (await store.list()).filter((path) => /\.md$/i.test(path) && !path.split("/").some((part) => part.startsWith("."))),
+    templates: () => templatesFolder(store),
+    read: async (path) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(path)).bytes),
+  });
   const localDay = (): string => {
     const now = localNow();
     return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
@@ -2112,6 +2145,35 @@ export function browserHost(
       const moved = length(saved.source) - (stored.bytes.length + length(patch.replacement) - (patch.endByte - patch.startByte));
       return { path, revision: saved.revision, start_byte: patch.startByte + moved, end_byte: patch.startByte + moved + length(patch.replacement) };
     },
+    async addTaskNote(text, details) {
+      const type = (await this.objectTypes!()).types.find(({ name }) => name === "Task");
+      const filter = await this.taskFilter!();
+      const line = await this.newTaskLine!(text, { ...details, under: undefined }, filter, localDay());
+      const now = localNow();
+      const pad = (value: number) => String(value).padStart(2, "0");
+      const plan = await core.tasks(line, { op: "convert", request: {
+        start_byte: 0, end_byte: notebookEncoder.encode(line).length, filter, under: details?.under ?? "",
+        type: type ? coreType(type) : null, template: type ? await readTextFile(store, type.template) : null,
+        paths: await store.list(), now: `${localDay()}T${pad(now.hour)}:${pad(now.minute)}`,
+      } }) as { path: string; source: string };
+      const bytes = notebookEncoder.encode(await sessions.fill(plan.source));
+      const slash = plan.path.lastIndexOf("/");
+      const name = plan.path.slice(slash + 1).replace(/\.md$/i, "");
+      for (let number = 1; number <= 999; number += 1) {
+        const path = capturePath(plan.path.slice(0, Math.max(0, slash)), name, number);
+        const taken = async () => (await store.list()).some((stored) => sameNameKey(stored) === sameNameKey(path));
+        if (await taken()) continue;
+        try {
+          await store.writeIf(path, bytes, null);
+        } catch (error) {
+          if (await taken()) continue;
+          throw failed("storage_failed", `The browser could not save the task. ${describe(error)}`);
+        }
+        onWrite();
+        return { path, revision: core.revision(bytes) };
+      }
+      throw failed("exists", `${plan.path} is already in this vault.`);
+    },
     async convertTask(task, id) {
       const type = (await this.objectTypes!()).types.find(({ name }) => name === "Task");
       const template = type ? await readTextFile(store, type.template) : null;
@@ -2180,7 +2242,8 @@ export function browserHost(
       }
     },
     async dailyNote(date, chosen) {
-      const settings = chosen ?? DEFAULT_DAILY;
+      const own = await ownDaily(chosen ?? DEFAULT_DAILY);
+      const settings = own?.settings ?? chosen ?? DEFAULT_DAILY;
       const shape = (error: unknown): CommandError => {
         const shaped = error as { code?: string; message?: string } | null;
         return failed(shaped?.code ?? "daily_failed", shaped?.message ?? describe(error));
@@ -2197,6 +2260,9 @@ export function browserHost(
       } catch {
         // Not there yet: the template and the earlier notes follow.
       }
+      // With a rule of the vault's own the day may have its note somewhere else.
+      const [found] = await own?.days((day) => day === date) ?? [];
+      if (found) return { path: found.path, created: false };
       let template: string | null = null;
       if (settings.template !== null) {
         try {
@@ -2218,7 +2284,7 @@ export function browserHost(
       if (settings.carryOver) {
         const paths = (await store.list()).filter((stored) =>
           /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
-        const before = (await core.dailyDates(settings, paths))
+        const before = (own ? await own.days((day) => day < date) : await core.dailyDates(settings, paths))
           .filter((note) => note.date < date)
           .sort((a, b) => (a.date === b.date
             ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
@@ -2226,7 +2292,8 @@ export function browserHost(
         for (const entry of before) {
           const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
             .decode((await store.read(entry.path)).bytes);
-          earlier.push({ path: entry.path, source });
+          // The planner knows a day by its place under the settings.
+          earlier.push({ path: own ? await core.dailyPath(entry.date, settings) : entry.path, source });
         }
       }
       const now = new Date();
@@ -2234,6 +2301,7 @@ export function browserHost(
       let plan: { path: string; source: string; carried: number };
       try {
         plan = await core.dailyPlan({ date, time, settings, template, earlier });
+        if (own) plan.source = await core.rules(await rulesText(), { op: "daily_stamp", source: plan.source, day: date }) as string;
       } catch (error) {
         throw shape(error);
       }
@@ -2265,9 +2333,17 @@ export function browserHost(
       const created = noteTime();
       const rendered = renderCapture(title, request.body, source, created, request.tags ?? []);
       const objects = await notebookKind(core, store) === "objects";
-      const folder = objects ? "Inbox" : (request.folder ?? "Inbox").trim().replace(/^\/+|\/+$/g, "");
-      const bytes = new TextEncoder().encode(await sessions.fill(
-        objects ? await core.notebook<string>({ op: "capture", source: rendered }) : rendered));
+      const rules = await rulesText();
+      const usual = async () => ({
+        folder: objects ? "Inbox" : (request.folder ?? "Inbox").trim().replace(/^\/+|\/+$/g, ""),
+        source: objects ? await core.notebook<string>({ op: "capture", source: rendered }) : rendered,
+      });
+      // Rules nobody can read must not cost the user a thought: it is kept as in a vault without any.
+      const plan = rules === null ? await usual() : await ruled(rules, {
+        op: "capture", objects, folder: request.folder ?? null, title, body: request.body, source, created, tags: request.tags ?? [],
+      }).catch(usual) as { folder: string; source: string };
+      const folder = plan.folder;
+      const bytes = new TextEncoder().encode(await sessions.fill(plan.source));
       for (let number = 1; number <= 999; number += 1) {
         const path = capturePath(folder, name, number);
         const clash = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(path));
@@ -2285,6 +2361,12 @@ export function browserHost(
       throw failed("storage_failed", "The browser could not save the capture.");
     },
     async listInbox(): Promise<HostInboxGroup[]> {
+      const text = await rulesText();
+      if (text !== null) {
+        const rules = await ruled(text, { op: "read" }) as VaultRules;
+        const notes = inboxCandidates(rules, await allNotes());
+        return notes.length === 0 ? [] : await ruled(text, { op: "inbox", templates: await templatesFolder(store), notes: pairs(notes) }) as HostInboxGroup[];
+      }
       const candidates = [];
       for (const { path, source } of await allNotes()) {
         // Without the word in it a note outside the folder has no inbox property.
@@ -2307,62 +2389,62 @@ export function browserHost(
     async processInboxNote(path, revision, mode, folder) {
       const note = await this.readNote(path);
       if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
-      if (mode === "flag" || mode === "replace") {
-        const edit = (mode === "flag" ? { set: { processed: true } } : { set: { inbox: "processed" } }) as PropertyEdit;
-        const patch = await this.planPropertyEdit(note.source, edit);
-        if (!patch) return { path, revision: note.revision, processed: true };
-        const saved = await this.editNote({ path, revision: note.revision, patches: [patch] });
-        return { path, revision: saved.revision, processed: true };
-      }
-      if (mode === "move" || mode === "archive") {
-        const newPath = moveTarget(path, folder ?? "");
+      const plan = await finishPlan(mode, folder ?? "");
+      // Planned before anything is written: a note whose properties cannot be edited stays where it is.
+      const edit = Object.keys(plan.set).length ? { set: plan.set } as PropertyEdit : null;
+      if (edit) await this.planPropertyEdit(note.source, edit);
+      const newPath = plan.folder === null ? path : moveTarget(path, plan.folder);
+      let current: Snapshot = note;
+      if (newPath !== path) {
         const clash = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(newPath));
         if (clash !== undefined) throw failed("exists", `${newPath} is already in this vault.`);
-        const moved = await this.moveNote!(path, note.revision, newPath);
-        if (mode === "move") return { path: newPath, revision: moved.revision, processed: false };
-        const patch = await this.planPropertyEdit(moved.source, { set: { processed: true } });
-        if (!patch) return { path: newPath, revision: moved.revision, processed: true };
-        const saved = await this.editNote({ path: newPath, revision: moved.revision, patches: [patch] });
-        return { path: newPath, revision: saved.revision, processed: true };
+        current = await this.moveNote!(path, note.revision, newPath);
       }
-      throw failed("invalid_mode", `The processing mode ${mode} is not flag, replace, move, or archive.`);
+      const patch = edit && await this.planPropertyEdit(current.source, edit);
+      if (patch) current = await this.editNote({ path: newPath, revision: current.revision, patches: [patch] });
+      const processed = mode === "done" || edit !== null || plan.trash;
+      if (!plan.trash) return { path: newPath, revision: current.revision, processed };
+      try {
+        const gone = await this.deleteNote!({ path: newPath, expectedRevision: current.revision });
+        return { path: newPath, revision: current.revision, processed, trash_path: gone.trashPath };
+      } catch (error) {
+        // Not in the Trash: then not marked as dealt with either.
+        if (patch) await this.editNote({ path: newPath, revision: current.revision, patches: [restorePatch(current.source, note.source)] }).catch(() => undefined);
+        throw error;
+      }
     },
-    async turnCaptureIntoTask(path, revision, target, dailySettings) {
-      const note = await this.readNote(path);
-      if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
-      const firstLine = captureBody(note.source).split(/\r\n|\n/).map((line) => line.trim())
-        .find((line) => line && !line.startsWith("#") && line !== "---");
-      if (!firstLine) throw failed("empty_capture_body", "This capture has no line to turn into a task.");
-      const text = firstLine.split(/\s+/).filter(Boolean).join(" ");
-      await this.addTask!(text, target, dailySettings);
-      const fresh = await this.readNote(path);
-      const patch = await this.planPropertyEdit(fresh.source, { set: { processed: true } });
-      if (patch) await this.editNote({ path, revision: fresh.revision, patches: [patch] });
-      const after = await this.readNote(path);
-      return { path, revision: after.revision, processed: true };
+    async vaultRules() {
+      const text = await rulesText();
+      return text === null ? { version: 1 } : await ruled(text, { op: "read" }) as VaultRules;
     },
-    async moveCaptureIntoNote(path, revision, targetPath) {
-      const note = await this.readNote(path);
-      if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
-      if (!captureBody(note.source).trim()) throw failed("empty_capture_body", "This capture has no body to move.");
-      const target = await this.readNote(targetPath);
-      const replacement = appendCaptureBody(target.source, note.source);
-      const startByte = new TextEncoder().encode(target.source).length;
-      await this.editNote({
-        path: targetPath, revision: target.revision,
-        patches: [{ startByte, endByte: startByte, replacement }],
+    async saveVaultRules(change) {
+      const objects = await notebookKind(core, store) === "objects";
+      const save = (text: string | null) => ruled(text, { op: "save", objects, change }) as Promise<{ text: string }>;
+      // Rules nobody can read are replaced.
+      const { text } = await save(await rulesText()).catch((error) => {
+        if (error?.code === "invalid_rules") return save(null);
+        throw error;
       });
-      const fresh = await this.readNote(path);
-      const patch = await this.planPropertyEdit(fresh.source, { set: { processed: true } });
-      if (patch) await this.editNote({ path, revision: fresh.revision, patches: [patch] });
-      const after = await this.readNote(path);
-      return { path, revision: after.revision, processed: true };
+      await this.writeConfig(RULES_PATH, text);
+      return JSON.parse(text) as VaultRules;
+    },
+    async previewVaultRule(change, settings, day) {
+      return await ruled(null, {
+        op: "preview", objects: await notebookKind(core, store) === "objects", change, settings, day,
+        templates: await templatesFolder(store), notes: pairs(previewCandidates(change, await allNotes())),
+      }) as RulePreview;
+    },
+    async saveTaskFilter(filter) {
+      const text = await taskConfig();
+      const next = await ruled(text || null, { op: "task_filter", filter }) as { text: string };
+      await this.writeConfig(TASKS_PATH, next.text);
     },
     async listDailyNotes(cursor, limit = 100, chosen) {
       const settings = chosen ?? DEFAULT_DAILY;
-      const paths = (await store.list()).filter((stored) =>
+      const own = await ownDaily(settings);
+      const paths = own ? [] : (await store.list()).filter((stored) =>
         /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
-      const notes = (await core.dailyDates(settings, paths)).sort((a, b) => (a.date === b.date
+      const notes = (own ? await own.days() : await core.dailyDates(settings, paths)).sort((a, b) => (a.date === b.date
         ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
         : (a.date < b.date ? 1 : -1)));
       let start = 0;

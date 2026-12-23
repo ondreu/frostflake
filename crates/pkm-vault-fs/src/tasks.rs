@@ -363,7 +363,7 @@ impl Vault {
         })
     }
 
-    fn local_today(&self, now: Option<&str>) -> Result<String, VaultError> {
+    pub(crate) fn local_today(&self, now: Option<&str>) -> Result<String, VaultError> {
         let now = crate::typed::resolve_now(now, None)?;
         let clock = crate::typed::local_time(&now)?;
         Ok(format!(
@@ -382,6 +382,9 @@ pub struct AddTaskFields {
     pub tags: Vec<String>,
     /// `open` when omitted.
     pub status: Option<String>,
+    /// More text, kept under the task: indented below its line, or below the
+    /// properties of a task that is a note of its own.
+    pub under: Option<String>,
 }
 
 /// What [`Vault::add_task`] wrote.
@@ -467,7 +470,7 @@ impl Vault {
         // effective settings, or MCP's vault convention); the defaults
         // when none are given — never a silent detected convention here.
         let settings = daily_settings.cloned().unwrap_or_default();
-        let daily_path = pkm_daily::daily_path(&today, &settings).map_err(VaultError::Daily)?;
+        let daily_path = self.daily_note_path(&today, &settings)?;
         let path = target
             .map(str::to_owned)
             .unwrap_or_else(|| daily_path.clone());
@@ -483,7 +486,10 @@ impl Vault {
             }
             Err(error) => return Err(error),
         };
-        let (start, replacement) = task_api::append(&source, &line);
+        let (start, replacement) = task_api::append(
+            &source,
+            &task_api::with_under(&line, fields.under.as_deref().unwrap_or("")),
+        );
         let saved = self.edit_note_with_receipt(&path, revision, start..start, &replacement)?;
         let start = saved.saved_at(start);
         Ok(AddTaskReceipt {

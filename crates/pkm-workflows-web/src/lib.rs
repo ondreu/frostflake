@@ -307,6 +307,25 @@ fn daily_error(error: pkm_daily::DailyError) -> (i32, String) {
     )
 }
 
+/// The vault's own rules ([`pkm_rules::call`]): `rules` is the text of the
+/// rules file (for `task_filter`, of the task settings) or null, `request`
+/// one question. Refusals are `{"code", "message"}`.
+pub fn rules(request: &[u8]) -> (i32, String) {
+    let mut request: serde_json::Value = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
+    };
+    let asked = request.get_mut("request").map(serde_json::Value::take);
+    let rules = request.get("rules").and_then(serde_json::Value::as_str);
+    match pkm_rules::call(rules, asked.unwrap_or_default()) {
+        Ok(value) => (status::OK, value.to_string()),
+        Err(error) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": error.code, "message": error.message}).to_string(),
+        ),
+    }
+}
+
 /// The vault path of the daily note for a date ([`pkm_daily::daily_path`]);
 /// result `{"path"}` or `{"code", "message"}`.
 pub fn daily_path(request: &[u8]) -> (i32, String) {
@@ -979,6 +998,18 @@ pub unsafe extern "C" fn pkm_compare(
     code
 }
 
+/// [`rules`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes, or `len` must be zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_rules_call(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = rules(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// [`daily_path`] over the WebAssembly ABI.
 ///
 /// # Safety
@@ -1171,6 +1202,16 @@ mod daily_tests {
 
     fn json(output: &(i32, String)) -> serde_json::Value {
         serde_json::from_str(&output.1).unwrap()
+    }
+
+    #[test]
+    fn rules_export_answers_and_reports_codes() {
+        let (code, output) = rules(br#"{"rules":null,"request":{"op":"read"}}"#);
+        assert_eq!((code, output.as_str()), (status::OK, r#"{"version":1}"#));
+        let (code, output) = rules(br#"{"rules":"{oops","request":{"op":"read"}}"#);
+        assert_eq!(code, status::INVALID_REQUEST);
+        assert!(output.contains("invalid_rules"));
+        assert_eq!(rules(b"not json").0, status::INVALID_REQUEST);
     }
 
     #[test]

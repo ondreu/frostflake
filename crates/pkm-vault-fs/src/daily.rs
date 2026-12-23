@@ -10,6 +10,7 @@ use cap_fs_ext::DirExt;
 
 use pkm_core::Note;
 use pkm_daily::{DailyError, DailySettings};
+use pkm_rules::{DailyRule, daily_day};
 use serde::Serialize;
 
 use crate::batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest};
@@ -48,19 +49,69 @@ impl DailyNotePage {
 }
 
 /// A daily-note page cursor: the date and path of the last returned note.
-fn parse_cursor(cursor: &str, settings: &DailySettings) -> Result<(String, String), VaultError> {
+fn parse_cursor(
+    cursor: &str,
+    settings: &DailySettings,
+    rule: Option<&DailyRule>,
+) -> Result<(String, String), VaultError> {
     let (date, path) = cursor.split_once('\t').ok_or(VaultError::InvalidCursor)?;
-    if path.is_empty() || pkm_daily::daily_date(path, settings).as_deref() != Some(date) {
+    if path.is_empty() || daily_day(rule, settings, path).as_deref() != Some(date) {
         return Err(VaultError::InvalidCursor);
     }
     Ok((date.to_owned(), path.to_owned()))
 }
 
 impl Vault {
+    /// The vault's rule for daily notes, and the caller's settings with that
+    /// rule's folder and name format over them.
+    fn ruled(
+        &self,
+        settings: &DailySettings,
+    ) -> Result<(Option<DailyRule>, DailySettings), VaultError> {
+        let rule = self.rules()?.daily;
+        let settings = pkm_rules::daily_settings(rule.as_ref(), settings);
+        Ok((rule, settings))
+    }
+
+    /// Where the daily note of `date` is or will be: with a rule of the
+    /// vault's own, any note it finds for that day comes first.
+    pub(crate) fn daily_note_path(
+        &self,
+        date: &str,
+        settings: &DailySettings,
+    ) -> Result<String, VaultError> {
+        let (rule, settings) = self.ruled(settings)?;
+        let path = pkm_daily::daily_path(date, &settings).map_err(VaultError::Daily)?;
+        if rule.is_none() {
+            return Ok(path);
+        }
+        let mut found: Vec<String> = self
+            .days_by_name(rule.as_ref(), &settings)?
+            .into_iter()
+            .filter(|(day, _)| day == date)
+            .map(|(_, path)| path)
+            .collect();
+        // Its own place first, then the order the listing shows.
+        found.sort_by(|a, b| (*b == path).cmp(&(*a == path)).then_with(|| b.cmp(a)));
+        found.retain(|path| self.is_daily(rule.as_ref(), path));
+        Ok(found.into_iter().next().unwrap_or(path))
+    }
+
+    fn is_daily(&self, rule: Option<&DailyRule>, path: &str) -> bool {
+        match rule {
+            Some(daily) if !daily.rule.only_folders() => self
+                .read_note(path)
+                .is_ok_and(|note| pkm_rules::is_daily(rule, path, note.source())),
+            _ => pkm_rules::is_daily(rule, path, ""),
+        }
+    }
+
     /// Opens the daily note of `date`, creating it from the settings' template
-    /// when it does not exist, through the shared batch write path. An
-    /// existing note is never changed. `writable` is the host's write
-    /// permission: without it a missing note is refused with `read_only`.
+    /// when it does not exist, through the shared batch write path. A rule of
+    /// the vault's own decides which note is the day's, where a new one goes
+    /// and what it gets. An existing note is never changed. `writable` is the
+    /// host's write permission: without it a missing note is refused with
+    /// `read_only`.
     pub fn daily_note(
         &self,
         date: &str,
@@ -68,7 +119,33 @@ impl Vault {
         now: Option<&str>,
         writable: bool,
     ) -> Result<DailyNoteReceipt, VaultError> {
+        let path = self.daily_note_path(date, settings)?;
+        let (rule, settings) = self.ruled(settings)?;
+        self.open_daily(date, path, rule.as_ref(), &settings, now, writable)
+    }
+
+    /// [`Vault::daily_note`] exactly under `settings`, for an MCP caller who
+    /// names them: the vault's own rule is left out.
+    pub fn daily_note_under(
+        &self,
+        date: &str,
+        settings: &DailySettings,
+        now: Option<&str>,
+        writable: bool,
+    ) -> Result<DailyNoteReceipt, VaultError> {
         let path = pkm_daily::daily_path(date, settings).map_err(VaultError::Daily)?;
+        self.open_daily(date, path, None, settings, now, writable)
+    }
+
+    fn open_daily(
+        &self,
+        date: &str,
+        path: String,
+        rule: Option<&DailyRule>,
+        settings: &DailySettings,
+        now: Option<&str>,
+        writable: bool,
+    ) -> Result<DailyNoteReceipt, VaultError> {
         match self.read_note(&path) {
             Ok(_) => {
                 return Ok(DailyNoteReceipt {
@@ -89,7 +166,7 @@ impl Vault {
             .map(|template| self.daily_template(template))
             .transpose()?;
         let earlier = if settings.carry_over {
-            self.earlier_daily(settings, date)?
+            self.earlier_daily(rule, settings, date)?
         } else {
             Vec::new()
         };
@@ -98,15 +175,38 @@ impl Vault {
         let time = format!("{:02}:{:02}", clock.hour, clock.minute);
         let plan = pkm_daily::plan_daily_note(settings, date, &time, template.as_deref(), &earlier)
             .map_err(VaultError::Daily)?;
-        let source = self.with_new_dates(plan.source, &now)?;
+        let source = pkm_rules::stamp_daily(rule, plan.source, date).map_err(VaultError::Rule)?;
+        let source = self.with_new_dates(source, &now)?;
         let created = self.create_daily_note(&path, &source)?;
         Ok(DailyNoteReceipt { path, created })
     }
 
-    /// The daily notes of the settings' folder, newest first, `limit` per
-    /// page. Files that are not daily notes of the format are skipped.
+    /// The daily notes, newest first, `limit` per page: those the vault's own
+    /// rule finds, or those of the settings' folder. Files that are not daily
+    /// notes of the format are skipped.
     pub fn list_daily_notes(
         &self,
+        settings: &DailySettings,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<DailyNotePage, VaultError> {
+        let (rule, settings) = self.ruled(settings)?;
+        self.daily_page(rule.as_ref(), &settings, cursor, limit)
+    }
+
+    /// [`Vault::list_daily_notes`] exactly under `settings`.
+    pub fn list_daily_notes_under(
+        &self,
+        settings: &DailySettings,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<DailyNotePage, VaultError> {
+        self.daily_page(None, settings, cursor, limit)
+    }
+
+    fn daily_page(
+        &self,
+        rule: Option<&DailyRule>,
         settings: &DailySettings,
         cursor: Option<&str>,
         limit: usize,
@@ -114,9 +214,9 @@ impl Vault {
         pkm_daily::validate(settings).map_err(VaultError::Daily)?;
         let limit = limit.clamp(1, MAX_DAILY_LIMIT);
         let cursor = cursor
-            .map(|cursor| parse_cursor(cursor, settings))
+            .map(|cursor| parse_cursor(cursor, settings, rule))
             .transpose()?;
-        let mut found = self.daily_paths(settings)?;
+        let mut found = self.daily_paths(rule, settings)?;
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
         let after = |(date, path): &(String, String)| match &cursor {
             None => true,
@@ -143,10 +243,36 @@ impl Vault {
         })
     }
 
-    /// Every daily note of the settings' folder, oldest or newest first
-    /// undetermined, as `(date, path)`.
-    fn daily_paths(&self, settings: &DailySettings) -> Result<Vec<(String, String)>, VaultError> {
+    /// Every daily note as `(date, path)`, in no order.
+    fn daily_paths(
+        &self,
+        rule: Option<&DailyRule>,
+        settings: &DailySettings,
+    ) -> Result<Vec<(String, String)>, VaultError> {
+        let mut found = self.days_by_name(rule, settings)?;
+        if rule.is_some() {
+            found.retain(|(_, path)| self.is_daily(rule, path));
+        }
+        Ok(found)
+    }
+
+    /// The notes whose names say a day: in the settings' folder, or with a
+    /// rule anywhere outside the templates.
+    fn days_by_name(
+        &self,
+        rule: Option<&DailyRule>,
+        settings: &DailySettings,
+    ) -> Result<Vec<(String, String)>, VaultError> {
         pkm_daily::validate(settings).map_err(VaultError::Daily)?;
+        if rule.is_some() {
+            let templates = self.templates_folder();
+            return Ok(self
+                .markdown_paths()?
+                .into_iter()
+                .filter(|path| !pkm_rules::is_template(path, &templates))
+                .filter_map(|path| Some((daily_day(rule, settings, &path)?, path)))
+                .collect());
+        }
         let folder = settings.folder.trim_end_matches('/');
         let (directory, prefix) = if folder.is_empty() {
             (self.root.try_clone()?, String::new())
@@ -191,15 +317,19 @@ impl Vault {
     /// settled newer copy blocks the older open one).
     fn earlier_daily(
         &self,
+        rule: Option<&DailyRule>,
         settings: &DailySettings,
         date: &str,
     ) -> Result<Vec<(String, String)>, VaultError> {
-        let mut found = self.daily_paths(settings)?;
+        let mut found = self.daily_paths(rule, settings)?;
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
         let mut earlier = Vec::new();
         for (found_date, path) in found {
             if found_date.as_str() < date {
-                earlier.push((path.clone(), self.read_note(&path)?.into_source()));
+                // The planner knows a day by its place under the settings.
+                let place =
+                    pkm_daily::daily_path(&found_date, settings).map_err(VaultError::Daily)?;
+                earlier.push((place, self.read_note(&path)?.into_source()));
             }
         }
         Ok(earlier)

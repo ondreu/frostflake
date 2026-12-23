@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { Popover, boxOf } from "./base-popover";
 import { useDailySettings } from "./ai-daily";
 import { errorMessage, type NoteHost, type QuickTask, type TaskFields, type VaultTask } from "./host";
@@ -19,6 +19,8 @@ import {
   priorityLabel, quadrantDrop, setVaultStatuses, taskKey, weekdayName,
   type ColumnKey, type FilterChip, type GroupBy, type QuadrantKey, type SortKey, type TaskFilters, type TaskGroup,
 } from "./tasks-model";
+
+const TaskRule = lazy(() => import("./rules-settings").then((module) => ({ default: module.TaskRule })));
 
 // The Tasks view: every task of the vault as a list, a board, or a matrix,
 // and the vault's task list the rest of the app shares. The core finds the
@@ -134,6 +136,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
       <div className="set-note"><p role="alert">{t("tasks.filterBroken", "This vault’s task settings could not be read: {problem}", { problem })}</p>
         {canWrite && <button type="button" className="secondary" disabled={busy} onClick={() => void reset()}>{t("tasks.filterReset", "Reset the task settings")}</button>}</div>
     </SetCard>}
+    {host.saveTaskFilter && host.taskFilter && !problem && <Suspense fallback={null}><TaskRule host={host} canWrite={canWrite} onSaved={onSaved} /></Suspense>}
     <SetCard title={t("tasks.workspacePreferences", "Workspace")} scope={SCOPE.device}>
       <SettingRow title={labels.view}>
         <select aria-label={labels.view} value={settings.tasksView} onChange={(event) => update({ tasksView: event.currentTarget.value as TaskMode })}>

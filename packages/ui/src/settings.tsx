@@ -483,7 +483,8 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     { id: "editor", name: t("settings.editor", "Editor"), icon: "type" },
     { id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" },
     { id: "files", name: t("settings.files", "Files"), icon: "file" },
-    ...extra.filter((item) => pageFor(item.id) === item.id),
+    // The Inbox has a page without a vault too; the vault adds its rules to it.
+    ...extra.filter((item) => pageFor(item.id) === item.id && item.id !== "inbox"),
     { id: "ai", name: t("ai.title", "AI"), icon: "chat" },
     { id: "privacy", name: t("settings.privacy", "Privacy"), icon: "eye" },
     ...(phone ? [] : [{ id: "keyboard", name: t("settings.keyboard", "Keyboard"), icon: "keyboard" as const }]),
@@ -559,6 +560,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
           </div>
           <div className="set-scroll" ref={body}><div className="set-page" data-page={section}>
             {section === "privacy" && <PrivacyPage />}
+            {section === "inbox" && <InboxPage />}
             {extra.filter((item) => pageFor(item.id) === section).map((item) => <Fragment key={item.id}>{item.render()}</Fragment>)}
             {section === "vault" && <SetCard>{importRow}</SetCard>}
             {section === "ai" && <AiSettings />}
@@ -566,7 +568,6 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
             {section === "appearance" && <AppearancePage />}
             {section === "editor" && <EditorPage phone={phone} />}
             {section === "files" && <FilesPage />}
-            {section === "inbox" && <InboxPage />}
             {section === "keyboard" && <KeyboardPage />}
             {section === "about" && <AboutPage />}
           </div></div>
@@ -807,25 +808,11 @@ function CaptureWidgetRow() {
 
 function InboxPage() {
   const { settings, update } = useSettings();
-  const inbox = t("settings.inbox.show", "Show the inbox"), processing = t("settings.inbox.processing", "Processing a capture");
-  const folder = t("settings.inbox.folder", "Move folder");
+  const inbox = t("settings.inbox.show", "Show the inbox");
   return <SetCard>
     <Row title={inbox}
-      hint={t("settings.inbox.showHint", "Captures are notes with an inbox property (inbox: agent, inbox: mobile, ...) that are not processed yet.")}>
+      hint={t("settings.inbox.showHint", "What you capture waits there until you decide what to do with it.")}>
       <Toggle label={inbox} on={settings.inboxEnabled} onChange={(inboxEnabled) => update({ inboxEnabled })} />
-    </Row>
-    <Row title={processing}
-      hint={t("settings.inbox.processingHint", "Flag adds processed: true and keeps the source. Replace sets inbox: processed. Move puts the note in the folder below.")}>
-      <Choice label={processing} value={settings.inboxProcessing}
-        onChange={(inboxProcessing) => update({ inboxProcessing })} options={[
-          { value: "flag", label: t("settings.inbox.flag", "Flag") },
-          { value: "replace", label: t("settings.inbox.replace", "Replace") },
-          { value: "move", label: t("settings.inbox.move", "Move") },
-        ]} />
-    </Row>
-    <Row title={folder} hint={t("settings.inbox.folderHint", "Where a processed capture goes when the choice above is Move.")}>
-      <input aria-label={folder} value={settings.inboxFolder} disabled={settings.inboxProcessing !== "move"}
-        onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
     </Row>
     <CaptureWidgetRow />
   </SetCard>;

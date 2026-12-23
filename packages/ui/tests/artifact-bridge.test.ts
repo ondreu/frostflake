@@ -160,26 +160,17 @@ test("opening a queried note needs a trusted gesture and follows only its host t
 });
 
 test("Inbox capture uses a create-only note plus revision-checked Inbox metadata and conditional undo", async () => {
-  let editedRevision: string | null = null;
   let deleted: { path: string; expectedRevision: string } | null = null;
   let undo: (() => Promise<unknown>) | undefined;
   const host: Partial<NoteHost> = {
     capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
-    createNote: async ({ title, body }) => {
+    captureNote: async ({ title, body, source }) => {
       assert.match(title, /Remember this/, "the captured note is named from the user's first line");
       assert.equal(body, "Remember this\nSecond line");
-      return { path: "Notes/Capture.md", revision: "r1" };
+      assert.equal(source, "hearth");
+      return { path: "Notes/Capture.md" };
     },
-    readNote: async (path) => ({ path, source: "# Capture\n\nRemember this\nSecond line\n", revision: "r1" }),
-    planPropertyEdit: async (_source, edit) => {
-      assert.deepEqual(edit.set, { inbox: "hearth", created: edit.set?.created });
-      return { startByte: 0, endByte: 0, replacement: "---\ninbox: hearth\n---\n" };
-    },
-    editNote: async ({ path, revision }) => {
-      assert.equal(revision, "r1");
-      editedRevision = "r2";
-      return { path, source: "---\ninbox: hearth\n---\n", revision: editedRevision };
-    },
+    readNote: async (path) => ({ path, source: "---\ninbox: hearth\n---\n", revision: "r2" }),
     deleteNote: async ({ path, expectedRevision }) => {
       deleted = { path, expectedRevision };
       return { brokenLinks: [] };
@@ -188,7 +179,6 @@ test("Inbox capture uses a create-only note plus revision-checked Inbox metadata
   const bridge = createArtifactBridge(options(host, { onUndoAvailable: (action: () => Promise<unknown>) => { undo = action; } }));
   const result = await bridge.dispatch({ type: "action", name: "capture-inbox", args: { text: "Remember this\nSecond line" } }, { trustedGesture: true });
   assert.equal(result.ok, true);
-  assert.equal(editedRevision, "r2");
   if (!result.ok) return;
   assert.deepEqual(result.data, {
     captured: true, inboxFiled: true, token: (result.data as { token: string }).token, title: "Capture", undoAvailable: true,
@@ -196,35 +186,6 @@ test("Inbox capture uses a create-only note plus revision-checked Inbox metadata
   assert.equal(typeof undo, "function");
   await undo!();
   assert.deepEqual(deleted, { path: "Notes/Capture.md", expectedRevision: "r2" });
-});
-
-test("a failed Inbox metadata step rolls back by revision, or reports a retained partial capture without retrying it", async () => {
-  let deleted = 0;
-  const host: Partial<NoteHost> = {
-    capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
-    createNote: async () => ({ path: "Notes/Capture.md", revision: "r1" }),
-    readNote: async (path) => ({ path, source: "# Capture\n\nText\n", revision: "r1" }),
-    planPropertyEdit: async () => { throw new Error("property planner failed"); },
-    deleteNote: async ({ expectedRevision }) => {
-      assert.equal(expectedRevision, "r1");
-      deleted++;
-      throw { kind: "conflict" };
-    },
-  };
-  let refreshed = 0;
-  const bridge = createArtifactBridge(options(host, { onVaultChanged: () => { refreshed++; } }));
-  const result = await bridge.dispatch({ type: "action", name: "capture-inbox", args: { text: "Text" } }, { trustedGesture: true });
-  assert.equal(result.ok, true);
-  assert.equal(deleted, 1);
-  assert.equal(refreshed, 1);
-  if (result.ok) {
-    const data = result.data as { captured: boolean; inboxFiled: boolean; token: string; warning: string };
-    assert.equal(data.captured, true);
-    assert.equal(data.inboxFiled, false);
-    assert.ok(data.token);
-    assert.match(data.warning, /changed while Inbox/);
-    assert.equal("path" in data, false);
-  }
 });
 
 test("Tasks navigation delegates to a bounded route only from a trusted gesture", async () => {
@@ -295,17 +256,15 @@ test("a quick capture is filed in Inbox on disk, not just tagged as an inbox not
   let requestedFolder: string | undefined;
   const host: Partial<NoteHost> = {
     capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
-    createNote: async (request) => {
+    captureNote: async (request) => {
       requestedFolder = request.folder;
-      return { path: "Inbox/Capture.md", revision: "r1" };
+      return { path: "Inbox/Capture.md" };
     },
-    readNote: async (path) => ({ path, source: "# Capture\n\nText\n", revision: "r1" }),
-    planPropertyEdit: async () => ({ startByte: 0, endByte: 0, replacement: "---\ninbox: hearth\n---\n" }),
-    editNote: async ({ path, revision }) => ({ path, revision: `${revision}b`, source: "---\ninbox: hearth\n---\n" }),
+    readNote: async (path) => ({ path, source: "---\ninbox: hearth\n---\n", revision: "r1" }),
   };
   const bridge = createArtifactBridge(options(host));
   const result = await bridge.dispatch({ type: "action", name: "capture-inbox", args: { text: "Text" } }, { trustedGesture: true });
   assert.equal(result.ok, true);
-  assert.equal(requestedFolder, "Inbox", "the capture file belongs in the Inbox folder");
+  assert.equal(requestedFolder, undefined, "the vault's own rule says where the capture goes");
   if (result.ok) assert.equal((result.data as { inboxFiled: boolean }).inboxFiled, true);
 });

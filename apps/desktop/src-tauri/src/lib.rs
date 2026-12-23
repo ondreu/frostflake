@@ -937,11 +937,10 @@ async fn capture_note(
 ) -> Result<pkm_vault_fs::NoteReceipt, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    let folder = request.folder.unwrap_or_else(|| "Inbox".to_owned());
     let tags = request.tags.unwrap_or_default();
     let result = vault_task(move || {
         vault.capture_note(
-            &folder,
+            request.folder.as_deref(),
             &request.title,
             &request.body,
             &request.source,
@@ -967,8 +966,8 @@ struct ProcessInboxRequest {
     folder: Option<String>,
 }
 
-/// Processes one inbox capture (flag / replace / move / archive) through
-/// the shared plans; every act is revision-checked and writes nothing on
+/// Finishes one inbox capture as the vault's own setting says (`done`) or by
+/// a named mode (flag / replace / move / archive / trash); every act is revision-checked and writes nothing on
 /// refusal.
 #[tauri::command]
 async fn process_inbox_note(
@@ -994,77 +993,70 @@ async fn process_inbox_note(
     result
 }
 
-/// What `turn_capture_into_task` takes: the capture, its task target
-/// (today's daily note when omitted), the local time, and the UI's
-/// effective daily settings.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TurnCaptureRequest {
-    path: String,
-    revision: String,
-    target: Option<String>,
-    now: Option<String>,
-    daily_settings: Option<pkm_vault_fs::DailySettings>,
+/// The vault's own rules for the Inbox and daily notes.
+#[tauri::command]
+async fn vault_rules(
+    session: tauri::State<'_, Session>,
+) -> Result<pkm_rules::VaultRules, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.rules()).await
 }
 
-/// Turns one capture into a task (its first body line appended through
-/// the shared task path), then flags it processed. A capture with no
-/// usable line refuses and nothing is written anywhere.
+/// Saves one part of the rules; no note is touched.
 #[tauri::command]
-async fn turn_capture_into_task(
+async fn save_vault_rules(
     session: tauri::State<'_, Session>,
-    request: TurnCaptureRequest,
-) -> Result<pkm_vault_fs::ProcessedReceipt, CommandError> {
+    change: pkm_rules::Change,
+) -> Result<pkm_rules::VaultRules, CommandError> {
     let session = session.current()?;
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let writable = session.allow_write();
-    let result = vault_task(move || {
-        vault.turn_capture_into_task(
-            &request.path,
-            &request.revision,
-            request.target.as_deref(),
-            request.now.as_deref(),
-            writable,
-            request.daily_settings.as_ref(),
-        )
-    })
-    .await;
+    let result = vault_task(move || vault.save_rules(change)).await;
     if result.is_ok() {
         session.wrote();
     }
     result
 }
 
-/// What `move_capture_into_note` takes: the capture, its revision, and
-/// the note its body is appended to.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MoveCaptureRequest {
-    path: String,
-    revision: String,
-    target_path: String,
+/// How many notes a rule finds, before it is saved.
+#[tauri::command]
+async fn preview_vault_rule(
+    session: tauri::State<'_, Session>,
+    change: pkm_rules::Change,
+    settings: pkm_vault_fs::DailySettings,
+    day: String,
+) -> Result<serde_json::Value, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.preview_rule(change, &settings, &day)).await
 }
 
-/// Moves one capture's body into an existing note (one append patch),
-/// then flags the capture processed. A stale target refuses with a
-/// conflict and the capture stays unprocessed.
+/// Changes the tag that makes a checkbox a task; "" makes every one a task.
 #[tauri::command]
-async fn move_capture_into_note(
+async fn save_task_filter(
     session: tauri::State<'_, Session>,
-    request: MoveCaptureRequest,
-) -> Result<pkm_vault_fs::ProcessedReceipt, CommandError> {
+    filter: String,
+) -> Result<(), CommandError> {
     let session = session.current()?;
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let writable = session.allow_write();
-    let result = vault_task(move || {
-        vault.move_capture_into_note(
-            &request.path,
-            &request.revision,
-            &request.target_path,
-            writable,
-        )
-    })
-    .await;
+    let result = vault_task(move || vault.save_task_filter(&filter)).await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Makes a task as a note of its own.
+#[tauri::command]
+async fn add_task_note(
+    session: tauri::State<'_, Session>,
+    request: AddTaskRequest,
+) -> Result<pkm_vault_fs::NoteReceipt, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let (text, fields) = request.fields();
+    let result = vault_task(move || vault.add_task_note(&text, &fields, None)).await;
     if result.is_ok() {
         session.wrote();
     }
@@ -3577,6 +3569,20 @@ struct AddTaskRequest {
     tags: Vec<String>,
     #[serde(default)]
     status: Option<String>,
+    #[serde(default)]
+    under: Option<String>,
+}
+
+impl AddTaskRequest {
+    fn fields(self) -> (String, pkm_vault_fs::AddTaskFields) {
+        let fields = pkm_vault_fs::AddTaskFields {
+            fields: self.fields,
+            tags: self.tags,
+            status: self.status,
+            under: self.under,
+        };
+        (self.text, fields)
+    }
 }
 
 /// Appends a task to today's daily note (or `target`) through the shared
@@ -3585,23 +3591,22 @@ struct AddTaskRequest {
 #[tauri::command]
 async fn add_task(
     session: tauri::State<'_, Session>,
-    request: AddTaskRequest,
+    mut request: AddTaskRequest,
 ) -> Result<AddTaskReceipt, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
+    let target = request.target.take();
+    let daily = request.daily_settings.take();
+    let (text, fields) = request.fields();
     let result = vault_task(move || {
         vault.add_task_fields(
-            &request.text,
-            request.target.as_deref(),
+            &text,
+            target.as_deref(),
             None,
             true,
-            Some(&pkm_vault_fs::AddTaskFields {
-                fields: request.fields,
-                tags: request.tags,
-                status: request.status,
-            }),
-            request.daily_settings.as_ref(),
+            Some(&fields),
+            daily.as_ref(),
         )
     })
     .await;
@@ -5188,8 +5193,11 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_daily_notes,
         capture_note,
         process_inbox_note,
-        turn_capture_into_task,
-        move_capture_into_note,
+        vault_rules,
+        save_vault_rules,
+        preview_vault_rule,
+        save_task_filter,
+        add_task_note,
         list_inbox,
         note_types,
         object_types,

@@ -303,6 +303,8 @@ export type Core = {
   planFolderImport(taken: string[], sources: string[]): Promise<{
     copied: string[]; skipped: [string, string][];
   }>;
+  /** The user's own rules (`pkm_rules::call`): the rules file's text and one question. Loads the workflows module. Throws `{code, message}`. */
+  rules(rules: string | null, request: Record<string, unknown>): Promise<unknown>;
   /** The vault path of the daily note for `date` (YYYY-MM-DD); throws `{code, message}`. */
   dailyPath(date: string, settings: DailySettings): Promise<string>;
   /**
@@ -693,6 +695,7 @@ type WorkflowsExports = {
   pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
   pkm_moved_note(headerPtr: number, headerLen: number, bytesPtr: number, bytesLen: number): number;
   pkm_daily_path(ptr: number, len: number): number;
+  pkm_rules_call(ptr: number, len: number): number;
   pkm_daily_plan(ptr: number, len: number): number;
   pkm_daily_dates(ptr: number, len: number): number;
   pkm_object_types(ptr: number, len: number): number;
@@ -1371,6 +1374,14 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       const [status, bytes] = attachments.call("pkm_plan_folder_import", [body]);
       if (status !== 0) throw new Error("The folder import could not be planned.");
       return JSON.parse(ascii.decode(bytes)) as { copied: string[]; skipped: [string, string][] };
+    },
+    async rules(rules, asked) {
+      const body = new TextEncoder().encode(JSON.stringify({ rules, request: asked }));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_rules_call", [body]);
+      const output = JSON.parse(text);
+      if (status !== 0) throw { code: output?.code ?? "invalid_rules", message: output?.message ?? "The rules could not be read." };
+      return output as unknown;
     },
     async dailyPath(date, settings) {
       const request = new TextEncoder().encode(JSON.stringify({ date, settings }));

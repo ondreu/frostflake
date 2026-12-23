@@ -149,7 +149,10 @@ function validCsvPath(path: string): boolean {
   return !!path && !path.startsWith("/") && !path.includes("\\") && /\.csv$/i.test(path) &&
     path.split("/").every((part) => part && part !== "." && part !== ".." && !part.startsWith("."));
 }
-function dailyPath(path: string, settings: DailySettings): boolean {
+/** A vault with a rule of its own keeps its days anywhere; the host's list is the scope then. */
+const ruledDaily = async (host: NoteHost): Promise<boolean> => !!(await host.vaultRules?.())?.daily;
+function dailyPath(path: string, settings: DailySettings, ruled: boolean): boolean {
+  if (ruled) return visibleNotePath(path);
   const folder = (settings.folder ?? "Daily").replace(/^\/+|\/+$/g, "");
   return visibleNotePath(path) && (folder ? path.startsWith(`${folder}/`) : !path.includes("/"));
 }
@@ -196,6 +199,7 @@ export async function queryDailyProperties(
     throw new Error("That key is not declared in this artifact.");
   }
   if (!host.listDailyNotes) throw new Error("Daily notes are unavailable.");
+  const ruled = await ruledDaily(host);
   const paths = new Set(await host.listPaths());
   const result: Record<string, Record<string, Json>> = {};
   const seen = new Set<string>();
@@ -207,7 +211,7 @@ export async function queryDailyProperties(
       if (seen.has(entry.path) || entry.date < from || entry.date > to) continue;
       seen.add(entry.path);
       entriesSeen++;
-      if (!dailyPath(entry.path, settings) || !paths.has(entry.path)) {
+      if (!dailyPath(entry.path, settings, ruled) || !paths.has(entry.path)) {
         throw new Error("That note is outside the daily-notes scope.");
       }
       const snapshot = await host.readNote(entry.path);
@@ -244,6 +248,7 @@ export async function setDailyProperty(
   }
   if (!(await host.capabilities()).write) throw new Error("The vault is read-only.");
   if (!host.dailyNote || !host.listDailyNotes || !host.planPropertyEdit) throw new Error("Daily-note writes are unavailable.");
+  const ruled = await ruledDaily(host);
   const paths = new Set(await host.listPaths());
   let path: string | null = null;
   let cursor: string | undefined;
@@ -251,7 +256,7 @@ export async function setDailyProperty(
     const page = await host.listDailyNotes(cursor, 200, settings);
     const entry = page.notes.find((note) => note.date === day);
     if (entry) {
-      if (!dailyPath(entry.path, settings) || !paths.has(entry.path)) throw new Error("That note is outside the daily-notes scope.");
+      if (!dailyPath(entry.path, settings, ruled) || !paths.has(entry.path)) throw new Error("That note is outside the daily-notes scope.");
       path = entry.path;
     }
     if (!page.next) break;
@@ -260,9 +265,9 @@ export async function setDailyProperty(
   let created = false;
   if (!path) {
     const daily = await host.dailyNote(day, settings);
-    if (!dailyPath(daily.path, settings) || !paths.has(daily.path)) {
+    if (!dailyPath(daily.path, settings, ruled) || !paths.has(daily.path)) {
       // A newly created note may not be in a stale listPaths snapshot; only its path shape is checked.
-      if (!dailyPath(daily.path, settings)) throw new Error("That note is outside the daily-notes scope.");
+      if (!dailyPath(daily.path, settings, ruled)) throw new Error("That note is outside the daily-notes scope.");
     }
     path = daily.path;
     created = daily.created;

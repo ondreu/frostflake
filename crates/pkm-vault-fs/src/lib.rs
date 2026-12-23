@@ -61,6 +61,7 @@ mod pinned;
 mod recovery;
 mod recovery_report;
 mod rename;
+mod rules;
 mod sealed;
 mod search;
 mod seed;
@@ -112,7 +113,7 @@ pub use digest::{
     MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
-pub use inbox::{InboxEntry, InboxGroup, ProcessedReceipt};
+pub use inbox::ProcessedReceipt;
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
@@ -127,6 +128,7 @@ pub use pkm_core::conventions::{
 pub use pkm_daily::{DailyError, DailySettings};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
+pub use pkm_rules::{InboxEntry, InboxGroup};
 pub use recovery_report::{
     PruneCandidate, PruneOptions, PruneReport, RecoveryReport, RecoveryStatus, RecoverySummary,
     RecoveryVersion,
@@ -224,11 +226,11 @@ pub enum VaultError {
     InboxReadOnly,
     /// A capture cannot be planned: its source or title is unusable.
     Capture(pkm_inbox::CaptureError),
-    /// The processing mode is not flag, replace, move, or archive.
+    /// The processing mode is not done, flag, replace, move, archive, or trash.
     InvalidInboxMode(String),
-    /// A capture acting turn-into-a-task or move-into-a-note has nothing
-    /// to act on (no body line, or an empty body).
-    EmptyCaptureBody,
+    /// The vault's own rules for the Inbox or daily notes cannot be read, or
+    /// a new one cannot be followed.
+    Rule(pkm_rules::RuleError),
     InvalidScope,
     /// A write could not be recorded in the audit log, so it was not made.
     AuditUnavailable,
@@ -382,11 +384,9 @@ impl fmt::Display for VaultError {
             ),
             Self::Capture(error) => fmt::Display::fmt(error, formatter),
             Self::InvalidInboxMode(mode) => {
-                write!(formatter, "the processing mode {mode:?} is not flag, replace, move, or archive")
+                write!(formatter, "the processing mode {mode:?} is not done, flag, replace, move, archive, or trash")
             }
-            Self::EmptyCaptureBody => formatter.write_str(
-                "the capture has no body to act on",
-            ),
+            Self::Rule(error) => fmt::Display::fmt(error, formatter),
             Self::InvalidScope => formatter.write_str(
                 "expected vault-relative folders, with the write scope inside the read scope",
             ),
@@ -539,7 +539,7 @@ impl VaultError {
             Self::InboxReadOnly => "read_only",
             Self::Capture(error) => error.code(),
             Self::InvalidInboxMode(_) => "invalid_mode",
-            Self::EmptyCaptureBody => "empty_capture_body",
+            Self::Rule(error) => error.code,
             Self::InvalidScope => "invalid_scope",
             Self::AuditUnavailable => "audit_unavailable",
             Self::InvalidReason => "invalid_reason",

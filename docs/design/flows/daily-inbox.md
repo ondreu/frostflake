@@ -1,5 +1,9 @@
 # Daily notes and Inbox capture flow
 
+> Processing the Inbox and what counts as a capture or a daily note changed on
+> December 23, 2026: `docs/ui-spec.md` "Inbox" and "Daily" are in force. The
+> rest of this page is the journey as it was first designed.
+
 Status: target journey for `iris/refine-daily-inbox`. Design first per
 `docs/design/WORKFLOW.md`. Behaviour, copy and component structure change;
 no restyling (existing components and Glacier tokens only). Shared files

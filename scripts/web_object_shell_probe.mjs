@@ -230,58 +230,53 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await shot(page, `${label}-7-schema-undone`);
     await closeSettings(page);
 
-    // 4. Inbox: Convert to Person with a mapping, Append to, Mark processed.
+    // 4. Inbox: Convert to a Person, Append to, the check. What was a capture is in Trash.
+    const trashed = (path) => until(`${path} in Trash`, async () => !(await list(page)).includes(path));
     const inbox = await openInbox(page, phone);
     const grace = await capture(page, inbox, "Grace Hopper\nMet at the compiler conference.");
     const graceBefore = await text(page, grace.path);
     assert.match(graceBefore, /type: Inbox item\nprocessed: false\n/);
     await grace.row.locator("[data-inbox-convert]").click();
-    const convert = page.getByRole("dialog", { name: "Convert Grace Hopper" });
-    await convert.locator("[data-mapping-type]").selectOption("Person");
-    await convert.getByLabel("Where title goes").selectOption("organization");
-    await shot(page, `${label}-8-convert-mapping`);
-    await convert.locator("[data-mapping-confirm]").click();
-    await inbox.getByText("Converted Grace Hopper to a Person.").waitFor();
-    const person = await until("the new Person", async () => (await list(page)).find((path) => path === "People/Grace Hopper.md"));
-    const personText = await text(page, person);
+    await page.getByRole("dialog", { name: "Convert “Grace Hopper”" }).getByRole("button", { name: /^Object/ }).click();
+    const convert = page.getByRole("dialog", { name: "Convert to an object" });
+    await convert.getByRole("radio", { name: "Person" }).click();
+    await convert.getByRole("textbox", { name: "organization" }).fill("Navy");
+    await shot(page, `${label}-8-convert`);
+    await convert.locator("button[type=submit]").click();
+    await inbox.locator("[data-inbox-made]").waitFor();
+    const personText = await text(page, "People/Grace Hopper.md");
     assert.match(personText, /type: Person\n/);
-    assert.match(personText, /organization: Grace Hopper\n/);
+    assert.match(personText, /organization: Navy\n/);
     assert.match(personText, /Met at the compiler conference\.\n$/);
-    const graceAfter = await text(page, grace.path);
-    assert.match(graceAfter, /processed: true\n/);
-    assert.match(graceAfter, /processed_to: "?\[\[People\/Grace Hopper\]\]"?\n/);
-    assert.equal(graceAfter.split("---").slice(2).join("---"), graceBefore.split("---").slice(2).join("---"), `${label}: the item's text stays`);
-    await inbox.locator("details.inbox-processed summary").click();
-    await inbox.locator('details.inbox-processed [data-processed-to="People/Grace Hopper"]').waitFor();
+    await trashed(grace.path);
     await shot(page, `${label}-9-converted`);
 
     const follow = await capture(page, inbox, "Follow up\nCall the vendor about Atlas.");
     const atlasBefore = await text(page, "Projects/Atlas.md");
+    const followBefore = await text(page, follow.path);
     await follow.row.locator("[data-inbox-append]").click();
     const picker = page.getByRole("dialog", { name: "Append to…" });
     await picker.getByRole("searchbox").fill("Atlas");
     await picker.locator('[data-pick-path="Projects/Atlas.md"]').click();
-    await inbox.getByText("Added Follow up to Atlas.").waitFor();
+    await inbox.getByText("Added Follow up to Atlas. The capture is in Trash.").waitFor();
     // Adding to Atlas is an edit of it, so its Updated is written with it.
     const dated = await text(page, "Projects/Atlas.md");
     assert.equal(dated.match(/^updated: 20.*\n/gm)?.length, 1, `${label}: Atlas says when it was changed`);
     const atlasAfter = dated.replace(/^updated: 20.*\n/m, atlasBefore.match(/^updated:.*\n/m)?.[0] ?? "");
     assert.ok(atlasAfter.startsWith(atlasBefore), `${label}: Atlas kept its bytes`);
     assert.equal(atlasAfter.slice(atlasBefore.length), `\n## ${today}\n\nFollow up\nCall the vendor about Atlas.\n`);
-    assert.match(await text(page, follow.path), /processed_to: "?\[\[Projects\/Atlas\]\]"?\n/);
+    await trashed(follow.path);
     await shot(page, `${label}-10-appended`);
     // Undo the append: both files return to their exact bytes.
-    const followBefore = await text(page, follow.path);
-    void followBefore;
     await inbox.locator("[data-inbox-undo]").click();
     await inbox.getByText("Undone.").waitFor();
     assert.equal(await text(page, "Projects/Atlas.md"), atlasBefore, `${label}: Undo append restored Atlas`);
-    assert.match(await text(page, follow.path), /processed: false\n/);
+    assert.equal(await text(page, follow.path), followBefore, `${label}: and the capture`);
 
     const later = await capture(page, inbox, "Read later");
     const laterBefore = await text(page, later.path);
-    await later.row.locator("[data-inbox-processed]").click();
-    await inbox.getByText("Marked Read later as processed.").waitFor();
+    await later.row.locator("button.inbox-done").click();
+    await inbox.locator("[data-inbox-undo]").waitFor();
     assert.match(await text(page, later.path), /processed: true\n/);
     await shot(page, `${label}-11-marked`);
     await inbox.locator("[data-inbox-undo]").click();

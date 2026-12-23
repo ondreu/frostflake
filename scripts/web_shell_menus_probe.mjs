@@ -574,7 +574,7 @@ if (!only || "object vault".includes(only)) {
   await check("object vault: the daily note offers no place for a template", async () => {
     await show("Daily notes");
     await page.waitForTimeout(400);
-    assert.ok(await settings.getByText("Folder", { exact: false }).first().isVisible());
+    assert.ok(await settings.getByRole("combobox", { name: "Folder" }).first().isVisible());
     assert.equal(await settings.getByText("Template note", { exact: true }).count(), 0);
     await shot(page, "settings-daily-objects");
   });
