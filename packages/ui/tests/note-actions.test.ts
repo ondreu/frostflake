@@ -13,6 +13,7 @@ test("a move keeps the note's extension and lands in the chosen folder", () => {
 test("a dotted title is a title: only a redundant trailing extension is dropped", () => {
   assert.equal(moveTargetPath("A.md", "", "Version 2.0"), "Version 2.0.md");
   assert.equal(moveTargetPath("A.md", "", "Version 2.0.md"), "Version 2.0.md");
+  for (const typed of ["Plan", "Plan.md", "Plan.excalidraw", "Plan.excalidraw.md"]) assert.equal(moveTargetPath("D/A.excalidraw.md", "D", typed), typed === "Plan.md" ? "D/Plan.md.excalidraw.md" : "D/Plan.excalidraw.md");
   assert.equal(moveTargetPath("A.md", "", "  Spaced name  "), "Spaced name.md");
 });
 

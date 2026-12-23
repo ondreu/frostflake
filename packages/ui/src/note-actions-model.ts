@@ -29,6 +29,9 @@ export function moveTargetPath(path: string, folder: string, title: string): str
   if (name.length > extension.length && name.toLowerCase().endsWith(extension.toLowerCase())) {
     name = name.slice(0, -extension.length).trim();
   }
+  // Typed with half of a double ending ("Plan.excalidraw"): one copy stays too.
+  const inner = extension.slice(0, extension.lastIndexOf("."));
+  if (inner && name.length > inner.length && name.toLowerCase().endsWith(inner.toLowerCase())) name = name.slice(0, -inner.length).trim();
   name = name.replace(/\.+$/, "").trim();
   if (!name || name.startsWith(".")) return null;
   return `${cleanFolder ? `${cleanFolder}/` : ""}${name}${extension}`;
