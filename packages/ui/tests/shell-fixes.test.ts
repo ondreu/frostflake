@@ -65,11 +65,12 @@ test("in-progress checkboxes are mixed and drawn half full", () => {
   assert.match(source("tasks.css"), /\.tcheck\.progress \{[^}]*50%, transparent 50%/);
 });
 
-test("PDF and audio share the in-app attachment renderer", () => {
+test("a picture, a PDF and a sound open inside the app, as a file and in a File object", () => {
   const attachment = source("attachments.tsx");
-  assert.match(attachment, /lazy\(\(\) => import\("\.\/pdf-view"\)\)/);
   assert.match(attachment, /<audio controls/);
-  assert.equal((source("editor.tsx").match(/<MediaAttachment\b/g) ?? []).length, 2);
+  assert.match(source("file-tab.tsx"), /lazy\(\(\) => import\("\.\/pdf-page"\)\)/);
+  assert.equal((source("editor.tsx").match(/<AudioAttachment\b/g) ?? []).length, 2);
+  assert.equal((source("editor.tsx").match(/<File(?:Page|Preview)\b/g) ?? []).length, 2);
 });
 
 test("desktop object-notebook harness retries WebKit's shader-cache cleanup", () => {

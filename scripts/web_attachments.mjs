@@ -249,27 +249,23 @@ try {
   assert.equal(await page.evaluate(() => document.querySelectorAll("rect").length
     + [...document.scripts].filter((script) => script.textContent.includes("svgRan")).length), 0,
   "the SVG's shapes and script are not in the document");
-  // An embedded image opens large over the note; its bar opens the file itself.
+  // An embedded image opens in its own tab, and closing that returns to the note.
   const firstEmbed = page.locator("img.att-embed").first();
   await firstEmbed.focus();
   await firstEmbed.press("Enter");
-  await page.locator(".media-viewer img").waitFor();
-  await page.keyboard.press("Escape");
-  await page.locator(".media-viewer").waitFor({ state: "detached" });
+  await page.locator(".file-page img.att-image").waitFor();
+  await page.locator('.workspace-tab[data-active="true"] .workspace-tab-close').click();
+  await page.locator(".file-page").waitFor({ state: "detached" });
   await firstEmbed.hover();
-  await page.locator(".media-resize").first().getByRole("button", { name: "Open file", exact: true }).click();
-  await page.locator(".att-image-view img.att-image").waitFor();
-  assert.ok(await page.evaluate(() => document.querySelector(".att-image-view img.att-image").naturalWidth > 0));
+  await page.locator(".media-resize").first().getByRole("button", { name: "View larger", exact: true }).click();
+  await page.locator(".file-page img.att-image").waitFor();
+  await page.waitForFunction(() => document.querySelector(".file-page img.att-image")?.naturalWidth > 0);
   assert.equal(await page.locator(".unit textarea").count(), 0, "no edit started");
 
-  // The image view from the explorer, and full screen.
+  // The same page from the explorer.
   await openFromExplorer(page, "a.png");
-  await page.locator(".att-image-view img.att-image").waitFor();
+  await page.locator(".file-page img.att-image").waitFor();
   await waitForImages(page, 1);
-  await page.getByRole("button", { name: "Full screen" }).click();
-  await page.getByRole("dialog", { name: "a.png" }).waitFor();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("dialog", { name: "a.png" }).waitFor({ state: "detached" });
 
   // Text: a read-only block with the file's content.
   await openFromExplorer(page, "data.json");

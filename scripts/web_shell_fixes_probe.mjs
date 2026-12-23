@@ -383,7 +383,7 @@ Tasks: ${await tasks.innerText()}`);
           });
           await chooseFile(page, "Beta", "Beta.md");
           await page.locator(".preview").getByText("Standalone.pdf", { exact: true }).click();
-          await page.locator(".att-view canvas:visible").waitFor();
+          await page.locator(".att-view .annotate-page canvas:visible").first().waitFor();
           await page.keyboard.press("Alt+ArrowLeft");
           await page.locator('.note-header[data-path="Beta.md"]:visible').waitFor();
           await page.locator(".preview").getByText("Standalone.wav", { exact: true }).click();

@@ -284,9 +284,9 @@ try {
   await window.open("Attachments");
   await window.until(`return document.querySelector('nav[aria-label="Files"] button[title="Attachments/b.tif"]') !== null`);
   await window.open("Attachments/b.tif");
-  await window.until(`const image = document.querySelector('.att-image-view img');
+  await window.until(`const image = document.querySelector('.file-page img.att-image');
     return image !== null && image.complete && image.naturalWidth > 0`);
-  assert.deepEqual(await window.run(`const image = document.querySelector('.att-image-view img');
+  assert.deepEqual(await window.run(`const image = document.querySelector('.file-page img.att-image');
     return [image.naturalWidth, image.naturalHeight]`), [4, 3], "explorer TIFF size");
 
   await window.open("Attachments/data.json");

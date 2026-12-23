@@ -8,6 +8,7 @@ import { Colours, FileFrame, useAnchor, useFileMenu, useStrokes, useZoom, Widths
 import { Held, useHeld } from "./held";
 import { errorMessage } from "./host";
 import { t } from "./i18n";
+import type { NotePicture } from "./open-files";
 import { Icon } from "./icons";
 import { isRemoteSource } from "./attachment-paths";
 import { nameOf, originalOf, pictureWork, START, type Entry, type PictureTool, type PictureWork } from "./picture-work";
@@ -282,12 +283,13 @@ export default function PicturePage({ file, canWrite, tools }: FilePageProps) {
   const annotate = (on: boolean) => { if (!on) work?.commit(); file.set({ annotating: on }); };
   const pick = (value: string) => held.set({ ...(tool === "highlighter" ? { marker: value } : { color: value }), ...(entry ? { entry: { ...entry, color: value } } : {}) });
 
-  const index = pictures.findIndex((one) => one.path === null ? one.url === path : one.path === path && (!noteSpot || !one.spot || (one.spot.nth === noteSpot.nth && one.spot.from === noteSpot.from)));
+  // A picture the note shows twice is one step: its page is the same.
+  const addressOf = (one: NotePicture) => one.path ?? one.url;
+  const row = pictures.filter((one, at) => pictures.findIndex((other) => addressOf(other) === addressOf(one)) === at);
+  const index = row.findIndex((one) => addressOf(one) === path);
   const go = (by: 1 | -1) => {
-    let at = index + by;
-    while (pictures[at]?.path === path) at += by;
-    const next = pictures[at];
-    if (next && !busy) tools.instead(file, { path: next.path ?? next.url, spot: next.path === null ? null : next.spot, pictures });
+    const next = row[index + by];
+    if (next && !busy) tools.instead(file, { path: addressOf(next), spot: next.path === null ? null : next.spot, pictures });
   };
   const { items, notice } = useFileMenu(file, tools, isEditedName(nameOf(path)) && host.readAttachment ? { id: "open-original", icon: "history", label: t("annotate.openOriginal", "Open the original"), run: async () => {
     const original = await originalOf(host, path);
@@ -325,11 +327,11 @@ export default function PicturePage({ file, canWrite, tools }: FilePageProps) {
 
   return <FileFrame file={file} tools={tools} title={nameOf(path)} annotating={annotating} onAnnotate={markable ? annotate : null} savable={Boolean(work) && (unsaved || work!.elsewhere())} busy={busy}
     history={history} zoom={{ value: zoom.value, step: zoom.step }} onSave={() => void work?.save(true)} toolList={TOOLS()} tool={tool} onTool={(next) => { work?.commit(); held !== IDLE && held.set({ tool: next }); }}
-    choices={choices} notices={notices} menu={items} onStep={pictures.length > 1 && index >= 0 ? go : undefined}
-    detail={pictures.length > 1 && index >= 0 && !annotating ? <span className="file-steps">
+    choices={choices} notices={notices} menu={items} onStep={row.length > 1 && index >= 0 ? go : undefined}
+    detail={row.length > 1 && index >= 0 && !annotating ? <span className="file-steps">
       <button type="button" className="annotate-button back" aria-label={t("viewer.previous", "Previous")} title={t("viewer.previous", "Previous")} disabled={index === 0} onClick={() => go(-1)}><Icon name="chevron" /></button>
-      <span data-viewer-count>{t("viewer.count", "{index} of {total}", { index: index + 1, total: pictures.length })}</span>
-      <button type="button" className="annotate-button" aria-label={t("viewer.next", "Next")} title={t("viewer.next", "Next")} disabled={index === pictures.length - 1} onClick={() => go(1)}><Icon name="chevron" /></button>
+      <span data-viewer-count>{t("viewer.count", "{index} of {total}", { index: index + 1, total: row.length })}</span>
+      <button type="button" className="annotate-button" aria-label={t("viewer.next", "Next")} title={t("viewer.next", "Next")} disabled={index === row.length - 1} onClick={() => go(1)}><Icon name="chevron" /></button>
     </span> : undefined}>
     <div ref={scroller} className="annotate-stage" onScroll={remember}>
       <div ref={sheet} className="annotate-sheet" data-tool={annotating && image ? tool : undefined} data-picture-sheet={image ? "marks" : known ? "file" : ""} onDoubleClick={twice} style={known ? {

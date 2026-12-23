@@ -919,9 +919,7 @@ mod tests {
             ("Attachments/a b.pdf", b"\x89PNG\r\n\x1a\n", pdf),
             ("Note.md", b"\x89PNG\r\n\x1a\n", note),
         ] {
-            let error = vault
-                .replace_attachment(path, bytes, read, 64)
-                .unwrap_err();
+            let error = vault.replace_attachment(path, bytes, read, 64).unwrap_err();
             assert_eq!(error.code(), "not_replaceable", "{path}");
         }
         assert_eq!(fs::read(&picture).unwrap(), b"\x89PNG\r\n\x1a\n");

@@ -180,7 +180,7 @@ const Page = memo(function Page({ document, number, viewport, fit, zoom, scrolle
       layer = new TextLayer({ textContentSource: page.streamTextContent(), container: made, viewport });
       const [found] = await Promise.all([page.getAnnotations(), layer.render()]);
       if (!live) return;
-      container.replaceChildren(...made.childNodes);
+      container.replaceChildren(...Array.from(made.childNodes));
       container.dataset.ready = "";
       const saved = (found as Record<string, any>[]).filter(({ subtype, id }) => id && /^(Highlight|Underline|StrikeOut|Squiggly|Text|Ink|FreeText)$/.test(subtype)).map((one): Saved => {
         const quads = one.quadPoints as ArrayLike<number> | null;
@@ -579,12 +579,13 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
   function markAt(sheet: HTMLElement, x: number, y: number, touch: boolean): Card | null {
     const number = Number(sheet.dataset.page);
     const { viewport } = sheets[number - 1];
+    // Less around a highlight: the line above and the one below may have their own.
     const reach = (touch ? 12 : 4) / scale();
     const { marks, removed } = latest();
-    const index = lastIndex(marks, (mark) => mark.page === number && boxesOfMark(viewport, mark).some((part) => holds(part, x, y, mark.kind === "highlight" ? 0 : reach)));
+    const index = lastIndex(marks, (mark) => mark.page === number && boxesOfMark(viewport, mark).some((part) => holds(part, x, y, mark.kind === "highlight" ? reach / 4 : reach)));
     if (index >= 0) return { kind: "mark", index, text: marks[index].kind === "note" ? (marks[index] as { text: string }).text : "" };
     const list = work.saved.get(number) ?? [];
-    const old = list[lastIndex(list, (one) => !removed.some(({ id }) => id === one.id) && one.boxes.some((part) => holds(part, x, y, one.kind === "Highlight" ? 0 : reach)))];
+    const old = list[lastIndex(list, (one) => !removed.some(({ id }) => id === one.id) && one.boxes.some((part) => holds(part, x, y, one.kind === "Highlight" ? reach / 4 : reach)))];
     return old ? { kind: "saved", saved: old, text: old.text } : null;
   }
   const inSheet = (sheet: HTMLElement, event: { clientX: number; clientY: number }): [number, number] => {

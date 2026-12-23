@@ -113,14 +113,19 @@ async function until(what, find, want = true) {
   assert.fail(`${what}: ${JSON.stringify(found)?.slice(0, 500)}`);
 }
 
-async function start(name, { phone = false, dark = false, compact = false } = {}) {
+async function start(name, { phone = false, dark = false, compact = false, kept = false } = {}) {
   const context = await browser.newContext({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, deviceScaleFactor: 2,
     colorScheme: dark ? "dark" : "light", hasTouch: phone, isMobile: phone, permissions: ["clipboard-read", "clipboard-write"] });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("pageerror", (error) => failures.push(`${name}: page error: ${error.message}`));
   await page.route((address) => address.protocol.startsWith("http") && address.hostname !== "127.0.0.1", (route) => route.abort());
-  await page.goto(url);
+  // One of the browser's own vaults: it has the menu that switches between them.
+  const id = "a".repeat(32);
+  if (kept) await context.addInitScript((id) => {
+    if (!localStorage.getItem("rust-pkm.vaults")) localStorage.setItem("rust-pkm.vaults", JSON.stringify([{ id, name: "Pumps", kind: "app", writable: true, last_opened: Date.now(), location: `notes-${id}`, store: "opfs" }]));
+  }, id);
+  await page.goto(kept ? `${new URL(url).origin}/?vault=${id}` : url);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
   await page.evaluate(async (files) => {
     for (const [path, base64] of files) await window.pkmSpike.store.put(path, Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)));
@@ -170,13 +175,15 @@ const closeTab = (page, path) => tabOf(page, path).locator(".workspace-tab-close
 const question = (page) => page.locator("dialog.grid-dialog");
 const embedded = (page, name) => page.locator(`.ProseMirror:visible img[data-name="${name}"]`);
 /** Leaves the file for its note: closes its tab, or goes Back on a phone. Unsaved marks are given up. */
-async function leaveFile({ page, phone }) {
+async function leaveFile(session) {
+  const { page, phone } = session;
+  const marking = phone && await page.locator(".file-page[data-annotating]").count() > 0;
   // At a person's pace: the step before has settled.
   if (phone) { await page.waitForTimeout(200); await page.evaluate(() => history.back()); }
   else await page.locator('.workspace-tab[data-active="true"] .workspace-tab-close').click();
-  await Promise.race([question(page).waitFor(), filePage(page).waitFor({ state: "detached" }), page.locator(".file-page:not([data-annotating])").waitFor()]);
+  if (marking) { await page.locator(".file-page:not([data-annotating])").waitFor(); await leaveFile(session); return; }
+  await Promise.race([question(page).waitFor(), filePage(page).waitFor({ state: "detached" })]);
   if (await question(page).count()) await page.locator("[data-discard]").click();
-  else if (await filePage(page).count()) return leaveFile({ page, phone });
   await filePage(page).waitFor({ state: "detached" });
 }
 /** Save is done: nothing is left to save, and nothing went wrong. */
@@ -874,15 +881,12 @@ async function tabChecks(session) {
     await page.keyboard.press("Escape");
     await question(page).waitFor({ state: "detached" });
     assert.equal(await tabOf(page, "Files/pump.png").count(), 1);
-    const vaults = page.locator(".vault-trigger");
-    if (await vaults.count()) {
-      await vaults.click();
-      await page.locator(".vault-choices").getByRole("button", { name: "Welcome screen" }).click();
-      await question(page).waitFor();
-      await question(page).getByRole("button", { name: "Keep editing" }).click();
-      await page.keyboard.press("Escape");
-      assert.equal(await tabOf(page, "Files/pump.png").count(), 1);
-    } else console.log("     this build has no vault switcher here");
+    await page.locator(".vault-trigger").click();
+    await page.locator(".vault-choices").getByRole("button", { name: "Welcome screen" }).click();
+    await question(page).waitFor();
+    await question(page).getByRole("button", { name: "Keep editing" }).click();
+    await page.keyboard.press("Escape");
+    assert.equal(await tabOf(page, "Files/pump.png").count(), 1);
     await closeTab(page, "Files/pump.png");
     await page.locator("[data-save-marks]").click();
     await tabOf(page, "Files/pump.png").waitFor({ state: "detached" });
@@ -896,6 +900,17 @@ async function tabChecks(session) {
     await tabOf(page, "Files/photo.jpg").waitFor({ state: "detached" });
     assert.equal(await bytesOf(page, "Files/photo (edited).jpg"), null);
     await embedded(page, "photo.jpg").waitFor();
+    // Several tabs at once are asked about together.
+    await annotate(session, "photo.jpg");
+    await stroke();
+    await noteTab(page, "Both.md").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Close others" }).click();
+    await question(page).waitFor();
+    await question(page).getByRole("button", { name: "Keep editing" }).click();
+    assert.equal(await tabOf(page, "Files/photo.jpg").count(), 1);
+    await closeTab(page, "Files/photo.jpg");
+    await page.locator("[data-discard]").click();
+    await tabOf(page, "Files/photo.jpg").waitFor({ state: "detached" });
   });
   await check("saved after the note's tab was left, the note still gets the picture, beside what was written meanwhile", async () => {
     await fresh("Later.md", "# Later\n\nA line.\n\n![[Files/pump.png|400]]\n");
@@ -1006,7 +1021,7 @@ if (wanted("pdf")) {
   await session.context.close();
 }
 if (wanted("tabs")) {
-  const session = await start("tabs");
+  const session = await start("tabs", { kept: true });
   await tabChecks(session);
   await session.context.close();
 }
