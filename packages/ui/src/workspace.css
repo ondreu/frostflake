@@ -400,7 +400,7 @@
 .deep-search h1 { margin: 0; font-size: var(--type-heading); }
 .deep-search form { display: grid; gap: var(--space-4); }
 .deep-search-field { display: flex; align-items: center; gap: var(--space-3); height: 52px; padding-inline: var(--space-4) var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-surface); }
-.deep-search-field:focus-within { border-color: var(--color-focus); box-shadow: 0 0 0 3px var(--color-accent-softer); }
+.deep-search-field:focus-within { border-color: var(--color-focus); }
 .deep-search-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; box-shadow: none; font-size: 1.0625rem; }
 .deep-search-field .icobtn { background: none; color: var(--color-text-muted); }
 .deep-search-tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3) var(--space-5); }
@@ -1402,7 +1402,6 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 /* One frame: the box itself shows the focus, not a second outline inside it. */
 :is(.glacier-shell, .phone-shell) .ai-composer textarea:is(:focus, :focus-visible) { outline: none; background: transparent; }
 .ai-composer:focus-within { border-color: var(--color-focus); }
-.ai-composer:has(textarea:focus-visible) { box-shadow: 0 0 0 1px var(--color-focus); }
 .ai-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-inline-start: var(--space-1); }
 .ai-composer-foot small { color: var(--color-text-muted); font-size: var(--type-meta); }
 @media (max-width: 900px) { .ai-history { width: 220px; flex-basis: 220px; } }

@@ -11,8 +11,9 @@ const { url, close } = await serve();
 const browser = await browserType("chromium").launch();
 const problems = new Set();
 const files = {
-  "Garden.md": "---\nstatus: open\ntags: [plants]\n---\n# Garden\n\nA [[Pond]] and a list.\n\n- [ ] Water the beans #task\n\n| a | b |\n| - | - |\n| 1 | 2 |\n",
+  "Garden.md": "---\nstatus: open\ndue: 2026-12-24\nrating: 4\ndone: false\naliases: [one]\ntags: [plants]\nlink: \"[[Pond]]\"\n---\n# Garden\n\nA [[Pond]] and a list.\n\n- [ ] Water the beans #task\n\n| a | b |\n| - | - |\n| 1 | 2 |\n",
   "Pond.md": "# Pond\n\nSee [[Garden]].\n", "Folder/Deep.md": "# Deep\n",
+  "Beds.base": "views:\n  - type: table\n    name: Table\n    order: [file.name, due, status, rating, tags]\n",
 };
 // What the focused element shows; null is fine.
 const look = () => {
@@ -27,6 +28,12 @@ const look = () => {
   const around = [at, at.parentElement, at.parentElement?.parentElement].filter(Boolean);
   if (at.matches("textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])")) {
     const marked = around.some((each) => { const style = getComputedStyle(each); return ["Top", "Bottom"].some((side) => parseFloat(style[`border${side}Width`]) > 0 && [color("var(--color-focus)", document.body), color("var(--color-accent-ink)", document.body), color("var(--hearth-ember)", at.parentElement)].includes(style[`border${side}Color`])); });
+    const lines = [at, at.parentElement, at.parentElement?.parentElement, at.parentElement?.parentElement?.parentElement].filter((each) => {
+      if (!each) return false;
+      const style = getComputedStyle(each), focus = color("var(--color-focus)", document.body);
+      return (parseFloat(style.borderTopWidth) > 0 && style.borderTopColor === focus) || (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || style.boxShadow.includes(focus);
+    });
+    if (lines.length > 1) return { name, wrong: "a double frame" };
     return { name, wrong: getComputedStyle(at).outlineStyle !== "none" ? "a ring round a field" : marked ? undefined : "a field without a marked border" };
   }
   if (at.matches("[role^=menuitem], [role=option]")) return { name, wrong: getComputedStyle(at).backgroundColor === "rgba(0, 0, 0, 0)" ? "a menu row that does not light up" : undefined };
@@ -62,11 +69,25 @@ async function walk(page, where, steps) {
   if (seen.size < 4) problems.add(`${where}: Tab reached only ${seen.size} controls`);
   console.log(`${where}: ${seen.size} controls`);
 }
+/** Each field on the screen, focused in turn. */
+async function fields(page, where) {
+  const all = page.locator("input:visible, select:visible, textarea:visible");
+  const count = await all.count();
+  for (let at = 0; at < count; at += 1) {
+    await all.nth(at).focus();
+    await settle(page);
+    const { name, wrong } = await page.evaluate(look);
+    if (wrong) problems.add(`${where}: ${name}: ${wrong}`);
+  }
+  console.log(`${where}: ${count} fields`);
+}
 try {
   await Promise.all(["light", "dark"].map(async (theme) => {
     const rig = await Rig.open(browser, url, files, { theme });
     const { page } = rig;
     await rig.note("Garden.md");
+    await page.locator(".props-fold > summary").click();
+    await fields(page, `${theme} properties`);
     await page.evaluate(() => document.activeElement?.blur());
     await walk(page, `${theme} note`, 90);
     // A menu opened with the mouse lights its rows up once the arrows are used.
@@ -83,8 +104,18 @@ try {
     const after = await page.evaluate(() => { const style = getComputedStyle(document.activeElement); return document.activeElement.matches("input, textarea, select") ? "none" : style.outlineStyle; });
     if (after !== "none") problems.add(`${theme}: a ring after a click`);
     await walk(page, `${theme} settings`, 60);
-    await page.keyboard.press("Escape");
-    for (const place of ["Tasks", "Graph"]) {
+    await page.getByRole("button", { name: "Close settings" }).click();
+    // The small windows that edit a cell of a base.
+    await page.locator('[data-open-path="Beds.base"]').first().click();
+    const row = page.locator("tr", { hasText: "Garden" }).locator("td[data-edit]:visible");
+    await row.first().waitFor();
+    for (let cell = 0; cell < await row.count(); cell += 1) {
+      await row.nth(cell).click();
+      await page.waitForTimeout(150);
+      if (await page.locator("dialog.bv-pop input").count()) await fields(page, `${theme} cell ${cell + 1}`);
+      await page.keyboard.press("Escape");
+    }
+    for (const place of ["Inbox", "Tasks", "Graph"]) {
       const button = page.getByRole("button", { name: new RegExp(`^${place}`) }).first();
       await button.click();
       await page.waitForTimeout(400);
