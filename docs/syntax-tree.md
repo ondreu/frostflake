@@ -642,7 +642,7 @@ All with synthetic notes in English; nothing from a real vault.
      is 0..61, not a 0..21 item plus a separate quote.
    - An unclosed inline comment extends the paragraph's content range to the
      rest of the input instead of stopping at the comment opener.
-8. **Performance and size (A2 gates),** release build on the Bazzite desktop
+8. **Performance and size (A2 gates),** release build on the build desktop
    (AMD Ryzen 5 5500; record the machine with the numbers), warm and cold
    runs, peak memory recorded: a 1 MB synthetic note under 100 ms warm
    natively and under 150 ms warm in WASM in Chromium; every pathological
@@ -685,7 +685,7 @@ guarantee moves to background parsing (acceptance item 10):
   under 1 s cold natively;
 - parsing never blocks typing or scrolling, on the web or natively.
 
-Measured on the Bazzite desktop (AMD Ryzen 5 5500, 12 threads, Linux 6.12,
+Measured on the build desktop (AMD Ryzen 5 5500, 12 threads, Linux 6.12,
 Rust 1.100.1, release profile, Chromium 149.0.7827.55). Cold is the first
 parse in a fresh process; warm is the median of three more. The session
 container numbers in the checkpoint table are not comparable across machines;
@@ -833,7 +833,7 @@ One parse per revision: `pkm_syntax::SyntaxCache` maps a revision to an
 `Arc<Parsed>`; `metadata` keeps a thread-local cache, so an index that reads
 tags, links, and tasks of one note parses it once. On the synthetic 500-note
 vault (about 2 KB per note, warm best of three) the graph went from 4.1 to
-2.8 ms and the metadata pass from 3.7 to 2.4 ms on the Bazzite desktop
+2.8 ms and the metadata pass from 3.7 to 2.4 ms on the build desktop
 (Ryzen 5 5500); on the 2-CPU session container it was 4.9 to 4.5 ms and 4.6
 to 4.1 ms. `crates/pkm-retrieval/examples/vault_bench.rs` reproduces it.
 
@@ -877,7 +877,7 @@ mask already refused it), two edits in one paragraph, and a generated
 equals base with both word edits. The first two fail with the old mask.
 
 Warm merge time on the step 2 synthetic vault (500 distinct notes, best of
-four): 6.0 ms before, 4.8 ms after, on the Bazzite desktop (Ryzen 5 5500).
+four): 6.0 ms before, 4.8 ms after, on the build desktop (Ryzen 5 5500).
 `crates/pkm-core/examples/merge_bench.rs` reproduces it; the revision cache
 serves the repeated warm passes.
 
@@ -1118,7 +1118,7 @@ coding session's container (4 vCPU), **not** on the Ryzen 5 5500 reference.
 windowed p95 4.477 ms, against 2.678 ms on the reference machine, so this
 container is about 1.7 times slower and the 4 ms budget can be neither
 confirmed nor refuted here. Scaling by that ratio suggests about 3.6 ms on the
-reference machine; that is an estimate, and the measurement on the Bazzite
+reference machine; that is an estimate, and the measurement on the build desktop
 desktop is open. Before two fixes in this slice, planning alone was p95
 2.627 ms: `byte_at` now walks bytes instead of decoding characters, and the
 end offset is counted from the start (one pass, not two). WASM latency: see

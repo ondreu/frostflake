@@ -16,7 +16,7 @@ ran before it in that process, explained below.
 
 ## How it was measured
 
-- Host: Bazzite bench desktop (Ryzen 5 5500, 31 GiB, product
+- Host: the build desktop bench desktop (Ryzen 5 5500, 31 GiB, product
   `B550M DS3H AC`), release build through
   `scripts/run_heavy.sh`, checkout at `origin/main` (`6cd74e04`).
 - Vault: `scripts/gen_large_vault.py --notes 10000 --seed 42` (10,002
@@ -338,7 +338,7 @@ every note's current source (a stamp mismatch re-reads), and an
 external edit between preview and apply is still refused with
 `links_changed`. Byte preservation outside edited ranges is unchanged.
 
-Measured on the Bazzite bench desktop (Ryzen 5 5500, 31 GiB), release
+Measured on the build desktop bench desktop (Ryzen 5 5500, 31 GiB), release
 builds through `scripts/run_heavy.sh`, generated 10,000-note vault
 (`--notes 10000 --seed 42`), hub `Alpha/Overview/0/Note 00000.md` with
 503 link updates, isolated probe (fresh vault copy per run):
