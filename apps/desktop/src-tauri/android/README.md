@@ -5,3 +5,7 @@ app's page: quick capture, the share target, the camera and the home screen
 widget. `tauri android init` generates the project under `gen/android` (not
 committed); `scripts/android_capture.sh` copies this folder into it and adds
 the manifest entries. The Rust half is `src/captures.rs`.
+
+`ShellBridge.kt` is the exception: it belongs to the main window. It tells the
+page how much of the window the status bar, the gesture bar and the keyboard
+cover, and answers for the page's Back (`apps/desktop/src/phone-shell.ts`).

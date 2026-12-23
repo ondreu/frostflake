@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PhoneHistory } from "../src/phone-history.ts";
 
-/** A browser history whose back() lands later, as in a real browser. */
+/** A browser history whose go() lands later, as in a real browser. */
 function browser() {
   const entries: unknown[] = ["before", "home"];
   let at = 1;
@@ -12,7 +12,7 @@ function browser() {
   const phone = new PhoneHistory({
     pushState(state) { entries.splice(at + 1); entries.push(state); at += 1; },
     replaceState(state) { entries[at] = state; },
-    back() { pops.push(() => { at -= 1; if (!phone.handled()) seen.push(entries[at]); }); },
+    go(by) { pops.push(() => { at += by!; if (!phone.handled()) seen.push(entries[at]); }); },
   }, (run) => { deferred.push(run); });
   const settle = () => { while (deferred.length || pops.length) (deferred.shift() ?? pops.shift())!(); };
   const back = () => { at -= 1; if (!phone.handled()) seen.push(entries[at]); settle(); };
@@ -65,7 +65,7 @@ test("a screen opened while a back step is running is not lost", () => {
   b.settle();
   release();
   // back() is called, its popstate is not here yet.
-  b.phone.drop("home");
+  b.phone.home("home");
   b.phone.push("note");
   b.settle();
   assert.equal(b.at(), "note");
@@ -119,4 +119,34 @@ test("a back that comes at once after a sheet opens closes the sheet", () => {
   assert.equal(closed, 1);
   assert.deepEqual(b.seen, [], "the note stays open");
   assert.equal(b.at(), "note");
+});
+
+test("Home from deep inside leaves nothing to go back to", () => {
+  const b = browser();
+  b.phone.push("files");
+  b.phone.push("note");
+  b.phone.push("tasks");
+  const release = b.phone.open(() => {});
+  b.settle();
+  release();
+  b.phone.home("home");
+  b.settle();
+  assert.equal(b.depth(), 1, "the sheet's entry and all three screens are gone");
+  assert.equal(b.at(), "home");
+  assert.equal(b.phone.canStep(), false, "the next Back leaves the app");
+});
+
+test("the app knows whether Back still leads somewhere", () => {
+  const b = browser();
+  assert.equal(b.phone.canStep(), false);
+  b.phone.push("files");
+  assert.equal(b.phone.canStep(), true);
+  b.phone.arrived("home", 0);
+  assert.equal(b.phone.canStep(), false);
+  const release = b.phone.open(() => {});
+  assert.equal(b.phone.layered(), true);
+  assert.equal(b.phone.canStep(), true, "a sheet on Home closes first");
+  release();
+  b.settle();
+  assert.equal(b.phone.canStep(), false);
 });

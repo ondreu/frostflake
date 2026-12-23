@@ -15,6 +15,7 @@ import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
+import { startPhoneShell } from "./phone-shell";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { openLinksWith } from "../../../packages/ui/src/external-links.ts";
@@ -164,8 +165,12 @@ nativePaste.current = () => invoke<boolean>("paste");
 void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
   setSystemLocale(platform.date_locale);
   let vault = current;
-  // Android has no such command and keeps its own way to paste.
-  if (platform.mobile) { nativePaste.current = null; startPhoneNative(); }
+  if (platform.mobile) {
+    // Android has no such command and keeps its own way to paste.
+    nativePaste.current = null;
+    startPhoneNative();
+    startPhoneShell();
+  }
   // Open the most recent vault at launch; the welcome screen is for none.
   if (!vault && !joining && !welcomeRequested) {
     try {

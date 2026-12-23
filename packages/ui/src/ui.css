@@ -52,7 +52,7 @@ svg.icon {
     flex: none; display: flex; align-items: center; gap: var(--space-2);
     min-height: 56px; padding: var(--space-3); background: var(--panel);
     border-bottom: 1px solid var(--line); box-shadow: var(--shadow);
-    padding-top: max(var(--space-3), env(safe-area-inset-top));
+    padding-top: max(var(--space-3), var(--safe-top));
   }
   .phone-title {
     flex: 1; min-width: 0; font-size: 16px; font-weight: 650;
@@ -71,7 +71,7 @@ svg.icon {
   .phone-main { flex: 1; min-height: 0; display: flex; }
   /* The dock floats over the shell; reserve its height once so a scrolled
      control can never end up behind it, including the safe-area inset. */
-  .phone-shell:has(.phone-dock) .phone-main { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .phone-shell:has(.phone-dock) .phone-main { padding-bottom: calc(72px + var(--safe-bottom)); }
   .app.phone-shell { position: relative; }
   .phone-list, .phone-doc, .phone-panel, .phone-tab {
     flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--panel);
@@ -81,15 +81,15 @@ svg.icon {
   .phone-list .tasks-open, .phone-list .inbox-open, .phone-list .daily-open, .phone-list .switch-open { display: none; }
   .phone-home {
     display: flex; align-items: center; justify-content: space-between;
-    padding: max(var(--space-3), env(safe-area-inset-top)) 0 0 var(--space-3);
+    padding: max(var(--space-3), var(--safe-top)) 0 0 var(--space-3);
   }
   .phone-home h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.03em; }
   /* A task's checkbox keeps its drawn size; the touch target grows around it. */
-  .phone-tab { padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-4) var(--space-5); }
+  .phone-tab { padding: max(var(--space-3), var(--safe-top)) var(--space-4) var(--space-5); }
   .phone-agent h2 { margin: var(--space-3) 0 var(--space-4); font-size: 24px; letter-spacing: -.03em; }
   .phone-agent .agent-dock { box-shadow: none; background: var(--panel-2); }
   .phone-dock {
-    position: absolute; left: 10px; right: 10px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 40;
+    position: absolute; left: 10px; right: 10px; bottom: calc(14px + var(--safe-bottom)); z-index: 40;
     height: 58px; display: flex; align-items: center; padding: 0 var(--space-3);
     background: var(--panel); border-radius: 22px; border: 1px solid var(--line); box-shadow: var(--shadow-lg);
   }
@@ -117,7 +117,7 @@ svg.icon {
   /* The Markdown toolbar sheet: compact (one row), half (two rows), full (every tool in a grid). */
   .markdown-toolbar {
     position: fixed; left: 8px; right: 8px; z-index: 60; touch-action: none; user-select: none;
-    bottom: calc(8px + max(var(--keyboard-inset, 0px), env(safe-area-inset-bottom)));
+    bottom: calc(8px + max(var(--keyboard-inset, 0px), var(--safe-bottom)));
     display: flex; flex-direction: column; padding: 0 var(--space-2) var(--space-2);
     background: var(--panel); border-radius: 22px; border: 1px solid var(--line); box-shadow: var(--shadow-lg);
   }
@@ -655,7 +655,7 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   .drawing-canvas { min-height: 0; border-radius: 0; }
   /* On the phone the drawing fills the screen below the note's top bar (the
      phone-doc padding): its sections have no definite height to fill. */
-  .phone-doc .drawing-editor { position: absolute; inset: calc(64px + env(safe-area-inset-top)) 0 0; height: auto; }
+  .phone-doc .drawing-editor { position: absolute; inset: calc(64px + var(--safe-top)) 0 0; height: auto; }
 }
 
 /* A heading or block a link pointed at, briefly marked. */
@@ -977,7 +977,7 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   .new-object-box input, .new-object-box select { min-height: 44px; }
   .phone-list .new-object-row { display: none; }
   .fab {
-    position: absolute; z-index: 45; right: 20px; bottom: calc(86px + env(safe-area-inset-bottom));
+    position: absolute; z-index: 45; right: 20px; bottom: calc(86px + var(--safe-bottom));
     width: 56px; height: 56px; padding: 0; border-radius: 50%; box-shadow: var(--shadow-lg);
   }
   .fab svg.icon { width: 24px; height: 24px; }

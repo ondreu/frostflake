@@ -2,10 +2,10 @@
 // browser's Back are the same event (popstate), and three things need it: the
 // screens, an open bottom sheet, and going Home from another dock tab.
 //
-// `history.back()` finishes later, on popstate. A push made in between would
+// `history.go()` finishes later, on popstate. A push made in between would
 // be the entry that gets popped, so writes wait until a pending step is done.
 
-export type HistoryLike = Pick<History, "pushState" | "replaceState" | "back">;
+export type HistoryLike = Pick<History, "pushState" | "replaceState" | "go">;
 /** Closes the layer. Returning false keeps it open (a sheet that is saving). */
 export type CloseLayer = () => void | boolean;
 type Defer = (run: () => void) => void;
@@ -18,6 +18,8 @@ export class PhoneHistory {
   private stepping = false;
   private waiting: (() => void)[] = [];
   private state: unknown = null;
+  /** How many screens lie under this one; 0 is Home. */
+  private depth = 0;
   private attached = 0;
   private history: HistoryLike;
   private defer: Defer;
@@ -30,6 +32,7 @@ export class PhoneHistory {
   /** The phone shell is on screen; without it sheets leave history alone. */
   attach(state: unknown): () => void {
     this.attached += 1;
+    this.depth = 0;
     this.replace(state);
     return () => { this.attached -= 1; };
   }
@@ -37,6 +40,7 @@ export class PhoneHistory {
   push(state: unknown): void {
     this.write(() => {
       this.state = state;
+      this.depth += 1;
       // A sheet that just closed left its entry: the new screen takes it.
       if (this.layerEntry) { this.layerEntry = false; this.history.replaceState(state, ""); }
       else this.history.pushState(state, "");
@@ -50,7 +54,7 @@ export class PhoneHistory {
       else {
         // Drop the sheet's entry first, then change the screen under it.
         this.layerEntry = false;
-        this.step();
+        this.step(1);
         this.waiting.push(() => this.history.replaceState(state, ""));
       }
     });
@@ -60,9 +64,34 @@ export class PhoneHistory {
   drop(state: unknown): void {
     this.write(() => {
       this.state = state;
-      this.step();
+      if (this.depth) { this.depth -= 1; this.step(1 + this.leaveLayer()); }
     });
   }
+
+  /** All the way back to Home, which the caller already shows. */
+  home(state: unknown): void {
+    this.write(() => {
+      this.state = state;
+      const steps = this.depth + this.leaveLayer();
+      this.depth = 0;
+      if (steps) this.step(steps);
+    });
+  }
+
+  /** The browser went to another screen's entry, `depth` screens above Home. */
+  arrived(state: unknown, depth: number): void {
+    this.state = state;
+    this.depth = depth;
+  }
+
+  /** How many screens lie under the one shown. */
+  screens(): number { return this.depth; }
+
+  /** Something is open over the screen, and Back closes that. */
+  layered(): boolean { return this.layers.length > 0; }
+
+  /** Whether Back still has somewhere to go inside the app. */
+  canStep(): boolean { return this.attached > 0 && (this.depth > 0 || this.layerEntry); }
 
   /** Opens a sheet's layer; call the result when the sheet is gone. */
   open(close: CloseLayer): () => void {
@@ -102,9 +131,16 @@ export class PhoneHistory {
     else run();
   }
 
-  private step(): void {
+  private step(steps: number): void {
     this.stepping = true;
-    this.history.back();
+    this.history.go(-steps);
+  }
+
+  /** A closed sheet's entry that is still there is stepped over as well. */
+  private leaveLayer(): number {
+    if (!this.layerEntry) return 0;
+    this.layerEntry = false;
+    return 1;
   }
 
   private enter(): void {
@@ -120,7 +156,7 @@ export class PhoneHistory {
       this.enter();
       if (!this.layers.length && this.layerEntry) {
         this.layerEntry = false;
-        this.step();
+        this.step(1);
       }
     });
   }

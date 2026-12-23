@@ -14,6 +14,7 @@ import { applyPatches } from "./history";
 import type { Inline, Unit } from "./units";
 import { contentNodes, inlineShortcut, plainText, textAndMarks, toMark, toggleMark } from "./inline-edit";
 import { InlineAtomView, type OpenCell, type PartsContext } from "./preview-parts";
+import { softEnter } from "./soft-enter";
 
 /** What the format bar does to the open cell. */
 export type CellTools = {
@@ -71,7 +72,7 @@ function openView(mount: HTMLElement, latest: { current: Props }): () => void {
     if (/[*_~=`)\]]$/.test(text)) apply(inlineShortcut(view.state));
   };
   const view: EditorView = new EditorView({ mount }, {
-    state: EditorState.create({ doc: schema.nodes.doc.create(null, start) }),
+    state: EditorState.create({ doc: schema.nodes.doc.create(null, start), plugins: [softEnter()] }),
     attributes: { role: "textbox", "aria-label": name, spellcheck: "false" },
     nodeViews: {
       textUnit: () => { const dom = document.createElement("div"); return { dom, contentDOM: dom }; },

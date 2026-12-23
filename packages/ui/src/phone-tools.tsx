@@ -1,5 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { revealCaret } from "./caret-view";
 import { t } from "./i18n";
+import { keyboardHeight, nativeInsets, onKeyboard, setKeyboard } from "./phone-insets";
 import { SWIPE_THRESHOLD, sheetRows, stepSheet, tapSheet, type SheetState } from "./sheet-state";
 
 /** One tool of the phone's formatting toolbar. */
@@ -18,34 +20,70 @@ const TAP_SLOP = 8;
 const KEYBOARD_MIN = 150;
 
 /**
- * Follows the on-screen keyboard: `--keyboard-inset` is its height where the
- * browser lays it over the page (Chrome), and 0 where the window shrinks
- * (the Android app), so anything fixed to the bottom sits right above it.
+ * Follows the on-screen keyboard: `--keyboard-inset` is how much of the page it
+ * lies over, so anything fixed to the bottom sits right above it. The Android
+ * app says so itself (phone-insets.ts); in a browser it is measured.
  */
 export function useKeyboardInset() {
   useEffect(() => {
+    // Android's back puts the keyboard away but leaves the caret in the field.
+    // Writing is over then: the toolbar goes and the note's bar returns.
+    const stop = onKeyboard((height, before) => { if (nativeInsets() && !height && before > KEYBOARD_MIN) hideKeyboard(); });
     const viewport = window.visualViewport;
     let last = { width: window.innerWidth, height: viewport?.height ?? window.innerHeight };
     const update = () => {
-      // Android's back puts the keyboard away but leaves the caret in the field.
-      // Writing is over then: the toolbar goes and the note's bar returns.
+      if (nativeInsets()) return;
       const now = { width: window.innerWidth, height: viewport?.height ?? window.innerHeight };
       if (now.width === last.width && (viewport?.scale ?? 1) === 1 && now.height - last.height > KEYBOARD_MIN) hideKeyboard();
       last = now;
-      const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
-      document.documentElement.style.setProperty("--keyboard-inset", `${inset}px`);
+      setKeyboard(viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0);
     };
     update();
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
     window.addEventListener("resize", update);
     return () => {
+      stop();
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
   }, []);
 }
+
+/** Keeps the caret above the toolbar and the keyboard: as they rise, as the toolbar grows, and as the caret moves. */
+function useCaretInSight(toolbar: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    let frame = 0;
+    let smooth = false;
+    const later = (gently = false) => {
+      smooth ||= gently;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        const gentle = smooth && !calm();
+        smooth = false;
+        revealCaret(keyboardHeight() + (toolbar.current?.offsetHeight ?? 0), gentle);
+      });
+    };
+    const moved = () => later();
+    const covered = () => later(true);
+    covered();
+    const stop = onKeyboard(covered);
+    const grown = new ResizeObserver(covered);
+    if (toolbar.current) grown.observe(toolbar.current);
+    document.addEventListener("selectionchange", moved);
+    document.addEventListener("input", moved);
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+      grown.disconnect();
+      document.removeEventListener("selectionchange", moved);
+      document.removeEventListener("input", moved);
+    };
+  }, [toolbar]);
+}
+
+const calm = () => document.documentElement.dataset.motion === "reduce" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** True while a field that `wanted` accepts, or the toolbar itself, has focus. */
 export function useFieldFocus(wanted: (element: HTMLElement) => boolean): boolean {
@@ -81,18 +119,29 @@ export function PhoneTools({ label, rows: all, source = false }: { label: string
   const drag = useRef<{ y: number } | null>(null);
   const swiped = useRef(false);
   const rowsId = useId();
+  const tall = useRef(0);
+  useCaretInSight(toolbar);
 
   // The toolbar's height, so the text above it can leave room as it grows.
   useLayoutEffect(() => {
     const node = toolbar.current;
     const root = document.documentElement;
     if (!node) return;
-    const measure = () => root.style.setProperty("--toolbar-h", `${node.offsetHeight}px`);
+    let sliding: Animation | undefined;
+    const measure = () => { if (sliding?.playState !== "running") root.style.setProperty("--toolbar-h", `${node.offsetHeight}px`); };
     measure();
+    // More rows slide out from under the handle, and back, instead of jumping.
+    const [from, to] = [tall.current, node.offsetHeight];
+    tall.current = to;
+    if (from && from !== to && !calm()) {
+      sliding = node.animate({ height: [`${from}px`, `${to}px`] }, { duration: 220, easing: "cubic-bezier(.2, 0, 0, 1)" });
+      sliding.onfinish = measure;
+    }
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(node);
     return () => {
       observer?.disconnect();
+      sliding?.cancel();
       root.style.removeProperty("--toolbar-h");
     };
   }, [state]);

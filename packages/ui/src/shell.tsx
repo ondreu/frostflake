@@ -60,7 +60,8 @@ export type ShellProps = {
   mobileHome?: ComponentProps<typeof MobileShell>["home"];
   /** The phone's add button, home page, links and the like. */
   phone?: PhoneApp;
-  mobileDocumentBack?: () => boolean;
+  mobileDocPlace?: string;
+  mobileDocumentReturn?: (path: string) => boolean;
   mobileDocumentForward?: () => void;
   mobileMenu?: MobileMenuItem[];
   mobileStatus?: string;
@@ -81,7 +82,7 @@ export function Shell(props: ShellProps) {
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
           sidebar={props.sidebar} topRight={props.topRight} home={props.mobileHome ?? (() => null)}
-          phone={props.phone ?? { home: "quick", hearthAvailable: false }} onDocumentBack={props.mobileDocumentBack}
+          phone={props.phone ?? { home: "quick", hearthAvailable: false }} docPlace={props.mobileDocPlace} onDocumentReturn={props.mobileDocumentReturn}
           onDocumentForward={props.mobileDocumentForward} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
           status={props.mobileStatus} explorerLabel={props.explorerLabel} agent={props.agent}>
           {props.children}

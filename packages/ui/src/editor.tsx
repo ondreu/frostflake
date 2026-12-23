@@ -12,7 +12,7 @@ import { BacklinkChip, BacklinkCount, linksAndInfo, NoteSheet } from "./note-she
 import { PhoneAdd } from "./phone-capture";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { PhoneQuick, type HomeParts } from "./phone-home";
-import type { SheetItem } from "./phone-sheet";
+import { usePhoneLayer, type SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -785,6 +785,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return true;
   }
 
+  /** Back on the phone reached this document: the tab's own history first, then the tab that has it. */
+  function returnTo(path: string) {
+    if (busy || activeTab.workbook) return false;
+    const { entries, index } = activeTab.history ?? { entries: [], index: 0 };
+    const steps = entries.flatMap((entry, at) => entry.path === path && at !== index ? [at - index] : []).sort((a, b) => Math.abs(a) - Math.abs(b));
+    if (steps.length) return goHistory(steps[0]);
+    const tab = workspace.tabs.find((each) => each.path === path && !each.workbook) ?? [GRAPH, TASKS, INBOX, DAILY, TRASH].find(({ id }) => id === path);
+    if (tab) void restoreTab(tab);
+    else void openPath(path);
+    return true;
+  }
+
   const historyControls = useRef(goHistory);
   historyControls.current = goHistory;
   useEffect(() => {
@@ -1117,7 +1129,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
    * restore only after it settles and drop the now-useless "Moved to Trash ·
    * Undo" (R11).
    */
-  function afterTrashRestore(path: string, showNote?: () => void) {
+  function afterTrashRestore(path: string, showNote?: (path?: string) => void) {
     setTrashUndo(null);
     // The restored file changes the file list: refresh it before opening the
     // note so an expanded folder shows the note without a manual reload.
@@ -1125,7 +1137,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void openPath(path).then(
       () => {
         setStatus(t("trash.restored", "Restored {path}.", { path }));
-        showNote?.();
+        showNote?.(path);
       },
       (error: unknown) => setStatus(errorMessage(error)),
     );
@@ -1306,10 +1318,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return <PhoneQuick parts={parts} vault={vaultTop} status={statusSlot?.(context)} recent={recent} typeOf={switcherType}
       onOpen={(path) => { void openPath(path); if (path === activeTab.path) parts.showNote(); }} />;
   }
+  // A table on the whole screen lies over its note: Back closes it, unless it cannot be saved.
+  usePhoneLayer(mobile && !!activeTab.workbook, () => { void removeTab(activeTab.id); return false; });
+  const noteTab = activeTab.workbook ? workspace.tabs.find((tab) => tab.path === activeTab.path && !tab.workbook) ?? activeTab : activeTab;
   const phonePanels: MobilePanel[] = [
     { id: "search", label: t("search.submit", "Search"), render: (showNote, back) => <MobileSearch host={host} back={back} recent={recent}
       typeOf={switcherType} commands={switcherCommands} open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
-    ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: () => void) => (
+    ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: (path?: string) => void) => (
         <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
           onRestored={(path) => afterTrashRestore(path, showNote)}
           onStatus={setStatus} />) }] : []),
@@ -1367,7 +1382,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       render: ({ showNote }) => (
         <InboxView host={host} canWrite={canWrite} refresh={filesVersion} objectTypes={objectShell ? objects.types : null} selectedPath={null}
           onSelect={() => {}} inlineDetails
-          onOpen={(path) => { void openPath(path); showNote(); }}
+          onOpen={(path) => { void openPath(path); showNote(path); }}
           onProcessed={() => setFilesVersion((version) => version + 1)} />
       ),
     },
@@ -1376,7 +1391,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
       onSelect: () => void tasks.reload(),
       render: ({ showNote }) => (
-        <TaskStoreContext.Provider value={taskStore && { ...taskStore, open: (task) => { taskStore.open(task); showNote(); } }}>
+        <TaskStoreContext.Provider value={taskStore && { ...taskStore, open: (task) => { taskStore.open(task); showNote(task.path); } }}>
           <TasksView state={tasks} />
         </TaskStoreContext.Provider>
       ),
@@ -1387,7 +1402,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       render: ({ showNote }) => (
         <DailyView host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId} inlineStatus
-          openPath={(next, at) => { void openPath(next, at); showNote(); }}
+          openPath={(next, at) => { void openPath(next, at); showNote(next); }}
           onCreated={() => setFilesVersion((version) => version + 1)} />
       ),
     },
@@ -1395,7 +1410,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "graph", label: GRAPH.label, icon: "graph",
       render: ({ showNote }) => (
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
-          onOpen={(next) => { void openPath(next); showNote(); }} />
+          onOpen={(next) => { void openPath(next); showNote(next); }} />
       ),
     },
     ...(mobileDock ?? []),
@@ -1538,11 +1553,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDock={phoneDock}
       mobileHome={(parts) => homeView === "hearth" ? renderHearth(parts) : renderPhoneQuick(parts)}
       phone={phone}
-      mobileDocumentBack={() => {
-        if (!activeTab.workbook) return goHistory(-1);
-        void removeTab(activeTab.id);
-        return true;
-      }}
+      mobileDocPlace={`${workspace.tabs.indexOf(noteTab)}/${noteTab.history?.index ?? 0}`}
+      mobileDocumentReturn={returnTo}
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}

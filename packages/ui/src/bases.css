@@ -217,7 +217,7 @@ div.bv-day { display: flex; flex-direction: column; gap: var(--space-1); min-wid
 .bv-pop-head { display: flex; align-items: center; gap: var(--space-3); }
 .bv-pop-head h2 { flex: 1; min-width: 0; margin: 0; padding-inline: var(--space-2); font-size: var(--type-subheading); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .bv-pop.bv-sheet { inset: auto 0 0; width: 100%; max-width: none; max-height: 82dvh; border-width: 1px 0 0; border-radius: var(--radius-panel) var(--radius-panel) 0 0; animation: bv-rise var(--motion-normal) var(--ease-ui); }
-.bv-sheet .bv-pop-in { padding: var(--space-4) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom)); }
+.bv-sheet .bv-pop-in { padding: var(--space-4) var(--space-5) calc(var(--space-5) + var(--safe-bottom)); }
 .bv-sheet :is(button, input, select) { min-height: var(--target-touch); font-size: 1rem; }
 .bv-sheet .bv-chip button { min-height: 28px; }
 .bv-sheet .icobtn { width: var(--target-touch); height: var(--target-touch); }
@@ -302,8 +302,8 @@ textarea.bv-code { min-height: 72px; }
 .phone-shell .bv-top .base-title { font-size: var(--type-heading); }
 .phone-shell .bv-top .icobtn { width: 44px; height: 44px; }
 .phone-shell .bv-top [data-active] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
-.phone-shell .bv-top .bv-new { position: fixed; right: var(--space-5); bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 30; box-shadow: var(--elevation-dialog); }
-.phone-shell .bv-toast { position: fixed; inset: auto var(--space-5) calc(144px + env(safe-area-inset-bottom)); z-index: 31; }
+.phone-shell .bv-top .bv-new { position: fixed; right: var(--space-5); bottom: calc(88px + var(--safe-bottom)); z-index: 30; box-shadow: var(--elevation-dialog); }
+.phone-shell .bv-toast { position: fixed; inset: auto var(--space-5) calc(144px + var(--safe-bottom)); z-index: 31; }
 .phone-shell .bv-top button { min-height: 44px; }
 .phone-shell .bv-tablist [role="tab"] { height: 44px; }
 .phone-shell .bv-rows li { flex-wrap: wrap; padding-block: var(--space-3); }
@@ -338,4 +338,4 @@ h1 .template-blank::before, .unit-h1 .template-blank::before { font-size: 20px; 
 .ctx .type-panel > .bv-toast { display: flex; }
 .type-panel .bv-toast, .type-new .bv-toast { position: static; margin: 0; padding-inline-start: var(--space-4); }
 .said-floating .bv-toast { position: fixed; bottom: var(--space-6); margin: 0; }
-.phone-shell .said-floating .bv-toast { inset: auto var(--space-5) calc(96px + env(safe-area-inset-bottom)); }
+.phone-shell .said-floating .bv-toast { inset: auto var(--space-5) calc(96px + var(--safe-bottom)); }

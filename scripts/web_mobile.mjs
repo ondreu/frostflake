@@ -213,7 +213,7 @@ try {
   await page.goBack();
   await page.locator(".phone-list").waitFor();
 
-  // Back closes a sheet and stays on the screen; the same from a tab leads Home.
+  // Back closes a sheet and stays on the screen; from a tab it goes the way it came, then Home.
   await openNote(page);
   await page.locator('button.phone-icon[aria-label="More"]').click();
   await page.getByRole("menu", { name: "More" }).waitFor();
@@ -223,6 +223,8 @@ try {
   await page.goBack();
   await page.locator(".phone-list").waitFor();
   await dock.getByRole("button", { name: /^Tasks/ }).click();
+  await page.goBack();
+  await page.locator(".phone-list").waitFor();
   await page.goBack();
   await page.locator(".phone-quick").waitFor();
 
@@ -318,6 +320,8 @@ try {
   await handle.click();
   assert.equal(await toolbar.getAttribute("data-state"), "compact");
   const swipe = async (dy) => {
+    // The toolbar slides between its states; a finger meets it where it has come to rest.
+    await toolbar.evaluate((node) => Promise.allSettled(node.getAnimations().map((animation) => animation.finished)));
     const box = await toolbar.boundingBox();
     const x = box.x + 40;
     const y = box.y + box.height / 2;

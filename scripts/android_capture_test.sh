@@ -54,6 +54,10 @@ assert exported == {".MainActivity", ".CaptureActivity"}, exported
 assert "android.permission.CAMERA" not in manifest.read_text()
 main = (code / "MainActivity.kt").read_text()
 assert main.count("CaptureBridge.attach(") == 1 and main.count("override fun onWebViewCreate") == 1, main
+# The window tells the page its insets and keyboard, and is not pushed up by the keyboard.
+assert main.count("ShellBridge.attach(this, webView)") == 1, main
+window = next(part for part in app if part.get(android + "name") == ".MainActivity")
+assert window.get(android + "windowSoftInputMode") == "adjustResize", window.attrib
 
 text = manifest.read_text() + sources + "".join(path.read_text() for path in res.rglob("frostflake*.xml"))
 values = (res / "values/frostflake_capture.xml").read_text()
@@ -84,7 +88,7 @@ assert "android.intent.action.SEND" in takes[".CaptureActivity"], takes
 main = Path(sys.argv[2]).read_text()
 for gone in ("hare", "pendingFiles", "deliverFiles", "onNewIntent", "JSONObject", "import android.content.Intent"):
     assert gone not in main, (gone, main)
-for kept in ("super.onWebViewCreate(webView)", "CaptureBridge.attach(this, webView)", "FrostflakeOpener(this)", "import android.webkit.WebView"):
+for kept in ("super.onWebViewCreate(webView)", "CaptureBridge.attach(this, webView)", "ShellBridge.attach(this, webView)", "FrostflakeOpener(this)", "import android.webkit.WebView"):
     assert main.count(kept) == 1, (kept, main)
 assert main.count("{") == main.count("}"), main
 assert ("super.onCreate(savedInstanceState)" in main) == ("enableEdgeToEdge()" in main), main
