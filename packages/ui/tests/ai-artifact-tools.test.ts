@@ -86,6 +86,10 @@ test("an edit of an artifact changes only its passage and never its saved data",
   assert.match(await runTool(call("replace_in_artifact", { path: "A", find: "one", replace: "two" }), { host, mode: "confirm", approve }), /Done/);
   assert.equal(kept.get("A.artifact.html"), source.replace("one", "two"));
   assert.match(await runTool(call("replace_in_artifact", { path: "A", find: '"v":1', replace: '"v":2' }), { host, mode: "confirm", approve }), /saved data/);
+  // The page's own script may name the saved data before it.
+  kept.set("A.artifact.html", `<script>const at = "data-frostflake-state";</script>\n${source}`);
+  assert.match(await runTool(call("replace_in_artifact", { path: "A", find: '"v":1', replace: '"v":2' }), { host, mode: "confirm", approve }), /saved data/);
+  assert.match(await runTool(call("replace_in_artifact", { path: "A", find: "const at", replace: "let at" }), { host, mode: "confirm", approve }), /Done/);
 });
 
 test("a test run of the model's own page needs no consent; one of a vault file does", () => {

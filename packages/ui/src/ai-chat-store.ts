@@ -80,14 +80,24 @@ function settled(conversation: Conversation): Conversation {
 
 type Kept = { conversations: Conversation[]; currentId: string | null };
 function readKept(key: string): Kept {
+  try { return parseKept(globalThis.localStorage?.getItem(key)); } catch { return parseKept(null); }
+}
+function parseKept(raw: string | null | undefined): Kept {
   try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(key) ?? "null");
+    const saved = JSON.parse(raw ?? "null");
     if (saved && Array.isArray(saved.conversations)) return { conversations: saved.conversations.filter((item: Conversation) => item?.id && Array.isArray(item.entries)), currentId: saved.currentId ?? null };
   } catch { /* unreadable: start empty */ }
   return { conversations: [], currentId: null };
 }
 
+/** Each vault's list as this window last read or wrote it, to see what another window did since. */
+const seen = new Map<string, string | null>();
+/** Vaults whose newest chats did not fit into the browser's storage. */
+const full = new Set<string>();
+const rawList = (vault: string) => { try { return globalThis.localStorage?.getItem(storeKey(vault)) ?? null; } catch { return null; } };
+
 function load(vault: string): ChatState {
+  seen.set(vault, rawList(vault));
   const saved = readKept(storeKey(vault));
   return { conversations: saved.conversations.map(settled), currentId: saved.currentId ?? saved.conversations[0]?.id ?? null, running: false };
 }
@@ -143,8 +153,9 @@ export function takeOlderChats(ids: readonly string[]): boolean {
   const wanted = olderChats().filter((item) => ids.includes(item.id));
   if (!active || !wanted.length || chatState().running) return false;
   const current = chatState();
-  const have = new Set(current.conversations.map((item) => item.id));
-  const next = { ...current, conversations: [...current.conversations, ...wanted.filter((item) => !have.has(item.id)).map(settled)].sort((a, b) => b.updated - a.updated) };
+  const list = withOthers(active, current.conversations);
+  const have = new Set(list.map((item) => item.id));
+  const next = { ...current, conversations: [...list, ...wanted.filter((item) => !have.has(item.id)).map(settled)].sort((a, b) => b.updated - a.updated) };
   try {
     write(active, next.conversations, next.currentId);
     const written = new Set(readKept(storeKey(active)).conversations.map((item) => item.id));
@@ -165,21 +176,53 @@ function kept(conversation: Conversation): Conversation {
 }
 
 function write(vault: string, conversations: Conversation[], currentId: string | null) {
-  globalThis.localStorage?.setItem(storeKey(vault), JSON.stringify({ conversations: conversations.map(kept), currentId }));
+  const raw = JSON.stringify({ conversations: conversations.filter((item) => item.entries.length).map(kept), currentId });
+  globalThis.localStorage?.setItem(storeKey(vault), raw);
+  seen.set(vault, raw);
+  full.delete(vault);
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** What the model is sent, with the consent it was given under: these belong together. */
+const context = ({ turns, address, shared, consent, links }: Conversation) => ({ turns, address, shared, consent, links });
+
+/** One chat that two windows wrote to since `base`: every message of both stays. The model goes on from this window's exchange, unless only the other one went on. */
+function joined(mine: Conversation, theirs: Conversation, base: Conversation | undefined): Conversation {
+  const own = new Map(mine.entries.map((entry) => [entry.id, entry]));
+  const before = new Map(base?.entries.map((entry) => [entry.id, entry]));
+  const there = new Set(theirs.entries.map((entry) => entry.id));
+  const entries = theirs.entries.map((entry) => {
+    const here = own.get(entry.id);
+    return here && !same(here, before.get(entry.id)) ? here : entry;
+  });
+  const newer = base && same(context(kept(mine)), context(base)) ? theirs : mine;
+  return { ...mine, ...context(newer), updated: Math.max(mine.updated, theirs.updated), entries: [...entries, ...mine.entries.filter((entry) => !there.has(entry.id))] };
+}
+
+/** This window's chats with what another window wrote to the same vault since. */
+function withOthers(vault: string, mine: Conversation[]): Conversation[] {
+  const raw = rawList(vault);
+  if (raw === null || raw === (seen.get(vault) ?? null)) return mine;
+  const base = new Map(parseKept(seen.get(vault)).conversations.map((item) => [item.id, settled(item)]));
+  const theirs = new Map(parseKept(raw).conversations.filter((item) => !deleted.has(item.id)).map((item) => [item.id, settled(item)]));
+  const all = mine.map((item) => {
+    const other = theirs.get(item.id);
+    theirs.delete(item.id);
+    return other ? joined(item, other, base.get(item.id)) : item;
+  });
+  return theirs.size ? [...all, ...theirs.values()].sort((a, b) => b.updated - a.updated) : all;
 }
 
 function persist(vault: string) {
   const state = chatState(vault);
-  const mine = state.conversations.filter((conversation) => conversation.entries.length);
-  // Another window may have added chats to the same vault since this one read the list.
-  const known = new Set(state.conversations.map((conversation) => conversation.id));
-  const others = readKept(storeKey(vault)).conversations.filter((item) => !known.has(item.id) && !deleted.has(item.id));
-  const all = others.length ? [...mine, ...others].sort((a, b) => b.updated - a.updated) : mine;
-  // When the browser's storage is full, the oldest conversations make room, one at a time.
-  for (let count = all.length; ; count--) {
-    try { write(vault, all.slice(0, count), state.currentId); return; } catch { if (count < 2) return; /* the chat still works for this session */ }
-  }
+  const conversations = withOthers(vault, state.conversations);
+  if (conversations !== state.conversations) states.set(vault, { ...state, conversations });
+  // Without room nothing kept is given up for the new: the stored list stays, and the user is told.
+  try { write(vault, conversations, state.currentId); } catch { full.add(vault); }
 }
+
+/** Whether the last change to this vault's chats could not be kept on the device. */
+export const chatsNotKept = () => full.has(active);
 
 function set(next: ChatState, save = true, vault = active) {
   states.set(vault, next);
@@ -547,6 +590,8 @@ export async function sendMessage(options: SendOptions) {
 /** For tests: what a reload leaves, only what was kept on the device. */
 export function reloadChatStore() {
   states.clear();
+  seen.clear();
+  full.clear();
   older = null;
   live.clear();
   shares.clear();
@@ -556,6 +601,8 @@ export function reloadChatStore() {
 /** For tests: forget everything in memory. */
 export function resetChatStore() {
   states.clear();
+  seen.clear();
+  full.clear();
   deleted.clear();
   older = null;
   active = "";

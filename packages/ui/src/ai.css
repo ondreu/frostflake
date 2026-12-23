@@ -5,6 +5,8 @@
 .ai-msg.user > .ai-chips { justify-content: flex-end; }
 button.ai-attached { font: inherit; font-size: var(--type-meta); box-shadow: none; }
 .ai-composer { position: relative; }
+/* As wide as the message box under it. */
+.ai-not-kept { width: min(100% - 32px, 680px); margin-inline: auto; }
 .ai-composer-foot > small { flex: 1; min-width: 0; }
 .ai-composer .ai-plus > .icobtn { width: 32px; height: 32px; min-height: 32px; }
 .ai-plus { position: relative; flex: none; }

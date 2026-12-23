@@ -346,8 +346,8 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
       const find = str(args.find), replace = str(args.replace);
       const plan = planReplace(note.source, find, replace);
       needs(plan.ok, plan.ok ? "" : plan.reason);
-      const state = note.source.indexOf("data-frostflake-state");
-      needs(state < 0 || plan.index + find.length <= state || plan.index > note.source.indexOf("</script>", state), "That passage is the artifact's saved data, not its page.");
+      const states = [...note.source.matchAll(/<script\b[^>]*data-frostflake-state[\s\S]*?<\/script\s*>/gi)];
+      needs(states.every((state) => plan.index + find.length <= state.index || plan.index >= state.index + state[0].length), "That passage is the artifact's saved data, not its page.");
       const change = patchOf(host, path, note, { startByte: plan.startByte, endByte: plan.startByte + bytes(find), replacement: replace }, `Edit ${path}`, find, replace);
       return { ...change, page: note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length) };
     }

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { agentTitle, agentsView, refreshAgents, seenText, type AgentChat } from "./ai-agents";
-import { currentConversation, deleteChat, newChat, olderChats, selectChat, takeOlderChats, sendMessage, type Conversation } from "./ai-chat-store";
+import { chatsNotKept, currentConversation, deleteChat, newChat, olderChats, selectChat, takeOlderChats, sendMessage, type Conversation } from "./ai-chat-store";
 import { splitEventPath, CHATS_FOLDER } from "./ai-files";
 import { Composer } from "./ai-composer";
 import { onOpenAi, takeAiTarget, type AiPage } from "./ai-open";
@@ -115,7 +115,10 @@ function Shown({ compact = false, ...props }: AgentProps & { compact?: boolean }
   const { agentChat, name, conversation } = useShown(props.host);
   const shared = { host: props.host, notePath: props.notePath ?? "", onOpen: props.onOpen, onChanged: props.onChanged, onHearth: props.onHearth, compact };
   if (agentChat) return <AgentThread key={agentChat.id} chat={agentChat} name={name} {...shared} />;
-  if (conversation?.entries.length) return <Thread key={conversation.id} entries={conversation.entries} {...shared} />;
+  if (conversation?.entries.length) return <>
+    <Thread key={conversation.id} entries={conversation.entries} {...shared} />
+    {chatsNotKept() && <p className="ai-error ai-not-kept" role="alert">{t("ai.notKept", "There is no room to keep new messages on this device. They are gone when you close the app. Delete a few old chats to make room.")}</p>}
+  </>;
   return null;
 }
 

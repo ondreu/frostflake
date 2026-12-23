@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { aiShared, hasAiKey, loadAiKey, providerPatch, readAiConfig, readAiKey, setAiVault, setKeyVault, shareAi, writeAiConfig, writeAiKey, DEFAULT_AI_CONFIG } from "../src/ai-config.ts";
-import { chatState, currentConversation, newChat, olderChats, reloadChatStore, resetChatStore, sendMessage, setChatVault, takeOlderChats } from "../src/ai-chat-store.ts";
+import { chatsNotKept, chatState, currentConversation, deleteChat, newChat, olderChats, reloadChatStore, resetChatStore, sendMessage, setChatVault, takeOlderChats } from "../src/ai-chat-store.ts";
 import { mcpSnippets } from "../src/ai-mcp-snippets.ts";
 import type { NoteHost } from "../src/host.ts";
 
@@ -59,19 +59,65 @@ test("a move that cannot be saved leaves the old chats where they are", () => {
   assert.deepEqual(titles(), []);
 });
 
-test("more than fifty chats are kept, and full storage gives up only the oldest", async () => {
+test("more than fifty chats are kept; full storage gives up none of them, says so, and keeps the new one once there is room", async () => {
   open("work");
   map.set("pkm-ai-chats:work", JSON.stringify({ currentId: null, conversations: Array.from({ length: 60 }, (_, index) => chat(`c${index}`, 1000 - index)) }));
   reloadChatStore();
   newChat();
   await sendMessage({ host, text: "One more" });
   assert.equal(stored("pkm-ai-chats:work").length, 61);
-  room = map.get("pkm-ai-chats:work")!.length - 10;
+  assert.equal(chatsNotKept(), false);
+  const before = map.get("pkm-ai-chats:work")!;
+  room = before.length + 10;
   newChat();
   await sendMessage({ host, text: "And another" });
-  const left = stored("pkm-ai-chats:work");
-  assert.ok(left.length >= 56, `a few of the oldest went: ${left.length}`);
-  assert.ok(left.includes("c0") && !left.includes("c59"));
+  assert.deepEqual(JSON.parse(map.get("pkm-ai-chats:work")!).conversations, JSON.parse(before).conversations, "nothing kept is lost");
+  assert.equal(chatsNotKept(), true);
+  assert.ok(titles().includes("And another"), "it goes on in this window");
+  for (const id of ["c57", "c58", "c59"]) deleteChat(id);
+  room = Infinity;
+  deleteChat("c56");
+  assert.equal(chatsNotKept(), false);
+  reloadChatStore();
+  assert.ok(titles().includes("And another") && titles().includes("c0") && !titles().includes("c59"));
+});
+
+/** A second window: the same storage, its own memory. */
+let windows = 0;
+const another = () => import(`../src/ai-chat-store.ts?window=${++windows}`) as Promise<typeof import("../src/ai-chat-store.ts")>;
+const said = (id: string) => (JSON.parse(map.get("pkm-ai-chats:work")!).conversations as { id: string; entries: { kind: string; text?: string }[] }[])
+  .find((item) => item.id === id)!.entries.filter((entry) => entry.kind === "user").map((entry) => entry.text);
+
+test("two windows in one chat keep the messages of both", async () => {
+  open("work");
+  await sendMessage({ host, text: "First" });
+  const id = currentConversation()!.id;
+  const other = await another();
+  other.setChatVault("work");
+  assert.deepEqual(other.chatState().conversations.map((item) => item.id), [id]);
+  await sendMessage({ host, text: "From one" });
+  await other.sendMessage({ host, text: "From two" });
+  await sendMessage({ host, text: "One again" });
+  await other.sendMessage({ host, text: "Two again" });
+  assert.deepEqual([...said(id)].sort(), ["First", "From one", "From two", "One again", "Two again"].sort());
+  const ids = JSON.parse(map.get("pkm-ai-chats:work")!).conversations[0].entries.map((entry: { id: string }) => entry.id);
+  assert.equal(new Set(ids).size, ids.length, "nothing twice");
+});
+
+test("moving older chats keeps what another window wrote meanwhile", async () => {
+  map.set("pkm-ai-chats", JSON.stringify({ conversations: [chat("old1")], currentId: null }));
+  open("work");
+  await sendMessage({ host, text: "Mine" });
+  const mine = currentConversation()!.id;
+  const other = await another();
+  other.setChatVault("work");
+  await other.sendMessage({ host, text: "Theirs, same chat" });
+  other.newChat();
+  await other.sendMessage({ host, text: "Theirs, new chat" });
+  assert.equal(takeOlderChats(["old1"]), true);
+  assert.equal(stored("pkm-ai-chats:work").length, 3);
+  assert.ok(stored("pkm-ai-chats:work").includes("old1"));
+  assert.deepEqual(said(mine), ["Mine", "Theirs, same chat"]);
 });
 
 test("chats another window added to the same vault are not overwritten", async () => {

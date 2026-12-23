@@ -169,6 +169,11 @@ const APP_JSON_PATH = ".obsidian/app.json";
 /** The largest attachment a host imports, as the desktop caps it (64 MiB). */
 const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
 
+/** Nothing new goes into a hidden folder such as `.obsidian` or `.trash`, as in the desktop core. */
+function refuseHidden(path: string): void {
+  if (path.split("/").some((part) => part.startsWith("."))) throw failed("invalid_path", `${path} is in a hidden folder.`);
+}
+
 /** Refuses a file name that is not one plain name (no separators, no traversal, not hidden), as the core does. */
 function checkImportName(name: string): void {
   if (name === "" || name.includes("/") || name.includes("\\") || name.includes("\0")
@@ -1239,6 +1244,7 @@ export function browserHost(
       }
     },
     async moveNote(path, revision, newPath) {
+      refuseHidden(newPath);
       // The same link plan the desktop batch move applies, planned by the
       // shared core over the store's notes: every inbound link is
       // rewritten in its own style, or nothing is written.
@@ -1949,6 +1955,7 @@ export function browserHost(
       return core.drawingElements(request);
     },
     async createDrawing(path, scene = "") {
+      refuseHidden(path);
       if (await notebookKind(core, store) === "objects") path = await objectPlacement(core, path);
       // The text from the core, then the create the object path uses: the file must not exist.
       const text = core.drawingNew(path, scene);

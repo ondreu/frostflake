@@ -92,6 +92,7 @@ const JOBS = [
   [/rename the room/i, [{ name: "read_drawing", args: { path: "Hut plan" } }, { name: "edit_drawing", args: { path: "Hut plan", changes: [{ op: "update", id: "room", element: { background_color: "#ffec99" } }] } }], "The room is yellow."],
   [/keep a snake/i, [{ name: "create_artifact", args: { title: "Snake score", html: BROKEN } }, { name: "create_artifact", args: { title: "Snake score", html: FIXED } }], "The artifact is ready."],
   [/show me a snake/i, [{ name: "show_artifact", args: { title: "Snake", html: BROKEN } }, { name: "show_artifact", args: { title: "Snake", html: FIXED } }], "Here it is."],
+  [/hide the plan/i, [{ name: "move_note", args: { path: "Plan", new_path: ".obsidian/Plan.md" } }], "It cannot go there."],
   [/new person/i, [{ name: "list_object_types", args: {} }, { name: "create_object", args: { type: "Person", title: "Ada Lind" } }], "Ada is in your people."],
   [/new task/i, [{ name: "add_task", args: { text: "Call Ada", path: "Plan", due: "2031-05-06", priority: "high" } }], "The task is added."],
   [/finish the task/i, [{ name: "query_tasks", args: { query: "not done" } }, { name: "complete_task", args: { path: "Plan", task: "Call Ada" } }], "Done."],
@@ -255,6 +256,28 @@ const places = [
       assert.ok(cut, "a long name ends with an ellipsis");
       return `${width} px, long names cut`;
     });
+    await attempt("full storage gives up no chat and says so", async () => {
+      const ws = page.locator(".ai-workspace");
+      const lists = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("pkm-ai-chats:")).sort().map((key) => JSON.parse(localStorage.getItem(key)).conversations.length));
+      const before = await lists();
+      await page.evaluate(() => {
+        const real = Storage.prototype.setItem;
+        window.probeRoom = () => { Storage.prototype.setItem = real; };
+        Storage.prototype.setItem = function (key, value) { if (String(key).startsWith("pkm-ai-chats")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); };
+      });
+      await fresh(ws);
+      await send(ws, "No room for this");
+      await answered(ws, "I heard: No room for this");
+      await ws.getByRole("alert").filter({ hasText: "There is no room to keep new messages" }).waitFor();
+      assert.deepEqual(await lists(), before, "every kept chat is still kept");
+      await shot(page, "storage-full");
+      await page.evaluate(() => window.probeRoom());
+      await send(ws, "Now there is");
+      await answered(ws, "I heard: Now there is");
+      assert.equal(await ws.getByRole("alert").filter({ hasText: "There is no room" }).count(), 0);
+      assert.match(await page.evaluate(() => JSON.stringify({ ...localStorage })), /No room for this/);
+      return "told, nothing lost, kept once there was room";
+    });
     await attempt("MCP is offered for one's own AI client", async () => {
       await page.locator(".ai-workspace").getByRole("button", { name: "AI settings" }).click();
       const settings = page.locator(".settings-workspace");
@@ -310,6 +333,19 @@ const places = [
       assert.equal(await bytesOf(page, path), made, "Undo gives every byte back");
       await card.waitFor();
       return "two cards, a third added, undone to the byte";
+    });
+    await attempt("nothing is moved into a hidden folder", async () => {
+      await fresh(ws);
+      const before = await pathsOf(page);
+      await send(ws, "Hide the plan");
+      const card = ws.locator(".ai-change").last();
+      const asked = await Promise.race([card.waitFor().then(() => true), answered(ws, "It cannot go there.").then(() => false)]);
+      if (asked && await card.getByRole("button", { name: "Apply" }).count()) await card.getByRole("button", { name: "Apply" }).click();
+      await answered(ws, "It cannot go there.");
+      assert.deepEqual(await pathsOf(page), before);
+      assert.equal(await bytesOf(page, ".obsidian/Plan.md"), null);
+      await shot(page, "hidden-folder");
+      return "refused, the note stays";
     });
     await attempt("a drawing is made, read and changed", async () => {
       const made = await ask("Make a drawing of the hut", "Create Hut plan", "The drawing is ready.");
