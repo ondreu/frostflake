@@ -36,10 +36,12 @@ const words = Array.from({ length: 24 }, (_, at) => "sample" + (at + 1));
 const pair = query.get("pair");
 const pairing = pair === "waiting" ? { state: "waiting", code: "123456", join_url: "https://sync.example.com/v1/pairing/made-up", addresses: ["192.0.2.4:5000"], expires_at: Math.floor(Date.now() / 1000) + 280 }
   : pair === "approve" ? { state: "approve", name: "Phone", fingerprint: "0000111122223333" } : null;
+let looks = 0;
 const host = {
   state: async () => ({ mode: "off", can_set_up: true, reason: null, suggested_name: "Laptop", problem: null }),
   discardKit: async () => {}, serverNeedsKit: async () => true, serverNewKit: async () => ({ words, challenge: [3, 9, 20] }),
-  newKit: async () => ({ words, challenge: [3, 9, 20] }), findDevices: async () => [], addDevice: async () => pairing,
+  newKit: async () => ({ words, challenge: [3, 9, 20] }), // The other device starts waiting only after the first look.
+  findDevices: async () => ++looks > 1 ? ["192.0.2.4:5000"] : [], addDevice: async () => pairing,
   pairing: async () => pairing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => {},
   serverDevices: async () => [{ device: "1", name: "Laptop", revoked: false }, { device: "2", name: "Phone", revoked: false }, { device: "3", name: "Old tablet", revoked: true }],
 };
@@ -144,6 +146,12 @@ try {
     await choose(tab, "Back");
     await choose(tab, "Join my other device");
     assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Join over the local network", "Join a server vault", "Restore from recovery kit"]);
+    // A device that starts to wait later is found without another click.
+    const joining = await visit("off-desktop");
+    await choose(joining, "Join my other device");
+    await choose(joining, "Join over the local network");
+    await joining.getByText("Found it.").waitFor({ timeout: 5000 });
+    await joining.close();
     await tab.close();
 
     tab = await visit("server-ok");

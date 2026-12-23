@@ -342,7 +342,11 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   accepted for clock skew. A former member still knows the vault's identity
   and could notice the vault's devices on a network it is on; it still
   cannot sync. Hearing a tag only adds an address: the session checks keys
-  and membership. On Android this becomes NSD or a multicast lock; the
+  and membership. A broadcast to 255.255.255.255 leaves through one network
+  only, the tunnel when a VPN is on, so each local network's own broadcast
+  address is used too. Android may drop broadcasts it receives; one
+  direction is enough for syncing, and a newcomer finds a pairing member by
+  a call the member answers directly. The
   browser cannot listen and will use the internet path. On the X13 and the
   NAS (Iris, December 6) broadcast arrived in one direction only, likely a
   host firewall; one direction is enough, because the side that hears
@@ -784,7 +788,9 @@ Adding a device keeps the member-shows-code direction. The member opens a
 pairing window, shows a six-digit code and, when discovery cannot find it,
 its LAN `IP:PORT` addresses. It sends a small unencrypted beacon on the
 chosen UDP port with only a process instance and the listening port; the
-beacon carries no code, name, address, or key. The newcomer types the code
+beacon carries no code, name, address, or key. The newcomer also calls out
+(nine fixed bytes) and gets the same beacon back, and keeps looking until a
+member waits. It types the code
 and sees the member's name and 16-hex fingerprint before the member approves
 or declines. The code is used up by the first connection, whether it was
 right or wrong, and the window closes on approval, refusal, cancellation, or

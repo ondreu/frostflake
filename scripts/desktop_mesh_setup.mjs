@@ -338,7 +338,7 @@ try {
   await openSync(window);
   await window.click(await window.button("Join my other device"));
   await window.click(await window.button("Join over the local network"));
-  await window.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'No device is waiting on this network yet.'");
+  await window.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent.startsWith('Still looking.')");
   await window.click(await window.button("Type its address"));
   await window.fill("form[aria-label='Join your other device'] input[placeholder]", pairAddress);
   await window.fill("form[aria-label='Join your other device'] input[inputmode=numeric]", pairCode);
