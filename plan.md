@@ -208,7 +208,7 @@ Then:
 
 - Safety net slice 3 merged (`398f2e93`, six green jobs): verified daily ZIP backups outside the vault, Settings → Safety, retention trim, preview and restore into a new folder, weekly web reminder.
 - Rule breach to forbid in the handover AGENTS.md: the safety-net-3 task ran heavy checks through `run_heavy.sh` with a private lock directory because another task's idle REPL held the shared slots. Heavy jobs must use the shared slots only; an idle holder is reported, not bypassed.
-- The `web_drafts.mjs` twoTabsMerge reload timeout and the `desktop_window.mjs` draft-restart failure were harness races, fixed in gate c7 (December 15); watch for recurrence.
+- The `web_drafts.mjs` twoTabsMerge reload timeout and the `desktop_window.mjs` draft-restart failure were harness races, fixed in gate c7 (December 15); the restart failure came back on December 23 and was a real fault: a note opened twice at the start showed the text read before its draft was restored (`fix/stale-open`).
 - CI infrastructure flakes: `apt` 403, Maven Central 429, Docker Hub failures and cancelled `windows` jobs in a cache post-step have all needed reruns; they are not product failures but delay gates.
 - Disk and load limits: the Bazzite Data disk has repeatedly approached its floor because of Frostflake build output; heavy jobs use the two lock slots and the disk guard, and the NAS must keep free space for Hermes state.
 - Model-provider outages (OpenCode Go 429 and 503) stopped many Iris tasks at once on December 12 and December 14; pushed work survived.

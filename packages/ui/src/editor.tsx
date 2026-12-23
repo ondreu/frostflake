@@ -43,7 +43,7 @@ import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
-import { decideDraftAsync } from "./draft-store";
+import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
 
@@ -402,6 +402,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [titleCommit, setTitleCommit] = useState<string | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
+  /** How often each note was saved in this window. */
+  const saves = useRef(new Map<string, number>());
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -413,6 +415,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setOpenFailure({ message, detail: typeof detail === "string" ? detail : "" });
   };
   const [view, setView] = useState<"preview" | "source">("preview");
+  const viewNow = useRef(view);
+  viewNow.current = view;
   const [filesVersion, setFilesVersion] = useState(0);
   const [pins, setPins] = useState<PinnedEntry[] | null>(null);
   const [pinError, setPinError] = useState("");
@@ -433,7 +437,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => () => window.clearTimeout(taskRefresh.current), []);
   /** A task action wrote `path`: an open note shows it, and lists follow once a burst of writes is over. */
   function taskFileChanged(path: string) {
-    if (openNow.current.includes(path)) void host.readNote(path).then(acceptNote, () => {});
+    if (openNow.current.includes(path)) void readLatest(path).then(acceptNote, () => {});
     window.clearTimeout(taskRefresh.current);
     taskRefresh.current = window.setTimeout(refreshFiles, 60);
   }
@@ -914,7 +918,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = options?.request ?? ++request.current;
     setBusy(true);
     try {
-      const current = await host.readNote(notePath);
+      const current = await readLatest(notePath);
       if (id !== request.current) return;
       setNote(current);
       if (options) recordNoteOpen(vaultKey, current.path);
@@ -941,24 +945,32 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             if (!host.mergeNotes) return { clean: false } as const;
             return host.mergeNotes(base, ours, theirs).catch(() => ({ clean: false } as const));
           };
+          // Only the draft read above goes: a newer one may have been typed since.
+          const clearStored = async () => {
+            const held = await host.getDraft!(current.path).catch(() => null);
+            if (held && held.time === stored.time && held.text === stored.text) await host.clearDraft?.(current.path).catch(() => undefined);
+          };
           const outcome = await decideDraftAsync(stored, current, merge);
-          if (outcome.action === "saved") {
-            await host.clearDraft?.(current.path).catch(() => undefined);
-            return;
-          }
+          // The note editor puts its draft back itself; here only Source view's banner is prepared.
+          const editing = viewNow.current === "preview" && !isSheet(current.path) && !isCanvas(current.path)
+            && !isDrawingPath(current.path) && !(/\.md$/i.test(current.path) && isDrawing(current.source));
+          if (editing && outcome.action !== "conflict") return;
+          if (outcome.action === "saved") return clearStored();
           if (outcome.action === "conflict") {
             setDraftConflict({ mine: stored.text, theirs: current.source });
             return;
           }
           const text = outcome.action === "merged" ? outcome.text : stored.text;
           const patches = wholeNotePatches(current.source, text);
-          if (patches.length === 0) {
-            await host.clearDraft?.(current.path).catch(() => undefined);
-            return;
-          }
+          if (patches.length === 0) return clearStored();
           const saved = await host.editNote({ path: current.path, revision: current.revision, patches });
-          await host.clearDraft?.(current.path).catch(() => undefined);
-          if (id === request.current) setNote(saved);
+          if (id === request.current) acceptNote(saved);
+          else {
+            // Opened again meanwhile: that open may have read the file before this save, or after a later one.
+            saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
+            void readLatest(saved.path).then(acceptNote, () => undefined);
+          }
+          await clearStored();
           rememberWorking(host, vaultKey, saved);
           if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
         })().catch(() => undefined);
@@ -1126,7 +1138,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setBeside({ path });
     setContextRequest((current) => current + 1);
     try {
-      const snapshot = await host.readNote(path);
+      const snapshot = await readLatest(path);
       if (id !== besideRequest.current) return;
       if (isDrawing(snapshot.source)) { setBeside(null); await openPath(path); }
       else setBeside({ path, note: snapshot });
@@ -1145,7 +1157,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (previous?.path && previous.baseView === undefined) void restoreTab(previous);
   }, []);
 
+  /** The note as it is after every save of this window: one that ended during the read is read again. */
+  async function readLatest(path: string): Promise<Snapshot> {
+    for (let attempt = 0; ; attempt += 1) {
+      const before = saves.current.get(path);
+      const read = await host.readNote(path);
+      if (saves.current.get(path) === before || attempt === 4) return read;
+    }
+  }
+
   function acceptNote(saved: Snapshot) {
+    saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
   }
@@ -2076,15 +2098,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     const patches = wholeNotePatches(latest.source, draftConflict.mine);
                     if (patches.length > 0) {
                       const saved = await host.editNote({ path: note.path, revision: latest.revision, patches });
-                      setNote(saved);
+                      acceptNote(saved);
                     }
                     await host.clearDraft?.(note.path).catch(() => undefined);
+                    await host.clearDraft?.(unansweredDraftKey(note.path)).catch(() => undefined);
                     setDraftConflict(null);
                     setStatus("Saved your version.");
                   })()}>Keep mine</button>
                   <button type="button" className="secondary" onClick={() => void (async () => {
                     if (!note) return;
                     await host.clearDraft?.(note.path).catch(() => undefined);
+                    await host.clearDraft?.(unansweredDraftKey(note.path)).catch(() => undefined);
                     setDraftConflict(null);
                     setStatus("Kept the latest version; your draft was discarded.");
                   })()}>Keep theirs</button>
