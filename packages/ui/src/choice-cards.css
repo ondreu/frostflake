@@ -12,7 +12,7 @@
 .choice-cards label.choice-card[data-chosen="true"] { border-color: var(--color-accent-ink); background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px var(--color-accent-ink); }
 .choice-card-mark { width: 18px; height: 18px; border: 2px solid var(--color-border-strong); border-radius: 50%; }
 .choice-card[data-chosen="true"] .choice-card-mark { border: 5px solid var(--color-accent-ink); background: var(--color-surface); }
-.choice-card:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.choice-card:has(input:focus-visible) { outline: 2px solid var(--color-ring); outline-offset: 2px; }
 .choice-card input[type="radio"] { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
 .choice-card > .icon { width: var(--icon-action); height: var(--icon-action); margin-block-start: 1px; color: var(--color-accent-ink); }
 .choice-card-text { display: grid; gap: var(--space-2); min-width: 0; }

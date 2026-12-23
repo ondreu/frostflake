@@ -13,7 +13,6 @@
 
 .canvas-embed { position: relative; display: block; box-sizing: border-box; max-width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel-2); cursor: pointer; }
 .canvas-embed .canvas-mini { height: auto; max-height: 60vh; margin: 0 auto; }
-.canvas-embed:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .canvas-embed-open { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px;
   background: var(--panel); border: 1px solid var(--line-2, var(--line)); color: var(--ink); font-size: 13px; opacity: 0; transition: opacity 100ms; }
 .canvas-embed:focus-visible > .canvas-embed-open { opacity: 1; }

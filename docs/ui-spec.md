@@ -54,8 +54,11 @@ tabs), context, and the agent dock under the context panel.
   together, and at once when the system or Settings asks for less motion.
 - **The start.** Every platform opens the last vault. "Welcome screen" in the
   vault switcher leads to the welcome screen (`?welcome=1` on the web).
-- **Focus rings** are drawn whole: where a scrolling box would cut one, it is
-  drawn inside the control (`focus-rings.ts`).
+- **Focus rings** show the keyboard's place, never the mouse's or a finger's.
+  `focus-rings.css` holds their one look; no other sheet draws one. Where a
+  scrolling box would cut a ring, it is drawn inside the control. A field to
+  write in marks its border instead, a menu row lights up, and the text of a
+  note shows only its caret. `scripts/web_focus_rings.mjs` checks it.
 - **Dropdowns** are native controls with a list in the theme's colours
   (`themed-lists.ts`), a bottom sheet on the phone. A new `<select>` or
   `<datalist>` gets it without any code.

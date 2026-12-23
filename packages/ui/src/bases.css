@@ -24,7 +24,7 @@
 }
 .bv-tablist [role="tab"]:hover { color: var(--color-text); background: none; }
 .bv-tablist [role="tab"][aria-selected="true"] { color: var(--color-text); font-weight: 600; border-bottom-color: var(--color-accent-strong); }
-.bv-tablist [role="tab"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; border-radius: var(--radius-subtle); }
+.bv-tablist [role="tab"]:focus-visible { border-radius: var(--radius-subtle); }
 .bv-caret { width: var(--icon-inline); height: var(--icon-inline); transform: rotate(90deg); }
 
 /* ---------- settings: quiet text until used ---------- */
@@ -130,7 +130,6 @@ tr:hover .bv-select { opacity: 1 !important; }
 label.bv-check { display: inline-flex; gap: var(--space-3); font-size: inherit; font-weight: 400; color: var(--color-text-muted); }
 .bv-edit { min-width: 0; border-radius: var(--radius-subtle); cursor: pointer; }
 .bv-edit:hover { box-shadow: 0 0 0 3px var(--color-surface-3); background: var(--color-surface-3); }
-.bv-edit:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .bv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--space-3); }
 .bv-gallery { grid-template-columns: repeat(auto-fill, minmax(min(200px, 46%), 1fr)); }
 .bv-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); overflow: hidden; }
@@ -212,6 +211,9 @@ div.bv-day { display: flex; flex-direction: column; gap: var(--space-1); min-wid
 .bv-pop::backdrop { background: transparent; }
 .bv-pop.bv-center { inset: 0; margin: auto; width: min(460px, calc(100vw - 32px)); max-width: none; }
 .bv-pop.bv-center::backdrop, .bv-pop.bv-sheet::backdrop { background: color-mix(in srgb, var(--brand-dark) 40%, transparent); }
+/* The small window round one field is the frame of that field. */
+.bv-pop:not(:has(button, select, [type="date"])) input:focus { border-color: transparent; background: none; }
+.bv-pop:has(input:focus):not(:has(button, select, [type="date"])) { border-color: var(--color-focus); }
 .bv-pop-in { display: grid; gap: var(--space-3); padding: var(--space-3); }
 .bv-center .bv-pop-in { padding: var(--pad-dialog); }
 .bv-pop-head { display: flex; align-items: center; gap: var(--space-3); }
@@ -228,7 +230,6 @@ div.bv-day { display: flex; flex-direction: column; gap: var(--space-1); min-wid
 .bv-list { display: grid; max-height: 280px; overflow: auto; }
 .bv-item { display: flex; justify-content: flex-start; gap: var(--space-3); width: 100%; height: auto; min-height: var(--control-height); padding: var(--pad-item); border-radius: var(--radius-control); background: none; color: var(--color-text); font-size: var(--type-ui); font-weight: 450; text-align: start; }
 .bv-item:hover:not(:disabled), .bv-item[aria-pressed="true"] { background: var(--color-surface-2); }
-.bv-item:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .bv-item > .icon { flex: none; width: var(--icon-default); height: var(--icon-default); color: var(--color-text-muted); }
 .bv-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bv-item-detail { max-width: 50%; color: var(--color-text-muted); font-size: var(--type-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -271,7 +272,8 @@ textarea.bv-code { min-height: 72px; }
 :is(.bv-kinds, .bv-layouts) button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); box-shadow: inset 0 0 0 1px var(--color-accent-strong); }
 .bv-help summary { color: var(--color-text-muted); cursor: pointer; font-size: var(--type-meta); }
 .bv-help .bv-chips { margin-top: var(--space-3); }
-.bv-tokens { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius-control); background: var(--color-surface-2); }
+.bv-tokens { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius-control); background: var(--color-surface-2); border: 1px solid transparent; }
+.bv-tokens:focus-within { border-color: var(--color-focus); }
 .bv-tokens input { flex: 1; width: 90px; min-width: 90px; min-height: 28px; padding: 0 var(--space-3); background: none; border: 0; }
 .bv-tokens .bv-chip button { width: 16px; height: 16px; min-height: 16px; padding: 0; background: none; }
 .bv-tokens .bv-chip .icon { width: 10px; height: 10px; }

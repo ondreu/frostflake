@@ -215,7 +215,6 @@
 .editor-options-menu > button { justify-content: flex-start; padding: var(--pad-item); border-radius: var(--radius-control); }
 .doc .editor > label textarea { background: var(--color-canvas); font-family: var(--mono); color: var(--color-text); border-color: var(--color-border); }
 .glacier-shell .doc-scroll { padding: clamp(var(--space-5), 3vw, var(--space-9)) clamp(var(--space-5), 4vw, var(--space-10)) var(--space-11); }
-.glacier-shell .doc-scroll:focus-visible { outline-offset: -3px; }
 .glacier-shell .doc-inner { max-width: min(100%, var(--line-width)); }
 .glacier-shell .doc-scroll:has(.doc-inner > .base-view) { padding: var(--panel-gap); }
 .glacier-shell .doc-inner:has(> .base-view) { max-width: 100%; }
@@ -375,7 +374,7 @@
 .quick-access h2 { font-size: var(--type-ui); color: var(--color-text-muted); }
 .quick-mark { width: 56px; height: 56px; margin-inline: auto; }
 .quick-access .switcher-field { border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill); padding: var(--space-3) var(--space-4); }
-.quick-access .switcher-field:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.quick-access .switcher-field:focus-within { border-color: var(--color-focus); }
 .quick-access .switcher-field input { min-width: 0; font-size: inherit; }
 .switcher-results { min-height: 0; overflow: auto; }
 .quick-access .switcher-results { height: clamp(140px, 42dvh, 460px); scrollbar-gutter: stable; }
@@ -401,9 +400,8 @@
 .deep-search h1 { margin: 0; font-size: var(--type-heading); }
 .deep-search form { display: grid; gap: var(--space-4); }
 .deep-search-field { display: flex; align-items: center; gap: var(--space-3); height: 52px; padding-inline: var(--space-4) var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-surface); }
-.deep-search-field:focus-within { border-color: var(--color-focus); box-shadow: 0 0 0 3px var(--color-accent-softer); }
+.deep-search-field:focus-within { border-color: var(--color-focus); }
 .deep-search-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; box-shadow: none; font-size: 1.0625rem; }
-.deep-search .deep-search-field input:focus-visible { outline: none; }
 .deep-search-field .icobtn { background: none; color: var(--color-text-muted); }
 .deep-search-tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3) var(--space-5); }
 .deep-search-tools .seg button { padding-inline: var(--space-4); font-size: var(--type-meta); white-space: nowrap; }
@@ -489,10 +487,6 @@
 }
 .create-row .new-object-split button { height: var(--control-height); }
 .create-row .new-obj-arrow { width: var(--control-height); }
-:is(.glacier-shell, .settings, .phone-shell) :is(input, textarea, select):focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
 
 .settings-tabpanel { display: flex; flex: 1; min-height: 0; }
 .beside-head h3 { flex: 1; }
@@ -500,7 +494,6 @@
 .glacier-shell :is(.side, .doc-head, .agent-dock) button { font-size: var(--type-ui); }
 .glacier-shell .sidebar-shortcuts .row { font-size: calc(var(--type-ui) * .86); }
 
-.glacier-shell .quick-access .switcher-field input:focus-visible { outline: none; }
 
 .glacier-shell .explorer-head { display: block; }
 .explorer-title { display: flex; align-items: center; justify-content: space-between; min-height: var(--control-height); }
@@ -516,6 +509,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .tag-tree details[open] > summary > .icon { transform: rotate(90deg); }
 .tag-link, .tag-rename { min-height: var(--control-height); border-radius: var(--radius-control); padding-inline: var(--space-2); background: none; color: var(--color-text); font-weight: 500; }
 .tag-row > .tag-link { flex: 1; min-width: 0; justify-content: flex-start; text-align: start; overflow-wrap: anywhere; }
+.explorer .tag-row, .side .tag-row { height: auto; }
+:is(.explorer, .side) .tag-row > .tag-link { min-height: 0; height: auto; align-self: stretch; }
 .tag-row > .tag-gap { flex: none; width: 15px; }
 .tag-link[aria-current="true"], .tag-link:hover { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .tag-rename { color: var(--color-text-muted); font-size: var(--type-meta); }
@@ -641,7 +636,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .new-object-split .new-obj:only-child { border-radius: var(--radius-pill); }
 .quick-actions .new-obj, .quick-actions .new-obj-arrow { background: var(--color-accent); color: var(--color-on-accent); }
 .new-object-menu { max-height: min(320px, 55dvh); overflow: auto; }
-.new-object-menu button:focus-visible { outline-offset: -2px; }
 .phone-shell .object-picker-floating { position: absolute; z-index: 45; right: 20px; bottom: calc(86px + var(--safe-bottom)); }
 .phone-shell .object-picker-floating .fab { position: static; }
 .phone-shell .object-picker-floating .new-object-menu { inset: auto 0 calc(100% + var(--space-3)) auto; width: min(240px, 85vw); }
@@ -796,7 +790,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .markdown-grid .grid-row-label { width: 3em; }
 .markdown-grid .grid-column-resizer { position: absolute; inset: 0 -4px 0 auto; width: 10px; z-index: 4;
   cursor: col-resize; touch-action: none; }
-.markdown-grid .grid-column-resizer:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .markdown-grid .fullscreen-table {
   border: 0;
   border-radius: 0;
@@ -1013,6 +1006,9 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   .block-tools { left: -18px; }
   .block-grip { width: 16px; }
 }
+/* The grip is as tall as a finger there: its middle stands at the middle of the first line. */
+.phone-shell .block-tools { top: 0; height: 1lh; align-items: center; }
+.phone-shell .unit[data-unit="task"] > .block-controls > .block-tools { top: 14px; }
 
 /* Ambient snowfall: decorative, behind the quick access content. */
 .graph-snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; opacity: .65; }
@@ -1411,7 +1407,6 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 /* One frame: the box itself shows the focus, not a second outline inside it. */
 :is(.glacier-shell, .phone-shell) .ai-composer textarea:is(:focus, :focus-visible) { outline: none; background: transparent; }
 .ai-composer:focus-within { border-color: var(--color-focus); }
-.ai-composer:has(textarea:focus-visible) { box-shadow: 0 0 0 1px var(--color-focus); }
 .ai-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-inline-start: var(--space-1); }
 .ai-composer-foot small { color: var(--color-text-muted); font-size: var(--type-meta); }
 @media (max-width: 900px) { .ai-history { width: 220px; flex-basis: 220px; } }
@@ -1501,6 +1496,8 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .comment-rail li[data-comment-card]:has(form) { grid-template-columns: minmax(0, 1fr); }
 .comment-rail .comment-jump { text-align: start; white-space: normal; overflow-wrap: anywhere; color: var(--color-text); text-decoration: none; }
 .comment-rail [data-comment-card]:focus-within { border-color: var(--color-accent-ink); z-index: 1; }
+/* The field that is written in has the frame; its card needs none beside it. */
+.comment-rail [data-comment-card]:has(textarea:focus) { border-color: var(--color-border); }
 .comment-rail details { position: relative; }
 .comment-rail details > .actions { position: absolute; inset: calc(100% + 4px) 0 auto auto; z-index: 2; display: grid; gap: var(--space-1);
   padding: var(--space-1); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card);
@@ -1546,7 +1543,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .prop-type .icon { width: 14px; height: 14px; }
 .prop-type select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; opacity: 0; cursor: pointer; }
 .prop-type:hover, .prop-type:focus-within { background: var(--color-surface-2); color: var(--color-text); }
-.prop-type:focus-within { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .u-props dd :is(input:not([type="checkbox"]), select) { border-color: transparent; background: transparent; min-height: 28px; }
 .u-props dd :is(input:not([type="checkbox"]), select):hover { background: var(--color-surface-2); }
 .u-props dd :is(input:not([type="checkbox"]), select):focus { border-color: var(--color-focus); background: var(--color-surface); }
@@ -1688,6 +1684,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-settings { display: grid; gap: var(--space-4); }
 .ai-settings-note, .ai-settings-state { margin: 0; color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.5; }
 .ai-settings-input, .ai-key-form input:not([type="checkbox"]) { min-width: 0; width: min(100%, 320px); }
+.set-row > :has(> .ai-key-form), .ai-key-form { margin-inline-start: auto; }
 .ai-key-form { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .ai-key-remember { display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--type-meta); color: var(--color-text-secondary); }
 .ai-key-remember input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent-ink); }

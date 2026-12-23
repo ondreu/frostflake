@@ -73,12 +73,22 @@ export function keepRingsWhole(root: Document = document): () => void {
   // At once, and again when the browser has scrolled the control into view.
   const soon = () => { look(); cancelAnimationFrame(frame); frame = requestAnimationFrame(look); };
   const key = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(look); };
+  // What was used last: rings are for the keyboard. Shift or Control alone says nothing.
+  const page = root.documentElement;
+  // On the window: an open menu takes its keys before the document hears them.
+  const view = root.defaultView!;
+  const pointer = () => page.setAttribute("data-pointer", "");
+  const typed = (event: KeyboardEvent) => { if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) page.removeAttribute("data-pointer"); };
+  view.addEventListener("pointerdown", pointer, true);
+  view.addEventListener("keydown", typed, true);
   root.addEventListener("focusin", soon);
   root.addEventListener("focusout", clear);
   root.addEventListener("keyup", key);
   return () => {
     clear();
     cancelAnimationFrame(frame);
+    view.removeEventListener("pointerdown", pointer, true);
+    view.removeEventListener("keydown", typed, true);
     root.removeEventListener("focusin", soon);
     root.removeEventListener("focusout", clear);
     root.removeEventListener("keyup", key);
