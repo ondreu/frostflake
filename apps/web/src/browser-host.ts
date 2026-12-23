@@ -3210,6 +3210,45 @@ export function browserHost(
       }
       throw failed("storage_failed", `The browser could not save the file. ${describe(lastError)}`);
     },
+    async readAttachment(path) {
+      let bytes = await store.readBytes(path);
+      if (bytes === null && attachments.objectUrl) {
+        // A file listed by the server but not fetched yet: showing it brings its bytes.
+        const url = await attachments.objectUrl(path, "application/octet-stream");
+        if (url) attachments.releaseUrl?.(url);
+        bytes = await store.readBytes(path);
+      }
+      if (bytes === null) throw failed("not_found", "The file is gone.");
+      if (bytes.length > MAX_ATTACHMENT_BYTES) {
+        throw failed("too_large", `The file is ${bytes.length} bytes, more than the ${MAX_ATTACHMENT_BYTES}-byte limit.`);
+      }
+      // A copy: the caller may hand the bytes to a worker, which takes them away.
+      return { bytes: new Uint8Array(bytes), revision: await sha256(bytes) };
+    },
+    async replaceAttachment({ path, bytes, expectedRevision }) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
+      refuseHidden(path);
+      if (bytes.length > MAX_ATTACHMENT_BYTES) {
+        throw failed("too_large", `The file is ${bytes.length} bytes, more than the ${MAX_ATTACHMENT_BYTES}-byte limit.`);
+      }
+      const kind = (await core.fileKind(path, bytes.subarray(0, 512))).kind;
+      if (kind !== "image" && kind !== "pdf") throw failed("not_replaceable", "Only pictures and PDFs are replaced as a whole.");
+      const conflict = async () => {
+        const now = await store.readBytes(path);
+        // The core's own revision is only for notes: it takes no bytes that are not text.
+        const revision = await sha256(now ?? new Uint8Array());
+        return now !== null && revision === expectedRevision ? null : { kind: "conflict", current_revision: revision };
+      };
+      const before = await conflict();
+      if (before) throw before;
+      try {
+        await store.writeIf(path, bytes, expectedRevision);
+      } catch (error) {
+        throw await conflict() ?? error;
+      }
+      onWrite();
+      return sha256(bytes);
+    },
     async importFolder(files) {
       const taken = await store.list();
       const plan = await core.planFolderImport(taken, files.map(([path]) => path));

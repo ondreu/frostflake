@@ -30,6 +30,22 @@ function blobUrl(bytes: ArrayBuffer, type: string): AttachmentUrl {
   };
 }
 
+/** Bytes as base64, in pieces small enough for one call. */
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let at = 0; at < bytes.length; at += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(at, at + chunk));
+  }
+  return btoa(binary);
+}
+
+/** A file's revision, as the native side computes it. */
+async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** The "command missing" failure from Tauri, as opposed to the command's own errors. */
 function isMissingCommand(error: unknown): boolean {
   return /not found|unknown command/i.test(String(error));
@@ -316,11 +332,6 @@ export const tauriHost: NoteHost = {
     },
   }),
   async importAttachment(request: ImportAttachmentRequest): Promise<ImportedAttachment> {
-    let binary = "";
-    const chunk = 0x8000;
-    for (let at = 0; at < request.bytes.length; at += chunk) {
-      binary += String.fromCharCode(...request.bytes.subarray(at, at + chunk));
-    }
     // The device's attachment-folder setting (Settings → Files), read
     // fresh so a change applies at once. The vault layer uses it only in
     // our own vaults; an external vault's own setting still wins.
@@ -334,21 +345,21 @@ export const tauriHost: NoteHost = {
     return invoke<ImportedAttachment>("import_attachment", {
       request: {
         name: request.name, folder: request.folder ?? null, notePath: request.notePath ?? null,
-        bytesBase64: btoa(binary),
+        bytesBase64: base64(request.bytes),
       },
       deviceSetting,
     });
   },
+  async readAttachment(path) {
+    const bytes = new Uint8Array(await invoke<ArrayBuffer>("read_attachment", { path }));
+    return { bytes, revision: await sha256(bytes) };
+  },
+  replaceAttachment: ({ path, bytes, expectedRevision }) => invoke<string>("replace_attachment", {
+    request: { path, expectedRevision, bytesBase64: base64(bytes) },
+  }),
   importPaths: (request) => invoke<ImportedAttachment[]>("import_paths", { request }),
   async importFolder(files) {
-    const encoded = files.map(([path, bytes]) => {
-      let binary = "";
-      const chunk = 0x8000;
-      for (let at = 0; at < bytes.length; at += chunk) {
-        binary += String.fromCharCode(...bytes.subarray(at, at + chunk));
-      }
-      return { path, bytesBase64: btoa(binary) };
-    });
+    const encoded = files.map(([path, bytes]) => ({ path, bytesBase64: base64(bytes) }));
     return invoke<{ copied: string[]; skipped: [string, string][] }>("import_folder", { files: encoded });
   },
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),

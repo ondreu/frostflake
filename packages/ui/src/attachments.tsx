@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "./i18n";
 import { FullScreen } from "./fullscreen";
+import { annotateLabel, annotatePdf, annotatePicture, canAnnotate, canMark } from "./annotate-open";
+import { isEditedName } from "./annotate-model";
+import { useFileVersion } from "./attachment-changes";
 import { errorMessage, type AttachmentUrl, type FileKind, type NoteHost } from "./host";
 
 // Attachments: images, text files, and files the apps open with another app.
-// Every view reads its bytes through the host; nothing is written.
+// Every view reads its bytes through the host; only the editors for marks write.
 
 /** How long an opened tab's blob URL lives: long enough for the browser to load it. */
 const TAB_RELEASE_MS = 60_000;
@@ -16,31 +19,36 @@ export function baseName(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
-/** A blob URL for an attachment, released when the path changes or the view unmounts. */
+/** A blob URL for an attachment, released when the path changes or the view unmounts. A replaced file gets a new one, and the old one stays until then. */
 export function useAttachmentUrl(host: NoteHost, path: string, mime: string) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const version = useFileVersion(path);
+  const held = useRef<AttachmentUrl | null>(null);
   useEffect(() => {
-    let live = true;
-    let held: AttachmentUrl | null = null;
     setUrl(null);
     setError(null);
+    return () => {
+      held.current?.release();
+      held.current = null;
+    };
+  }, [host, path, mime]);
+  useEffect(() => {
+    let live = true;
     host.attachmentUrl(path, mime).then((next) => {
       // Gone before it arrived: release it now, nothing shows it.
       if (!live) {
         next.release();
         return;
       }
-      held = next;
+      held.current?.release();
+      held.current = next;
       setUrl(next.url);
     }, (failure) => {
       if (live) setError(errorMessage(failure));
     });
-    return () => {
-      live = false;
-      held?.release();
-    };
-  }, [host, path, mime]);
+    return () => { live = false; };
+  }, [host, path, mime, version]);
   return { url, error };
 }
 
@@ -146,7 +154,11 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
 }
 
 /** An image file: fit to the window, with full screen, open with another app, and show in folder. */
-export function ImageView({ host, path, mime }: { host: NoteHost; path: string; mime: string }) {
+export function ImageView({ host, path, mime, canWrite = false, open }: {
+  host: NoteHost; path: string; mime: string;
+  /** Marks may be saved; `open` then shows the file they are in. */
+  canWrite?: boolean; open?: (path: string) => void;
+}) {
   const name = baseName(path);
   const [full, setFull] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -160,6 +172,13 @@ export function ImageView({ host, path, mime }: { host: NoteHost; path: string; 
         style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }} />
       <div className="att-actions">
         <button type="button" className="secondary" onClick={() => setFull(true)}>Full screen</button>
+        {canWrite && canAnnotate(host) && canMark(mime) && <button type="button" className="secondary" data-annotate-open
+          onClick={() => run(() => annotatePicture({ host, path, place: null, onSaved: (saved) => { if (saved !== path) open?.(saved); } }))}>{annotateLabel()}</button>}
+        {open && host.readAttachment && isEditedName(name) && <button type="button" className="secondary" onClick={() => run(async () => {
+          const original = await (await import("./annotate-picture")).originalOf(host, path);
+          if (!original) throw new Error(t("annotate.noOriginal", "The original of this picture was not found beside it."));
+          open(original);
+        })}>{t("annotate.openOriginal", "Open the original")}</button>}
         <button type="button" className="secondary" onClick={() => run(() => host.openExternal(path))}>
           Open with another app
         </button>
@@ -206,11 +225,19 @@ export function TextView({ host, path, language }: { host: NoteHost; path: strin
 
 const PdfView = lazy(() => import("./pdf-view"));
 
+/** A page of a PDF, from 1; a new object goes there again. */
+export type PdfPlace = { page: number };
+
 export function hasMediaViewer(kind: FileKind): boolean {
   return kind.kind === "pdf" || (kind.kind === "media" && kind.mime.startsWith("audio/"));
 }
 
-export function MediaAttachment({ host, path, kind }: { host: NoteHost; path: string; kind: FileKind }) {
+export function MediaAttachment({ host, path, kind, at, canWrite = false }: {
+  host: NoteHost; path: string; kind: FileKind;
+  /** Where a link into a PDF goes. */
+  at?: PdfPlace;
+  canWrite?: boolean;
+}) {
   const name = baseName(path);
   const pdf = kind.kind === "pdf";
   const { url, error } = useAttachmentUrl(host, path, pdf ? "application/pdf"
@@ -220,7 +247,7 @@ export function MediaAttachment({ host, path, kind }: { host: NoteHost; path: st
   return <div className="attachment-media">
     {error ? <p role="alert">{error}</p> : !url ? <p role="status">{loading}</p> : pdf
       ? <Suspense fallback={<p role="status">{loading}</p>}>
-        <PdfView key={url} url={url} name={name} />
+        <PdfView url={url} name={name} at={at} annotate={canWrite && canAnnotate(host) ? (at) => annotatePdf({ host, path, page: at }) : undefined} />
       </Suspense>
       : <audio controls preload="metadata" aria-label={name} src={url} onError={() => setAudioFailed(true)} />}
     {audioFailed && <p role="alert">{t("attachments.audioError", "This audio could not be played.")}</p>}

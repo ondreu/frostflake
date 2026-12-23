@@ -1,7 +1,7 @@
 import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
@@ -29,7 +29,8 @@ import { Toast, type Said } from "./said";
 import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
-import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer } from "./attachments";
+import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer, type PdfPlace } from "./attachments";
+import { pageOf } from "./embed-edit";
 import { ArtifactRuntimeContext, clearArtifactSession } from "./artifact-view";
 import type { GridHandle } from "./markdown-grid";
 import type { WorkbookLocation } from "./workbook-view";
@@ -171,8 +172,11 @@ function fileObjectTarget(source: string): string | null {
   return link ? link[1].trim() : null;
 }
 
+/** The page a link to a PDF names (`[[file.pdf#page=3]]`); a link followed again goes there again. */
+const pdfPlace = (at?: Anchor): PdfPlace | undefined => at?.heading && /^page=\d+/i.test(at.heading) ? { page: pageOf(`#${at.heading}`) } : undefined;
+
 /** The file a File object wraps, shown above its notes. */
-function FileObjectPreview({ host, path }: { host: NoteHost; path: string }) {
+function FileObjectPreview({ host, path, at, canWrite, open }: { host: NoteHost; path: string; at?: PdfPlace; canWrite: boolean; open: (path: string) => void }) {
   const [kind, setKind] = useState<Awaited<ReturnType<NoteHost["fileKind"]>> | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
@@ -184,10 +188,10 @@ function FileObjectPreview({ host, path }: { host: NoteHost; path: string }) {
   }, [host, path]);
   return <section className="att-view file-object-preview" aria-label={t("objects.filePreview", "The file")} data-file-object={path}>
     {problem && <p className="notice" role="alert">{problem}</p>}
-    {kind?.kind === "image" && <ImageView host={host} path={path} mime={kind.mime} />}
+    {kind?.kind === "image" && <ImageView host={host} path={path} mime={kind.mime} canWrite={canWrite} open={open} />}
     {kind?.kind === "text" && <TextView host={host} path={path} language={kind.language} />}
     {kind && kind.kind !== "image" && kind.kind !== "text" && (hasMediaViewer(kind)
-      ? <MediaAttachment key={path} host={host} path={path} kind={kind} />
+      ? <MediaAttachment key={path} host={host} path={path} kind={kind} at={at} canWrite={canWrite} />
       : <ExternalFile host={host} path={path} kind={kind} />)}
   </section>;
 }
@@ -392,7 +396,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
-  const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
+  const [attachment, setAttachment] = useState<{ path: string; kind: FileKind; at?: PdfPlace } | null>(null);
   const [busy, setBusy] = useState(false);
   /**
    * The note whose first H1 is its title (it matched the file name when the
@@ -433,6 +437,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ? { base: activeTab.path ?? null, view: activeTab.baseView } : null;
   /** Where in the opened note to go: a heading or block a link named. */
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
+  /** The page of its PDF a link to a File object names. */
+  const filePlace = useMemo(() => pdfPlace(anchor), [anchor]);
   /** The vault's tasks, shared by the sidebar count, the Tasks view, notes and queries. */
   const tasks = useTasks(host, filesVersion);
   const openNow = useRef<string[]>([]);
@@ -1023,7 +1029,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     setOpenFailure(null);
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
-    const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
+    const hash = /^(.*?\.(?:md|csv|base|canvas|pdf))#(.*)$/i.exec(nextPath);
     if (hash && !at) {
       nextPath = hash[1];
       at = hash[2].startsWith("^") ? { block: hash[2].slice(1) } : { heading: hash[2].split("#").pop() };
@@ -1064,7 +1070,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     try {
       const kind = await host.fileKind(nextPath);
       if (id !== request.current) return;
-      setAttachment({ path: nextPath, kind });
+      setAttachment({ path: nextPath, kind, at: pdfPlace(at) });
       setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
       setStatus("");
       openFileTab(fileTab(nextPath, "file"), index, restoring);
@@ -2064,7 +2070,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section className="att-view" key={shownAttachment.path}>
           {!isArtifactPath(shownAttachment.path) && <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />}
           {shownAttachment.kind.kind === "image" && (
-            <ImageView host={host} path={shownAttachment.path} mime={shownAttachment.kind.mime} />
+            <ImageView host={host} path={shownAttachment.path} mime={shownAttachment.kind.mime} canWrite={canWrite} open={(next) => void openPath(next)} />
           )}
           {shownAttachment.kind.kind === "text" && (
             isArtifactPath(shownAttachment.path)
@@ -2079,7 +2085,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {shownAttachment.kind.kind !== "image" && shownAttachment.kind.kind !== "text" && (
             hasMediaViewer(shownAttachment.kind)
-              ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
+              ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} at={shownAttachment.at} canWrite={canWrite} />
               : <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
           )}
           {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
@@ -2102,7 +2108,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
               onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
-          {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} />}
+          {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} open={(next) => void openPath(next)} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
           {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">

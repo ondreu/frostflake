@@ -404,6 +404,11 @@ export type InboxGroup = { source: string; notes: InboxEntry[] };
 /** What `importAttachment` asks for: the file's exact bytes and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
 export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?: string; notePath?: string };
 
+/** A whole file's bytes, and the revision (their hash) a replacement of it must name. */
+export type AttachmentBytes = { bytes: Uint8Array<ArrayBuffer>; revision: string };
+/** A picture or PDF written over the file its bytes were made from. */
+export type ReplaceAttachmentRequest = { path: string; bytes: Uint8Array; expectedRevision: string };
+
 /** An imported attachment: its vault path and the text a note inserts for it. */
 export type ImportedAttachment = { path: string; embed: string };
 
@@ -1237,6 +1242,15 @@ export interface NoteHost {
    * too_large, read_only.
    */
   importAttachment?(request: ImportAttachmentRequest): Promise<ImportedAttachment>;
+  /** The exact bytes of a picture or PDF and their revision. Throws `{kind: "failed", code}`: not_found, too_large. */
+  readAttachment?(path: string): Promise<AttachmentBytes>;
+  /**
+   * Replaces a picture or PDF still at `expectedRevision` and returns its new
+   * revision. A file changed or removed since then is never written:
+   * `{kind: "conflict"}`. Otherwise `{kind: "failed", code}`: read_only,
+   * too_large, not_replaceable.
+   */
+  replaceAttachment?(request: ReplaceAttachmentRequest): Promise<string>;
   /**
    * Imports files given by absolute system paths (desktop drag and drop):
    * each file's bytes are read natively, never following a symbolic link,

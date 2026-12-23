@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import { annotateLabel } from "./annotate-open";
+import type { PdfPlace } from "./attachments";
+import { errorMessage } from "./host";
 import { t } from "./i18n";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -51,21 +54,33 @@ export function usePdfPage(document: PDFDocumentProxy | null, page: number, canv
   return { rendering, error };
 }
 
-export default function PdfView({ url, name }: { url: string; name: string }) {
+export default function PdfView({ url, name, at, annotate }: {
+  url: string; name: string; at?: PdfPlace;
+  /** Opens the page shown for marks. */
+  annotate?: (page: number) => Promise<void>;
+}) {
   const { document, error: unreadable } = usePdf(url);
-  const [page, setPage] = useState(1);
+  const [asked, setPage] = useState(at?.page ?? 1);
+  const [problem, setProblem] = useState("");
+  useEffect(() => { if (at) setPage(at.page); }, [at]);
+  const page = document ? Math.min(asked, document.numPages) : asked;
   const canvas = useRef<HTMLCanvasElement>(null);
   const { rendering, error: undrawn } = usePdfPage(document, page, canvas);
   const error = unreadable || undrawn;
 
   return <section className="attachment-pdf-pages" aria-label={name}>
-    {document && document.numPages > 1 && <div className="actions">
-      <button type="button" className="secondary" disabled={page === 1}
-        onClick={() => setPage((value) => value - 1)}>{t("attachments.previousPage", "Previous page")}</button>
+    {document && (document.numPages > 1 || annotate) && <div className="actions">
+      {document.numPages > 1 && <><button type="button" className="secondary" disabled={page === 1}
+        onClick={() => setPage(page - 1)}>{t("attachments.previousPage", "Previous page")}</button>
       <span>{t("attachments.pageCount", "{page} of {total}", { page, total: document.numPages })}</span>
       <button type="button" className="secondary" disabled={page === document.numPages}
-        onClick={() => setPage((value) => value + 1)}>{t("attachments.nextPage", "Next page")}</button>
+        onClick={() => setPage(page + 1)}>{t("attachments.nextPage", "Next page")}</button></>}
+      {annotate && <button type="button" className="secondary" data-annotate-open onClick={() => {
+        setProblem("");
+        annotate(page).catch((failed) => setProblem(errorMessage(failed)));
+      }}>{annotateLabel()}</button>}
     </div>}
+    {problem && <p className="notice" role="alert">{problem}</p>}
     {error ? <p role="alert">{t("attachments.pdfError", "This PDF could not be shown.")}</p>
       : rendering && <p role="status">{t("attachments.pdfLoading", "Loading PDF…")}</p>}
     <canvas ref={canvas} hidden={rendering || error} role="img"

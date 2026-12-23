@@ -2,20 +2,22 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type S
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { showMenuFor } from "./menu-targets";
+import { embedMenus, showMenuFor } from "./menu-targets";
 
 // A picture or a page, large, over the note. The note stays where it was:
 // Escape, Close or a click beside the picture returns to it.
 
 const STEPS = [1, 1.5, 2, 3, 4, 6];
 
-export function MediaViewer({ name, index, total, onStep, onClose, children }: {
+export function MediaViewer({ name, index, total, onStep, onClose, onAnnotate, children }: {
   name: string;
   /** Which of `total` is shown, from 0. */
   index: number;
   total: number;
   onStep: (index: number) => void;
   onClose: () => void;
+  /** Opens what is shown for marks; left out where it cannot be marked. */
+  onAnnotate?: () => void;
   /** The picture; it fills the width it is given. */
   children: ReactNode;
 }) {
@@ -54,6 +56,8 @@ export function MediaViewer({ name, index, total, onStep, onClose, children }: {
         <button type="button" className="icobtn" aria-label={t("viewer.smaller", "Zoom out")} disabled={zoom === 1} onClick={() => scale(-1)}><Icon name="minus" /></button>
         <output>{Math.round(zoom * 100)} %</output>
         <button type="button" className="icobtn" aria-label={t("viewer.larger", "Zoom in")} disabled={zoom === STEPS[STEPS.length - 1]} onClick={() => scale(1)}><Icon name="plus" /></button>
+        {onAnnotate && <button type="button" className="icobtn" data-viewer-annotate aria-label={t("annotate.open", "Annotate")} title={t("annotate.open", "Annotate")}
+          onClick={() => { onClose(); onAnnotate(); }}><Icon name="marks" /></button>}
         <button type="button" className="icobtn" autoFocus aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>
       </header>
       <div className="viewer-stage" data-zoomed={zoom > 1 ? "" : undefined} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
@@ -68,7 +72,14 @@ export function MediaViewer({ name, index, total, onStep, onClose, children }: {
     </dialog>, document.body);
 }
 
-type Picture = { src: string; name: string };
+type Picture = { src: string; name: string; annotate?: () => void };
+
+/** What "Annotate" in the picture's own menu does. */
+function annotateOf(image: HTMLImageElement): (() => void) | undefined {
+  const frame = image.closest(".media-resize");
+  const entry = frame && embedMenus.get(frame)?.().find((item) => item !== "-" && item.id === "annotate");
+  return entry && entry !== "-" ? entry.run : undefined;
+}
 
 /** The pictures of the note around `image`, in reading order, and which one it is. */
 export function picturesAround(image: HTMLImageElement): { pictures: Picture[]; index: number } {
@@ -76,7 +87,7 @@ export function picturesAround(image: HTMLImageElement): { pictures: Picture[]; 
   const images = Array.from(note.querySelectorAll<HTMLImageElement>("img.att-image, img[data-remote-image]"))
     .filter((candidate) => candidate === image || candidate.naturalWidth > 0);
   return {
-    pictures: images.map((candidate) => ({ src: candidate.src, name: candidate.dataset.name || candidate.alt })),
+    pictures: images.map((candidate) => ({ src: candidate.src, name: candidate.dataset.name || candidate.alt, annotate: annotateOf(candidate) })),
     index: Math.max(0, images.indexOf(image)),
   };
 }
@@ -84,7 +95,7 @@ export function picturesAround(image: HTMLImageElement): { pictures: Picture[]; 
 export function PictureViewer({ pictures, index, onClose }: { pictures: Picture[]; index: number; onClose: () => void }) {
   const [at, setAt] = useState(index);
   const shown = pictures[at];
-  return <MediaViewer name={shown.name} index={at} total={pictures.length} onStep={setAt} onClose={onClose}>
+  return <MediaViewer name={shown.name} index={at} total={pictures.length} onStep={setAt} onClose={onClose} onAnnotate={shown.annotate}>
     <img src={shown.src} alt={shown.name} referrerPolicy="no-referrer" draggable={false} />
   </MediaViewer>;
 }

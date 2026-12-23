@@ -679,6 +679,7 @@ function embedActions(embed: Inline, change: (change: EmbedChange) => Promise<bo
     shape: embed.t === "wikilink" ? "link" : embed.t === "embed" && cardOf(embed.label, embed.target) ? "card" : "embed",
     shapes: embed.t === "image" ? ["link"] : ["link", "embed", "card"],
     become: (shape) => void change(shape),
+    retarget: (target) => change({ target }),
     setMark: (mark) => void change({ mark }),
     editSource,
   };

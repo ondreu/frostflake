@@ -15,7 +15,8 @@ import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } fro
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
-import { EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, FramedEmbed, MediaFrame, shapeItems, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
+import { pictureEntries } from "./annotate-open";
+import { type BarButton, EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, FramedEmbed, MediaFrame, shapeItems, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
 import { MediaEmbed } from "./sound-embed";
 import { PictureViewer, picturesAround } from "./media-viewer";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
@@ -145,10 +146,14 @@ function useImageFile(host: NoteHost, path: string | null): { mime: string } | "
 }
 
 /** An image in a note with its bar and grip; a click shows it large, over the note. */
-function NoteImage({ host, path, mime, alt, width, height, className, open }: {
-  host: NoteHost; path: string; mime: string; alt: string; width?: number; height?: number; className: string; open: (path: string) => void;
+function NoteImage({ host, path, mime, link, alt, width, height, className, open }: {
+  host: NoteHost; path: string; mime: string;
+  /** The note, and how its embed names the picture. */
+  link: { from: string; target: string; wiki: boolean };
+  alt: string; width?: number; height?: number; className: string; open: (path: string) => void;
 }) {
-  const { items, problem } = useFileItems(host, path, open);
+  const { items, problem, run } = useFileItems(host, path, open);
+  const marks = pictureEntries({ host, path, mime, link, actions: useContext(EmbedActionsContext), attempt: run });
   const [failed, setFailed] = useState<{ note: string } | "missing" | null>(null);
   useEffect(() => { setFailed(null); }, [path]);
   if (failed === "missing") return <MissingFile target={path} />;
@@ -157,14 +162,14 @@ function NoteImage({ host, path, mime, alt, width, height, className, open }: {
     if (!host.fileInfo) { setFailed({ note }); return; }
     host.fileInfo(path).then(() => setFailed({ note }), () => setFailed("missing"));
   };
-  return <LargeImage name={path.split("/").pop() ?? path} width={width} items={items} problem={problem} onOpen={() => open(path)}>
+  return <LargeImage name={path.split("/").pop() ?? path} width={width} buttons={marks.buttons} items={[...marks.items, ...items]} problem={problem} onOpen={() => open(path)}>
     {(enlarge) => <AttachmentImage host={host} path={path} mime={mime} alt={alt} width={width} height={height}
       className={className} onActivate={enlarge} fallback={fallback} />}
   </LargeImage>;
 }
 
-function LargeImage({ name, width, items, problem, onOpen, children }: {
-  name: string; width?: number; items: PopItem[]; problem?: string | null; onOpen?: () => void;
+function LargeImage({ name, width, buttons: more = [], items, problem, onOpen, children }: {
+  name: string; width?: number; buttons?: BarButton[]; items: PopItem[]; problem?: string | null; onOpen?: () => void;
   children: (enlarge: (image: HTMLImageElement) => void) => ReactNode;
 }) {
   const frame = useRef<HTMLSpanElement>(null);
@@ -173,7 +178,7 @@ function LargeImage({ name, width, items, problem, onOpen, children }: {
   const buttons = [{ label: t("embed.enlarge", "Enlarge"), icon: "expand" as const, run: () => {
     const image = frame.current?.querySelector("img");
     if (image) enlarge(image);
-  } }];
+  } }, ...more];
   return <span ref={frame} className="note-image">
     <MediaFrame name={name} width={width} items={items}
       buttons={onOpen ? [...buttons, { label: t("embed.openFile", "Open file"), icon: "file", run: onOpen }] : buttons}>{children(enlarge)}</MediaFrame>
@@ -235,7 +240,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
   if (!path) return <MissingFile target={size.alt || src} />;
   if (image === null) return <span className="att-pending">{size.alt}</span>;
   if (image === "missing") return <MissingFile target={path} />;
-  return <NoteImage host={host} path={path} mime={image.mime} alt={size.alt}
+  return <NoteImage host={host} path={path} mime={image.mime} link={{ from, target: src, wiki: false }} alt={size.alt}
     width={size.width} height={size.height} className="att-markdown" open={open} />;
 }
 
@@ -593,7 +598,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     return <FileRow host={host} path={found.path} open={open} inApp={found.inApp} />;
   }
   if (!("mime" in found) || found.mime === undefined) return <MissingFile target={target} />;
-  return <NoteImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
+  return <NoteImage host={host} path={found.path} mime={found.mime} link={{ from, target, wiki: true }} alt={label} width={width} height={height}
     className="att-embed" open={open} />;
 }
 

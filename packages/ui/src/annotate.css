@@ -1,0 +1,89 @@
+/* The editors for marks on pictures and PDFs: a window over the whole app. */
+.annotate { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: var(--color-canvas-deep); color: var(--color-text); font-size: var(--type-ui); }
+.annotate[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.annotate::backdrop { background: none; }
+.annotate > header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); padding-top: calc(var(--space-3) + var(--safe-top)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+.annotate > header > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.annotate-button { flex: none; display: grid; place-items: center; width: var(--control-height); height: var(--control-height); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; color: var(--color-text-secondary); box-shadow: none; }
+.annotate-button:hover:not(:disabled) { background: var(--color-surface-3); filter: none; }
+.annotate-button:disabled { opacity: .35; }
+.annotate-zoom { display: flex; align-items: center; }
+.annotate-zoom output { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.annotate-at { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; color: var(--color-text-secondary); }
+.annotate-at input { width: calc(3ch + var(--space-6)); min-height: 0; height: var(--control-height); padding: 0 var(--space-3); text-align: center; font-variant-numeric: tabular-nums; }
+
+.annotate-save, .annotate-card-actions button { padding-inline: var(--space-5); }
+.annotate-body { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.annotate-room { grid-row: 2; position: relative; min-width: 0; min-height: 0; display: grid; }
+.annotate-stage { min-width: 0; min-height: 0; overflow: auto; display: grid; overscroll-behavior: contain; }
+.annotate-sheet { position: relative; margin: auto; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.annotate-sheet[data-tool="text"] { cursor: text; }
+.annotate-sheet > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.annotate-sheet > canvas:first-child { background: repeating-conic-gradient(var(--color-surface-3) 0 25%, var(--color-surface) 0 50%) 0 0 / 16px 16px; }
+.annotate .annotate-text { position: absolute; min-width: 0; min-height: 0; max-width: none; margin: 0; padding: 0; border: 0; border-radius: var(--radius-square); background: none; box-shadow: none; outline: 1px dashed var(--color-text-muted); outline-offset: 2px; font-weight: 600; resize: none; overflow: hidden; white-space: pre; field-sizing: content; }
+.annotate-crop { position: absolute; inset: 0; overflow: hidden; }
+.annotate-crop > div { position: absolute; box-sizing: border-box; border: 2px solid #fff; box-shadow: 0 0 0 1px #0009, 0 0 0 9999px #0B111899; }
+.annotate-crop i { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #0009; }
+.annotate-crop i:nth-child(1) { left: -3px; top: -3px; }
+.annotate-crop i:nth-child(2) { right: -3px; top: -3px; }
+.annotate-crop i:nth-child(3) { left: -3px; bottom: -3px; }
+.annotate-crop i:nth-child(4) { right: -3px; bottom: -3px; }
+
+.annotate-notices { display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-3) 0; }
+.annotate-notices:empty { display: none; }
+.annotate-notices p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); max-width: 760px; margin: 0; padding: var(--pad-notice); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface); }
+.annotate-notices p[data-alert] { border-color: var(--color-danger); }
+.annotate > footer, .annotate-ask { padding: var(--space-3) var(--space-4); padding-bottom: calc(var(--space-3) + var(--safe-bottom)); background: var(--color-surface); border-top: 1px solid var(--color-border); }
+.annotate > footer { display: flex; flex-direction: row-reverse; justify-content: center; align-items: center; gap: var(--space-7); min-height: calc(var(--control-height) + 2 * var(--space-3)); }
+.annotate-ask { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3); }
+.annotate-tools, .annotate-choices, .annotate-row { display: flex; align-items: center; gap: var(--space-2); }
+.annotate-choices { gap: var(--space-5); }
+.annotate-tool { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-height); padding: 0 var(--space-4); border: 0; border-radius: var(--radius-control); background: none; color: var(--color-text-secondary); box-shadow: none; font-weight: 500; }
+.annotate-tool:hover { background: var(--color-surface-3); filter: none; }
+.annotate-tool[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-strong); }
+.annotate-swatch, .annotate-width { flex: none; display: grid; place-items: center; width: var(--control-height); height: var(--control-height); min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; }
+.annotate-swatch::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: var(--swatch); box-shadow: inset 0 0 0 1px #0003, 0 0 0 1px var(--color-border); }
+.annotate-swatch[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-accent-strong); }
+.annotate-swatch:hover, .annotate-width:hover { filter: none; background: var(--color-surface-3); }
+.annotate-width { border-radius: var(--radius-control); color: var(--color-text-secondary); }
+.annotate-width i { width: 20px; border-radius: var(--radius-pill); background: currentColor; }
+.annotate-width[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-strong); }
+
+.annotate-pages { display: grid; justify-items: center; justify-self: center; align-self: start; gap: calc(var(--space-4) * var(--zoom, 1)); padding-block: var(--space-4); min-width: 100%; width: max-content; }
+.annotate-pages:not([data-tool="select"]) { touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.annotate-pages[data-tool="select"] { touch-action: pan-x pan-y; }
+.annotate-pages[data-tool="highlight"] { cursor: text; }
+.annotate-slot { position: relative; }
+.annotate-page { position: relative; background: #fff; color: #111; box-shadow: var(--elevation-panel); }
+.annotate-page > svg, .annotate-live, .annotate-page-picture > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.annotate-page > .annotate-mixed, .annotate-live.annotate-mixed { mix-blend-mode: multiply; }
+.annotate-page > p { position: absolute; inset: 40% var(--space-4) auto; text-align: center; }
+.annotate-bubble { stroke: #0006; stroke-width: .5; }
+
+/* The words of a page, laid over its picture where the PDF library measured them. */
+.annotate-page .textLayer { position: absolute; inset: 0; width: auto !important; height: auto !important; overflow: clip; line-height: 1; letter-spacing: normal; word-spacing: normal; text-align: initial; text-size-adjust: none; -webkit-text-size-adjust: none; transform-origin: 0 0;
+  --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.annotate-page .textLayer :is(span, br) { position: absolute; color: transparent; white-space: pre; transform-origin: 0 0; user-select: inherit; -webkit-user-select: inherit; }
+.annotate-pages[data-tool="select"] .textLayer :is(span, br) { cursor: text; user-select: text; -webkit-user-select: text; }
+.annotate-page .textLayer > :not(.markedContent), .annotate-page .textLayer .markedContent span:not(.markedContent) { --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.annotate-page .textLayer .markedContent { display: contents; }
+.annotate-page .textLayer ::selection { background: #1F6FEB55; color: transparent; }
+
+.annotate-card { position: absolute; inset: var(--space-3) var(--space-3) auto; justify-self: center; display: grid; gap: var(--space-3); width: min(420px, calc(100% - 2 * var(--space-3))); margin: 0 auto; padding: var(--pad-tile); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--elevation-dialog); }
+.annotate-card p { margin: 0; max-height: 30dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.annotate .annotate-card textarea { width: 100%; min-height: 0; resize: vertical; font-family: var(--font-ui); font-size: var(--type-editor); }
+.annotate-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-3); }
+.annotate-card:has([data-annotate="highlight"]) { width: max-content; }
+
+@media (max-width: 900px) {
+  .annotate > header { gap: var(--space-2); padding-inline: var(--space-3); }
+  .annotate-zoom { display: none; }
+  .annotate > footer { flex-direction: column; align-items: stretch; gap: var(--space-2); padding-inline: var(--space-3); }
+  .annotate-choices { justify-content: space-between; gap: var(--space-2); min-height: var(--control-height); }
+  .annotate-choices > .secondary { margin: auto; }
+  .annotate-row { gap: 0; }
+  .annotate-tools { gap: 0; }
+  .annotate-tool { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: var(--space-1); min-height: 52px; padding: 0; font-size: var(--type-label); }
+  .annotate-tool span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 420px) { .annotate-swatch, .annotate-width { width: 38px; } }
