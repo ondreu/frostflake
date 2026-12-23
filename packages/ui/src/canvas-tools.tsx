@@ -24,6 +24,11 @@ const PATHS = {
   trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
   palette: "M12 21a9 9 0 1 1 9-9c0 2.5-2 3.5-3.5 3.5H16a2 2 0 0 0-1.5 3.3A1.4 1.4 0 0 1 12 21z M7.5 11h.01 M10 7.5h.01 M14 7.5h.01 M16.5 11h.01",
   edit: "M4 20l1-4L15 5l3 3L8 19z M13 7l3 3",
+  all: "M4 4h4 M4 4v4 M20 4h-4 M20 4v4 M4 20h4 M4 20v-4 M20 20h-4 M20 20v-4 M9 9h6v6H9z",
+  open: "M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6",
+  copy: "M9 9h11v11H9z M5 15H4V4h11v1",
+  paste: "M8 5H5v16h14V5h-3 M9 3h6v4H9z",
+  cut: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M20 4 8.1 15.9 M14.5 14.5 20 20 M8.1 8.1 12 12",
   focus: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
 } as const;
 
@@ -47,9 +52,9 @@ export function ToolButton({ icon, label, title, onClick, disabled, pressed }: {
   );
 }
 
-/** The names of the color presets "1" to "6", in order. */
-export const PRESET_NAMES = ["Red", "Orange", "Yellow", "Green", "Cyan", "Purple"];
-const PRESET_KEYS = ["red", "orange", "yellow", "green", "cyan", "purple"];
+/** The color presets "1" to "6", in order. */
+export const PRESETS = ["Red", "Orange", "Yellow", "Green", "Cyan", "Purple"]
+  .map((name, index) => ({ value: String(index + 1), label: t(`canvas.color.${name.toLowerCase()}`, name) }));
 
 /** Color swatches: none, then the six presets; the current one is pressed. */
 export function ColorSwatches({ color, onChange }: { color: string | undefined; onChange: (color: string | null) => void }) {
@@ -57,14 +62,10 @@ export function ColorSwatches({ color, onChange }: { color: string | undefined; 
     <div className="canvas-swatches" role="group" aria-label={t("canvas.color", "Color")}>
       <button type="button" className="canvas-swatch none" aria-pressed={!color}
         aria-label={t("canvas.colorNone", "No color")} title={t("canvas.colorNone", "No color")} onClick={() => onChange(null)} />
-      {PRESET_NAMES.map((name, index) => {
-        const value = String(index + 1);
-        const label = t(`canvas.color.${PRESET_KEYS[index]}`, name);
-        return (
-          <button key={value} type="button" className={`canvas-swatch c${value}`} aria-pressed={color === value}
-            aria-label={label} title={label} onClick={() => onChange(value)} />
-        );
-      })}
+      {PRESETS.map(({ value, label }) => (
+        <button key={value} type="button" className={`canvas-swatch c${value}`} aria-pressed={color === value}
+          aria-label={label} title={label} onClick={() => onChange(value)} />
+      ))}
     </div>
   );
 }

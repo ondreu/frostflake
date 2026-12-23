@@ -285,7 +285,7 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
   const [t, f] = [canvas.nodes[0], canvas.nodes[2]];
   assert.equal(facing(t, f), "right");
   assert.equal(facing(f, t), "left");
-  assert.match(edgeGeometry(t, f).path, /^M 200 50 C /);
+  assert.match(edgeGeometry(t, f).path, /^M 200 50 L /);
   assert.ok(edgeGeometry(t, f).path.endsWith("300 50"));
   assert.equal(isCanvas("Maps/Plant.Canvas"), true);
   assert.deepEqual(parseCanvas(""), { nodes: [], edges: [], problems: [] });

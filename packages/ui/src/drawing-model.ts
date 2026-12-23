@@ -281,11 +281,23 @@ export function parseScene(text: string): DrawingScene {
   };
 }
 
+/**
+ * How a new shape is drawn until the person or the file says otherwise:
+ * Excalidraw's own values for architect, solid, bold and round edges.
+ */
+export const DRAWING_DEFAULTS = {
+  currentItemRoughness: 0,
+  currentItemFillStyle: "solid",
+  currentItemStrokeStyle: "solid",
+  currentItemStrokeWidth: 2,
+  currentItemRoundness: "round",
+} as const;
+
 /** What Excalidraw starts from: the file's scene, shown in the app's theme (the file keeps its own theme). */
 export function initialScene(scene: DrawingScene, theme: "light" | "dark") {
   return {
     elements: scene.elements,
-    appState: { ...scene.appState, theme },
+    appState: { ...DRAWING_DEFAULTS, ...scene.appState, theme },
     files: scene.files,
     scrollToContent: true as const,
   };
