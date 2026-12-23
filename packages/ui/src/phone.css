@@ -114,6 +114,18 @@
   .phone-shell .phone-doc .doc-scroll { position: relative; min-height: 0; padding: 0 var(--space-5) calc(var(--toolbar-h, 0px) + var(--space-8) + var(--keyboard-inset, 0px)); }
   .phone-shell .phone-doc .doc-scroll > .doc-inner { position: static; }
   .phone-shell .phone-doc :is(.canvas-view, .drawing-editor) { inset: 0; }
+  /* A table has the whole width as well; its name stands in the bar above it. */
+  .phone-shell .phone-doc .doc-scroll:has(.grid-view, .workbook-view) { padding: 0; overflow: hidden; }
+  .phone-shell .phone-doc .doc-inner > section:has(> .grid-view) > :not(.grid-view, [role="alert"]) { display: none; }
+  .phone-shell .phone-doc :is(.grid-view, .workbook-view) { position: absolute; inset: 0 0 var(--keyboard-inset, 0px); height: auto; }
+  .phone-shell .phone-doc .workbook-title { padding-inline: var(--space-5) var(--space-3); }
+  /* So do a drawing's tools: two rows from edge to edge, right above the app's bar. */
+  .phone-doc .drawing-canvas .excalidraw--mobile .App-bottom-bar { margin: 0 !important; /* its own is an inline style */ }
+  .phone-doc .drawing-canvas .excalidraw--mobile .App-bottom-bar > .Island { border-radius: 0; border-inline: 0; }
+  .phone-doc .drawing-canvas .excalidraw--mobile .FixedSideContainer_side_top { bottom: 60px; }
+  .phone-doc .drawing-canvas .excalidraw--mobile .FixedSideContainer_side_top :is(section, section > .Stack, .App-toolbar-container) { display: flex; width: 100%; }
+  .phone-doc .drawing-canvas .excalidraw--mobile .App-toolbar--mobile { flex: 1; width: 100%; max-width: none; margin-inline: 0; border-radius: 0; border-inline: 0; }
+  .phone-doc .drawing-canvas .excalidraw--mobile .App-toolbar--mobile > .Stack { display: flex; justify-content: space-around; }
   .phone-shell .phone-bar {
     flex: none; display: flex; align-items: center; justify-content: space-around; gap: var(--space-1);
     margin: var(--space-2) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom)); height: 64px; padding: 0 var(--space-2);
