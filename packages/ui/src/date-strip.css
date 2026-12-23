@@ -15,7 +15,7 @@
 .date-strip[data-dragging] { cursor: grabbing; user-select: none; }
 .date-strip-day {
   position: relative; flex: none; display: grid; gap: 0; align-content: center; justify-items: center;
-  min-width: var(--target-touch); height: 40px; padding: 0 var(--space-1) 4px; border: 0;
+  min-width: var(--target-touch); height: 40px; padding: 0 var(--space-1) var(--space-2); border: 0;
   border-radius: var(--radius-control); background: transparent; color: var(--muted); cursor: pointer;
 }
 .date-strip-day .ds-weekday { font-size: var(--type-label); text-transform: uppercase; letter-spacing: .06em; line-height: 1.2; }
