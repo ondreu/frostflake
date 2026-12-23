@@ -6,7 +6,7 @@
 #
 #   scripts/web_checks.sh [--browser chromium|firefox|webkit]
 #
-# CI splits the stages over parallel jobs with --ci-part=build|spike|rest1|rest2.
+# CI splits the stages over parallel jobs with --ci-part=build|spike|rest1|rest2|rest3.
 # Every stage still runs, exactly once; without --ci-part the whole script runs
 # in sequence (the local gate and the default CI invocation stay unchanged).
 set -euo pipefail
@@ -64,7 +64,7 @@ rest1() {
   node scripts/web_fresh_note.mjs "$@"
   node scripts/web_sync.mjs target/debug "$@"
   node scripts/web_sync.mjs target/debug --store indexeddb "$@"
-  # The note editor, blocks and tasks: here because rest2 runs close to its 30-minute limit.
+  # The note editor, blocks and tasks: here to keep the parts about as long as each other.
   node scripts/web_import.mjs "$@"
   node scripts/web_import.mjs --store indexeddb "$@"
   node scripts/web_run9_empty_probe.mjs --runs 6 "$@"
@@ -128,6 +128,10 @@ rest2() {
   node scripts/web_objects_probe.mjs
   node scripts/web_cells_probe.mjs
   node scripts/web_object_open_probe.mjs
+}
+
+# Half of what rest2 was: together they ran into the job's 30-minute limit (December 23).
+rest3() {
   node scripts/web_error_detail_probe.mjs
   node scripts/web_ai_surfaces_probe.mjs "$@"
   node scripts/web_ai_chat_probe.mjs "$@"
@@ -166,10 +170,11 @@ rest2() {
 }
 
 case "$part" in
-  all)   build; spike "$@"; rest1 "$@"; rest2 "$@" ;;
+  all)   build; spike "$@"; rest1 "$@"; rest2 "$@"; rest3 "$@" ;;
   build) build ;;
   spike) spike "$@" ;;
   rest1) rest1 "$@" ;;
   rest2) rest2 "$@" ;;
+  rest3) rest3 "$@" ;;
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
