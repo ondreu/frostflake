@@ -231,7 +231,7 @@ test("done tasks move to an archive, one note or all, and nothing is lost on the
   const a = await agent();
   const one = await a.wrote("move_done_tasks", { from: "Plan", to: "Archive" });
   assert.equal(one.change.ask, undefined, "one note is not a bulk change");
-  assert.match(one.result, /1 moved/);
+  assert.match(one.result, /1 moved to Archive\.md/);
   assert.equal(await a.text("Plan.md"), PLAN.replace("- [x] done task #task\n  its detail\n", ""));
   assert.match(await a.text("Archive.md"), /- \[x\] done task #task\n {2}its detail\n/);
   const archive = await a.text("Archive.md");
@@ -327,7 +327,7 @@ test("folders, properties and types go through the host's preview, apply and und
   const base = await agent();
   const host: Host = { ...base.host,
     planFolder: async (action) => action.kind === "move" && action.path === "Projects"
-      ? { action, from: "Projects", to: action.new_path, entries: [{ path: "Projects/One.md", revision: "1" }], links: [], problems: [], collisions: action.new_path === "Templates" ? ["Templates"] : [], revision: "r" }
+      ? { action, from: "Projects", to: action.new_path, entries: [{ path: "Projects", revision: null }, { path: "Projects/One.md", revision: "1" }], links: [], problems: [], collisions: action.new_path === "Templates" ? ["Templates"] : [], revision: "r" }
       : { action, from: "", to: "", entries: [], links: [], problems: [], collisions: [], revision: "r" },
     moveFolder: async (plan) => { calls.push(`move ${plan.from} ${plan.to}`); return { id: "f1", from: plan.from, to: plan.to }; },
     undoFolder: async (id) => { calls.push(`undo ${id}`); return { id, from: "", to: "" }; },
@@ -344,6 +344,8 @@ test("folders, properties and types go through the host's preview, apply and und
   const renamed = await base.wrote("rename_property", { from: "status", to: "state" });
   const typed = await base.wrote("change_note_type", { path: "Projects/Two", type: "Book" });
   assert.equal(moved.change.ask, true);
+  assert.match(moved.change.preview.after, /^1 file in Work\/Projects$/);
+  assert.equal(renamed.change.noOpen, true, "a rename over many files opens none of them");
   assert.equal(renamed.change.ask, true);
   assert.match(typed.result, /It is at Books\/Two\.md/);
   for (const card of [moved, renamed, typed]) await card.undo!();

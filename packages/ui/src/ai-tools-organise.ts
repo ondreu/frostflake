@@ -17,7 +17,7 @@ async function renameTag(host: NoteHost, args: Record<string, unknown>): Promise
   needs(paths.length, `No note has the tag #${from}.`);
   const skipped = plan.skipped.map((item) => `${item.path} (${item.reason})`);
   return {
-    id: changeId(), title: `Rename #${from} to #${to} in ${count(paths.length, "note")}`, ask: true, reversible: true, also: paths,
+    id: changeId(), title: `Rename #${from} to #${to} in ${count(paths.length, "note")}`, ask: true, noOpen: true, reversible: true, also: paths,
     preview: { path: paths[0], before: `#${from}`, after: `#${to} in:\n${names(paths)}${skipped.length ? `\nLeft as they are:\n${names(skipped)}` : ""}` },
     said: () => skipped.length ? `Left as they are: ${skipped.join(", ")}` : "",
     async apply() {
@@ -48,7 +48,7 @@ async function renameProperty(host: NoteHost, args: Record<string, unknown>): Pr
   needs(paths.length, `Nothing uses the property “${key}”.`);
   const notices = plan.notices.map((notice) => [notice.path ?? notice.name, notice.code].filter(Boolean).join(": "));
   return {
-    id: changeId(), title: `Rename the property ${key} to ${to} in ${count(paths.length, "file")}`, ask: true, reversible: !!host.undoBulkChange, also: paths,
+    id: changeId(), title: `Rename the property ${key} to ${to} in ${count(paths.length, "file")}`, ask: true, noOpen: true, reversible: !!host.undoBulkChange, also: paths,
     preview: { path: paths[0], before: key, after: `${to} in:\n${names(paths)}${notices.length ? `\nTo look at:\n${names(notices)}` : ""}` },
     said: () => notices.length ? `To look at: ${notices.join(", ")}` : "",
     async apply() {
@@ -63,15 +63,21 @@ async function moveFolder(host: NoteHost, args: Record<string, unknown>): Promis
   const path = trim(args.path), target = trim(args.new_path);
   needs(path && target, "Give the folder's path now and its new whole path.");
   needs(path !== target, "That is where the folder is now.");
-  const plan = await core(host.planFolder!({ kind: "move", path, new_path: target }));
+  const plan = await core(host.planFolder!({ kind: "move", path, new_path: target })).catch((error: Error) => {
+    const into = target.split("/").slice(0, -1).join("/");
+    throw /destination parent is missing/i.test(error.message)
+      ? new Error(`There is no folder “${into}” to move “${path}” into; a folder moves only into one that exists.`) : error;
+  });
   needs(!plan.collisions.length, `Something is already there: ${plan.collisions.slice(0, 10).join(", ")}`);
   needs(plan.entries.length, `There is no folder “${path}”.`);
   const links = [...new Set(plan.links.map((link) => link.path))];
   const stuck = [...new Set(plan.problems.map((item) => `${item.path} (${item.reason})`))];
+  // The plan lists folders too; the card counts and names what is in them.
+  const files = plan.entries.filter((entry) => entry.revision !== null).map((entry) => entry.path);
   return {
     id: changeId(), title: `Move the folder ${path} to ${target}`, ask: true, noOpen: true, reversible: !!host.undoFolder, also: links,
-    preview: { path, before: names(plan.entries.map((entry) => entry.path)), after: [
-      `${count(plan.entries.length, "file")} in ${target}`,
+    preview: { path, before: names(files), after: [
+      `${count(files.length, "file")} in ${target}`,
       ...(links.length ? [`Links updated in:\n${names(links)}`] : []),
       ...(stuck.length ? [`Links that cannot be updated:\n${names(stuck)}`] : []),
     ].join("\n") },

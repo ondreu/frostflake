@@ -193,12 +193,14 @@ async function createBase(host: NoteHost, args: Record<string, unknown>): Promis
   const source = await core(composeBase(host, { kind: kind ?? "table", name: "Table", baseFilters: { and: ['file.ext == "md"', ...filtersOf(args.filters)] },
     order: order?.length ? order : ["file.name"], ...(sort ? { sort } : {}), ...(groupBy ? { groupBy } : {}) }));
   const result = await checked(host, source);
+  const preview = { path, before: "", after: `${source}\n# ${result.total} notes match` };
   return {
     id: changeId(), title: `Create ${path}`, reversible: !!host.deleteNote, creates: true,
-    preview: { path, before: "", after: `${source}\n# ${result.total} notes match` },
-    said: () => `It is at ${path} and lists ${result.total} notes.`,
+    preview, said: () => `It is at ${preview.path} and lists ${result.total} notes.`,
     async apply() {
+      // A notebook of objects may keep its bases in a folder of its own.
       const saved = await host.createBaseFile!({ path, source });
+      preview.path = saved.path;
       return removeCreated(host, saved.path, saved.revision);
     },
   };

@@ -59,7 +59,7 @@ async function moveDoneTasks(host: NoteHost, args: Record<string, unknown>): Pro
     const templates = (await host.listTemplates?.().catch(() => null))?.templates_folder;
     const done = (await core(host.listTasks!({ globalFilter: filter }))).filter((task) => task.status === "done" && !task.object);
     sources = [...new Set(done.map((task) => task.path))].filter((path) => path !== target && !(templates && path.startsWith(`${templates}/`)));
-    needs(sources.length, "There are no done tasks to move.");
+    needs(sources.length, `There are no done tasks to move.${filter ? ` Only checkboxes tagged ${filter} count here; set every_checkbox to take every ticked box.` : ""}`);
   }
   const archive: Snapshot | null = found[0] ? await host.readNote(found[0]) : null;
   let gathered = archive?.source ?? "";
@@ -76,10 +76,11 @@ async function moveDoneTasks(host: NoteHost, args: Record<string, unknown>): Pro
   }
   const stays = kept ? ` ${kept} done ${kept === 1 ? "task stays" : "tasks stay"} with an open task under or over ${kept === 1 ? "it" : "them"}.` : "";
   needs(moved, `There are no done tasks to move.${stays}`);
-  const title = `Move ${moved} done ${moved === 1 ? "task" : "tasks"} to ${target}`;
-  const preview = { path: target, before: `From ${changed.map((note) => note.path).join(", ")}`,
-    after: `${changedLines(archive?.source ?? "", gathered).after}${stays ? `\n${stays.trim()}` : ""}` };
-  const said = () => `${moved} moved.${stays}`;
+  // Where a new note lands is the vault's choice, so its title promises a name, not a path.
+  const title = `Move ${moved} done ${moved === 1 ? "task" : "tasks"} to ${archive ? target : `a new note “${target.split("/").pop()!.replace(/\.md$/i, "")}”`}`;
+  const preview = { path: target, before: "",
+    after: `From ${changed.map((note) => note.path).join(", ")}:\n${changedLines(archive?.source ?? "", gathered).after}${stays ? `\n${stays.trim()}` : ""}` };
+  const said = () => `${moved} moved to ${preview.path}.${stays}`;
   // Many notes at once is asked about in every mode.
   const bulk = !str(args.from).trim() && changed.length > 1 ? { ask: true } : {};
   if (archive) {
@@ -209,7 +210,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
       const preview = { path: `the daily note for ${day}`, before: "", after: `A new daily note for ${day}` };
       return {
         id: changeId(), title: `Create the daily note for ${day}`, preview, reversible: !!host.deleteNote, creates: true,
-        said: () => `It is ${preview.path}.`,
+        said: () => `It is at ${preview.path}.`,
         async apply() {
           const made = await core(host.dailyNote!(day, daily));
           preview.path = made.path;
@@ -224,7 +225,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
       const preview = { path: "the Inbox", before: "", after: [title, str(args.body), tags.map((tag) => `#${tag}`).join(" ")].filter(Boolean).join("\n") };
       return {
         id: changeId(), title: `Put “${title}” in the Inbox`, preview, reversible: !!host.deleteNote, creates: true,
-        said: () => `It is ${preview.path}.`,
+        said: () => `It is at ${preview.path}.`,
         async apply() {
           const made = await core(host.captureNote!({ title, body: str(args.body), source: "agent", ...(tags.length ? { tags } : {}) }));
           preview.path = made.path;
