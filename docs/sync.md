@@ -1,7 +1,7 @@
 # Sync design
 
 Status: revised December 6, 2026, after Iris's review of the first draft.
-It refines section 14 of the [design draft](design-draft.md) into something
+It refines section 14 of the design draft into something
 we can build and test step by step. Nothing here is implemented except the
 three-way merge (`pkm_core::merge`). Changes from the first draft are listed
 at the end.
@@ -9,7 +9,7 @@ at the end.
 ## Goals and limits
 
 - One vault on several devices: Linux and Windows desktop, Android, web, and
-  the NAS endpoint that Hermes uses through MCP. A small saved edit shows up
+  the server host endpoint that Hermes uses through MCP. A small saved edit shows up
   on a second active client within two seconds on a stable connection.
 - The server stores encrypted versions and never sees note text, file names,
   or paths (E2EE is the default for new vaults). It cannot merge; endpoints
@@ -142,13 +142,13 @@ the state directory. Every other writer goes through that owner:
 
 - **Desktop, Android, web.** The app process owns the replica; its core
   writes notify the sync client with the new revision.
-- **NAS endpoint for Hermes.** `pkm-mcp --http` embeds the sync client: one
+- **server host endpoint for Hermes.** `pkm-mcp --http` embeds the sync client: one
   process runs the sync loop and serves MCP, so tool calls always see the
   current replica and MCP writes enter the outgoing queue at once. `pkm-mcp`
   over stdio catches up at start and before read tools (bounded), and pushes
-  after each write; an explicit `sync_now` tool covers idle sessions. The NAS
+  after each write; an explicit `sync_now` tool covers idle sessions. The server host
   endpoint holds the vault key, so it is a trusted endpoint that the user
-  authorizes explicitly: a compromised NAS exposes plaintext, while the sync
+  authorizes explicitly: a compromised server host exposes plaintext, while the sync
   server still sees only ciphertext, and MCP's folder scopes and audit remain
   the access boundary for agents.
 
@@ -660,7 +660,7 @@ the UI, or retire keys. Its tests are:
 4. `pkm-mcp` embedding the client, desktop integration (status and conflict
    list), then web and Android.
 5. Latency check: a small edit visible on the second client within two
-   seconds, locally and between the X13 and the NAS.
+   seconds, locally and between the laptop and the server host.
 
 ## Failure modes to test, in order
 
@@ -720,7 +720,7 @@ disk lost acknowledged writes, has a shorter or different history than its
 devices saw. Sequences alone cannot show this once other devices push
 again, so every pull names the newest version the client knows the server
 stored (`at` and `at_seq`). That includes the client's own accepted
-pushes: the December 6 power-cut run on the X13 showed a server losing
+pushes: the December 6 power-cut run on the laptop showed a server losing
 pushes it had just acknowledged to a client that was killed before pulling
 anything after them, which then believed it was in sync while the other
 device never got its edits (test `a_lost_acknowledged_push_is_sent_again`). On `rewound`, the client rebuilds its state from the heads. A head whose
@@ -731,7 +731,7 @@ newer copy that device sent again after its own rewind) and is applied like
 any remote version: merged into local edits, or taken when there are none.
 Pushing local bytes over every head, as the first version did, let a device
 that had only pulled a note send its older copy over the author's newer one
-(the second X13 power-cut run lost appended lines this way; test
+(the second the laptop power-cut run lost appended lines this way; test
 `after_a_rewind_appended_lines_are_neither_lost_nor_doubled`, both orders).
 When this device pushed the lost version itself and the head is news, its
 bytes also pend as a `no_base` record, never dropped. `merge3` keeps only
@@ -850,7 +850,7 @@ private file instead of printing it.
   may do. A replica that pulled but never pushed would diverge as soon as
   the vault is edited outside the core, so the owner always pushes local
   changes. (Iris suggested pull-only without `--allow-write`. Decided on
-  December 6 with the user: always push; nothing edits the NAS vault
+  December 6 with the user: always push; nothing edits the server host vault
   directly today, but pushing is the safer default if that changes.)
 - A sync thread runs a round at start (in the background: tools serve the
   local replica at once), about 0.5 s after an MCP write, on each server
@@ -866,7 +866,7 @@ private file instead of printing it.
   stays the gate; a result warns when the write is only local, loudly when
   sync stopped or the server rewound.
 - Folder scopes are an MCP boundary, not a filesystem one: a replica holds
-  every note. The NAS endpoint is trusted. Keys and tokens never appear in
+  every note. The server host endpoint is trusted. Keys and tokens never appear in
   `sync_status`, errors, or logs.
 - Audit: each applied remote version is audited with kind `sync` so the log
   shows what sync changed; the log grows with every pull, which is

@@ -27,7 +27,7 @@ What this means, plainly:
   and connection metadata but no notes.
 - **A change needs a path of meetings.** If the phone is only online by day
   and the laptop only at night, they sync only when some device meets
-  both. An always-on device the user already has (the NAS, a home
+  both. An always-on device the user already has (the server host, a home
   desktop) can run as an ordinary peer that is simply online more often.
   The protocol treats it like any other device, but in practice it is the
   one that makes sync timely, and it holds a full copy of the vault.
@@ -44,7 +44,7 @@ What this means, plainly:
   integration: Markdown-aware merges, conflict copies the editor
   understands, pairing by QR, and one app, with no separate tool to
   install and configure.
-- **Not every device is equal.** Desktops and a NAS can be online all the
+- **Not every device is equal.** Desktops and a server host can be online all the
   time. Android syncs while the app is open (or with a visible background
   notification). The web app syncs only while its tab is open, by
   connecting out to one of the user's devices.
@@ -143,7 +143,7 @@ points, adopted unless noted:
   cannot add an attacker while it is being removed. Additions it made
   before anyone removed it stay, and the device map shows who added each
   device so the user can remove those as well.
-- **Roles differ by platform.** Desktop and NAS are full peers; Android is
+- **Roles differ by platform.** Desktop and server host are full peers; Android is
   an occasional peer (Doze, background limits; a foreground service is a
   visible trade-off; push would need Google's servers); a web tab is an
   outbound-only client while open. The merge rules are the same everywhere,
@@ -155,7 +155,7 @@ points, adopted unless noted:
   durability, scale, web and Android interruptions, and security. No QUIC
   work until groups 1 to 9 pass.
 - **Wording.** "No server at all" overstates it: a relay, hole-punching
-  helpers, and the web app's host are servers, and an always-on NAS peer
+  helpers, and the web app's host are servers, and an always-on server host peer
   holds a vault copy. The accurate promise: no server stores the vault;
   optional relays see only encrypted traffic and connection metadata (IP
   addresses, timing, sizes). With the relay off, devices behind different
@@ -347,8 +347,8 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   address is used too. Android may drop broadcasts it receives; one
   direction is enough for syncing, and a newcomer finds a pairing member by
   a call the member answers directly. The
-  browser cannot listen and will use the internet path. On the X13 and the
-  NAS (Iris, December 6) broadcast arrived in one direction only, likely a
+  browser cannot listen and will use the internet path. On the laptop and the
+  server host (Iris, December 6) broadcast arrived in one direction only, likely a
   host firewall; one direction is enough, because the side that hears
   dials. `--announce HOST:PORT` sends to a known host instead.
 - The internet path (`crates/pkm-mesh-iroh`, December 6): iroh 1.6 with
@@ -382,7 +382,7 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   then dials the members not met there, each on its own thread; one that
   does not answer is tried less often, up to every five minutes. The
   membership check of every session is unchanged. `pkm-mcp --mesh` has no
-  setting for it yet, so an always-on NAS still serves the local network only.
+  setting for it yet, so an always-on server host still serves the local network only.
 - The relay's link (`https://HOST/#token=…`) is the file `relay` in the
   device's private state folder (0600), never in `mesh.json`, status or
   logs. The app shows the host and how the relay answers. Each device gets
@@ -518,8 +518,8 @@ narrowed the first wording, which claimed it unconditionally.
   - No 0-RTT or resumed session carries notes before a full membership
     exchange.
   - A relay that only forwards bytes cannot break this. Anything that
-    stores and later serves notes (an always-on NAS replica) is a peer and
-    follows the same rules; a stale NAS roster could otherwise leak notes.
+    stores and later serves notes (an always-on server host replica) is a peer and
+    follows the same rules; a stale server host roster could otherwise leak notes.
   - A connection that drops during membership sends no notes.
 - What stays out of reach of any design: notes the removed device already
   holds, and notes written by a device that had not yet heard of the
@@ -561,7 +561,7 @@ of the user's devices. The settings file is JSON, outside the vault:
 
 ```json
 {"state": "/private/nas.mesh", "listen": "0.0.0.0:7420",
- "peers": ["192.168.1.20:7420"], "discover": 7421, "interval": 30}
+ "peers": ["192.0.2.20:7420"], "discover": 7421, "interval": 30}
 ```
 
 `state` is the device's private folder (from `pkm-mesh create` or `join`;
@@ -623,7 +623,7 @@ reads content.
 ## Proposal: a hub on one of the user's devices
 
 Keep the protocol and run the server role inside one device, the **hub**:
-the always-on device if the user has one (NAS, home desktop), otherwise the
+the always-on device if the user has one (server host, home desktop), otherwise the
 device the user picks (usually the desktop). The hub embeds the same store
 as `pkm-sync-server` (`crates/pkm-sync-server` as a library) next to its own
 replica, and the other devices sync with it exactly as with a server. Only
@@ -696,7 +696,7 @@ also applies to servers.
 
 ## Phases
 
-1. **Hub over the existing HTTP API on the LAN.** The desktop (or a NAS
+1. **Hub over the existing HTTP API on the LAN.** The desktop (or a server host
    service) runs the store and serves it on the local network; devices
    connect by address. Tests: the existing engine tests plus a hub restart
    and a hub that loses its store.
@@ -732,7 +732,7 @@ part of the design now.
   off. Edits stay local and queued, and the UI says "hub offline".
   Device-to-device sync stays a later step.
 - **The hub is a service.** On Linux and Windows it runs in the background
-  with the UI closed; on the NAS it is a container. A desktop that sleeps is
+  with the UI closed; on the server host it is a container. A desktop that sleeps is
   not an always-on hub. The hub's own vault is an ordinary client of its
   own store, not a special code path.
 - **Hub moves need an epoch.** Pin the hub's public key and a hub epoch;
@@ -741,7 +741,7 @@ part of the design now.
   Tests: a restored store, a replaced hub device, an old hub returning with
   stale state, two devices edited while the hub was off, conflict copies
   after a move.
-- **Headless approval.** A NAS has no screen: approve a new device from an
+- **Headless approval.** A server host has no screen: approve a new device from an
   already-paired device, an authenticated admin page, or a CLI command.
 - **Transport.** iroh for the first spike; libp2p only if iroh disappoints
   on Android, NAT, or relays; WebRTC only for browsers. The HTTP API does

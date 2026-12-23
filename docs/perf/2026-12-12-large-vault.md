@@ -2,7 +2,7 @@
 
 Priority 4 of `plan.md` ("large-vault speed (10,000+ notes)"). All numbers
 are release builds through the shared core (`pkm-vault-fs`), measured on
-the Bazzite bench desktop (Ryzen 5 5500, 31 GiB) over a generated vault.
+the build desktop bench desktop (Ryzen 5 5500, 31 GiB) over a generated vault.
 Targets used for judging: open < 3 s, search < 200 ms, save < 50 ms,
 rename < 2 s.
 

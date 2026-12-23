@@ -5,7 +5,7 @@ fenced code blocks inside notes. Markdown tables hold no formulas; a
 `%% … %%` in a Markdown cell is plain text. The user decision of December 14
 removed the old `value %% =FORMULA %%` Markdown cell storage, its
 recalculation path and the `recalculateTable` bindings, with no backwards
-compatibility. `pkm-formula` stays as the one engine ([design](docs/design/flows/tables.md)).
+compatibility. `pkm-formula` stays as the one engine ([design](design/flows/tables.md)).
 
 ## Storage and display
 

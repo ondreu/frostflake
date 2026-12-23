@@ -288,7 +288,7 @@ user installed it separately. No code is written by this doc.
 - No tokens in config files for the stdio path (the process *is*
   the credential boundary; scopes are argv, enforced server-side).
 - Loopback HTTP still exists (§3) for long-running agents on other
-  hosts (e.g. Hermes on the NAS today) — unchanged, and listed in
+  hosts (e.g. Hermes on the server host today) — unchanged, and listed in
   the same panel as "existing token clients" with revoke.
 
 Deliverable of phase 1: a user on any OS reaches a working,

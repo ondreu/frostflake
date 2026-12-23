@@ -2,9 +2,9 @@
 
 `pkm-mcp` serves the same tools over stdio and Streamable HTTP. Use stdio
 when the agent can start the binary itself, locally or over SSH. Use HTTP
-when a long-running agent on another host, such as Hermes on the NAS, needs
+when a long-running agent on another host, such as Hermes on the server host, needs
 the vault. This guide describes the HTTP setup that Iris recommended for the
-NAS. Every example uses a synthetic vault and placeholder names.
+server host. Every example uses a synthetic vault and placeholder names.
 
 ## Shape
 
