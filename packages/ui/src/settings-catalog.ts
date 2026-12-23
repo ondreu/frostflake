@@ -68,6 +68,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "editor", label: t("properties.placement", "Properties placement"), words: "frontmatter metadata yaml" },
   { page: "editor", label: t("settings.relativeDates", "Relative dates"), words: "today yesterday" },
   { page: "editor", label: t("settings.spellcheck", "Check spelling"), words: "spellcheck dictionary typos" },
+  { page: "editor", label: t("settings.canvasWheel", "Mouse wheel on a canvas"), words: "zoom scroll pan trackpad" },
   { page: "files", label: t("settings.attachmentFolder", "Attachment folder"), words: "images pictures paste upload" },
   { page: "files", label: t("settings.excalidrawFolder", "Excalidraw folder"), words: "drawings sketches" },
   { page: "inbox", label: t("settings.inbox.show", "Show the inbox"), words: "capture hide" },
@@ -152,6 +153,12 @@ export const SHORTCUTS: readonly { name: string; keys: readonly { label: string;
     { label: t("settings.keys.redo", "Redo"), combo: "Mod Shift Z" },
     { label: t("settings.keys.indent", "Indent a list item"), combo: "Tab" },
     { label: t("settings.keys.outdent", "Move a list item out"), combo: "Shift Tab" },
+  ] },
+  { name: t("settings.keys.canvas", "Canvas"), keys: [
+    { label: t("settings.keys.copy", "Copy"), combo: "Mod C" },
+    { label: t("settings.keys.cut", "Cut"), combo: "Mod X" },
+    { label: t("settings.keys.paste", "Paste"), combo: "Mod V" },
+    { label: t("settings.keys.selectAll", "Select all"), combo: "Mod A" },
   ] },
   { name: t("settings.keys.files", "File list"), keys: [
     { label: t("settings.keys.rename", "Rename"), combo: "F2" },

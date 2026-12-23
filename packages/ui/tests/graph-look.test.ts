@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_LOOK, colorSlots, fitCamera, keepPlace, forcesOf, groupOf, readLook, roomForNames, zoomAt } from "../src/graph-look.ts";
+import { DEFAULT_LOOK, colorSlots, fitCamera, keepPlace, forcesOf, groupOf, namesAt, noteAt, readLook, roomForNames, withoutLinks, zoomAt } from "../src/graph-look.ts";
 import { createSimulation } from "../src/graph-force.ts";
 
 test("a saved look is read back, and a damaged one falls back to the usual", () => {
@@ -91,4 +91,25 @@ test("a stage that changes size leaves every note where it was on the screen", (
       .map((value) => Math.round(value * 1000) / 1000);
   };
   assert.deepEqual(onScreen(keepPlace(camera, was, now), now), onScreen(camera, was));
+});
+
+test("a note is pointed at on itself, not from far off, and a finger has more room", () => {
+  const notes = [{ x: 0, y: 0, degree: 1 }, { x: 40, y: 0, degree: 1 }];
+  // Hundreds of notes seen whole: one pixel is about two units.
+  const at = (x: number, finger = false) => noteAt(notes, { x, y: 0 }, DEFAULT_LOOK, 2, finger);
+  assert.equal(at(8), 0);
+  assert.equal(at(-20), null, "10 pixels beside a note is not on it");
+  assert.equal(at(-20, true), 0);
+  assert.equal(at(22, true), 1, "the nearer of two within reach");
+});
+
+test("names wait until the graph is zoomed in", () => {
+  assert.equal(namesAt(0.5), 0);
+  assert.ok(namesAt(0.95) > 0 && namesAt(0.95) < 1);
+  assert.equal(namesAt(1.2), 1);
+});
+
+test("similar but not linked leaves out pairs that link either way", () => {
+  const pairs = [{ source: 0, target: 1 }, { source: 2, target: 1 }, { source: 0, target: 2 }];
+  assert.deepEqual(withoutLinks(pairs, [{ source: 1, target: 0 }, { source: 2, target: 1 }]), [{ source: 0, target: 2 }]);
 });
