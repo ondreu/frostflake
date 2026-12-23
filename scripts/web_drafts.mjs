@@ -486,6 +486,86 @@ async function openedTwice(page) {
   await page.waitForFunction(() => window.pkmSpike);
 }
 
+// (8) As (7), but the file changes elsewhere once the first open saved the draft, and the second open reads that.
+async function openedTwiceAndChanged(page) {
+  const path = "Data/Twice changed.md";
+  await putExternal(page, path, encode("First.\n\nSecond.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate(async (path) => {
+    const { host } = window.pkmSpike;
+    const note = await host.readNote(path);
+    await host.putDraft({ path, baseRevision: note.revision, baseText: note.source, text: "First. DRAFT\n\nSecond.\n", time: Date.now() });
+    const { editNote, clearDraft, getDraft } = host;
+    // The open of the note asks for the draft first, the editor second: here only the open puts it back.
+    let asks = 0;
+    host.getDraft = async (asked) => asked === path && ++asks === 2 ? null : getDraft.call(host, asked);
+    const secondShown = new Promise((done) => { window.secondShown = done; });
+    host.editNote = async (request) => {
+      const saved = await editNote.call(host, request);
+      if (request.path === path && !window.changed) {
+        window.changed = true;
+        await editNote.call(host, { path, revision: saved.revision, patches: [{ startByte: 21, endByte: 22, replacement: " elsewhere.\n" }] });
+      }
+      return saved;
+    };
+    host.clearDraft = async (asked) => { await secondShown; return clearDraft.call(host, asked); };
+    window.shown = [];
+    const look = setInterval(() => {
+      const text = document.querySelector(".preview .ProseMirror")?.textContent ?? "";
+      if (window.shown.at(-1) !== text) window.shown.push(text);
+    }, 10);
+    setTimeout(() => clearInterval(look), 6000);
+  }, path);
+  await openNote(page, path);
+  await page.waitForFunction(() => window.changed);
+  await openNote(page, path);
+  await page.locator(".preview .ProseMirror", { hasText: "elsewhere" }).waitFor();
+  await page.evaluate(() => window.secondShown());
+  await page.waitForTimeout(1500);
+  const held = (await bytesOf(page, path)).toString("utf8");
+  assert.match(held, /DRAFT[^]*elsewhere/, `the file holds both changes: ${held}`);
+  const shown = await page.locator(".preview .ProseMirror").textContent();
+  assert.match(shown, /DRAFT[^]*elsewhere/, `the window shows what the file holds: ${shown}`);
+  const seen = await page.evaluate(() => window.shown);
+  const first = seen.findIndex((text) => text.includes("elsewhere"));
+  assert.ok(first >= 0 && seen.slice(first).every((text) => text.includes("elsewhere")), `the older text never comes back: ${JSON.stringify(seen)}`);
+  report.checks.push({ case: "opened-twice-changed" });
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+}
+
+// (9) Typing goes on while a restored draft is taken over: until the file holds it, the draft store does.
+async function typedWhileRestored(page) {
+  const path = "Data/Typed while restored.md";
+  await putExternal(page, path, encode("First.\n\nSecond.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate(async (path) => {
+    const { host } = window.pkmSpike;
+    const note = await host.readNote(path);
+    await host.putDraft({ path, baseRevision: note.revision, baseText: note.source, text: "First. DRAFT\n\nSecond.\n", time: Date.now() });
+    const { blocks, editNote } = host;
+    // A save of what is typed never ends, as when the app is closed before it.
+    host.editNote = (request) => request.path === path && request.patches.some((patch) => patch.replacement.includes("TYPED"))
+      ? new Promise(() => undefined) : editNote.call(host, request);
+    host.blocks = async (source) => { if (source.includes("DRAFT")) await new Promise((done) => setTimeout(done, 1200)); return blocks.call(host, source); };
+  }, path);
+  await openNote(page, path);
+  await typeAtEndOf(page, "Second.", " TYPED");
+  await page.waitForTimeout(3000);
+  // Asked before the page is left: a crash writes nothing more.
+  const draft = await page.evaluate((path) => window.pkmSpike.host.getDraft(path), path);
+  assert.match(draft?.text ?? "", /TYPED/, `the draft holds what was typed: ${JSON.stringify(draft)}`);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  await waitForBytes(page, path, encode("First. DRAFT\n\nSecond. TYPED\n"), "the draft and what was typed, after the app was closed");
+  report.checks.push({ case: "typed-while-restored" });
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+}
+
 const { server, url } = await serve();
 let browser;
 try {
@@ -499,7 +579,9 @@ try {
   } else if (options["enter-lines-only"]) {
     await shortEnterLines(page);
   } else if (options["twice-only"]) {
-    await openedTwice(page);
+    const failed = [];
+    for (const check of [openedTwice, openedTwiceAndChanged, typedWhileRestored]) await check(page).catch((error) => failed.push(error));
+    if (failed.length) throw new AggregateError(failed, failed.map(String).join("\n"));
   } else if (options["burst-only"]) {
     await typingBurst(page);
   } else {
@@ -510,6 +592,8 @@ try {
     await typingBurst(page);
     await shortEnterLines(page);
     await openedTwice(page);
+    await openedTwiceAndChanged(page);
+    await typedWhileRestored(page);
   }
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);

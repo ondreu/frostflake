@@ -1397,6 +1397,7 @@ class NoteController {
       });
       const saved = await this.env.host.readNote(base.path);
       await this.follow(saved);
+      this.env.onNote(saved);
       const pos = positionAt(this.editor.state.doc, this.entries, receipt.cursor_byte, encoder.encode(saved.source));
       if (pos !== null) {
         this.editor.view.dispatch(this.editor.state.tr.setSelection(Selection.near(this.editor.state.doc.resolve(pos))));
@@ -2593,6 +2594,12 @@ class NoteController {
   private async restoreDraftText(text: string, snapshot: Snapshot, notice?: string): Promise<void> {
     const base = this.base;
     if (!base || base.path !== snapshot.path) return;
+    // What is typed while this runs is a newer draft: only the restored one is over once the file holds it.
+    const restored = this.draft;
+    const over = () => {
+      if (this.draft === restored && !this.dirty()) this.clearDraft();
+      this.env.clearConflict();
+    };
     const patches = wholeNotePatches(snapshot.source, text);
     if (patches.length === 0) {
       this.clearDraft();
@@ -2601,8 +2608,7 @@ class NoteController {
     try {
       const saved = await this.env.host.editNote({ path: snapshot.path, revision: snapshot.revision, patches });
       await this.adopt(saved);
-      this.clearDraft();
-      this.env.clearConflict();
+      over();
       if (notice) this.env.onStatus(notice);
     } catch (error) {
       const result = error as { kind?: string } | null;
@@ -2614,8 +2620,7 @@ class NoteController {
           if (latest.source === text) {
             // The open itself put the same draft back a moment earlier.
             await this.adopt(latest);
-            this.clearDraft();
-            this.env.clearConflict();
+            over();
             return;
           }
           this.draft = { path: snapshot.path, baseRevision: this.draft?.baseRevision ?? snapshot.revision,

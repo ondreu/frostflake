@@ -939,9 +939,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             return;
           }
           const saved = await host.editNote({ path: current.path, revision: current.revision, patches });
+          if (id === request.current) acceptNote(saved);
+          else {
+            // Opened again meanwhile: that open may have read the file before this save, or after a later one.
+            saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
+            void readLatest(saved.path).then(acceptNote, () => undefined);
+          }
           await host.clearDraft?.(current.path).catch(() => undefined);
-          // Also when the same note was opened again meanwhile: it shows what the file holds now.
-          acceptNote(saved);
           rememberWorking(host, vaultKey, saved);
           if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
         })().catch(() => undefined);
@@ -2054,7 +2058,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     const patches = wholeNotePatches(latest.source, draftConflict.mine);
                     if (patches.length > 0) {
                       const saved = await host.editNote({ path: note.path, revision: latest.revision, patches });
-                      setNote(saved);
+                      acceptNote(saved);
                     }
                     await host.clearDraft?.(note.path).catch(() => undefined);
                     setDraftConflict(null);
