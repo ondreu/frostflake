@@ -72,9 +72,13 @@ async function waitSource(page, path, expected) {
 }
 
 const workbook = (page) => page.getByRole("region", { name: "Workbook", exact: true });
-const closeGrid = (page, device, title) => device === "phone"
-  ? workbook(page).getByRole("button", { name: "Close grid", exact: true }).click()
-  : page.getByRole("button", { name: `Close Grid: ${title}`, exact: true }).click();
+async function closeGrid(page, device, title) {
+  if (device !== "phone") return page.getByRole("button", { name: `Close Grid: ${title}`, exact: true }).click();
+  // On the phone the grid has a history entry, and closing it steps back; a reload before that step is done is aborted.
+  await page.evaluate(() => { window.gridStep = new Promise((done) => window.addEventListener("popstate", () => done(true), { once: true })); });
+  await workbook(page).getByRole("button", { name: "Close grid", exact: true }).click();
+  await page.evaluate(() => window.gridStep);
+}
 
 async function capture(page, name, state) {
   await page.evaluate(() => document.fonts.ready);

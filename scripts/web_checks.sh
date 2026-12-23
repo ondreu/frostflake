@@ -74,6 +74,7 @@ rest1() {
   node scripts/web_preexisting_vault.mjs "$@"
   node scripts/web_preexisting_vault.mjs --store indexeddb "$@"
   node scripts/web_mobile.mjs "$@"
+  node scripts/web_phone_touch.mjs
   node scripts/web_editor_polish_probe.mjs "$@"
   node --experimental-strip-types --no-warnings scripts/block_writer_property.mjs
   node scripts/web_block_editor_probe.mjs --browser chromium

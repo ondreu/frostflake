@@ -322,7 +322,7 @@
 .hearth-dialog form, .hearth-dialog label { display: grid; gap: var(--space-3); }
 .hearth-dialog::backdrop { background: #0007; }
 .hearth-nav-mark { display: inline-block; width: 16px; height: 16px; background: currentColor; mask: var(--hearth-nav-mark) center / contain no-repeat; }
-.hearth[data-phone="true"] .hearth-header { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); padding: var(--space-5) var(--space-5) var(--space-4); }
+.hearth[data-phone="true"] .hearth-header { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); padding: calc(var(--space-5) + var(--safe-top)) var(--space-5) var(--space-4); }
 .hearth[data-phone="true"] .hearth-brand h1 { font-size: 22px; }
 .hearth[data-phone="true"] .hearth-toolbar { grid-column: 2; grid-row: 1; }
 .hearth[data-phone="true"] .switcher-anchored { grid-column: 1 / -1; grid-row: 2; }
@@ -331,7 +331,7 @@
 .hearth[data-phone="true"] .hearth-icon, .hearth[data-phone="true"] .hearth-card-head button,
 .hearth[data-phone="true"] .hearth-phone-order button { min-width: 44px; min-height: 44px; }
 .hearth[data-phone="true"][data-empty="true"] .hearth-header { grid-template-columns: minmax(0, 480px); align-content: center; gap: var(--space-5); }
-.hearth[data-phone="true"][data-empty="true"] .hearth-toolbar { top: 15px; right: 16px; }
+.hearth[data-phone="true"][data-empty="true"] .hearth-toolbar { top: calc(15px + var(--safe-top)); right: 16px; }
 .hearth[data-phone="true"] .hearth-grid { grid-auto-rows: auto; }
 .hearth[data-phone="true"] .hearth-card { min-height: 154px; grid-template-rows: auto 1fr; }
 .hearth[data-phone="true"] .hearth-scroll { padding: 0 var(--space-5) var(--space-5); }
@@ -374,7 +374,7 @@
 .hearth[data-phone="true"] .hearth-card .hearth-card-head h2 { font-size: 16px; }
 .hearth[data-phone="true"] .hearth-card-body { overflow: visible; }
 @media (max-width: 820px) {
-  dialog.hearth-dialog { position: fixed; inset: auto 0 0; width: 100%; max-width: none; max-height: 90dvh; margin: 0; border-width: 0; border-radius: 24px 24px 0 0; padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom)); font-size: 15px; }
+  dialog.hearth-dialog { position: fixed; inset: auto 0 0; width: 100%; max-width: none; max-height: 90dvh; margin: 0; border-width: 0; border-radius: 24px 24px 0 0; padding-bottom: calc(var(--space-5) + var(--safe-bottom)); font-size: 15px; }
   dialog.hearth-dialog--notes[open] { height: 85dvh; }
   .hearth-dialog footer button { min-height: 48px; font-size: 15px; flex: 1; }
 }

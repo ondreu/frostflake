@@ -231,7 +231,7 @@ button.ai-chart-hit.on, button.ai-chart-hit:hover { background: color-mix(in srg
   .hearth-create__preview { grid-template-columns: 1fr; }
   .hearth-library__toolbar:has(.hearth-library__primary) { flex-wrap: wrap; }
   .agent-line button { min-height: 40px; }
-  .phone-shell .ai-note-bar { position: fixed; left: 12px; right: 12px; bottom: calc(88px + env(safe-area-inset-bottom)); width: auto; margin: 0; }
+  .phone-shell .ai-note-bar { position: fixed; left: 12px; right: 12px; bottom: calc(88px + var(--safe-bottom)); width: auto; margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .smooth-caret.ai-caret.travel { transition: none; } }
 
