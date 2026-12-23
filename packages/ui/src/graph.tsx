@@ -541,7 +541,11 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
                 }}
                 onPointerCancel={() => { if (dragRef.current?.moved) letGo(dragRef.current.index); dragRef.current = null; }}
                 onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setHover(index); }}
-                onBlur={() => { setHover(null); tappedRef.current = null; }}
+                onBlur={() => {
+                  // Only its own mark: a press on another note moves the focus before the click arrives there.
+                  setHover((shown) => shown === index ? null : shown);
+                  if (tappedRef.current === index) tappedRef.current = null;
+                }}
                 onClick={(event) => {
                   if (draggedRef.current) { draggedRef.current = false; return; }
                   press(event.detail === 0 ? index : noteUnder(event) ?? index);

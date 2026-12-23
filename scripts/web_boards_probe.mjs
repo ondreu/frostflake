@@ -352,6 +352,8 @@ async function canvasWheel() {
     await page.mouse.move(spot.x, spot.y);
     const before = await viewOf(page);
     await page.mouse.wheel(0, -100);
+    // The browser may deliver the wheel some frames later.
+    await page.waitForFunction((scale) => Number(/scale\(([\d.e-]+)\)/.exec(document.querySelector(".canvas-plane").style.transform)[1]) !== scale, before.scale, { timeout: 3000 }).catch(() => {});
     await still(page);
     const zoomed = await viewOf(page);
     assert.ok(zoomed.scale / before.scale > 1.05 && zoomed.scale / before.scale < 1.15, `${zoomed.scale / before.scale}`);
