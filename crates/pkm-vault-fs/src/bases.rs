@@ -284,7 +284,8 @@ impl Vault {
         source: &str,
     ) -> Result<crate::NoteReceipt, VaultError> {
         Base::parse(source).map_err(VaultError::InvalidBase)?;
-        let path = self.new_base_path(path)?;
+        self.new_base_path(path)?;
+        let path = self.place_new_file(path)?;
         self.write_new_base(&path, source)
     }
 

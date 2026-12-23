@@ -114,6 +114,13 @@ fn known_file(vault: &Vault, path: &str) -> Result<(), VaultError> {
     }
 }
 
+fn read_only_refusal() -> CallToolResult {
+    CallToolResult::structured_error(json!({
+        "error": "read_only",
+        "message": "Start the server with --allow-write to write.",
+    }))
+}
+
 fn heading_missing(heading: &str, path: &str) -> VaultError {
     refused_as(
         "heading_not_found",
@@ -1715,6 +1722,25 @@ struct ChangeCanvas {
     /// node, then connect to it). A new node or edge needs an id that no
     /// node or edge has.
     ops: Vec<pkm_core::canvas::Change>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateCanvas {
+    /// Path of the new file, relative to the vault root, ending in .canvas.
+    /// Its folder must exist and the path must be free.
+    path: String,
+    /// The cards, in drawing order: id, type (text with text, file with file
+    /// and an optional subpath starting with #, link with url, group with an
+    /// optional label), x, y, width, height, and an optional color.
+    #[serde(default)]
+    nodes: Vec<pkm_core::canvas::NodeSpec>,
+    /// The connections between those cards: id, fromNode, toNode, and
+    /// optional fromSide, toSide, fromEnd, toEnd, label, color.
+    #[serde(default)]
+    edges: Vec<pkm_core::canvas::NewEdge>,
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
@@ -3604,6 +3630,7 @@ impl Server {
             tool_router.remove_route("set_cell");
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
+            tool_router.remove_route("create_canvas");
             tool_router.remove_route("edit_mermaid");
             tool_router.remove_route("pin_note");
             tool_router.remove_route("unpin_note");
@@ -5990,6 +6017,48 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Canvas change task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Create a new .canvas file (JSON Canvas 1.0) with cards (nodes) and connections (edges), written as one new file. It never overwrites: a taken path is refused exists. Card ids and edge ids are yours to choose and must differ from each other; an edge names two card ids. Positions are pixels with y growing downwards; leave space between cards (about 40). In a notebook of objects the file goes to its canvas folder. Returns the path used and the revision; change it later with change_canvas. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_canvas(
+        &self,
+        Parameters(input): Parameters<CreateCanvas>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        let nodes = match input
+            .nodes
+            .into_iter()
+            .map(pkm_core::canvas::NodeSpec::into_node)
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(nodes) => nodes,
+            Err(error) => {
+                return vault_result(Err::<Value, _>(VaultError::Canvas(error)));
+            }
+        };
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let receipt = vault.create_canvas(
+                &input.path,
+                nodes,
+                input.edges,
+                input.reason.as_deref(),
+            )?;
+            Ok::<_, VaultError>(json!({"path": receipt.path, "revision": receipt.revision}))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Canvas create task failed", None))?;
         self.written(vault_result(result))
     }
 

@@ -493,3 +493,57 @@ async fn a_tool_that_only_prepares_says_so_in_its_first_sentence() {
     }
     assert!(seen >= 12, "{seen} preparing tools");
 }
+
+#[tokio::test]
+async fn create_canvas_writes_cards_and_connections_once() {
+    let fixture = Fixture::new(&[("Boards/Old.canvas", "{}\n")]);
+    let mut client = fixture.client(true).await;
+    let arguments = json!({
+        "path": "Boards/Plant.canvas",
+        "nodes": [
+            {"id": "a", "type": "text", "text": "Čerpadlo", "x": 0, "y": 0,
+             "width": 200, "height": 60},
+            {"id": "b", "type": "file", "file": "Pump.md", "x": 300, "y": 0,
+             "width": 200, "height": 60},
+        ],
+        "edges": [{"id": "e", "fromNode": "a", "toNode": "b", "label": "feeds"}],
+    });
+    let made = client.ok("create_canvas", arguments.clone()).await;
+    assert_eq!(made["path"], "Boards/Plant.canvas");
+    let written = fixture.read("Boards/Plant.canvas");
+    assert_eq!(made["revision"], revision(&written).as_str());
+    let canvas: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(canvas["nodes"][0]["text"], "Čerpadlo");
+    assert_eq!(canvas["edges"][0]["label"], "feeds");
+
+    let code = client
+        .refused_naming("create_canvas", arguments, &["Boards/Plant.canvas"])
+        .await;
+    assert_eq!(code, "exists");
+    assert_eq!(fixture.read("Boards/Plant.canvas"), written);
+    for (arguments, code, name) in [
+        (json!({"path": "Boards/plant.canvas"}), "case_collision", "Plant.canvas"),
+        (json!({"path": "Gone/New.canvas"}), "folder_not_found", "Gone"),
+        (json!({"path": "Boards/New.md"}), "not_a_canvas", "Boards/New.md"),
+        (
+            json!({"path": "Boards/New.canvas",
+                   "edges": [{"id": "e", "fromNode": "a", "toNode": "b"}]}),
+            "node_not_found",
+            "a",
+        ),
+    ] {
+        assert_eq!(
+            client.refused_naming("create_canvas", arguments, &[name]).await,
+            code
+        );
+    }
+    assert!(!fixture.root.path().join("Gone").exists());
+    assert!(!fixture.root.path().join("Boards/New.canvas").exists());
+    assert_eq!(fixture.read("Boards/Old.canvas"), "{}\n");
+
+    let mut reader = fixture.client(false).await;
+    let reply = reader
+        .request("tools/call", json!({"name": "create_canvas", "arguments": {"path": "x.canvas"}}))
+        .await;
+    assert!(reply["error"].is_object(), "not offered read-only: {reply}");
+}
