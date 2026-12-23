@@ -7,11 +7,11 @@ plain Markdown files, readable without Frostflake and compatible with Obsidian.
 It works offline, on Linux, Windows, Android and in the browser, and syncs
 end-to-end encrypted.
 
-> **Early preview.** Frostflake is young and changes daily. Keep a backup of
-> any vault you open with it. What is not tested yet is listed in
+> **Alpha software.** Frostflake changes every day and has rough edges. Keep a
+> backup of any vault you open with it. What to expect is in
 > [Known limitations](docs/releases/known-limitations.md).
 
-## What it does
+## Features
 
 - **Write.** A block editor that shows the result, not Markdown: tables,
   callouts, math, diagrams, embeds, comments, properties. The source is one
@@ -52,19 +52,19 @@ otherwise. An [MCP server](crates/pkm-mcp) gives other agents the same careful
 access to the vault, limited to the folders you choose; the
 [file-format contract](docs/format/README.md) tells them how the files work.
 
-## Try it
+## Platforms
 
-[Nightly builds](https://github.com/ondreu/frostflake/releases/tag/nightly) for
-Linux, Windows, Android and the web appear when the main branch passes all its
-checks. See [how to install them](docs/nightly.md).
+| | Linux | Windows | Android | Web |
+| --- | :-: | :-: | :-: | :-: |
+| Notes, objects, tasks, tables, canvas, drawings | ✓ | ✓ | ✓ | ✓ |
+| Open a folder you already have | ✓ | ✓ | – | Chrome, Edge |
+| Sync through your own server | ✓ | ✓ | ✓ | ✓ |
+| Sync from device to device | ✓ | ✓ | ✓ | – |
+| AI with your own model | ✓ | ✓ | ✓ | ✓ |
+| Agents on your computer (Claude Code, MCP) | ✓ | ✓ | – | – |
 
-| Platform | State |
-| --- | --- |
-| Web | usable |
-| Linux | usable |
-| Android | usable, little tested on real phones |
-| Windows | builds and passes its tests, little used |
-| macOS, iOS | not available |
+[Nightly builds](https://github.com/ondreu/frostflake/releases/tag/nightly) are
+ready to download; see [how to install them](docs/nightly.md).
 
 ## Sync
 
