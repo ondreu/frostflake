@@ -1,28 +1,24 @@
-// Reading a batch of changed notes for the search index. The notes live in the
+// Reading a batch of changed files for the search index. The files live in the
 // server worker, so each read is one message round trip; a pull can produce
 // thousands, and reading them one by one makes the index wait on every note.
 
+import type { IndexFile } from "./core.ts";
 import type { NoteStore } from "./storage.ts";
-import type { IndexNote } from "./search-worker.ts";
 
 export type IndexBatchEntry = [path: string, kind: "write" | "remove"];
 
-/** Reads the written notes in one batch, concurrently, and skips non-UTF-8. */
-export async function readIndexNotes(
-  store: Pick<NoteStore, "read">,
-  batch: IndexBatchEntry[],
-): Promise<IndexNote[]> {
-  const notes = await Promise.all(batch.map(async ([path, kind]) => {
+/** Reads the written notes in one batch, concurrently. A file that is no note, or not UTF-8, is found by its name. */
+export async function readIndexFiles(store: Pick<NoteStore, "read">, batch: IndexBatchEntry[]): Promise<IndexFile[]> {
+  const files = await Promise.all(batch.map(async ([path, kind]): Promise<IndexFile | null> => {
     if (kind !== "write") return null;
+    if (!/\.md$/i.test(path)) return { path, source: null, modified: null };
     const note = await store.read(path).catch(() => null);
     if (!note) return null;
     try {
-      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(note.bytes);
-      return { path, source, revision: note.revision };
+      return { path, source: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(note.bytes), modified: null };
     } catch {
-      // Not UTF-8: native search skips it too.
-      return null;
+      return { path, source: null, modified: null };
     }
   }));
-  return notes.filter((note): note is IndexNote => note !== null);
+  return files.filter((file): file is IndexFile => file !== null);
 }

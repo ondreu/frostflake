@@ -12,7 +12,7 @@ import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus } from 
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
-import { noteLabel } from "./phone-search";
+import { noteLabel } from "./search-view.ts";
 import { t } from "./i18n";
 
 // The app's one right-click menu. What is under the pointer decides what is in

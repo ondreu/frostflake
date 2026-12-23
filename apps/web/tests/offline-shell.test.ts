@@ -23,6 +23,10 @@ test("the offline shell lists the app's files and never the signed-out page", as
   }
 });
 
+test("the search model's runtime is fetched with the model, never with the app", () => {
+  assert.equal(inOfflineShell("pkm_model.wasm"), false);
+});
+
 test("Excel's codec and bridge are fetched on demand", () => {
   assert.equal(inOfflineShell("assets/exceljs.min-example.js"), false);
   assert.equal(inOfflineShell("assets/grid-excel-example.js"), false);

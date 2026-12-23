@@ -125,8 +125,8 @@ try {
     await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
     await window.run("return document.querySelector('.quick-open') !== null");
     await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true })); return true");
-    await window.until("return document.querySelector(\"dialog.switcher input[aria-label='File name']\") !== null");
-    const field = await window.css("dialog.switcher input[aria-label='File name']");
+    await window.until("return document.querySelector(\"dialog.switcher input[aria-label='Find a note']\") !== null");
+    const field = await window.css("dialog.switcher input[aria-label='Find a note']");
     await window.type(field, "Notes/Small.md\uE007");
     await window.until("return document.querySelector('.note-header[data-path=\"Notes/Small.md\"]') !== null");
     await window.until("return document.querySelector('.preview .ProseMirror') !== null");

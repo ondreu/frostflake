@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
@@ -104,8 +104,13 @@ function wasmVersions(): Record<string, string> {
   return versions;
 }
 
+/** The size of the search model's runtime, which is said before it is downloaded. */
+function modelRuntimeBytes(): number {
+  try { return statSync(fileURLToPath(new URL("./public/pkm_model.wasm", import.meta.url))).size; } catch { return 0; }
+}
+
 export default defineConfig({
-  define: { __FF_WASM_VERSIONS__: JSON.stringify(wasmVersions()) },
+  define: { __FF_WASM_VERSIONS__: JSON.stringify(wasmVersions()), __FF_MODEL_RUNTIME_BYTES__: JSON.stringify(modelRuntimeBytes()) },
   build: { target: "es2022", assetsInlineLimit: 0 },
   plugins: [contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.

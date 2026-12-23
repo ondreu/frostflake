@@ -3,8 +3,9 @@ import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPla
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
+import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
 import { GLOBAL_FILTER, withoutTaskTag } from "../../../packages/ui/src/tasks-model.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
@@ -243,10 +244,14 @@ export const tauriHost: NoteHost = {
   },
   listPaths: () => invoke<string[]>("list_paths"),
   tagTree: async () => withoutTaskTag(await invoke("tag_tree", { prefix: null }), await tauriHost.taskFilter!().catch(() => GLOBAL_FILTER)),
-  async search(query, criteria, cursor) {
-    const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null }>(
-      "search", { query, criteria: criteria ?? null, cursor: cursor ?? null });
-    return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
+  search: (query, criteria, cursor, recent) => invoke<SearchPage>("find_notes", { request: searchRequest(query, criteria, cursor, recent) }),
+  searchChoices: () => invoke<SearchChoices>("search_choices"),
+  searchModel: {
+    status: () => invoke<SearchModelStatus>("search_model_status"),
+    download: () => invoke("search_model_download"),
+    cancel: () => invoke("search_model_cancel"),
+    remove: () => invoke("search_model_remove"),
+    find: (query, criteria, alone) => invoke("find_by_meaning", { request: searchRequest(query, criteria), alone }),
   },
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
   similarPairs: (perNote, maxPairs) => invoke<SimilarPair[]>("note_similar_pairs", { perNote: perNote ?? null, maxPairs: maxPairs ?? null }),

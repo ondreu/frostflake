@@ -1,5 +1,6 @@
 import { vaultQuestions } from "./vault-questions.ts";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
+import type { SearchRequest } from "../../../packages/ui/src/search-request.ts";
 import type { HearthLayout } from "../../../packages/ui/src/hearth-types.ts";
 import { taskFailure, type TaskCall } from "../../../packages/ui/src/task-api.ts";
 // Loads the pkm-web WebAssembly module and wraps its linear-memory ABI.
@@ -34,11 +35,12 @@ type Exports = {
   pkm_comment_add(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comment_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comment_remove(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_search(ptr: number, len: number): number;
-  pkm_index_clear(): number;
-  pkm_index_upsert(ptr: number, len: number): number;
-  pkm_index_remove(ptr: number, len: number): number;
-  pkm_index_search(ptr: number, len: number): number;
+  pkm_find_update(ptr: number, len: number): number;
+  pkm_find(ptr: number, len: number): number;
+  pkm_find_choices(): number;
+  pkm_find_passages(ptr: number, len: number): number;
+  pkm_find_words(ptr: number, len: number): number;
+  pkm_find_meaning(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -126,10 +128,11 @@ export type TemplateInsertRequest = {
 /** The insert plan: byte patches for the target and the final caret byte. */
 export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
-import type { Comment, Conventions, DailySettings, DrawingData, DrawingElements, DrawingElementsRequest, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, Unit, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, DrawingElements, DrawingElementsRequest, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchChoices, SearchHit, SearchPage, TableEdit, Step, SyntaxResult, Unit, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Content hashes of the built `public/*.wasm` files, injected by vite.config.ts. */
 declare const __FF_WASM_VERSIONS__: Record<string, string> | undefined;
+declare const __FF_MODEL_RUNTIME_BYTES__: number | undefined;
 
 /**
  * A WASM file's URL with its content hash as `?v=`, so an HTTP or CDN cache
@@ -142,10 +145,18 @@ export function versionedWasmUrl(base: string, name: string, versions: Record<st
   return version ? `${base}${name}?v=${version}` : `${base}${name}`;
 }
 
-function wasmUrl(name: string): string {
+export function wasmUrl(name: string): string {
   return versionedWasmUrl(import.meta.env.BASE_URL, name,
     typeof __FF_WASM_VERSIONS__ === "undefined" ? undefined : __FF_WASM_VERSIONS__);
 }
+
+/** The search model's runtime (crates/pkm-embed-web): fetched with the model, never before. */
+export const modelRuntime = () => ({ url: new URL(wasmUrl("pkm_model.wasm"), location.href).href,
+  bytes: typeof __FF_MODEL_RUNTIME_BYTES__ === "undefined" ? 0 : __FF_MODEL_RUNTIME_BYTES__ });
+
+/** A file for the search index: a note with its text, or another file (`source` null), found by its name. */
+export type IndexFile = { path: string; source: string | null; modified: number | null };
+export type NotePassage = { key: string; start: number; end: number; chunk: string };
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -216,16 +227,18 @@ export type Core = {
   planCommentEdit(source: string, comment: Comment, text: string): Patch;
   /** The byte patch that removes a comment; throws `{error, message}`. */
   planCommentRemove(source: string, comment: Comment): Patch;
-  /** Full-text search over saved notes, with the native BM25 ranking. */
-  search(notes: { path: string; source: string; revision: string }[], query: string, criteria?: SearchCriteria | null, cursor?: string | null, limit?: number): SearchPage;
-  /** Empties the persistent search index. */
-  indexClear(): void;
-  /** Adds or replaces notes in the persistent index; all or nothing. Throws `{code}`. */
-  indexUpsert(notes: { path: string; source: string; revision: string }[]): void;
-  /** Removes the notes at these paths from the persistent index; unknown paths are ignored. */
-  indexRemove(paths: string[]): void;
-  /** Searches the persistent index with the same ranking and pages as `search`. Throws `{code}`. */
-  indexSearch(query: string, criteria?: SearchCriteria | null, cursor?: string | null, limit?: number): SearchPage;
+  /** Takes files into this instance's search index and paths out of it; all or nothing. Throws `{code}`. */
+  findUpdate(files: IndexFile[], gone: string[]): void;
+  /** One page of the notes that match, from the index. Throws `{code}`. */
+  find(request: SearchRequest): SearchPage;
+  /** The types, tags and folders in the index. */
+  findChoices(): SearchChoices;
+  /** The passages of an indexed note for a model, each with the hash of its text. */
+  findPassages(path: string): NotePassage[];
+  /** What a model is asked for a query: its words without filters. */
+  findWords(query: string): string;
+  /** The notes nearest in meaning, from passages compared by the caller: path, first and last byte, similarity. */
+  findMeaning(request: SearchRequest, alone: boolean, scored: [string, number, number, number][]): SearchHit[];
   /**
    * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
    * is the local wall-clock time. Throws `{message}` in words.
@@ -888,43 +901,14 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
     return new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   }
 
-  // SearchCriteria (camelCase host shape) -> the core's snake_case wire shape.
-  function criteriaWire(criteria?: SearchCriteria | null): Record<string, unknown> | undefined {
-    if (!criteria) return undefined;
-    const wire: Record<string, unknown> = {};
-    if (criteria.folder != null) wire.folder = criteria.folder;
-    if (criteria.tags?.length) wire.tags = criteria.tags;
-    if (criteria.tagMatch) wire.tag_match = criteria.tagMatch;
-    if (criteria.noteType != null) wire.note_type = criteria.noteType;
-    if (criteria.properties?.length) wire.properties = criteria.properties;
-    if (criteria.updatedFrom != null) wire.updated_from = criteria.updatedFrom;
-    if (criteria.updatedTo != null) wire.updated_to = criteria.updatedTo;
-    if (criteria.createdFrom != null) wire.created_from = criteria.createdFrom;
-    if (criteria.createdTo != null) wire.created_to = criteria.createdTo;
-    if (criteria.mode) wire.mode = criteria.mode;
-    return Object.keys(wire).length ? wire : undefined;
+  // A search call's JSON answer, or a thrown `{code}`.
+  function answer<T>(status: number): T {
+    const output = JSON.parse(new TextDecoder().decode(result()));
+    if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+    return output as T;
   }
-
-  // A search page from the module's JSON result, or a thrown `{code}`.
-  function toPage(status: number): SearchPage {
-    const output = JSON.parse(new TextDecoder().decode(result())) as {
-      hits?: { citation: { path: string }; title: string; excerpt: string }[];
-      next_cursor?: string | null;
-      code?: string;
-    };
-    if (status !== 0) throw { code: output.code ?? "invalid_request" };
-    return {
-      hits: (output.hits ?? []).map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })),
-      next_cursor: output.next_cursor ?? null,
-    } satisfies SearchPage;
-  }
-
-  // Throws `{code}` for a failed index call; index calls succeed silently.
-  function checkIndex(status: number): void {
-    if (status === 0) return;
-    const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string };
-    throw { code: output.code ?? "invalid_request" };
-  }
+  const ask = <T>(call: (ptr: number, len: number) => number, input: string): T =>
+    answer(withInputs([new TextEncoder().encode(input)], ([ptr, len]) => call(ptr, len)));
 
   const ascii = new TextDecoder();
   function artifactResult<T>(run: (sp: number, sl: number, rp: number, rl: number) => number,
@@ -1103,29 +1087,12 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       if (status !== 0) throw { error: output?.error ?? "invalid_request", message: output?.message };
       return { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } as Patch;
     },
-    search(notes, query, criteria = null, cursor = null, limit = 5) {
-      const wire = criteriaWire(criteria);
-      const body = wire ? { notes, query, criteria: wire, cursor, limit } : { notes, query, cursor, limit };
-      const request = new TextEncoder().encode(JSON.stringify(body));
-      return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_search(ptr, len)));
-    },
-    indexClear() {
-      checkIndex(wasm.pkm_index_clear());
-    },
-    indexUpsert(notes) {
-      const request = new TextEncoder().encode(JSON.stringify(notes));
-      checkIndex(withInputs([request], ([ptr, len]) => wasm.pkm_index_upsert(ptr, len)));
-    },
-    indexRemove(paths) {
-      const request = new TextEncoder().encode(JSON.stringify(paths));
-      checkIndex(withInputs([request], ([ptr, len]) => wasm.pkm_index_remove(ptr, len)));
-    },
-    indexSearch(query, criteria = null, cursor = null, limit = 5) {
-      const wire = criteriaWire(criteria);
-      const body = wire ? { query, criteria: wire, cursor, limit } : { query, cursor, limit };
-      const request = new TextEncoder().encode(JSON.stringify(body));
-      return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_index_search(ptr, len)));
-    },
+    findUpdate(files, gone) { ask(wasm.pkm_find_update, JSON.stringify({ files, gone })); },
+    find: (request) => ask(wasm.pkm_find, JSON.stringify(request)),
+    findChoices: () => answer(wasm.pkm_find_choices()),
+    findPassages: (path) => ask(wasm.pkm_find_passages, path),
+    findWords: (query) => ask(wasm.pkm_find_words, query),
+    findMeaning: (request, alone, scored) => ask(wasm.pkm_find_meaning, JSON.stringify({ request, alone, scored })),
     async queryBase(base, view, nowMs, notes, path) {
       // `path` is the saved base's vault path, which `this` refers to; the
       // automatic view has none and sends none.

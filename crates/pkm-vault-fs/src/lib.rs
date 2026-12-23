@@ -36,6 +36,7 @@ mod digest;
 mod durable;
 mod edit_sessions;
 pub mod file_lock;
+mod find;
 pub mod folders;
 mod inbox;
 mod link_update;
@@ -112,6 +113,7 @@ pub use digest::{
     MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
+pub use find::{Found, FoundByMeaning, Reading};
 pub use inbox::{InboxEntry, InboxGroup, ProcessedReceipt};
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
@@ -155,7 +157,7 @@ pub use typed::{
     NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, TemplatePlan, app_config_dir,
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
-pub use vector_store::default_index_dir;
+pub use vector_store::{default_index_dir, remove_vectors};
 pub use versions::{ComparedVersionLine, HistoryError, HistorySource, VersionComparison};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -635,8 +637,10 @@ pub struct Vault {
     /// Private local snapshots of replaced bytes, outside the vault.
     snapshots: Option<Arc<snapshots::SnapshotStore>>,
     /// Shared with views of this vault, so each client ranks from one cache.
-    dense: Option<Arc<search::DenseIndex>>,
+    dense: Arc<std::sync::RwLock<Option<Arc<search::DenseIndex>>>>,
     terms: Arc<search::TermCache>,
+    /// The note search people use, shared by every view.
+    finder: Arc<find::Finder>,
     access: access::Access,
     audit: Option<audit::Audit>,
     /// The audit log file reads consult, when the host set one
@@ -677,8 +681,9 @@ impl Vault {
                 .map(batch::BatchStore::try_clone)
                 .transpose()?,
             snapshots: self.snapshots.clone(),
-            dense: self.dense.clone(),
+            dense: Arc::clone(&self.dense),
             terms: Arc::clone(&self.terms),
+            finder: Arc::clone(&self.finder),
             access: self.access.clone(),
             audit: self.audit.clone(),
             audit_log_path: self.audit_log_path.clone(),
@@ -726,8 +731,9 @@ impl Vault {
             root_path: root.to_path_buf(),
             batch_store: None,
             snapshots: None,
-            dense: None,
+            dense: Arc::default(),
             terms: Arc::default(),
+            finder: Arc::default(),
             access: access::Access::default(),
             audit: None,
             audit_log_path: None,

@@ -13,3 +13,4 @@ pkm-retrieval = { path = "../pkm-retrieval" }
 
 [dev-dependencies]
 serde_json = "1"
+tempfile = "3"

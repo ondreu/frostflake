@@ -1,0 +1,21 @@
+[package]
+name = "pkm-embed-web"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pkm-embed = { path = "../pkm-embed" }
+
+# tokenizers and tract ask for randomness (hash seeds only); the module stays
+# without imports, so it answers itself. Built with
+# `--cfg getrandom_backend="custom"` (apps/web `npm run model-wasm`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = "0.3"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("custom"))'] }

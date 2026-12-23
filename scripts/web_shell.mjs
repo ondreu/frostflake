@@ -80,11 +80,11 @@ async function openFromQuickAccess(page, name) {
   // A new quick tab remounts the switcher with no paths until listPaths
   // resolves. Enter before the option exists is a no-op, so wait for the
   // filtered result first instead of racing the file listing.
-  const option = results.getByRole("option", { name, exact: true });
+  const option = results.locator(`[role="option"][title$="${name}.md"]`).first();
   try {
     await option.waitFor({ state: "visible", timeout: 8000 });
   } catch (error) {
-    const offered = await results.locator(".switcher-name").allTextContents().catch(() => []);
+    const offered = await results.locator(".found-name, .switcher-name").allTextContents().catch(() => []);
     throw new Error(`Quick access never offered ${name} after filtering; results=${JSON.stringify(offered)}`, { cause: error });
   }
   await quick.press("Enter");
@@ -93,7 +93,7 @@ async function openFromQuickAccess(page, name) {
     await tab.waitFor({ state: "visible", timeout: 8000 });
   } catch (error) {
     const tabs = await page.getByRole("tab").allTextContents().catch(() => []);
-    const offered = await results.locator(".switcher-name").allTextContents().catch(() => []);
+    const offered = await results.locator(".found-name, .switcher-name").allTextContents().catch(() => []);
     throw new Error(`Quick access Enter did not select the ${name} tab; tabs=${JSON.stringify(tabs)} offered=${JSON.stringify(offered)}`, { cause: error });
   }
 }
@@ -133,7 +133,7 @@ async function checkDesktop() {
   const results = page.locator(".quick-access .switcher-results");
   const original = await results.boundingBox();
   await quick.fill("Start here");
-  await results.getByRole("option", { name: "Start here", exact: true }).waitFor();
+  await results.locator('[role="option"][title="Start here.md"]').waitFor();
   assert.deepEqual(await results.boundingBox(), original, "Quick access results keep their geometry during filtering");
   await quick.press("Enter");
   await page.getByRole("tab", { name: "Start here", selected: true }).waitFor();
@@ -169,36 +169,35 @@ async function checkDesktop() {
   await navigation.getByRole("button", { name: "Deep search", exact: true }).click();
   const search = page.getByRole("region", { name: "Deep search" });
   await search.getByLabel("Search notes").fill("crystal");
-  await search.getByRole("button", { name: "Search", exact: true }).click();
-  await search.locator(".deep-search-results button").first().waitFor();
-  assert.equal(await search.getByRole("button", { name: "Semantic", exact: true }).isDisabled(), false);
-  await search.getByRole("button", { name: "Semantic", exact: true }).click();
-  await search.getByText("No local model here. Showing keyword results instead.").waitFor();
-  assert.equal(await search.getByRole("button", { name: "Semantic", pressed: true }).count(), 1);
-  await search.getByText("Filters", { exact: true }).click();
-  await search.getByLabel("Folder", { exact: true }).fill("Nonexistent folder");
-  await search.getByRole("button", { name: "Search", exact: true }).click();
+  await search.getByRole("heading", { name: "Found by words" }).waitFor();
+  await search.locator(".deep-hit").first().waitFor();
+  // Without a model, asking by meaning says so and offers it; nothing is passed off as an answer.
+  await search.getByRole("button", { name: "Meaning", exact: true }).click();
+  await search.getByRole("region", { name: "Search by meaning" }).waitFor();
   await search.getByText("No notes match.").waitFor();
-  await search.getByLabel("Updated from", { exact: true }).fill("2026-12-11");
-  await search.getByLabel("Updated through", { exact: true }).fill("2026-12-10");
-  await search.getByRole("button", { name: "Search", exact: true }).click();
+  assert.equal(await search.locator(".deep-hit").count(), 0);
+  await search.getByRole("button", { name: "Words", exact: true }).click();
+  await search.locator(".deep-hit").first().waitFor();
+  await search.getByLabel("Folder", { exact: true }).selectOption("Projects");
+  await page.waitForFunction(() => [...document.querySelectorAll(".deep-hit")].every((row) => row.title.startsWith("Projects/")));
+  await search.getByLabel("Date", { exact: true }).selectOption("own");
+  await search.getByLabel("From", { exact: true }).fill("2026-12-11");
+  await search.getByLabel("Through", { exact: true }).fill("2026-12-10");
   await search.getByRole("alert").waitFor();
-  await search.getByLabel("Updated from", { exact: true }).clear();
-  await search.getByLabel("Updated through", { exact: true }).clear();
-  await search.getByLabel("Folder", { exact: true }).clear();
+  await search.getByRole("button", { name: "Clear filters" }).click();
+  await search.getByRole("alert").waitFor({ state: "detached" });
   await page.evaluate(async () => {
     for (let index = 0; index < 25; index++) {
       await window.pkmSpike.store.put(`Paging/Result ${index}.md`, new TextEncoder().encode(`shellpaging result ${index}\n`));
     }
   });
   await search.getByLabel("Search notes").fill("shellpaging");
-  await search.getByRole("button", { name: "Search", exact: true }).click();
   const more = search.getByRole("button", { name: "Show more" });
   await more.waitFor();
-  assert.equal(await search.locator(".deep-search-results button").count(), 20);
+  assert.equal(await search.locator(".deep-hit").count(), 20);
   await more.click();
   await more.waitFor({ state: "detached" });
-  assert.equal(new Set(await search.locator(".deep-search-results small").allTextContents()).size, 25,
+  assert.equal(new Set(await search.locator(".deep-hit").evaluateAll((rows) => rows.map((row) => row.title))).size, 25,
     "the second page appends results from its cursor");
 
   await file(page, "Knowledge").click();

@@ -4,7 +4,6 @@ import { splitDock } from "../src/dock.ts";
 import { knownNoteCount } from "../src/explorer-model.ts";
 import { explorerMenuItems } from "../src/context-menu-model.ts";
 import { readPhoneHome, writePhoneHome } from "../src/home-choice.ts";
-import { markParts, phoneHits } from "../src/phone-search-model.ts";
 import { listEdit, wrapEdit, type TextEdit } from "../src/source-tools-model.ts";
 
 const ids = (items: { id: string }[]) => items.map(({ id }) => id);
@@ -35,26 +34,6 @@ test("the phone's home page is Quick access until Hearth is chosen there, whatev
   assert.equal(readPhoneHome(store), "hearth");
   assert.equal(kept.get("pkm-settings"), '{"home":"hearth"}');
   assert.equal(readPhoneHome({ getItem: () => { throw new Error("blocked"); }, setItem: () => {} }), "quick");
-});
-
-test("search shows a note once, a name match first, and counts its other places", () => {
-  const paths = ["Work/Plan.md", "Work/Notes.md", "Plans/Other.md", "Café.md"];
-  const hits = [{ path: "Work/Notes.md", excerpt: "the plan" }, { path: "Work/Notes.md", excerpt: "a plan" }, { path: "Work/Plan.md", excerpt: "plan it" }];
-  assert.deepEqual(phoneHits(paths, hits, "plan"), [
-    { path: "Work/Plan.md", excerpt: "plan it", more: 0 },
-    { path: "Work/Notes.md", excerpt: "the plan", more: 1 },
-    { path: "Plans/Other.md", more: 0 },
-  ]);
-  assert.deepEqual(phoneHits(paths, [], "cafe").map(({ path }) => path), ["Café.md"]);
-  assert.deepEqual(phoneHits(paths, hits, "  "), []);
-});
-
-test("a match is marked whatever its accents, and the text itself never changes", () => {
-  for (const text of ["Café sources", "Cafe\u0301 sources", "nothing", "", "İstanbul café 🎿"]) {
-    assert.equal(markParts(text, "cafe").map((part) => part.text).join(""), text);
-  }
-  assert.deepEqual(markParts("Cafe\u0301 sources", "cafe"), [{ text: "Cafe\u0301", hit: true }, { text: " sources", hit: false }]);
-  assert.deepEqual(markParts("a plan", "plan a").filter((part) => part.hit).map((part) => part.text), ["a", "plan"]);
 });
 
 test("a folder that has not been read says so instead of counting 0 notes", () => {

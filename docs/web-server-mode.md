@@ -754,7 +754,7 @@ exists, by layer:
   `server-session.ts` is the host API: one `ServerSession` with typed states
   (`server-rules.ts`), the save state, the countdown and warnings, expiry,
   removal, disconnection, logout, and wipe. The full-text index is built in
-  `search-worker.ts` from the notes as they arrive (`SearchIndex` in
+  `search-worker.ts` from the notes as they arrive (`FindIndex` in
   `pkm-retrieval`, exported through the core module). `server-main.tsx` is a
   bare, unstyled page for the checks, with the section 5 copy as plain text.
   `public/signed-out.html` is where logout lands; the session origin serves it
@@ -985,8 +985,9 @@ renames and deletes the unopened file and sees both actions on the laptop.
 The pre-lazy attachment baseline remains unmeasured.
 
 ### Blocked
-- **Semantic search warm-up** (decision 3 of December 8) is not built; full-
-  text search is.
+- **Search by meaning** (decision 3 of December 8) is not in a web session: the
+  model would have to be stored on, or downloaded again to, another's computer.
+  The full-text search is the same as everywhere.
 - **Browsers (December 9):** Firefox 159.0 and WebKit 27.2 passed every
   scenario of `web_server_mode.mjs` and `web_server_rotation.mjs` on the
   Bazzite desktop (Iris, `2cad6ec`, `PKM_BROWSER=firefox|webkit`), including

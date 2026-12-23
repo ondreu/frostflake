@@ -121,7 +121,7 @@ try {
       if (!phone) {
         const open = async () => {
           await page.keyboard.press("Control+k");
-          await page.getByPlaceholder("Type a file name").fill("/AI");
+          await page.getByPlaceholder("Search names, text, #tags, key:value").fill("/AI");
           await page.getByRole("option", { name: /^AI/ }).first().click();
           await page.locator(".ai-workspace").waitFor({ timeout: 20000 });
           await settle(page);

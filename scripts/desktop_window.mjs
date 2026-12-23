@@ -128,7 +128,9 @@ class Window {
     // first paint; the button can exist before that. Retry until the dialog
     // is really open instead of dispatching once into a not-yet-ready page.
     await openSwitcher(this);
-    await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
+    await this.type(await this.css("dialog.switcher input[aria-label='Find a note']"), `${path}\uE007`);
+    // Enter opens what the search answers; until then the dialog stays.
+    await this.until("return !document.querySelector('dialog.switcher[open]')");
   }
   async until(script, ...args) {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -347,7 +349,7 @@ try {
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
   await openSwitcher(window);
-  await window.type(await window.css("dialog.switcher input[aria-label='File name']"), "/open all notes view");
+  await window.type(await window.css("dialog.switcher input[aria-label='Find a note']"), "/open all notes view");
   await window.click(await window.find("xpath", "//dialog[@aria-label='Go to file']//*[@role='option'][.//span[normalize-space()='Open all notes view']]"));
   // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
   await window.until("return document.querySelectorAll('table.bv-table tbody tr[data-path]').length === 7");

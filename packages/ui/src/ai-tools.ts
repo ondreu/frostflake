@@ -46,7 +46,7 @@ export type ToolContext = {
 
 const READ_LIMIT = 20_000;
 const READ_TOOLS: ToolSpec[] = [
-  { name: "search_notes", description: "Full-text and semantic search over the vault. Returns paths, titles and excerpts.",
+  { name: "search_notes", description: "Search the vault by words in names, text, tags (#tag) and properties (key:value). Returns the best notes with their paths, titles and matching passages.",
     parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "read_note", description: "Read one note (Markdown) by its vault path or name.",
     parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
