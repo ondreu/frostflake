@@ -418,9 +418,41 @@ fn artifact_preview(
     placement: &str,
 ) -> Result<Value, VaultError> {
     let preview = vault.preview_batch(request)?;
+    let mut preview = serde_json::to_value(&preview).map_err(io::Error::other)?;
+    explain_items(&mut preview);
     Ok(
         json!({"placement": placement, "threshold_bytes": ARTIFACT_INLINE_LIMIT, "preview": preview, "batch_request": request, "apply_with": "apply_batch"}),
     )
+}
+
+/// Adds to every item of a batch outcome that was not applied a `message`
+/// that says why in words and names its path.
+fn explain_items(value: &mut Value) {
+    let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items {
+        let Some(reason) = item["reason"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = item["path"].as_str().unwrap_or_default().to_owned();
+        let related = item["related_path"].as_str().map(str::to_owned);
+        let message = match (reason.as_str(), &related) {
+            ("folder_not_found", Some(folder)) => format!(
+                "{path}: the folder {folder} does not exist. A plain create or move makes no \
+                 folders: use a folder that is there, or create_note."
+            ),
+            _ => {
+                let sentence = errors::sentence(&reason)
+                    .map_or_else(|| format!("Refused ({reason})."), str::to_owned);
+                match related {
+                    Some(related) => format!("{path}: {sentence} (see {related})"),
+                    None => format!("{path}: {sentence}"),
+                }
+            }
+        };
+        item["message"] = message.into();
+    }
 }
 
 fn empty_home_layout() -> pkm_core::hearth::HearthLayout {
@@ -4873,9 +4905,14 @@ impl Server {
         Parameters(request): Parameters<BatchRequest>,
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.preview_batch(&request))
-            .await
-            .map_err(|_| ErrorData::internal_error("Vault preview task failed", None))?;
+        let result = tokio::task::spawn_blocking(move || {
+            let preview = vault.preview_batch(&request)?;
+            let mut value = serde_json::to_value(&preview).map_err(io::Error::other)?;
+            explain_items(&mut value);
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault preview task failed", None))?;
         vault_result(result)
     }
 
@@ -4904,6 +4941,7 @@ impl Server {
                     serde_json::to_value(status).map_err(io::Error::other)?,
                 );
             }
+            explain_items(&mut value);
             Ok::<_, VaultError>(value)
         })
         .await

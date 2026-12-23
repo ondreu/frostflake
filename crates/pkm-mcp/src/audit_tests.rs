@@ -384,3 +384,37 @@ async fn a_long_note_is_read_in_parts() {
     assert_eq!(part["next_start_byte"], 65536);
     assert!(part.get("source").is_none());
 }
+
+#[tokio::test]
+async fn preview_batch_says_the_folder_is_missing() {
+    let note = "a\r\n";
+    let fixture = Fixture::new(&[("Notes/A.md", note)]);
+    let mut client = fixture.client(true).await;
+    let create = json!({"batch_id": "c1", "items": [{"item_id": "n", "path": "Gone/Deep/B.md",
+        "operation": {"kind": "create", "source": "b\n"}}]});
+    for (tool, arguments) in [
+        ("preview_batch", create.clone()),
+        ("apply_batch", create),
+        (
+            "preview_batch",
+            json!({"batch_id": "m1", "items": [{"item_id": "m", "path": "Notes/A.md",
+                "operation": {"kind": "move", "expected_revision": revision(note),
+                              "new_path": "Gone/Deep/A.md"}}]}),
+        ),
+    ] {
+        let value = client.ok(tool, arguments).await;
+        let item = &value["items"][0];
+        assert_eq!(item["status"], "rejected", "{tool}: {value}");
+        assert_eq!(item["reason"], "folder_not_found", "{tool}: {value}");
+        assert_eq!(item["related_path"], "Gone/Deep", "{tool}: {value}");
+        assert!(
+            item["message"]
+                .as_str()
+                .unwrap()
+                .contains("folder Gone/Deep does not exist"),
+            "{value}"
+        );
+    }
+    assert!(!fixture.root.path().join("Gone").exists());
+    assert_eq!(fixture.read("Notes/A.md"), note);
+}

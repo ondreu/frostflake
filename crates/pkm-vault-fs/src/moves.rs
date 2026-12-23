@@ -72,6 +72,13 @@ fn is_not_found(error: &VaultError) -> bool {
 }
 
 impl Vault {
+    /// The folder of `path`, when this client may read it: what a
+    /// `folder_not_found` names.
+    pub(crate) fn missing_folder(&self, path: &str) -> Option<String> {
+        let folder = &path[..path.rfind('/')?];
+        self.access.can_read(folder).then(|| folder.to_owned())
+    }
+
     /// Whether two vault paths of movable files name one file (same device
     /// and inode, or volume and file ID on Windows).
     fn same_file(&self, left: &Path, right: &Path) -> Result<bool, VaultError> {
@@ -111,7 +118,8 @@ impl Vault {
         let (_, to_name) = match self.movable_location(target) {
             Ok(location) => location,
             Err(error) if is_not_found(&error) => {
-                return Err(item.rejected("folder_not_found", None, None));
+                let folder = self.missing_folder(to);
+                return Err(item.rejected("folder_not_found", None, folder));
             }
             Err(error) => return Err(item.failure(error)),
         };
