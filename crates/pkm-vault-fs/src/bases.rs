@@ -297,7 +297,7 @@ impl Vault {
                 .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
         {
             return Err(VaultError::InvalidBase(
-                "a base file is a vault path ending in .base".into(),
+                "a base file is a vault path ending in .base, outside hidden folders".into(),
             ));
         }
         Ok(self.notebook_kind()?.file_path(path, None).to_string())

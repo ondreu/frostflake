@@ -1032,3 +1032,76 @@ async fn search_by_date_uses_the_property_then_the_daily_note_then_the_name() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_new_tools_stay_out_of_hidden_folders() {
+    let note = "- [x] a #task\n";
+    let base = "views:\n  - type: table\n    name: T\n";
+    let fixture = Fixture::new(&[
+        ("Notes/A.md", note),
+        (".obsidian/S.md", note),
+        (".obsidian/B.base", base),
+    ]);
+    let mut client = fixture.client(true).await;
+    for (tool, arguments) in [
+        ("find_broken_links", json!({"folder": ".obsidian"})),
+        (
+            "search_by_date",
+            json!({"from": "2026-01-01", "folder": ".obsidian"}),
+        ),
+        (
+            "create_canvas",
+            json!({"path": ".obsidian/C.canvas", "nodes": []}),
+        ),
+        (
+            "create_base",
+            json!({"path": ".obsidian/C.base", "source": base}),
+        ),
+        (
+            "edit_base",
+            json!({"path": ".obsidian/B.base", "expected_revision": revision(base),
+                   "edits": [{"name": "U"}], "dry_run": true}),
+        ),
+        (
+            "move_note",
+            json!({"path": "Notes/A.md", "new_path": ".obsidian/A.md",
+                   "expected_revision": revision(note)}),
+        ),
+        (
+            "move_note",
+            json!({"path": ".obsidian/S.md", "new_path": "Notes/S.md",
+                   "expected_revision": revision(note), "dry_run": true}),
+        ),
+        (
+            "move_done_tasks",
+            json!({"path": "Notes/A.md", "archive_path": ".obsidian/Done.md",
+                   "expected_revision": revision(note)}),
+        ),
+        (
+            "move_done_tasks",
+            json!({"path": ".obsidian/S.md", "archive_path": "Notes/Done.md",
+                   "expected_revision": revision(note), "dry_run": true}),
+        ),
+    ] {
+        let code = client.refused(tool, arguments.clone()).await["error"].clone();
+        let expected = if tool == "create_base" {
+            "invalid_base"
+        } else {
+            "invalid_note_path"
+        };
+        assert_eq!(code, expected, "{tool} {arguments}");
+    }
+    assert_eq!(fixture.read("Notes/A.md"), note);
+    assert_eq!(fixture.read(".obsidian/S.md"), note);
+    assert_eq!(fixture.read(".obsidian/B.base"), base);
+    for made in [
+        ".obsidian/C.canvas",
+        ".obsidian/C.base",
+        ".obsidian/A.md",
+        ".obsidian/Done.md",
+        "Notes/S.md",
+        "Notes/Done.md",
+    ] {
+        assert!(!fixture.root.path().join(made).exists(), "{made}");
+    }
+}

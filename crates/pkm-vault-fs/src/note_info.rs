@@ -190,6 +190,10 @@ impl Vault {
     /// Refuses a folder that holds nothing because it is not there or may
     /// not be read.
     pub(crate) fn require_folder(&self, folder: &str) -> Result<(), VaultError> {
+        // Hidden folders are no part of the vault's notes.
+        if folder.split('/').any(|part| part.starts_with('.')) {
+            return Err(VaultError::InvalidNotePath);
+        }
         if !self.can_read_path(folder) {
             return Err(VaultError::OutOfScope);
         }

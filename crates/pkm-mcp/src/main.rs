@@ -6527,6 +6527,10 @@ impl Server {
         }
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
+            // Hidden folders are no part of the vault's files.
+            if input.path.split('/').any(|part| part.starts_with('.')) {
+                return Err(VaultError::InvalidNotePath);
+            }
             let note = vault.read_base_source(&input.path)?;
             if note.revision() != revision {
                 return Err(VaultError::Edit(EditError::StaleRevision {
