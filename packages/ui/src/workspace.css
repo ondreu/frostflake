@@ -182,6 +182,8 @@
 .workspace-tab .workspace-tab-label { gap: var(--space-2); min-width: 0; padding: 0 var(--space-3); font-size: inherit; }
 .workspace-tab .workspace-tab-label .icon { width: var(--icon-inline); }
 .workspace-tab-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Marks on a picture or a PDF that no file has yet. */
+.workspace-tab-label .tab-unsaved { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent-ink); }
 .workspace-tab .workspace-tab-close {
   width: 22px;
   min-width: 22px;
@@ -1466,8 +1468,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 
 
 .attachment-media audio { display: block; width: min(100%, 400px); }
-.attachment-pdf-pages canvas { display: block; max-width: 100%; height: auto; margin: var(--space-3) auto; }
-.attachment-pdf-pages canvas[hidden] { display: none; }
 
 /* Floating comments (editor polish, finding 9): a rail in the doc's right
    margin, each card level with its anchor. The text column keeps its normal

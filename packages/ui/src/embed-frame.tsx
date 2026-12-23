@@ -20,6 +20,8 @@ export type EmbedActions = {
   /** The shapes its text can take; a Markdown image is an embed or a link. */
   shapes: EmbedShape[];
   become: (shape: EmbedShape) => void;
+  /** Names another file in the embed. False when it was not saved. */
+  retarget: (target: string) => Promise<boolean>;
   /** Writes a checkbox's status mark, where the place is a checkbox. */
   setMark: (mark: string) => void;
   editSource: () => void;
@@ -75,7 +77,7 @@ export function shapeItems(actions: EmbedActions): Exclude<PopItem, "-">[] {
 }
 
 /** The menu entries every file has, and what went wrong with the last one. */
-export function useFileItems(host: NoteHost, path: string, open: (path: string) => void): { items: PopItem[]; problem: string | null; external: () => void } {
+export function useFileItems(host: NoteHost, path: string, open: (path: string) => void): { items: PopItem[]; problem: string | null; external: () => void; run: (action: () => Promise<unknown>) => () => void } {
   const actions = useContext(EmbedActionsContext);
   const [problem, setProblem] = useState<string | null>(null);
   const run = (action: () => Promise<unknown>) => () => {
@@ -89,7 +91,7 @@ export function useFileItems(host: NoteHost, path: string, open: (path: string) 
   ];
   if (host.revealInFolder) items.push({ id: "reveal", icon: "folder", label: t("embed.reveal", "Show in folder"), run: run(() => host.revealInFolder!(path)) });
   if (actions) items.push("-", ...shapeItems(actions));
-  return { items, problem, external };
+  return { items, problem, external, run };
 }
 
 const baseName = (path: string) => path.split("/").pop() || path;

@@ -25,7 +25,7 @@ const WITHHELD = new Set<string | symbol>([
   "listComments", "planCommentAdd", "planCommentEdit", "planCommentRemove",
   "moveNote", "renameNote", "deleteNote", "restoreFromTrash", "deleteForever",
   "captureNote", "processInboxNote", "saveVaultRules", "saveTaskFilter", "addTaskNote",
-  "createObject", "createNote", "insertTemplate", "importAttachment", "importPaths",
+  "createObject", "createNote", "insertTemplate", "importAttachment", "importPaths", "replaceAttachment",
   "importFolder", "createObjectType", "updateObjectType", "renameObjectType",
   "removeObjectType", "adoptObjectCandidate", "setPropertyType", "saveObjectTypes",
   "ensureObjectBase", "pin", "unpin", "movePinned", "applyTagRename",

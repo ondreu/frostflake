@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { EmbedBar, useFileItems, FileRow } from "./embed-frame";
+import { canAnnotate, markEntries, useFileOpening } from "./file-opening";
+import { EmbedActionsContext, EmbedBar, useFileItems, FileRow } from "./embed-frame";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { MediaViewer } from "./media-viewer";
 import { usePdf, usePdfPage } from "./pdf-view";
 
 // A PDF in a note, drawn by the app's own reader on every platform: its name,
@@ -21,19 +21,24 @@ function Page({ document, page, name, onReady }: { document: PDFDocumentProxy; p
   </>;
 }
 
-export default function PdfNoteEmbed({ host, path, url, name, startPage, open }: {
+export default function PdfNoteEmbed({ host, path, url, name, startPage, open, canWrite }: {
   host: NoteHost; path: string; url: string; name: string; startPage: number; open: (path: string) => void;
+  /** Marks may be saved, where no note around it says so. */
+  canWrite?: boolean;
 }) {
   const { document, error } = usePdf(url);
   const [asked, setPage] = useState(startPage);
-  const [large, setLarge] = useState(false);
+  const openFile = useFileOpening();
   const { items, problem } = useFileItems(host, path, open);
+  const writable = (useContext(EmbedActionsContext) !== null || canWrite) && canAnnotate(host);
   const stage = useRef<HTMLButtonElement>(null);
   useEffect(() => { setPage(startPage); }, [startPage]);
   if (error) return <FileRow host={host} path={path} open={open} note={t("attachments.pdfError", "This PDF could not be shown.")} />;
   const total = document?.numPages ?? 0;
   const page = total ? Math.min(asked, total) : asked;
   const step = (by: number) => { setPage(page + by); stage.current?.scrollTo({ top: 0 }); };
+  const marks = writable && document ? markEntries(() => openFile({ path, page, annotate: true })) : null;
+  const enlarge = () => openFile({ path, page });
   return <span className="pdf-embed" contentEditable={false} data-pdf-embed={path}>
     <span className="pdf-head">
       <button type="button" className="file-name" title={path} onClick={() => open(path)}>{name}</button>
@@ -42,17 +47,14 @@ export default function PdfNoteEmbed({ host, path, url, name, startPage, open }:
         <span data-pdf-count>{t("attachments.pageCount", "{page} of {total}", { page, total })}</span>
         <button type="button" className="icobtn" aria-label={t("attachments.nextPage", "Next page")} disabled={page >= total} onClick={() => step(1)}><Icon name="chevron" /></button>
       </span>}
-      <EmbedBar name={name} className="inline" items={items}
-        buttons={[{ label: t("embed.enlarge", "Enlarge"), icon: "expand", run: () => setLarge(true) }]} />
+      <EmbedBar name={name} className="inline" items={marks ? [marks.item, "-", ...items] : items}
+        buttons={[{ label: t("viewer.open", "View larger"), icon: "expand", run: enlarge }, ...(marks ? [marks.button] : [])]} />
     </span>
     {problem && <small role="alert">{problem}</small>}
-    <button ref={stage} type="button" className="pdf-stage" aria-label={t("embed.enlargeNamed", "Enlarge {name}", { name })}
-      disabled={!document} onClick={() => setLarge(true)}>
+    <button ref={stage} type="button" className="pdf-stage" aria-label={t("viewer.openNamed", "View {name} larger", { name })}
+      disabled={!document} onClick={enlarge}>
       {document ? <Page document={document} page={page} name={name} />
         : <span role="status">{t("attachments.pdfLoading", "Loading PDF…")}</span>}
     </button>
-    {large && document && <MediaViewer name={name} index={page - 1} total={total} onStep={(index) => setPage(index + 1)} onClose={() => setLarge(false)}>
-      <Page document={document} page={page} name={name} />
-    </MediaViewer>}
   </span>;
 }

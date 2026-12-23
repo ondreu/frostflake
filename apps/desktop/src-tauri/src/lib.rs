@@ -1870,6 +1870,40 @@ async fn import_attachment(
     result
 }
 
+/// What `replace_attachment` takes: a picture's or PDF's new bytes as base64
+/// and the revision of the file they were made from.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceAttachmentRequest {
+    path: String,
+    expected_revision: String,
+    bytes_base64: String,
+}
+
+/// Replaces a picture or PDF still at `expected_revision`; a file changed
+/// meanwhile answers `conflict` and keeps its bytes. Returns the new revision.
+#[tauri::command]
+async fn replace_attachment(
+    session: tauri::State<'_, Session>,
+    request: ReplaceAttachmentRequest,
+) -> Result<String, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let expected = parse_revision(&request.expected_revision)?;
+    let data = decode_base64(&request.bytes_base64)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .replace_attachment(&request.path, &data, expected, 64 * 1024 * 1024)
+            .map(|revision| revision.to_string())
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// What `import_folder` takes: one folder's files as `[path, bytes]`
 /// (source-relative paths, base64 bytes), the "bring my notes over" flow.
 #[derive(serde::Deserialize)]
@@ -5259,6 +5293,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_templates,
         insert_template,
         import_attachment,
+        replace_attachment,
         import_folder,
         import_paths,
         note_blocks,

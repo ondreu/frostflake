@@ -4,8 +4,8 @@
 
 /** The three ways a note shows another file: its name in the text, its content, or a card with its name and first words. */
 export type EmbedShape = "link" | "embed" | "card";
-/** A new width (null: back to the original size), another shape, or a checkbox's new status mark. */
-export type EmbedChange = { width: number | null } | EmbedShape | { mark: string };
+/** A new width (null: back to the original size), another file, another shape, or a checkbox's new status mark. */
+export type EmbedChange = { width: number | null } | { target: string } | EmbedShape | { mark: string };
 
 /** `card`, or `card: own words`: what stands after the `|` of an embed shown as a card. */
 const CARD = /^\s*card\s*(?::\s?([\s\S]*))?$/;
@@ -45,6 +45,7 @@ function targetAndWords(text: string): [target: string, words: string | null] {
 function changed(token: string, change: EmbedChange): string | null {
   if (typeof change === "object" && "mark" in change) return /^\[[^\][]\]$/.test(token) ? `[${change.mark}]` : null;
   const wiki = /^(!?)\[\[([\s\S]*)\]\]$/.exec(token);
+  if (typeof change === "object" && "target" in change) return retargeted(token, wiki, change.target);
   if (wiki) {
     const cut = wiki[1] ? lastPart(wiki[2]) : null;
     const rest = cut && SIZE.test(cut[1]) ? cut[0] : wiki[2];
@@ -67,6 +68,17 @@ function changed(token: string, change: EmbedChange): string | null {
   const alt = cut && SIZE.test(cut[1]) ? cut[0] : image[1];
   if (change === "link") return `[${alt || nameOf(image[2])}]${image[2]}`;
   return change.width === null ? `![${alt}]${image[2]}` : `![${alt}|${change.width}]${image[2]}`;
+}
+
+/** The embed naming another file; its words, size and title stay. `target` is written as the embed writes one. */
+function retargeted(token: string, wiki: RegExpExecArray | null, target: string): string | null {
+  if (wiki) {
+    if (/[[\]|\n]/.test(target)) return null;
+    const [, words] = targetAndWords(wiki[2]);
+    return `${wiki[1]}[[${target}${words === null ? "" : `|${words}`}]]`;
+  }
+  const image = /^(!\[(?:\\[\s\S]|[^\]\\])*\]\(\s*)(<[^<>\n]*>|[^\s<>]+)([\s\S]*\))$/.exec(token);
+  return image && !/[\s<>()]/.test(target) ? `${image[1]}${target}${image[3]}` : null;
 }
 
 /** The file name in `(folder/a%20b.png "title")`, safe as a link's text. */

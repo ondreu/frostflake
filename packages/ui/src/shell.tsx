@@ -4,6 +4,7 @@ import { onOpenAiBeside } from "./ai-open";
 import { AppContextMenu } from "./context-menu";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
+import { keepScroll } from "./keep-scroll";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
@@ -177,7 +178,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     // A read still pending belongs to the tab being left: drop it.
     cancelAnimationFrame(offsetFrame.current);
     offsetFrame.current = 0;
-    if (activeTab && scroll.current) scroll.current.scrollTop = offsets.current.get(activeTab) ?? 0;
+    if (activeTab && scroll.current) return keepScroll(scroll.current, offsets.current.get(activeTab) ?? 0);
   }, [activeTab]);
   useLayoutEffect(() => {
     if (shown) {

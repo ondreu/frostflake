@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import { t } from "./i18n";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -49,26 +48,4 @@ export function usePdfPage(document: PDFDocumentProxy | null, page: number, canv
     return () => { live = false; cancel?.(); };
   }, [document, page, canvas]);
   return { rendering, error };
-}
-
-export default function PdfView({ url, name }: { url: string; name: string }) {
-  const { document, error: unreadable } = usePdf(url);
-  const [page, setPage] = useState(1);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const { rendering, error: undrawn } = usePdfPage(document, page, canvas);
-  const error = unreadable || undrawn;
-
-  return <section className="attachment-pdf-pages" aria-label={name}>
-    {document && document.numPages > 1 && <div className="actions">
-      <button type="button" className="secondary" disabled={page === 1}
-        onClick={() => setPage((value) => value - 1)}>{t("attachments.previousPage", "Previous page")}</button>
-      <span>{t("attachments.pageCount", "{page} of {total}", { page, total: document.numPages })}</span>
-      <button type="button" className="secondary" disabled={page === document.numPages}
-        onClick={() => setPage((value) => value + 1)}>{t("attachments.nextPage", "Next page")}</button>
-    </div>}
-    {error ? <p role="alert">{t("attachments.pdfError", "This PDF could not be shown.")}</p>
-      : rendering && <p role="status">{t("attachments.pdfLoading", "Loading PDF…")}</p>}
-    <canvas ref={canvas} hidden={rendering || error} role="img"
-      aria-label={t("attachments.pdfPage", "{name}, page {page}", { name, page })} />
-  </section>;
 }

@@ -141,6 +141,12 @@ async function start(name, phone, dark, readOnly = false) {
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
   return page;
 }
+/** From a picture or PDF back to its note: its tab closes, or Back on a phone. */
+async function leaveFile(page, phone) {
+  if (phone) await page.evaluate(() => history.back());
+  else await page.locator('.workspace-tab[data-active="true"] .workspace-tab-close').click();
+  await page.locator(".file-page").waitFor({ state: "detached" });
+}
 async function openNote(page, path, phone) {
   if (phone) {
     // Back goes through the notes seen before it leaves them.
@@ -188,22 +194,28 @@ async function run(phone, dark) {
     }
     await shot("pictures");
   });
-  await check("a click shows a picture large over the note, with the others beside it", async () => {
+  await check("a click opens a picture in its own tab, with the others beside it", async () => {
     await frames.first().locator("img").click();
-    const viewer = page.locator(".media-viewer");
+    const viewer = page.locator(".file-page:visible");
     await viewer.waitFor();
-    assert.equal(await viewer.locator("[data-viewer-count]").innerText(), "1 of 3");
+    // The note shows one of the two files twice.
+    assert.equal(await viewer.locator("[data-viewer-count]").innerText(), "1 of 2");
+    const count = (text) => page.waitForFunction((want) => document.querySelector("[data-viewer-count]")?.textContent === want, text);
     await viewer.getByRole("button", { name: "Next", exact: true }).click();
+    await count("2 of 2");
+    await page.keyboard.press("ArrowLeft");
+    await count("1 of 2");
     await page.keyboard.press("ArrowRight");
-    assert.equal(await viewer.locator("[data-viewer-count]").innerText(), "3 of 3");
+    await count("2 of 2");
     assert.equal(await viewer.getAttribute("aria-label"), "valve.png");
     // Until the new picture is loaded the box still has the size of the one before.
     await viewer.locator("img").evaluate((image) => image.decode());
     const before = (await viewer.locator("img").boundingBox()).width;
     await shot("viewer");
-    await viewer.getByRole("button", { name: "Zoom in" }).click();
+    // The keys zoom as the buttons do; a narrow page has no room for those.
+    await page.keyboard.press("+");
     assert.ok((await viewer.locator("img").boundingBox()).width > before * 1.3, "zoom enlarges it");
-    await page.keyboard.press("Escape");
+    await leaveFile(page, phone);
     await viewer.waitFor({ state: "detached" });
     assert.equal(await read(page, "Pictures.md"), PICTURES);
     assert.equal(await page.locator(".note-header[data-path='Pictures.md']").count(), 1, "the note is still open");
@@ -396,11 +408,12 @@ async function run(phone, dark) {
     await embed.locator('canvas[data-pdf-page="3"]').waitFor();
     await shot("pdf");
     await embed.locator(".pdf-stage").click();
-    await page.locator('.media-viewer canvas[data-pdf-page="3"]').waitFor();
+    await page.locator('.file-page .annotate-page[data-page="3"] canvas').waitFor();
+    assert.equal(await page.locator(".annotate-at input").inputValue(), "3");
     await shot("pdf-large");
     await page.keyboard.press("ArrowLeft");
-    await page.locator('.media-viewer canvas[data-pdf-page="2"]').waitFor();
-    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".annotate-at input").value === "2");
+    await leaveFile(page, phone);
   });
   await check("sound plays in its row, and other files are the same kind of row", async () => {
     const sound = page.locator('[data-sound="Attachments/meeting.wav"]');
@@ -641,8 +654,9 @@ async function looks() {
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("button", { name: "Edit link" }).count(), 0);
     await page.locator(".media-resize img").last().click();
-    await page.locator(".media-viewer").waitFor();
-    await page.keyboard.press("Escape");
+    await page.locator(".file-page").waitFor();
+    assert.equal(await page.locator('[data-annotate="start"]').count(), 0, "nothing is marked in a read-only vault");
+    await leaveFile(page, false);
   });
   await check("a table opens in the Grid but cannot be edited", async () => {
     for (const [path, cell] of [["Table.md", "[data-cell='1:1']"], ["Sheets.md", "[data-csv-cell='1:1']"]]) {
