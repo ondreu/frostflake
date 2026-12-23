@@ -1224,7 +1224,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await calendar.type(field, "Plan the day with Zoë");
     for (let cycle = 0; cycle < 3; cycle += 1) {
       await calendar.type(field, ESCAPE);
-      await calendar.until("return document.querySelector('p.status')?.textContent === 'Saved.'");
+      await calendar.until("return document.querySelector('p.status')?.textContent === 'Saved.'").catch(async (error) => {
+        // Seen once in CI (December 23): say what the window and the file held.
+        const seen = await calendar.run("return JSON.stringify({ status: document.querySelector('p.status')?.textContent, alerts: [...document.querySelectorAll('[role=alert]')].map((one) => one.textContent), text: document.querySelector('.preview .ProseMirror')?.textContent, focus: document.activeElement?.className })");
+        throw new Error(`${error.message} (save ${cycle + 1}): ${seen}, file ${JSON.stringify(await readFile(join(dailyVault, todayPath), "utf8"))}`);
+      });
     }
     assert.equal(await readFile(join(dailyVault, todayPath), "utf8"), "Plan the day with Zoë\n",
       "the typed pending text reaches the file exactly once");
