@@ -112,13 +112,73 @@ export type NoteDraft = {
 
 export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
 
-/** One full-text search result: the note, its title, and the matching line. */
-export type SearchHit = { path: string; title: string; excerpt: string };
+/** How much of the vault something has read, in files or notes. */
+export type Reading = { done: number; total: number };
+
+/**
+ * One note a search found, and why. `excerpt` is the passage that matched in
+ * reading form, `marks` the parts of it that match as UTF-16 ranges, and
+ * `start_byte` where its line begins in the saved note; a note found by its
+ * `name` has no passage.
+ */
+export type SearchHit = {
+  path: string;
+  title: string;
+  excerpt: string;
+  by: "words" | "meaning";
+  place: "name" | "heading" | "property" | "text";
+  marks: [number, number][];
+  start_byte: number;
+  headings: string[];
+  /** Further lines of the note that match. */
+  more: number;
+  note_type: string | null;
+  /** The day it last changed. */
+  updated: string | null;
+};
 export type SearchPage = {
   hits: SearchHit[];
+  /** Notes on all pages. */
+  total: number;
   next_cursor?: string | null;
-  /** The ranking the core actually used (`bm25-…` or `hybrid-…`). */
-  ranking?: string;
+  /** No note holds every word; these hold some of them. */
+  partial: boolean;
+  /** Not every note is read yet, or some changed: asked again soon, the search finds more. */
+  reading?: Reading | null;
+};
+
+/** One value a search filter can take, and how many notes have it. */
+export type SearchChoice = { name: string; notes: number };
+export type SearchChoices = { types: SearchChoice[]; tags: SearchChoice[]; folders: SearchChoice[] };
+
+/** The model behind search by meaning, as this device has it. */
+export type SearchModelStatus = {
+  /** `off`: this device cannot use one. `missing`: it can be downloaded. */
+  state: "off" | "missing" | "downloading" | "opening" | "ready";
+  /** Size of the download, and how much of it is here. */
+  bytes: number;
+  done: number;
+  /** The server it comes from. */
+  from: string;
+  /** How many notes of this vault it has read. */
+  read: Reading | null;
+  /** Why the last download did not finish. */
+  error: "network" | "wrong_file" | "disk" | null;
+};
+
+/**
+ * Search by meaning on this device. Notes and questions never leave it; the
+ * only thing fetched is the model, once, after the user asked for it.
+ */
+export type SearchModel = {
+  status(): Promise<SearchModelStatus>;
+  /** Starts the download and returns; `status` says how far it is. */
+  download(): Promise<void>;
+  cancel(): Promise<void>;
+  /** Deletes the model and everything computed with it. */
+  remove(): Promise<void>;
+  /** Notes near the query in meaning, without those its words find unless `alone`; null without a model. */
+  find(query: string, criteria: SearchCriteria | null, alone: boolean): Promise<{ hits: SearchHit[]; read: Reading } | null>;
 };
 
 export type VaultTag = { name: string; segment: string; direct_notes: number; total_notes: number; children: VaultTag[] };
@@ -135,7 +195,6 @@ export type SearchCriteria = {
   updatedTo?: string | null;
   createdFrom?: string | null;
   createdTo?: string | null;
-  mode?: "bm25" | "hybrid";
 };
 
 /** A daily note: its vault path, and whether this call created it. */
@@ -1079,8 +1138,16 @@ export interface NoteHost {
   planTagRename?(from: string, to: string): Promise<TagRenamePreview>;
   /** Applies the previewed plan as one revision-checked batch; its receipt carries the recovery id. */
   applyTagRename?(preview: TagRenamePreview): Promise<TagRenameReceipt>;
-  /** Full-text search, by note title and body, like the desktop's search panel. */
-  search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
+  /**
+   * The one search: names, headings, text, tags and properties (`key:value`),
+   * the same notes in the same order wherever it is asked from. `recent` are
+   * the files opened last, which come first among equal names.
+   */
+  search(query: string, criteria?: SearchCriteria | null, cursor?: string | null, recent?: string[]): Promise<SearchPage>;
+  /** The types, tags and folders of the vault, to filter a search by. */
+  searchChoices(): Promise<SearchChoices>;
+  /** Search by meaning; absent where nothing may be stored, as in a web session on another's computer. */
+  searchModel?: SearchModel;
   /**
    * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
    * daily-notes settings when it does not exist, as one write through the

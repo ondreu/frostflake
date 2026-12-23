@@ -71,6 +71,7 @@ import { hearthUsage, recordNoteOpen } from "./hearth-history";
 import type { VaultHost } from "./welcome";
 import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
+import { SearchModelSettings } from "./search-model-card";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
@@ -384,7 +385,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   /** A query carried into Deep search from Hearth's anchored results. */
-  const [deepSearchQuery, setDeepSearchQuery] = useState<string | undefined>(undefined);
+  /** What Deep search was asked to look for; a new request starts it afresh. */
+  const [deepSearch, setDeepSearch] = useState({ query: "", again: 0 });
   const [note, setNote] = useState<Snapshot>();
   // The phone's "Links & info" sheet closes when another note opens.
   useEffect(() => setNoteSheet(false), [note?.path]);
@@ -754,6 +756,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       label: t("grid.workspaceTab", "Grid: {note}", { note: noteName(saved.path) }),
       workbook,
     });
+  }
+
+  function searchDeeper(query: string) {
+    setDeepSearch(({ again }) => ({ query, again: again + 1 }));
+    selectView(SEARCH);
   }
 
   function selectView(tab: Tab) {
@@ -1332,9 +1339,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return <Hearth key={vaultKey} host={host} vaultKey={vaultKey ?? ""} vaultSwitcher={vaultSwitcher} canWrite={canWrite} phone={mobile} phoneParts={parts}
       refresh={filesVersion} recent={[...new Set([...recent, ...usage.recent])]} frequent={usage.frequent} selectedNotePath={note?.path}
       commands={switcherCommands} session={hearthSession.current.state} shortcutLabel={shortcutLabel}
-      onDeepSearch={(text) => { setDeepSearchQuery(text); selectView(SEARCH); }}
+      onDeepSearch={searchDeeper}
       defaultSession={Boolean(externalVault && !canWrite)}
-      openNote={(path) => { void openPath(path); if (path === activeTab.path) parts?.showNote(); }}
+      openNote={(path, at) => { void openPath(path, at); if (path === activeTab.path) parts?.showNote(); }}
       openTasks={() => selectView(TASKS)}
       onVaultChanged={refreshFiles} />;
   }
@@ -1347,7 +1354,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const noteTab = activeTab.workbook ? workspace.tabs.find((tab) => tab.path === activeTab.path && !tab.workbook) ?? activeTab : activeTab;
   const phonePanels: MobilePanel[] = [
     { id: "search", label: t("search.submit", "Search"), render: (showNote, back) => <MobileSearch host={host} back={back} recent={recent}
-      typeOf={switcherType} commands={switcherCommands} open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
+      typeOf={switcherType} commands={switcherCommands} open={(path, at) => { void openPath(path, at); if (path === activeTab.path) showNote(); }}
+      onDeepSearch={(query) => { searchDeeper(query); showNote(); }} /> },
     ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: (path?: string) => void) => (
         <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
           onRestored={(path) => afterTrashRestore(path, showNote)}
@@ -1584,10 +1592,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
+      mobileTitle={searchOn ? SEARCH.label : graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : base.files ? fileKindLabel(base.files, t).label : "Views")
         : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (base?.files ? `files:${base.files}` : undefined) ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (base?.files ? `files:${base.files}` : undefined) ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}
@@ -1895,12 +1903,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onOpenTemplate={(path) => { void openPath(path); }} />}
           </>,
         }] : []),
+        ...(host.searchModel ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
+          render: () => <SearchModelSettings host={host} /> }] : []),
         ...(settings?.(context) ?? []),
       ]}
       probe={(
         <>
           {switching && <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} shortcutLabel={shortcutLabel}
-            onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
+            onClose={() => setSwitching(false)} onOpen={(next, at) => void openPath(next, at)}
+            onDeepSearch={(query) => { setSwitching(false); searchDeeper(query); }} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
@@ -2032,7 +2043,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onOpen={(next) => void openBeside(next, true)} onSummary={setGraphSummary} />
       </div>}
       {workspace.tabs.some((tab) => tab.id === SEARCH.id) && <div hidden={!searchOn}>
-        <DeepSearch key={deepSearchQuery ?? ""} host={host} initialQuery={deepSearchQuery} open={(next) => void openPath(next)} />
+        <DeepSearch key={deepSearch.again} host={host} initialQuery={deepSearch.query} active={searchOn} recent={recent} typeOf={switcherType}
+          refresh={filesVersion} open={(next, at) => void openPath(next, at)} />
         {searchExtras && capabilities.search && <details className="search-extra">
           <summary>{t("search.citations", "Search with citations")}</summary>{searchExtras(context)}
         </details>}
@@ -2040,7 +2052,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {aiOn && <AgentWorkspace {...agentProps} />}
       {hearthOn && !mobile && renderHearth()}
       {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
-        refresh={filesVersion} onOpen={(next) => void openPath(next)} actions={<div className="quick-actions">
+        typeOf={switcherType} refresh={filesVersion} onOpen={(next, at) => void openPath(next, at)} onDeepSearch={searchDeeper} actions={<div className="quick-actions">
           {newButton()}
           <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>
         </div>} />}

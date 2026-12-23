@@ -51,9 +51,9 @@ function phone(inner, withDock = true) {
 }
 function searchFixture(withDock = true) {
   const hits = vault.map((path) => `<li><button type="button" class="mobile-search-hit">
-    <span class="mobile-search-title">Start here</span>
-    <small title="${path}">${path}</small>
-    <span class="mobile-search-excerpt">${excerpt}</span>
+    <span class="found-note"><span class="found-head"><svg class="icon"></svg><span class="found-name">Start here</span>
+      <small class="found-where" title="${path}">${path}</small></span>
+      <span class="found-text">${excerpt}</span></span>
   </button></li>`).join("");
   return phone(`<section class="phone-panel phone-search" aria-label="Search"><div class="mobile-search">
     <div class="phone-hits"><div class="phone-hits-list"><ul class="mobile-search-hits">${hits}</ul></div></div>

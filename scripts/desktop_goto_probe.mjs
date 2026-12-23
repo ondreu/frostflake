@@ -59,7 +59,7 @@ class Window {
       button: !!document.querySelector('button.quick-open'),
       dialog: !!document.querySelector('dialog.switcher'),
       open: !!document.querySelector('dialog.switcher[open]'),
-      field: !!document.querySelector("dialog.switcher[open] input[aria-label='File name']"),
+      field: !!document.querySelector("dialog.switcher[open] input[aria-label='Find a note']"),
       note: document.querySelector('.doc .note-header')?.dataset.path ?? null
     })`);
   }
@@ -97,9 +97,11 @@ try {
     if (mode === "new") attempts = await openSwitcher(window);
     else {
       await window.run(SHORTCUT_SCRIPT);
-      await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
+      await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='Find a note']\")");
     }
-    await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${NOTE}\uE007`);
+    await window.type(await window.css("dialog.switcher input[aria-label='Find a note']"), `${NOTE}\uE007`);
+    // Enter opens what the search answers; until then the dialog stays.
+    await window.until("return !document.querySelector('dialog.switcher[open]')");
     await window.until(`return document.querySelector('.doc .note-header')?.dataset.path === ${JSON.stringify(NOTE)}`);
     if (i % 5 === 0 || i === 1) console.log(`  ${i}/${iterations} ok (keydowns=${attempts})`);
   }

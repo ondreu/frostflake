@@ -41,10 +41,10 @@ feature. Partial cells count as not working for that platform.
 | Tasks: vault-wide list, board/matrix, due dates, priorities, edit status/fields, task query blocks | yes | yes | yes | partial: List view only; Board and Matrix need a workspace-width screen | yes (`list_tasks`, `query_tasks`, `complete_task`, `add_task`, `task_filter`) |
 | Tags: nested tree with counts, filter notes by tag, rename a tag subtree (preview + apply) | yes | yes | yes | yes (same explorer) | yes (`list_tags`, `rename_tag` with `dry_run`; `list_notes`/`search` tag filters) |
 | Pinned notes: pin/unpin/reorder, shown in the sidebar | yes | yes | yes | partial: pinned section shows only when pins exist; pinning from a note works | yes (`list_pinned`, `pin_note`, `unpin_note`) |
-| Quick switcher: files by name/path, body hits, recent notes | yes | yes | yes | yes (phone Quick panel) | n/a: agents use `search`/`list_notes` |
+| One search on Hearth, in the switcher, on the phone and in Deep search: names, headings, text, `#tag`, `key:value`, marked passage, opens at the place; recent notes | yes | yes | yes | yes | n/a: agents use `search`/`list_notes` |
 | Command palette (`/` commands in the switcher, Ctrl/Cmd+K) | partial: commands are New note/object and jumping to Search/AI only | partial: same | partial: same | partial: same shared switcher, no hardware keys | n/a |
-| Search: full-text (BM25) with citations, filters (folder/tag/type/property/dates), paging | yes | yes (BM25 in WASM) | yes (Firefox verified; Safari/WebKit verified for spike+sync, full suite runs in Chromium CI) | yes (same Tauri host; BM25 fallback when no model) | yes (`search` with `mode`, filters, `next_cursor`) |
-| Search: semantic / hybrid with the local embedding model | yes when the model cache is present; falls back to BM25 and says so | partial: `hybrid` mode is offered but the browser has no embedding model, so it always falls back to BM25 and says so | partial: same as Chromium | partial: model not bundled for Android; falls back to BM25 | yes when the model is loaded (`mode: hybrid`); BM25 fallback named in `ranking` |
+| Search with citations for agents (BM25), filters (folder/tag/type/property/dates), paging | yes | yes (BM25 in WASM) | yes (Firefox verified; Safari/WebKit verified for spike+sync, full suite runs in Chromium CI) | yes (same Tauri host; BM25 fallback when no model) | yes (`search` with `mode`, filters, `next_cursor`) |
+| Search by meaning with the local embedding model | yes: offered once (24 MB), checked by SHA-256, removable in Settings | yes: the same (43 MB with its runtime), kept in the browser; not in a web session on another's computer | yes: same code as Chromium; not run there with the real model | yes (same host as desktop; not tried on a phone) | yes when the model is on the disk (`mode: hybrid`); BM25 fallback named in `ranking` |
 | Similar notes (TF-IDF neighbour pairs) | yes (Context panel + graph edges) | yes | yes | yes (Context panel in the note view) | yes (`similar_pairs`; per-note neighbours via `search` hybrid are model-dependent) |
 | Graph view: whole vault, local graph, depth, ghost nodes, scope, pan/zoom | yes | yes | yes | yes (full-screen graph) | yes (`graph` tool: nodes, directed edges with block context, `total`; center/depth/ghosts/limit) |
 | Backlinks pane (inbound/outbound links of the open note, with context) | yes (Context panel) | yes | yes | yes (Context in the note) | yes (`read_note` with `include_backlinks`) |
@@ -90,7 +90,7 @@ size of the missing piece, not of the whole feature where one exists.
 | Find & replace in the open note | No in-note find bar at all; Deep search searches the vault, not the open note. | M |
 | Drag and drop of links/files | Tabs drag between positions and files drop into the explorer/editor, but there is no dragging a note row onto a note to insert a link, and no internal drag of files between folders. | M |
 | Workspace layout saving (split panes, saved layouts) | Tabs, panel widths and a second "beside" editor exist and persist per device; there are no split panes to arrange and no named layouts to restore. | M |
-| Quick switcher: fuzzy alias/heading search | File-name/path ranking plus body hits exist; Obsidian also matches aliases and jumps straight to a heading. | M |
+| Quick switcher: aliases | Names, headings, text, tags and properties are found, so an alias is found as a property value; a match on it does not rank like a name. | S |
 | Backlinks pane richness | The Context panel lists backlinks/outgoing/similar with one block of context. Obsidian shows every mention with collapse/search inside the pane. | M |
 | Settings search | Settings sections are browsable; there is no "type to find the setting". | M |
 | Daily notes: previous/next day keys, calendar picker | Today button and day stepping in the Daily view exist; no calendar widget and no keyboard day navigation. | S |
@@ -107,11 +107,9 @@ Notes on the matrix rows that look surprising:
   writes the old source back through the ordinary revision-checked edit,
   which needs no new host method. A local-only browser vault has no server
   history and shows the empty state.
-- **Semantic search on web** is offered in Deep search and always falls back:
-  `semanticFallback()` checks the returned `ranking` and the UI says "No
-  local model here. Showing keyword results instead." The desktop returns
-  `ranking` from its search command; the web core already returns it in the
-  WASM page JSON.
+- **Search by meaning on web** runs the desktop's model in a worker
+  (`pkm-embed-web`). It reads notes slower than the desktop: a vault of
+  thousands of notes takes many minutes in the background after the download.
 - **External vaults on web** need `showDirectoryPicker` (Chromium): the
   handle stays in the browser, nothing is copied, and the folder opens
   read-only until editing is confirmed. Firefox/Safari get the plain

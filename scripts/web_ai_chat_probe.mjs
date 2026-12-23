@@ -149,7 +149,7 @@ const pageText = (page) => page.evaluate(() => document.body.innerText + [...doc
 
 async function openWorkspace(page) {
   await page.keyboard.press("Control+k");
-  await page.getByPlaceholder("Type a file name").fill("/AI");
+  await page.getByPlaceholder("Search names, text, #tags, key:value").fill("/AI");
   await page.getByRole("option", { name: /^AI/ }).first().click();
   await page.locator(".ai-workspace").waitFor({ timeout: 20000 });
 }

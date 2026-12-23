@@ -250,11 +250,15 @@ export async function visibleFiles(root: FileSystemDirectoryHandle): Promise<{ p
  */
 export async function visiblePaths(root: FileSystemDirectoryHandle): Promise<string[]> {
   const found: string[] = [];
+  // Folders are listed side by side: one after another, thousands of notes wait
+  // for each other whenever something else reads the vault.
   const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
+    const inside: Promise<void>[] = [];
     for await (const [name, handle] of directory.entries()) {
-      if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
+      if (handle.kind === "directory") inside.push(walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`));
       else if (!isBrowserSwapFile(name)) found.push(`${prefix}${name}`);
     }
+    await Promise.all(inside);
   };
   await walk(root, "");
   return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

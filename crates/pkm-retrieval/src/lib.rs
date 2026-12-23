@@ -14,6 +14,7 @@ pub mod bases;
 mod bases_edit;
 pub mod bulk;
 pub mod file_backlinks;
+pub mod find;
 pub mod graph;
 pub mod link_update;
 pub mod links;

@@ -19,6 +19,7 @@ mod drafts;
 mod durable_file;
 mod imports;
 pub mod panic_log;
+mod search_model;
 mod secret_store;
 mod sync_setup;
 mod vaults;
@@ -36,6 +37,7 @@ use pkm_mesh_native::{
     map::{DeviceMap, device_map},
     state::MeshState,
 };
+use pkm_retrieval::find::FindRequest;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::folders::{FolderAction, FolderPlan, FolderReceipt};
 use pkm_vault_fs::{
@@ -758,14 +760,11 @@ async fn search(
     vault_task(move || {
         let input = criteria.unwrap_or_default();
         let mode = match input.mode.as_deref() {
-            Some("hybrid") => pkm_vault_fs::SearchMode::Hybrid,
-            _ => {
-                if input.mode.is_none() && vault.ranking().starts_with("hybrid-") {
-                    pkm_vault_fs::SearchMode::Hybrid
-                } else {
-                    pkm_vault_fs::SearchMode::Bm25
-                }
-            }
+            Some("bm25") => pkm_vault_fs::SearchMode::Bm25,
+            // Hybrid ranking embeds what the model has not read yet: a person
+            // must not wait for that.
+            _ if vault.meaning_ready() => pkm_vault_fs::SearchMode::Hybrid,
+            _ => pkm_vault_fs::SearchMode::Bm25,
         };
         let criteria = pkm_vault_fs::SearchCriteria {
             folder: input.folder,
@@ -785,6 +784,39 @@ async fn search(
         vault.search_criteria(&query, &criteria, cursor.as_deref(), 5)
     })
     .await
+}
+
+/// How long one search may read changed files before it answers with what it has.
+const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// The search people use: Hearth's field, the switcher and Deep search.
+#[tauri::command]
+async fn find_notes(
+    session: tauri::State<'_, Session>,
+    request: FindRequest,
+) -> Result<pkm_vault_fs::Found, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.find_notes(&request, SEARCH_BUDGET)).await
+}
+
+/// Notes near the query in meaning; null without a model on this device.
+#[tauri::command]
+async fn find_by_meaning(
+    session: tauri::State<'_, Session>,
+    request: FindRequest,
+    alone: bool,
+) -> Result<Option<pkm_vault_fs::FoundByMeaning>, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.find_by_meaning(&request, alone)).await
+}
+
+/// The types, tags and folders Deep search offers as filters.
+#[tauri::command]
+async fn search_choices(
+    session: tauri::State<'_, Session>,
+) -> Result<pkm_retrieval::find::Choices, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.search_choices(SEARCH_BUDGET)).await
 }
 
 #[tauri::command]
@@ -5160,6 +5192,13 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_transaction,
         plan_block,
         search,
+        find_notes,
+        find_by_meaning,
+        search_choices,
+        search_model::search_model_status,
+        search_model::search_model_download,
+        search_model::search_model_cancel,
+        search_model::search_model_remove,
         resolve_citation,
         preview_batch,
         collect_captures,
@@ -5287,40 +5326,6 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         attachments::open_external,
         attachments::reveal_in_folder
     ])
-}
-
-/// Enables hybrid search when the default model is cached (shared with MCP
-/// through `pkm_embed::open_default`); otherwise search stays BM25.
-fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
-    match pkm_embed::open_default() {
-        Ok(Some(embedder)) => {
-            vault.set_embedder(Arc::new(embedder));
-            if let Some(dir) = index_dir {
-                match vault.persist_vectors(&dir) {
-                    Ok(loaded) => log_line!("pkm-desktop: loaded {loaded} cached passage vectors"),
-                    Err(error) => log_line!("pkm-desktop: vectors stay in memory: {error}"),
-                }
-            }
-        }
-        Ok(None) => {}
-        Err(error) => log_line!("pkm-desktop: no embedding model, search uses BM25: {error}"),
-    }
-    log_line!("pkm-desktop: search ranking {}", vault.ranking());
-    vault
-}
-
-/// Embeds the vault in the background so the first search does not wait.
-fn warm_search_index(vault: &Arc<Vault>) {
-    let vault = Arc::clone(vault);
-    std::thread::spawn(move || match vault.warm_index() {
-        Ok(warmed) if warmed.passages > 0 => log_line!(
-            "pkm-desktop: search index ready: {} passages, {} newly embedded",
-            warmed.passages,
-            warmed.embedded
-        ),
-        Ok(_) => {}
-        Err(error) => log_line!("pkm-desktop: embedding failed, search uses BM25: {error}"),
-    });
 }
 
 /// Private snapshot root for a vault opened from the command line, before
@@ -5558,11 +5563,21 @@ fn open_vault_at(
     Ok((vault, audit_log))
 }
 
-/// Search for an opened vault: the model when cached, and warming.
+/// Search for an opened vault: names and words at once, meaning when the
+/// model is on this device. Neither delays the opening.
 fn finish_vault(vault: Vault, path: &std::path::Path) -> Arc<Vault> {
-    let index_dir = pkm_vault_fs::default_index_dir(path);
-    let vault = Arc::new(with_search_model(vault, index_dir));
-    warm_search_index(&vault);
+    let vault = Arc::new(vault);
+    search_model::SHARED.attach(&vault, path);
+    let reading = Arc::downgrade(&vault);
+    std::thread::spawn(move || {
+        while let Some(vault) = reading.upgrade() {
+            match vault.find_notes(&Default::default(), SEARCH_BUDGET) {
+                Ok(found) if found.reading.is_some() => drop(vault),
+                _ => break,
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
     vault
 }
 
@@ -5595,7 +5610,13 @@ pub fn run_mobile() {
             panic_log::install(&data);
             // SAFETY: this runs in setup, before any command or vault opens;
             // the value is process-wide and only read by this app.
-            unsafe { std::env::set_var("PKM_CONFIG_DIR", &dir) };
+            unsafe {
+                std::env::set_var("PKM_CONFIG_DIR", &dir);
+                // The search model and its vectors: private, and outside
+                // every vault, like on the desktop.
+                std::env::set_var("PKM_MODEL_CACHE", data.join("models"));
+                std::env::set_var("PKM_INDEX_CACHE", data.join("search-index"));
+            }
             app.manage(AppConfig {
                 registry: Registry::new(dir.clone()),
                 dir,

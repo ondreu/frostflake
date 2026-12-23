@@ -279,7 +279,7 @@ try {
   const best = await accentHit.boundingBox();
   assert.ok(best.y + best.height <= fieldBox.y + 1 && best.y + best.height > fieldBox.y - 40, "the best result sits right above the field");
   await page.getByLabel("Search notes").fill("Zoë");
-  const bodyHit = page.locator(".mobile-search-hit").first();
+  const bodyHit = page.locator(".mobile-search-hit").filter({ has: page.locator("mark", { hasText: "Zoë" }) }).first();
   await bodyHit.waitFor();
   assert.match(await bodyHit.textContent(), /2026-12-05/);
   await page.getByRole("button", { name: "Back" }).click();

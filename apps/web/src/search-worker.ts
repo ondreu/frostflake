@@ -1,58 +1,100 @@
-// The full-text search index in a dedicated worker. It holds the parsed notes
-// of one module instance in memory and answers queries from them, so no query
-// parses notes again. Requests run one at a time in arrival order, so a search
-// sent after an upsert sees it. Each batch replies on its own, which lets the
-// page yield between batches. Note text is never logged.
+// The search index, off the page's thread: the notes' text and words, in
+// memory only, and the vectors a model gave for them. It reads the browser's
+// own store by itself and is handed the files of any other. Nothing here uses
+// the network, and note text is never logged.
 
-import type { SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
-import { loadCore } from "./core.ts";
+import type { Reading } from "../../../packages/ui/src/host.ts";
+import type { SearchRequest } from "../../../packages/ui/src/search-request.ts";
+import { loadCore, type Core, type IndexFile } from "./core.ts";
+import { follow } from "./note-search.ts";
+import type { SearchReply } from "./search-index.ts";
+import { Meaning, modelPool } from "./search-meaning.ts";
+import { openVectors } from "./search-vectors.ts";
+import { OpfsStore } from "./storage.ts";
 
-export type IndexNote = { path: string; source: string; revision: string };
+type Message = { id: number } & (
+  | { op: "open"; store: string }
+  | { op: "update"; files: IndexFile[]; gone: string[] }
+  | { op: "stale" }
+  | { op: "find"; request: SearchRequest; reading?: Reading | null }
+  | { op: "choices" }
+  | { op: "meaning"; request: SearchRequest; alone: boolean }
+  | { op: "model"; ports: MessagePort[]; vault: string }
+  | { op: "no-model" }
+);
 
-export type SearchWorkerRequest =
-  | { id: number; op: "upsert"; notes: IndexNote[] }
-  | { id: number; op: "remove"; paths: string[] }
-  | { id: number; op: "search"; query: string; criteria?: SearchCriteria | null; cursor?: string | null; limit?: number }
-  | { id: number; op: "clear" };
+const post = (reply: SearchReply) => self.postMessage(reply);
+let core: Core;
+let own: Promise<ReturnType<typeof follow>> | null = null;
+let meaning: Meaning | null = null;
+/** Set while the kept vectors are read: a question that comes meanwhile waits for the model. */
+let opening: Promise<Meaning> | null = null;
+/** The notes in the index: what a model that comes later has to read. */
+const notes = new Set<string>();
 
-export type SearchWorkerReply = { id: number; value: SearchPage | null } | { id: number; error: string };
+function update(files: IndexFile[], gone: string[]) {
+  core.findUpdate(files, gone);
+  const changed: string[] = [];
+  for (const path of gone) notes.delete(path);
+  for (const { path, source } of files) {
+    if (source === null) notes.delete(path);
+    else { notes.add(path); changed.push(path); }
+  }
+  meaning?.changed(changed, [...gone, ...files.filter(({ source }) => source === null).map(({ path }) => path)]);
+}
 
-const ready = loadCore();
-let queue: Promise<void> = Promise.resolve();
-
-self.onmessage = (event: MessageEvent<SearchWorkerRequest>) => {
-  const request = event.data;
-  // The chain never rejects, so one failed request cannot stop the ones behind it.
-  queue = queue.then(() => handle(request)).catch(() => undefined);
-};
-
-async function handle(request: SearchWorkerRequest): Promise<void> {
-  try {
-    const core = await ready;
-    let value: SearchPage | null = null;
-    switch (request.op) {
-      case "upsert":
-        core.indexUpsert(request.notes);
-        break;
-      case "remove":
-        core.indexRemove(request.paths);
-        break;
-      case "clear":
-        core.indexClear();
-        break;
-      case "search":
-        value = core.indexSearch(request.query, request.criteria ?? null, request.cursor, request.limit);
-        break;
+async function handle(message: Message): Promise<unknown> {
+  switch (message.op) {
+    case "open":
+      own = OpfsStore.open(core, message.store).then((store) => follow(store, update));
+      await own;
+      return null;
+    case "update":
+      update(message.files, message.gone);
+      return null;
+    case "stale":
+      (await own)?.stale();
+      return null;
+    case "find": {
+      const reading = own ? await (await own).ready(undefined, message.request.recent) : message.reading ?? null;
+      return { ...core.find(message.request), reading };
     }
-    self.postMessage({ id: request.id, value } satisfies SearchWorkerReply);
-  } catch (error) {
-    self.postMessage({ id: request.id, error: describe(error) } satisfies SearchWorkerReply);
+    case "choices":
+      if (own) await (await own).ready();
+      return core.findChoices();
+    case "meaning":
+      // What was written since the last look is read for the next question.
+      void (await own)?.ready(0);
+      await opening;
+      return meaning ? meaning.find(message.request, message.alone) : null;
+    case "model":
+      meaning?.end();
+      meaning = null;
+      opening = openVectors(message.vault).then((vectors) => new Meaning(core, modelPool(message.ports), vectors, (read) => post({ read })));
+      meaning = await opening;
+      meaning.changed([...notes], []);
+      // The model reads the vault without waiting for a first search.
+      void (await own)?.ready(0);
+      return null;
+    case "no-model":
+      await opening;
+      meaning?.end();
+      meaning = null;
+      return null;
   }
 }
 
-// Errors from the core carry a code, never note text.
-function describe(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null && "code" in error) return String(error.code);
-  return "the search index failed";
-}
+const ready = loadCore().then((loaded) => { core = loaded; });
+
+self.onmessage = async ({ data }: MessageEvent<Message>) => {
+  const { id } = data;
+  try {
+    await ready;
+    post({ id, value: await handle(data) });
+  } catch (error) {
+    // Errors from the core carry a code, never note text.
+    const code = (error as { code?: unknown } | null)?.code;
+    if (typeof code === "string") post({ id, refused: { code } });
+    else post({ id, failed: error instanceof Error ? error.name : "failed" });
+  }
+};

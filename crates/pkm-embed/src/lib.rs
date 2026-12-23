@@ -5,6 +5,8 @@
 //! are never bundled: callers fetch them into a cache outside the vault, and
 //! [`Embedder::open`] checks every file against its pinned SHA-256 before use.
 
+mod install;
+
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
@@ -14,6 +16,8 @@ use sha2::{Digest, Sha256};
 use tokenizers::Tokenizer;
 use tract_onnx::prelude::*;
 
+pub use install::{InstallError, install, uninstall};
+
 const BGE_QUERY: &str = "Represent this sentence for searching relevant passages: ";
 
 /// How a model turns token states into one vector.
@@ -21,6 +25,15 @@ const BGE_QUERY: &str = "Represent this sentence for searching relevant passages
 pub enum Pooling {
     Cls,
     Mean,
+}
+
+/// One file of a model: where it is in the repository and in the cache, its
+/// SHA-256, and its size, which bounds a download.
+#[derive(Debug)]
+pub struct ModelFile {
+    pub name: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
 }
 
 /// A pinned model: repository, revision, files with their SHA-256, and the
@@ -32,7 +45,7 @@ pub struct ModelSpec {
     pub revision: &'static str,
     pub license: &'static str,
     pub onnx: &'static str,
-    pub files: &'static [(&'static str, &'static str)],
+    pub files: &'static [ModelFile],
     pub pooling: Pooling,
     pub query_prefix: &'static str,
     pub document_prefix: &'static str,
@@ -47,14 +60,16 @@ pub const SNOWFLAKE_ARCTIC_EMBED_XS: ModelSpec = ModelSpec {
     license: "Apache-2.0",
     onnx: "onnx/model_quantized.onnx",
     files: &[
-        (
-            "onnx/model_quantized.onnx",
-            "e6aa5e656466a73d7c3111e9a3378bd13e5b93af30eaac2b3f13fd56692589a1",
-        ),
-        (
-            "tokenizer.json",
-            "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
-        ),
+        ModelFile {
+            name: "onnx/model_quantized.onnx",
+            sha256: "e6aa5e656466a73d7c3111e9a3378bd13e5b93af30eaac2b3f13fd56692589a1",
+            bytes: 22_972_992,
+        },
+        ModelFile {
+            name: "tokenizer.json",
+            sha256: "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
+            bytes: 711_649,
+        },
     ],
     pooling: Pooling::Cls,
     query_prefix: BGE_QUERY,
@@ -77,15 +92,20 @@ impl ModelSpec {
 
     /// Download URLs for every pinned file, for a fetcher outside this crate.
     pub fn urls(&self) -> impl Iterator<Item = (&'static str, String)> + '_ {
-        self.files.iter().map(|(relative, _)| {
+        self.files.iter().map(|file| {
             (
-                *relative,
+                file.name,
                 format!(
                     "https://huggingface.co/{}/resolve/{}/{}",
-                    self.repo, self.revision, relative
+                    self.repo, self.revision, file.name
                 ),
             )
         })
+    }
+
+    /// The size of the whole download.
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|file| file.bytes).sum()
     }
 }
 
@@ -141,23 +161,27 @@ pub fn file_sha256(path: &Path) -> io::Result<String> {
         }
         digest.update(&buffer[..read]);
     }
-    Ok(digest
+    Ok(hex(digest))
+}
+
+fn hex(digest: Sha256) -> String {
+    digest
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect())
+        .collect()
 }
 
 /// Checks that every pinned file of `spec` is cached and intact.
 pub fn verify_cache(spec: &ModelSpec, cache: &Path) -> Result<PathBuf, EmbedError> {
     let directory = spec.directory(cache);
-    for (relative, expected) in spec.files {
-        let path = directory.join(relative);
+    for file in spec.files {
+        let path = directory.join(file.name);
         if !path.is_file() {
             return Err(EmbedError::Missing(path));
         }
         let actual = file_sha256(&path)?;
-        if actual != *expected {
+        if actual != file.sha256 {
             return Err(EmbedError::Checksum { path, actual });
         }
     }
@@ -185,8 +209,43 @@ impl Embedder {
     /// Loads a verified model from the cache. Fails without network access if
     /// any file is missing or altered.
     pub fn open(spec: &'static ModelSpec, cache: &Path) -> Result<Self, EmbedError> {
-        let directory = verify_cache(spec, cache)?;
-        let mut tokenizer = Tokenizer::from_file(directory.join("tokenizer.json"))
+        let directory = spec.directory(cache);
+        let mut files = Vec::with_capacity(spec.files.len());
+        for file in spec.files {
+            let path = directory.join(file.name);
+            files.push(match fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(EmbedError::Missing(path));
+                }
+                Err(error) => return Err(error.into()),
+            });
+        }
+        let files: Vec<&[u8]> = files.iter().map(Vec::as_slice).collect();
+        Self::from_bytes(spec, &files)
+    }
+
+    /// Loads a model from its files' bytes, in the order of `spec.files`,
+    /// after checking each against its pinned SHA-256.
+    pub fn from_bytes(spec: &'static ModelSpec, files: &[&[u8]]) -> Result<Self, EmbedError> {
+        for (at, file) in spec.files.iter().enumerate() {
+            let Some(bytes) = files.get(at) else {
+                return Err(EmbedError::Missing(file.name.into()));
+            };
+            let actual = hex(Sha256::new_with_prefix(bytes));
+            if actual != file.sha256 {
+                return Err(EmbedError::Checksum {
+                    path: file.name.into(),
+                    actual,
+                });
+            }
+        }
+        let bytes_of = |name: &str| {
+            let at = spec.files.iter().position(|file| file.name == name);
+            at.map(|at| files[at])
+                .ok_or_else(|| EmbedError::Missing(name.into()))
+        };
+        let mut tokenizer = Tokenizer::from_bytes(bytes_of("tokenizer.json")?)
             .map_err(|error| EmbedError::Tokenizer(error.to_string()))?;
         tokenizer
             .with_truncation(Some(tokenizers::TruncationParams {
@@ -198,7 +257,7 @@ impl Embedder {
         tokenizer.with_padding(None);
 
         let mut model = tract_onnx::onnx()
-            .model_for_path(directory.join(spec.onnx))
+            .model_for_read(&mut bytes_of(spec.onnx)?)
             .map_err(model_error)?;
         let inputs = model.input_outlets().map_err(model_error)?.len();
         let token_types = inputs == 3;
@@ -316,7 +375,7 @@ impl pkm_retrieval::PassageEmbedder for Embedder {
         let files: Vec<String> = spec
             .files
             .iter()
-            .map(|(name, sha256)| format!("{name}={sha256}"))
+            .map(|file| format!("{}={}", file.name, file.sha256))
             .collect();
         format!(
             "{}@{} pooling={:?} query_prefix={:?} document_prefix={:?} max_tokens={} {}",
@@ -350,12 +409,17 @@ pub fn default_cache() -> Option<PathBuf> {
         })
 }
 
+/// Whether `PKM_SEARCH=bm25` keeps this process on search by words.
+pub fn switched_off() -> bool {
+    std::env::var_os("PKM_SEARCH").is_some_and(|value| value == "bm25")
+}
+
 /// Opens the default search model for desktop and MCP from [`default_cache`].
 /// Returns `Ok(None)` when `PKM_SEARCH=bm25` keeps search lexical or no cache
-/// directory is known. Never downloads: fetch the model with
-/// `scripts/fetch_model.sh` first.
+/// directory is known. Never downloads: the app offers that ([`install`]),
+/// and `scripts/fetch_model.sh` does it by hand.
 pub fn open_default() -> Result<Option<Embedder>, EmbedError> {
-    if std::env::var_os("PKM_SEARCH").is_some_and(|value| value == "bm25") {
+    if switched_off() {
         return Ok(None);
     }
     match default_cache() {
